@@ -13,7 +13,7 @@ name = "text_util"
 path = "src/text_util.rs"
 
 [dependencies]
-anyhow = { workspace = true }
+anyhow    = { workspace = true }
 once_cell = { workspace = true }
-regex = { workspace = true }
-nucleo = { version = "0.5.0" }
+regex     = { workspace = true }
+nucleo    = { version = "0.5.0" }

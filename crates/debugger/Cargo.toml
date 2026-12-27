@@ -14,9 +14,9 @@ path = "src/debugger.rs"
 
 [dependencies]
 app_types = { workspace = true }
-command = { workspace = true }
-common = { workspace = true }
-floem = { workspace = true }
-im = { workspace = true }
-rpc = { workspace = true }
-serde = { workspace = true }
+command   = { workspace = true }
+common    = { workspace = true }
+floem     = { workspace = true }
+im        = { workspace = true }
+rpc       = { workspace = true }
+serde     = { workspace = true }

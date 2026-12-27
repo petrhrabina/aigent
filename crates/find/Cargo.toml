@@ -13,8 +13,8 @@ name = "find"
 path = "src/find.rs"
 
 [dependencies]
-floem = { workspace = true }
+floem      = { workspace = true }
 floem_rope = { workspace = true }
-language = { workspace = true }
-regex = { workspace = true }
-serde = { workspace = true }
+language   = { workspace = true }
+regex      = { workspace = true }
+serde      = { workspace = true }
