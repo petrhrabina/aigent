@@ -13,6 +13,7 @@ publish      = false
 
 [workspace.dependencies]
 # workspace member crates
+encoding        = { path = "crates/encoding" }
 language        = { path = "crates/language" }
 meta            = { path = "crates/meta" }
 paths           = { path = "crates/paths" }

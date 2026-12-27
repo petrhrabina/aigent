@@ -1,0 +1,17 @@
+[package]
+name         = "encoding"
+description  = "Offsets between UTF-8 and UTF-16, and the positions of the language server protocol"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "encoding"
+path = "src/encoding.rs"
+
+[dependencies]
+lsp-types         = { workspace = true }
+floem-editor-core = { workspace = true }

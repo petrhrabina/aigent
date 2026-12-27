@@ -1446,6 +1446,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 
 [[package]]
+name = "encoding"
+version = "0.4.6"
+dependencies = [
+ "floem-editor-core",
+ "lsp-types",
+]
+
+[[package]]
 name = "encoding_rs"
 version = "0.8.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3205,6 +3213,7 @@ version = "0.4.6"
 dependencies = [
  "ahash",
  "arc-swap",
+ "encoding",
  "floem-editor-core",
  "floem_rope",
  "hashbrown 0.14.5",
