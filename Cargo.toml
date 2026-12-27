@@ -29,6 +29,7 @@ http_client     = { path = "crates/http_client" }
 keypress        = { path = "crates/keypress" }
 language        = { path = "crates/language" }
 markdown        = { path = "crates/markdown" }
+markdown_view   = { path = "crates/markdown_view" }
 mermaid         = { path = "crates/mermaid" }
 meta            = { path = "crates/meta" }
 paths           = { path = "crates/paths" }

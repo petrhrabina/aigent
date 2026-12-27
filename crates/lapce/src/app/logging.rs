@@ -130,9 +130,10 @@ pub(crate) fn take_logged_errors() -> Vec<String> {
 
 /// The workspace crates whose events go into the log file from DEBUG up, by library name: an
 /// event's target is the path of the module it is logged in, which starts with it.
-const DEBUG_LOGGED_CRATES: [&str; 31] = [
+const DEBUG_LOGGED_CRATES: [&str; 32] = [
     "agent_ui",
     "acp",
+    "markdown_view",
     "markdown",
     "mermaid",
     "lapce",
