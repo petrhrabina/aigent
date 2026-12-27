@@ -85,7 +85,7 @@ impl Directory {
         if let Some(dir) = Self::data_local_directory() {
             let dir = dir.join("logs");
             if !dir.exists() {
-                if let Err(err) = std::fs::create_dir(&dir) {
+                if let Err(err) = std::fs::create_dir_all(&dir) {
                     tracing::error!("{:?}", err);
                 }
             }
@@ -100,7 +100,7 @@ impl Directory {
         if let Some(dir) = Self::data_local_directory() {
             let dir = dir.join("cache");
             if !dir.exists() {
-                if let Err(err) = std::fs::create_dir(&dir) {
+                if let Err(err) = std::fs::create_dir_all(&dir) {
                     tracing::error!("{:?}", err);
                 }
             }
@@ -117,7 +117,7 @@ impl Directory {
         if let Some(dir) = Self::data_local_directory() {
             let dir = dir.join("proxy");
             if !dir.exists() {
-                if let Err(err) = std::fs::create_dir(&dir) {
+                if let Err(err) = std::fs::create_dir_all(&dir) {
                     tracing::error!("{:?}", err);
                 }
             }
@@ -132,7 +132,7 @@ impl Directory {
         if let Some(dir) = Self::data_local_directory() {
             let dir = dir.join("themes");
             if !dir.exists() {
-                if let Err(err) = std::fs::create_dir(&dir) {
+                if let Err(err) = std::fs::create_dir_all(&dir) {
                     tracing::error!("{:?}", err);
                 }
             }
@@ -148,7 +148,7 @@ impl Directory {
         if let Some(dir) = Self::data_local_directory() {
             let dir = dir.join("plugins");
             if !dir.exists() {
-                if let Err(err) = std::fs::create_dir(&dir) {
+                if let Err(err) = std::fs::create_dir_all(&dir) {
                     tracing::error!("{:?}", err);
                 }
             }
@@ -174,7 +174,7 @@ impl Directory {
         if let Some(dir) = Self::data_local_directory() {
             let dir = dir.join("updates");
             if !dir.exists() {
-                if let Err(err) = std::fs::create_dir(&dir) {
+                if let Err(err) = std::fs::create_dir_all(&dir) {
                     tracing::error!("{:?}", err);
                 }
             }
@@ -188,7 +188,7 @@ impl Directory {
         if let Some(dir) = Self::config_directory() {
             let dir = dir.join("queries");
             if !dir.exists() {
-                if let Err(err) = std::fs::create_dir(&dir) {
+                if let Err(err) = std::fs::create_dir_all(&dir) {
                     tracing::error!("{:?}", err);
                 }
             }
@@ -203,7 +203,7 @@ impl Directory {
         if let Some(dir) = Self::data_local_directory() {
             let dir = dir.join("grammars");
             if !dir.exists() {
-                if let Err(err) = std::fs::create_dir(&dir) {
+                if let Err(err) = std::fs::create_dir_all(&dir) {
                     tracing::error!("{:?}", err);
                 }
             }
