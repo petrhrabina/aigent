@@ -23,8 +23,9 @@ regex        = { workspace = true }
 
 lsp-types         = { workspace = true }
 floem_rope        = { workspace = true }
-rpc         = { workspace = true }
+rpc               = { workspace = true }
 floem-editor-core = { workspace = true }
+meta              = { workspace = true }
 
 libloading  = "0.8.1"
 slotmap     = "1.0"
@@ -42,10 +43,4 @@ tree-sitter-json = "0.21.0"
 [features]
 default      = []
 portable     = []
-distribution = []
-
-[build-dependencies]
-anyhow = { workspace = true }
-
-[target.'cfg(not(target_os = "linux"))'.build-dependencies]
-git2 = { workspace = true }
+distribution = ["meta/distribution"]

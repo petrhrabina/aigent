@@ -8,8 +8,13 @@ use anyhow::Result;
 #[derive(Debug)]
 struct ReleaseInfo {
     version: String,
+    // Read by the line printed during compilation only.
+    #[allow(dead_code)]
     branch: String,
 }
+
+/// What the build script of `release_channel` hands over through its `links` key.
+const RELEASE_CHANNEL_BRANCH: &str = "DEP_RELEASE_CHANNEL_BRANCH";
 
 fn main() -> Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
@@ -19,8 +24,7 @@ fn main() -> Result<()> {
         println!("cargo:rerun-if-changed={}", head.display());
     }
     println!("cargo:rerun-if-env-changed=CARGO_PKG_VERSION");
-    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_DISTRIBUTION");
-    println!("cargo:rerun-if-env-changed=RELEASE_TAG_NAME");
+    println!("cargo:rerun-if-env-changed={RELEASE_CHANNEL_BRANCH}");
 
     let release_info = get_info()?;
 
@@ -29,15 +33,13 @@ fn main() -> Result<()> {
 
     let meta_file = Path::new(&env::var("OUT_DIR")?).join("meta.rs");
 
-    let ReleaseInfo { version, branch } = release_info;
+    let ReleaseInfo { version, .. } = release_info;
     let target = env::var("TARGET")?;
 
     #[rustfmt::skip]
     let meta = format!(r#"
-        pub const NAME: &str = "Lapce-{branch}";
         pub const VERSION: &str = "{version}";
         pub const TARGET: &str = "{target}";
-        pub const RELEASE: ReleaseType = ReleaseType::{branch};
     "#);
 
     fs::write(meta_file, meta)?;
@@ -70,36 +72,22 @@ fn get_info() -> Result<ReleaseInfo> {
     // CARGO_PKG_* are always available, even in build scripts
     let cargo_tag = env!("CARGO_PKG_VERSION");
 
-    // For any downstream that complains about us doing magic
-    if env::var("CARGO_FEATURE_DISTRIBUTION").is_ok() {
-        return Ok(ReleaseInfo {
+    // Debug, Nightly or Stable, as the build script of `release_channel` decided.
+    let branch = env::var(RELEASE_CHANNEL_BRANCH)?;
+
+    let release_info = if branch == "Stable" {
+        ReleaseInfo {
             version: cargo_tag.to_string(),
-            branch: String::from("Stable"),
-        });
-    }
-
-    let release_info = {
-        let release_tag = env::var("RELEASE_TAG_NAME").unwrap_or_default();
-
-        if release_tag.starts_with('v') {
-            ReleaseInfo {
-                version: cargo_tag.to_string(),
-                branch: "Stable".to_string(),
-            }
-        } else {
-            #[cfg(not(debug_assertions))]
-            let release = "Nightly";
-            #[cfg(debug_assertions)]
-            let release = "Debug";
-
-            let tag = format!(
-                "{cargo_tag}+{release}.{}",
-                get_head().unwrap_or("unknown".to_string())
-            );
-            ReleaseInfo {
-                version: tag,
-                branch: release.to_string(),
-            }
+            branch,
+        }
+    } else {
+        let tag = format!(
+            "{cargo_tag}+{branch}.{}",
+            get_head().unwrap_or("unknown".to_string())
+        );
+        ReleaseInfo {
+            version: tag,
+            branch,
         }
     };
 

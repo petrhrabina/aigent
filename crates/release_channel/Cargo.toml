@@ -1,0 +1,23 @@
+[package]
+name         = "release_channel"
+description  = "Which kind of Lapce this build is: Debug, Nightly or Stable"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+# Lets the build script hand the channel to the build script of `meta`, as
+# DEP_RELEASE_CHANNEL_BRANCH. No native library is linked.
+links        = "release_channel"
+
+[lib]
+name = "release_channel"
+path = "src/release_channel.rs"
+
+[dependencies]
+strum_macros = { workspace = true }
+
+[features]
+default      = []
+distribution = []

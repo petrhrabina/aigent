@@ -130,7 +130,8 @@ pub(crate) fn take_logged_errors() -> Vec<String> {
 
 /// The workspace crates whose events go into the log file from DEBUG up, by library name: an
 /// event's target is the path of the module it is logged in, which starts with it.
-const DEBUG_LOGGED_CRATES: [&str; 3] = ["lapce", "proxy", "language"];
+const DEBUG_LOGGED_CRATES: [&str; 5] =
+    ["lapce", "proxy", "language", "meta", "release_channel"];
 
 /// The workspace crates whose events go into the log file from the default level (INFO) up,
 /// each with the reason it is not in [`DEBUG_LOGGED_CRATES`]. A workspace crate is in one of
