@@ -670,6 +670,7 @@ impl ProxyRpcHandler {
     fn request(&self, request: ProxyRequest) -> Result<ProxyResponse, RpcError> {
         let (tx, rx) = crossbeam_channel::bounded(1);
         self.request_common(request, ResponseHandler::Chan(tx));
+        // The handler was dropped without an answer, as at a shutdown: the error tells the caller.
         rx.recv().unwrap_or_else(|_| {
             Err(RpcError {
                 code: 0,
