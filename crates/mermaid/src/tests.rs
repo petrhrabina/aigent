@@ -795,3 +795,18 @@ fn writes_sample_svgs_for_inspection() {
         println!("sample written to {}", path.display());
     }
 }
+
+#[test]
+fn only_default_declarations_of_styles_are_removed() {
+    let svg = concat!(
+        "<g style=\"fill:none;transform:none;font-family:&quot;A&quot;;letter-spacing:normal\">",
+        "<g style=\"transform:rotate(3)\"/><text>style=;transform:none;</text></g>",
+    );
+    assert_eq!(
+        outline::strip_default_declarations(svg),
+        concat!(
+            "<g style=\"fill:none;font-family:&quot;A&quot;\">",
+            "<g style=\"transform:rotate(3)\"/><text>style=;transform:none;</text></g>",
+        )
+    );
+}

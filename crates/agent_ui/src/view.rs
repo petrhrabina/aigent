@@ -263,6 +263,7 @@ fn button_style(
     let active = theme.active_background;
     let dim = theme.dim_text;
     let border = theme.border;
+    let plain = theme.button_background;
     s.set_disabled(disabled)
         .padding_horiz(10.0)
         .padding_vert(4.0)
@@ -277,7 +278,12 @@ fn button_style(
             s.hover(|s| s.background(hover))
                 .active(|s| s.background(active))
         })
-        .disabled(|s| s.color(dim).cursor(CursorStyle::Default))
+        // Dim text is not readable on the primary colour.
+        .disabled(|s| {
+            s.color(dim)
+                .cursor(CursorStyle::Default)
+                .apply_if(kind == ButtonKind::Primary, |s| s.background(plain))
+        })
 }
 
 /// A button with a fixed text that is also its accessible name.

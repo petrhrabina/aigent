@@ -7,8 +7,8 @@ use floem::{
     event::listener,
     peniko::Color,
     reactive::{Memo, RwSignal, SignalGet, SignalUpdate, SignalWith},
-    style::CursorStyle,
-    taffy::prelude::auto,
+    style::{CursorStyle, Style},
+    taffy::{Overflow, prelude::auto},
     text::{
         Alignment, Attrs, AttrsList, FamilyOwned, FontStyle, FontWeight,
         LineHeightValue,
@@ -741,15 +741,14 @@ fn image_view(ctx: &Ctx, image: InlineImage) -> AnyView {
                             let (width, height) = (width as f32, height as f32);
                             Img::new(bytes)
                                 .style(move |s| {
-                                    s.width(width)
-                                        .max_width_full()
+                                    shown_scaled(s.width(width))
                                         .aspect_ratio(width / height)
                                 })
                                 .semantics(semantics)
                                 .into_any()
                         }
                         Some(LoadedImage::Svg(svg)) => Svg::new(svg)
-                            .style(|s| s.max_width_full())
+                            .style(shown_scaled)
                             .semantics(semantics)
                             .into_any(),
                         None => {
@@ -970,6 +969,16 @@ fn table_view(ctx: &Ctx, env: &Env, table: &Table) -> AnyView {
         .style(|s| s.max_width_full().min_width(0.0))
         .debug_name("MarkdownTableScroll")
         .into_any()
+}
+
+/// The style of a picture that is scaled down when the view is narrower.
+///
+/// Without the clip the layout counts the natural size of a scaled down picture as overflow, and
+/// the document scrolls further than what it shows.
+pub(crate) fn shown_scaled(s: Style) -> Style {
+    s.max_width_full()
+        .overflow_x(Overflow::Clip)
+        .overflow_y(Overflow::Clip)
 }
 
 fn quote_view(ctx: &Ctx, env: &Env, quote: &BlockQuote) -> AnyView {

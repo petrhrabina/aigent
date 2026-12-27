@@ -14,6 +14,6 @@ floem    = { workspace = true }
 # Only used to read image headers (format and size) before handing the bytes
 # to floem; the decoders are those floem already enables.
 image    = { version = "0.25.1", default-features = false }
-markdown = { path = "../markdown" }
-mermaid  = { path = "../mermaid" }
+markdown = { workspace = true }
+mermaid  = { workspace = true }
 tracing  = { workspace = true }
