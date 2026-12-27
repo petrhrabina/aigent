@@ -120,9 +120,7 @@ The adapter is built by the sibling project `~/code/ade/claude-acp`, into its `d
 folder.
 
 - `task run -- ~/code/some-project` builds and starts Lapce with that folder first in `PATH`,
-  so the default `agent.command` finds the adapter. (The task sets `PATH` through its `env:`.
-  Task lets the shell's value win unless its "env precedence" experiment is on, which
-  `.taskrc.yml` turns on for this repository.)
+  so the default `agent.command` finds the adapter.
 - Or set the command in the settings:
 
   ```toml

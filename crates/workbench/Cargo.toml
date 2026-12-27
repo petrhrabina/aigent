@@ -38,7 +38,6 @@ keypress           = { workspace = true }
 language           = { workspace = true }
 lsp-types          = { workspace = true }
 markdown           = { workspace = true }
-markdown_view      = { workspace = true }
 proxy              = { workspace = true }
 rpc                = { workspace = true }
 serde              = { workspace = true }

@@ -33,9 +33,8 @@ tasks:
       První překlad trvá několik minut, další jsou rychlé.
       --wait drží Lapce v popředí (log v terminálu), --new otevře vždy nové okno.
       Do PATH přidá adaptér claude-agent-acp ze sousedního projektu claude-acp (panel Agent).
-    env:
-      PATH: '{{.HOME}}/code/ade/claude-acp/dist-bin:{{.PATH}}'
-    cmd: cargo run --profile fastdev --bin lapce -- --wait --new {{.CLI_ARGS}}
+    # Task's `env:` cannot change PATH: the shell's own value wins over it.
+    cmd: PATH="{{.HOME}}/code/ade/claude-acp/dist-bin:$PATH" cargo run --profile fastdev --bin lapce -- --wait --new {{.CLI_ARGS}}
 
   build:
     desc: Přeloží debug build do target/fastdev (bez spuštění)

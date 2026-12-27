@@ -3565,6 +3565,8 @@ dependencies = [
 name = "lapce"
 version = "0.4.6"
 dependencies = [
+ "acp",
+ "agent_ui",
  "anyhow",
  "app_types",
  "backtrace",
@@ -6377,6 +6379,7 @@ dependencies = [
 name = "settings"
 version = "0.4.6"
 dependencies = [
+ "agent",
  "alacritty_terminal",
  "app_types",
  "config",
@@ -9423,6 +9426,7 @@ name = "workbench"
 version = "0.4.6"
 dependencies = [
  "Inflector",
+ "agent_ui",
  "alacritty_terminal",
  "anyhow",
  "app_types",

@@ -161,12 +161,11 @@ fn the_next_start_without_a_command_runs_the_one_before() {
     // A start without a command runs the command of the start before it.
     // The first agent is stopped for the second, whose session is new.
     backend.start(AgentStart::new(&folder));
-    let second = wait_for(&events, "the second start", |event| match event {
+    wait_for(&events, "the second start", |event| match event {
         AgentEvent::Started { .. } => Some(()),
         AgentEvent::StartFailed { message } => panic!("start failed: {message}"),
         _ => None,
     });
-    let _: () = second;
     assert_eq!(
         session(&events),
         first,

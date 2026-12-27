@@ -1,4 +1,0 @@
-# Lets a task's `env:` replace a variable the shell already has. Without it Task keeps the
-# shell's value, so the `run` task could not put the agent adapter's directory in PATH.
-experiments:
-  ENV_PRECEDENCE: 1
