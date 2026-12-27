@@ -256,6 +256,8 @@ pub struct Doc {
     /// Its tree is of the text at its revision, which an edit leaves behind. Its styles go along with
     /// each edit.
     pub syntax: RwSignal<Syntax>,
+    /// The language of `syntax`, which changes with each edit while this does not.
+    language: RwSignal<LapceLanguage>,
     parses: Rc<RefCell<Parses>>,
     semantic_styles: RwSignal<Option<Spans<Style>>>,
     /// Inlay hints for the document
@@ -319,6 +321,7 @@ impl Doc {
             scope: cx,
             buffer_id: BufferId::next(),
             buffer: cx.create_rw_signal(Buffer::new("")),
+            language: cx.create_rw_signal(syntax.language),
             syntax: cx.create_rw_signal(syntax),
             line_styles: Rc::new(RefCell::new(HashMap::new())),
             parser: Rc::new(RefCell::new(BracketParser::new(
@@ -379,6 +382,7 @@ impl Doc {
             buffer_id: BufferId::next(),
             buffer: cx.create_rw_signal(Buffer::new("")),
             syntax: cx.create_rw_signal(Syntax::plaintext()),
+            language: cx.create_rw_signal(LapceLanguage::PlainText),
             line_styles: Rc::new(RefCell::new(HashMap::new())),
             parser: Rc::new(RefCell::new(BracketParser::new(
                 String::new(),
@@ -468,6 +472,7 @@ impl Doc {
             scope: cx,
             buffer_id: BufferId::next(),
             buffer: cx.create_rw_signal(Buffer::new("")),
+            language: cx.create_rw_signal(syntax.language),
             syntax: cx.create_rw_signal(syntax),
             line_styles: Rc::new(RefCell::new(HashMap::new())),
             parser: Rc::new(RefCell::new(BracketParser::new(
@@ -553,9 +558,23 @@ impl Doc {
         self.syntax.read_only()
     }
 
+    /// The language of the document. Unlike [`Self::syntax`] it does not change with an edit.
+    pub fn language(&self) -> ReadSignal<LapceLanguage> {
+        self.language.read_only()
+    }
+
+    /// Takes `syntax`, and its language when that is another one.
+    fn replace_syntax(&self, syntax: Syntax) {
+        let language = syntax.language;
+        self.syntax.set(syntax);
+        if self.language.get_untracked() != language {
+            self.language.set(language);
+        }
+    }
+
     pub fn set_syntax(&self, syntax: Syntax) {
         Effect::batch(|| {
-            self.syntax.set(syntax);
+            self.replace_syntax(syntax);
             if self.semantic_styles.with_untracked(|s| s.is_none()) {
                 self.clear_style_cache();
             }
@@ -565,7 +584,7 @@ impl Doc {
 
     /// Set the syntax highlighting this document should use.
     pub fn set_language(&self, language: LapceLanguage) {
-        self.syntax.set(Syntax::from_language(language));
+        self.replace_syntax(Syntax::from_language(language));
     }
 
     /// Goes on as the file at `path`, whose name can be that of another language.
@@ -1141,7 +1160,7 @@ impl Doc {
         let syntax = self.parses.borrow_mut().ended(parsed);
         let is_of_the_text = rev == self.rev();
         if let Some(syntax) = syntax {
-            self.syntax.set(syntax);
+            self.replace_syntax(syntax);
             if is_of_the_text {
                 self.do_bracket_colorization();
                 self.clear_sticky_headers_cache();

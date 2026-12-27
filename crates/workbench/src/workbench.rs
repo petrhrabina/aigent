@@ -15,6 +15,8 @@ pub mod markdown_preview;
 pub mod palette;
 pub mod panel;
 pub mod plugin;
+mod preview_state;
+mod preview_toggle;
 pub mod proxy;
 pub mod rename;
 pub mod settings;

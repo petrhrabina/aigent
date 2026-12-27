@@ -17,6 +17,7 @@ smart-tab = true
 tab-width = 4
 show-tab = true
 show-bread-crumbs = true
+show-markdown-preview = false
 scroll-beyond-last-line = true
 cursor-surrounding-lines = 1
 wrap-style = "editor-width"

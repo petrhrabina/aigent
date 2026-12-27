@@ -176,6 +176,7 @@ pub fn flatten(inlines: &[Inline], footnotes: &FootnoteNumbers) -> Vec<Segment> 
         segments: Vec::new(),
         current: InlineText::default(),
         actions: Vec::new(),
+        row_ended: false,
     };
     flattener.walk(inlines, InlineStyle::default(), None);
     flattener.finish_text();
@@ -231,6 +232,9 @@ struct Flattener<'a> {
     /// a run indexes this list; [`Self::finish_text`] turns it into an index
     /// into the links of the finished text.
     actions: Vec<LinkAction>,
+    /// Whether a line break follows the images shown last: it ends their row
+    /// and is not a line of the text after them.
+    row_ended: bool,
 }
 
 impl Flattener<'_> {
@@ -291,8 +295,19 @@ impl Flattener<'_> {
                     }
                     self.walk(children, style, link);
                 }
+                // A line does not start with the space.
+                Inline::SoftBreak if self.current.text.is_empty() => {}
                 Inline::SoftBreak => self.current.push(" ", style),
-                Inline::HardBreak => self.current.push("\n", style),
+                Inline::HardBreak => {
+                    let after_images = self.current.is_blank()
+                        && matches!(self.segments.last(), Some(Segment::Images(_)));
+                    if after_images && !self.row_ended {
+                        self.row_ended = true;
+                        self.current = InlineText::default();
+                    } else {
+                        self.current.push("\n", style);
+                    }
+                }
                 Inline::Link(target) => {
                     let target = Rc::new(target.clone());
                     let style =
@@ -332,9 +347,9 @@ impl Flattener<'_> {
     }
 
     fn push_image(&mut self, image: InlineImage) {
-        // A line break between two images puts them in two rows.
+        let same_row = !std::mem::take(&mut self.row_ended);
         if self.current.is_blank()
-            && !self.current.text.contains('\n')
+            && same_row
             && let Some(Segment::Images(images)) = self.segments.last_mut()
         {
             self.current = InlineText::default();
@@ -346,6 +361,7 @@ impl Flattener<'_> {
     }
 
     fn finish_text(&mut self) {
+        self.row_ended = false;
         let mut text = std::mem::take(&mut self.current);
         text.trim_end();
         let mut open: Option<usize> = None;

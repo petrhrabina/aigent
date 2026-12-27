@@ -465,3 +465,122 @@ pub fn an_untitled_markdown_document_has_a_preview() {
         has_node(o, "Heading \"Untitled Heading Two\"")
     });
 }
+
+const TOGGLE: &str = "Button \"Toggle Markdown Preview\"";
+
+/// Runs the timers that are due: the preview shown on its own comes with one.
+fn follow(lapce: &mut Lapce) {
+    lapce.settle();
+    pass_time(lapce, 1);
+}
+
+/// Opens `name` to stay, with the preview shown on its own beside it.
+fn open_with_preview(lapce: &mut Lapce, name: &str) {
+    lapce.click_node(&format!("Label value=\"{name}\""));
+    follow(lapce);
+    lapce.click_node("MultilineTextInput");
+    lapce.run_command("Go to Location");
+}
+
+pub fn the_button_shows_and_hides_the_markdown_preview() {
+    let mut lapce = Lapce::start(fixture());
+    open_confirmed(&mut lapce, "b.txt");
+    assert!(
+        !has_node(&lapce.snapshot(), TOGGLE),
+        "only Markdown has a preview"
+    );
+    open_confirmed(&mut lapce, "a.md");
+    lapce.click_node(TOGGLE);
+    let outline = lapce.wait_for("the preview's tab", |o| has_node(o, PREVIEW_TAB));
+    assert_eq!(tab_groups(&outline), 2, "beside its source: {outline}");
+    assert_eq!(
+        count_nodes(&outline, TOGGLE),
+        2,
+        "in both groups: {outline}"
+    );
+    lapce.click_node(TOGGLE);
+    let outline = lapce.wait_for("no preview", |o| !has_node(o, PREVIEW_TAB));
+    assert_eq!(tab_groups(&outline), 1, "{outline}");
+    assert!(has_node(&outline, "Tab \"a.md\""), "{outline}");
+    // It was closed by the user, and the setting is off.
+    follow(&mut lapce);
+    assert!(!has_node(&lapce.snapshot(), PREVIEW_TAB));
+}
+
+pub fn the_button_of_a_markdown_preview_goes_back_to_its_source() {
+    let mut lapce = Lapce::start(fixture());
+    // In the group of the source, in front of it.
+    open_preview(&mut lapce, "Open Markdown Preview");
+    lapce.click_node(TOGGLE);
+    let outline = lapce.wait_for("no preview", |o| !has_node(o, PREVIEW_TAB));
+    assert!(has_node(&outline, "MultilineTextInput"), "{outline}");
+
+    // Without an editor of the source, one is opened.
+    lapce.run_command("Open Markdown Preview to the Side");
+    lapce.wait_for("the preview's tab", |o| has_node(o, PREVIEW_TAB));
+    with_first_tab(&mut lapce, |tab| {
+        tab.main_split.editor_tab_child_close_active();
+    });
+    lapce.wait_for("the source's tab gone", |o| !has_node(o, "Tab \"a.md\""));
+    lapce.click_node(TOGGLE);
+    let outline = lapce.wait_for("the source again", |o| {
+        has_node(o, "Tab \"a.md\"") && !has_node(o, PREVIEW_TAB)
+    });
+    assert_eq!(tab_groups(&outline), 1, "{outline}");
+    assert!(
+        has_node(&outline, "MultilineTextInput value=\"# Title One"),
+        "{outline}"
+    );
+}
+
+pub fn a_setting_shows_the_preview_of_the_active_markdown_file() {
+    const OTHER_PREVIEW: &str = "Tab \"Preview other.md\"";
+    let settings = "[editor]\nshow-markdown-preview = true\n";
+    let mut lapce = Lapce::start(fixture().settings(settings));
+    open_confirmed(&mut lapce, "b.txt");
+    follow(&mut lapce);
+    assert_eq!(tab_groups(&lapce.snapshot()), 1);
+
+    lapce.click_node("Label value=\"a.md\"");
+    follow(&mut lapce);
+    let outline =
+        lapce.wait_for("the preview of a.md", |o| has_node(o, PREVIEW_TAB));
+    assert_eq!(tab_groups(&outline), 2, "{outline}");
+    // The file stays the active one.
+    let active = crate::tests::read_first_tab(&lapce, |tab| {
+        use floem::reactive::SignalGet;
+        tab.main_split.active_editor.get_untracked().is_some()
+    });
+    assert!(active, "{outline}");
+    open_with_preview(&mut lapce, "a.md");
+
+    // One preview goes from file to file.
+    open_with_preview(&mut lapce, "other.md");
+    let outline =
+        lapce.wait_for("the preview of other.md", |o| has_node(o, OTHER_PREVIEW));
+    assert!(!has_node(&outline, PREVIEW_TAB), "{outline}");
+    assert_eq!(tab_groups(&outline), 2, "{outline}");
+
+    // What the user closes stays closed while the file is open.
+    lapce.click_node(TOGGLE);
+    lapce.wait_for("no preview", |o| !has_node(o, OTHER_PREVIEW));
+    lapce.click_node("Tab \"a.md\"");
+    follow(&mut lapce);
+    lapce.wait_for("the preview of a.md again", |o| has_node(o, PREVIEW_TAB));
+    lapce.click_node("Tab \"other.md\"");
+    follow(&mut lapce);
+    let outline = lapce.snapshot();
+    assert!(!has_node(&outline, OTHER_PREVIEW), "{outline}");
+
+    // The preview closes with its file.
+    lapce.click_node("Tab \"a.md\"");
+    follow(&mut lapce);
+    with_first_tab(&mut lapce, |tab| {
+        tab.main_split.editor_tab_child_close_active();
+    });
+    follow(&mut lapce);
+    let outline = lapce.wait_for("a.md and its preview gone", |o| {
+        !has_node(o, "Tab \"a.md\"") && !has_node(o, PREVIEW_TAB)
+    });
+    assert_eq!(tab_groups(&outline), 1, "{outline}");
+}

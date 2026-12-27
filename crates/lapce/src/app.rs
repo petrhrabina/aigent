@@ -19,7 +19,7 @@ pub use app_types::window::{AppCommand, AppInfo};
 use clap::Parser;
 use floem::{
     IntoView, ParentView, View,
-    accesskit::Role,
+    accesskit::{Role, Toggled},
     event::{EventPropagation, listener},
     menu::Menu,
     peniko::kurbo::{Point, Rect, Size},
@@ -1254,6 +1254,72 @@ fn editor_tab_header(
             })
     };
 
+    let preview_shown = {
+        let main_split = window_tab_data.main_split.clone();
+        Memo::new(move |_| main_split.markdown_preview_shown(editor_tab_id))
+    };
+    // Only built for what has a preview, so that other tabs do no work for it.
+    let has_preview = Memo::new(move |_| preview_shown.get().is_some());
+    let preview_button = {
+        let main_split = window_tab_data.main_split.clone();
+        move || {
+            let main_split = main_split.clone();
+            clickable_icon_with_state(
+                || LapceIcons::OPEN_PREVIEW,
+                move || main_split.toggle_markdown_preview(editor_tab_id),
+                move || preview_shown.get() == Some(true),
+                || false,
+                || "Toggle Markdown Preview",
+                move |node| {
+                    node.set_toggled(if preview_shown.get() == Some(true) {
+                        Toggled::True
+                    } else {
+                        Toggled::False
+                    });
+                },
+                config,
+            )
+            .style(|s| s.margin_left(6.0))
+            .into_any()
+        }
+    };
+    let split_and_close_buttons = move || {
+        [
+            clickable_icon(
+                || LapceIcons::SPLIT_HORIZONTAL,
+                move || {
+                    let editor_tab_id =
+                        editor_tab.with_untracked(|t| t.editor_tab_id);
+                    internal_command.send(InternalCommand::Split {
+                        direction: SplitDirection::Vertical,
+                        editor_tab_id,
+                    });
+                },
+                || false,
+                || false,
+                || "Split Horizontally",
+                config,
+            )
+            .style(|s| s.margin_left(6.0))
+            .into_any(),
+            clickable_icon(
+                || LapceIcons::CLOSE,
+                move || {
+                    let editor_tab_id =
+                        editor_tab.with_untracked(|t| t.editor_tab_id);
+                    internal_command
+                        .send(InternalCommand::EditorTabClose { editor_tab_id });
+                },
+                || false,
+                || false,
+                || "Close All",
+                config,
+            )
+            .style(|s| s.margin_horiz(6.0))
+            .into_any(),
+        ]
+    };
+
     let content_size = RwSignal::new(Size::ZERO);
     let scroll_offset = RwSignal::new(Rect::ZERO);
     Stack::new()
@@ -1406,43 +1472,16 @@ fn editor_tab_header(
                                     )
                             }),
                         Stack::new()
-                            .children((
-                                clickable_icon(
-                                    || LapceIcons::SPLIT_HORIZONTAL,
-                                    move || {
-                                        let editor_tab_id = editor_tab
-                                            .with_untracked(|t| t.editor_tab_id);
-                                        internal_command.send(
-                                            InternalCommand::Split {
-                                                direction: SplitDirection::Vertical,
-                                                editor_tab_id,
-                                            },
-                                        );
-                                    },
-                                    || false,
-                                    || false,
-                                    || "Split Horizontally",
-                                    config,
-                                )
-                                .style(|s| s.margin_left(6.0)),
-                                clickable_icon(
-                                    || LapceIcons::CLOSE,
-                                    move || {
-                                        let editor_tab_id = editor_tab
-                                            .with_untracked(|t| t.editor_tab_id);
-                                        internal_command.send(
-                                            InternalCommand::EditorTabClose {
-                                                editor_tab_id,
-                                            },
-                                        );
-                                    },
-                                    || false,
-                                    || false,
-                                    || "Close All",
-                                    config,
-                                )
-                                .style(|s| s.margin_horiz(6.0)),
-                            ))
+                            .children_from(
+                                move || has_preview.get(),
+                                move |has_preview| {
+                                    has_preview
+                                        .then(&preview_button)
+                                        .into_iter()
+                                        .chain(split_and_close_buttons())
+                                        .collect::<Vec<_>>()
+                                },
+                            )
                             .on_event_stop(
                                 floem::event::listener::LayoutChanged,
                                 move |_, e| {

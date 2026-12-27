@@ -228,6 +228,8 @@ pub struct TableCell {
     /// The content of a cell of an HTML table that is more than a line of
     /// text; `content` is empty then.
     pub blocks: Vec<Block>,
+    /// The alignment of this cell alone, given with HTML.
+    pub alignment: Alignment,
     /// Where the cell sits in the source.
     pub span: SourceSpan,
 }

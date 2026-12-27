@@ -875,6 +875,13 @@ impl WindowTabData {
             OpenMarkdownPreviewToTheSide => {
                 self.main_split.open_markdown_preview(true);
             }
+            ToggleMarkdownPreview => {
+                if let Some(group) =
+                    self.main_split.active_editor_tab.get_untracked()
+                {
+                    self.main_split.toggle_markdown_preview(group);
+                }
+            }
             OpenKeyboardShortcutsFile => {
                 if let Some(path) = LapceConfig::keymaps_file() {
                     self.main_split.jump_to_location(
