@@ -3,7 +3,6 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
-    time::Duration,
 };
 
 pub use app_types::{
@@ -11,7 +10,6 @@ pub use app_types::{
     split::{SplitDirection, SplitMoveDirection, TabCloseKind},
 };
 use floem::{
-    Timer,
     file::{FileDialog, FileInfo},
     peniko::kurbo::{Point, Rect, Vec2},
     reactive::{Effect, Memo, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
@@ -38,8 +36,8 @@ use rpc::{
     proxy::ProxyResponse,
 };
 use serde_json::Value;
-use tracing::{Level, event};
 
+pub use crate::editor::editors::{Editors, UnsavedText};
 use crate::editor_tab::EditorTabInfoExt;
 use crate::{
     alert::AlertButton,
@@ -62,6 +60,7 @@ use crate::{
     panel::implementation_view::ReferencesRoot,
     window_tab::{CommonData, Focus, WindowTabData},
 };
+pub use ui::dispose::dispose_after_update;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SplitContent {
@@ -206,156 +205,6 @@ impl SplitData {
     pub fn content_index(&self, content: &SplitContent) -> Option<usize> {
         self.children.iter().position(|(_, c)| c == content)
     }
-}
-
-/// All the editors in a main split
-#[derive(Clone, Copy)]
-pub struct Editors(pub RwSignal<im::HashMap<EditorId, EditorData>>);
-impl Editors {
-    fn new(cx: Scope) -> Self {
-        Self(cx.create_rw_signal(im::HashMap::new()))
-    }
-
-    /// Add an editor to the editors.
-    /// Returns the id of the editor.
-    pub fn insert(&self, editor: EditorData) -> EditorId {
-        let id = editor.id();
-        self.0.update(|editors| {
-            if editors.insert(id, editor).is_some() {
-                event!(Level::WARN, "Inserted EditorId that already exists");
-            }
-        });
-
-        id
-    }
-
-    pub fn insert_with_id(&self, id: EditorId, editor: EditorData) {
-        self.0.update(|editors| {
-            editors.insert(id, editor);
-        });
-    }
-
-    pub fn new_local(&self, cx: Scope, common: Rc<CommonData>) -> EditorId {
-        let editor = EditorData::new_local(cx, *self, common);
-
-        self.insert(editor)
-    }
-
-    /// Equivalent to [`Self::new_local`], but immediately gets the created editor.
-    pub fn make_local(&self, cx: Scope, common: Rc<CommonData>) -> EditorData {
-        let id = self.new_local(cx, common);
-        self.editor_untracked(id).unwrap()
-    }
-
-    pub fn new_from_doc(
-        &self,
-        cx: Scope,
-        doc: Rc<Doc>,
-        editor_tab_id: Option<EditorTabId>,
-        diff_editor_id: Option<(EditorTabId, DiffEditorId)>,
-        confirmed: Option<RwSignal<bool>>,
-        common: Rc<CommonData>,
-    ) -> EditorId {
-        let editor = EditorData::new_doc(
-            cx,
-            doc,
-            editor_tab_id,
-            diff_editor_id,
-            confirmed,
-            common,
-        );
-
-        self.insert(editor)
-    }
-
-    /// Equivalent to [`Self::new_editor_doc`], but immediately gets the created editor.
-    pub fn make_from_doc(
-        &self,
-        cx: Scope,
-        doc: Rc<Doc>,
-        editor_tab_id: Option<EditorTabId>,
-        diff_editor_id: Option<(EditorTabId, DiffEditorId)>,
-        confirmed: Option<RwSignal<bool>>,
-        common: Rc<CommonData>,
-    ) -> EditorData {
-        let id = self.new_from_doc(
-            cx,
-            doc,
-            editor_tab_id,
-            diff_editor_id,
-            confirmed,
-            common,
-        );
-        self.editor_untracked(id).unwrap()
-    }
-
-    /// Copy an existing editor which is inserted into [`Editors`]
-    pub fn copy(
-        &self,
-        editor_id: EditorId,
-        cx: Scope,
-        editor_tab_id: Option<EditorTabId>,
-        diff_editor_id: Option<(EditorTabId, DiffEditorId)>,
-        confirmed: Option<RwSignal<bool>>,
-    ) -> Option<EditorId> {
-        let editor = self.editor_untracked(editor_id)?;
-        let new_editor = editor.copy(cx, editor_tab_id, diff_editor_id, confirmed);
-
-        Some(self.insert(new_editor))
-    }
-
-    pub fn make_copy(
-        &self,
-        editor_id: EditorId,
-        cx: Scope,
-        editor_tab_id: Option<EditorTabId>,
-        diff_editor_id: Option<(EditorTabId, DiffEditorId)>,
-        confirmed: Option<RwSignal<bool>>,
-    ) -> Option<EditorData> {
-        let editor_id =
-            self.copy(editor_id, cx, editor_tab_id, diff_editor_id, confirmed)?;
-        self.editor_untracked(editor_id)
-    }
-
-    pub fn remove(&self, id: EditorId) -> Option<EditorData> {
-        self.0.try_update(|editors| editors.remove(&id)).unwrap()
-    }
-
-    pub fn contains_untracked(&self, id: EditorId) -> bool {
-        self.0.with_untracked(|editors| editors.contains_key(&id))
-    }
-
-    /// Get the editor (tracking the signal)
-    pub fn editor(&self, id: EditorId) -> Option<EditorData> {
-        self.0.with(|editors| editors.get(&id).cloned())
-    }
-
-    /// Get the editor (not tracking the signal)
-    pub fn editor_untracked(&self, id: EditorId) -> Option<EditorData> {
-        self.0.with_untracked(|editors| editors.get(&id).cloned())
-    }
-
-    pub fn with_editors<O>(
-        &self,
-        f: impl FnOnce(&im::HashMap<EditorId, EditorData>) -> O,
-    ) -> O {
-        self.0.with(f)
-    }
-
-    pub fn with_editors_untracked<O>(
-        &self,
-        f: impl FnOnce(&im::HashMap<EditorId, EditorData>) -> O,
-    ) -> O {
-        self.0.with_untracked(f)
-    }
-}
-
-/// The text of a document that a session kept, since it was not saved.
-pub struct UnsavedText {
-    pub text: String,
-    pub was_on_disk: bool,
-    /// What was on disk when the text was read from it or last saved, if the session says so.
-    pub text_from: Option<DiskStamp>,
 }
 
 #[derive(Clone)]
@@ -3307,31 +3156,6 @@ fn start_of(diagnostic: &EditorDiagnostic) -> EditorPosition {
     match diagnostic.range {
         Some((start, _)) => EditorPosition::Offset(start),
         None => EditorPosition::Position(diagnostic.diagnostic.range.start),
-    }
-}
-
-thread_local! {
-    /// Scopes waiting for [`dispose_after_update`], in the order given.
-    static ENDING: std::cell::RefCell<Vec<Scope>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// Disposes `scope` once the current update has finished: after the views removed with it and
-/// after the effects that rerun on its removal, which still read its signals until then.
-/// Disposing it earlier stops those readers, and floem reports each one. Scopes given in one
-/// update are disposed together, in the order given, since a later one's signals may be read
-/// by an earlier one's effects: views clean up children first, so pass a scope from the view
-/// that reads it.
-pub fn dispose_after_update(scope: Scope) {
-    let first = ENDING.with_borrow_mut(|ending| {
-        ending.push(scope);
-        ending.len() == 1
-    });
-    if first {
-        Timer::after(Duration::ZERO, || {
-            for scope in ENDING.take() {
-                scope.dispose();
-            }
-        });
     }
 }
 

@@ -1,3 +1,4 @@
+pub mod dispose;
 pub mod focus_target;
 pub mod focus_text;
 pub mod keyed_stack;

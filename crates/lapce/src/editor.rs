@@ -107,9 +107,11 @@ pub mod diff_counts;
 pub mod diff_lines;
 pub mod diff_rows;
 pub mod diff_scroll;
+pub mod editors;
 pub mod first_line;
 pub mod gutter;
 pub use app_types::{editor_location as location, session::EditorInfo};
+pub mod symbol;
 pub mod view;
 
 #[derive(Clone, Debug)]
