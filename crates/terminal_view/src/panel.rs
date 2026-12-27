@@ -15,7 +15,7 @@ use rpc::{
 
 use crate::{data::TerminalData, tab::TerminalTabData};
 use app_types::{
-    focus::Focus, id::TerminalTabId, panel::kind::PanelKind,
+    answer::log_no_answer, focus::Focus, id::TerminalTabId, panel::kind::PanelKind,
     workspace::LapceWorkspace,
 };
 use common::CommonData;
@@ -539,7 +539,11 @@ impl TerminalPanelData {
                 Ok(configs) => configs.configs.into_iter().find(|x| x.name == name),
                 Err(err) => {
                     // todo show message window
-                    tracing::error!("deser fail {:?}", err);
+                    tracing::warn!(
+                        "the configurations in .lapce/run.toml are not understood, \
+                         {name:?} is not run: {}",
+                        settings::toml_error(&err)
+                    );
                     None
                 }
             });
@@ -817,6 +821,11 @@ impl TerminalPanelData {
                             .map(|v| v.children_expanded_count + 1)
                             .sum::<usize>();
                     });
+                } else {
+                    log_no_answer(
+                        "the variables of a frame being debugged",
+                        &result,
+                    );
                 }
             });
 

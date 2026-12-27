@@ -1,7 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     str::FromStr,
     sync::Arc,
@@ -77,6 +77,7 @@ use crate::{
     editors::Editors,
 };
 use app_types::{
+    answer::{log_no_answer, log_request_error},
     editor_tab::EditorTabChild,
     focus::Focus,
     id::{DiffEditorId, EditorTabId},
@@ -114,6 +115,23 @@ pub mod symbol;
 pub mod text_area;
 pub mod text_input;
 pub mod view;
+
+/// Logs why `file` was not formatted.
+fn log_not_formatted(
+    file: &Path,
+    answer: &Result<Result<ProxyResponse, RpcError>, RecvTimeoutError>,
+) {
+    match answer {
+        Ok(answer) => log_no_answer(format_args!("formatting {file:?}"), answer),
+        Err(RecvTimeoutError::Timeout) => tracing::warn!(
+            "{file:?} is not formatted, the language server took more than a second"
+        ),
+        // The proxy has shut down.
+        Err(RecvTimeoutError::Disconnected) => {
+            tracing::debug!("{file:?} is not formatted, the proxy has ended")
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub enum InlineFindDirection {
@@ -376,6 +394,7 @@ impl EditorData {
     /// hold such an editor.
     pub fn try_doc_untracked(&self) -> Option<Rc<Doc>> {
         let doc: Rc<dyn ::std::any::Any> = self.editor.try_doc_untracked()?;
+        // Always a `Doc`, as in `doc`.
         doc.downcast().ok()
     }
 
@@ -1314,6 +1333,14 @@ impl EditorData {
             path.clone(),
             position,
             move |result| {
+                if let Err(err) = &result {
+                    log_request_error(
+                        format_args!(
+                            "the definition of what is at {position:?} of {path:?}"
+                        ),
+                        err,
+                    );
+                }
                 if let Ok(ProxyResponse::GetDefinitionResponse {
                     definition, ..
                 }) = result
@@ -1327,15 +1354,15 @@ impl EditorData {
                             }
                         }
                         GotoDefinitionResponse::Link(location_links) => {
-                            let location_link = location_links[0].clone();
-                            Some(Location {
-                                uri: location_link.target_uri,
-                                range: location_link.target_selection_range,
+                            location_links.into_iter().next().map(|link| Location {
+                                uri: link.target_uri,
+                                range: link.target_selection_range,
                             })
                         }
                     }
                 {
                     if location.range.start == start_position {
+                        let file = path.clone();
                         proxy.get_references(
                             path.clone(),
                             position,
@@ -1367,6 +1394,14 @@ impl EditorData {
                                             references,
                                         ));
                                     }
+                                } else {
+                                    log_no_answer(
+                                        format_args!(
+                                            "the references of what is at \
+                                             {position:?} of {file:?}"
+                                        ),
+                                        &result,
+                                    );
                                 }
                             },
                         );
@@ -1412,7 +1447,7 @@ impl EditorData {
         };
 
         if let Err(err) = item.apply(self) {
-            tracing::error!("{:?}", err);
+            tracing::warn!("the inline completion could not be put in: {err:#}");
         }
     }
 
@@ -1518,6 +1553,7 @@ impl EditorData {
             },
         );
 
+        let file = path.clone();
         self.common.proxy.get_inline_completions(
             path,
             position,
@@ -1535,7 +1571,13 @@ impl EditorData {
                             }
                         })
                     }
-                    _ => None,
+                    res => {
+                        log_no_answer(
+                            format_args!("the inline completions of {file:?}"),
+                            &res,
+                        );
+                        None
+                    }
                 });
             },
         );
@@ -1575,9 +1617,7 @@ impl EditorData {
                     {
                         return;
                     }
-                    if let Err(err) = editor.apply_completion_item(&item) {
-                        tracing::error!("{:?}", err);
-                    }
+                    editor.put_in_completion(&item);
                 });
                 self.common.proxy.completion_resolve(
                     item.plugin_id,
@@ -1590,14 +1630,31 @@ impl EditorData {
                             {
                                 *item
                             } else {
+                                // Put in as the list of completions had it.
+                                log_no_answer(
+                                    format_args!(
+                                        "the details of the completion {:?}",
+                                        item.item.label
+                                    ),
+                                    &result,
+                                );
                                 item.item.clone()
                             };
                         send(item);
                     },
                 );
-            } else if let Err(err) = self.apply_completion_item(&item.item) {
-                tracing::error!("{:?}", err);
+            } else {
+                self.put_in_completion(&item.item);
             }
+        }
+    }
+
+    fn put_in_completion(&self, item: &CompletionItem) {
+        if let Err(err) = self.apply_completion_item(item) {
+            tracing::warn!(
+                "the completion {:?} could not be put in: {err:#}",
+                item.label
+            );
         }
     }
 
@@ -2006,8 +2063,10 @@ impl EditorData {
             self.do_text_edit(edits);
         } else {
             let db = LapceDb::global();
-            if let Ok(info) = db.get_doc_info(&self.common.workspace, &location.path)
-            {
+            if let Some(info) = db::stored(
+                "the place in a file it was left at",
+                db.get_doc_info(&self.common.workspace, &location.path),
+            ) {
                 self.go_to_position(
                     EditorPosition::Offset(info.cursor_offset),
                     Some(Vec2::new(info.scroll_offset.0, info.scroll_offset.1)),
@@ -2134,6 +2193,7 @@ impl EditorData {
             },
         );
 
+        let file = path.clone();
         self.common.proxy.get_code_actions(
             path,
             position,
@@ -2144,7 +2204,15 @@ impl EditorData {
                         plugin_id,
                         resp,
                     }) => Some((plugin_id, resp)),
-                    _ => None,
+                    result => {
+                        log_no_answer(
+                            format_args!(
+                                "the code actions at {position:?} of {file:?}"
+                            ),
+                            &result,
+                        );
+                        None
+                    }
                 });
             },
         );
@@ -2268,12 +2336,15 @@ impl EditorData {
     ) {
         let rev = self.doc().rev();
         let editor = self.clone();
+        let file = path.clone();
         let send = self.scope.create_sender(move |result| {
             if let Ok(Ok(ProxyResponse::GetDocumentFormatting { edits })) = result {
                 let current_rev = editor.doc().rev();
                 if current_rev == rev {
                     editor.edit_without_caret(|| editor.do_text_edit(&edits));
                 }
+            } else {
+                log_not_formatted(&file, &result);
             }
             editor.doc().write(by, over, after);
         });
@@ -2294,9 +2365,11 @@ impl EditorData {
         let (tx, rx) = crossbeam_channel::bounded(1);
         let proxy = self.common.proxy.clone();
         std::thread::spawn(move || {
+            let file = path.clone();
             proxy.get_document_formatting(path, move |result| {
-                if let Err(err) = tx.send(result) {
-                    tracing::error!("{:?}", err);
+                if tx.send(result).is_err() {
+                    // Reported when the time ran out.
+                    tracing::debug!("the formatting of {file:?} came too late");
                 }
             });
             let result = rx.recv_timeout(Duration::from_secs(1));
@@ -2312,6 +2385,7 @@ impl EditorData {
 
         if let DocContent::File { path, .. } = content {
             let editor = self.clone();
+            let file = path.clone();
             let send = self.scope.create_sender(move |result| {
                 if let Ok(Ok(ProxyResponse::GetDocumentFormatting { edits })) =
                     result
@@ -2320,6 +2394,8 @@ impl EditorData {
                     if current_rev == rev {
                         editor.do_text_edit(&edits);
                     }
+                } else {
+                    log_not_formatted(&file, &result);
                 }
             });
 
@@ -2587,6 +2663,14 @@ impl EditorData {
                     start,
                     position,
                 });
+            } else {
+                log_no_answer(
+                    format_args!(
+                        "whether what is at {position:?} of {local_path:?} can be \
+                         renamed"
+                    ),
+                    &result,
+                );
             }
         });
         self.common
@@ -2727,6 +2811,11 @@ impl EditorData {
                         FindHintRs::MatchWithoutLocation => {}
                         FindHintRs::Match(location) => {
                             let Ok(path) = location.uri.to_file_path() else {
+                                tracing::warn!(
+                                    "the place {} of an inlay hint is no file and is \
+                                     not opened",
+                                    location.uri
+                                );
                                 return;
                             };
                             self.common.internal_command.send(
@@ -3055,6 +3144,7 @@ impl EditorData {
         let hover_data = self.common.hover.clone();
         let editor_id = self.id();
         let buffer_id = doc.buffer_id;
+        let file = path.clone();
         let send = self.scope.create_sender(move |resp| {
             if let Ok(ProxyResponse::HoverResponse { hover, .. }) = resp {
                 hover_data
@@ -3064,6 +3154,11 @@ impl EditorData {
                 hover_data.editor_id.set(editor_id);
                 hover_data.buffer_id.set(Some(buffer_id));
                 hover_data.active.set(true);
+            } else {
+                log_no_answer(
+                    format_args!("the hover at {position:?} of {file:?}"),
+                    &resp,
+                );
             }
         });
         self.common.proxy.get_hover(0, path, position, |resp| {

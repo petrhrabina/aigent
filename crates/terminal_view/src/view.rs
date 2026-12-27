@@ -212,6 +212,7 @@ impl TerminalView {
                 let content: Vec<&str> = hyperlink.split(':').collect();
                 let (file, line, col) = (
                     content.first()?,
+                    // Without a number there it is not the place of a line.
                     content.get(1).and_then(|x: &&str| x.parse::<u32>().ok())?,
                     content
                         .get(2)
@@ -273,6 +274,7 @@ impl TerminalView {
                 }
             }
             MouseAction::LeftOnce { pos, time } => {
+                // If the clock was put back since, the click is an old one.
                 let during_mills =
                     time.elapsed().map(|x| x.as_millis()).unwrap_or(u128::MAX);
                 match (
@@ -324,6 +326,7 @@ impl TerminalView {
             MouseAction::LeftOnce { .. } => {}
             MouseAction::LeftSelect { .. } => {}
             MouseAction::LeftOnceAndDown { pos, time } => {
+                // If the clock was put back since, the click is an old one.
                 let during_mills =
                     time.elapsed().map(|x| x.as_millis()).unwrap_or(u128::MAX);
                 match (
@@ -642,6 +645,7 @@ impl View for TerminalView {
         _cx: &mut floem::context::UpdateCx,
         state: Box<dyn std::any::Any>,
     ) {
+        // Only the states this view sends itself come here.
         if let Ok(state) = state.downcast() {
             match *state {
                 TerminalViewState::Config => {}

@@ -475,6 +475,7 @@ impl View for MdText {
             }
             Err(state) => state,
         };
+        // Only the states this view sends itself come here.
         if let Ok(publish) = state.downcast::<PublishLinkRects>() {
             let PublishLinkRects(signal, rects) = *publish;
             signal.set(rects);

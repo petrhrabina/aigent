@@ -100,6 +100,7 @@ fn work(receiver: &Mutex<Receiver<Job>>) {
         };
         match job {
             Ok(job) => run(job),
+            // Nothing sends jobs any more.
             Err(_) => return,
         }
     }

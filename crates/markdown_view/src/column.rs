@@ -151,6 +151,7 @@ impl View for BlockColumn {
     }
 
     fn update(&mut self, _cx: &mut UpdateCx, state: Box<dyn Any>) {
+        // Only the states this view sends itself come here.
         if let Ok(items) = state.downcast::<NewItems>() {
             self.apply(items.0);
         }

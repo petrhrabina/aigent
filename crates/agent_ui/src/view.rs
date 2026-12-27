@@ -1002,6 +1002,7 @@ fn tool_details(call: &ToolCall, cx: &Cx) -> Vec<AnyView> {
     {
         let mut text = match input {
             serde_json::Value::String(text) => text.clone(),
+            // Without the line breaks if it cannot be written with them.
             other => serde_json::to_string_pretty(other)
                 .unwrap_or_else(|_| other.to_string()),
         };
