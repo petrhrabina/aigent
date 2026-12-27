@@ -1,0 +1,27 @@
+[package]
+name         = "common"
+description  = "What a window tab's parts share"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "common"
+path = "src/common.rs"
+
+[dependencies]
+app_types  = { workspace = true }
+command    = { workspace = true }
+completion = { workspace = true }
+find       = { workspace = true }
+floem      = { workspace = true }
+keypress   = { workspace = true }
+language   = { workspace = true }
+lsp-types  = { workspace = true }
+rpc        = { workspace = true }
+settings   = { workspace = true }
+terminal   = { workspace = true }
+ui         = { workspace = true }

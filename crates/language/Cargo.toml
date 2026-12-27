@@ -1,0 +1,45 @@
+[package]
+name         = "language"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "language"
+path = "src/language.rs"
+
+[dependencies]
+itertools    = { workspace = true }
+once_cell    = { workspace = true }
+strum        = { workspace = true }
+strum_macros = { workspace = true }
+thiserror    = { workspace = true }
+tracing      = { workspace = true }
+regex        = { workspace = true }
+
+floem_rope        = { workspace = true }
+rpc               = { workspace = true }
+floem-editor-core = { workspace = true }
+encoding          = { workspace = true }
+meta              = { workspace = true }
+paths             = { workspace = true }
+
+libloading  = "0.8.1"
+slotmap     = "1.0"
+arc-swap    = "1.6.0"
+tree-sitter = "0.22.6"
+ahash       = "0.8.11"
+remain      = { workspace = true }
+hashbrown   = { workspace = true, features = ["raw"] }
+
+
+[dev-dependencies]
+tree-sitter-json = "0.21.0"
+
+[features]
+default      = []
+portable     = ["paths/portable"]
+distribution = ["meta/distribution"]

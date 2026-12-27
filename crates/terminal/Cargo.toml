@@ -1,0 +1,19 @@
+[package]
+name         = "terminal"
+description  = "A terminal's screen and the events that update it"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "terminal"
+path = "src/terminal.rs"
+
+[dependencies]
+alacritty_terminal = { workspace = true }
+parking_lot        = { workspace = true }
+rpc                = { workspace = true }
+tracing            = { workspace = true }

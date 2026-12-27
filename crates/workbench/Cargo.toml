@@ -1,0 +1,63 @@
+[package]
+name         = "workbench"
+description  = "A window tab: its splits, editor tabs, panels, palette and the views of their parts"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "workbench"
+path = "src/workbench.rs"
+
+[dependencies]
+alacritty_terminal = { workspace = true }
+anyhow             = { workspace = true }
+app_types          = { workspace = true }
+chrono             = { workspace = true }
+command            = { workspace = true }
+common             = { workspace = true }
+completion         = { workspace = true }
+crossbeam-channel  = { workspace = true }
+db                 = { workspace = true }
+debugger           = { workspace = true }
+editor             = { workspace = true }
+find               = { workspace = true }
+flate2             = { workspace = true }
+floem              = { workspace = true }
+floem_rope         = { workspace = true }
+globset            = { workspace = true }
+im                 = { workspace = true }
+indexmap           = { workspace = true }
+itertools          = { workspace = true }
+keypress           = { workspace = true }
+language           = { workspace = true }
+lsp-types          = { workspace = true }
+proxy              = { workspace = true }
+rpc                = { workspace = true }
+serde              = { workspace = true }
+serde_json         = { workspace = true }
+settings           = { workspace = true }
+strum              = { workspace = true }
+strum_macros       = { workspace = true }
+terminal           = { workspace = true }
+terminal_view      = { workspace = true }
+text_util          = { workspace = true }
+thiserror          = { workspace = true }
+toml               = { workspace = true }
+toml_edit          = { workspace = true }
+tracing            = { workspace = true }
+tracing-log        = { workspace = true }
+ui                 = { workspace = true }
+update             = { workspace = true }
+
+Inflector = { version = "0.11.4" }
+base64    = { version = "0.21.7" }
+nucleo    = { version = "0.5.0" }
+open      = { version = "5.1.4" }
+sha2      = { version = "0.10.8" }
+
+[target.'cfg(windows)'.dependencies]
+bytemuck = { version = "1.22.0" }

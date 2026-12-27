@@ -100,7 +100,7 @@ RUN \
 #!/usr/bin/env bash
 set -euxo pipefail
 
-LAPCE_VERSION=$(cargo pkgid | cut -d'#' -f2 | cut -d'@' -f2 | cut -d':' -f2)
+LAPCE_VERSION=$(cargo pkgid --package lapce | cut -d'#' -f2 | cut -d'@' -f2 | cut -d':' -f2)
 
 case "${RELEASE_TAG_NAME}" in
   nightly-*)

@@ -195,6 +195,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "app_types"
+version = "0.4.6"
+dependencies = [
+ "floem",
+ "floem_rope",
+ "im",
+ "language",
+ "lsp-types",
+ "percent-encoding",
+ "rpc",
+ "serde",
+ "strum",
+ "strum_macros",
+ "tracing 0.2.0",
+ "url",
+]
+
+[[package]]
 name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -426,6 +444,22 @@ dependencies = [
  "memchr",
  "regex-automata",
  "serde",
+]
+
+[[package]]
+name = "buffer"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "encoding",
+ "floem-editor-core",
+ "floem_rope",
+ "lsp-types",
+ "rpc",
+ "serde_json",
+ "sha2 0.10.8",
+ "tempfile",
+ "tracing 0.2.0",
 ]
 
 [[package]]
@@ -768,6 +802,56 @@ checksum = "35ed6e9d84f0b51a7f52daf1c7d71dd136fd7a3f41a8462b8cdb8c78d920fad4"
 dependencies = [
  "bytes",
  "memchr",
+]
+
+[[package]]
+name = "command"
+version = "0.4.6"
+dependencies = [
+ "app_types",
+ "floem",
+ "im",
+ "indexmap",
+ "language",
+ "lsp-types",
+ "rpc",
+ "serde_json",
+ "strum",
+ "strum_macros",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "common"
+version = "0.4.6"
+dependencies = [
+ "app_types",
+ "command",
+ "completion",
+ "find",
+ "floem",
+ "keypress",
+ "language",
+ "lsp-types",
+ "rpc",
+ "settings",
+ "terminal",
+ "ui",
+]
+
+[[package]]
+name = "completion"
+version = "0.4.6"
+dependencies = [
+ "floem",
+ "floem_rope",
+ "im",
+ "language",
+ "lsp-types",
+ "nucleo",
+ "rpc",
+ "settings",
+ "text_util",
 ]
 
 [[package]]
@@ -1255,6 +1339,36 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5c297a1c74b71ae29df00c3e22dd9534821d60eb9af5a0192823fa2acea70c2a"
 
 [[package]]
+name = "db"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "app_types",
+ "crossbeam-channel",
+ "floem",
+ "language",
+ "rpc",
+ "serde_json",
+ "sha2 0.10.8",
+ "strum",
+ "tracing 0.2.0",
+ "url",
+]
+
+[[package]]
+name = "debugger"
+version = "0.4.6"
+dependencies = [
+ "app_types",
+ "command",
+ "common",
+ "floem",
+ "im",
+ "rpc",
+ "serde",
+]
+
+[[package]]
 name = "deranged"
 version = "0.5.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1416,6 +1530,37 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "545b22097d44f8a9581187cdf93de7a71e4722bf51200cfaba810865b49a495d"
 
 [[package]]
+name = "editor"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "app_types",
+ "command",
+ "common",
+ "completion",
+ "crossbeam-channel",
+ "db",
+ "find",
+ "floem",
+ "floem_rope",
+ "im",
+ "itertools 0.12.1",
+ "keypress",
+ "language",
+ "lsp-types",
+ "nucleo",
+ "once_cell",
+ "rayon",
+ "rpc",
+ "serde",
+ "settings",
+ "smallvec",
+ "text_util",
+ "tracing 0.2.0",
+ "ui",
+]
+
+[[package]]
 name = "educe"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1444,6 +1589,14 @@ name = "embedded-io"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
+
+[[package]]
+name = "encoding"
+version = "0.4.6"
+dependencies = [
+ "floem-editor-core",
+ "lsp-types",
+]
 
 [[package]]
 name = "encoding_rs"
@@ -1560,6 +1713,17 @@ dependencies = [
  "libc",
  "libredox",
  "windows-sys 0.60.2",
+]
+
+[[package]]
+name = "find"
+version = "0.4.6"
+dependencies = [
+ "floem",
+ "floem_rope",
+ "language",
+ "regex",
+ "serde",
 ]
 
 [[package]]
@@ -2507,6 +2671,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "http_client"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "reqwest",
+ "tracing 0.2.0",
+]
+
+[[package]]
 name = "httparse"
 version = "1.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3150,6 +3323,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "keypress"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "app_types",
+ "command",
+ "floem",
+ "indexmap",
+ "itertools 0.12.1",
+ "language",
+ "settings",
+ "strum",
+ "strum_macros",
+ "toml 1.1.8+spec-1.1.0",
+ "toml_edit 0.20.2",
+ "tracing 0.2.0",
+]
+
+[[package]]
 name = "khronos-egl"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3200,106 +3392,26 @@ dependencies = [
 ]
 
 [[package]]
-name = "lapce"
-version = "0.4.6"
-dependencies = [
- "lapce-app",
- "winresource",
-]
-
-[[package]]
-name = "lapce-app"
-version = "0.4.6"
-dependencies = [
- "Inflector",
- "alacritty_terminal",
- "anyhow",
- "backtrace",
- "base64 0.21.7",
- "bytemuck",
- "chrono",
- "clap",
- "config",
- "core-foundation-sys",
- "criterion",
- "crossbeam-channel",
- "dmg",
- "flate2",
- "floem",
- "floem_mcp",
- "floem_rope",
- "fs_extra",
- "globset",
- "im",
- "include_dir",
- "indexmap",
- "interprocess",
- "itertools 0.12.1",
- "lapce-core",
- "lapce-proxy",
- "lapce-rpc",
- "libc",
- "lsp-types",
- "notify",
- "nucleo",
- "once_cell",
- "open",
- "parking_lot",
- "percent-encoding",
- "png",
- "pulldown-cmark",
- "rayon",
- "regex",
- "reqwest",
- "semver",
- "serde",
- "serde_json",
- "sha2 0.10.8",
- "smallvec",
- "structdesc",
- "strum",
- "strum_macros",
- "tar",
- "tempfile",
- "thiserror 1.0.69",
- "toml 1.1.8+spec-1.1.0",
- "toml_edit 0.20.2",
- "tracing 0.2.0",
- "tracing-appender",
- "tracing-log",
- "tracing-subscriber",
- "tree-sitter-json",
- "unicode-width 0.1.13",
- "url",
- "windows-sys 0.61.2",
- "winit",
- "zip",
- "zstd",
-]
-
-[[package]]
-name = "lapce-core"
+name = "language"
 version = "0.4.6"
 dependencies = [
  "ahash",
- "anyhow",
  "arc-swap",
- "directories",
+ "encoding",
  "floem-editor-core",
  "floem_rope",
- "git2",
  "hashbrown 0.14.5",
  "itertools 0.12.1",
- "lapce-rpc",
  "libloading",
- "lsp-types",
+ "meta",
  "once_cell",
+ "paths",
  "regex",
  "remain",
+ "rpc",
  "slotmap",
  "strum",
  "strum_macros",
- "tempfile",
  "thiserror 1.0.69",
  "tracing 0.2.0",
  "tree-sitter",
@@ -3307,72 +3419,65 @@ dependencies = [
 ]
 
 [[package]]
-name = "lapce-proxy"
+name = "lapce"
 version = "0.4.6"
 dependencies = [
- "alacritty_terminal",
  "anyhow",
- "bytes",
+ "app_types",
+ "backtrace",
+ "base64 0.21.7",
+ "chrono",
  "clap",
+ "command",
+ "common",
+ "completion",
+ "core-foundation-sys",
+ "criterion",
  "crossbeam-channel",
- "directories",
- "dyn-clone",
- "flate2",
- "floem-editor-core",
+ "db",
+ "debugger",
+ "editor",
+ "find",
+ "floem",
+ "floem_mcp",
  "floem_rope",
- "git2",
- "globset",
- "grep-matcher",
- "grep-regex",
- "grep-searcher",
- "ignore",
- "indexmap",
+ "im",
  "interprocess",
- "jsonrpc-lite",
- "lapce-core",
- "lapce-rpc",
+ "itertools 0.12.1",
+ "keypress",
+ "language",
  "libc",
- "locale_config",
  "lsp-types",
  "notify",
- "parking_lot",
- "polling",
- "psp-types",
- "regex",
+ "png",
+ "proxy",
+ "pulldown-cmark",
+ "rayon",
  "reqwest",
- "serde",
+ "rpc",
+ "semver",
  "serde_json",
- "sha2 0.10.8",
+ "settings",
+ "smallvec",
  "tar",
  "tempfile",
- "tokio",
+ "terminal",
+ "terminal_view",
+ "text_util",
  "toml 1.1.8+spec-1.1.0",
  "tracing 0.2.0",
- "tracing-log",
- "trash",
+ "tracing-appender",
+ "tracing-subscriber",
+ "tree-sitter-json",
+ "ui",
+ "update",
  "url",
- "walkdir",
- "wasi-experimental-http-wasmtime",
- "wasmtime",
- "wasmtime-wasi",
+ "windows-sys 0.61.2",
+ "winit",
+ "winresource",
+ "workbench",
+ "zip",
  "zstd",
-]
-
-[[package]]
-name = "lapce-rpc"
-version = "0.4.6"
-dependencies = [
- "anyhow",
- "crossbeam-channel",
- "floem_rope",
- "human-sort",
- "indexmap",
- "lsp-types",
- "parking_lot",
- "serde",
- "serde_json",
- "tracing 0.2.0",
- "url",
 ]
 
 [[package]]
@@ -3587,6 +3692,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "meta"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "git2",
+ "release_channel",
 ]
 
 [[package]]
@@ -4333,6 +4447,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8835116a5c179084a830efb3adc117ab007512b535bc1a21c991d3b32a6b44dd"
 
 [[package]]
+name = "paths"
+version = "0.4.6"
+dependencies = [
+ "directories",
+ "release_channel",
+ "tempfile",
+ "tracing 0.2.0",
+]
+
+[[package]]
 name = "peniko"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4445,6 +4569,44 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "38f6d39893cca0701371e3c27294f09797214b86f1fb951b89ade8ec04e2abab"
 dependencies = [
  "plotters-backend",
+]
+
+[[package]]
+name = "plugin_host"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "buffer",
+ "bytes",
+ "crossbeam-channel",
+ "dyn-clone",
+ "encoding",
+ "flate2",
+ "floem-editor-core",
+ "floem_rope",
+ "globset",
+ "http_client",
+ "jsonrpc-lite",
+ "lsp-types",
+ "meta",
+ "parking_lot",
+ "paths",
+ "psp-types",
+ "rpc",
+ "serde",
+ "serde_json",
+ "tar",
+ "tempfile",
+ "tokio",
+ "toml 0.5.9",
+ "tracing 0.2.0",
+ "tracing-log",
+ "url",
+ "walkdir",
+ "wasi-experimental-http-wasmtime",
+ "wasmtime",
+ "wasmtime-wasi",
+ "zstd",
 ]
 
 [[package]]
@@ -4566,6 +4728,43 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "45f10e75d83c7aec79a6aa46f897075890e156b105eebe51cfa0abce51af025f"
 
 [[package]]
+name = "proxy"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "buffer",
+ "clap",
+ "crossbeam-channel",
+ "directories",
+ "flate2",
+ "floem_rope",
+ "git2",
+ "grep-matcher",
+ "grep-regex",
+ "grep-searcher",
+ "http_client",
+ "ignore",
+ "indexmap",
+ "interprocess",
+ "jsonrpc-lite",
+ "lsp-types",
+ "meta",
+ "notify",
+ "parking_lot",
+ "paths",
+ "plugin_host",
+ "pty",
+ "regex",
+ "rpc",
+ "serde_json",
+ "tar",
+ "tempfile",
+ "tracing 0.2.0",
+ "trash",
+ "url",
+]
+
+[[package]]
 name = "psp-types"
 version = "0.1.0"
 source = "git+https://github.com/lapce/psp-types?rev=f7fea28f59e7b2d6faa1034a21679ad49b3524ad#f7fea28f59e7b2d6faa1034a21679ad49b3524ad"
@@ -4573,6 +4772,21 @@ dependencies = [
  "lsp-types",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "pty"
+version = "0.4.6"
+dependencies = [
+ "alacritty_terminal",
+ "anyhow",
+ "crossbeam-channel",
+ "directories",
+ "libc",
+ "locale_config",
+ "polling",
+ "rpc",
+ "tracing 0.2.0",
 ]
 
 [[package]]
@@ -4884,6 +5098,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c08c74e62047bb2de4ff487b251e4a92e24f48745648451635cec7d591162d9f"
 
 [[package]]
+name = "release_channel"
+version = "0.4.6"
+dependencies = [
+ "strum_macros",
+]
+
+[[package]]
 name = "remain"
 version = "0.2.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5057,6 +5278,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "rpc"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "crossbeam-channel",
+ "floem_rope",
+ "human-sort",
+ "indexmap",
+ "lsp-types",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "tracing 0.2.0",
+ "url",
 ]
 
 [[package]]
@@ -5385,6 +5623,37 @@ dependencies = [
  "itoa",
  "ryu",
  "serde",
+]
+
+[[package]]
+name = "settings"
+version = "0.4.6"
+dependencies = [
+ "alacritty_terminal",
+ "app_types",
+ "config",
+ "floem",
+ "im",
+ "include_dir",
+ "indexmap",
+ "itertools 0.12.1",
+ "language",
+ "lsp-types",
+ "notify",
+ "once_cell",
+ "parking_lot",
+ "proxy",
+ "rpc",
+ "serde",
+ "serde_json",
+ "structdesc",
+ "strum",
+ "strum_macros",
+ "thiserror 1.0.69",
+ "toml 1.1.8+spec-1.1.0",
+ "toml_edit 0.20.2",
+ "tracing 0.2.0",
+ "url",
 ]
 
 [[package]]
@@ -5886,6 +6155,54 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "terminal"
+version = "0.4.6"
+dependencies = [
+ "alacritty_terminal",
+ "parking_lot",
+ "rpc",
+ "tracing 0.2.0",
+]
+
+[[package]]
+name = "terminal_view"
+version = "0.4.6"
+dependencies = [
+ "alacritty_terminal",
+ "anyhow",
+ "app_types",
+ "command",
+ "common",
+ "debugger",
+ "editor",
+ "floem",
+ "im",
+ "keypress",
+ "language",
+ "lsp-types",
+ "parking_lot",
+ "regex",
+ "rpc",
+ "settings",
+ "terminal",
+ "toml 1.1.8+spec-1.1.0",
+ "tracing 0.2.0",
+ "ui",
+ "unicode-width 0.1.13",
+ "url",
+]
+
+[[package]]
+name = "text_util"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "nucleo",
+ "once_cell",
+ "regex",
 ]
 
 [[package]]
@@ -6393,6 +6710,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
+name = "ui"
+version = "0.4.6"
+dependencies = [
+ "app_types",
+ "command",
+ "floem",
+ "rpc",
+ "settings",
+]
+
+[[package]]
 name = "ui-events"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6492,6 +6820,23 @@ name = "unicode-width"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+
+[[package]]
+name = "update"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "app_types",
+ "dmg",
+ "flate2",
+ "fs_extra",
+ "language",
+ "proxy",
+ "serde_json",
+ "tar",
+ "tracing 0.2.0",
+ "zip",
+]
 
 [[package]]
 name = "url"
@@ -8272,6 +8617,57 @@ dependencies = [
  "log",
  "thiserror 1.0.69",
  "wast 35.0.2",
+]
+
+[[package]]
+name = "workbench"
+version = "0.4.6"
+dependencies = [
+ "Inflector",
+ "alacritty_terminal",
+ "anyhow",
+ "app_types",
+ "base64 0.21.7",
+ "bytemuck",
+ "chrono",
+ "command",
+ "common",
+ "completion",
+ "crossbeam-channel",
+ "db",
+ "debugger",
+ "editor",
+ "find",
+ "flate2",
+ "floem",
+ "floem_rope",
+ "globset",
+ "im",
+ "indexmap",
+ "itertools 0.12.1",
+ "keypress",
+ "language",
+ "lsp-types",
+ "nucleo",
+ "open",
+ "proxy",
+ "rpc",
+ "serde",
+ "serde_json",
+ "settings",
+ "sha2 0.10.8",
+ "strum",
+ "strum_macros",
+ "terminal",
+ "terminal_view",
+ "text_util",
+ "thiserror 1.0.69",
+ "toml 1.1.8+spec-1.1.0",
+ "toml_edit 0.20.2",
+ "tracing 0.2.0",
+ "tracing-log",
+ "ui",
+ "update",
 ]
 
 [[package]]

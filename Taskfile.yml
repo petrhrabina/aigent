@@ -38,8 +38,8 @@ tasks:
     cmd: cargo clippy --workspace {{.CLI_ARGS}}
 
   test:
-    desc: 'Spustí testy stejně jako CI: task test -- -p lapce-core'
-    cmd: cargo test --workspace --features lapce-app/test-support {{.CLI_ARGS}}
+    desc: 'Spustí testy stejně jako CI: task test -- -p language'
+    cmd: cargo test --workspace --features lapce/test-support {{.CLI_ARGS}}
 
   sync:
     desc: Stáhne novinky z lapce/lapce do aktuální větve (jen fast-forward)

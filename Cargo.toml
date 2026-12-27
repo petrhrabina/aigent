@@ -1,25 +1,7 @@
-[package]
-name         = "lapce"
-version      = { workspace = true }
-homepage     = "https://lapce.dev"
-authors      = { workspace = true }
-edition      = { workspace = true }
-license      = { workspace = true }
-rust-version = { workspace = true }
-default-run  = "lapce"
-
-[dependencies]
-lapce-app = { path = "./lapce-app" }
-
-[build-dependencies]
-winresource = "0.1.34"
-
-[[bin]]
-name = "lapce"
-path = "lapce-app/src/bin/lapce.rs"
-
 [workspace]
-members = ["lapce-app", "lapce-proxy", "lapce-rpc", "lapce-core"]
+members         = ["crates/*"]
+default-members = ["crates/lapce"]
+resolver        = "3"
 
 [workspace.package]
 version      = "0.4.6"
@@ -27,8 +9,39 @@ edition      = "2024"
 rust-version = "1.98.0"
 license      = "Apache-2.0"
 authors      = ["Dongdong Zhou <dzhou121@gmail.com>"]
+publish      = false
 
 [workspace.dependencies]
+# workspace member crates
+app_types       = { path = "crates/app_types" }
+buffer          = { path = "crates/buffer" }
+command         = { path = "crates/command" }
+common          = { path = "crates/common" }
+completion      = { path = "crates/completion" }
+db              = { path = "crates/db" }
+debugger        = { path = "crates/debugger" }
+editor          = { path = "crates/editor" }
+encoding        = { path = "crates/encoding" }
+find            = { path = "crates/find" }
+http_client     = { path = "crates/http_client" }
+keypress        = { path = "crates/keypress" }
+language        = { path = "crates/language" }
+meta            = { path = "crates/meta" }
+paths           = { path = "crates/paths" }
+plugin_host     = { path = "crates/plugin_host" }
+proxy           = { path = "crates/proxy" }
+pty             = { path = "crates/pty" }
+release_channel = { path = "crates/release_channel" }
+rpc             = { path = "crates/rpc" }
+settings        = { path = "crates/settings" }
+terminal        = { path = "crates/terminal" }
+terminal_view   = { path = "crates/terminal_view" }
+text_util       = { path = "crates/text_util" }
+ui              = { path = "crates/ui" }
+update          = { path = "crates/update" }
+workbench       = { path = "crates/workbench" }
+
+# external crates
 anyhow            = { version = "1.0" }
 backtrace         = { version = "0.3" }
 chrono            = { version = "0.4" }
@@ -67,10 +80,6 @@ zstd              = { version = "0.11.2" }
 
 lsp-types = { version = "0.95.1", features = ["proposed"] }                                                  # not following semver, so should be locked to patch version updates only
 psp-types = { git = "https://github.com/lapce/psp-types", rev = "f7fea28f59e7b2d6faa1034a21679ad49b3524ad" }
-
-lapce-core  = { path = "./lapce-core" }
-lapce-rpc   = { path = "./lapce-rpc" }
-lapce-proxy = { path = "./lapce-proxy" }
 
 [workspace.dependencies.floem]
 # path = "../floem"

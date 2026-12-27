@@ -1,0 +1,26 @@
+[package]
+name         = "meta"
+description  = "The name, version and target of this build of Lapce"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "meta"
+path = "src/meta.rs"
+
+[dependencies]
+release_channel = { workspace = true }
+
+[features]
+default      = []
+distribution = ["release_channel/distribution"]
+
+[build-dependencies]
+anyhow = { workspace = true }
+
+[target.'cfg(not(target_os = "linux"))'.build-dependencies]
+git2 = { workspace = true }

@@ -1,0 +1,25 @@
+[package]
+name         = "completion"
+description  = "The completion and inline completion lists"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "completion"
+path = "src/completion.rs"
+
+[dependencies]
+floem      = { workspace = true }
+floem_rope = { workspace = true }
+im         = { workspace = true }
+language   = { workspace = true }
+lsp-types  = { workspace = true }
+rpc        = { workspace = true }
+settings   = { workspace = true }
+text_util  = { workspace = true }
+
+nucleo = { version = "0.5.0" }

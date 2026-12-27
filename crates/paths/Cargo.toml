@@ -1,0 +1,26 @@
+[package]
+name         = "paths"
+description  = "The directories Lapce keeps its files in"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "paths"
+path = "src/paths.rs"
+
+[dependencies]
+directories = { workspace = true }
+tracing     = { workspace = true }
+
+release_channel = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[features]
+default  = []
+portable = []
