@@ -4,4 +4,5 @@ pub mod measure;
 pub mod pointer;
 pub mod viewport;
 pub mod wave;
+pub mod web_link;
 pub mod widgets;

@@ -6,7 +6,8 @@ use floem::{
     views::{Decorators, Label},
 };
 
-use crate::{command::InternalCommand, listener::Listener};
+use app_types::listener::Listener;
+use command::InternalCommand;
 
 pub fn web_link(
     text: impl Fn() -> String + 'static,

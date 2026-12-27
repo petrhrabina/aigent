@@ -19,6 +19,7 @@ anyhow             = { workspace = true }
 backtrace          = { workspace = true }
 chrono             = { workspace = true }
 clap               = { workspace = true }
+command            = { workspace = true }
 crossbeam-channel  = { workspace = true }
 flate2             = { workspace = true }
 globset            = { workspace = true }
@@ -29,6 +30,7 @@ interprocess       = { workspace = true }
 itertools          = { workspace = true }
 app_types          = { workspace = true }
 find               = { workspace = true }
+keypress           = { workspace = true }
 language           = { workspace = true }
 text_util          = { workspace = true }
 ui                 = { workspace = true }

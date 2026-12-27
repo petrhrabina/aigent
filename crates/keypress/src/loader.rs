@@ -204,7 +204,7 @@ mod tests {
     use itertools::Itertools;
 
     use super::*;
-    use crate::keypress::keymap::{KeyMapKey, Os};
+    use crate::keymap::{KeyMapKey, Os};
 
     /// Every binding in the three default keymap files, in file order: key, command, `when` and
     /// modes.
@@ -213,15 +213,15 @@ mod tests {
         for (name, file) in [
             (
                 "common",
-                include_str!("../../../../defaults/keymaps-common.toml"),
+                include_str!("../../../defaults/keymaps-common.toml"),
             ),
             (
                 "macos",
-                include_str!("../../../../defaults/keymaps-macos.toml"),
+                include_str!("../../../defaults/keymaps-macos.toml"),
             ),
             (
                 "nonmacos",
-                include_str!("../../../../defaults/keymaps-nonmacos.toml"),
+                include_str!("../../../defaults/keymaps-nonmacos.toml"),
             ),
         ] {
             let doc: toml_edit::Document = file.parse().unwrap();
@@ -247,10 +247,7 @@ mod tests {
     /// `LAPCE_RECORD_KEYMAPS=1` to write them again.
     #[test]
     fn default_keymaps_parse_as_recorded() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/keypress/default_keymaps.txt"
-        );
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/default_keymaps.txt");
         let got = default_bindings();
         if std::env::var_os("LAPCE_RECORD_KEYMAPS").is_some() {
             std::fs::write(path, &got).unwrap();
@@ -374,9 +371,9 @@ command = "line_end"
 
     /// The shipped defaults, common then non-macOS then macOS.
     const DEFAULTS: [&str; 3] = [
-        include_str!("../../../../defaults/keymaps-common.toml"),
-        include_str!("../../../../defaults/keymaps-nonmacos.toml"),
-        include_str!("../../../../defaults/keymaps-macos.toml"),
+        include_str!("../../../defaults/keymaps-common.toml"),
+        include_str!("../../../defaults/keymaps-nonmacos.toml"),
+        include_str!("../../../defaults/keymaps-macos.toml"),
     ];
 
     #[test]
@@ -490,15 +487,15 @@ command = "line_end"
         for (name, file) in [
             (
                 "common",
-                include_str!("../../../../defaults/keymaps-common.toml"),
+                include_str!("../../../defaults/keymaps-common.toml"),
             ),
             (
                 "macos",
-                include_str!("../../../../defaults/keymaps-macos.toml"),
+                include_str!("../../../defaults/keymaps-macos.toml"),
             ),
             (
                 "nonmacos",
-                include_str!("../../../../defaults/keymaps-nonmacos.toml"),
+                include_str!("../../../defaults/keymaps-nonmacos.toml"),
             ),
         ] {
             loader.load_from_str(file, true, name).unwrap();

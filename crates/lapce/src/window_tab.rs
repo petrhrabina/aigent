@@ -70,7 +70,7 @@ use crate::{
     db::LapceDb,
     debug::{DapData, LapceBreakpoint, RunDebugMode, RunDebugProcess},
     diagnostics::EditorDiagnostic,
-    doc::{DocContent, DocHistory, LeftOut, SaveBy},
+    doc::{Doc, DocContent, DocHistory, LeftOut, SaveBy},
     editor::{
         InlineFindDirection,
         location::{EditorLocation, EditorPosition},
@@ -2028,7 +2028,10 @@ impl WindowTabData {
                 self.main_split.close_unchanged_in(&path);
             }
             InternalCommand::SaveScratchDoc { doc } => {
-                self.main_split.save_scratch_doc(doc);
+                // The sender puts a `Doc` in, see `EditorData::save_by`.
+                if let Ok(doc) = doc.downcast::<Doc>() {
+                    self.main_split.save_scratch_doc(doc);
+                }
             }
             InternalCommand::UpdateProxyStatus { status } => {
                 self.common.proxy_status.set(Some(status));

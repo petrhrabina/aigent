@@ -13,5 +13,7 @@ name = "ui"
 path = "src/ui.rs"
 
 [dependencies]
-floem    = { workspace = true }
-settings = { workspace = true }
+app_types = { workspace = true }
+command   = { workspace = true }
+floem     = { workspace = true }
+settings  = { workspace = true }

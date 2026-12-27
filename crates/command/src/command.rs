@@ -1,4 +1,4 @@
-use std::{path::PathBuf, rc::Rc};
+use std::{any::Any, path::PathBuf, rc::Rc};
 
 pub use floem::views::editor::command::CommandExecuted;
 use floem::{
@@ -21,14 +21,13 @@ use serde_json::Value;
 use strum::{EnumMessage, IntoEnumIterator};
 use strum_macros::{Display, EnumIter, EnumString, IntoStaticStr};
 
-use crate::{
+use app_types::{
     alert::AlertButton,
     debug::RunDebugMode,
-    doc::Doc,
-    editor::location::EditorLocation,
+    editor_location::EditorLocation,
     editor_tab::EditorTabChild,
     id::EditorTabId,
-    main_split::{SplitDirection, SplitMoveDirection, TabCloseKind},
+    split::{SplitDirection, SplitMoveDirection, TabCloseKind},
     workspace::LapceWorkspace,
 };
 
@@ -777,7 +776,9 @@ pub enum InternalCommand {
         path: PathBuf,
     },
     SaveScratchDoc {
-        doc: Rc<Doc>,
+        /// The editor's `Doc`: its type is defined above this crate, the one that handles the
+        /// command takes it back with `downcast`.
+        doc: Rc<dyn Any>,
     },
     UpdateProxyStatus {
         status: ProxyStatus,

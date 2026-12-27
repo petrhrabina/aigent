@@ -81,7 +81,7 @@ mod test {
     use language::mode::Mode;
 
     use super::Condition;
-    use crate::keypress::{KeyPressData, KeyPressFocus, condition::CheckCondition};
+    use crate::{KeyPressData, KeyPressFocus, condition::CheckCondition};
 
     #[derive(Clone, Copy, Debug)]
     struct MockFocus {
@@ -99,10 +99,10 @@ mod test {
 
         fn run_command(
             &self,
-            _command: &crate::command::LapceCommand,
+            _command: &command::LapceCommand,
             _count: Option<usize>,
             _mods: Modifiers,
-        ) -> crate::command::CommandExecuted {
+        ) -> command::CommandExecuted {
             unimplemented!()
         }
 

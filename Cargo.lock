@@ -789,6 +789,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "command"
+version = "0.4.6"
+dependencies = [
+ "app_types",
+ "floem",
+ "im",
+ "indexmap",
+ "language",
+ "lsp-types",
+ "rpc",
+ "serde_json",
+ "strum",
+ "strum_macros",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "concurrent-queue"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3179,6 +3196,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "keypress"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "app_types",
+ "command",
+ "floem",
+ "indexmap",
+ "itertools 0.12.1",
+ "language",
+ "settings",
+ "strum",
+ "strum_macros",
+ "toml 1.1.8+spec-1.1.0",
+ "toml_edit 0.20.2",
+ "tracing 0.2.0",
+]
+
+[[package]]
 name = "khronos-egl"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3270,6 +3306,7 @@ dependencies = [
  "bytemuck",
  "chrono",
  "clap",
+ "command",
  "config",
  "core-foundation-sys",
  "criterion",
@@ -3287,6 +3324,7 @@ dependencies = [
  "indexmap",
  "interprocess",
  "itertools 0.12.1",
+ "keypress",
  "language",
  "libc",
  "lsp-types",
@@ -5439,7 +5477,7 @@ dependencies = [
  "strum",
  "strum_macros",
  "thiserror 1.0.69",
- "toml 0.5.9",
+ "toml 1.1.8+spec-1.1.0",
  "toml_edit 0.20.2",
  "tracing 0.2.0",
  "url",
@@ -6464,6 +6502,8 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 name = "ui"
 version = "0.4.6"
 dependencies = [
+ "app_types",
+ "command",
  "floem",
  "settings",
 ]

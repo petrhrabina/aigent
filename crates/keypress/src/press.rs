@@ -364,7 +364,7 @@ mod tests {
     use floem::ui_events::keyboard::{Code, Key, Modifiers, NamedKey};
 
     use super::KeyPress;
-    use crate::keypress::{
+    use crate::{
         key::KeyInput,
         keymap::{KeyMapKey, KeyMapPress, Os},
     };
@@ -1186,7 +1186,7 @@ mod tests {
         check_differences(
             concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/src/keypress/testdata/vscode_non_latin_differences.tsv"
+                "/src/testdata/vscode_non_latin_differences.tsv"
             ),
             "LAPCE_RECORD_VSCODE_DIFFERENCES",
             &got,
@@ -1200,7 +1200,7 @@ mod tests {
     fn lapce_differs_from_vscode_only_where_a_rule_says() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/src/keypress/testdata/vscode_differences.tsv"
+            "/src/testdata/vscode_differences.tsv"
         );
         let combinations = include_str!("testdata/vscode_combinations.tsv");
         let differences = vscode_differences(combinations, false);

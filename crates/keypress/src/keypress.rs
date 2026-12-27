@@ -6,7 +6,11 @@ mod press;
 
 use std::{path::PathBuf, rc::Rc, str::FromStr, time::SystemTime};
 
+use ::command::{
+    CommandExecuted, CommandKind, LapceCommand, lapce_internal_commands,
+};
 use anyhow::Result;
+use app_types::tracing::*;
 use floem::{
     event::KeyEvent,
     reactive::{RwSignal, Scope, SignalUpdate, SignalWith},
@@ -18,6 +22,7 @@ use floem::{
 use indexmap::IndexMap;
 use itertools::Itertools;
 use language::mode::{Mode, Modes};
+use settings::LapceConfig;
 
 pub use self::press::KeyPress;
 use self::{
@@ -26,13 +31,8 @@ use self::{
     loader::{KeyMapLoader, KeyMaps},
 };
 use crate::{
-    command::{CommandExecuted, CommandKind, LapceCommand, lapce_internal_commands},
-    config::LapceConfig,
-    keypress::{
-        condition::{CheckCondition, Condition},
-        keymap::KeymapMatch,
-    },
-    tracing::*,
+    condition::{CheckCondition, Condition},
+    keymap::KeymapMatch,
 };
 
 const DEFAULT_KEYMAPS_COMMON: &str =
@@ -823,10 +823,9 @@ mod tests {
         DEFAULT_KEYMAPS_COMMON, DEFAULT_KEYMAPS_NONMACOS, KeyPress, KeyPressData,
         KeyPressFocus, keymap::KeyMapPress, loader::KeyMapLoader,
     };
-    use crate::{
-        command::{CommandExecuted, LapceCommand, lapce_internal_commands},
-        keypress::condition::Condition,
-    };
+    use ::command::{CommandExecuted, LapceCommand, lapce_internal_commands};
+
+    use crate::condition::Condition;
 
     /// Bindings the default keymaps lack, so these presses have something to match.
     const TEST_KEYMAPS: &str = r#"
@@ -1526,7 +1525,7 @@ command = "goto_definition"
 
     /// `data` with `core.shortcuts-by-position` on, read as a config reload reads it.
     fn by_position(mut data: KeyPressData) -> KeyPressData {
-        let mut config = crate::config::LapceConfig::default();
+        let mut config = settings::LapceConfig::default();
         config.core.shortcuts_by_position = true;
         data.read_settings(&config);
         data
@@ -1627,7 +1626,7 @@ command = "goto_definition"
         // German KeyY types `z`.
         let german_y = || typing("z", Code::KeyY, "z", Modifiers::empty());
         assert_eq!(ran_in_normal(&data, vec![german_y()]), ["save"]);
-        let mut config = crate::config::LapceConfig::default();
+        let mut config = settings::LapceConfig::default();
         config.core.shortcuts_by_position = true;
         data.read_settings(&config);
         assert_eq!(ran_in_normal(&data, vec![german_y()]), ["down"]);
@@ -1647,7 +1646,7 @@ command = "goto_definition"
         );
         let mut core = defaults["core"].as_table().unwrap().clone();
         core.insert("shortcuts-by-position".into(), true.into());
-        let core: crate::config::core::CoreConfig = core.try_into().unwrap();
+        let core: settings::core::CoreConfig = core.try_into().unwrap();
         assert!(core.shortcuts_by_position);
     }
 
@@ -1855,10 +1854,7 @@ command = "goto_definition"
     /// `key_resolution.txt`. Set `LAPCE_RECORD_KEY_RESOLUTION=1` to write them again.
     #[test]
     fn presses_resolve_as_recorded() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/keypress/key_resolution.txt"
-        );
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/key_resolution.txt");
         let got = resolve_all();
         if std::env::var_os("LAPCE_RECORD_KEY_RESOLUTION").is_some() {
             assert!(
