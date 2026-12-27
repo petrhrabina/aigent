@@ -120,6 +120,8 @@ use crate::{
 
 pub mod crash;
 mod grammars;
+#[cfg(test)]
+mod layering;
 pub(crate) mod logging;
 
 #[derive(Parser)]
