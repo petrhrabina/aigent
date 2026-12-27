@@ -213,11 +213,11 @@ fn middle(
                         || LapceIcons::START,
                         move || {
                             workbench_command
-                                .send(LapceWorkbenchCommand::PaletteRunAndDebug)
+                                .send(LapceWorkbenchCommand::PaletteTask)
                         },
                         || false,
                         || false,
-                        || "Run and Debug",
+                        || "Run Task",
                         config,
                     )
                     .style(move |s| s.margin_horiz(6.0)),

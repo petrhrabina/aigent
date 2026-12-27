@@ -5,13 +5,13 @@ use std::{collections::HashMap, rc::Rc};
 use floem::reactive::{SignalGet, SignalUpdate, SignalWith};
 use lapce::{
     command::InternalCommand,
-    debug::{DapData, RunDebugConfigs, RunDebugMode, RunDebugProcess},
+    debug::{DapData, RunDebugMode, RunDebugProcess},
     panel::{kind::PanelKind, position::PanelPosition},
     terminal::data::TerminalData,
     window_tab::Focus,
 };
 use rpc::{
-    dap_types::{StackFrame, Stopped, ThreadId},
+    dap_types::{RunDebugConfig, StackFrame, Stopped, ThreadId},
     proxy::{ProxyNotification, ProxyRpc, ProxyRpcHandler},
     terminal::TermId,
 };
@@ -249,11 +249,10 @@ pub fn a_key_in_an_empty_terminal_panel_starts_the_default_profile() {
 fn start(lapce: &mut Lapce, mode: RunDebugMode) -> TermId {
     let program = "cat";
     let toml = format!(
-        "[[configs]]\nname = \"waits\"\nprogram = \"{program}\"\n\
-         [configs.prelaunch]\nprogram = \"{program}\"\n"
+        "name = \"waits\"\nprogram = \"{program}\"\n\
+         [prelaunch]\nprogram = \"{program}\"\n"
     );
-    let configs: RunDebugConfigs = toml::from_str(&toml).unwrap();
-    let config = configs.configs[0].clone();
+    let config: RunDebugConfig = toml::from_str(&toml).unwrap();
     with_first_tab(lapce, move |tab| {
         tab.common
             .internal_command
@@ -390,9 +389,8 @@ pub fn a_closed_debug_terminal_of_a_split_ends_its_session() {
     let proxy = ProxyRpcHandler::new();
     let sent = proxy.clone();
     let (id, dap_id) = read_first_tab(&lapce, move |tab| {
-        let toml = "[[configs]]\nname = \"stands\"\nprogram = \"cat\"\n";
-        let configs: RunDebugConfigs = toml::from_str(toml).unwrap();
-        let config = configs.configs[0].clone();
+        let toml = "name = \"stands\"\nprogram = \"cat\"\n";
+        let config: RunDebugConfig = toml::from_str(toml).unwrap();
         let dap_id = config.dap_id;
         let run = RunDebugProcess {
             mode: RunDebugMode::Debug,
@@ -452,10 +450,7 @@ pub fn a_closed_debug_terminal_of_a_split_ends_its_session() {
 }
 
 pub fn a_restarted_run_ends_the_state_of_the_one_before() {
-    let mut lapce = Lapce::start(Fixture::new().file(
-        ".lapce/run.toml",
-        "[[configs]]\nname = \"waits\"\nprogram = \"cat\"\n",
-    ));
+    let mut lapce = Lapce::start(Fixture::new());
     lapce.settle();
     let run = start(&mut lapce, RunDebugMode::Run);
     wait_for_shells(&mut lapce, 2);

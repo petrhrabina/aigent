@@ -1430,7 +1430,6 @@ dependencies = [
  "floem",
  "im",
  "rpc",
- "serde",
 ]
 
 [[package]]
@@ -6918,7 +6917,6 @@ dependencies = [
  "rpc",
  "settings",
  "terminal",
- "toml 1.1.8+spec-1.1.0",
  "tracing 0.2.0",
  "ui",
  "unicode-width 0.1.13",
@@ -9381,7 +9379,6 @@ dependencies = [
  "terminal",
  "terminal_view",
  "text_util",
- "toml 1.1.8+spec-1.1.0",
  "toml_edit 0.20.2",
  "tracing 0.2.0",
  "tracing-log",

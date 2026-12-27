@@ -40,7 +40,7 @@ use lsp_types::{
 use rpc::{
     RpcError,
     core::CoreNotification,
-    dap_types::{ConfigSource, RunDebugConfig},
+    dap_types::RunDebugConfig,
     disk::Overwrite,
     file::{Naming, PathObject},
     plugin::{PluginId, VoltID},
@@ -61,7 +61,7 @@ use crate::{
     file_explorer::data::FileExplorerData,
     global_search::GlobalSearchData,
     main_split::{MainSplitData, SplitData},
-    palette::{DEFAULT_RUN_TOML, PaletteData, PaletteStatus, kind::PaletteKind},
+    palette::{PaletteData, PaletteStatus, kind::PaletteKind},
     panel::{
         call_hierarchy_view::{CallHierarchyData, CallHierarchyItemData},
         data::PanelData,
@@ -500,10 +500,6 @@ impl WindowTabData {
             workspace.clone(),
             common.config.get_untracked().terminal.get_default_profile(),
             common.clone(),
-            {
-                let main_split = main_split.clone();
-                Rc::new(move |path| main_split.get_doc(path, None).0)
-            },
         );
         if let Some(workspace_info) = workspace_info.as_ref() {
             terminal.debug.breakpoints.set(
@@ -1123,8 +1119,8 @@ impl WindowTabData {
             PaletteWorkspace => {
                 self.palette.run(PaletteKind::Workspace);
             }
-            PaletteRunAndDebug => {
-                self.palette.run(PaletteKind::RunAndDebug);
+            PaletteTask => {
+                self.palette.run(PaletteKind::Task);
             }
             PaletteSCMReferences => {
                 self.palette.run(PaletteKind::SCMReferences);
@@ -1143,8 +1139,8 @@ impl WindowTabData {
             }
             DiffFiles => self.palette.run(PaletteKind::DiffFiles),
 
-            // ==== Running / Debugging ====
-            RunAndDebugRestart => {
+            // ==== Tasks ====
+            RestartTask => {
                 let active_term = self.terminal.debug.active_term.get_untracked();
                 if let Some(is_debug) = active_term
                     .and_then(|term_id| self.terminal.restart_run_debug(term_id))
@@ -1154,10 +1150,10 @@ impl WindowTabData {
                         self.panel.show_panel(&PanelKind::Debug);
                     }
                 } else {
-                    self.palette.run(PaletteKind::RunAndDebug);
+                    self.palette.run(PaletteKind::Task);
                 }
             }
-            RunAndDebugStop => {
+            StopTask => {
                 let active_term = self.terminal.debug.active_term.get_untracked();
                 if let Some(term_id) = active_term {
                     self.terminal.stop_run_debug(term_id);
@@ -1471,7 +1467,6 @@ impl WindowTabData {
                             debug_command: None,
                             dap_id: Default::default(),
                             tracing_output: false,
-                            config_source: ConfigSource::RunInTerminal,
                         };
                         self.common
                             .internal_command
@@ -1503,13 +1498,6 @@ impl WindowTabData {
                         ignore_unconfirmed: false,
                         same_editor_tab: false,
                     } });
-                }
-            }
-            AddRunDebugConfig => {
-                if let Some(editor_data) =
-                    self.main_split.active_editor.get_untracked()
-                {
-                    editor_data.receive_char(DEFAULT_RUN_TOML);
                 }
             }
 
@@ -1969,7 +1957,7 @@ impl WindowTabData {
                         self.panel.show_panel(&PanelKind::Debug);
                     }
                 } else {
-                    self.palette.run(PaletteKind::RunAndDebug);
+                    self.palette.run(PaletteKind::Task);
                 }
             }
             InternalCommand::CallHierarchyIncoming { item_id } => {

@@ -19,10 +19,8 @@ use app_types::{
 };
 use common::CommonData;
 use debugger::{
-    DapData, DapVariable, RunDebugConfigs, RunDebugData, RunDebugMode,
-    RunDebugProcess, ScopeOrVar,
+    DapData, DapVariable, RunDebugData, RunDebugMode, RunDebugProcess, ScopeOrVar,
 };
-use editor::doc::Doc;
 use keypress::{EventRef, KeyPressData, KeyPressHandle};
 use ui::dispose::dispose_after_update;
 
@@ -39,8 +37,6 @@ pub struct TerminalPanelData {
     pub debug: RunDebugData,
     pub breakline: Memo<Option<(usize, PathBuf)>>,
     pub common: Rc<CommonData>,
-    /// The document of a file, as the main split has it: its type is above this crate.
-    pub get_doc: Rc<dyn Fn(PathBuf) -> Rc<Doc>>,
 }
 
 impl TerminalPanelData {
@@ -48,7 +44,6 @@ impl TerminalPanelData {
         workspace: Arc<LapceWorkspace>,
         profile: Option<TerminalProfile>,
         common: Rc<CommonData>,
-        get_doc: Rc<dyn Fn(PathBuf) -> Rc<Doc>>,
     ) -> Self {
         let terminal_tab =
             TerminalTabData::new(workspace.clone(), profile, common.clone());
@@ -111,7 +106,6 @@ impl TerminalPanelData {
             debug,
             breakline,
             common,
-            get_doc,
         }
     }
 
@@ -462,15 +456,7 @@ impl TerminalPanelData {
         let run_debug = self.get_terminal(&term_id)?.run_debug.get_untracked()?;
         match run_debug.mode {
             RunDebugMode::Run => {
-                if run_debug.config.config_source.from_palette() {
-                    let panel = self.clone();
-                    let name = run_debug.config.name;
-                    self.with_run_config_by_name(name, move |config| {
-                        panel.restart_run(term_id, config);
-                    });
-                } else {
-                    self.restart_run(term_id, None);
-                }
+                self.restart_run(term_id);
                 Some(false)
             }
             RunDebugMode::Debug => {
@@ -485,18 +471,11 @@ impl TerminalPanelData {
         }
     }
 
-    /// Runs what `term_id` ran in a new terminal at its place, as `config` says if there is one.
-    fn restart_run(
-        &self,
-        term_id: TermId,
-        config: Option<RunDebugConfig>,
-    ) -> Option<()> {
+    /// Runs what `term_id` ran in a new terminal at its place.
+    fn restart_run(&self, term_id: TermId) -> Option<()> {
         let (_, terminal_tab, index, terminal) =
             self.get_terminal_in_tab(&term_id)?;
         let mut run_debug = terminal.run_debug.get_untracked()?;
-        if let Some(config) = config {
-            run_debug.config = config;
-        }
         run_debug.stopped = false;
         run_debug.is_prelaunch = true;
         self.common.proxy.terminal_close(term_id);
@@ -516,35 +495,6 @@ impl TerminalPanelData {
         self.debug.active_term.set(Some(new_term_id));
         self.focus_terminal(new_term_id);
         Some(())
-    }
-
-    /// Gives `then` the configuration run.toml has under `name`, once its text is there.
-    fn with_run_config_by_name(
-        &self,
-        name: String,
-        then: impl FnOnce(Option<RunDebugConfig>) + 'static,
-    ) {
-        let Some(workspace) = self.common.workspace.path.as_deref() else {
-            return then(None);
-        };
-        let run_toml = workspace.join(".lapce").join("run.toml");
-        let doc = (self.get_doc)(run_toml);
-        let buffer = doc.buffer;
-        doc.when_loaded(self.common.scope, move || {
-            let content = buffer.with_untracked(|b| b.to_string());
-            then(match toml::from_str::<RunDebugConfigs>(&content) {
-                Ok(configs) => configs.configs.into_iter().find(|x| x.name == name),
-                Err(err) => {
-                    // todo show message window
-                    tracing::warn!(
-                        "the configurations in .lapce/run.toml are not understood, \
-                         {name:?} is not run: {}",
-                        settings::toml_error(&err)
-                    );
-                    None
-                }
-            });
-        });
     }
 
     pub fn focus_terminal(&self, term_id: TermId) {

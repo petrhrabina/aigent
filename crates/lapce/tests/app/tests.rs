@@ -911,20 +911,16 @@ pub const ALL: &[Test] = &[
         a_refactoring_that_cannot_be_done_changes_nothing,
     ),
     Test::headless_only(
-        "run_and_debug_waits_for_the_text_of_run_toml",
-        run_and_debug_waits_for_the_text_of_run_toml,
+        "a_task_of_the_taskfile_runs_in_a_terminal",
+        a_task_of_the_taskfile_runs_in_a_terminal,
     ),
     Test::headless_only(
-        "a_late_run_toml_leaves_another_palettes_items",
-        a_late_run_toml_leaves_another_palettes_items,
+        "late_tasks_leave_another_palettes_items",
+        late_tasks_leave_another_palettes_items,
     ),
     Test::headless_only(
-        "a_restarted_run_asks_for_run_toml_and_waits",
-        a_restarted_run_asks_for_run_toml_and_waits,
-    ),
-    Test::headless_only(
-        "a_restarted_run_waits_for_a_run_toml_that_is_loading",
-        a_restarted_run_waits_for_a_run_toml_that_is_loading,
+        "a_folder_without_a_taskfile_says_so",
+        a_folder_without_a_taskfile_says_so,
     ),
     Test::headless_only(
         "a_request_right_after_the_start_finds_the_workspace",
@@ -8324,52 +8320,74 @@ fn a_refactoring_that_cannot_be_done_changes_nothing() {
     assert_eq!(on_disk(&lapce, "new.txt"), None);
 }
 
-const RUN_TOML: &str = "[[configs]]\nname = \"git\"\nprogram = \"git\"\n\
-                        args = [\"--version\"]\n";
-
-fn run_and_debug_waits_for_the_text_of_run_toml() {
-    let mut lapce = Lapce::start(Fixture::new().file(".lapce/run.toml", RUN_TOML));
-    lapce.settle();
-    let path = lapce.fixture.workspace().join(".lapce").join("run.toml");
-    lapce.with_app(move |app| {
-        let tab = app.active_window_tab().unwrap();
-        let (doc, _) = tab.main_split.get_doc(path, None);
-        assert!(!doc.loaded());
-        tab.palette
-            .run(lapce::palette::kind::PaletteKind::RunAndDebug);
-    });
-    lapce.settle();
-    let outline = lapce.snapshot();
-    assert!(has_node(&outline, "ListBoxOption \"Run git\""), "{outline}");
-    assert!(!has_node(&outline, "Tab \"run.toml\""), "{outline}");
+/// A workspace with a program `task` in PATH that lists the task `build`, or says there is no
+/// Taskfile. The machine may have no Task.
+fn with_task(has_taskfile: bool) -> Fixture {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = two_files();
+    let folder = fixture.profile().join("bin");
+    std::fs::create_dir_all(&folder).unwrap();
+    let listed = r#"{"tasks": [{"name": "build", "desc": "Builds it"}]}"#;
+    let list = match has_taskfile {
+        true => format!("echo '{listed}'"),
+        false => "exit 100".to_string(),
+    };
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = --list-all ]; then {list}; else echo \"ran $1 in $PWD\"; fi\n"
+    );
+    let program = folder.join("task");
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+        .unwrap();
+    let path = std::env::var("PATH").unwrap();
+    fixture.env("PATH", &format!("{}:{path}", folder.display()))
 }
 
-fn a_late_run_toml_leaves_another_palettes_items() {
+fn a_task_of_the_taskfile_runs_in_a_terminal() {
+    let mut lapce = Lapce::start(with_task(true));
+    lapce.settle();
+    lapce.run_command("Run Task");
+    lapce.wait_for("the task", |o| has_node(o, "ListBoxOption \"build\""));
+    lapce.press_key("Enter", &[]);
+    let workspace = lapce.fixture.workspace().canonicalize().unwrap();
+    let ran = format!("ran build in {}", workspace.display());
+    lapce.wait_until_app("the task in a terminal", move |lapce| {
+        read_first_tab(lapce, |tab| {
+            use floem::reactive::SignalGet;
+            let id = tab.terminal.debug.active_term.get_untracked()?;
+            let raw = tab.terminal.get_terminal(&id)?.raw.get_untracked();
+            let raw = raw.read();
+            let cells = raw.term.renderable_content().display_iter;
+            Some(cells.map(|cell| cell.cell.c).collect::<String>())
+        })
+        .is_some_and(|text| text.contains(&ran))
+    });
+}
+
+fn late_tasks_leave_another_palettes_items() {
     use lapce::palette::kind::PaletteKind;
-    let mut lapce = Lapce::start(Fixture::new().file(".lapce/run.toml", RUN_TOML));
+    let mut lapce = Lapce::start(with_task(true));
     lapce.settle();
     lapce.with_app(|app| {
         let palette = &app.active_window_tab().unwrap().palette;
         // Each in a batch, as a command runs.
-        for kind in [PaletteKind::RunAndDebug, PaletteKind::LineEnding] {
+        for kind in [PaletteKind::Task, PaletteKind::LineEnding] {
             floem::reactive::Effect::batch(|| palette.run(kind));
         }
     });
     lapce.settle();
     let outline = lapce.snapshot();
     assert!(has_node(&outline, "ListBoxOption \"CRLF\""), "{outline}");
-    assert!(
-        !has_node(&outline, "ListBoxOption \"Run git\""),
-        "{outline}"
-    );
+    assert!(!has_node(&outline, "ListBoxOption \"build\""), "{outline}");
 }
 
-fn a_restarted_run_asks_for_run_toml_and_waits() {
-    restart_with_a_changed_run_toml(false);
-}
-
-fn a_restarted_run_waits_for_a_run_toml_that_is_loading() {
-    restart_with_a_changed_run_toml(true);
+fn a_folder_without_a_taskfile_says_so() {
+    let mut lapce = Lapce::start(with_task(false));
+    lapce.settle();
+    lapce.run_command("Run Task");
+    lapce.wait_for("why there are no tasks", |o| {
+        o.contains("There is no Taskfile.yml in")
+    });
 }
 
 /// As a tab that a restart brings back asks for its text.
@@ -8402,48 +8420,6 @@ fn a_request_right_after_the_start_finds_the_workspace() {
         let answer = answers.recv_timeout(Duration::from_secs(20)).unwrap();
         assert!(answer.starts_with("can't get file head"), "{answer}");
     }
-}
-
-fn restart_with_a_changed_run_toml(loading: bool) {
-    use floem::reactive::SignalGet;
-    use lapce::debug::RunDebugConfigs;
-    let args = |lapce: &Lapce| {
-        lapce.with_app(|app| {
-            let tab = app.active_window_tab().unwrap();
-            let runs = tab.terminal.run_debug_process(false);
-            runs.into_iter()
-                .map(|(_, run)| run.config.args.unwrap())
-                .collect::<Vec<_>>()
-        })
-    };
-    let mut lapce = Lapce::start(Fixture::new().file(".lapce/run.toml", RUN_TOML));
-    lapce.settle();
-    let path = lapce.fixture.workspace().join(".lapce").join("run.toml");
-    lapce.with_app(|app| {
-        let configs: RunDebugConfigs =
-            toml::from_str(&RUN_TOML.replace("--version", "--help")).unwrap();
-        let config = configs.configs[0].clone();
-        let tab = app.active_window_tab().unwrap();
-        tab.common.internal_command.send(
-            lapce::command::InternalCommand::RunAndDebug {
-                mode: lapce::debug::RunDebugMode::Run,
-                config,
-            },
-        );
-    });
-    lapce.settle();
-    assert_eq!(args(&lapce), [["--help"]]);
-    lapce.with_app(move |app| {
-        let tab = app.active_window_tab().unwrap();
-        if loading {
-            let (doc, _) = tab.main_split.get_doc(path, None);
-            assert!(!doc.loaded());
-        }
-        let term_id = tab.terminal.debug.active_term.get_untracked().unwrap();
-        assert_eq!(tab.terminal.restart_run_debug(term_id), Some(false));
-    });
-    lapce.settle();
-    assert_eq!(args(&lapce), [["--version"]]);
 }
 
 fn the_palette_shows_command_keys_as_this_os_labels_them() {

@@ -12,7 +12,7 @@ pub enum PaletteKind {
     Reference,
     DocumentSymbol,
     WorkspaceSymbol,
-    RunAndDebug,
+    Task,
     ColorTheme,
     IconTheme,
     Language,
@@ -37,7 +37,7 @@ impl PaletteKind {
             PaletteKind::TerminalProfile => "<",
             PaletteKind::File
             | PaletteKind::Reference
-            | PaletteKind::RunAndDebug
+            | PaletteKind::Task
             | PaletteKind::ColorTheme
             | PaletteKind::IconTheme
             | PaletteKind::Language
@@ -80,9 +80,7 @@ impl PaletteKind {
                 Some(LapceWorkbenchCommand::PaletteHelpAndFile)
             }
             PaletteKind::Reference => None, // InternalCommand::PaletteReferences
-            PaletteKind::RunAndDebug => {
-                Some(LapceWorkbenchCommand::PaletteRunAndDebug)
-            }
+            PaletteKind::Task => Some(LapceWorkbenchCommand::PaletteTask),
             PaletteKind::ColorTheme => Some(LapceWorkbenchCommand::ChangeColorTheme),
             PaletteKind::IconTheme => Some(LapceWorkbenchCommand::ChangeIconTheme),
             PaletteKind::Language => Some(LapceWorkbenchCommand::ChangeFileLanguage),
@@ -112,7 +110,7 @@ impl PaletteKind {
         match self {
             PaletteKind::File
             | PaletteKind::Reference
-            | PaletteKind::RunAndDebug
+            | PaletteKind::Task
             | PaletteKind::ColorTheme
             | PaletteKind::IconTheme
             | PaletteKind::Language

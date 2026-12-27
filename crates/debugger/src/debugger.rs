@@ -18,7 +18,6 @@ use rpc::{
     proxy::ProxyResponse,
     terminal::TermId,
 };
-use serde::{Deserialize, Serialize};
 
 use app_types::{
     answer::log_no_answer,
@@ -34,11 +33,6 @@ pub struct RunDebugProcess {
     pub stopped: bool,
     pub created: Instant,
     pub is_prelaunch: bool,
-}
-
-#[derive(Deserialize, Serialize)]
-pub struct RunDebugConfigs {
-    pub configs: Vec<RunDebugConfig>,
 }
 
 #[derive(Clone)]
