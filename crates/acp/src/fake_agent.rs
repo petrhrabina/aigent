@@ -31,7 +31,7 @@
 //! | `+write:PATH` | writes the fixed text [`WRITTEN_TEXT`] to the file PATH (relative to the agent's working directory) and reports it as a `tool_call` of kind `edit` with a location, ending `completed` with a diff (or `failed` when the file cannot be written) |
 //! | `+plan` | a `plan` with three entries |
 //! | `+updates` | one each of `user_message_chunk`, `available_commands_update`, `current_mode_update`, `config_option_update`, `usage_update`, `session_info_update`, and the extension notification `_fake/ping` |
-//! | `+forever` | a chunk `tick N` every 5 ms until `session/cancel`, then stop reason `cancelled` |
+//! | `+forever` / `+forever:MS` | a chunk `tick N` every 5 ms (every MS milliseconds) until `session/cancel`, then stop reason `cancelled` |
 //! | `+stderr:TEXT` | writes TEXT (underscores become spaces) to stderr |
 //! | `+garbage` | writes non-JSON, invalid UTF-8, empty, non-object and id-less lines, a response with an unknown id, then a valid chunk `after garbage` terminated by `\r\n` |
 //! | `+unknown_update` | a `session/update` of the unknown kind `frobnicate` |
@@ -542,10 +542,11 @@ impl<W: Write, E: Write> Agent<W, E> {
                 "updates" => self.misc_updates(session),
                 "forever" => {
                     let mut tick = 0u64;
+                    let interval = Duration::from_millis(count(5) as u64);
                     loop {
                         self.message(session, &format!("tick {tick}"));
                         tick += 1;
-                        self.pump(Duration::from_millis(5));
+                        self.pump(interval);
                         if self.disconnected {
                             return TurnEnd::Exit(0);
                         }
