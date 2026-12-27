@@ -1,0 +1,19 @@
+[package]
+name         = "app_types"
+description  = "Plain data shared by the UI crates"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "app_types"
+path = "src/app_types.rs"
+
+[dependencies]
+floem = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+percent-encoding = { version = "2.3.1" }

@@ -195,6 +195,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "app_types"
+version = "0.4.6"
+dependencies = [
+ "floem",
+ "percent-encoding",
+ "tracing 0.2.0",
+ "url",
+]
+
+[[package]]
 name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1560,6 +1570,17 @@ dependencies = [
  "libc",
  "libredox",
  "windows-sys 0.60.2",
+]
+
+[[package]]
+name = "find"
+version = "0.4.6"
+dependencies = [
+ "floem",
+ "floem_rope",
+ "language",
+ "regex",
+ "serde",
 ]
 
 [[package]]
@@ -3235,6 +3256,7 @@ dependencies = [
  "Inflector",
  "alacritty_terminal",
  "anyhow",
+ "app_types",
  "backtrace",
  "base64 0.21.7",
  "bytemuck",
@@ -3245,6 +3267,7 @@ dependencies = [
  "criterion",
  "crossbeam-channel",
  "dmg",
+ "find",
  "flate2",
  "floem",
  "floem_mcp",
@@ -3282,6 +3305,7 @@ dependencies = [
  "strum_macros",
  "tar",
  "tempfile",
+ "text_util",
  "thiserror 1.0.69",
  "toml 1.1.8+spec-1.1.0",
  "toml_edit 0.20.2",
@@ -3290,6 +3314,7 @@ dependencies = [
  "tracing-log",
  "tracing-subscriber",
  "tree-sitter-json",
+ "ui",
  "unicode-width 0.1.13",
  "url",
  "windows-sys 0.61.2",
@@ -5882,6 +5907,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "text_util"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "nucleo",
+ "once_cell",
+ "regex",
+]
+
+[[package]]
 name = "thiserror"
 version = "1.0.69"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6384,6 +6419,13 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "ui"
+version = "0.4.6"
+dependencies = [
+ "floem",
+]
 
 [[package]]
 name = "ui-events"

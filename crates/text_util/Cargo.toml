@@ -1,0 +1,19 @@
+[package]
+name         = "text_util"
+description  = "Text helpers without UI: fuzzy matching and snippets"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "text_util"
+path = "src/text_util.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+once_cell = { workspace = true }
+regex = { workspace = true }
+nucleo = { version = "0.5.0" }

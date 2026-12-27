@@ -13,9 +13,13 @@ publish      = false
 
 [workspace.dependencies]
 # workspace member crates
-language = { path = "crates/language" }
-proxy    = { path = "crates/proxy" }
-rpc      = { path = "crates/rpc" }
+app_types = { path = "crates/app_types" }
+find      = { path = "crates/find" }
+language  = { path = "crates/language" }
+proxy     = { path = "crates/proxy" }
+rpc       = { path = "crates/rpc" }
+text_util = { path = "crates/text_util" }
+ui        = { path = "crates/ui" }
 
 # external crates
 anyhow            = { version = "1.0" }

@@ -27,9 +27,13 @@ include_dir        = { workspace = true }
 indexmap           = { workspace = true }
 interprocess       = { workspace = true }
 itertools          = { workspace = true }
-language         = { workspace = true }
-proxy        = { workspace = true }
-rpc          = { workspace = true }
+app_types          = { workspace = true }
+find               = { workspace = true }
+language           = { workspace = true }
+text_util          = { workspace = true }
+ui                 = { workspace = true }
+proxy              = { workspace = true }
+rpc                = { workspace = true }
 floem_rope         = { workspace = true }
 lsp-types          = { workspace = true }
 notify             = { workspace = true }
