@@ -261,6 +261,12 @@ impl AppData {
                     if let Err(err) = db.insert_app(app_data.clone()) {
                         tracing::error!("{:?}", err);
                     }
+                    // The windows stay as they are for the next start, so none of them is
+                    // closed as `AppCommand::WindowClosed` does: what runs for them is asked
+                    // to stop here.
+                    for window in app_data.windows.get_untracked().values() {
+                        window.shutdown_proxies();
+                    }
                 }
                 floem::AppEvent::Reopen {
                     has_visible_windows,

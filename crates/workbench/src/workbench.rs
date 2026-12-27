@@ -1,4 +1,5 @@
 pub mod about;
+pub mod agent;
 pub mod alert;
 pub mod code_action;
 pub mod code_lens;

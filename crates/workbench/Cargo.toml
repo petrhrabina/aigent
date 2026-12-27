@@ -13,6 +13,8 @@ name = "workbench"
 path = "src/workbench.rs"
 
 [dependencies]
+agent_ui           = { workspace = true }
+markdown_view      = { workspace = true }
 alacritty_terminal = { workspace = true }
 anyhow             = { workspace = true }
 app_types          = { workspace = true }
@@ -36,7 +38,6 @@ keypress           = { workspace = true }
 language           = { workspace = true }
 lsp-types          = { workspace = true }
 markdown           = { workspace = true }
-markdown_view      = { workspace = true }
 proxy              = { workspace = true }
 rpc                = { workspace = true }
 serde              = { workspace = true }

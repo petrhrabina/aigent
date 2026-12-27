@@ -299,11 +299,13 @@ impl Shared {
         match (expected, status) {
             (true, Some(status)) => tracing::info!("acp: agent stopped ({status})"),
             (true, None) => tracing::info!("acp: agent connection closed"),
+            // A crash of the agent is told to the user by whoever shows the
+            // `Exited` event; it is no fault of this application.
             (false, Some(status)) => {
-                tracing::error!("acp: agent exited unexpectedly ({status})")
+                tracing::warn!("acp: agent exited unexpectedly ({status})")
             }
             (false, None) => {
-                tracing::error!("acp: agent connection ended unexpectedly")
+                tracing::warn!("acp: agent connection ended unexpectedly")
             }
         }
         self.emit(Event::Exited { status, expected });

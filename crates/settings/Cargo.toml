@@ -13,6 +13,7 @@ name = "settings"
 path = "src/settings.rs"
 
 [dependencies]
+agent              = { workspace = true }
 alacritty_terminal = { workspace = true }
 app_types          = { workspace = true }
 floem              = { workspace = true }

@@ -7,6 +7,7 @@ use std::{
     },
 };
 
+use agent::AgentRequest;
 use crossbeam_channel::{Receiver, Sender};
 use floem_rope::RopeDelta;
 use indexmap::IndexMap;
@@ -351,6 +352,13 @@ pub enum ProxyNotification {
     },
     TerminalClose {
         term_id: TermId,
+    },
+    /// A request of the Agent panel to the agent of the workspace. The proxy owns the agent's
+    /// process; what happens comes back as [`CoreNotification::AgentEvent`].
+    ///
+    /// [`CoreNotification::AgentEvent`]: crate::core::CoreNotification::AgentEvent
+    AgentRequest {
+        request: AgentRequest,
     },
     DapStart {
         config: RunDebugConfig,
@@ -805,6 +813,11 @@ impl ProxyRpcHandler {
 
     pub fn new_terminal(&self, term_id: TermId, profile: TerminalProfile) {
         self.notification(ProxyNotification::NewTerminal { term_id, profile })
+    }
+
+    /// Sends a request of the Agent panel to the agent of the workspace.
+    pub fn agent_request(&self, request: AgentRequest) {
+        self.notification(ProxyNotification::AgentRequest { request });
     }
 
     pub fn terminal_close(&self, term_id: TermId) {

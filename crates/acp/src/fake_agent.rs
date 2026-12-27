@@ -28,9 +28,10 @@
 //! | `+tool` | `tool_call` (pending), update `in_progress`, update `completed` with a text and a diff |
 //! | `+tool_fail` | the same, ending in `failed` |
 //! | `+permission` | `tool_call` and `session/request_permission` with the options `allow`, `allow_always`, `reject`, `reject_always`; streams `pending 0..2` while waiting; then reports `permission:<option id>`, `permission:cancelled` or `permission:error` in a chunk. Allow completes the tool call, reject fails it, cancelled ends the turn with `cancelled` |
+//! | `+write:PATH` | writes the fixed text [`WRITTEN_TEXT`] to the file PATH (relative to the agent's working directory) and reports it as a `tool_call` of kind `edit` with a location, ending `completed` with a diff (or `failed` when the file cannot be written) |
 //! | `+plan` | a `plan` with three entries |
 //! | `+updates` | one each of `user_message_chunk`, `available_commands_update`, `current_mode_update`, `config_option_update`, `usage_update`, `session_info_update`, and the extension notification `_fake/ping` |
-//! | `+forever` | a chunk `tick N` every 5 ms until `session/cancel`, then stop reason `cancelled` |
+//! | `+forever` / `+forever:MS` | a chunk `tick N` every 5 ms (every MS milliseconds) until `session/cancel`, then stop reason `cancelled` |
 //! | `+stderr:TEXT` | writes TEXT (underscores become spaces) to stderr |
 //! | `+garbage` | writes non-JSON, invalid UTF-8, empty, non-object and id-less lines, a response with an unknown id, then a valid chunk `after garbage` terminated by `\r\n` |
 //! | `+unknown_update` | a `session/update` of the unknown kind `frobnicate` |
@@ -47,7 +48,10 @@
 //! `+garbage`).
 //!
 //! Turns are processed one at a time; prompts that arrive during a turn are
-//! queued. When stdin ends the agent exits with code 0.
+//! queued. When stdin ends the agent exits with code 0. If the environment
+//! variable `FAKE_ACP_EXIT_MARKER` names a file, the agent writes
+//! [`EXIT_MARKER_TEXT`] to it on that way out (and on no other), so a test
+//! can tell that the agent was asked to stop and was not killed.
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -67,6 +71,14 @@ pub const ON_START_ENV: &str = "FAKE_ACP_ON_START";
 /// Environment variable that overrides what [`binary_path`] returns.
 pub const BINARY_ENV: &str = "FAKE_ACP_AGENT_BIN";
 
+/// Environment variable with the path of the file the agent writes when it
+/// exits because its input ended, see the module docs.
+pub const EXIT_MARKER_ENV: &str = "FAKE_ACP_EXIT_MARKER";
+/// What is written to the file named by [`EXIT_MARKER_ENV`].
+pub const EXIT_MARKER_TEXT: &str = "stopped: input ended\n";
+/// What the `+write:PATH` directive writes to the file.
+pub const WRITTEN_TEXT: &str = "written by the fake agent\n";
+
 /// Behaviour of the fake agent that is not controlled by the prompt.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config {
@@ -74,6 +86,9 @@ pub struct Config {
     pub script: Option<String>,
     /// Directives to run once at start.
     pub on_start: Option<String>,
+    /// File to write [`EXIT_MARKER_TEXT`] to when the agent exits because
+    /// its input ended.
+    pub exit_marker: Option<PathBuf>,
 }
 
 impl Config {
@@ -84,6 +99,7 @@ impl Config {
         let mut config = Self {
             script: std::env::var(SCRIPT_ENV).ok(),
             on_start: std::env::var(ON_START_ENV).ok(),
+            exit_marker: std::env::var_os(EXIT_MARKER_ENV).map(PathBuf::from),
         };
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
@@ -196,7 +212,15 @@ where
             TurnEnd::Stop(_) | TurnEnd::Error(..) => {}
         }
     }
-    agent.serve()
+    let code = agent.serve();
+    if agent.disconnected
+        && let Some(marker) = config.exit_marker
+    {
+        // A test agent has nobody to report a failure to; the test that
+        // waits for the marker fails instead.
+        let _ = std::fs::write(marker, EXIT_MARKER_TEXT);
+    }
+    code
 }
 
 impl<W: Write, E: Write> Agent<W, E> {
@@ -209,7 +233,10 @@ impl<W: Write, E: Write> Agent<W, E> {
                 Some(message) => message,
                 None => match self.incoming.recv() {
                     Ok(message) => message,
-                    Err(_) => return 0,
+                    Err(_) => {
+                        self.disconnected = true;
+                        return 0;
+                    }
                 },
             };
             if let Some(code) = self.handle(message, false) {
@@ -495,6 +522,7 @@ impl<W: Write, E: Write> Agent<W, E> {
                 "echo" => self.message(session, &format!("You said: {prompt}")),
                 "tool" => self.tool(session, true),
                 "tool_fail" => self.tool(session, false),
+                "write" => self.write_file(session, arg),
                 "permission" => {
                     if self.permission(session) {
                         return TurnEnd::Stop("cancelled".to_string());
@@ -514,10 +542,11 @@ impl<W: Write, E: Write> Agent<W, E> {
                 "updates" => self.misc_updates(session),
                 "forever" => {
                     let mut tick = 0u64;
+                    let interval = Duration::from_millis(count(5) as u64);
                     loop {
                         self.message(session, &format!("tick {tick}"));
                         tick += 1;
-                        self.pump(Duration::from_millis(5));
+                        self.pump(interval);
                         if self.disconnected {
                             return TurnEnd::Exit(0);
                         }
@@ -657,6 +686,50 @@ impl<W: Write, E: Write> Agent<W, E> {
                     {"type": "content", "content": {"type": "text", "text": "file not found"}},
                 ],
             })
+        };
+        self.update(session, update);
+    }
+
+    /// Writes [`WRITTEN_TEXT`] to `path` (relative to the working directory)
+    /// and reports it as an edit with a location and a diff.
+    fn write_file(&mut self, session: &str, path: &str) {
+        let id = self.next_tool_id();
+        // Without a working directory the relative path is all there is.
+        let path = std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| PathBuf::from(path));
+        let shown = path.display().to_string();
+        self.update(
+            session,
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": id,
+                "title": format!("Write {shown}"),
+                "kind": "edit",
+                "status": "in_progress",
+                "locations": [{"path": shown, "line": 1}],
+                "rawInput": {"file_path": shown},
+            }),
+        );
+        // A file that is not there yet has no old text.
+        let old = std::fs::read_to_string(&path).ok();
+        let update = match std::fs::write(&path, WRITTEN_TEXT) {
+            Ok(()) => json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": id,
+                "status": "completed",
+                "content": [
+                    {"type": "diff", "path": shown, "oldText": old, "newText": WRITTEN_TEXT},
+                ],
+            }),
+            Err(err) => json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": id,
+                "status": "failed",
+                "content": [
+                    {"type": "content", "content": {"type": "text", "text": err.to_string()}},
+                ],
+            }),
         };
         self.update(session, update);
     }

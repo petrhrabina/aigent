@@ -394,3 +394,75 @@ fn doc_path_name(path: &Path) -> String {
     hasher.update(path.to_string_lossy().as_bytes());
     format!("{:x}", hasher.finalize())
 }
+
+#[cfg(test)]
+mod tests {
+    use app_types::panel::{
+        default_panel_order, kind::PanelKind, position::PanelPosition,
+    };
+    use crossbeam_channel::unbounded;
+
+    use super::{LapceDb, PANEL_ORDERS};
+
+    /// A database in `folder` that saves nothing.
+    fn db_in(folder: &std::path::Path) -> LapceDb {
+        let (save_tx, _) = unbounded();
+        LapceDb {
+            folder: folder.to_path_buf(),
+            workspace_folder: folder.join("workspaces"),
+            save_tx,
+        }
+    }
+
+    #[test]
+    fn a_stored_panel_order_without_a_new_panel_gets_it_where_it_is_by_default() {
+        let folder = tempfile::tempdir().unwrap();
+        // As a Lapce from before the Agent panel stored it, with a panel the user moved.
+        let mut stored = default_panel_order();
+        for (_, panels) in stored.iter_mut() {
+            panels.retain(|kind| {
+                !matches!(kind, PanelKind::Agent | PanelKind::Search)
+            });
+        }
+        stored
+            .entry(PanelPosition::RightTop)
+            .or_default()
+            .push_front(PanelKind::Search);
+        let json = serde_json::to_string(&stored).unwrap();
+        assert!(!json.contains("Agent"), "{json}");
+        std::fs::write(folder.path().join(PANEL_ORDERS), json).unwrap();
+
+        let order = db_in(folder.path()).get_panel_orders().unwrap();
+        let right: Vec<PanelKind> =
+            order[&PanelPosition::RightTop].iter().copied().collect();
+        assert_eq!(
+            right,
+            [
+                PanelKind::Search,
+                PanelKind::DocumentSymbol,
+                PanelKind::Agent
+            ],
+            "the new panel comes last, after what was stored"
+        );
+        let all: usize = order.values().map(|panels| panels.len()).sum();
+        let by_default: usize = default_panel_order()
+            .values()
+            .map(|panels| panels.len())
+            .sum();
+        assert_eq!(all, by_default, "each panel is there once");
+    }
+
+    #[test]
+    fn the_default_panel_order_has_each_panel_once_where_it_is_by_default() {
+        use strum::IntoEnumIterator;
+        let order = default_panel_order();
+        for kind in PanelKind::iter() {
+            let places: Vec<_> = order
+                .iter()
+                .filter(|(_, panels)| panels.contains(&kind))
+                .map(|(position, _)| *position)
+                .collect();
+            assert_eq!(places, [kind.default_position()], "{kind:?}");
+        }
+    }
+}

@@ -47,6 +47,7 @@ use rpc::{
 };
 
 use crate::{
+    agent::AgentHost,
     quiet_paths::when_quiet,
     watcher::{FileWatcher, Notify, WatchToken},
 };
@@ -67,6 +68,8 @@ pub struct Dispatcher {
     /// it has the answer to the rename.
     renamed: HashMap<PathBuf, PathBuf>,
     terminals: HashMap<TermId, TerminalSender>,
+    /// The coding agent of the workspace, for the Agent panel.
+    agent: AgentHost,
     file_watcher: FileWatcher,
     /// The state of git that the app was told last.
     last_diff: Arc<Mutex<DiffInfo>>,
@@ -160,6 +163,7 @@ impl ProxyHandler for Dispatcher {
                 for sender in self.terminals.values() {
                     sender.send(Msg::Shutdown);
                 }
+                self.agent.shutdown();
                 self.proxy_rpc.shutdown();
             }
             TookDiskText { path } => {
@@ -252,6 +256,9 @@ impl ProxyHandler for Dispatcher {
                 if let Some(tx) = self.terminals.remove(&term_id) {
                     tx.send(Msg::Shutdown);
                 }
+            }
+            AgentRequest { request } => {
+                self.agent.handle(request, self.workspace.as_deref());
             }
             DapStart {
                 config,
@@ -1360,6 +1367,7 @@ impl Dispatcher {
             PluginCatalogRpcHandler::new(core_rpc.clone(), proxy_rpc.clone());
 
         let file_watcher = FileWatcher::new();
+        let agent = AgentHost::new(core_rpc.clone());
 
         Self {
             workspace: None,
@@ -1370,6 +1378,7 @@ impl Dispatcher {
             awaited_in: HashMap::new(),
             renamed: HashMap::new(),
             terminals: HashMap::new(),
+            agent,
             file_watcher,
             last_diff: Default::default(),
             window_id: 1,

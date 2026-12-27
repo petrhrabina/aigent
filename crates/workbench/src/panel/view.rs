@@ -515,6 +515,10 @@ fn panel_view(
                     implementation_panel(window_tab_data.clone(), position)
                         .into_any()
                 }
+                PanelKind::Agent => {
+                    super::agent_view::agent_panel(window_tab_data.clone(), position)
+                        .into_any()
+                }
             };
             focus_target_view(
                 view,

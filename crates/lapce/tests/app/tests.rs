@@ -4,7 +4,7 @@ use rpc::terminal::TermId;
 use serde_json::json;
 
 use crate::{
-    Test, caret, diff,
+    Test, agent, caret, diff,
     driver::{
         CountingListener, Fixture, Lapce, bounds, count_nodes, find_node, has_node,
         logged, node_id, nodes, subtree,
@@ -13,6 +13,62 @@ use crate::{
 };
 
 pub const ALL: &[Test] = &[
+    Test::headless_only(
+        "agent_panel_the_agent_starts_when_its_panel_is_shown_first",
+        agent::the_agent_starts_when_its_panel_is_shown_first,
+    ),
+    Test::headless_only(
+        "agent_panel_a_prompt_sent_with_enter_is_answered_in_the_transcript",
+        agent::a_prompt_sent_with_enter_is_answered_in_the_transcript,
+    ),
+    Test::headless_only(
+        "agent_panel_shift_enter_breaks_the_line_of_a_message_and_does_not_send_it",
+        agent::shift_enter_breaks_the_line_of_a_message_and_does_not_send_it,
+    ),
+    Test::headless_only(
+        "agent_panel_a_tool_call_of_the_agent_shows_a_card_with_how_it_ended",
+        agent::a_tool_call_of_the_agent_shows_a_card_with_how_it_ended,
+    ),
+    Test::headless_only(
+        "agent_panel_a_permission_the_agent_asks_for_is_given_by_its_button",
+        agent::a_permission_the_agent_asks_for_is_given_by_its_button,
+    ),
+    Test::headless_only(
+        "agent_panel_the_stop_button_cancels_the_turn_that_runs",
+        agent::the_stop_button_cancels_the_turn_that_runs,
+    ),
+    Test::headless_only(
+        "agent_panel_escape_and_the_stop_command_cancel_the_turn_that_runs",
+        agent::escape_and_the_stop_command_cancel_the_turn_that_runs,
+    ),
+    Test::headless_only(
+        "agent_panel_a_new_thread_empties_the_transcript",
+        agent::a_new_thread_empties_the_transcript,
+    ),
+    Test::headless_only(
+        "agent_panel_an_agent_that_crashes_is_told_and_can_be_restarted",
+        agent::an_agent_that_crashes_is_told_and_can_be_restarted,
+    ),
+    Test::headless_only(
+        "agent_panel_an_agent_that_is_not_installed_is_told_in_the_panel",
+        agent::an_agent_that_is_not_installed_is_told_in_the_panel,
+    ),
+    Test::headless_only(
+        "agent_panel_a_file_the_agent_writes_is_shown_in_its_open_editor",
+        agent::a_file_the_agent_writes_is_shown_in_its_open_editor,
+    ),
+    Test::headless_only(
+        "agent_panel_a_file_a_tool_call_names_is_opened_from_its_card",
+        agent::a_file_a_tool_call_names_is_opened_from_its_card,
+    ),
+    Test::headless_only(
+        "agent_panel_closing_the_window_stops_the_agent",
+        agent::closing_the_window_stops_the_agent,
+    ),
+    Test::headless_only(
+        "agent_panel_quitting_stops_the_agent",
+        agent::quitting_stops_the_agent,
+    ),
     Test::headless_only(
         "a_terminal_goes_on_where_its_panel_is_moved_to",
         terminal::a_terminal_goes_on_where_its_panel_is_moved_to,

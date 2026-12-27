@@ -93,10 +93,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "agent"
+version = "0.4.6"
+dependencies = [
+ "acp",
+ "agent",
+ "crossbeam-channel",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing 0.2.0",
+]
+
+[[package]]
 name = "agent_ui"
 version = "0.1.0"
 dependencies = [
  "acp",
+ "agent",
  "agent_ui",
  "crossbeam-channel",
  "floem",
@@ -1403,6 +1417,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.8",
  "strum",
+ "tempfile",
  "tracing 0.2.0",
  "url",
 ]
@@ -3550,6 +3565,8 @@ dependencies = [
 name = "lapce"
 version = "0.4.6"
 dependencies = [
+ "acp",
+ "agent_ui",
  "anyhow",
  "app_types",
  "backtrace",
@@ -5430,6 +5447,8 @@ checksum = "45f10e75d83c7aec79a6aa46f897075890e156b105eebe51cfa0abce51af025f"
 name = "proxy"
 version = "0.4.6"
 dependencies = [
+ "acp",
+ "agent",
  "anyhow",
  "buffer",
  "clap",
@@ -5996,6 +6015,8 @@ dependencies = [
 name = "rpc"
 version = "0.4.6"
 dependencies = [
+ "acp",
+ "agent",
  "anyhow",
  "crossbeam-channel",
  "floem_rope",
@@ -6358,6 +6379,7 @@ dependencies = [
 name = "settings"
 version = "0.4.6"
 dependencies = [
+ "agent",
  "alacritty_terminal",
  "app_types",
  "config",
@@ -9404,6 +9426,7 @@ name = "workbench"
 version = "0.4.6"
 dependencies = [
  "Inflector",
+ "agent_ui",
  "alacritty_terminal",
  "anyhow",
  "app_types",

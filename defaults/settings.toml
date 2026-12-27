@@ -86,6 +86,13 @@ default = {}
 # environment = { "KEY" = "VALUE" }
 # workdir     = "/home/user"
 
+[agent]
+command = "claude-agent-acp"
+args = []
+
+# [agent.env]
+# KEY = "VALUE"
+
 [ui]
 scale = +1.0
 font-family = ""

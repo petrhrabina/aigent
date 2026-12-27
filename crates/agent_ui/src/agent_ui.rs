@@ -6,8 +6,9 @@
 //!
 //! * **The backend seam** ([`AgentBackend`], [`AgentRequest`],
 //!   [`AgentEvent`]). The panel sends requests and is fed events; both are
-//!   plain serializable data. [`LocalBackend`] is a complete implementation
-//!   that runs the agent as a child of the current process.
+//!   plain serializable data. They live in the crate `agent`, which has no
+//!   UI code, and are re-exported here. [`LocalBackend`] is a complete
+//!   implementation that runs the agent as a child of the current process.
 //! * **The model** ([`AgentPanelData`]): connection state, the current
 //!   thread and its transcript, as reactive signals. It works without any
 //!   view.
@@ -45,26 +46,24 @@
 #![warn(missing_docs)]
 
 mod input;
-mod local_backend;
 mod model;
-mod protocol;
 mod theme;
+mod ui_events;
 mod view;
 
-pub use input::{InputHandle, default_input};
-pub use local_backend::{
-    LocalBackend, LocalBackendOptions, UiEventSender, ui_event_sender,
+pub use agent::{
+    AgentBackend, AgentEvent, AgentRequest, AgentStart, FailedRequest, LocalBackend,
+    LocalBackendOptions,
 };
+pub use input::{InputHandle, default_input};
 pub use model::{
     AgentPanelData, AgentPanelOptions, ConnectionState, DEFAULT_COALESCE,
     DEFAULT_STDERR_CAPACITY, Entry, EntryId, EntryKind, EntrySnapshot,
     PermissionRequest, PermissionState, StreamedText, ThoughtEntry, ToolCallEntry,
     TurnState,
 };
-pub use protocol::{
-    AgentBackend, AgentEvent, AgentRequest, AgentStart, FailedRequest,
-};
 pub use theme::{AgentTheme, ThemeFn};
+pub use ui_events::{UiEventSender, ui_event_sender};
 pub use view::{
     AgentPanelConfig, CopyText, MarkdownArgs, MarkdownRenderer, MessageKind,
     OpenDiff, OpenPath, agent_panel, plain_text_renderer, tool_call_name,

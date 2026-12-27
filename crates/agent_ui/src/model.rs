@@ -18,16 +18,14 @@ use acp::{
     SessionId, SessionModeState, SessionUpdate, StopReason, ToolCall, ToolCallId,
     ToolCallUpdate, UsageUpdate,
 };
+use agent::{AgentBackend, AgentEvent, AgentStart, FailedRequest};
 use floem::{
     prelude::Timer,
     reactive::{Effect, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
 };
 use serde_json::Value;
 
-use crate::{
-    input::InputHandle,
-    protocol::{AgentBackend, AgentEvent, AgentStart, FailedRequest},
-};
+use crate::input::InputHandle;
 
 /// Default for [`AgentPanelOptions::coalesce`].
 pub const DEFAULT_COALESCE: Duration = Duration::from_millis(30);

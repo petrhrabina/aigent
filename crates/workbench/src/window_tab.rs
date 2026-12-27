@@ -57,6 +57,7 @@ use crate::editor_ext::EditorDataExt;
 use crate::main_split::SplitInfoExt;
 use crate::{
     about::AboutData,
+    agent::AgentData,
     alert::AlertBoxData,
     code_action::{CodeActionData, CodeActionStatus},
     file_explorer::data::FileExplorerData,
@@ -141,6 +142,8 @@ pub struct WindowTabData {
     pub code_action: RwSignal<CodeActionData>,
     pub code_lens: RwSignal<Option<ViewId>>,
     pub source_control: SourceControlData,
+    /// The Agent panel: the chat with the coding agent of the workspace.
+    pub agent: AgentData,
     pub rename: RenameData,
     pub global_search: GlobalSearchData,
     pub call_hierarchy_data: CallHierarchyData,
@@ -397,6 +400,7 @@ impl WindowTabData {
             cx.create_rw_signal(CodeActionData::new(cx, common.clone()));
         let source_control =
             SourceControlData::new(cx, main_split.editors, common.clone());
+        let agent = AgentData::new(cx, main_split.editors, common.clone());
         let file_explorer =
             FileExplorerData::new(cx, main_split.editors, common.clone());
 
@@ -561,6 +565,7 @@ impl WindowTabData {
             code_action,
             code_lens: cx.create_rw_signal(None),
             source_control,
+            agent,
             plugin,
             rename,
             global_search,
@@ -1301,6 +1306,18 @@ impl WindowTabData {
             }
             ToggleSearchFocus => {
                 self.toggle_panel_focus(PanelKind::Search);
+            }
+            ToggleAgentFocus => {
+                self.toggle_panel_focus(PanelKind::Agent);
+            }
+            ToggleAgentVisual => {
+                self.toggle_panel_visual(PanelKind::Agent);
+            }
+            AgentNewThread => {
+                self.agent.new_thread();
+            }
+            AgentStop => {
+                self.agent.stop_turn();
             }
             ToggleTerminalVisual => {
                 self.toggle_panel_visual(PanelKind::Terminal);
@@ -2169,6 +2186,9 @@ impl WindowTabData {
                     self.common.focus.set(Focus::Workbench);
                 }
             }
+            CoreNotification::AgentEvent { event } => {
+                self.agent.handle_event(event.clone());
+            }
             CoreNotification::TerminalLaunchFailed { term_id, error } => {
                 self.terminal.launch_failed(term_id, error);
             }
@@ -2346,6 +2366,7 @@ impl WindowTabData {
             Focus::Panel(PanelKind::Search) => send(&self.global_search),
             Focus::Panel(PanelKind::Plugin) => send(&self.plugin),
             Focus::Panel(PanelKind::SourceControl) => send(&self.source_control),
+            Focus::Panel(PanelKind::Agent) => send(&self.agent),
             Focus::Panel(PanelKind::FileExplorer) => send(&self.file_explorer),
             _ => {}
         }
@@ -2383,6 +2404,9 @@ impl WindowTabData {
             Focus::Panel(PanelKind::SourceControl) => {
                 FocusTarget::Editor(self.source_control.editor.id())
             }
+            Focus::Panel(PanelKind::Agent) => {
+                FocusTarget::Editor(self.agent.editor.id())
+            }
             Focus::Panel(kind) => FocusTarget::Panel(kind),
         })
     }
@@ -2407,6 +2431,9 @@ impl WindowTabData {
             }
             FocusTarget::Editor(id) if *id == self.source_control.editor.id() => {
                 Focus::Panel(PanelKind::SourceControl)
+            }
+            FocusTarget::Editor(id) if *id == self.agent.editor.id() => {
+                Focus::Panel(PanelKind::Agent)
             }
             FocusTarget::Editor(id) => {
                 if !self.main_split.focus_editor(*id, None) {
@@ -2435,6 +2462,7 @@ impl WindowTabData {
                 | PanelKind::Search
                 | PanelKind::Plugin
                 | PanelKind::SourceControl
+                | PanelKind::Agent
                 | PanelKind::Terminal),
             ) => Focus::Panel(*kind),
             FocusTarget::Panel(_) => return,
@@ -2515,6 +2543,9 @@ impl WindowTabData {
             }
             Focus::Panel(PanelKind::SourceControl) => {
                 Some(keypress.key_down(event, &self.source_control))
+            }
+            Focus::Panel(PanelKind::Agent) => {
+                Some(keypress.key_down(event, &self.agent))
             }
             _ => None,
         };
@@ -2803,6 +2834,7 @@ impl WindowTabData {
             }
             PanelKind::Terminal
             | PanelKind::SourceControl
+            | PanelKind::Agent
             | PanelKind::Search
             | PanelKind::FileExplorer => self.is_panel_focused(kind),
         };
