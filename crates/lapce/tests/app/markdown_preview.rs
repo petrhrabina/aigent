@@ -412,3 +412,56 @@ pub fn a_hover_box_renders_markdown() {
     assert!(width > 20.0 && width <= 600.0, "{outline}");
     assert!(height > 20.0 && height <= 300.0, "{outline}");
 }
+
+pub fn a_plugins_page_says_that_its_readme_is_not_loaded_offline() {
+    let volt = "name = \"volt\"\nversion = \"0.1.0\"\nauthor = \"test\"\n\
+                display-name = \"Volt\"\ndescription = \"\"\n";
+    let fixture = fixture().plugin("test.volt", &[("volt.toml", volt.as_bytes())]);
+    let mut lapce = Lapce::start(fixture.with_plugins());
+    open_confirmed(&mut lapce, "b.txt");
+    with_first_tab(&mut lapce, |tab| {
+        let volt_id = rpc::plugin::VoltID {
+            author: "test".to_string(),
+            name: "volt".to_string(),
+        };
+        let open = lapce::command::InternalCommand::OpenVoltView { volt_id };
+        tab.common.internal_command.send(open);
+    });
+    // Lapce runs offline: the README is not asked for, and the page says what it has not.
+    let outline = lapce.wait_for("the page without its README", |o| {
+        has_node(o, "Label value=\"The README could not be loaded\"")
+    });
+    assert!(has_node(&outline, "Group \"volt\""), "{outline}");
+    assert!(!outline.contains("Loading README"), "{outline}");
+}
+
+pub fn an_untitled_markdown_document_has_a_preview() {
+    let mut lapce = Lapce::start(fixture());
+    lapce.settle();
+    lapce.run_command("New File");
+    lapce.wait_for("the untitled file", |o| has_node(o, "Tab \"Untitled-1\""));
+    // Not Markdown yet: there is nothing to tell it by.
+    lapce.run_command("Open Markdown Preview");
+    assert!(!lapce.snapshot().contains("Preview Untitled-1"));
+
+    with_first_tab(&mut lapce, |tab| {
+        use floem::reactive::SignalGet;
+        let editor = tab.main_split.active_editor.get_untracked().unwrap();
+        editor
+            .doc()
+            .set_language(language::language::LapceLanguage::Markdown);
+    });
+    lapce.type_text("# Untitled Heading");
+    lapce.run_command("Open Markdown Preview to the Side");
+    lapce.wait_for("the preview's tab", |o| {
+        has_node(o, "Tab \"Preview Untitled-1\"")
+    });
+    lapce.wait_for("the rendered text", |o| {
+        has_node(o, "Heading \"Untitled Heading\"")
+    });
+    lapce.type_text(" Two");
+    pass_time(&mut lapce, 200);
+    lapce.wait_for("the text typed since", |o| {
+        has_node(o, "Heading \"Untitled Heading Two\"")
+    });
+}

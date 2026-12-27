@@ -2033,6 +2033,14 @@ pub const ALL: &[Test] = &[
         crate::markdown_preview::a_hover_box_renders_markdown,
     ),
     Test::headless_only(
+        "a_plugins_page_says_that_its_readme_is_not_loaded_offline",
+        crate::markdown_preview::a_plugins_page_says_that_its_readme_is_not_loaded_offline,
+    ),
+    Test::headless_only(
+        "an_untitled_markdown_document_has_a_preview",
+        crate::markdown_preview::an_untitled_markdown_document_has_a_preview,
+    ),
+    Test::headless_only(
         "a_hover_is_asked_for_where_the_pointer_rests",
         a_hover_is_asked_for_where_the_pointer_rests,
     ),
