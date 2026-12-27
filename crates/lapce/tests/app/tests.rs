@@ -2029,6 +2029,10 @@ pub const ALL: &[Test] = &[
         crate::markdown_preview::a_markdown_preview_scrolls_with_its_source_and_back,
     ),
     Test::headless_only(
+        "a_hover_box_renders_markdown",
+        crate::markdown_preview::a_hover_box_renders_markdown,
+    ),
+    Test::headless_only(
         "a_hover_is_asked_for_where_the_pointer_rests",
         a_hover_is_asked_for_where_the_pointer_rests,
     ),

@@ -371,3 +371,44 @@ pub fn a_markdown_preview_scrolls_with_its_source_and_back() {
         source_scroll(lapce) < before / 2.0
     });
 }
+
+pub fn a_hover_box_renders_markdown() {
+    use crate::language_server::Script;
+    let line = "alpha alpha alpha alpha\n";
+    let answer = "Told of **alpha** in a [guide](guide.md).\n\n\
+                  | Name | Kind |\n| --- | --- |\n| alpha | word |\n\n\
+                  - first point\n- second point\n";
+    let fixture = Fixture::new().file("a.txt", &line.repeat(6));
+    let script = Script::new().hover(answer);
+    let mut lapce = Lapce::start(fixture.language_server(script));
+    open_confirmed(&mut lapce, "a.txt");
+    let fixture = lapce.fixture.clone();
+    lapce.wait_until("the server has the file", || {
+        let all = fixture.server_received();
+        all.iter().any(|m| m["method"] == "textDocument/didOpen")
+    });
+    let (x, y, ..) = lapce.node_bounds("MultilineTextInput");
+    // The default font size and line height.
+    crate::tests::move_pointer(&lapce, x + 60.0, y + 13.0 * 1.5 * 3.5);
+    pass_time(&mut lapce, 1000);
+    let outline = lapce.wait_for("the hover box", |o| {
+        has_node(o, "Label value=\"Told of alpha in a guide.\"")
+    });
+    for node in [
+        "Link \"guide\"",
+        "Table",
+        "Label value=\"word\"",
+        "ListItem",
+        "Label value=\"second point\"",
+    ] {
+        assert!(
+            has_node(&outline, node),
+            "no {node} in the hover box: {outline}"
+        );
+    }
+    // The box is as wide as what it shows, within its largest width.
+    let (_, _, width, height) =
+        find_node(&outline, "Table").and_then(bounds).unwrap();
+    assert!(width > 20.0 && width <= 600.0, "{outline}");
+    assert!(height > 20.0 && height <= 300.0, "{outline}");
+}

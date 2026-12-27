@@ -12,7 +12,6 @@ use std::{
     rc::Rc,
     sync::{
         Arc,
-        atomic::AtomicU64,
         mpsc::{SyncSender, channel, sync_channel},
     },
 };
@@ -43,8 +42,8 @@ use floem::{
     text::{FontStyle, FontWeight, TextBoxEdge},
     unit::{LengthAuto, UnitExt},
     views::{
-        Clip, Decorators, DragResizeWindowArea, DragWindowArea, Empty, Label,
-        RichText, Stack, Svg, Tab, Tooltip, VirtualStack, VirtualVector,
+        Clip, Decorators, DragResizeWindowArea, DragWindowArea, Empty, Label, Stack,
+        Svg, Tab, Tooltip, VirtualStack, VirtualVector,
         editor::{core::register::Clipboard, text::SystemClipboard},
         scroll::{PropagatePointerWheel, Scroll, VerticalScrollAsHorizontal},
     },
@@ -100,7 +99,6 @@ use crate::{
         SplitContent, SplitData, SplitDirection, SplitMoveDirection, TabCloseKind,
         dispose_after_update,
     },
-    markdown::MarkdownContent,
     palette::{
         PaletteStatus,
         item::{PaletteItem, PaletteItemContent},
@@ -3251,35 +3249,36 @@ fn completion_kind_to_str(kind: CompletionItemKind) -> &'static str {
     }
 }
 
+/// The largest width of the hover box: its text wraps there.
+const HOVER_WIDTH: f64 = 600.0;
+
 fn hover(window_tab_data: Rc<WindowTabData>) -> impl View {
     let hover_data = window_tab_data.common.hover.clone();
     let config = window_tab_data.common.config;
-    let id = AtomicU64::new(0);
     let layout_rect = window_tab_data.common.hover.layout_rect;
+    let theme = Memo::new(move |_| {
+        config.with(|config| workbench::markdown_host::hover_theme(config))
+    });
+    // A hover names no folder its links could be relative to.
+    let callbacks = workbench::markdown_host::markdown_callbacks(
+        Scope::current(),
+        &window_tab_data.common,
+        None,
+    );
 
     Scroll::new(
-        keyed_stack(
-            move || hover_data.content.get(),
-            move |_| id.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-            move |content| match content {
-                MarkdownContent::Text(text, attrs) => Stack::new()
-                    .children(
-                        RichText::new(move || (text.clone(), attrs.clone()))
-                            .style(|s| s.max_width(600.0)),
-                    )
-                    .style(|s| s.max_width_full()),
-                MarkdownContent::Image { .. } => Stack::new().children(Empty::new()),
-                MarkdownContent::Separator => {
-                    Stack::new().children(Empty::new().style(move |s| {
-                        s.width_full()
-                            .margin_vert(5.0)
-                            .height(1.0)
-                            .background(config.get().color(LapceColor::LAPCE_BORDER))
-                    }))
-                }
-            },
-        )
-        .style(|s| s.flex_col().padding_horiz(10.0).padding_vert(5.0)),
+        Stack::new()
+            .children((markdown_view::markdown_snippet(
+                move || hover_data.content.get(),
+                move || theme.get(),
+                callbacks,
+            ),))
+            .style(|s| {
+                s.flex_col()
+                    .max_width(HOVER_WIDTH)
+                    .padding_horiz(10.0)
+                    .padding_vert(5.0)
+            }),
     )
     .on_event_stop(floem::event::listener::LayoutChanged, move |_, e| {
         let rect = e.new_box;

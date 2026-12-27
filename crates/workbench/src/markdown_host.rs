@@ -153,6 +153,22 @@ pub fn markdown_theme(config: &LapceConfig) -> MarkdownTheme {
     theme_from(&ThemeInputs::from_config(config))
 }
 
+/// The theme of Markdown in the hover box: on the panels' background, with less space between
+/// its blocks than a document has.
+pub fn hover_theme(config: &LapceConfig) -> MarkdownTheme {
+    let inputs = ThemeInputs {
+        background: config.color(LapceColor::PANEL_BACKGROUND),
+        ..ThemeInputs::from_config(config)
+    };
+    MarkdownTheme {
+        block_spacing: HOVER_BLOCK_SPACING,
+        ..theme_from(&inputs)
+    }
+}
+
+/// The space between the blocks of a hover box, in pixels.
+const HOVER_BLOCK_SPACING: f32 = 8.0;
+
 /// Whether `color` is a dark surface, by its perceived brightness.
 pub fn is_dark(color: Color) -> bool {
     let rgba = color.to_rgba8();
@@ -724,6 +740,46 @@ mod tests {
         assert_eq!(resolve_path("c.png", None), None);
         assert_eq!(resolve_path("", Some(Path::new("/work"))), None);
         assert_eq!(resolve_path("/abs/c.png", None), Some("/abs/c.png".into()));
+    }
+
+    /// The paragraphs of escaped plain text as the Markdown views show them.
+    fn shown(plain: &str) -> Vec<String> {
+        let document = markdown::parse(&app_types::hover::escape_markdown(plain));
+        let footnotes = markdown_view::FootnoteNumbers::collect(&document);
+        document
+            .blocks
+            .iter()
+            .map(|block| match &block.kind {
+                markdown::BlockKind::Paragraph(inlines) => {
+                    markdown_view::flatten_text(inlines, &footnotes).text
+                }
+                other => panic!("plain text became {other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn escaped_plain_text_is_shown_as_written() {
+        for plain in [
+            "# not a heading",
+            "*stars* and _lines_ and `ticks`",
+            "1. not a list",
+            "- not a list either",
+            "> not a quote",
+            "a | b",
+            "<b>not html</b> &amp; [not](a link)",
+            "---",
+            "https://example.com/a_b",
+        ] {
+            assert_eq!(shown(plain), [plain], "{plain}");
+        }
+        assert_eq!(shown("one\ntwo"), ["one\ntwo"]);
+        assert_eq!(shown("one\n\ntwo"), ["one", "two"]);
+        // Indentation is kept, as spaces that do not break.
+        assert_eq!(
+            shown("fn main() {\n    body\n}"),
+            ["fn main() {\n\u{a0}\u{a0}\u{a0}\u{a0}body\n}"]
+        );
     }
 
     #[test]

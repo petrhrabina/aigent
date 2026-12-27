@@ -9,7 +9,7 @@ use ::completion::{CompletionData, inline_completion::InlineCompletionData};
 use app_types::{
     debug::LapceBreakpoint,
     focus::{DragContent, Focus},
-    hover::{HoverData, MarkdownContent},
+    hover::HoverData,
     listener::Listener,
     update::ReleaseInfo,
     workspace::LapceWorkspace,
@@ -129,10 +129,4 @@ pub struct WindowCommonData {
     pub hide_cursor: RwSignal<bool>,
     pub app_view_id: RwSignal<ViewId>,
     pub extra_plugin_paths: Arc<Vec<PathBuf>>,
-    /// What a language server's answer to a hover request shows: the markdown code is above the
-    /// editor, which asks.
-    pub parse_hover: fn(lsp_types::Hover, &LapceConfig) -> Vec<MarkdownContent>,
-    /// What a markdown text shows, with lines of the given height: the markdown code is above
-    /// the crates that ask.
-    pub parse_markdown: fn(&str, f64, &LapceConfig) -> Vec<MarkdownContent>,
 }
