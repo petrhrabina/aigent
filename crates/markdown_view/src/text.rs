@@ -17,7 +17,10 @@ use std::{any::Any, cell::RefCell, ops::Range, rc::Rc};
 use floem::{
     View, ViewId, accesskit,
     context::{EventCx, PaintCx, UpdateCx},
-    event::{Event, EventPropagation, FocusEvent, KeyEvent, Phase},
+    event::{
+        Event, EventPropagation, FocusEvent, KeyEvent, Phase,
+        listener::{self, EventListenerTrait},
+    },
     kurbo::{Line, Point, Rect, Stroke},
     peniko::Color,
     prelude::Renderer,
@@ -56,10 +59,22 @@ pub(crate) struct TextSpec {
     pub links: Vec<Range<usize>>,
     /// Background of the selection.
     pub selection: Color,
-    /// Whether lines wrap at the width of the view.
-    pub wrap: bool,
+    /// How lines wrap at the width of the view.
+    pub wrap: Wrap,
     /// Horizontal alignment of the lines.
     pub align: Option<Alignment>,
+}
+
+/// How the lines of a text wrap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wrap {
+    /// One line per line of the text.
+    None,
+    /// Between words only. The narrowest the text gets is its longest word,
+    /// which is what a table column should shrink to.
+    Words,
+    /// Between words, and inside a word that is wider than the view.
+    Anywhere,
 }
 
 /// How the text is announced in the accessibility tree.
@@ -126,6 +141,7 @@ impl MdText {
         };
         view.shape();
         view.set_taffy_layout();
+        id.set_cursor(Some(CursorStyle::Text));
         view
     }
 
@@ -150,17 +166,24 @@ impl MdText {
     /// Keeps `rects` up to date with where the links are painted.
     pub(crate) fn link_rects(mut self, rects: RwSignal<LinkRects>) -> Self {
         self.link_rects = Some(rects);
+        // The links move when the text is laid out again, also while the
+        // view is scrolled out of sight and not painted.
+        self.id
+            .register_listener(listener::LayoutChanged::listener_key());
         self
     }
 
     fn shape(&mut self) {
-        let overflow = if self.spec.wrap {
-            TextOverflow::Wrap {
-                overflow_wrap: OverflowWrap::Anywhere,
+        let overflow = match self.spec.wrap {
+            Wrap::None => TextOverflow::NoWrap(NoWrapOverflow::Clip),
+            Wrap::Words => TextOverflow::Wrap {
+                overflow_wrap: OverflowWrap::Normal,
                 word_break: WordBreak::Normal,
-            }
-        } else {
-            TextOverflow::NoWrap(NoWrapOverflow::Clip)
+            },
+            Wrap::Anywhere => TextOverflow::Wrap {
+                overflow_wrap: OverflowWrap::BreakWord,
+                word_break: WordBreak::Normal,
+            },
         };
         let mut data = self.layout_data.borrow_mut();
         data.clear_overflow_state();
@@ -172,7 +195,7 @@ impl MdText {
         let taffy_node = self.id.taffy_node();
         let taffy = self.id.taffy();
         let mut taffy = taffy.borrow_mut();
-        let text_node = match taffy.new_leaf(taffy::Style::DEFAULT) {
+        let text_node = match taffy.new_leaf(text_node_style(self.spec.align)) {
             Ok(node) => node,
             Err(error) => {
                 tracing::error!("markdown text view has no layout node: {error}");
@@ -371,6 +394,16 @@ impl MdText {
     }
 }
 
+/// The style of the layout node that measures the text. Aligned text needs
+/// the width of the view to align in; other text is as wide as its lines.
+fn text_node_style(align: Option<Alignment>) -> taffy::Style {
+    let mut style = taffy::Style::DEFAULT;
+    if align.is_some() {
+        style.size.width = taffy::Dimension::percent(1.0);
+    }
+    style
+}
+
 /// Deferred message of [`MdText`] to itself: write the link rectangles.
 struct PublishLinkRects(RwSignal<LinkRects>, LinkRects);
 
@@ -420,8 +453,21 @@ impl View for MdText {
     fn update(&mut self, _cx: &mut UpdateCx, state: Box<dyn Any>) {
         let state = match state.downcast::<TextSpec>() {
             Ok(spec) => {
+                let realigned = spec.align.is_some() != self.spec.align.is_some();
                 self.spec = *spec;
                 self.press = Press::None;
+                if realigned
+                    && let Some(text_node) = self.text_node
+                    && let Err(error) = self
+                        .id
+                        .taffy()
+                        .borrow_mut()
+                        .set_style(text_node, text_node_style(self.spec.align))
+                {
+                    tracing::warn!(
+                        "markdown text view could not be realigned: {error}"
+                    );
+                }
                 self.shape();
                 self.mark_text_dirty();
                 self.id.request_semantics();
@@ -436,6 +482,11 @@ impl View for MdText {
     }
 
     fn event(&mut self, cx: &mut EventCx) -> EventPropagation {
+        if listener::LayoutChanged::extract(&cx.event).is_some() {
+            let origin = self.text_origin();
+            self.publish_link_rects(origin);
+            return EventPropagation::Continue;
+        }
         match &cx.event {
             Event::Focus(FocusEvent::Lost) => {
                 self.press = Press::None;

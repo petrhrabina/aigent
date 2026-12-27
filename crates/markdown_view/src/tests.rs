@@ -547,16 +547,6 @@ fn lines_and_offsets_map_to_each_other() {
 }
 
 #[test]
-fn pictures_shrink_to_fit_but_never_grow() {
-    assert_eq!(fit_width((200.0, 100.0), 400.0), (200.0, 100.0));
-    assert_eq!(fit_width((200.0, 100.0), 200.0), (200.0, 100.0));
-    assert_eq!(fit_width((200.0, 100.0), 50.0), (50.0, 25.0));
-    assert_eq!(fit_width((200.0, 100.0), f32::INFINITY), (200.0, 100.0));
-    assert_eq!(fit_width((0.0, 100.0), 50.0), (0.0, 0.0));
-    assert_eq!(fit_width((f32::NAN, 100.0), 50.0), (0.0, 0.0));
-}
-
-#[test]
 fn svg_images_are_told_from_raster_images() {
     assert_eq!(
         sniff_image_format(b"<svg xmlns=\"x\"></svg>"),
@@ -589,7 +579,7 @@ fn a_text_spec_carries_decorations_links_and_highlights() {
     let text = paragraph_text("plain `code` ~~gone~~ [link](x)\n");
     let spec = build_spec(&theme, &text, TextKind::Body(Tone::Body), None, &[]);
     assert_eq!(spec.text, "plain code gone link");
-    assert!(spec.wrap);
+    assert_eq!(spec.wrap, crate::text::Wrap::Anywhere);
     assert_eq!(spec.selection, theme.theme.selection);
     assert_eq!(
         spec.backgrounds,
@@ -621,7 +611,7 @@ fn a_text_spec_carries_decorations_links_and_highlights() {
         None,
         &[(0..3, red), (4..5, red), (8..400, red), (3..3, red)],
     );
-    assert!(!spec.wrap);
+    assert_eq!(spec.wrap, crate::text::Wrap::None);
     assert_eq!(spec.attrs.get_span(1).get_color(), Some(red));
     assert_eq!(
         spec.attrs.get_span(4).get_color(),
@@ -946,16 +936,43 @@ fn a_table_lays_its_columns_out_left_to_right() {
     assert!(rects[0].y1 <= rects[3].y0 + 0.5, "rows go top to bottom");
     assert!(rects[3].y1 <= rects[6].y0 + 0.5);
 
-    // Alignment: the right-aligned "1" ends where the wider "22" ends, the
-    // left-aligned names start at the same place.
-    let table = fixture.named("MarkdownTable ")[0];
-    let right = |text: &str| {
-        let id = fixture.text(text);
-        let cell = id.parent().unwrap().layout_rect_in_parent();
-        (cell.x0 + id.layout_rect_in_parent().x0, cell.x1)
+    // Alignment: the left-aligned names start at the same place, the
+    // right-aligned numbers end at the same place (the digits of the test
+    // font are equally wide), the centred notes share their middle.
+    let mut fixture = fixture;
+    let record = fixture.harness.paint_record();
+    let glyph_xs = |text: &str| -> Vec<f64> {
+        record
+            .draws_of(fixture.text(text))
+            .filter_map(|draw| match draw {
+                floem::paint::PaintEntry::Glyphs { glyphs, .. } => {
+                    Some(glyphs.clone())
+                }
+                _ => None,
+            })
+            .flatten()
+            .map(|glyph| glyph.baseline.x)
+            .collect()
     };
-    let _ = table;
-    assert_eq!(right("apple").0, right("kiwi").0);
+    let first = |text: &str| glyph_xs(text)[0];
+    let last = |text: &str| *glyph_xs(text).last().unwrap();
+    assert_eq!(first("apple"), first("kiwi"));
+    assert_eq!(first("apple"), first("Name"));
+    assert!(
+        (last("1") - last("22")).abs() < 0.01,
+        "{} {}",
+        last("1"),
+        last("22")
+    );
+    assert!(first("1") > first("22") + 5.0);
+    let cell = |text: &str| fixture.text(text).visual_rect_no_clip();
+    let slack_left = first("red") - cell("red").x0;
+    let slack_right = cell("red").x1 - last("red");
+    assert!(slack_left > 20.0, "centred, not left aligned: {slack_left}");
+    assert!(
+        (slack_left - slack_right).abs() < 12.0,
+        "{slack_left} {slack_right}"
+    );
 }
 
 #[test]
@@ -980,6 +997,14 @@ fn a_wide_table_scrolls_instead_of_widening_the_document() {
         content > viewport,
         "the table is wider than its viewport: {content} > {viewport}"
     );
+    // Columns shrink to their longest word, not to single letters.
+    let word = fixture.named("MdText: \"a fairly long table cell\"")[0]
+        .layout_rect_in_parent();
+    assert!(
+        word.width() >= 35.0,
+        "a column keeps its words whole: {word:?}"
+    );
+    assert!(word.height() > 40.0, "the cell text wraps: {word:?}");
 }
 
 #[test]
@@ -1048,9 +1073,7 @@ fn clicking_a_link_reports_its_target() {
         700.0,
         300.0,
     );
-    // The first paint tells the link nodes where the links are.
-    fixture.harness.paint();
-    fixture.pump();
+    // The link nodes know where the links are after layout, before any paint.
     let links = fixture.named("MarkdownLink");
     assert_eq!(links.len(), 3);
     for link in &links {
@@ -1348,6 +1371,29 @@ fn headings_and_links_are_in_the_accessibility_tree() {
     assert!(tree.contains("Label = \"See the docs now.\""), "{tree}");
     assert!(tree.contains("CheckBox"), "{tree}");
     assert!(tree.contains("ListItem"), "{tree}");
+
+    // A click action on the link node, as a UI test or a screen reader
+    // sends it, follows the link.
+    let link = fixture.named("MarkdownLink")[0];
+    assert!(floem::accessibility::perform_action(
+        fixture.view,
+        floem::accesskit::ActionRequest {
+            action: floem::accesskit::Action::Click,
+            target_tree: floem::accesskit::TreeId::ROOT,
+            target_node: link.accesskit_id(),
+            data: None,
+        },
+    ));
+    fixture.pump();
+    assert_eq!(
+        *fixture.clicks.borrow(),
+        [(
+            LinkTarget::External {
+                url: "https://docs.example".to_string()
+            },
+            "https://docs.example".to_string()
+        )]
+    );
 }
 
 #[test]
@@ -1645,11 +1691,21 @@ fn a_large_document_builds_quickly_and_edits_are_incremental() {
     let edited = source.replacen("number 100.", "number 100, edited.", 1);
     assert_ne!(edited, source);
     let kept_before = fixture.scroll.view_of(keys[0]).unwrap();
+    // An edit as the host does it: parse, hand over, one update pass.
+    // Reading the counts starts them again.
+    let _ = fixture.harness.counts();
     let started = Instant::now();
-    fixture.set_source(&edited);
+    fixture.document.set(Rc::new(markdown::parse(&edited)));
+    fixture.harness.rebuild();
     let edit = started.elapsed();
+    fixture.pump();
     let new_keys = fixture.scroll.keys();
     let diff = diff_keys(&keys, &new_keys);
+    let restyled = fixture.harness.counts().restyles;
+    assert!(
+        restyled < 200,
+        "an edit restyles the edited block, not the document: {restyled} restyles"
+    );
     assert_eq!(diff.added.len(), 1, "one block is rebuilt");
     assert_eq!(diff.removed.len(), 1);
     assert_eq!(fixture.scroll.view_of(new_keys[0]), Some(kept_before));
@@ -1663,7 +1719,8 @@ fn a_large_document_builds_quickly_and_edits_are_incremental() {
     println!(
         "large document: {lines} lines, {blocks} top-level blocks, {views} views\n\
          parse {parse:?}, keys {keying:?}, build+layout {build:?}, paint {paint:?}, \
-         edit of one block {edit:?}, scroll to the middle {scroll:?} \
+         edit of one block (parse+update+layout) {edit:?} with {restyled} restyles, \
+         scroll to the middle {scroll:?} \
          (profile: {})",
         if cfg!(debug_assertions) {
             "debug"
@@ -1807,4 +1864,72 @@ fn a_diagram_is_painted_untinted_at_its_laid_out_size() {
         "no tint: the diagram keeps its colours"
     );
     assert_eq!(painted[0].0.size(), size);
+}
+
+#[test]
+fn the_wheel_over_a_code_block_scrolls_the_document() {
+    let mut source =
+        String::from("```rust\nfn main() {}\nlet a = 1;\nlet b = 2;\n```\n\n");
+    for index in 0..60 {
+        source.push_str(&format!("Paragraph {index}.\n\n"));
+    }
+    let mut fixture = Fixture::new(&source, 600.0, 300.0);
+    let code = fixture.named("MarkdownCodeScroll")[0];
+    let point = fixture.center(code);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    fixture.harness.scroll_down(point.x, point.y, 300.0);
+    fixture
+        .harness
+        .advance_clock(std::time::Duration::from_millis(500));
+    fixture.pump();
+    assert!(
+        fixture.scroll.first_visible_line() > 5,
+        "the document scrolled: line {}",
+        fixture.scroll.first_visible_line()
+    );
+}
+
+#[test]
+fn blocks_without_their_own_scroll_view_ask_the_host_to_reveal_anchors() {
+    register_fonts();
+    let root = TestRoot::new();
+    let document = Rc::new(markdown::parse(&long_document()));
+    let clicks: Clicks = Rc::default();
+    let seen = clicks.clone();
+    let blocks = markdown_blocks(
+        move || document.clone(),
+        test_theme,
+        MarkdownCallbacks::new().on_link(move |target, link| {
+            seen.borrow_mut().push((target, link.destination.clone()));
+        }),
+    )
+    .into_view();
+    let blocks_id = blocks.view_id();
+    // The host's own scroll view, a chat panel for example.
+    let view = floem::views::Scroll::new(blocks).style(|s| s.size_full());
+    let mut harness = HeadlessHarness::new_with_size(root, view, 500.0, 300.0);
+    harness.rebuild();
+
+    fn find(id: ViewId, name: &str) -> Option<ViewId> {
+        if id.debug_name().starts_with(name) {
+            return Some(id);
+        }
+        id.children()
+            .into_iter()
+            .find_map(|child| find(child, name))
+    }
+    let heading =
+        find(blocks_id, "MdText: \"Target heading\"").expect("the heading");
+    assert_eq!(heading.visual_rect().height(), 0.0, "out of view at first");
+    let link = find(blocks_id, "MarkdownLink").expect("the link");
+    let point = link.visual_rect_no_clip().center();
+    harness.click(point.x, point.y);
+    harness.rebuild();
+    harness.rebuild();
+    let shown = heading.visual_rect();
+    assert!(
+        shown.height() > 0.0 && shown.y0 >= 0.0 && shown.y1 <= 300.0,
+        "the host scrolled the heading into view: {shown:?}"
+    );
+    assert_eq!(clicks.borrow().len(), 1);
 }

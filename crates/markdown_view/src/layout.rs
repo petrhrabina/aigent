@@ -127,20 +127,6 @@ pub fn sniff_image_format(bytes: &[u8]) -> ImageFormat {
     }
 }
 
-/// The size at which something of natural size `natural` is shown in
-/// `available` width: scaled down to fit, never scaled up.
-pub fn fit_width(natural: (f32, f32), available: f32) -> (f32, f32) {
-    let (width, height) = natural;
-    if width <= 0.0 || height <= 0.0 || !width.is_finite() || !height.is_finite() {
-        return (0.0, 0.0);
-    }
-    if available.is_finite() && available >= 0.0 && available < width {
-        (available, available * height / width)
-    } else {
-        (width, height)
-    }
-}
-
 /// The vertical extent of a top-level block and the source lines it covers.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BlockExtent {

@@ -30,7 +30,7 @@ use crate::{
         ImageFormat, ListMarker, list_markers, sniff_image_format, table_grid,
     },
     scroll::MarkdownScroll,
-    text::{LinkRects, MdText, Strike, TextRole, TextSpec},
+    text::{LinkRects, MdText, Strike, TextRole, TextSpec, Wrap},
     theme::MarkdownTheme,
 };
 
@@ -131,6 +131,10 @@ pub(crate) struct Env {
     /// Number of lists around the block.
     pub list_depth: usize,
     pub tone: Tone,
+    /// Whether the block is the first of a nested column, where a heading
+    /// gets no extra space above it. The top-level column handles its first
+    /// heading itself, because its blocks move while their views are kept.
+    pub at_top: bool,
 }
 
 impl Env {
@@ -139,6 +143,7 @@ impl Env {
             footnotes,
             list_depth: 0,
             tone: Tone::Body,
+            at_top: false,
         }
     }
 }
@@ -148,6 +153,7 @@ impl Env {
 pub(crate) enum TextKind {
     Body(Tone),
     Heading(u8),
+    TableCell(Tone),
     TableHeader,
     /// Raw HTML: dim monospace.
     Html,
@@ -174,7 +180,7 @@ struct Base {
     bold: bool,
     italic: bool,
     mono: bool,
-    wrap: bool,
+    wrap: Wrap,
     line_height: f32,
 }
 
@@ -185,14 +191,14 @@ fn base(theme: &MarkdownTheme, kind: TextKind) -> Base {
         bold: false,
         italic: false,
         mono: false,
-        wrap: true,
+        wrap: Wrap::Anywhere,
         line_height: theme.line_height,
     };
     let code = Base {
         size: theme.code_font_size(theme.font_size),
         color: theme.code_text,
         mono: true,
-        wrap: false,
+        wrap: Wrap::None,
         line_height: CODE_LINE_HEIGHT,
         ..body
     };
@@ -209,7 +215,19 @@ fn base(theme: &MarkdownTheme, kind: TextKind) -> Base {
             line_height: 1.25,
             ..body
         },
-        TextKind::TableHeader => Base { bold: true, ..body },
+        TextKind::TableCell(tone) => Base {
+            color: match tone {
+                Tone::Body => theme.text,
+                Tone::Quote => theme.blockquote_text,
+            },
+            wrap: Wrap::Words,
+            ..body
+        },
+        TextKind::TableHeader => Base {
+            bold: true,
+            wrap: Wrap::Words,
+            ..body
+        },
         TextKind::Html => Base {
             size: theme.code_font_size(theme.font_size),
             color: theme.dim_text,
@@ -223,7 +241,7 @@ fn base(theme: &MarkdownTheme, kind: TextKind) -> Base {
         },
         TextKind::Marker => Base {
             color: theme.dim_text,
-            wrap: false,
+            wrap: Wrap::None,
             ..body
         },
         TextKind::AlertTitle(kind) => Base {
@@ -241,7 +259,10 @@ fn base(theme: &MarkdownTheme, kind: TextKind) -> Base {
             ..body
         },
         TextKind::Code => code,
-        TextKind::CodeWrapped => Base { wrap: true, ..code },
+        TextKind::CodeWrapped => Base {
+            wrap: Wrap::Anywhere,
+            ..code
+        },
         TextKind::DimCode => Base {
             color: theme.dim_text,
             ..code
@@ -249,7 +270,7 @@ fn base(theme: &MarkdownTheme, kind: TextKind) -> Base {
         TextKind::Caption => Base {
             size: theme.font_size * 0.8,
             color: theme.dim_text,
-            wrap: false,
+            wrap: Wrap::None,
             ..body
         },
     }
@@ -497,7 +518,14 @@ pub(crate) fn blocks_column(
     let theme = ctx.theme;
     let children: Vec<AnyView> = blocks
         .iter()
-        .map(|block| block_view(ctx, env, block))
+        .enumerate()
+        .map(|(index, block)| {
+            let env = Env {
+                at_top: index == 0,
+                ..env.clone()
+            };
+            block_view(ctx, &env, block)
+        })
         .collect();
     Stack::vertical().children(children).style(move |s| {
         s.flex_col()
@@ -541,10 +569,16 @@ pub(crate) fn block_view(ctx: &Ctx, env: &Env, block: &Block) -> AnyView {
     }
 }
 
+/// The extra space above a heading of the given level, in pixels.
+pub(crate) fn heading_margin(theme: &MarkdownTheme, level: u8) -> f32 {
+    (theme.heading_font_size(level) * 0.4).round()
+}
+
 fn heading_view(ctx: &Ctx, env: &Env, heading: &Heading) -> AnyView {
     let theme = ctx.theme;
     let level = heading.level;
     let underlined = level <= 2;
+    let at_top = env.at_top;
     let content =
         inlines_view(ctx, env, &heading.content, TextKind::Heading(level), None);
     boxed(content)
@@ -554,8 +588,7 @@ fn heading_view(ctx: &Ctx, env: &Env, heading: &Heading) -> AnyView {
             let size = theme.heading_font_size(level);
             s.width_full()
                 .min_width(0.0)
-                .margin_top((size * 0.4).round())
-                .first_child(|s| s.margin_top(0.0))
+                .apply_if(!at_top, |s| s.margin_top(heading_margin(theme, level)))
                 .apply_if(underlined, |s| {
                     s.padding_bottom((size * 0.25).round())
                         .border_bottom(1.0)
@@ -880,7 +913,7 @@ fn table_view(ctx: &Ctx, env: &Env, table: &Table) -> AnyView {
             let kind = if header {
                 TextKind::TableHeader
             } else {
-                TextKind::Body(env.tone)
+                TextKind::TableCell(env.tone)
             };
             let content = match cell {
                 Some(cell) => text_view(

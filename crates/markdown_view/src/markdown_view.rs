@@ -33,6 +33,7 @@
 
 mod blocks;
 mod callbacks;
+mod column;
 mod diagram;
 mod inline;
 mod key;
@@ -47,13 +48,14 @@ mod tests;
 use std::{cell::RefCell, rc::Rc};
 
 use floem::{
-    HasViewId, IntoView, ParentView, View,
+    HasViewId, IntoView, ParentView,
     reactive::{Memo, SignalGet},
     views::{Decorators, Empty, Scroll, Stack},
 };
 use markdown::Document;
 
 use blocks::{Ctx, Env, block_view};
+use column::{BlockColumn, BlockItem};
 
 pub use callbacks::{
     CodeHighlighter, CopyHandler, ImageLoader, ImageSource, LinkHandler,
@@ -67,8 +69,8 @@ pub use key::{
     BlockKey, FootnoteNumbers, KeyDiff, block_keys, content_hash, diff_keys,
 };
 pub use layout::{
-    BlockExtent, ImageFormat, ListMarker, TableGrid, fit_width, line_at_offset,
-    list_markers, offset_of_line, sniff_image_format, table_grid,
+    BlockExtent, ImageFormat, ListMarker, TableGrid, line_at_offset, list_markers,
+    offset_of_line, sniff_image_format, table_grid,
 };
 pub use scroll::MarkdownScroll;
 pub use theme::{AlertColors, MarkdownTheme};
@@ -151,14 +153,6 @@ pub fn markdown_snippet(
     markdown_blocks(move || document.get(), theme, callbacks)
 }
 
-/// A top-level block as an item of the keyed list of block views.
-struct BlockItem {
-    key: BlockKey,
-    document: Rc<Document>,
-    index: usize,
-    footnotes: Rc<FootnoteNumbers>,
-}
-
 /// What is derived from a document once per version.
 struct Prepared {
     document: Rc<Document>,
@@ -182,10 +176,10 @@ impl Prepared {
 fn document_column(
     ctx: &Ctx,
     document: impl Fn() -> Rc<Document> + 'static,
-) -> Stack {
+) -> BlockColumn {
     let theme = ctx.theme;
     let scroll = ctx.scroll.clone();
-    // The list asks for the items more than once per document version.
+    // Derived once per document version.
     let prepared: RefCell<Option<Rc<Prepared>>> = RefCell::new(None);
     let items = {
         let scroll = scroll.clone();
@@ -228,32 +222,37 @@ fn document_column(
         }
     };
     let ctx = ctx.clone();
-    Stack::vertical()
-        .keyed_children(
-            items,
-            |item| item.key,
-            move |item| {
-                let Some(block) = item.document.blocks.get(item.index) else {
-                    tracing::error!(
-                        index = item.index,
-                        "markdown block is out of range"
-                    );
-                    return Empty::new().into_any();
-                };
-                let env = Env::new(item.footnotes.clone());
-                let view = block_view(&ctx, &env, block);
-                let id = view.id();
-                let key = item.key;
-                scroll.register(key, id);
-                let scroll = scroll.clone();
-                view.on_cleanup(move || scroll.unregister(key, id))
-            },
-        )
-        .style(move |s| {
-            s.flex_col()
-                .width_full()
-                .min_width(0.0)
-                .gap(theme.get().theme.block_spacing)
-        })
-        .debug_name("MarkdownBlocks")
+    let column = BlockColumn::new(
+        items,
+        move |item| {
+            let Some(block) = item.document.blocks.get(item.index) else {
+                tracing::error!(
+                    index = item.index,
+                    "markdown block is out of range"
+                );
+                return Empty::new().into_any();
+            };
+            block_view(&ctx, &Env::new(item.footnotes.clone()), block)
+        },
+        {
+            let scroll = scroll.clone();
+            Box::new(move |key, view| scroll.register(key, view))
+        },
+        Box::new(move |key, view| scroll.unregister(key, view)),
+    );
+    let first_heading = column.first_heading();
+    column.style(move |s| {
+        let theme = theme.get();
+        let theme = &theme.theme;
+        // A heading has extra space above it, which is not wanted at the
+        // very top.
+        let lift = first_heading
+            .get()
+            .map_or(0.0, |level| blocks::heading_margin(theme, level));
+        s.flex_col()
+            .width_full()
+            .min_width(0.0)
+            .gap(theme.block_spacing)
+            .margin_top(-lift)
+    })
 }
