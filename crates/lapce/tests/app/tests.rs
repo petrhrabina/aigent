@@ -4704,7 +4704,7 @@ fn floem_focus_moved_into_find_or_replace_gives_find_focus() {
         move |_| FocusTarget::Editor(editor),
         Focus::Workbench,
     );
-    assert_eq!(find_state(&lapce).0, false, "find focus off");
+    assert!(!find_state(&lapce).0, "find focus off");
 }
 
 fn floem_focus_moved_into_a_popup_sets_lapces_focus_to_it() {
@@ -12767,7 +12767,7 @@ fn a_renamed_files_tooltip_tells_the_old_name() {
     let row = "ListBoxOption \"new.txt\"";
     lapce.wait_for("Source Control's new.txt", |o| has_node(o, row));
     let (x, y, _, h) = lapce.node_bounds(row);
-    move_pointer(&mut lapce, x + 60.0, y + h / 2.0);
+    move_pointer(&lapce, x + 60.0, y + h / 2.0);
     pass_time(&mut lapce, 1000);
     let old = std::path::Path::new("dir").join("old.txt");
     let tip = format!("Renamed from {}", old.display());
@@ -13909,7 +13909,7 @@ fn the_remote_url_of_the_active_file_is_copied() {
         for (key, held) in keys {
             lapce.press_key(key, held);
         }
-        read_first_tab(&mut lapce, |_| {
+        read_first_tab(&lapce, |_| {
             floem::Clipboard::set_contents("before".to_string()).unwrap()
         });
         lapce.run_command("Copy Remote File Url");

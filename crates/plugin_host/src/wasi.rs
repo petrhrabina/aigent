@@ -700,13 +700,13 @@ pub fn start_volt(
                 handle_rpc
             }
             Err(err) => {
-                if let Err(unsent) = fits_tx.send(Err(err)) {
-                    if let Err(err) = unsent.0 {
-                        tracing::error!(
-                            "the plugin {volt_id} does not start, and nobody \
+                if let Err(unsent) = fits_tx.send(Err(err))
+                    && let Err(err) = unsent.0
+                {
+                    tracing::error!(
+                        "the plugin {volt_id} does not start, and nobody \
                              waits to be told: {err:?}"
-                        );
-                    }
+                    );
                 }
                 return;
             }

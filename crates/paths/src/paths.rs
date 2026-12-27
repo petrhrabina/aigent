@@ -23,10 +23,10 @@ fn profile_dir() -> Option<PathBuf> {
 }
 
 fn created(dir: PathBuf) -> PathBuf {
-    if !dir.exists() {
-        if let Err(err) = std::fs::create_dir_all(&dir) {
-            tracing::error!("the directory {dir:?} could not be created: {err:?}");
-        }
+    if !dir.exists()
+        && let Err(err) = std::fs::create_dir_all(&dir)
+    {
+        tracing::error!("the directory {dir:?} could not be created: {err:?}");
     }
     dir
 }
@@ -101,12 +101,12 @@ impl Directory {
     pub fn logs_directory() -> Option<PathBuf> {
         if let Some(dir) = Self::data_local_directory() {
             let dir = dir.join("logs");
-            if !dir.exists() {
-                if let Err(err) = std::fs::create_dir_all(&dir) {
-                    tracing::error!(
-                        "the directory {dir:?} could not be created: {err:?}"
-                    );
-                }
+            if !dir.exists()
+                && let Err(err) = std::fs::create_dir_all(&dir)
+            {
+                tracing::error!(
+                    "the directory {dir:?} could not be created: {err:?}"
+                );
             }
             Some(dir)
         } else {
@@ -118,12 +118,12 @@ impl Directory {
     pub fn cache_directory() -> Option<PathBuf> {
         if let Some(dir) = Self::data_local_directory() {
             let dir = dir.join("cache");
-            if !dir.exists() {
-                if let Err(err) = std::fs::create_dir_all(&dir) {
-                    tracing::error!(
-                        "the directory {dir:?} could not be created: {err:?}"
-                    );
-                }
+            if !dir.exists()
+                && let Err(err) = std::fs::create_dir_all(&dir)
+            {
+                tracing::error!(
+                    "the directory {dir:?} could not be created: {err:?}"
+                );
             }
             Some(dir)
         } else {
@@ -137,12 +137,12 @@ impl Directory {
     pub fn proxy_directory() -> Option<PathBuf> {
         if let Some(dir) = Self::data_local_directory() {
             let dir = dir.join("proxy");
-            if !dir.exists() {
-                if let Err(err) = std::fs::create_dir_all(&dir) {
-                    tracing::error!(
-                        "the directory {dir:?} could not be created: {err:?}"
-                    );
-                }
+            if !dir.exists()
+                && let Err(err) = std::fs::create_dir_all(&dir)
+            {
+                tracing::error!(
+                    "the directory {dir:?} could not be created: {err:?}"
+                );
             }
             Some(dir)
         } else {
@@ -154,12 +154,12 @@ impl Directory {
     pub fn themes_directory() -> Option<PathBuf> {
         if let Some(dir) = Self::data_local_directory() {
             let dir = dir.join("themes");
-            if !dir.exists() {
-                if let Err(err) = std::fs::create_dir_all(&dir) {
-                    tracing::error!(
-                        "the directory {dir:?} could not be created: {err:?}"
-                    );
-                }
+            if !dir.exists()
+                && let Err(err) = std::fs::create_dir_all(&dir)
+            {
+                tracing::error!(
+                    "the directory {dir:?} could not be created: {err:?}"
+                );
             }
             Some(dir)
         } else {
@@ -172,12 +172,12 @@ impl Directory {
     pub fn plugins_directory() -> Option<PathBuf> {
         if let Some(dir) = Self::data_local_directory() {
             let dir = dir.join("plugins");
-            if !dir.exists() {
-                if let Err(err) = std::fs::create_dir_all(&dir) {
-                    tracing::error!(
-                        "the directory {dir:?} could not be created: {err:?}"
-                    );
-                }
+            if !dir.exists()
+                && let Err(err) = std::fs::create_dir_all(&dir)
+            {
+                tracing::error!(
+                    "the directory {dir:?} could not be created: {err:?}"
+                );
             }
             Some(dir)
         } else {
@@ -200,12 +200,12 @@ impl Directory {
     pub fn updates_directory() -> Option<PathBuf> {
         if let Some(dir) = Self::data_local_directory() {
             let dir = dir.join("updates");
-            if !dir.exists() {
-                if let Err(err) = std::fs::create_dir_all(&dir) {
-                    tracing::error!(
-                        "the directory {dir:?} could not be created: {err:?}"
-                    );
-                }
+            if !dir.exists()
+                && let Err(err) = std::fs::create_dir_all(&dir)
+            {
+                tracing::error!(
+                    "the directory {dir:?} could not be created: {err:?}"
+                );
             }
             Some(dir)
         } else {
@@ -216,12 +216,12 @@ impl Directory {
     pub fn queries_directory() -> Option<PathBuf> {
         if let Some(dir) = Self::config_directory() {
             let dir = dir.join("queries");
-            if !dir.exists() {
-                if let Err(err) = std::fs::create_dir_all(&dir) {
-                    tracing::error!(
-                        "the directory {dir:?} could not be created: {err:?}"
-                    );
-                }
+            if !dir.exists()
+                && let Err(err) = std::fs::create_dir_all(&dir)
+            {
+                tracing::error!(
+                    "the directory {dir:?} could not be created: {err:?}"
+                );
             }
 
             Some(dir)
@@ -233,12 +233,12 @@ impl Directory {
     pub fn grammars_directory() -> Option<PathBuf> {
         if let Some(dir) = Self::data_local_directory() {
             let dir = dir.join("grammars");
-            if !dir.exists() {
-                if let Err(err) = std::fs::create_dir_all(&dir) {
-                    tracing::error!(
-                        "the directory {dir:?} could not be created: {err:?}"
-                    );
-                }
+            if !dir.exists()
+                && let Err(err) = std::fs::create_dir_all(&dir)
+            {
+                tracing::error!(
+                    "the directory {dir:?} could not be created: {err:?}"
+                );
             }
 
             Some(dir)

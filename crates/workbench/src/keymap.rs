@@ -607,10 +607,11 @@ fn record(
     by_position: bool,
 ) -> bool {
     if let Some(recorded) = keypress.recorded(by_position) {
-        if let Some((last_key, last_key_confirmed)) = keys.last() {
-            if !*last_key_confirmed && last_key.is_modifiers() {
-                keys.pop();
-            }
+        if let Some((last_key, last_key_confirmed)) = keys.last()
+            && !*last_key_confirmed
+            && last_key.is_modifiers()
+        {
+            keys.pop();
         }
         if keys.len() == 2 {
             keys.clear();

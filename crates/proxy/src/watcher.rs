@@ -170,13 +170,13 @@ impl FileWatcher {
         };
         let mode = mode_from_bool(w.recursive);
 
-        if !state.watchees.iter().any(|w2| w.path == w2.path) {
-            if let Err(err) = self.inner.watch(&w.path, mode) {
-                tracing::warn!(
-                    "{:?} could not be watched, its changes are not seen: {err:#}",
-                    w.path
-                );
-            }
+        if !state.watchees.iter().any(|w2| w.path == w2.path)
+            && let Err(err) = self.inner.watch(&w.path, mode)
+        {
+            tracing::warn!(
+                "{:?} could not be watched, its changes are not seen: {err:#}",
+                w.path
+            );
         }
 
         state.watchees.push(w);
@@ -195,30 +195,30 @@ impl FileWatcher {
 
         if let Some(idx) = idx {
             let removed = state.watchees.remove(idx);
-            if !state.watchees.iter().any(|w| w.path == removed.path) {
-                if let Err(err) = self.inner.unwatch(&removed.path) {
-                    // A path that was deleted is no longer watched: there is nothing to
-                    // take back.
-                    // Linux takes the watch of a deleted file back itself, and then says
-                    // the watch is not valid.
-                    let gone = match &err.kind {
-                        notify::ErrorKind::WatchNotFound => true,
-                        notify::ErrorKind::Io(io) => {
-                            io.kind() == std::io::ErrorKind::InvalidInput
-                        }
-                        _ => false,
-                    };
-                    if gone {
-                        tracing::debug!(
-                            "{:?} is gone and no longer watched: {err:?}",
-                            removed.path
-                        );
-                    } else {
-                        tracing::error!(
-                            "the watch of {:?} could not be taken back: {err:?}",
-                            removed.path
-                        );
+            if !state.watchees.iter().any(|w| w.path == removed.path)
+                && let Err(err) = self.inner.unwatch(&removed.path)
+            {
+                // A path that was deleted is no longer watched: there is nothing to
+                // take back.
+                // Linux takes the watch of a deleted file back itself, and then says
+                // the watch is not valid.
+                let gone = match &err.kind {
+                    notify::ErrorKind::WatchNotFound => true,
+                    notify::ErrorKind::Io(io) => {
+                        io.kind() == std::io::ErrorKind::InvalidInput
                     }
+                    _ => false,
+                };
+                if gone {
+                    tracing::debug!(
+                        "{:?} is gone and no longer watched: {err:?}",
+                        removed.path
+                    );
+                } else {
+                    tracing::error!(
+                        "the watch of {:?} could not be taken back: {err:?}",
+                        removed.path
+                    );
                 }
             }
             //TODO: Ideally we would be tracking what paths we're watching with
@@ -280,12 +280,10 @@ impl Watchee {
                     false
                 }
             }
-            EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(_) => {
-                if event.paths.len() == 1 {
-                    self.applies_to_path(&event.paths[0])
-                } else {
-                    false
-                }
+            EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(_)
+                if event.paths.len() == 1 =>
+            {
+                self.applies_to_path(&event.paths[0])
             }
             _ => false,
         }

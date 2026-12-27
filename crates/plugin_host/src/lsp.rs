@@ -293,15 +293,14 @@ impl LspClient {
                             &local_server_rpc,
                             &message_str,
                             &name,
-                        ) {
-                            if let Err(err) = io_tx.send(resp) {
-                                // The writing thread ends once the server is asked to
-                                // shut down, and takes the receiver along.
-                                tracing::debug!(
-                                    "an answer to the language server {server} is \
+                        ) && let Err(err) = io_tx.send(resp)
+                        {
+                            // The writing thread ends once the server is asked to
+                            // shut down, and takes the receiver along.
+                            tracing::debug!(
+                                "an answer to the language server {server} is \
                                      dropped, it is shutting down: {err}"
-                                );
-                            }
+                            );
                         }
                     }
                     Err(err) => {

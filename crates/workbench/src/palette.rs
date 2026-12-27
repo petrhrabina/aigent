@@ -529,7 +529,7 @@ impl PaletteData {
     fn get_files_in_file_chooser_dir(&self) {
         let input = self.file_chooser_directory.get_untracked();
         let items_set = self.items.write_only();
-        let internal_command_sender = self.common.internal_command.clone();
+        let internal_command_sender = self.common.internal_command;
         let file_chooser_directory_writer = self.file_chooser_directory.write_only();
         let send = self.common.scope.create_sender(move |result| match result {
             Ok(ProxyResponse::ReadDirResponse { items, dir }) => {
@@ -583,8 +583,8 @@ impl PaletteData {
             }
             _ => {
                 internal_command_sender.send(InternalCommand::ShowAlert {
-                    title: format!("Error loading files."),
-                    msg: format!("Could not load file picker."),
+                    title: "Error loading files.".to_string(),
+                    msg: "Could not load file picker.".to_string(),
                     buttons: Vec::new(),
                 });
                 file_chooser_directory_writer.set(None);
@@ -1054,13 +1054,13 @@ impl PaletteData {
 
     fn set_run_configs(&self, content: String) {
         let configs: Option<RunDebugConfigs> = toml::from_str(&content).ok();
-        if configs.is_none() {
-            if let Some(path) = self.workspace.path.as_ref() {
-                let path = path.join(".lapce").join("run.toml");
-                self.common
-                    .internal_command
-                    .send(InternalCommand::OpenFile { path });
-            }
+        if configs.is_none()
+            && let Some(path) = self.workspace.path.as_ref()
+        {
+            let path = path.join(".lapce").join("run.toml");
+            self.common
+                .internal_command
+                .send(InternalCommand::OpenFile { path });
         }
 
         let executed_run_configs = self.executed_run_configs.borrow();

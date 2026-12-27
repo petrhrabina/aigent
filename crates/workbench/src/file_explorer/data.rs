@@ -159,23 +159,23 @@ impl FileExplorerData {
 
     /// Rename the currently selected file, if it exists.
     pub fn rename_selected(&self) {
-        if let Some(file) = self.select.get_untracked() {
-            if let Some(path) = file.path() {
-                self.naming.set(Naming::Renaming(Renaming {
-                    state: NamingState::Naming,
-                    path: path.to_path_buf(),
-                    editor_needs_reset: true,
-                }));
-            }
+        if let Some(file) = self.select.get_untracked()
+            && let Some(path) = file.path()
+        {
+            self.naming.set(Naming::Renaming(Renaming {
+                state: NamingState::Naming,
+                path: path.to_path_buf(),
+                editor_needs_reset: true,
+            }));
         }
     }
 
     /// Trash the currently selected file, if it exists.
     pub fn trash_selected(&self) {
-        if let Some(file) = self.select.get_untracked() {
-            if let Some(path) = file.path() {
-                self.common.trash(path.to_path_buf());
-            }
+        if let Some(file) = self.select.get_untracked()
+            && let Some(path) = file.path()
+        {
+            self.common.trash(path.to_path_buf());
         }
     }
 
@@ -451,10 +451,10 @@ impl FileExplorerData {
                 // the directories in which the file are located are all read and opened
                 if root.get_file_node(&path).is_some() {
                     for current_path in path.ancestors() {
-                        if let Some(file) = root.get_file_node_mut(current_path) {
-                            if file.is_dir {
-                                file.open = true;
-                            }
+                        if let Some(file) = root.get_file_node_mut(current_path)
+                            && file.is_dir
+                        {
+                            file.open = true;
                         }
                     }
                     root.update_node_count_recursive(&path);

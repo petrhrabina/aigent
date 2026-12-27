@@ -189,7 +189,7 @@ impl PluginCatalog {
 
         // Otherwise send it to all plugins
         let method = method.into();
-        for (_, plugin) in self.plugins.iter() {
+        for plugin in self.plugins.values() {
             plugin.server_notification(
                 method.clone(),
                 params.clone(),
@@ -292,54 +292,53 @@ impl PluginCatalog {
                     return Some(id.clone());
                 }
 
-                if let Some(workspace) = self.workspace.as_ref() {
-                    if let Some(globs) = meta
+                if let Some(workspace) = self.workspace.as_ref()
+                    && let Some(globs) = meta
                         .activation
                         .as_ref()
                         .and_then(|a| a.workspace_contains.as_ref())
-                    {
-                        let mut builder = globset::GlobSetBuilder::new();
-                        for glob in globs {
-                            match globset::Glob::new(glob) {
-                                Ok(glob) => {
-                                    builder.add(glob);
-                                }
-                                Err(err) => {
-                                    tracing::warn!(
-                                        "the plugin {id} activates on {glob:?}, \
-                                         which is not a glob and is ignored: {err:#}"
-                                    );
-                                }
-                            }
-                        }
-                        match builder.build() {
-                            Ok(matcher) => {
-                                if !matcher.is_empty() {
-                                    for entry in walkdir::WalkDir::new(workspace) {
-                                        let entry = match entry {
-                                            Ok(entry) => entry,
-                                            Err(err) => {
-                                                tracing::warn!(
-                                                    "a part of the workspace \
-                                                     could not be read while \
-                                                     looking for what activates \
-                                                     the plugin {id}: {err:#}"
-                                                );
-                                                continue;
-                                            }
-                                        };
-                                        if matcher.is_match(entry.path()) {
-                                            return Some(id.clone());
-                                        }
-                                    }
-                                }
+                {
+                    let mut builder = globset::GlobSetBuilder::new();
+                    for glob in globs {
+                        match globset::Glob::new(glob) {
+                            Ok(glob) => {
+                                builder.add(glob);
                             }
                             Err(err) => {
                                 tracing::warn!(
-                                    "the globs the plugin {id} activates on could \
-                                     not be built and are ignored: {err:#}"
+                                    "the plugin {id} activates on {glob:?}, \
+                                         which is not a glob and is ignored: {err:#}"
                                 );
                             }
+                        }
+                    }
+                    match builder.build() {
+                        Ok(matcher) => {
+                            if !matcher.is_empty() {
+                                for entry in walkdir::WalkDir::new(workspace) {
+                                    let entry = match entry {
+                                        Ok(entry) => entry,
+                                        Err(err) => {
+                                            tracing::warn!(
+                                                "a part of the workspace \
+                                                     could not be read while \
+                                                     looking for what activates \
+                                                     the plugin {id}: {err:#}"
+                                            );
+                                            continue;
+                                        }
+                                    };
+                                    if matcher.is_match(entry.path()) {
+                                        return Some(id.clone());
+                                    }
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            tracing::warn!(
+                                "the globs the plugin {id} activates on could \
+                                     not be built and are ignored: {err:#}"
+                            );
                         }
                     }
                 }
@@ -380,7 +379,7 @@ impl PluginCatalog {
         self.start_unactivated_volts(to_be_activated);
 
         let path = document.uri.to_file_path().ok();
-        for (_, plugin) in self.plugins.iter() {
+        for plugin in self.plugins.values() {
             plugin.server_notification(
                 DidOpenTextDocument::METHOD,
                 DidOpenTextDocumentParams {
@@ -422,7 +421,7 @@ impl PluginCatalog {
         text_document: TextDocumentIdentifier,
         text: Rope,
     ) {
-        for (_, plugin) in self.plugins.iter() {
+        for plugin in self.plugins.values() {
             plugin.handle_rpc(PluginServerRpc::DidSaveTextDocument {
                 language_id: language_id.clone(),
                 path: path.clone(),
@@ -441,7 +440,7 @@ impl PluginCatalog {
         new_text: Rope,
     ) {
         let change = Arc::new(Mutex::new((None, None)));
-        for (_, plugin) in self.plugins.iter() {
+        for plugin in self.plugins.values() {
             plugin.handle_rpc(PluginServerRpc::DidChangeTextDocument {
                 language_id: language_id.clone(),
                 document: document.clone(),
@@ -645,14 +644,12 @@ impl PluginCatalog {
                 self.plugins.insert(plugin.plugin_id, plugin);
                 self.plugin_rpc.core_rpc.servers_changed();
 
-                if let Some(spawned_by) = spawned_by {
-                    if let Some(plugin) = self.plugins.get(&spawned_by) {
-                        plugin.handle_rpc(PluginServerRpc::Handler(
-                            PluginHandlerNotification::SpawnedPluginLoaded {
-                                plugin_id,
-                            },
-                        ));
-                    }
+                if let Some(spawned_by) = spawned_by
+                    && let Some(plugin) = self.plugins.get(&spawned_by)
+                {
+                    plugin.handle_rpc(PluginServerRpc::Handler(
+                        PluginHandlerNotification::SpawnedPluginLoaded { plugin_id },
+                    ));
                 }
             }
             ServerStopped(server) => match self.plugins.remove(&server) {
@@ -775,7 +772,7 @@ impl PluginCatalog {
                 tracing::debug!("EnableVolt {:?}", volt);
                 let volt_id = volt.id();
                 self.stopped.remove(&volt_id);
-                for (_, volt) in self.plugins.iter() {
+                for volt in self.plugins.values() {
                     if volt.volt_id == volt_id {
                         return;
                     }
@@ -864,12 +861,11 @@ impl PluginCatalog {
                 process_id,
                 term_id,
             } => {
-                if let Some(dap) = self.daps.get(&dap_id) {
-                    if let Err(err) =
+                if let Some(dap) = self.daps.get(&dap_id)
+                    && let Err(err) =
                         dap.termain_process_tx.send((term_id, process_id))
-                    {
-                        tracing::error!("{:?}", err);
-                    }
+                {
+                    tracing::error!("{:?}", err);
                 }
             }
             DapContinue { dap_id, thread_id } => {
@@ -980,7 +976,7 @@ impl PluginCatalog {
                 );
             }
             Shutdown => {
-                for (_, plugin) in self.plugins.iter() {
+                for plugin in self.plugins.values() {
                     plugin.shutdown();
                 }
             }

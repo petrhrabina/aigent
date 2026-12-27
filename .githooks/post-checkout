@@ -1,0 +1,85 @@
+#!/bin/sh
+# After a new branch is made: fetches, brings the local default branch up to date, starts the new
+# branch at the newest commit of the remote default branch, and removes what merged pull requests
+# have left behind. Git has no hook that runs before a branch is made, so this one runs right
+# after, while the branch has no commit of its own.
+#
+# A new worktree also gets the main worktree's build, so that its first build compiles the
+# workspace's own crates only.
+#
+# Arguments: the previous HEAD, the new HEAD, and 1 for a checkout of a branch.
+
+note() { echo "post-checkout: $*" >&2; }
+
+# Copies the build of the `ci` profile from the first worktree into this one, which has none.
+# The copy is a clone: on APFS and on file systems with reflinks it takes seconds and no space
+# until a file changes. Where a clone cannot be made, nothing is copied.
+clone_build() {
+    here=$(git rev-parse --show-toplevel)
+    first=$(git worktree list --porcelain | awk '/^worktree / { print substr($0, 10); exit }')
+    [ "$first" != "$here" ] || return 0
+    [ -d "$first/target/ci" ] || return 0
+    [ ! -e "$here/target" ] || return 0
+    mkdir "$here/target"
+    if cp -cRp "$first/target/ci" "$here/target/ci" 2>/dev/null ||
+        cp -Rp --reflink=always "$first/target/ci" "$here/target/ci" 2>/dev/null; then
+        note "cloned the build of $first/target/ci"
+    else
+        rm -rf "$here/target"
+        note "the build of $first was not cloned: the first build here compiles everything"
+    fi
+}
+
+[ "${3:-0}" = 1 ] || exit 0
+# Git gives a hook its repository in the environment, which would mislead `git -C` below.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+
+# A worktree that has just been added has no previous HEAD.
+case ${1:-} in
+    *[!0]*) ;;
+    *) clone_build ;;
+esac
+
+branch=$(git symbolic-ref -q --short HEAD) || exit 0
+remote_main=$(git symbolic-ref -q --short refs/remotes/origin/HEAD) || remote_main=origin/main
+main=${remote_main#origin/}
+[ "$branch" != "$main" ] || exit 0
+# A branch that has just been made: all its history is the one entry of its making.
+[ "$(git reflog show --format=%H "refs/heads/$branch" 2>/dev/null | wc -l | tr -d ' ')" = 1 ] || exit 0
+# A local copy of a branch of the remote is work in progress, no new branch.
+if git show-ref --verify -q "refs/remotes/origin/$branch"; then
+    exit 0
+fi
+
+if ! git fetch -q --prune origin; then
+    note "origin could not be fetched: $branch starts from what is here"
+    exit 0
+fi
+
+# The local default branch: where it is checked out it is merged, elsewhere only its ref moves.
+main_worktree=$(git worktree list --porcelain | awk -v ref="refs/heads/$main" '
+    /^worktree / { path = substr($0, 10) }
+    $1 == "branch" && $2 == ref { print path }')
+if [ -n "$main_worktree" ]; then
+    git -C "$main_worktree" merge -q --ff-only "$remote_main" ||
+        note "$main in $main_worktree could not be fast-forwarded to $remote_main"
+else
+    git fetch -q . "$remote_main:$main" ||
+        note "$main could not be fast-forwarded to $remote_main"
+fi
+
+if git merge-base --is-ancestor HEAD "$remote_main"; then
+    if [ "$(git rev-parse HEAD)" != "$(git rev-parse "$remote_main")" ]; then
+        if git merge -q --ff-only "$remote_main"; then
+            note "$branch now starts at the newest $remote_main"
+        else
+            note "$branch could not be moved to the newest $remote_main: changes here are in the way"
+        fi
+    fi
+else
+    note "warning: $branch does not start at $remote_main, it has commits that are not there"
+fi
+
+sh .github/scripts/prune-merged.sh || note "what merged pull requests left behind was not removed"
+exit 0

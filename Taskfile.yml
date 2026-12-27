@@ -4,6 +4,16 @@ version: '3'
 
 silent: true
 
+env:
+  # Překladač přes sccache, když je nainstalovaný (brew install sccache): přeložené závislosti
+  # pak sdílejí všechny worktree. Prázdná hodnota znamená bez něj.
+  RUSTC_WRAPPER:
+    sh: command -v sccache || true
+
+vars:
+  # Stejný překlad jako v CI: profil ci, všechny cíle včetně UI testů.
+  CI_BUILD: --profile ci --workspace --all-targets --features lapce/test-support
+
 tasks:
   default:
     desc: Vypíše tasky
@@ -25,9 +35,23 @@ tasks:
     desc: Přeloží optimalizovaný build do target/release-lto (pomalý překlad)
     cmd: cargo build --profile release-lto --bin lapce {{.CLI_ARGS}}
 
+  setup:
+    desc: Zapne git hooky z .githooks (jednou po naklonování)
+    status:
+      - test "$(git config --get core.hooksPath)" = .githooks
+    cmd: git config core.hooksPath .githooks
+
   check:
     desc: Rychle najde chyby překladu, nic nevyrobí
-    cmd: cargo check --workspace {{.CLI_ARGS}}
+    sources: &rust-sources
+      - crates/**/*
+      - defaults/**/*
+      - extra/**/*
+      - icons/**/*
+      - Cargo.toml
+      - Cargo.lock
+      - .cargo/config.toml
+    cmd: cargo check {{.CI_BUILD}} {{.CLI_ARGS}}
 
   fmt:
     desc: Zformátuje kód
@@ -35,11 +59,84 @@ tasks:
 
   lint:
     desc: Vypíše podezřelý kód, nic neopravuje
-    cmd: cargo clippy --workspace {{.CLI_ARGS}}
+    cmd: cargo clippy {{.CI_BUILD}} {{.CLI_ARGS}}
+
+  lint:fix:
+    desc: Opraví, co clippy opravit umí, zbytek vypíše
+    sources: *rust-sources
+    cmd: cargo clippy --fix --allow-dirty --allow-staged {{.CI_BUILD}}
+
+  spell:
+    desc: Zkontroluje pravopis stejně jako CI
+    preconditions:
+      - sh: command -v typos
+        msg: 'Chybí typos: brew install typos-cli'
+    cmd: typos
 
   test:
-    desc: 'Spustí testy stejně jako CI: task test -- -p language'
-    cmd: cargo test --workspace --features lapce/test-support {{.CLI_ARGS}}
+    desc: 'Spustí všechny testy stejně jako CI, včetně UI testů: task test -- -p language'
+    cmd: cargo test --profile ci --workspace --features lapce/test-support {{.CLI_ARGS}}
+
+  test:unit:
+    desc: Spustí všechny testy kromě UI testů
+    summary: |
+      UI testy (cíl app v crates/lapce) vyžadují feature test-support. Bez ní je cargo přeskočí.
+      Když se zdroje od posledního úspěšného běhu nezměnily, úloha se přeskočí: task --force test:unit
+    sources:
+      - crates/**/*
+      - exclude: crates/lapce/tests/**/*
+      - defaults/**/*
+      - extra/**/*
+      - icons/**/*
+      - Cargo.toml
+      - Cargo.lock
+      - .cargo/config.toml
+    cmd: cargo test --profile ci --workspace
+
+  test:ui:
+    desc: 'Spustí UI testy: task test:ui -- část_názvu'
+    cmd: cargo test --profile ci -p lapce --features test-support --test app -- {{.CLI_ARGS}}
+
+  test:ci-failed:
+    desc: 'Spustí testy, které na této větvi selhaly v posledním běhu CI: task test:ci-failed [RUN=id]'
+    summary: |
+      Bere poslední dokončený běh CI aktuální větve. Když žádný není nebo prošel, nepustí nic.
+      RUN=id vezme konkrétní běh (gh run list).
+    vars:
+      FAILED_JSON:
+        sh: sh .github/scripts/failed-tests.sh {{.RUN}}
+      FAILED:
+        ref: fromJson .FAILED_JSON
+    cmds:
+      - cmd: cargo test --profile ci -p lapce --features test-support --test app -- --exact {{join " " .FAILED.ui}}
+        if: '{{if .FAILED.ui}}true{{else}}false{{end}}'
+      - cmd: cargo test --profile ci --workspace -- --exact {{join " " .FAILED.other}}
+        if: '{{if .FAILED.other}}true{{else}}false{{end}}'
+
+  pre-commit:
+    desc: 'Vše, co pouští git hook před commitem: opravy, kontroly, testy'
+    cmds:
+      - task: pre-commit:fix
+      - task: pre-commit:verify
+
+  pre-commit:fix:
+    desc: Zformátuje kód a opraví, co clippy opravit umí
+    cmds:
+      - task: fmt
+      - task: lint:fix
+      - task: fmt
+
+  pre-commit:verify:
+    desc: 'Kontroly bez oprav: pravopis, check, testy bez UI, testy selhané v CI'
+    cmds:
+      - task: spell
+      - task: check
+      - task: test:unit
+      - task: test:ci-failed
+
+  prune:
+    desc: Smaže lokální větve a worktree, jejichž PR je sloučený
+    cmd: sh .github/scripts/prune-merged.sh
 
   sync:
     desc: Stáhne novinky z lapce/lapce do aktuální větve (jen fast-forward)
