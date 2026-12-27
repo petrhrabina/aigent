@@ -13,6 +13,7 @@ publish      = false
 
 [workspace.dependencies]
 # workspace member crates
+acp             = { path = "crates/acp" }
 app_types       = { path = "crates/app_types" }
 buffer          = { path = "crates/buffer" }
 command         = { path = "crates/command" }
