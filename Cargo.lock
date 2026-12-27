@@ -7618,7 +7618,6 @@ dependencies = [
  "proxy",
  "serde_json",
  "tar",
- "tracing 0.2.0",
 ]
 
 [[package]]
