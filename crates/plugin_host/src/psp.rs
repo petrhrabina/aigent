@@ -117,6 +117,9 @@ pub const NO_PLUGIN: &str =
 /// that document.
 pub const NOT_CAPABLE: &str = "server not capable";
 
+/// The answer to a request of a plugin or server that Lapce has no handler for.
+const REQUEST_NOT_SUPPORTED: &str = "request not supported";
+
 /// Logs the error a plugin or server request ended with, at the level its cause has.
 ///
 /// Nobody being there to answer is how Lapce runs without plugins, and a server that does
@@ -456,6 +459,8 @@ impl PluginServerRpcHandler {
             check,
             ResponseHandler::Chan(tx),
         );
+        // The handler was dropped without an answer, as the main loop does with what is
+        // queued when it ends: the error tells the caller, who logs it.
         rx.recv().unwrap_or_else(|_| {
             Err(RpcError {
                 code: 0,
@@ -511,6 +516,12 @@ impl PluginServerRpcHandler {
     pub fn handle_server_response(&self, id: Id, result: Result<Value, RpcError>) {
         if let Some(handler) = { self.server_pending.lock().remove(&id) } {
             handler.invoke(result);
+        } else {
+            // Whoever asked was given an error when the I/O ended, or nobody asked.
+            tracing::debug!(
+                "{} answered the request {id:?}, which nobody waits for",
+                self.volt_id
+            );
         }
     }
 
@@ -692,7 +703,10 @@ pub fn handle_plugin_server_message(
             None
         }
         Err(err) => {
-            eprintln!("parse error {err} message {message}");
+            tracing::warn!(
+                "a message of {from} is not JSON-RPC and is dropped: {err:#}: \
+                 {message}"
+            );
             None
         }
     }
@@ -1005,8 +1019,13 @@ impl PluginHostHandler {
 
     fn register_capabilities(&mut self, registrations: Vec<Registration>) {
         for registration in registrations {
+            let method = registration.method.clone();
             if let Err(err) = self.register_capability(registration) {
-                tracing::error!("{:?}", err);
+                tracing::warn!(
+                    "{} registered the capability {method} in a way Lapce does \
+                     not understand, it is ignored: {err:#}",
+                    self.volt_id
+                );
             }
         }
     }
@@ -1032,8 +1051,11 @@ impl PluginHostHandler {
                 });
             }
             _ => {
-                eprintln!(
-                    "don't handle register capability for {}",
+                // Servers register whatever they can do: most of it Lapce asks for
+                // by the static capabilities, so this is no failure.
+                tracing::debug!(
+                    "{} registered the capability {}, which Lapce does not handle",
+                    self.volt_id,
                     registration.method
                 );
             }
@@ -1048,7 +1070,20 @@ impl PluginHostHandler {
         params: Params,
         resp: ResponseSender,
     ) {
-        if let Err(err) = self.process_request(method, params, resp.clone()) {
+        if let Err(err) = self.process_request(method.clone(), params, resp.clone())
+        {
+            if err.to_string() == REQUEST_NOT_SUPPORTED {
+                // Servers ask for what a client may refuse: the error answers them.
+                tracing::debug!(
+                    "{} made the request {method}, which Lapce does not support",
+                    self.volt_id
+                );
+            } else {
+                tracing::warn!(
+                    "the request {method} of {} failed: {err:#}",
+                    self.volt_id
+                );
+            }
             resp.send_err(0, err.to_string());
         }
     }
@@ -1157,7 +1192,7 @@ impl PluginHostHandler {
                     },
                 )
             }
-            _ => return Err(anyhow!("request not supported")),
+            _ => return Err(anyhow!(REQUEST_NOT_SUPPORTED)),
         }
 
         Ok(())

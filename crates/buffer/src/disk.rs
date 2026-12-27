@@ -34,6 +34,7 @@ pub fn read(path: &Path) -> io::Result<OnDisk> {
     Ok(OnDisk {
         bytes,
         stamp,
+        // Not every platform knows when a file was written.
         mod_time: metadata.modified().ok(),
     })
 }
@@ -119,8 +120,13 @@ impl KeptCopy {
 
     /// Removes the copy, but not what another program has made of it.
     pub fn remove(self) {
-        if stamp(&self.path).is_ok_and(|holds| holds == self.holds) {
-            remove(&self.path);
+        match stamp(&self.path) {
+            Ok(holds) if holds == self.holds => remove(&self.path),
+            Ok(_) => {}
+            Err(err) => tracing::warn!(
+                "the copy {:?} stays, it could not be read: {err:#}",
+                self.path
+            ),
         }
     }
 }

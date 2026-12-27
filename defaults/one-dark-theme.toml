@@ -1,0 +1,220 @@
+#:schema ../extra/schemas/color-theme.json
+
+# The colours of Zed's "One Dark" theme, which follows Atom's One Dark syntax theme
+# (MIT, Copyright (c) 2014 GitHub Inc., see defaults/one-dark-theme.LICENSE), with the accent
+# set to amber.
+
+[color-theme]
+name = "One Dark"
+
+[ui]
+font-family = ""
+font-size = 13
+header-height = 35
+status-height = 25
+tab-min-width = 100
+activity-width = 50
+scroll-width = 10
+drop-shadow-width = 0
+
+[color-theme.base]
+black = "#282C34"
+blue = "#61AFEF"
+cyan = "#56B6C2"
+green = "#98C379"
+grey = "#464B57"
+magenta = "#C678DD"
+orange = "#BF956A"
+purple = "#B477CF"
+red = "#E06C75"
+white = "#ABB2BF"
+yellow = "#E5C07B"
+
+primary-background = "#282C33"
+# Background for 'secondary' elements: panels, palette, status bar, completion, hover
+secondary-background = "#2F343E"
+current-background = "#454A56"
+text = "#DCE0E5"
+dim-text = "#A9AFBC"
+
+[color-theme.syntax]
+"comment" = "#5D636F"
+"constant" = "#DFC184"
+"type" = "#6EB4BF"
+"typeAlias" = "#6EB4BF"
+"number" = "#BF956A"
+"enum" = "#6EB4BF"
+"struct" = "#6EB4BF"
+"structure" = "#6EB4BF"
+"interface" = "#6EB4BF"
+"attribute" = "#74ADE8"
+"constructor" = "#73ADE9"
+"function" = "#73ADE9"
+"method" = "#73ADE9"
+"function.method" = "#73ADE9"
+"keyword" = "#B477CF"
+"selfKeyword" = "#B477CF"
+"field" = "#D07277"
+"property" = "#D07277"
+"enumMember" = "#73ADE9"
+"enum-member" = "#73ADE9"
+"string" = "#A1C181"
+"type.builtin" = "#6EB4BF"
+"builtinType" = "#6EB4BF"
+"escape" = "#878E98"
+"string.escape" = "#878E98"
+"embedded" = "#DCE0E5"
+"punctuation.delimiter" = "#B2B9C6"
+"text.title" = "#D07277"
+"text.uri" = "#6EB4BF"
+"text.reference" = "#73ADE9"
+"variable" = "#ACB2BE"
+"variable.other.member" = "#D07277"
+"tag" = "#74ADE8"
+
+"markup.heading" = "#D07277"
+"markup.bold" = "#BF956A"
+"markup.italic" = "#74ADE8"
+"markup.list" = "#D07277"
+"markup.link.url" = "#6EB4BF"
+"markup.link.label" = "#73ADE9"
+"markup.link.text" = "#73ADE9"
+
+"bracket.color.1" = "#74ADE8"
+"bracket.color.2" = "#DEC184"
+"bracket.color.3" = "#B477CF"
+"bracket.unpaired" = "#D07277"
+
+[color-theme.ui]
+"lapce.error" = "#D07277"
+"lapce.warn" = "#DEC184"
+"lapce.dropdown_shadow" = "#000000"
+"lapce.border" = "#464B57"
+"lapce.scroll_bar" = "#C8CCD44C"
+
+"lapce.button.primary.background" = "#A1C181"
+"lapce.button.primary.foreground" = "$primary-background"
+
+# tab
+"lapce.tab.active.background" = "$primary-background"
+"lapce.tab.active.foreground" = "$text"
+"lapce.tab.active.underline" = "#FCD34D"
+
+"lapce.tab.inactive.background" = "$secondary-background"
+"lapce.tab.inactive.foreground" = "$dim-text"
+"lapce.tab.inactive.underline" = "#00000000"
+
+"lapce.tab.separator" = "#464B57"
+
+"lapce.icon.active" = "$text"
+"lapce.icon.inactive" = "$dim-text"
+
+"lapce.remote.icon" = "$primary-background"
+"lapce.remote.local" = "#74ADE8"
+"lapce.remote.connected" = "#A1C181"
+"lapce.remote.connecting" = "#DEC184"
+"lapce.remote.disconnected" = "#D07277"
+
+"lapce.plugin.name" = "$text"
+"lapce.plugin.description" = "$text"
+"lapce.plugin.author" = "$dim-text"
+
+"editor.background" = "$primary-background"
+"editor.foreground" = "#ACB2BE"
+"editor.dim" = "#878A98"
+"editor.focus" = "$text"
+"editor.caret" = "#74ADE8"
+"editor.selection" = "#74ADE83D"
+"editor.current_line" = "#2F343EBF"
+"editor.debug_break_line" = "#74ADE81A"
+"editor.link" = "#FCD34D"
+"editor.visible_whitespace" = "#4E5A5F"
+"editor.indent_guide" = "#C8CCD40D"
+"editor.drag_drop_background" = "#83899480"
+"editor.drag_drop_tab_background" = "#83899480"
+"editor.sticky_header_background" = "$primary-background"
+
+"inlay_hint.foreground" = "#788CA6"
+"inlay_hint.background" = "#5A6F891A"
+
+"error_lens.error.foreground" = "#D07277"
+"error_lens.error.background" = "#D072771A"
+"error_lens.warning.foreground" = "#DEC184"
+"error_lens.warning.background" = "#DEC1841A"
+"error_lens.other.foreground" = "#788CA6"
+"error_lens.other.background" = "#5A6F891A"
+
+"completion_lens.foreground" = "#5A6A87"
+
+"source_control.added" = "#27A657"
+"source_control.removed" = "#E06C76"
+"source_control.modified" = "#D3B020"
+
+"tooltip.background" = "$secondary-background"
+"tooltip.foreground" = "$text"
+
+"palette.background" = "$secondary-background"
+"palette.foreground" = "$text"
+"palette.current.background" = "$current-background"
+"palette.current.foreground" = "$text"
+
+"completion.background" = "$secondary-background"
+"completion.current" = "$current-background"
+
+"hover.background" = "$secondary-background"
+
+"activity.background" = "$secondary-background"
+"activity.current" = "$current-background"
+
+"debug.breakpoint" = "#D07277"
+"debug.breakpoint.hover" = "#D0727766"
+
+"panel.background" = "$secondary-background"
+"panel.foreground" = "$text"
+"panel.foreground.dim" = "$dim-text"
+"panel.current.background" = "$current-background"
+"panel.current.foreground" = "$text"
+"panel.current.foreground.dim" = "$dim-text"
+"panel.hovered.background" = "#363C46"
+"panel.hovered.active.background" = "$current-background"
+"panel.hovered.foreground" = "$text"
+"panel.hovered.foreground.dim" = "$dim-text"
+
+"status.background" = "#3B414D"
+"status.foreground" = "$text"
+"status.modal.normal.background" = "#74ADE8"
+"status.modal.normal.foreground" = "$primary-background"
+"status.modal.insert.background" = "#D07277"
+"status.modal.insert.foreground" = "$primary-background"
+"status.modal.visual.background" = "#DEC184"
+"status.modal.visual.foreground" = "$primary-background"
+"status.modal.terminal.background" = "#B477CF"
+"status.modal.terminal.foreground" = "$primary-background"
+
+"markdown.blockquote" = "$dim-text"
+
+"terminal.cursor" = "#74ADE8"
+"terminal.foreground" = "#ABB2BF"
+"terminal.background" = "#282C34"
+"terminal.white" = "#ABB2BF"
+"terminal.black" = "#282C34"
+"terminal.red" = "#E06C75"
+"terminal.blue" = "#61AFEF"
+"terminal.green" = "#98C379"
+"terminal.yellow" = "#E5C07B"
+"terminal.cyan" = "#56B6C2"
+"terminal.magenta" = "#C678DD"
+"terminal.bright_white" = "#FAFAFA"
+"terminal.bright_red" = "#EA858B"
+"terminal.bright_blue" = "#85C1FF"
+"terminal.bright_green" = "#AAD581"
+"terminal.bright_yellow" = "#FFD885"
+"terminal.bright_cyan" = "#6ED5DE"
+"terminal.bright_magenta" = "#D398EB"
+"terminal.bright_black" = "#636D83"
+
+"agent.panel.background" = "#282C34"
+"agent.message.foreground" = "#A9AFBC"
+"agent.user_message.foreground" = "#E1C65E"
+"agent.user_message.background" = "#282C34"
+"agent.user_message.border" = "#33373E"

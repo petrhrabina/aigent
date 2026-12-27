@@ -235,6 +235,8 @@ impl PluginCatalog {
             None,
             None,
             false,
+            // The request is never written, the writing thread ends at it: there is no
+            // answer but the error every pending request ends with.
             |_| {},
         );
         plugin.shutdown();
@@ -303,17 +305,29 @@ impl PluginCatalog {
                                 builder.add(glob);
                             }
                             Err(err) => {
-                                tracing::error!("{:?}", err);
+                                tracing::warn!(
+                                    "the plugin {id} activates on {glob:?}, \
+                                         which is not a glob and is ignored: {err:#}"
+                                );
                             }
                         }
                     }
                     match builder.build() {
                         Ok(matcher) => {
                             if !matcher.is_empty() {
-                                for entry in walkdir::WalkDir::new(workspace)
-                                    .into_iter()
-                                    .flatten()
-                                {
+                                for entry in walkdir::WalkDir::new(workspace) {
+                                    let entry = match entry {
+                                        Ok(entry) => entry,
+                                        Err(err) => {
+                                            tracing::warn!(
+                                                "a part of the workspace \
+                                                     could not be read while \
+                                                     looking for what activates \
+                                                     the plugin {id}: {err:#}"
+                                            );
+                                            continue;
+                                        }
+                                    };
                                     if matcher.is_match(entry.path()) {
                                         return Some(id.clone());
                                     }
@@ -321,7 +335,10 @@ impl PluginCatalog {
                             }
                         }
                         Err(err) => {
-                            tracing::error!("{:?}", err);
+                            tracing::warn!(
+                                "the globs the plugin {id} activates on could \
+                                     not be built and are ignored: {err:#}"
+                            );
                         }
                     }
                 }
@@ -337,8 +354,13 @@ impl PluginCatalog {
             Ok(path) => {
                 self.open_files.insert(path, document.language_id.clone());
             }
-            Err(err) => {
-                tracing::error!("{:?}", err);
+            // The error carries nothing.
+            Err(()) => {
+                tracing::error!(
+                    "the document {} was opened, which is not a file of this \
+                     computer: it activates no plugin",
+                    document.uri
+                );
             }
         }
 
@@ -500,6 +522,12 @@ impl PluginCatalog {
                                             dap_types::VariablesResponse,
                                             RpcError,
                                         >| {
+                                            if let Err(err) = &result {
+                                                tracing::warn!(
+                                                    "the dap server gave no \
+                                                     variables of a scope: {err:?}"
+                                                );
+                                            }
                                             let resp: Vec<(
                                                 dap_types::Scope,
                                                 Vec<dap_types::Variable>,
@@ -793,15 +821,28 @@ impl PluginCatalog {
                                 if let Err(err) =
                                     plugin_rpc.dap_loaded(dap_rpc.clone())
                                 {
-                                    tracing::error!("{:?}", err);
+                                    // The catalog has ended, as it does when Lapce
+                                    // closes.
+                                    tracing::debug!(
+                                        "a debug adapter started after the plugin \
+                                         catalog ended: {err:#}"
+                                    );
                                 }
 
                                 if let Err(err) = dap_rpc.launch(&config) {
-                                    tracing::error!("{:?}", err);
+                                    tracing::error!(
+                                        "the debug adapter did not launch {:?}: \
+                                         {err:#}",
+                                        config.program
+                                    );
                                 }
                             }
                             Err(err) => {
-                                tracing::error!("{:?}", err);
+                                tracing::error!(
+                                    "the debug adapter for {:?} did not start: \
+                                     {err:#}",
+                                    config.program
+                                );
                             }
                         }
                     });
@@ -830,10 +871,12 @@ impl PluginCatalog {
             DapContinue { dap_id, thread_id } => {
                 if let Some(dap) = self.daps.get(&dap_id).cloned() {
                     let plugin_rpc = self.plugin_rpc.clone();
-                    thread::spawn(move || {
-                        if dap.continue_thread(thread_id).is_ok() {
-                            plugin_rpc.core_rpc.dap_continued(dap_id);
-                        }
+                    thread::spawn(move || match dap.continue_thread(thread_id) {
+                        Ok(_) => plugin_rpc.core_rpc.dap_continued(dap_id),
+                        Err(err) => tracing::warn!(
+                            "the debug adapter did not continue the thread \
+                                 {thread_id}: {err:#}"
+                        ),
                     });
                 }
             }
@@ -841,7 +884,10 @@ impl PluginCatalog {
                 if let Some(dap) = self.daps.get(&dap_id).cloned() {
                     thread::spawn(move || {
                         if let Err(err) = dap.pause_thread(thread_id) {
-                            tracing::error!("{:?}", err);
+                            tracing::warn!(
+                                "the debug adapter did not pause the thread \
+                                 {thread_id}: {err:#}"
+                            );
                         }
                     });
                 }
@@ -870,7 +916,9 @@ impl PluginCatalog {
                 if let Some(dap) = self.daps.get(&dap_id).cloned() {
                     thread::spawn(move || {
                         if let Err(err) = dap.disconnect() {
-                            tracing::error!("{:?}", err);
+                            tracing::warn!(
+                                "the debug adapter did not disconnect: {err:#}"
+                            );
                         }
                     });
                 }
@@ -903,7 +951,10 @@ impl PluginCatalog {
                                     );
                                 }
                                 Err(err) => {
-                                    tracing::error!("{:?}", err);
+                                    tracing::warn!(
+                                        "the debug adapter did not set the \
+                                         breakpoints: {err:?}"
+                                    );
                                 }
                             }
                         },

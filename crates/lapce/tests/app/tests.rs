@@ -4016,7 +4016,7 @@ fn a_settings_dropdown_opens_its_list() {
     let mut lapce = Lapce::start(Fixture::new().file("a.txt", "alpha\n"));
     lapce.settle();
     lapce.run_command("Open Settings");
-    let current = "Label value=\"Lapce Dark\"";
+    let current = "Label value=\"One Dark\"";
     lapce.scroll_into_view(current);
     lapce.settle();
     lapce.click_node(current);
@@ -4185,7 +4185,7 @@ fn picking_a_settings_dropdown_item_hands_focus_to_the_settings_tab() {
     let mut lapce = Lapce::start(Fixture::new().file("a.txt", "alpha\n"));
     lapce.settle();
     lapce.run_command("Open Settings");
-    let current = "Label value=\"Lapce Dark\"";
+    let current = "Label value=\"One Dark\"";
     lapce.scroll_into_view(current);
     lapce.settle();
     lapce.click_node(current);
@@ -5066,7 +5066,7 @@ fn an_open_settings_list_outside_every_target_keeps_floems_focus() {
     let mut lapce = Lapce::start(Fixture::new().file("a.txt", "alpha\n"));
     editor_on_a_txt(&mut lapce);
     lapce.run_command("Open Settings");
-    let current = "Label value=\"Lapce Dark\"";
+    let current = "Label value=\"One Dark\"";
     lapce.scroll_into_view(current);
     lapce.settle();
     lapce.click_node(current);
@@ -9986,9 +9986,9 @@ fn settings_list(lapce: &mut Lapce) -> ((f64, f64, f64, f64), Vec<String>) {
 /// The "Core: Color Theme" dropdown's box: from its value's left border to its arrow's right
 /// padding and border.
 fn color_theme_dropdown(outline: &str) -> (f64, f64) {
-    let value = find_node(outline, "Label value=\"Lapce Dark\"").and_then(bounds);
+    let value = find_node(outline, "Label value=\"One Dark\"").and_then(bounds);
     let arrow = nodes(outline)
-        .skip_while(|node| !node.starts_with("Label value=\"Lapce Dark\""))
+        .skip_while(|node| !node.starts_with("Label value=\"One Dark\""))
         .nth(1)
         .and_then(bounds);
     let ((x, ..), (ax, _, aw, _)) =
@@ -9998,9 +9998,9 @@ fn color_theme_dropdown(outline: &str) -> (f64, f64) {
 
 /// Opens the "Core: Color Theme" dropdown and returns its list's left and right edges.
 fn open_color_theme_list(lapce: &mut Lapce) -> (f64, f64) {
-    lapce.scroll_into_view("Label value=\"Lapce Dark\"");
+    lapce.scroll_into_view("Label value=\"One Dark\"");
     lapce.settle();
-    lapce.click_node("Label value=\"Lapce Dark\"");
+    lapce.click_node("Label value=\"One Dark\"");
     lapce.settle();
     let outline = lapce.snapshot();
     let (x, _, w, _) = find_node(&outline, "Label value=\"Lapce Light\"")

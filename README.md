@@ -20,6 +20,7 @@
 </div>
 <br/>
 
+> **This repository, Aigent, is a fork of [Lapce](https://github.com/lapce/lapce).** The original project is at [github.com/lapce/lapce](https://github.com/lapce/lapce). The releases, the documentation site and the community links below belong to it and do not cover the changes made here.
 
 Lapce (IPA: /læps/) is written in pure Rust, with a UI in [Floem](https://github.com/lapce/floem). It is designed with [Rope Science](https://xi-editor.io/docs/rope_science_00.html) from the [Xi-Editor](https://github.com/xi-editor/xi-editor), enabling lightning-fast computation, and leverages [wgpu](https://github.com/gfx-rs/wgpu) for rendering. More information about the features of Lapce can be found on the [main website](https://lapce.dev) and user documentation can be found on [GitBook](https://docs.lapce.dev/).
 

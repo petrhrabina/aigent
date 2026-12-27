@@ -163,7 +163,7 @@ impl Plugin {
     fn initialize(&mut self) {
         let workspace = self.host.workspace.clone();
         let configurations = self.configurations.as_ref().map(unflatten_map);
-        let root_uri = workspace.map(|p| Url::from_directory_path(p).unwrap());
+        let root_uri = workspace.and_then(|p| crate::workspace_uri(&p));
         let server_rpc = self.host.server_rpc.clone();
         self.host.server_rpc.server_request_async(
             Initialize::METHOD,
@@ -189,8 +189,8 @@ impl Plugin {
             None,
             false,
             move |value| match value {
-                Ok(value) => {
-                    if let Ok(result) = serde_json::from_value(value) {
+                Ok(value) => match serde_json::from_value(value) {
+                    Ok(result) => {
                         server_rpc.handle_rpc(PluginServerRpc::Handler(
                             PluginHandlerNotification::InitializeResult(result),
                         ));
@@ -202,7 +202,15 @@ impl Plugin {
                             false,
                         );
                     }
-                }
+                    Err(err) => {
+                        tracing::warn!(
+                            "the answer of the plugin {} to initialize is not \
+                             understood, it is not told that it is initialized: \
+                             {err:#}",
+                            server_rpc.volt_id
+                        );
+                    }
+                },
                 Err(err) => {
                     crate::psp::log_request_error(&err);
                 }
@@ -272,14 +280,46 @@ fn find_volts(
         return Vec::new();
     };
 
-    let mut plugins: Vec<VoltMetadata> = plugin_dir
-        .read_dir()
-        .ok()
+    let entries = match plugin_dir.read_dir() {
+        Ok(entries) => Some(entries),
+        // Lapce makes the directory when the first plugin is installed.
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            tracing::debug!("there is no plugin directory {plugin_dir:?}: {err}");
+            None
+        }
+        Err(err) => {
+            tracing::warn!(
+                "the plugin directory {plugin_dir:?} could not be read, its \
+                 plugins are not loaded: {err:#}"
+            );
+            None
+        }
+    };
+    let mut plugins: Vec<VoltMetadata> = entries
         .into_iter()
         .flatten()
         .filter_map(|result| {
-            let entry = result.ok()?;
-            let metadata = entry.metadata().ok()?;
+            let entry = match result {
+                Ok(entry) => entry,
+                Err(err) => {
+                    tracing::warn!(
+                        "an entry of the plugin directory {plugin_dir:?} could \
+                         not be read and is skipped: {err:#}"
+                    );
+                    return None;
+                }
+            };
+            let metadata = match entry.metadata() {
+                Ok(metadata) => metadata,
+                Err(err) => {
+                    tracing::warn!(
+                        "{:?} in the plugin directory could not be examined and \
+                         is skipped: {err:#}",
+                        entry.path()
+                    );
+                    return None;
+                }
+            };
 
             // Ignore any loose files or '.' prefixed hidden directories
             if metadata.is_file() || entry.file_name().to_str()?.starts_with('.') {
@@ -291,7 +331,7 @@ fn find_volts(
         .filter_map(|path| match load_volt(&path) {
             Ok(metadata) => Some(metadata),
             Err(e) => {
-                tracing::error!("Failed to load plugin: {:?}", e);
+                tracing::error!("Failed to load plugin {:?}: {:?}", path, e);
                 None
             }
         })
@@ -301,7 +341,11 @@ fn find_volts(
         let mut metadata = match load_volt(plugin_path) {
             Ok(metadata) => metadata,
             Err(e) => {
-                tracing::error!("Failed to load extra plugin: {:?}", e);
+                tracing::error!(
+                    "Failed to load extra plugin {:?}: {:?}",
+                    plugin_path,
+                    e
+                );
                 continue;
             }
         };
@@ -380,9 +424,7 @@ pub fn load_volt(path: &Path) -> Result<VoltMetadata> {
     meta.color_themes = meta.color_themes.as_ref().map(|themes| {
         themes
             .iter()
-            .filter_map(|theme| {
-                Some(path.join(theme).canonicalize().ok()?.to_str()?.to_string())
-            })
+            .filter_map(|theme| theme_file(&path, theme))
             .collect()
     });
     // FIXME: This does `meta.icon_themes = Some([])` in case, for example,
@@ -390,13 +432,34 @@ pub fn load_volt(path: &Path) -> Result<VoltMetadata> {
     meta.icon_themes = meta.icon_themes.as_ref().map(|themes| {
         themes
             .iter()
-            .filter_map(|theme| {
-                Some(path.join(theme).canonicalize().ok()?.to_str()?.to_string())
-            })
+            .filter_map(|theme| theme_file(&path, theme))
             .collect()
     });
 
     Ok(meta)
+}
+
+/// The full path of the theme file a plugin in `plugin` names, or `None`, which is logged,
+/// for one that is not there.
+fn theme_file(plugin: &Path, theme: &str) -> Option<String> {
+    let file = plugin.join(theme);
+    match file.canonicalize() {
+        Ok(file) => match file.to_str() {
+            Some(file) => Some(file.to_string()),
+            None => {
+                tracing::warn!(
+                    "the theme {file:?} is left out, its path is not Unicode"
+                );
+                None
+            }
+        },
+        Err(err) => {
+            tracing::warn!(
+                "the theme {file:?} that its plugin names is left out: {err:#}"
+            );
+            None
+        }
+    }
 }
 
 pub fn enable_volt(
@@ -528,7 +591,13 @@ pub fn start_volt(
                     "glibc"
                 }
             }
-            _ => "glibc",
+            Err(err) => {
+                tracing::debug!(
+                    "ldd could not be run to tell the libc, glibc is assumed: \
+                     {err:#}"
+                );
+                "glibc"
+            }
         }
     };
 
@@ -566,17 +635,33 @@ pub fn start_volt(
     let local_stdin = stdin.clone();
     let volt_name = format!("volt {}", meta.name);
     linker.func_wrap("lapce", "host_handle_rpc", move || {
-        if let Ok(msg) = String::from_utf8(stdout.read_all())
-            && let Some(resp) =
-                handle_plugin_server_message(&local_rpc, &msg, &volt_name)
-            && let Ok(msg) = serde_json::to_string(&resp)
-        {
-            local_stdin.write(format!("{msg}\n").as_bytes());
+        match String::from_utf8(stdout.read_all()) {
+            Ok(msg) => {
+                if let Some(resp) =
+                    handle_plugin_server_message(&local_rpc, &msg, &volt_name)
+                {
+                    match serde_json::to_string(&resp) {
+                        Ok(msg) => {
+                            local_stdin.write(format!("{msg}\n").as_bytes());
+                        }
+                        // Lapce built the answer itself, so this is a bug of Lapce.
+                        Err(err) => tracing::error!(
+                            "an answer to {volt_name} could not be serialized \
+                             and is dropped: {err:#}"
+                        ),
+                    }
+                }
+            }
+            Err(err) => {
+                tracing::warn!(
+                    "a message of {volt_name} is not UTF-8 and is dropped: {err:#}"
+                );
+            }
         }
     })?;
     let log_target = format!("plugin_host::wasi::{}::{}", meta.author, meta.name);
     let log_stderr = move || {
-        let msg = String::from_utf8(stderr.read_all()).unwrap_or_default();
+        let msg = String::from_utf8_lossy(&stderr.read_all()).into_owned();
         if !msg.is_empty() {
             tracing_log::log::log!(target: &log_target, tracing_log::log::Level::Debug, "{msg}");
         }
@@ -605,11 +690,24 @@ pub fn start_volt(
                 });
         let handle_rpc = match handle_rpc {
             Ok(handle_rpc) => {
-                let _ = fits_tx.send(Ok(()));
+                // `start_volt` waits for this answer before it returns, so the
+                // receiver is there.
+                if fits_tx.send(Ok(())).is_err() {
+                    tracing::error!(
+                        "nobody waits for the start of the plugin {volt_id}"
+                    );
+                }
                 handle_rpc
             }
             Err(err) => {
-                let _ = fits_tx.send(Err(err));
+                if let Err(unsent) = fits_tx.send(Err(err))
+                    && let Err(err) = unsent.0
+                {
+                    tracing::error!(
+                        "the plugin {volt_id} does not start, and nobody \
+                             waits to be told: {err:?}"
+                    );
+                }
                 return;
             }
         };
@@ -617,8 +715,13 @@ pub fn start_volt(
             if msg.get_method() == Some(lsp_types::request::Shutdown::METHOD) {
                 return;
             }
-            if let Ok(msg) = serde_json::to_string(&msg) {
-                stdin.write(format!("{msg}\n").as_bytes());
+            match serde_json::to_string(&msg) {
+                Ok(msg) => stdin.write(format!("{msg}\n").as_bytes()),
+                // Lapce built the message itself, so this is a bug of Lapce.
+                Err(err) => tracing::error!(
+                    "a message for the plugin {volt_id} could not be serialized \
+                     and is dropped: {err:#}"
+                ),
             }
             // After an exit or a panic its memory is in no state to go on with.
             if let Err(err) = handle_rpc.call(&mut store, ()) {
@@ -691,7 +794,13 @@ pub fn start_volt(
             .context(format!("the plugin {} does not start", meta.id())));
     }
 
-    if plugin_rpc.plugin_server_loaded(rpc.clone()).is_err() {
+    if let Err(err) = plugin_rpc.plugin_server_loaded(rpc.clone()) {
+        // The catalog has ended, as it does when Lapce closes: the plugin has no one
+        // to serve.
+        tracing::debug!(
+            "the plugin {} is ended, the plugin catalog is gone: {err:#}",
+            meta.id()
+        );
         rpc.shutdown();
     }
     Ok(())

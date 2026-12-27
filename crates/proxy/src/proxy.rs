@@ -131,11 +131,14 @@ pub fn mainloop() {
     let local_proxy_rpc = proxy_rpc.clone();
     std::thread::spawn(move || {
         if let Err(err) = listen_local_socket(local_proxy_rpc) {
-            tracing::error!("{:?}", err);
+            tracing::warn!(
+                "listening on the local socket failed, paths given to another \
+                 lapce are not opened here: {err:#}"
+            );
         }
     });
     if let Err(err) = register_lapce_path() {
-        tracing::error!("{:?}", err);
+        tracing::warn!("the folder of lapce could not be added to PATH: {err:#}");
     }
 
     proxy_rpc.mainloop(&mut dispatcher);
@@ -150,7 +153,8 @@ pub fn register_lapce_path() -> Result<()> {
     let current_path = std::env::var("PATH")?;
     let paths = std::env::split_paths(&current_path);
     for path in paths {
-        if exedir == path.canonicalize()? {
+        // An entry of PATH that is not there, as many are, is not the folder of lapce.
+        if path.canonicalize().is_ok_and(|path| path == exedir) {
             return Ok(());
         }
     }
@@ -167,17 +171,53 @@ pub fn register_lapce_path() -> Result<()> {
 fn listen_local_socket(proxy_rpc: ProxyRpcHandler) -> Result<()> {
     let local_socket = Directory::local_socket()
         .ok_or_else(|| anyhow!("can't get local socket folder"))?;
-    if let Err(err) = std::fs::remove_file(&local_socket) {
-        tracing::error!("{:?}", err);
+    match std::fs::remove_file(&local_socket) {
+        Ok(()) => {}
+        // No lapce before this one has left its socket.
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => {
+            tracing::warn!(
+                "the local socket {local_socket:?} of a lapce before could not \
+                 be removed: {err:#}"
+            );
+        }
     }
     let socket =
         interprocess::local_socket::LocalSocketListener::bind(local_socket)?;
-    for stream in socket.incoming().flatten() {
+    for stream in socket.incoming() {
+        let stream = match stream {
+            Ok(stream) => stream,
+            Err(err) => {
+                tracing::warn!(
+                    "a connection to the local socket was not accepted: {err:#}"
+                );
+                continue;
+            }
+        };
         let mut reader = BufReader::new(stream);
         let proxy_rpc = proxy_rpc.clone();
-        thread::spawn(move || -> Result<()> {
+        thread::spawn(move || {
             loop {
-                let msg: Option<ProxyMessage> = rpc::stdio::read_msg(&mut reader)?;
+                let msg: Option<ProxyMessage> =
+                    match rpc::stdio::read_msg(&mut reader) {
+                        Ok(msg) => msg,
+                        // The other lapce has said what it had to say.
+                        Err(err)
+                            if err.kind() == std::io::ErrorKind::UnexpectedEof =>
+                        {
+                            tracing::debug!(
+                                "a connection to the local socket closed: {err}"
+                            );
+                            return;
+                        }
+                        Err(err) => {
+                            tracing::warn!(
+                                "reading from a connection to the local socket \
+                                 failed: {err:#}"
+                            );
+                            return;
+                        }
+                    };
                 if let Some(RpcMessage::Notification(
                     ProxyNotification::OpenPaths { paths },
                 )) = msg

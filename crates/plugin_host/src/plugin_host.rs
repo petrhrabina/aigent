@@ -434,17 +434,19 @@ impl PluginCatalogRpcHandler {
                     return;
                 }
                 let result = match result {
-                    Ok(value) => {
-                        if let Ok(item) = serde_json::from_value::<Resp>(value) {
+                    Ok(value) => match serde_json::from_value::<Resp>(value) {
+                        Ok(item) => {
                             got_success.store(true, Ordering::Release);
                             Ok(item)
-                        } else {
-                            Err(RpcError {
-                                code: 0,
-                                message: "deserialize error".to_string(),
-                            })
                         }
-                    }
+                        Err(err) => Err(RpcError {
+                            code: 0,
+                            message: format!(
+                                "deserialize error: the answer to {method} is \
+                                 not understood: {err}"
+                            ),
+                        }),
+                    },
                     Err(e) => Err(e),
                 };
                 if result.is_ok() {
@@ -531,8 +533,10 @@ impl PluginCatalogRpcHandler {
     }
 
     pub fn did_save_text_document(&self, path: &Path, text: Rope) {
-        let text_document =
-            TextDocumentIdentifier::new(Url::from_file_path(path).unwrap());
+        let Some(uri) = file_uri(path) else {
+            return;
+        };
+        let text_document = TextDocumentIdentifier::new(uri);
         let language_id = language_id_from_path(path).unwrap_or("").to_string();
         if let Err(err) =
             self.plugin_tx.send(PluginCatalogRpc::DidSaveTextDocument {
@@ -554,10 +558,10 @@ impl PluginCatalogRpcHandler {
         text: Rope,
         new_text: Rope,
     ) {
-        let document = VersionedTextDocumentIdentifier::new(
-            Url::from_file_path(path).unwrap(),
-            rev as i32,
-        );
+        let Some(uri) = file_uri(path) else {
+            return;
+        };
+        let document = VersionedTextDocumentIdentifier::new(uri, rev as i32);
         let language_id = language_id_from_path(path).unwrap_or("").to_string();
         if let Err(err) =
             self.plugin_tx
@@ -582,7 +586,9 @@ impl PluginCatalogRpcHandler {
         + Send
         + 'static,
     ) {
-        let uri = Url::from_file_path(path).unwrap();
+        let Some(uri) = file_uri(path) else {
+            return cb(PluginId(0), Err(not_a_file_uri(path)));
+        };
         let method = GotoDefinition::METHOD;
         let params = GotoDefinitionParams {
             text_document_position_params: TextDocumentPositionParams {
@@ -613,7 +619,9 @@ impl PluginCatalogRpcHandler {
         + Send
         + 'static,
     ) {
-        let uri = Url::from_file_path(path).unwrap();
+        let Some(uri) = file_uri(path) else {
+            return cb(PluginId(0), Err(not_a_file_uri(path)));
+        };
         let method = GotoTypeDefinition::METHOD;
         let params = GotoTypeDefinitionParams {
             text_document_position_params: TextDocumentPositionParams {
@@ -673,7 +681,9 @@ impl PluginCatalogRpcHandler {
         + Send
         + 'static,
     ) {
-        let uri = Url::from_file_path(path).unwrap();
+        let Some(uri) = file_uri(path) else {
+            return cb(PluginId(0), Err(not_a_file_uri(path)));
+        };
         let method = CallHierarchyPrepare::METHOD;
         let params = CallHierarchyPrepareParams {
             text_document_position_params: TextDocumentPositionParams {
@@ -703,7 +713,9 @@ impl PluginCatalogRpcHandler {
         + Send
         + 'static,
     ) {
-        let uri = Url::from_file_path(path).unwrap();
+        let Some(uri) = file_uri(path) else {
+            return cb(PluginId(0), Err(not_a_file_uri(path)));
+        };
         let method = References::METHOD;
         let params = ReferenceParams {
             text_document_position: TextDocumentPositionParams {
@@ -738,7 +750,9 @@ impl PluginCatalogRpcHandler {
         + Send
         + 'static,
     ) {
-        let uri = Url::from_file_path(path).unwrap();
+        let Some(uri) = file_uri(path) else {
+            return cb(PluginId(0), Err(not_a_file_uri(path)));
+        };
         let method = FoldingRangeRequest::METHOD;
         let params = FoldingRangeParams {
             text_document: TextDocumentIdentifier { uri },
@@ -766,7 +780,9 @@ impl PluginCatalogRpcHandler {
         + Send
         + 'static,
     ) {
-        let uri = Url::from_file_path(path).unwrap();
+        let Some(uri) = file_uri(path) else {
+            return cb(PluginId(0), Err(not_a_file_uri(path)));
+        };
         let method = GotoImplementation::METHOD;
         let params = GotoTypeDefinitionParams {
             text_document_position_params: TextDocumentPositionParams {
@@ -798,7 +814,9 @@ impl PluginCatalogRpcHandler {
         + Send
         + 'static,
     ) {
-        let uri = Url::from_file_path(path).unwrap();
+        let Some(uri) = file_uri(path) else {
+            return cb(PluginId(0), Err(not_a_file_uri(path)));
+        };
         let method = CodeActionRequest::METHOD;
         let params = CodeActionParams {
             text_document: TextDocumentIdentifier { uri },
@@ -833,7 +851,9 @@ impl PluginCatalogRpcHandler {
         + Send
         + 'static,
     ) {
-        let uri = Url::from_file_path(path).unwrap();
+        let Some(uri) = file_uri(path) else {
+            return cb(PluginId(0), Err(not_a_file_uri(path)));
+        };
         let method = CodeLensRequest::METHOD;
         let params = CodeLensParams {
             text_document: TextDocumentIdentifier { uri },
@@ -881,7 +901,9 @@ impl PluginCatalogRpcHandler {
         + Send
         + 'static,
     ) {
-        let uri = Url::from_file_path(path).unwrap();
+        let Some(uri) = file_uri(path) else {
+            return cb(PluginId(0), Err(not_a_file_uri(path)));
+        };
         let method = InlayHintRequest::METHOD;
         let params = InlayHintParams {
             text_document: TextDocumentIdentifier { uri },
@@ -909,7 +931,9 @@ impl PluginCatalogRpcHandler {
         + Send
         + 'static,
     ) {
-        let uri = Url::from_file_path(path).unwrap();
+        let Some(uri) = file_uri(path) else {
+            return cb(PluginId(0), Err(not_a_file_uri(path)));
+        };
         let method = InlineCompletionRequest::METHOD;
         let params = InlineCompletionParams {
             text_document_position: TextDocumentPositionParams {
@@ -941,7 +965,9 @@ impl PluginCatalogRpcHandler {
         + Send
         + 'static,
     ) {
-        let uri = Url::from_file_path(path).unwrap();
+        let Some(uri) = file_uri(path) else {
+            return cb(PluginId(0), Err(not_a_file_uri(path)));
+        };
         let method = DocumentSymbolRequest::METHOD;
         let params = DocumentSymbolParams {
             text_document: TextDocumentIdentifier { uri },
@@ -985,7 +1011,9 @@ impl PluginCatalogRpcHandler {
         + Send
         + 'static,
     ) {
-        let uri = Url::from_file_path(path).unwrap();
+        let Some(uri) = file_uri(path) else {
+            return cb(PluginId(0), Err(not_a_file_uri(path)));
+        };
         let method = DocumentHighlightRequest::METHOD;
         let params = DocumentHighlightParams {
             text_document_position_params: TextDocumentPositionParams {
@@ -1006,7 +1034,9 @@ impl PluginCatalogRpcHandler {
         + Send
         + 'static,
     ) {
-        let uri = Url::from_file_path(path).unwrap();
+        let Some(uri) = file_uri(path) else {
+            return cb(PluginId(0), Err(not_a_file_uri(path)));
+        };
         let method = Formatting::METHOD;
         let params = DocumentFormattingParams {
             text_document: TextDocumentIdentifier { uri },
@@ -1037,7 +1067,9 @@ impl PluginCatalogRpcHandler {
         + Send
         + 'static,
     ) {
-        let uri = Url::from_file_path(path).unwrap();
+        let Some(uri) = file_uri(path) else {
+            return cb(PluginId(0), Err(not_a_file_uri(path)));
+        };
         let method = PrepareRenameRequest::METHOD;
         let params = TextDocumentPositionParams {
             text_document: TextDocumentIdentifier { uri },
@@ -1064,7 +1096,9 @@ impl PluginCatalogRpcHandler {
         + Send
         + 'static,
     ) {
-        let uri = Url::from_file_path(path).unwrap();
+        let Some(uri) = file_uri(path) else {
+            return cb(PluginId(0), Err(not_a_file_uri(path)));
+        };
         let method = Rename::METHOD;
         let params = RenameParams {
             text_document_position: TextDocumentPositionParams {
@@ -1093,7 +1127,9 @@ impl PluginCatalogRpcHandler {
         + Send
         + 'static,
     ) {
-        let uri = Url::from_file_path(path).unwrap();
+        let Some(uri) = file_uri(path) else {
+            return cb(PluginId(0), Err(not_a_file_uri(path)));
+        };
         let method = SemanticTokensFullRequest::METHOD;
         let params = SemanticTokensParams {
             text_document: TextDocumentIdentifier { uri },
@@ -1120,7 +1156,9 @@ impl PluginCatalogRpcHandler {
         + Send
         + 'static,
     ) {
-        let uri = Url::from_file_path(path).unwrap();
+        let Some(uri) = file_uri(path) else {
+            return cb(PluginId(0), Err(not_a_file_uri(path)));
+        };
         let method = SelectionRangeRequest::METHOD;
         let params = SelectionRangeParams {
             text_document: TextDocumentIdentifier { uri },
@@ -1145,7 +1183,9 @@ impl PluginCatalogRpcHandler {
         position: Position,
         cb: impl FnOnce(PluginId, Result<Hover, RpcError>) + Clone + Send + 'static,
     ) {
-        let uri = Url::from_file_path(path).unwrap();
+        let Some(uri) = file_uri(path) else {
+            return cb(PluginId(0), Err(not_a_file_uri(path)));
+        };
         let method = HoverRequest::METHOD;
         let params = HoverParams {
             text_document_position_params: TextDocumentPositionParams {
@@ -1173,7 +1213,9 @@ impl PluginCatalogRpcHandler {
         input: String,
         position: Position,
     ) {
-        let uri = Url::from_file_path(path).unwrap();
+        let Some(uri) = file_uri(path) else {
+            return;
+        };
         let method = Completion::METHOD;
         let params = CompletionParams {
             text_document_position: TextDocumentPositionParams {
@@ -1196,11 +1238,13 @@ impl PluginCatalogRpcHandler {
             Some(path.to_path_buf()),
             move |plugin_id, result| match result {
                 Ok(value) => {
-                    if let Ok(resp) =
-                        serde_json::from_value::<CompletionResponse>(value)
-                    {
-                        core_rpc
-                            .completion_response(request_id, input, resp, plugin_id);
+                    match serde_json::from_value::<CompletionResponse>(value) {
+                        Ok(resp) => core_rpc
+                            .completion_response(request_id, input, resp, plugin_id),
+                        Err(err) => tracing::warn!(
+                            "the answer of a server to {method} is not understood \
+                             and is dropped: {err:#}"
+                        ),
                     }
                 }
                 Err(err) => {
@@ -1227,19 +1271,13 @@ impl PluginCatalogRpcHandler {
             true,
             move |_, result| {
                 let result = match result {
-                    Ok(value) => {
-                        if let Ok(item) =
-                            serde_json::from_value::<CompletionItem>(value)
-                        {
-                            Ok(item)
-                        } else {
-                            Err(RpcError {
-                                code: 0,
-                                message: "completion item deserialize error"
-                                    .to_string(),
-                            })
-                        }
-                    }
+                    Ok(value) => serde_json::from_value::<CompletionItem>(value)
+                        .map_err(|err| RpcError {
+                            code: 0,
+                            message: format!(
+                                "completion item deserialize error: {err}"
+                            ),
+                        }),
                     Err(e) => Err(e),
                 };
                 cb(result)
@@ -1253,7 +1291,9 @@ impl PluginCatalogRpcHandler {
         path: &Path,
         position: Position,
     ) {
-        let uri = Url::from_file_path(path).unwrap();
+        let Some(uri) = file_uri(path) else {
+            return;
+        };
         let method = SignatureHelpRequest::METHOD;
         let params = SignatureHelpParams {
             // TODO: We could provide more information about the signature for the LSP to work with
@@ -1277,13 +1317,16 @@ impl PluginCatalogRpcHandler {
             Some(path.to_path_buf()),
             true,
             move |plugin_id, result| match result {
-                Ok(value) => {
-                    if let Ok(resp) = serde_json::from_value::<SignatureHelp>(value)
-                    {
+                Ok(value) => match serde_json::from_value::<SignatureHelp>(value) {
+                    Ok(resp) => {
                         core_rpc
                             .signature_help_response(request_id, resp, plugin_id);
                     }
-                }
+                    Err(err) => tracing::warn!(
+                        "the answer of a server to {method} is not understood and \
+                         is dropped: {err:#}"
+                    ),
+                },
                 Err(err) => {
                     crate::psp::log_request_error(&err);
                 }
@@ -1308,18 +1351,13 @@ impl PluginCatalogRpcHandler {
             true,
             move |_, result| {
                 let result = match result {
-                    Ok(value) => {
-                        if let Ok(item) = serde_json::from_value::<CodeAction>(value)
-                        {
-                            Ok(item)
-                        } else {
-                            Err(RpcError {
-                                code: 0,
-                                message: "code_action item deserialize error"
-                                    .to_string(),
-                            })
-                        }
-                    }
+                    Ok(value) => serde_json::from_value::<CodeAction>(value)
+                        .map_err(|err| RpcError {
+                            code: 0,
+                            message: format!(
+                                "code_action item deserialize error: {err}"
+                            ),
+                        }),
                     Err(e) => Err(e),
                 };
                 cb(result)
@@ -1591,10 +1629,59 @@ pub enum PluginNotification {
     },
 }
 
+/// The URI of the file at `path` for a plugin or server, or `None`, which is logged, for a path
+/// that is not absolute: the proxy only has files with a full path, so that is a bug of Lapce.
+fn file_uri(path: &Path) -> Option<Url> {
+    match Url::from_file_path(path) {
+        Ok(uri) => Some(uri),
+        // The error carries nothing.
+        Err(()) => {
+            tracing::error!(
+                "no plugin or server is asked about {path:?}, which is not an \
+                 absolute path and has no URI"
+            );
+            None
+        }
+    }
+}
+
+/// The URI of the workspace for a plugin or server to work in, or `None`, which is logged, for
+/// a workspace whose path is not absolute: the plugin or server then starts without one.
+pub(crate) fn workspace_uri(workspace: &Path) -> Option<Url> {
+    match Url::from_directory_path(workspace) {
+        Ok(uri) => Some(uri),
+        // The error carries nothing.
+        Err(()) => {
+            tracing::error!(
+                "plugins and servers are told of no workspace: {workspace:?} is \
+                 not an absolute path and has no URI"
+            );
+            None
+        }
+    }
+}
+
+/// The answer to a request about a `path` that [`file_uri`] gave no URI for.
+fn not_a_file_uri(path: &Path) -> RpcError {
+    RpcError {
+        code: 0,
+        message: format!("{} is not an absolute path", path.display()),
+    }
+}
+
 pub fn volt_icon(volt: &VoltMetadata) -> Option<Vec<u8>> {
     let dir = volt.dir.as_ref()?;
     let icon = dir.join(volt.icon.as_ref()?);
-    std::fs::read(icon).ok()
+    match std::fs::read(&icon) {
+        Ok(icon) => Some(icon),
+        Err(err) => {
+            tracing::warn!(
+                "the icon {icon:?} of the plugin {} could not be read: {err:#}",
+                volt.id()
+            );
+            None
+        }
+    }
 }
 
 /// The environment variable that names a test's own registry.
@@ -1722,8 +1809,15 @@ impl FetchedVolt {
         // Windows refuses it too while a virus scanner reads what has just been written.
         let new = self.new_folder();
         if let Err(err) = try_for_five_seconds(|| fs::rename(&new, &place)) {
-            if is_there && try_for_five_seconds(|| fs::rename(&old, &place)).is_err()
+            if is_there
+                && let Err(back) = try_for_five_seconds(|| fs::rename(&old, &place))
             {
+                // The error that is returned tells why the new version is not there.
+                tracing::warn!(
+                    "the old version of {} could not be put back to {place:?}: \
+                     {back:#}",
+                    self.id
+                );
                 let kept = self.folder.into_path().join("old");
                 return Err(not_put_back(&kept, &err));
             }
@@ -1748,7 +1842,30 @@ const FETCHED: &str = ".install-";
 /// day can still go on, in another window.
 pub fn remove_left_installs(plugins: &Path) {
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-    for entry in plugins.read_dir().into_iter().flatten().flatten() {
+    let entries = match plugins.read_dir() {
+        Ok(entries) => entries,
+        // No plugin was installed yet, so nothing is left.
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
+        Err(err) => {
+            tracing::warn!(
+                "the folder of plugins {plugins:?} could not be read, what \
+                 installs have left in it stays: {err:#}"
+            );
+            return;
+        }
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(err) => {
+                tracing::warn!(
+                    "an entry of the folder of plugins {plugins:?} could not be \
+                     read and is skipped: {err:#}"
+                );
+                continue;
+            }
+        };
+        // One whose age cannot be told is left, as a young one is.
         let is_old = || {
             let changed = entry.metadata().ok()?.modified().ok()?;
             Some(changed.elapsed().ok()? > DAY)
@@ -1762,7 +1879,10 @@ pub fn remove_left_installs(plugins: &Path) {
             && is_old() == Some(true)
             && let Err(err) = fs::remove_dir_all(entry.path())
         {
-            tracing::error!("{}: {err}", entry.path().display());
+            tracing::warn!(
+                "what an install has left in {} could not be removed: {err:#}",
+                entry.path().display()
+            );
         }
     }
 }
@@ -1815,8 +1935,17 @@ fn installed_folder(volt: &VoltMetadata) -> Result<Option<PathBuf>> {
     Directory::plugins_directory()
         .ok_or(anyhow!("there is no folder of plugins"))?
         .read_dir()?
-        .flatten()
-        .map(|entry| entry.path())
+        .filter_map(|entry| match entry {
+            Ok(entry) => Some(entry.path()),
+            Err(err) => {
+                tracing::warn!(
+                    "an entry of the folder of plugins could not be read and is \
+                     skipped: {err:#}"
+                );
+                None
+            }
+        })
+        // An entry that leads nowhere, as a broken link, is not the plugin's folder.
         .find(|path| path.canonicalize().is_ok_and(|path| path == *folder))
         .map(Some)
         .ok_or_else(|| {
@@ -1836,6 +1965,7 @@ fn remove_installed(installed: &Path) -> std::io::Result<()> {
 fn try_for_five_seconds(
     change: impl Fn() -> std::io::Result<()>,
 ) -> std::io::Result<()> {
+    // Only the error of the last try is returned: the earlier ones are why it tries again.
     for _ in 0..10 {
         if change().is_ok() {
             return Ok(());
@@ -1975,5 +2105,38 @@ fn client_capabilities() -> ClientCapabilities {
         }),
         experimental: Some(experimental.into()),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use lsp_types::Position;
+    use rpc::{core::CoreRpcHandler, proxy::ProxyRpcHandler};
+
+    use super::PluginCatalogRpcHandler;
+
+    /// A path without a URI is answered with an error, and no plugin is asked: the catalog's
+    /// queue stays empty.
+    #[test]
+    fn a_request_about_a_path_that_is_not_absolute_is_answered_with_an_error() {
+        let catalog = PluginCatalogRpcHandler::new(
+            CoreRpcHandler::new(),
+            ProxyRpcHandler::new(),
+        );
+        let (answered, answer) = crossbeam_channel::bounded(1);
+        catalog.hover(
+            Path::new("not/absolute.rs"),
+            Position::new(0, 0),
+            move |_, result| answered.send(result).unwrap(),
+        );
+        let err = answer.try_recv().expect("answered at once").unwrap_err();
+        assert!(err.message.contains("not an absolute path"), "{err:?}");
+
+        // Neither is a server told of a change to it.
+        catalog.did_save_text_document(Path::new("not/absolute.rs"), "".into());
+        let queued = catalog.plugin_rx.lock().take().unwrap();
+        assert!(queued.try_recv().is_err(), "the catalog was asked");
     }
 }

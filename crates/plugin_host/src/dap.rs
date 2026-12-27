@@ -109,18 +109,37 @@ impl DapClient {
         let io_rx = self.dap_rpc.io_rx.clone();
         let io_tx = self.dap_rpc.io_tx.clone();
         let mut writer = Box::new(BufWriter::new(stdin));
-        thread::spawn(move || -> Result<()> {
+        let written_to = program.clone();
+        thread::spawn(move || {
             for msg in io_rx {
-                if let Ok(msg) = serde_json::to_string(&msg) {
-                    tracing::debug!("write to dap server: {}", msg);
-                    let msg =
-                        format!("Content-Length: {}\r\n\r\n{}", msg.len(), msg);
-                    writer.write_all(msg.as_bytes())?;
-                    writer.flush()?;
+                match serde_json::to_string(&msg) {
+                    Ok(msg) => {
+                        tracing::debug!("write to dap server: {}", msg);
+                        let msg =
+                            format!("Content-Length: {}\r\n\r\n{}", msg.len(), msg);
+                        if let Err(err) = writer
+                            .write_all(msg.as_bytes())
+                            .and_then(|()| writer.flush())
+                        {
+                            // The debug adapter has closed its input, as one that
+                            // has stopped does: the reading thread reports the stop.
+                            tracing::warn!(
+                                "writing to the dap server {written_to} failed, \
+                                 nothing more is written to it: {err:#}"
+                            );
+                            return;
+                        }
+                    }
+                    Err(err) => {
+                        // Lapce built the message itself, so this is a bug of Lapce.
+                        tracing::error!(
+                            "a message for the dap server {written_to} could not \
+                             be serialized and is dropped: {err:#}"
+                        );
+                    }
                 }
             }
             tracing::debug!("thread(write to dap) exited");
-            Ok(())
         });
 
         {
@@ -133,7 +152,8 @@ impl DapClient {
                             tracing::debug!("read from dap server: {}", message_str);
                             dap_rpc.handle_server_message(&message_str);
                         }
-                        Err(_err) => {
+                        Err(err) => {
+                            let why = format!("{err:#}");
                             if let Err(err) = io_tx
                                 .send(DapPayload::Event(DapEvent::Initialized(None)))
                             {
@@ -141,7 +161,7 @@ impl DapClient {
                             }
                             plugin_rpc.core_rpc.log(
                                 rpc::core::LogLevel::Error,
-                                format!("dap server {program} stopped!"),
+                                format!("dap server {program} stopped! ({why})"),
                                 None,
                             );
 
@@ -239,11 +259,29 @@ impl DapClient {
                 let all_threads_stopped =
                     stopped.all_threads_stopped.unwrap_or_default();
                 let mut stack_frames = HashMap::new();
-                if all_threads_stopped && let Ok(response) = self.dap_rpc.threads() {
-                    for thread in response.threads {
-                        if let Ok(frames) = self.dap_rpc.stack_trace(thread.id) {
-                            stack_frames.insert(thread.id, frames.stack_frames);
+                if all_threads_stopped {
+                    match self.dap_rpc.threads() {
+                        Ok(response) => {
+                            for thread in response.threads {
+                                match self.dap_rpc.stack_trace(thread.id) {
+                                    Ok(frames) => {
+                                        stack_frames
+                                            .insert(thread.id, frames.stack_frames);
+                                    }
+                                    Err(err) => tracing::warn!(
+                                        "the dap server {} gave no stack trace of \
+                                         the thread {:?}: {err:#}",
+                                        self.dap_server.program,
+                                        thread.id
+                                    ),
+                                }
+                            }
                         }
+                        Err(err) => tracing::warn!(
+                            "the dap server {} gave no threads after it stopped: \
+                             {err:#}",
+                            self.dap_server.program
+                        ),
                     }
                 }
 
@@ -258,13 +296,31 @@ impl DapClient {
                     .and_then(|stack_frames| stack_frames.first());
 
                 let mut vars = Vec::new();
-                if let Some(frame) = active_frame
-                    && let Ok(scopes) = self.dap_rpc.scopes(frame.id)
-                {
-                    for scope in scopes {
-                        let result =
-                            self.dap_rpc.variables(scope.variables_reference);
-                        vars.push((scope, result.unwrap_or_default()));
+                if let Some(frame) = active_frame {
+                    match self.dap_rpc.scopes(frame.id) {
+                        Ok(scopes) => {
+                            for scope in scopes {
+                                let result = self
+                                    .dap_rpc
+                                    .variables(scope.variables_reference)
+                                    .unwrap_or_else(|err| {
+                                        tracing::warn!(
+                                            "the dap server {} gave no variables \
+                                             of the scope {:?}: {err:#}",
+                                            self.dap_server.program,
+                                            scope.name
+                                        );
+                                        Vec::new()
+                                    });
+                                vars.push((scope, result));
+                            }
+                        }
+                        Err(err) => tracing::warn!(
+                            "the dap server {} gave no scopes of the frame {}: \
+                             {err:#}",
+                            self.dap_server.program,
+                            frame.id
+                        ),
                     }
                 }
 
@@ -550,9 +606,9 @@ impl DapRpcHandler {
         self.request_common::<R>(R::COMMAND, params, ResponseHandler::Chan(tx));
         let resp = rx
             .recv_timeout(std::time::Duration::from_secs(30))
-            .map_err(|_| RpcError {
+            .map_err(|err| RpcError {
                 code: 0,
-                message: "io error".to_string(),
+                message: format!("io error: no answer to {}: {err}", R::COMMAND),
             })??;
         if resp.success {
             let resp: R::Result =
@@ -594,12 +650,25 @@ impl DapRpcHandler {
     fn handle_server_response(&self, resp: DapResponse) {
         if let Some(rh) = { self.server_pending.lock().remove(&resp.request_seq) } {
             rh.invoke(Ok(resp));
+        } else {
+            tracing::warn!(
+                "the dap server answered {} (request {}), which Lapce did not ask \
+                 or no longer waits for",
+                resp.command,
+                resp.request_seq
+            );
         }
     }
 
     pub fn handle_server_message(&self, message_str: &str) {
-        if let Ok(payload) = serde_json::from_str::<DapPayload>(message_str) {
-            match payload {
+        match serde_json::from_str::<DapPayload>(message_str) {
+            Err(err) => {
+                tracing::warn!(
+                    "a message of the dap server is not understood and is \
+                     dropped: {err:#}: {message_str}"
+                );
+            }
+            Ok(payload) => match payload {
                 DapPayload::Request(req) => {
                     if let Err(err) = self.rpc_tx.send(DapRpc::HostRequest(req)) {
                         tracing::error!("{:?}", err);
@@ -613,7 +682,7 @@ impl DapRpcHandler {
                 DapPayload::Response(resp) => {
                     self.handle_server_response(resp);
                 }
-            }
+            },
         }
     }
 
@@ -798,7 +867,9 @@ impl DapRpcHandler {
             granularity: None,
         };
 
-        self.request_async::<Next>(args, move |_| {});
+        self.request_async::<Next>(args, move |result| {
+            log_step("step over", thread_id, result)
+        });
     }
 
     pub fn step_in(&self, thread_id: ThreadId) {
@@ -808,7 +879,9 @@ impl DapRpcHandler {
             granularity: None,
         };
 
-        self.request_async::<StepIn>(args, move |_| {});
+        self.request_async::<StepIn>(args, move |result| {
+            log_step("step in", thread_id, result)
+        });
     }
 
     pub fn step_out(&self, thread_id: ThreadId) {
@@ -817,6 +890,18 @@ impl DapRpcHandler {
             granularity: None,
         };
 
-        self.request_async::<StepOut>(args, move |_| {});
+        self.request_async::<StepOut>(args, move |result| {
+            log_step("step out", thread_id, result)
+        });
+    }
+}
+
+/// Logs that the debug adapter refused a step: the person sees that the program stays where it
+/// is, and the adapter says why.
+fn log_step<T>(step: &str, thread_id: ThreadId, result: Result<T, RpcError>) {
+    if let Err(err) = result {
+        tracing::warn!(
+            "the debug adapter did not {step} in the thread {thread_id}: {err:?}"
+        );
     }
 }
