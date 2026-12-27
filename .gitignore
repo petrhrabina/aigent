@@ -19,3 +19,6 @@ instruction.md
 # Task keeps what it has run in here, or where TASK_TEMP_DIR says
 .task/
 /var/task/
+
+# The build of the project's own checks
+/xtask/target/

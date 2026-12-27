@@ -17,3 +17,6 @@ extend-ignore-re = [
 [default.extend-identifiers]
 
 [default.extend-words]
+# Czech, in what xtask prints
+modul = "modul"
+modulu = "modulu"

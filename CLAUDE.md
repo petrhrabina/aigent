@@ -6,6 +6,8 @@
 - Příkazy vypíše `task`, aplikaci spustí `task run`.
 - Kód a komentáře piš anglicky.
 - UI test selže, když aplikace zaloguje ERROR, který test neočekává. Chyby nezamlčuj, loguj je.
+- `pub` má v knihovně jen to, co čte jiný crate, jinak `pub(crate)`. Moduly netvoří kruhy. Hlídá to `task lint:structure`, starší nálezy v `xtask/baseline.txt` se smí jen ubírat.
+- Než rozdělíš crate, podívej se na `task crates:analyze` (co ušetří překlad) a `task crates:exports` (co patří jinam).
 
 ## Pracovní postup
 
@@ -14,7 +16,7 @@
 - Každá změna jde přes větev a PR do `main`, nikdy přímo do `main`.
 - Po naklonování spusť `task setup`. Zapne git hooky z `.githooks`, které hlídají pravidla níže.
 - Větev stačí vytvořit. Hook `post-checkout` stáhne `origin`, posune lokální `main`, posadí novou větev na `origin/main` a smaže větve a worktree sloučených PR.
-- Před commitem pustí hook `pre-commit` formát, clippy s opravami, pravopis, `cargo check`, testy bez UI testů a testy, které na větvi selhaly v CI. Opravy přidá do commitu sám. Necommituj s `--no-verify`.
+- Před commitem pustí hook `pre-commit` formát, clippy s opravami, pravopis, strukturu crates, závislosti, `cargo check`, testy bez UI testů a testy, které na větvi selhaly v CI. Opravy přidá do commitu sám. Necommituj s `--no-verify`.
 - Nový worktree dostane od hooku klon `target/ci` z hlavní složky, takže překládá jen náš kód. Úlohy v Taskfile překládají přes `sccache`, když je nainstalovaný (`brew install sccache`).
 - První commit v novém worktree i tak trvá pár minut, pusť ho na pozadí.
 - UI testy běží v GitHub Actions. Lokálně se pouští jen ty, které v CI selhaly: `task test:ci-failed`.

@@ -60,6 +60,37 @@ A crate may depend on crates of its own layer and of the layers below, never on 
   `crates/lapce/src/app/logging.rs`; a test checks it. A log line's target is the module path,
   so it starts with the crate's name.
 
+## The checks and the reports
+
+A crate is one whole: what its readers use together. It is split when another crate needs only a
+part that nothing joins to the rest, and that part becomes a crate; the crates that put the
+application together (`workbench`, `lapce`) read everything and are no reason to split. What only
+one crate reads lies in that crate. The tool is `cargo xtask`, in `xtask/`.
+
+What a machine can decide fails the commit hook and CI:
+
+| Rule | Task | What it says |
+| --- | --- | --- |
+| `unused-export` | `lint:structure` | A library's `pub` is for what another crate names. The rest is `pub(crate)`: the compiler then reports it when nothing uses it, which it cannot do for `pub`. Tests, binaries and doc examples count as readers. |
+| `module-cycle` | `lint:structure` | No module joins a cycle: modules that need each other cannot be split into crates. |
+| unused dependency | `lint:deps` | `cargo shear`: a dependency no code uses still makes the crate build again. |
+| layers | `test:unit` | See the rules above. |
+
+- What was there before the rules is in `xtask/baseline.txt`. New findings fail, resolved lines
+  are removed by the task, so the list only gets shorter. `task lint:structure:fix -- --all` makes
+  every unused export private.
+- The rules compare names and not what they resolve to. That takes seconds, and misses an unused
+  export whose name is used elsewhere; it does not report one that is used.
+
+What takes judgement is a report:
+
+- `task crates:analyze [CRATE=name]` ranks the crates by how often they change times how long the
+  build after that takes, and for one crate the splits that would have saved the most over the
+  commits of the last year. *Above* means a crate that uses the rest: a change in it leaves the
+  rest alone. *Below* means a crate the rest uses: it is left alone by changes of the rest.
+- `task crates:exports [CRATE=name]` lists the exports that nothing joins to the rest of their
+  crate, with where they belong.
+
 ## How to add a crate
 
 1. `crates/<name>/Cargo.toml`: `name` in snake_case with no prefix; `version`, `edition`,

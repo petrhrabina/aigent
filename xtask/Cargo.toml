@@ -1,0 +1,22 @@
+# The project's own checks and reports: `cargo xtask`. A workspace of its own, so that building
+# and testing Lapce does not build it.
+[workspace]
+
+[package]
+name         = "xtask"
+description  = "Checks and reports on how the code is divided into crates and modules"
+version      = "0.1.0"
+edition      = "2024"
+rust-version = "1.98.0"
+license      = "Apache-2.0"
+publish      = false
+
+[dependencies]
+anyhow      = "1.0"
+proc-macro2 = { version = "1.0", features = ["span-locations"] }
+quote       = "1.0"
+serde_json  = "1.0"
+syn         = { version = "2.0", features = ["full", "visit"] }
+
+[lints.rust]
+unreachable_pub = "warn"

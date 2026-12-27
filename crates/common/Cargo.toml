@@ -20,7 +20,6 @@ find       = { workspace = true }
 floem      = { workspace = true }
 keypress   = { workspace = true }
 language   = { workspace = true }
-lsp-types  = { workspace = true }
 rpc        = { workspace = true }
 settings   = { workspace = true }
 terminal   = { workspace = true }
