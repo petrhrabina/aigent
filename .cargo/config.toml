@@ -6,3 +6,7 @@ rustflags = ["-C", "target-feature=+crt-static"]
 inherits  = "dev"
 opt-level = 0
 debug     = false
+
+[alias]
+# The checks and reports of the project itself, see xtask/src/main.rs.
+xtask = "run --quiet --manifest-path xtask/Cargo.toml --"

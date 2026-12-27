@@ -18,9 +18,7 @@ test-support = ["acp/test-support", "agent/test-support"]
 [dependencies]
 acp               = { workspace = true }
 agent             = { workspace = true }
-crossbeam-channel = { workspace = true }
 floem             = { workspace = true }
-serde             = { workspace = true, features = ["derive"] }
 serde_json        = { workspace = true }
 tracing           = { workspace = true }
 
@@ -29,6 +27,7 @@ tracing           = { workspace = true }
 # plain `cargo test -p agent_ui` builds the fake agent binary too.
 agent_ui           = { path = ".", features = ["test-support"] }
 tracing-subscriber = { workspace = true }
+crossbeam-channel = { workspace = true }
 
 [[bin]]
 name              = "agent_ui_fake_agent"

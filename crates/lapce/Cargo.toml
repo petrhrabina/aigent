@@ -38,7 +38,6 @@ ui                 = { workspace = true }
 update             = { workspace = true }
 proxy              = { workspace = true }
 rpc                = { workspace = true }
-floem_rope         = { workspace = true }
 lsp-types          = { workspace = true }
 markdown_view      = { workspace = true }
 notify             = { workspace = true }
@@ -100,6 +99,7 @@ png              = "0.17"
 tree-sitter-json = "0.21.0"
 # The tests send an input method's preedit as a window event; floem pins this version.
 winit            = "=0.31.0-beta.5"
+floem_rope = { workspace = true }
 
 [[bin]]
 name = "lapce"

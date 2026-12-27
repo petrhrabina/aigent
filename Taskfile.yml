@@ -13,6 +13,8 @@ env:
 vars:
   # Stejný překlad jako v CI: profil ci, všechny cíle včetně UI testů.
   CI_BUILD: --profile ci --workspace --all-targets --features lapce/test-support
+  # Vlastní složka pro měření překladu, aby nemazalo běžný build.
+  TIMINGS_DIR: target/crates-analysis
   # Balíček pro macOS.
   RELEASE_DIR: target/release-lto
   MAC_DIR: '{{.RELEASE_DIR}}/macos'
@@ -75,6 +77,68 @@ tasks:
     sources: *rust-sources
     cmd: cargo clippy --fix --allow-dirty --allow-staged {{.CI_BUILD}}
 
+  lint:structure:
+    desc: Najde exporty, které nikdo nečte, a nové kruhy mezi moduly
+    summary: |
+      Pravidla unused-export a module-cycle, viz docs/crates.md. Co platilo před zavedením pravidel,
+      je v xtask/baseline.txt. Vyřešené řádky z něj úloha smaže sama, nové nálezy ji shodí.
+    sources: &structure-sources
+      - crates/**/*
+      - Cargo.toml
+      - xtask/**/*
+      - exclude: xtask/target/**/*
+    cmd: cargo xtask lint
+
+  lint:structure:fix:
+    desc: 'Změní nové nečtené exporty na pub(crate), včetně starých: task lint:structure:fix -- --all'
+    cmd: cargo xtask lint --fix {{.CLI_ARGS}}
+
+  lint:deps:
+    desc: 'Najde závislosti, které crate nepoužívá, oprava: task lint:deps -- --fix'
+    preconditions:
+      - sh: command -v cargo-shear
+        msg: 'Chybí cargo-shear: cargo install cargo-shear --locked'
+    sources: *structure-sources
+    cmd: cargo shear {{.CLI_ARGS}}
+
+  lint:xtask:
+    desc: Zkontroluje a otestuje samotný nástroj xtask
+    sources:
+      - xtask/**/*
+      - exclude: xtask/target/**/*
+    cmds:
+      - cargo fmt --manifest-path xtask/Cargo.toml --check
+      - cargo clippy --quiet --manifest-path xtask/Cargo.toml --all-targets -- -D warnings
+      - cargo test --quiet --manifest-path xtask/Cargo.toml
+
+  crates:analyze:
+    desc: 'Ukáže, které rozdělení crates ušetří nejvíc překladu: task crates:analyze [CRATE=jméno]'
+    summary: |
+      Spojí čas překladu každého crate, historii změn v gitu a vazby mezi moduly.
+      Moduly rozebírá u crate, který stojí nejvíc, nebo u CRATE=jméno.
+      SINCE="3 months ago" změní, jak stará historie se počítá.
+      Po změně zdrojů napřed změří překlad (asi půl minuty, poprvé pár minut a 5 GB v target/).
+    deps: [crates:timings]
+    cmd: >-
+      cargo xtask crates --timings {{.TIMINGS_DIR}}/cargo-timings/cargo-timing.html
+      --crate "{{.CRATE}}" --since "{{.SINCE | default "12 months ago"}}"
+
+  crates:exports:
+    desc: 'Ukáže exporty, které patří do jiného crate: task crates:exports [CRATE=jméno]'
+    cmd: cargo xtask exports {{.CRATE}}
+
+  crates:timings:
+    internal: true
+    sources: *rust-sources
+    generates:
+      - '{{.TIMINGS_DIR}}/cargo-timings/cargo-timing.html'
+    env:
+      # Se sccache by se měřilo čtení cache, ne překlad.
+      RUSTC_WRAPPER: ''
+    cmds:
+      - cargo clean --quiet --workspace --profile ci --target-dir {{.TIMINGS_DIR}}
+      - cargo build --quiet --profile ci -p lapce --bin lapce --timings --target-dir {{.TIMINGS_DIR}}
+
   spell:
     desc: Zkontroluje pravopis stejně jako CI
     preconditions:
@@ -129,16 +193,19 @@ tasks:
       - task: pre-commit:verify
 
   pre-commit:fix:
-    desc: Zformátuje kód a opraví, co clippy opravit umí
+    desc: Zformátuje kód, opraví, co clippy opravit umí, a zkrátí seznam starých nálezů
     cmds:
       - task: fmt
       - task: lint:fix
       - task: fmt
+      - task: lint:structure
 
   pre-commit:verify:
-    desc: 'Kontroly bez oprav: pravopis, check, testy bez UI, testy selhané v CI'
+    desc: 'Kontroly bez oprav: pravopis, závislosti, check, testy bez UI, testy selhané v CI'
     cmds:
       - task: spell
+      - task: lint:deps
+      - task: lint:xtask
       - task: check
       - task: test:unit
       - task: test:ci-failed

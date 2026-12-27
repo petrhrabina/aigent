@@ -114,7 +114,6 @@ dependencies = [
  "agent_ui",
  "crossbeam-channel",
  "floem",
- "serde",
  "serde_json",
  "tracing 0.2.0",
  "tracing-subscriber",
@@ -875,7 +874,6 @@ dependencies = [
  "floem",
  "keypress",
  "language",
- "lsp-types",
  "rpc",
  "settings",
  "terminal",
@@ -5311,7 +5309,6 @@ dependencies = [
  "toml 1.1.8+spec-1.1.0",
  "tracing 0.2.0",
  "tracing-log",
- "url",
  "walkdir",
  "wasi-experimental-http-wasmtime",
  "wasmtime",
@@ -5480,7 +5477,6 @@ dependencies = [
  "tracing 0.2.0",
  "tracing-subscriber",
  "trash",
- "url",
 ]
 
 [[package]]
