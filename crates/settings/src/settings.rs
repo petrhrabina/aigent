@@ -1052,6 +1052,37 @@ mod one_dark_tests {
     }
 
     #[test]
+    fn one_dark_has_its_own_line_number_and_punctuation_colours() {
+        let one = theme(DEFAULT_ONE_DARK_THEME);
+        let ui = |name: &str| one.ui.get(name).map(String::as_str);
+        assert_eq!(ui(LapceColor::EDITOR_LINE_NUMBER), Some("#4E5A5F"));
+        assert_eq!(ui(LapceColor::EDITOR_ACTIVE_LINE_NUMBER), Some("#D0D4DA"));
+        let syntax = |name: &str| one.syntax.get(name).map(String::as_str);
+        assert_eq!(syntax("operator"), Some("#6EB4BF"));
+        assert_eq!(syntax("label"), Some("#74ADE8"));
+        assert_eq!(syntax("punctuation"), Some("#ACB2BE"));
+        assert_eq!(syntax("punctuation.special"), Some("#B1574B"));
+    }
+
+    /// The themes Lapce had before keep their look: the new keys name the colours used so far.
+    #[test]
+    fn lapce_dark_and_light_keep_their_line_numbers_and_punctuation() {
+        for text in [DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME] {
+            let theme = theme(text);
+            let dim = theme.ui.get(LapceColor::EDITOR_DIM);
+            assert_eq!(theme.ui.get(LapceColor::EDITOR_LINE_NUMBER), dim);
+            let foreground = theme.ui.get(LapceColor::EDITOR_FOREGROUND);
+            assert_eq!(
+                theme.ui.get(LapceColor::EDITOR_ACTIVE_LINE_NUMBER),
+                foreground
+            );
+            for name in ["operator", "label", "punctuation", "punctuation.special"] {
+                assert_eq!(theme.syntax.get(name), foreground, "{name}");
+            }
+        }
+    }
+
+    #[test]
     fn one_dark_has_the_colours_of_the_agent_panel() {
         let one = theme(DEFAULT_ONE_DARK_THEME);
         let color = |name: &str| one.ui.get(name).map(String::as_str);

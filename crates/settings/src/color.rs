@@ -65,6 +65,8 @@ impl LapceColor {
     pub const EDITOR_BACKGROUND: &'static str = "editor.background";
     pub const EDITOR_FOREGROUND: &'static str = "editor.foreground";
     pub const EDITOR_DIM: &'static str = "editor.dim";
+    pub const EDITOR_LINE_NUMBER: &'static str = "editor.line_number";
+    pub const EDITOR_ACTIVE_LINE_NUMBER: &'static str = "editor.active_line_number";
     pub const EDITOR_FOCUS: &'static str = "editor.focus";
     pub const EDITOR_CARET: &'static str = "editor.caret";
     pub const EDITOR_SELECTION: &'static str = "editor.selection";
