@@ -17,7 +17,9 @@ output. Any ACP agent works; the default is `claude-agent-acp`, the ACP adapter 
 | The protocol | `acp` | The ACP client: process, pipes, JSON-RPC. |
 
 The agent's process belongs to the proxy, like a terminal's shell. For a remote workspace the
-proxy runs on the remote machine, so the agent does too, next to the files it edits.
+proxy runs on the remote machine, so the agent does too, next to the files it edits. That
+needs Aigent's own proxy there. Today a remote machine gets the one Lapce releases, which does
+not know the panel's messages.
 
 ```mermaid
 sequenceDiagram

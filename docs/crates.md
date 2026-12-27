@@ -161,29 +161,11 @@ Items re-exported at their old place inside the new crates:
 
 ## What is still one piece
 
-`workbench` (24k lines) is one crate, and ten of its modules still depend on each other in a
-cycle: `about`, `editor_ext`, `editor_tab`, `file_explorer`, `global_search`, `main_split`,
-`palette`, `panel`, `plugin`, `window_tab`. The edges between the modules of the crate:
-
-- `window_tab` → `about`, `alert`, `code_action`, `editor_ext`, `file_explorer`,
-  `global_search`, `main_split`, `palette`, `panel`, `plugin`, `proxy`, `rename`,
-  `source_control`
-- `main_split` → `code_lens`, `editor_tab`, `panel` (`implementation_view::ReferencesRoot`),
-  `window_tab` (`WindowTabData`)
-- `editor_tab` → `editor_ext`, `main_split`, `plugin` (`PluginData`), `window_tab`
-- `editor_ext` → `panel`, `window_tab`
-- `panel` → `file_explorer`, `global_search`, `plugin`, `source_control`, `window_tab`
-- `file_explorer` → `editor_tab`, `panel`, `plugin`, `source_control`, `window_tab`
-- `plugin` → `panel` (`plugin_view::VOLT_DEFAULT_PNG`)
-- `global_search` → `main_split`; `palette` → `main_split`, `source_control`;
-  `about` → `window_tab`
-
-Outside the cycle and above it: `editor_container` → `window_tab`; `settings` → `plugin`;
-`status` → `palette`, `window_tab`; `title` → `main_split`, `window_tab`.
-
-Outside the cycle with no dependency on another module of the crate, so each could become a
-crate of layer 3 as it is: `alert`, `code_action`, `code_lens`, `keymap`, `proxy`, `rename`,
-`source_control`.
+`workbench` is one crate, and 22 of its modules depend on each other in a cycle. `task
+crates:analyze CRATE=workbench` lists them, what could be split off as it is, and what each split
+would have saved. It is little: the crate compiles in about 8 seconds from nothing, and a change
+of one file is built in 5 to 9 seconds. So it stays one crate, and the rule `module-cycle` keeps
+the cycle from growing.
 
 In `lapce`, `app.rs` still holds the top-level views of a window tab (the editor tab headers,
 the split views, the palette, the completion, hover, code action and rename popups); they take
