@@ -145,7 +145,7 @@ impl PluginCatalog {
                     lapce_rpc::plugin::PluginId(0),
                     Err(RpcError {
                         code: 0,
-                        message: "no available plugin could make a callback, because the plugins list is empty".to_string(),
+                        message: super::psp::NO_PLUGIN.to_string(),
                     }),
                 );
                 return;

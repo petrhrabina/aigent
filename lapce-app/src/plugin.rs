@@ -400,7 +400,7 @@ impl PluginData {
                         volts_total.set(new.total);
                     }
                     Err(err) => {
-                        tracing::error!("{:?}", err);
+                        lapce_proxy::log_network_error(&err);
                         core_rpc.notification(CoreNotification::ShowMessage {
                             title: "Request Available Plugins".to_string(),
                             message: lsp_types::ShowMessageParams {

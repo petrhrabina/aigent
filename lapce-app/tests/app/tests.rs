@@ -4628,6 +4628,7 @@ fn what_a_server_gave_goes_when_its_plugin_is_turned_off() {
 fn what_a_server_gave_goes_when_it_dies() {
     let one = crate::language_server::Script::new().marks("one");
     what_one_server_gave_goes(one.exit_on_signal(), |lapce| {
+        lapce.expect_logged_error("scripted-language-server::stopped");
         lapce.fixture.signal_server()
     });
 }
@@ -9108,6 +9109,8 @@ fn a_server_that_exits_early_leaves_lapce_running_and_is_logged() {
             .file("a.txt", "alpha\n")
             .language_server(Script::new().exit_on("initialize")),
     );
+    lapce.expect_logged_error("it stopped before it was ready");
+    lapce.expect_logged_error("scripted-language-server::stopped");
     let profile = lapce.fixture.profile().to_path_buf();
     lapce.wait_until("Lapce logs that the server stopped", move || {
         logged(&profile)

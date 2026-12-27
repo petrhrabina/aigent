@@ -269,8 +269,14 @@ impl LspClient {
                         }
                     }
                     Err(_err) => {
+                        // A server that Lapce asked to stop has stopped as it should.
+                        let level = if local_server_rpc.stop_was_asked() {
+                            lapce_rpc::core::LogLevel::Info
+                        } else {
+                            lapce_rpc::core::LogLevel::Error
+                        };
                         core_rpc.log(
-                            lapce_rpc::core::LogLevel::Error,
+                            level,
                             format!("lsp server {server} stopped!"),
                             Some(format!(
                                 "lapce_proxy::plugin::lsp::{}::{}::stopped",
@@ -280,7 +286,9 @@ impl LspClient {
                         local_server_rpc.end_io();
                         let server = local_server_rpc.plugin_id;
                         if let Err(err) = catalog_rpc.server_stopped(server) {
-                            tracing::error!("{:?}", err);
+                            // The catalog has ended, as it does when Lapce closes: there
+                            // is no one left to tell.
+                            tracing::debug!("{:?}", err);
                         }
                         return;
                     }

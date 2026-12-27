@@ -109,6 +109,28 @@ impl<Resp, Error, F: Send + FnOnce(Result<Resp, Error>)> RpcCallback<Resp, Error
 /// The error of a request that nobody is there to answer any more.
 pub const HAS_STOPPED: &str = "the plugin or language server has stopped";
 
+/// The error of a request made while no plugin is installed.
+pub const NO_PLUGIN: &str =
+    "no available plugin could make a callback, because the plugins list is empty";
+
+/// The error of a request to a server that has not said it answers that method, or not for
+/// that document.
+pub const NOT_CAPABLE: &str = "server not capable";
+
+/// Logs the error a plugin or server request ended with, at the level its cause has.
+///
+/// Nobody being there to answer is how Lapce runs without plugins, and a server that does
+/// not answer a method is that server's choice: neither is a failure, so they are DEBUG.
+/// A request that ended because its server stopped is a consequence of that stop, which is
+/// reported where it happens: WARN. Everything else is an error.
+pub fn log_request_error(err: &RpcError) {
+    match err.message.as_str() {
+        NO_PLUGIN | NOT_CAPABLE => tracing::debug!("{:?}", err),
+        HAS_STOPPED => tracing::warn!("{:?}", err),
+        _ => tracing::error!("{:?}", err),
+    }
+}
+
 /// Why a server that has started did not get to its answer to `initialize`.
 pub const STOPPED_EARLY: &str = "it stopped before it was ready";
 
@@ -189,6 +211,8 @@ pub struct PluginServerRpcHandler {
     io_tx: Sender<JsonRpc>,
     /// Set once nothing takes what `io_tx` is given.
     io_ended: Arc<AtomicBool>,
+    /// Set when Lapce asked the plugin or server to stop, so that its end is no surprise.
+    stop_asked: Arc<AtomicBool>,
     id: Arc<AtomicU64>,
     server_pending: Arc<Mutex<HashMap<Id, ResponseHandler<Value, RpcError>>>>,
 }
@@ -299,6 +323,7 @@ impl PluginServerRpcHandler {
             ended: Arc::new(AtomicBool::new(false)),
             io_tx,
             io_ended: Arc::new(AtomicBool::new(false)),
+            stop_asked: Arc::new(AtomicBool::new(false)),
             id: Arc::new(AtomicU64::new(0)),
             server_pending: Arc::new(Mutex::new(HashMap::new())),
         };
@@ -489,7 +514,13 @@ impl PluginServerRpcHandler {
         }
     }
 
+    /// Whether Lapce asked the plugin or server to stop, with [`Self::shutdown`].
+    pub fn stop_was_asked(&self) -> bool {
+        self.stop_asked.load(Ordering::SeqCst)
+    }
+
     pub fn shutdown(&self) {
+        self.stop_asked.store(true, Ordering::SeqCst);
         // to kill lsp
         self.handle_rpc(PluginServerRpc::Handler(
             PluginHandlerNotification::Shutdown,
@@ -520,7 +551,7 @@ impl PluginServerRpcHandler {
                     } else {
                         rh.invoke(Err(RpcError {
                             code: 0,
-                            message: "server not capable".to_string(),
+                            message: NOT_CAPABLE.to_string(),
                         }));
                     }
                 }

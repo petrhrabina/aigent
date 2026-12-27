@@ -95,11 +95,19 @@ impl MainState {
         let check = std::panic::AssertUnwindSafe(|| drop(diagnostics));
         self.diagnostics_failed |= std::panic::catch_unwind(check).is_err();
         drop(server);
+        let mut logged = lapce_app::test_support::take_logged_errors();
         // Before the terminals close: what their shells started is found through them.
         crate::kill_tree(std::process::id());
         lapce.stop();
-        // After the stop, so that what closing logs counts too.
-        let logged = lapce_app::test_support::take_logged_errors();
+        // What closing logs counts too, but for the servers the line above has killed: to
+        // Lapce they stopped without being asked, which only this driver does to them.
+        logged.extend(
+            lapce_app::test_support::take_logged_errors()
+                .into_iter()
+                .filter(|line| {
+                    !line.contains(" server ") || !line.contains(" stopped!")
+                }),
+        );
         if !test_failed {
             self.errors_failed |= !logged_as_expected(&logged, &expected_errors);
         }
@@ -339,6 +347,21 @@ impl Fixture {
             format!("arguments = [\"-c\", \"echo {word}; exec /bin/sh\"]")
         };
         self.settings = self.settings.replace("arguments = []", &arguments);
+        self.write_settings();
+        self
+    }
+
+    /// Has the default profile run bash with no startup files, for tests of what a shell
+    /// with line editing does with keys: `/bin/sh` has none on every system.
+    #[cfg(unix)]
+    pub fn bash(mut self) -> Fixture {
+        self.settings = self
+            .settings
+            .replace("command = \"/bin/sh\"", "command = \"/bin/bash\"")
+            .replace(
+                "arguments = []",
+                "arguments = [\"--noprofile\", \"--norc\"]",
+            );
         self.write_settings();
         self
     }

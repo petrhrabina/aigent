@@ -197,6 +197,29 @@ pub fn set_offline() {
 }
 
 /// Every request Lapce makes goes through here.
+/// The error of a network request that was not made because Lapce runs offline.
+#[derive(Debug)]
+pub struct Offline;
+
+impl std::fmt::Display for Offline {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Lapce runs offline and makes no network requests")
+    }
+}
+
+impl std::error::Error for Offline {}
+
+/// Logs why a network request failed, at the level its cause has. A request not made
+/// because Lapce runs offline is what the user asked for: DEBUG. Any other failure is of the
+/// network or the server, outside Lapce, and the caller tells the user: WARN.
+pub fn log_network_error(err: &anyhow::Error) {
+    if err.is::<Offline>() {
+        tracing::debug!("{:?}", err);
+    } else {
+        tracing::warn!("{:?}", err);
+    }
+}
+
 pub fn get_url<T: reqwest::IntoUrl + Clone>(
     url: T,
     user_agent: Option<&str>,
@@ -214,7 +237,7 @@ fn fetch<T: reqwest::IntoUrl + Clone>(
     user_agent: Option<&str>,
 ) -> Result<reqwest::blocking::Response> {
     if offline {
-        return Err(anyhow!("Lapce runs offline and makes no network requests"));
+        return Err(anyhow!(Offline));
     }
     let mut builder = if let Ok(proxy) = std::env::var("https_proxy") {
         let proxy = reqwest::Proxy::all(proxy)?;

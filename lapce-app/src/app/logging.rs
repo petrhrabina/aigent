@@ -84,7 +84,13 @@ impl<C: tracing::Collect> tracing_subscriber::subscribe::Subscribe<C>
         if *event.metadata().level() != tracing::Level::ERROR {
             return;
         }
-        let mut line = event.metadata().target().to_string();
+        let metadata = event.metadata();
+        let mut line = format!(
+            "{} ({}:{})",
+            metadata.target(),
+            metadata.file().unwrap_or("?"),
+            metadata.line().unwrap_or(0)
+        );
         event.record(&mut FieldText(&mut line));
         LOGGED_ERRORS
             .lock()
