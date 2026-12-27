@@ -1,12 +1,19 @@
-# Builds the dependencies on main and saves them, for every branch's CI to restore. A branch can
-# read only its own caches and main's, and CI does not run on main: the merge is made by a bot,
-# and what a bot does starts no workflow. The end of a CI run does, and this then runs on main.
+# Builds the dependencies on main and saves them, for every branch's CI to restore: a branch can
+# read only its own caches and main's. It runs by the clock too, as a merge by the auto-merge bot
+# is a push that starts no workflow. Not at the end of a CI run (`workflow_run`): GitHub lets such
+# a run only read caches.
 name: Build cache
 
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
+  push:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - '**/Cargo.toml'
+      - .cargo/config.toml
+      - .github/workflows/cache.yml
+  schedule:
+    - cron: '17 */6 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -22,7 +29,6 @@ jobs:
   # One for each job of ci.yml, with the same shared-key and the same build.
   build:
     name: ${{ matrix.key }}
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     strategy:
       fail-fast: false
       matrix:
