@@ -102,7 +102,7 @@ fn watch_input(
     });
 }
 
-pub const DEFAULT_RUN_TOML: &str = include_str!("../../../defaults/run.toml");
+pub(crate) const DEFAULT_RUN_TOML: &str = include_str!("../../../defaults/run.toml");
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum PaletteStatus {

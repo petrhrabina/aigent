@@ -51,7 +51,7 @@ use crate::{
 pub mod edit;
 pub mod highlight;
 pub mod parses;
-pub mod util;
+pub(crate) mod util;
 
 const TREE_SITTER_MATCH_LIMIT: u32 = 256;
 
@@ -125,7 +125,7 @@ impl ASTNode {
         }
     }
 
-    pub fn new_with_type(tt: NodeType, len: usize) -> Self {
+    pub(crate) fn new_with_type(tt: NodeType, len: usize) -> Self {
         Self {
             tt,
             len,
@@ -423,7 +423,7 @@ impl Hash for LanguageLayer {
 }
 
 impl LanguageLayer {
-    pub fn try_tree(&self) -> Option<&Tree> {
+    pub(crate) fn try_tree(&self) -> Option<&Tree> {
         self.tree.as_ref()
     }
 
@@ -844,12 +844,12 @@ impl SyntaxLayers {
         })
     }
 
-    pub fn try_tree(&self) -> Option<&Tree> {
+    pub(crate) fn try_tree(&self) -> Option<&Tree> {
         self.layers[self.root].try_tree()
     }
 
     /// Iterate over the highlighted regions for a given slice of source code.
-    pub fn highlight_iter<'a>(
+    pub(crate) fn highlight_iter<'a>(
         &'a self,
         source: &'a Rope,
         range: Option<std::ops::Range<usize>>,
@@ -1055,18 +1055,7 @@ impl Syntax {
         Ok(())
     }
 
-    pub fn update_lens_height(&mut self, line_height: usize, lens_height: usize) {
-        self.lens = Self::lens_from_normal_lines(
-            self.text.line_of_offset(self.text.len()) + 1,
-            line_height,
-            lens_height,
-            &self.normal_lines,
-        );
-        self.line_height = line_height;
-        self.lens_height = lens_height;
-    }
-
-    pub fn lens_from_normal_lines(
+    pub(crate) fn lens_from_normal_lines(
         total_lines: usize,
         line_height: usize,
         lens_height: usize,
@@ -1194,40 +1183,6 @@ impl Syntax {
         Some(offsets)
     }
 
-    pub fn find_enclosing_parentheses(
-        &self,
-        offset: usize,
-    ) -> Option<(usize, usize)> {
-        if offset >= self.text.len() {
-            return None;
-        }
-
-        let tree = self.layers.as_ref()?.try_tree()?;
-        let mut node = tree.root_node().descendant_for_byte_range(offset, offset)?;
-
-        loop {
-            let start = node.start_byte();
-            if start >= self.text.len() {
-                return None;
-            }
-            if start < offset {
-                let c = self.text.byte_at(start) as char;
-                if c == '(' {
-                    let end = self.find_matching_pair(start)?;
-                    if end >= offset && start < offset {
-                        return Some((start, end));
-                    }
-                }
-            }
-            if let Some(sibling) = node.prev_sibling() {
-                node = sibling;
-            } else {
-                let parent = node.parent()?;
-                node = parent;
-            }
-        }
-    }
-
     pub fn find_enclosing_pair(&self, offset: usize) -> Option<(usize, usize)> {
         if self.language == LapceLanguage::Markdown {
             // TODO: fix the issue that sometimes node.prev_sibling can stuck for markdown
@@ -1270,20 +1225,6 @@ mod tests {
     use floem_rope::{Delta, DeltaBuilder};
 
     use super::*;
-
-    #[test]
-    fn test_lens() {
-        let lens = Syntax::lens_from_normal_lines(5, 25, 2, &[4]);
-        assert_eq!(5, lens.len());
-        assert_eq!(8, lens.height_of_line(4));
-        assert_eq!(33, lens.height_of_line(5));
-
-        let lens = Syntax::lens_from_normal_lines(5, 25, 2, &[3]);
-        assert_eq!(5, lens.len());
-        assert_eq!(6, lens.height_of_line(3));
-        assert_eq!(31, lens.height_of_line(4));
-        assert_eq!(33, lens.height_of_line(5));
-    }
 
     #[test]
     fn test_lens_iter() {

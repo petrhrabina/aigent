@@ -137,7 +137,7 @@ impl Default for AgentPanelConfig {
 
 /// The default "Markdown" renderer: the source as plain, wrapped,
 /// selectable text.
-pub fn plain_text_renderer() -> MarkdownRenderer {
+pub(crate) fn plain_text_renderer() -> MarkdownRenderer {
     Rc::new(|args: MarkdownArgs| {
         let MarkdownArgs { text, kind, theme } = args;
         Label::new(move || text.get())
@@ -843,7 +843,7 @@ fn status_color(status: &ToolCallStatus, theme: &AgentTheme) -> Color {
 }
 
 /// The accessible name of a tool call card: `<title> (<status>)`.
-pub fn tool_call_name(call: &ToolCall) -> String {
+pub(crate) fn tool_call_name(call: &ToolCall) -> String {
     format!("{} ({})", tool_title(call), status_name(&call.status))
 }
 
@@ -1193,7 +1193,7 @@ fn plan_row(entry: PlanEntry, theme: &ThemeFn) -> AnyView {
 }
 
 /// Text of the marker that ends a turn which did not end normally.
-pub fn turn_end_text(reason: &StopReason) -> String {
+pub(crate) fn turn_end_text(reason: &StopReason) -> String {
     let reason = match reason {
         StopReason::EndTurn => "finished",
         StopReason::MaxTokens => "the token limit was reached",

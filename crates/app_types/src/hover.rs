@@ -65,7 +65,7 @@ fn marked_string_markdown(text: MarkedString) -> String {
 
 /// `code` as a fenced code block in `language`, with a fence longer than any run of backticks
 /// in the code.
-pub fn fenced_code(language: &str, code: &str) -> String {
+pub(crate) fn fenced_code(language: &str, code: &str) -> String {
     let mut longest = 0;
     let mut run = 0;
     for character in code.chars() {

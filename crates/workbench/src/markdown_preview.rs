@@ -44,7 +44,7 @@ use crate::{
 };
 
 /// How long the preview waits after an edit before it renders the document again.
-pub const REPARSE_DEBOUNCE: Duration = Duration::from_millis(120);
+pub(crate) const REPARSE_DEBOUNCE: Duration = Duration::from_millis(120);
 
 /// How long after the preview has scrolled the editor the editor's scrolling is not sent back
 /// to the preview.
@@ -53,7 +53,7 @@ const SCROLL_ECHO_GUARD: Duration = Duration::from_millis(250);
 /// The preview source of a document with `content` in `language`, or `None` when it is not a
 /// Markdown document: Markdown is known by the language of the document or by the file's
 /// extension.
-pub fn preview_source(
+pub(crate) fn preview_source(
     content: &DocContent,
     language: LapceLanguage,
 ) -> Option<MarkdownPreviewSource> {
@@ -66,7 +66,7 @@ pub fn preview_source(
 }
 
 /// The icon and the title of a preview's tab.
-pub fn tab_view_info(
+pub(crate) fn tab_view_info(
     source: MarkdownPreviewSource,
     config: ReadSignal<Arc<LapceConfig>>,
 ) -> Memo<EditorTabChildViewInfo> {
@@ -120,7 +120,7 @@ impl MainSplitData {
     }
 
     /// The open preview of `source`, if there is one.
-    pub fn markdown_preview_of(
+    pub(crate) fn markdown_preview_of(
         &self,
         source: &MarkdownPreviewSource,
     ) -> Option<EditorTabChild> {
@@ -230,7 +230,7 @@ fn add_tab_child(editor_tab: RwSignal<EditorTabData>, child: EditorTabChild) {
 
 /// What of a document tells the preview that its text changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TextState {
+pub(crate) struct TextState {
     /// Whether the text has been read from the file.
     pub loaded: bool,
     /// The revision of the buffer.
@@ -242,7 +242,7 @@ pub struct TextState {
 /// How long the preview waits before it renders the text in state `now`, having rendered it in
 /// state `previous`: not at all for the first text and for the text that has just been read
 /// from the file, [`REPARSE_DEBOUNCE`] after an edit. `None` when nothing changed.
-pub fn reparse_delay(
+pub(crate) fn reparse_delay(
     previous: Option<&TextState>,
     now: &TextState,
 ) -> Option<Duration> {
@@ -256,7 +256,7 @@ pub fn reparse_delay(
 
 /// Where the editor of the source is: what the preview follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SourceView {
+pub(crate) struct SourceView {
     /// The editor.
     pub editor: EditorId,
     /// The first line that shows, 0-based.
@@ -270,7 +270,7 @@ pub struct SourceView {
 /// The cursor is followed through the scrolling it causes: an editor scrolls to keep its
 /// cursor in view, and the preview goes with it. Following the cursor's line on its own made
 /// the preview jump twice for one key, first to the cursor and then to the top line.
-pub fn line_to_follow(
+pub(crate) fn line_to_follow(
     previous: Option<&SourceView>,
     now: &SourceView,
 ) -> Option<usize> {

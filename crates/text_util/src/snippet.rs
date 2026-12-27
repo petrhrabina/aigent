@@ -252,7 +252,7 @@ impl Snippet {
         Self::elements_tabs(&self.elements, pos)
     }
 
-    pub fn elements_tabs(
+    pub(crate) fn elements_tabs(
         elements: &[SnippetElement],
         start: usize,
     ) -> Vec<(usize, (usize, usize))> {

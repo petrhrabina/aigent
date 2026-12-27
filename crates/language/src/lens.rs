@@ -44,19 +44,6 @@ impl Lens {
         self.len() == 0
     }
 
-    pub fn line_of_height(&self, height: usize) -> usize {
-        let max_height = self.0.count::<LensMetric>(self.0.len());
-        if height >= max_height {
-            return self.0.len();
-        }
-        self.0.count_base_units::<LensMetric>(height)
-    }
-
-    pub fn height_of_line(&self, line: usize) -> usize {
-        let line = self.0.len().min(line);
-        self.0.count::<LensMetric>(line)
-    }
-
     pub fn iter(&self) -> LensIter<'_> {
         LensIter {
             cursor: Cursor::new(&self.0, 0),
@@ -272,7 +259,7 @@ impl LensBuilder {
         LensBuilder::default()
     }
 
-    pub fn add_section(&mut self, len: usize, line_height: usize) {
+    pub(crate) fn add_section(&mut self, len: usize, line_height: usize) {
         if self.leaf.data.len() == MAX_LEAF {
             let leaf = mem::take(&mut self.leaf);
             self.b.push(Node::from_leaf(leaf));
@@ -318,39 +305,6 @@ impl Iterator for LensIter<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_lens_metric() {
-        let mut builder = LensBuilder::new();
-        builder.add_section(10, 2);
-        builder.add_section(1, 25);
-        builder.add_section(20, 3);
-        let lens = builder.build();
-
-        assert_eq!(31, lens.len());
-        assert_eq!(0, lens.height_of_line(0));
-        assert_eq!(2, lens.height_of_line(1));
-        assert_eq!(20, lens.height_of_line(10));
-        assert_eq!(45, lens.height_of_line(11));
-        assert_eq!(48, lens.height_of_line(12));
-        assert_eq!(105, lens.height_of_line(31));
-        assert_eq!(105, lens.height_of_line(32));
-        assert_eq!(105, lens.height_of_line(62));
-
-        assert_eq!(0, lens.line_of_height(0));
-        assert_eq!(0, lens.line_of_height(1));
-        assert_eq!(1, lens.line_of_height(2));
-        assert_eq!(1, lens.line_of_height(3));
-        assert_eq!(2, lens.line_of_height(4));
-        assert_eq!(2, lens.line_of_height(5));
-        assert_eq!(3, lens.line_of_height(6));
-        assert_eq!(10, lens.line_of_height(20));
-        assert_eq!(10, lens.line_of_height(44));
-        assert_eq!(11, lens.line_of_height(45));
-        assert_eq!(11, lens.line_of_height(46));
-        assert_eq!(31, lens.line_of_height(105));
-        assert_eq!(31, lens.line_of_height(106));
-    }
 
     #[test]
     fn test_lens_iter() {

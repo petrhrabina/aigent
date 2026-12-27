@@ -18,7 +18,7 @@ use command::InternalCommand;
 use editor::location::EditorLocation;
 use settings::{color::LapceColor, icon::LapceIcons};
 
-pub fn implementation_panel(
+pub(crate) fn implementation_panel(
     window_tab_data: Rc<WindowTabData>,
     _position: PanelPosition,
 ) -> impl View {
@@ -27,7 +27,7 @@ pub fn implementation_panel(
     })
     .debug_name("implementation panel")
 }
-pub fn common_reference_panel(
+pub(crate) fn common_reference_panel(
     window_tab_data: Rc<WindowTabData>,
     _position: PanelPosition,
     each_fn: impl Fn() -> ReferencesRoot + 'static,
@@ -175,7 +175,9 @@ pub fn common_reference_panel(
     .style(|s| s.absolute().size_full())
 }
 
-pub fn map_to_location(resp: Option<GotoImplementationResponse>) -> Vec<Location> {
+pub(crate) fn map_to_location(
+    resp: Option<GotoImplementationResponse>,
+) -> Vec<Location> {
     let Some(resp) = resp else {
         return Vec::new();
     };
@@ -194,7 +196,7 @@ pub fn map_to_location(resp: Option<GotoImplementationResponse>) -> Vec<Location
     }
 }
 
-pub fn init_implementation_root(
+pub(crate) fn init_implementation_root(
     items: Vec<FileLine>,
     scope: Scope,
 ) -> ReferencesRoot {

@@ -222,7 +222,11 @@ impl DiffRows {
     }
 
     /// The rows of `line` with the empty space under it, or the row of the bar that stands for it.
-    pub fn rows_or_bar(&self, side: Side, line: usize) -> Option<Range<usize>> {
+    pub(crate) fn rows_or_bar(
+        &self,
+        side: Side,
+        line: usize,
+    ) -> Option<Range<usize>> {
         let block = self.block_of_line(side, line)?;
         let rows = match block.tops(side) {
             None => 0..1,
@@ -345,7 +349,7 @@ impl DiffRows {
 
 impl DiffRows {
     /// Whether the same lines are shown and hidden as in `other`, on as many rows or not.
-    pub fn has_the_lines_of(&self, other: &DiffRows) -> bool {
+    pub(crate) fn has_the_lines_of(&self, other: &DiffRows) -> bool {
         let lines = |block: &Block| {
             (block.lines.clone(), std::mem::discriminant(&block.kind))
         };

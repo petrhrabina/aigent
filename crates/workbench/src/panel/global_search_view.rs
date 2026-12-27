@@ -24,7 +24,7 @@ use editor::{
 use settings::{LapceConfig, color::LapceColor, icon::LapceIcons};
 use ui::{focus_text::focus_text, widgets::clickable_icon};
 
-pub fn global_search_panel(
+pub(crate) fn global_search_panel(
     window_tab_data: Rc<WindowTabData>,
     _position: PanelPosition,
 ) -> impl View {

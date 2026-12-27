@@ -70,7 +70,7 @@ pub trait Remote: Sized {
     fn command_builder(&self) -> Command;
 }
 
-pub fn start_remote(
+pub(crate) fn start_remote(
     remote: impl Remote,
     core_rpc: CoreRpcHandler,
     proxy_rpc: ProxyRpcHandler,

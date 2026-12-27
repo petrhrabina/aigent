@@ -337,7 +337,7 @@ impl AppData {
         );
     }
 
-    pub fn run_app_command(&self, cmd: AppCommand) {
+    pub(crate) fn run_app_command(&self, cmd: AppCommand) {
         match cmd {
             AppCommand::SaveApp => {
                 let db = LapceDb::global();
@@ -4414,7 +4414,7 @@ pub fn launch() {
 }
 
 /// Uses a login shell to load the correct shell environment for the current user.
-pub fn load_shell_env() {
+pub(crate) fn load_shell_env() {
     use std::process::Command;
 
     use tracing::warn;
@@ -4462,7 +4462,7 @@ pub fn load_shell_env() {
         })
 }
 
-pub fn get_socket() -> Result<interprocess::local_socket::LocalSocketStream> {
+pub(crate) fn get_socket() -> Result<interprocess::local_socket::LocalSocketStream> {
     let local_socket = Directory::local_socket()
         .ok_or_else(|| anyhow!("can't get local socket folder"))?;
     let socket =

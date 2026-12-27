@@ -158,7 +158,7 @@ impl FileExplorerData {
     }
 
     /// Rename the currently selected file, if it exists.
-    pub fn rename_selected(&self) {
+    pub(crate) fn rename_selected(&self) {
         if let Some(file) = self.select.get_untracked()
             && let Some(path) = file.path()
         {
@@ -171,7 +171,7 @@ impl FileExplorerData {
     }
 
     /// Trash the currently selected file, if it exists.
-    pub fn trash_selected(&self) {
+    pub(crate) fn trash_selected(&self) {
         if let Some(file) = self.select.get_untracked()
             && let Some(path) = file.path()
         {
@@ -221,7 +221,11 @@ impl FileExplorerData {
     /// Read the directory's information and update the file explorer tree.  
     /// `done : FnOnce(was_read: bool)` is called when the operation is completed, whether success,
     /// failure, or ignored.
-    pub fn read_dir_cb(&self, path: &Path, done: impl FnOnce(bool) + 'static) {
+    pub(crate) fn read_dir_cb(
+        &self,
+        path: &Path,
+        done: impl FnOnce(bool) + 'static,
+    ) {
         let root = self.root;
         let data = self.clone();
         let config = self.common.config;
@@ -376,7 +380,7 @@ impl FileExplorerData {
 
     /// If a naming is in progress and the user has entered a valid path, send the request to
     /// actually perform the change.
-    pub fn finish_naming(&self) {
+    pub(crate) fn finish_naming(&self) {
         match self.naming.get_untracked() {
             Naming::None => {}
             Naming::Renaming(_) => {
@@ -428,7 +432,7 @@ impl FileExplorerData {
     }
 
     /// Closes the naming text box without applying the effect.
-    pub fn cancel_naming(&self) {
+    pub(crate) fn cancel_naming(&self) {
         self.naming.set(Naming::None);
     }
 
@@ -444,7 +448,7 @@ impl FileExplorerData {
         }
     }
 
-    pub fn reveal_in_file_tree(&self, path: PathBuf) {
+    pub(crate) fn reveal_in_file_tree(&self, path: PathBuf) {
         let done = self
             .root
             .try_update(|root| {
@@ -519,7 +523,7 @@ impl FileExplorerData {
         }
     }
 
-    pub fn secondary_click(&self, path: &Path) {
+    pub(crate) fn secondary_click(&self, path: &Path) {
         let common = self.common.clone();
         let path_a = path.to_owned();
         let left_diff_path = self.left_diff_path;
@@ -717,7 +721,7 @@ impl FileExplorerData {
         Window::current().show_context_menu(menu, None);
     }
 
-    pub fn middle_click(&self, path: &Path) -> EventPropagation {
+    pub(crate) fn middle_click(&self, path: &Path) -> EventPropagation {
         if self.is_dir(path) {
             EventPropagation::Continue
         } else {

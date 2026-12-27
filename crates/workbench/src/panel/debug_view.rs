@@ -27,7 +27,7 @@ use ui::{
     widgets::{checkbox, clickable_icon},
 };
 
-pub fn debug_panel(
+pub(crate) fn debug_panel(
     window_tab_data: Rc<WindowTabData>,
     position: PanelPosition,
 ) -> impl View {

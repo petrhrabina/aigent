@@ -23,10 +23,6 @@ pub struct RpcError {
 }
 
 impl RpcError {
-    /// JSON-RPC: the JSON could not be parsed.
-    pub const PARSE_ERROR: i64 = -32700;
-    /// JSON-RPC: not a valid request object.
-    pub const INVALID_REQUEST: i64 = -32600;
     /// JSON-RPC: the method does not exist.
     pub const METHOD_NOT_FOUND: i64 = -32601;
     /// JSON-RPC: invalid method parameters.
@@ -40,7 +36,7 @@ impl RpcError {
     pub const CONNECTION_CLOSED: i64 = -1;
     /// Local, never on the wire: the agent's response did not have the
     /// expected shape, or the request could not be serialised.
-    pub const INVALID_MESSAGE: i64 = -2;
+    pub(crate) const INVALID_MESSAGE: i64 = -2;
 
     /// Creates an error without data.
     pub fn new(code: i64, message: impl Into<String>) -> Self {

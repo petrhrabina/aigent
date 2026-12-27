@@ -636,32 +636,7 @@ fn rendering_is_deterministic() {
 }
 
 #[test]
-fn colour_parsing_and_formatting() {
-    assert_eq!(Color::from_hex("#abc"), Some(Color::rgb(0xAA, 0xBB, 0xCC)));
-    assert_eq!(
-        Color::from_hex("#abcd"),
-        Some(Color::rgba(0xAA, 0xBB, 0xCC, 0xDD))
-    );
-    assert_eq!(
-        Color::from_hex("282C34"),
-        Some(Color::rgb(0x28, 0x2C, 0x34))
-    );
-    assert_eq!(
-        Color::from_hex(" #282c3480 "),
-        Some(Color::rgba(0x28, 0x2C, 0x34, 0x80))
-    );
-    for invalid in [
-        "",
-        "#",
-        "#12",
-        "#12345",
-        "#gggggg",
-        "#čččččč",
-        "red",
-        "#+1+2+3",
-    ] {
-        assert_eq!(Color::from_hex(invalid), None, "{invalid:?}");
-    }
+fn colour_mixing_and_formatting() {
     assert_eq!(Color::rgb(1, 2, 255).to_hex(), "#0102FF");
     assert_eq!(Color::rgba(1, 2, 255, 0).to_hex(), "#0102FF00");
     assert_eq!(

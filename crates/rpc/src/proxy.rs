@@ -716,10 +716,6 @@ impl ProxyRpcHandler {
         }
     }
 
-    pub fn lsp_cancel(&self, id: i32) {
-        self.notification(ProxyNotification::LspCancel { id });
-    }
-
     pub fn git_init(&self) {
         self.notification(ProxyNotification::GitInit {});
     }

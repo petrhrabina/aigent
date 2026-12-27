@@ -3,7 +3,7 @@ use std::str;
 use floem_rope::{LinesMetric, Rope, spans::Spans};
 use rpc::style::{LineStyle, Style};
 
-pub const SCOPES: &[&str] = &[
+pub(crate) const SCOPES: &[&str] = &[
     "constant",
     "type",
     "type.builtin",

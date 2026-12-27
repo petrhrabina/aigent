@@ -163,13 +163,13 @@ impl LapceDb {
         }
     }
 
-    pub fn insert_disabled_volts(&self, volts: Vec<VoltID>) -> Result<()> {
+    pub(crate) fn insert_disabled_volts(&self, volts: Vec<VoltID>) -> Result<()> {
         let volts = serde_json::to_string_pretty(&volts)?;
         std::fs::write(self.folder.join(DISABLED_VOLTS), volts)?;
         Ok(())
     }
 
-    pub fn insert_workspace_disabled_volts(
+    pub(crate) fn insert_workspace_disabled_volts(
         &self,
         workspace: Arc<LapceWorkspace>,
         volts: Vec<VoltID>,

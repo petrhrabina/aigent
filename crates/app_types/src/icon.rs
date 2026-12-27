@@ -13,11 +13,9 @@ impl LapceIcons {
     pub const ADD: &'static str = "add";
     pub const CLOSE: &'static str = "close";
     pub const REMOTE: &'static str = "remote";
-    pub const PROBLEM: &'static str = "error";
+    pub(crate) const PROBLEM: &'static str = "error";
     pub const DEBUG: &'static str = "debug";
-    pub const DEBUG_ALT: &'static str = "debug_alt";
     pub const DEBUG_BREAKPOINT: &'static str = "debug_breakpoint";
-    pub const DEBUG_SMALL: &'static str = "debug_small";
     pub const DEBUG_RESTART: &'static str = "debug_restart";
     pub const DEBUG_CONTINUE: &'static str = "debug_continue";
     pub const DEBUG_STEP_OVER: &'static str = "debug_step_over";
@@ -25,7 +23,6 @@ impl LapceIcons {
     pub const DEBUG_STEP_OUT: &'static str = "debug_step_out";
     pub const DEBUG_PAUSE: &'static str = "debug_pause";
     pub const DEBUG_STOP: &'static str = "debug_stop";
-    pub const DEBUG_CONSOLE: &'static str = "debug_console";
     pub const DEBUG_DISCONNECT: &'static str = "debug_disconnect";
     pub const START: &'static str = "start";
     pub const RUN_ERRORS: &'static str = "run_errors";
@@ -39,22 +36,16 @@ impl LapceIcons {
     pub const OPEN_PREVIEW: &'static str = "open_preview";
     pub const BREADCRUMB_SEPARATOR: &'static str = "breadcrumb_separator";
     pub const SYMBOL_COLOR: &'static str = "symbol_color";
-    pub const TYPE_HIERARCHY: &'static str = "type_hierarchy";
+    pub(crate) const TYPE_HIERARCHY: &'static str = "type_hierarchy";
 
     pub const FILE: &'static str = "file";
-    pub const FILE_EXPLORER: &'static str = "file_explorer";
-    pub const FILE_PICKER_UP: &'static str = "file_picker_up";
-
-    pub const IMAGE_LOADING: &'static str = "image_loading";
-    pub const IMAGE_ERROR: &'static str = "image_error";
+    pub(crate) const FILE_EXPLORER: &'static str = "file_explorer";
 
     pub const SCM: &'static str = "scm.icon";
     pub const SCM_DIFF_MODIFIED: &'static str = "scm.diff.modified";
     pub const SCM_DIFF_ADDED: &'static str = "scm.diff.added";
     pub const SCM_DIFF_REMOVED: &'static str = "scm.diff.removed";
     pub const SCM_DIFF_RENAMED: &'static str = "scm.diff.renamed";
-    pub const SCM_CHANGE_ADD: &'static str = "scm.change.add";
-    pub const SCM_CHANGE_REMOVE: &'static str = "scm.change.remove";
 
     pub const FOLD: &'static str = "fold";
     pub const FOLD_UP: &'static str = "fold.up";
@@ -76,9 +67,6 @@ impl LapceIcons {
     pub const DIRECTORY_CLOSED: &'static str = "directory.closed";
     pub const DIRECTORY_OPENED: &'static str = "directory.opened";
 
-    pub const PANEL_RESTORE: &'static str = "panel.restore";
-    pub const PANEL_MAXIMISE: &'static str = "panel.maximise";
-
     pub const SPLIT_HORIZONTAL: &'static str = "split.horizontal";
 
     pub const TAB_PREVIOUS: &'static str = "tab.previous";
@@ -93,7 +81,6 @@ impl LapceIcons {
     pub const LAYOUT_PANEL_OFF: &'static str = "layout.panel.off";
 
     pub const SEARCH: &'static str = "search.icon";
-    pub const SEARCH_CLEAR: &'static str = "search.clear";
     pub const SEARCH_FORWARD: &'static str = "search.forward";
     pub const SEARCH_BACKWARD: &'static str = "search.backward";
     pub const SEARCH_CASE_SENSITIVE: &'static str = "search.case_sensitive";
@@ -102,19 +89,11 @@ impl LapceIcons {
     pub const SEARCH_REPLACE: &'static str = "search.replace";
     pub const SEARCH_REPLACE_ALL: &'static str = "search.replace_all";
 
-    pub const FILE_TYPE_CODE: &'static str = "file-code";
-    pub const FILE_TYPE_MEDIA: &'static str = "file-media";
-    pub const FILE_TYPE_BINARY: &'static str = "file-binary";
-    pub const FILE_TYPE_ARCHIVE: &'static str = "file-zip";
-    pub const FILE_TYPE_SUBMODULE: &'static str = "file-submodule";
-    pub const FILE_TYPE_SYMLINK_FILE: &'static str = "file-symlink-file";
-    pub const FILE_TYPE_SYMLINK_DIRECTORY: &'static str = "file-symlink-directory";
+    pub(crate) const DOCUMENT_SYMBOL: &'static str = "document_symbol";
 
-    pub const DOCUMENT_SYMBOL: &'static str = "document_symbol";
+    pub(crate) const REFERENCES: &'static str = "references";
 
-    pub const REFERENCES: &'static str = "references";
-
-    pub const IMPLEMENTATION: &'static str = "implementation";
+    pub(crate) const IMPLEMENTATION: &'static str = "implementation";
 
     pub const SYMBOL_KIND_ARRAY: &'static str = "symbol_kind.array";
     pub const SYMBOL_KIND_BOOLEAN: &'static str = "symbol_kind.boolean";
@@ -139,34 +118,4 @@ impl LapceIcons {
     pub const SYMBOL_KIND_TYPE_PARAMETER: &'static str =
         "symbol_kind.type_parameter";
     pub const SYMBOL_KIND_VARIABLE: &'static str = "symbol_kind.variable";
-
-    pub const COMPLETION_ITEM_KIND_CLASS: &'static str =
-        "completion_item_kind.class";
-    pub const COMPLETION_ITEM_KIND_CONSTANT: &'static str =
-        "completion_item_kind.constant";
-    pub const COMPLETION_ITEM_KIND_ENUM_MEMBER: &'static str =
-        "completion_item_kind.enum_member";
-    pub const COMPLETION_ITEM_KIND_ENUM: &'static str = "completion_item_kind.enum";
-    pub const COMPLETION_ITEM_KIND_FIELD: &'static str =
-        "completion_item_kind.field";
-    pub const COMPLETION_ITEM_KIND_FUNCTION: &'static str =
-        "completion_item_kind.function";
-    pub const COMPLETION_ITEM_KIND_INTERFACE: &'static str =
-        "completion_item_kind.interface";
-    pub const COMPLETION_ITEM_KIND_KEYWORD: &'static str =
-        "completion_item_kind.keyword";
-    pub const COMPLETION_ITEM_KIND_METHOD: &'static str =
-        "completion_item_kind.method";
-    pub const COMPLETION_ITEM_KIND_MODULE: &'static str =
-        "completion_item_kind.module";
-    pub const COMPLETION_ITEM_KIND_PROPERTY: &'static str =
-        "completion_item_kind.property";
-    pub const COMPLETION_ITEM_KIND_SNIPPET: &'static str =
-        "completion_item_kind.snippet";
-    pub const COMPLETION_ITEM_KIND_STRING: &'static str =
-        "completion_item_kind.string";
-    pub const COMPLETION_ITEM_KIND_STRUCT: &'static str =
-        "completion_item_kind.struct";
-    pub const COMPLETION_ITEM_KIND_VARIABLE: &'static str =
-        "completion_item_kind.variable";
 }

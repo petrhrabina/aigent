@@ -58,7 +58,7 @@ pub struct KeyMapPress {
 }
 
 impl KeyMapPress {
-    pub fn is_char(&self) -> bool {
+    pub(crate) fn is_char(&self) -> bool {
         let mut mods = self.mods;
         mods.set(Modifiers::SHIFT, false);
         if mods.is_empty()
@@ -103,7 +103,7 @@ impl KeyMapPress {
 
     /// How the keymap settings and the palette show this press on `os`: as VS Code labels it on
     /// a US keyboard. Unlike the binding's text, a label need not load back.
-    pub fn label_on(&self, os: Os) -> String {
+    pub(crate) fn label_on(&self, os: Os) -> String {
         let (names, separator) = match os {
             Os::MacOs => (["⌃", "⇧", "⌥", "⌘"], ""),
             Os::Linux => (["Ctrl", "Shift", "Alt", "Super"], "+"),

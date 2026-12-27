@@ -15,7 +15,7 @@ impl KeyPress {
     /// The press as bindings write it, or `None` for a press no binding can name yet (a dead or
     /// unidentified key) or a repeated modifier. By position, a US character key's press is
     /// written as on a US layout.
-    pub fn typed_form(&self, by_position: bool) -> Option<KeyMapPress> {
+    pub(crate) fn typed_form(&self, by_position: bool) -> Option<KeyMapPress> {
         by_position
             .then(|| self.position_typed())
             .flatten()
@@ -52,7 +52,11 @@ impl KeyPress {
     /// By position, a press on a US character key has its US typed form and its physical code,
     /// except a plain or Shift-only press where the focus takes text, so typing never runs a
     /// binding by position.
-    pub fn forms(&self, takes_text: bool, by_position: bool) -> Vec<KeyMapPress> {
+    pub(crate) fn forms(
+        &self,
+        takes_text: bool,
+        by_position: bool,
+    ) -> Vec<KeyMapPress> {
         self.forms_by(Os::CURRENT, takes_text, by_position)
     }
 
@@ -134,7 +138,7 @@ impl KeyPress {
 
     /// Whether the press gives a character to a focus waiting for one: a character or dead key
     /// with no Ctrl, Alt or Meta held.
-    pub fn gives_a_character(&self) -> bool {
+    pub(crate) fn gives_a_character(&self) -> bool {
         matches!(
             &self.key,
             KeyInput::Keyboard {

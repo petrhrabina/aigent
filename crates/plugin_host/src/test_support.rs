@@ -190,4 +190,4 @@ pub fn volt_that(wasi: &str, at: u32, texts: &[(u32, &str)], then: &str) -> Stri
     )
 }
 
-pub const READ: u32 = 1 << 20;
+pub(crate) const READ: u32 = 1 << 20;

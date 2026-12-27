@@ -108,7 +108,7 @@ pub struct MarkdownTheme {
 
 impl MarkdownTheme {
     /// Largest heading level.
-    pub const MAX_HEADING_LEVEL: u8 = 6;
+    pub(crate) const MAX_HEADING_LEVEL: u8 = 6;
 
     /// A theme for dark surfaces.
     pub fn dark() -> Self {
@@ -214,7 +214,7 @@ impl MarkdownTheme {
 
     /// Font size in pixels of a heading of the given level. Levels outside
     /// 1 to 6 are clamped.
-    pub fn heading_font_size(&self, level: u8) -> f32 {
+    pub(crate) fn heading_font_size(&self, level: u8) -> f32 {
         let index = usize::from(level.clamp(1, Self::MAX_HEADING_LEVEL)) - 1;
         let scale = self.heading_scale[index];
         let scale = if scale.is_finite() && scale > 0.0 {
@@ -234,7 +234,7 @@ impl MarkdownTheme {
     ///
     /// Only the fields used here take part in diagram caching, so changing
     /// any other field of the theme does not re-render diagrams.
-    pub fn mermaid_options(&self) -> RenderOptions {
+    pub(crate) fn mermaid_options(&self) -> RenderOptions {
         let base = if self.dark {
             RenderOptions::dark()
         } else {

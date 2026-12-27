@@ -19,7 +19,7 @@ use markdown::{Block, BlockKind, Document, Inline, Table};
 /// among their siblings: the first of three identical paragraphs has
 /// occurrence 0, the second 1 and so on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct BlockKey {
+pub(crate) struct BlockKey {
     /// Hash of the kind and content of the block.
     pub content: u64,
     /// Index of the block among the siblings with the same content hash.
@@ -134,7 +134,10 @@ fn walk_inlines<'a>(inlines: &'a [Inline], f: &mut impl FnMut(&'a Inline)) {
 ///
 /// The footnote numbers shown inside a block are part of its identity, so a
 /// block is rebuilt when one of its footnotes is renumbered.
-pub fn block_keys(blocks: &[Block], footnotes: &FootnoteNumbers) -> Vec<BlockKey> {
+pub(crate) fn block_keys(
+    blocks: &[Block],
+    footnotes: &FootnoteNumbers,
+) -> Vec<BlockKey> {
     let mut seen: HashMap<u64, u32> = HashMap::with_capacity(blocks.len());
     blocks
         .iter()
@@ -152,7 +155,7 @@ pub fn block_keys(blocks: &[Block], footnotes: &FootnoteNumbers) -> Vec<BlockKey
 }
 
 /// Hash of the kind and content of `block`, ignoring source positions.
-pub fn content_hash(block: &Block, footnotes: &FootnoteNumbers) -> u64 {
+pub(crate) fn content_hash(block: &Block, footnotes: &FootnoteNumbers) -> u64 {
     let mut hasher = DefaultHasher::new();
     hash_block(block, footnotes, &mut hasher);
     hasher.finish()
@@ -318,8 +321,9 @@ fn hash_inlines(
 }
 
 /// How the keys of two versions of a list of blocks relate.
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct KeyDiff {
+pub(crate) struct KeyDiff {
     /// Indices into the new list of blocks whose views are kept.
     pub kept: Vec<usize>,
     /// Indices into the new list of blocks that need a new view.
@@ -331,7 +335,8 @@ pub struct KeyDiff {
 /// Compares the keys of two versions of a list of blocks, the way the keyed
 /// view list does: a block keeps its view exactly when its key exists in both
 /// versions.
-pub fn diff_keys(old: &[BlockKey], new: &[BlockKey]) -> KeyDiff {
+#[cfg(test)]
+pub(crate) fn diff_keys(old: &[BlockKey], new: &[BlockKey]) -> KeyDiff {
     let old_set: std::collections::HashSet<&BlockKey> = old.iter().collect();
     let new_set: std::collections::HashSet<&BlockKey> = new.iter().collect();
     let mut diff = KeyDiff::default();

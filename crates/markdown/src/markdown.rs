@@ -19,13 +19,12 @@ mod tests;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 pub use link::{LinkTarget, classify_link};
+pub(crate) use model::plain_text;
 pub use model::{
     AlertKind, Alignment, Block, BlockKind, BlockQuote, CodeBlock,
     FootnoteDefinition, Heading, Image, Inline, Link, List, ListItem,
     MermaidDiagram, Metadata, MetadataKind, SourceSpan, Table, TableCell, TableRow,
-    plain_text,
 };
-pub use slug::slugify;
 
 use parser::LineIndex;
 
@@ -72,7 +71,8 @@ impl BlockEntry<'_> {
     }
 
     /// The 0-based inclusive line range `(start_line, end_line)` of the block.
-    pub fn line_range(&self) -> (usize, usize) {
+    #[cfg(test)]
+    pub(crate) fn line_range(&self) -> (usize, usize) {
         (self.block.span.start_line, self.block.span.end_line)
     }
 }
@@ -161,7 +161,8 @@ impl Document {
     /// The path of the innermost block whose line range contains the 0-based
     /// `line`, or `None` when the line is blank space between blocks or past
     /// the end of the document.
-    pub fn block_at_line(&self, line: usize) -> Option<BlockPath> {
+    #[cfg(test)]
+    pub(crate) fn block_at_line(&self, line: usize) -> Option<BlockPath> {
         let mut path = BlockPath::new();
         let mut blocks: &[Block] = &self.blocks;
         while let Some(index) = blocks

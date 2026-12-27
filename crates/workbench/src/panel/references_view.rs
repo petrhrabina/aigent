@@ -7,7 +7,7 @@ use crate::{
     panel::implementation_view::common_reference_panel, window_tab::WindowTabData,
 };
 
-pub fn references_panel(
+pub(crate) fn references_panel(
     window_tab_data: Rc<WindowTabData>,
     _position: PanelPosition,
 ) -> impl View {

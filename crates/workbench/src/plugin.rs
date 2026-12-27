@@ -50,7 +50,7 @@ pub enum VoltIcon {
 }
 
 impl VoltIcon {
-    pub fn from_bytes(buf: &[u8]) -> Result<Self> {
+    pub(crate) fn from_bytes(buf: &[u8]) -> Result<Self> {
         if let Ok(s) = std::str::from_utf8(buf) {
             Ok(VoltIcon::Svg(s.to_string()))
         } else {
@@ -60,7 +60,7 @@ impl VoltIcon {
 }
 
 #[derive(Deserialize, Serialize)]
-pub struct VoltsInfo {
+pub(crate) struct VoltsInfo {
     pub plugins: Vec<VoltInfo>,
     pub total: usize,
 }
@@ -477,7 +477,7 @@ impl PluginData {
             >= self.available.total.get_untracked()
     }
 
-    pub fn load_more_available(&self, core_rpc: CoreRpcHandler) {
+    pub(crate) fn load_more_available(&self, core_rpc: CoreRpcHandler) {
         if self.all_loaded() {
             return;
         }
@@ -516,7 +516,7 @@ impl PluginData {
     }
 
     /// Tells that `volt` could not be installed, and why.
-    pub fn volt_not_installed(&self, volt: &VoltInfo, why: &str) {
+    pub(crate) fn volt_not_installed(&self, volt: &VoltInfo, why: &str) {
         self.set_installing(&volt.id(), false);
         self.tell_not_installed(volt, why);
     }
@@ -540,7 +540,7 @@ impl PluginData {
         });
     }
 
-    pub fn plugin_disabled(&self, id: &VoltID) -> bool {
+    pub(crate) fn plugin_disabled(&self, id: &VoltID) -> bool {
         self.disabled.with_untracked(|d| d.contains(id))
             || self.workspace_disabled.with_untracked(|d| d.contains(id))
     }
@@ -643,7 +643,11 @@ impl PluginData {
         self.common.proxy.reload_volt(volt);
     }
 
-    pub fn plugin_controls(&self, meta: VoltMetadata, latest: VoltInfo) -> Menu {
+    pub(crate) fn plugin_controls(
+        &self,
+        meta: VoltMetadata,
+        latest: VoltInfo,
+    ) -> Menu {
         let volt_id = meta.id();
         let mut menu = Menu::new();
         if meta.version != latest.version {

@@ -100,7 +100,7 @@ impl TextInputBuilder {
     }
 
     /// Tab and Shift+Tab go to Lapce's keymaps, rather than move focus.
-    pub fn tab_by_keymap(mut self) -> Self {
+    pub(crate) fn tab_by_keymap(mut self) -> Self {
         self.tab = TabKey::Keymap;
         self
     }
@@ -129,7 +129,7 @@ impl TextInputBuilder {
 
     /// As [`Self::routed`], with floem's focus following Lapce's onto it as `target` rather than
     /// as its editor.
-    pub fn routed_as(mut self, target: FocusTarget) -> Self {
+    pub(crate) fn routed_as(mut self, target: FocusTarget) -> Self {
         self.routed = Some(Some(target));
         self
     }

@@ -39,7 +39,7 @@ impl SvgStore {
         self.svgs.get("lapce_logo").unwrap().clone()
     }
 
-    pub fn get_default_svg(&mut self, name: &str) -> String {
+    pub(crate) fn get_default_svg(&mut self, name: &str) -> String {
         if !self.svgs.contains_key(name) {
             let file = if name == "lapce_remote.svg" || name == "lapce_logo.svg" {
                 LAPCE_ICONS_DIR.get_file(name).unwrap()
@@ -54,7 +54,7 @@ impl SvgStore {
         self.svgs.get(name).unwrap().clone()
     }
 
-    pub fn get_svg_on_disk(&mut self, path: &Path) -> Option<String> {
+    pub(crate) fn get_svg_on_disk(&mut self, path: &Path) -> Option<String> {
         if !self.svgs_on_disk.contains_key(path) {
             let svg = fs::read_to_string(path).ok();
             self.svgs_on_disk.insert(path.to_path_buf(), svg);

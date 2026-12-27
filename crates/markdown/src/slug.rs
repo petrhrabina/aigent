@@ -9,7 +9,7 @@ use crate::model::{Block, BlockKind, plain_text};
 /// The text is lower-cased, letters, digits, `-` and `_` are kept, spaces
 /// become `-` and everything else is removed. Uniqueness within a document is
 /// handled by the parser (see [`crate::Heading::anchor`]), not here.
-pub fn slugify(text: &str) -> String {
+pub(crate) fn slugify(text: &str) -> String {
     text.trim()
         .chars()
         .flat_map(char::to_lowercase)

@@ -46,7 +46,7 @@ pub struct Notice {
 
 impl Notice {
     /// Marks the notification as applied.
-    pub fn applied(&self) {
+    pub(crate) fn applied(&self) {
         if let Ok(mut token) = self.token.lock() {
             token.take();
         }
@@ -224,7 +224,7 @@ impl CoreHandler for Proxy {
     }
 }
 
-pub fn new_command(program: &str) -> Command {
+pub(crate) fn new_command(program: &str) -> Command {
     Command::new(program)
 }
 

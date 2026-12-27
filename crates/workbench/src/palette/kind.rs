@@ -53,7 +53,7 @@ impl PaletteKind {
     }
 
     /// Extract the palette kind from the input string. This is most often a prefix.
-    pub fn from_input(input: &str) -> PaletteKind {
+    pub(crate) fn from_input(input: &str) -> PaletteKind {
         match input {
             _ if input.starts_with('?') => PaletteKind::PaletteHelp,
             _ if input.starts_with('/') => PaletteKind::Line,
@@ -114,7 +114,7 @@ impl PaletteKind {
     //     )
     // }
 
-    pub fn get_input<'a>(&self, input: &'a str) -> &'a str {
+    pub(crate) fn get_input<'a>(&self, input: &'a str) -> &'a str {
         match self {
             PaletteKind::File
             | PaletteKind::FileChooser
@@ -141,7 +141,7 @@ impl PaletteKind {
 
     /// Get the palette kind that it should be considered as based on the current
     /// [`PaletteKind`] and the current input.
-    pub fn get_palette_kind(&self, input: &str) -> PaletteKind {
+    pub(crate) fn get_palette_kind(&self, input: &str) -> PaletteKind {
         if self == &PaletteKind::HelpAndFile && input.is_empty() {
             return *self;
         }

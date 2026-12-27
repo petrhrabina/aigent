@@ -65,13 +65,10 @@ pub use inline::{
     InlineImage, InlineStyle, InlineText, LinkAction, LinkSpan, Segment, StyledRun,
     flatten, flatten_text,
 };
-pub use key::{
-    BlockKey, FootnoteNumbers, KeyDiff, block_keys, content_hash, diff_keys,
-};
-pub use layout::{
-    BlockExtent, ImageFormat, ListMarker, TableGrid, line_at_offset, list_markers,
-    offset_of_line, sniff_image_format, table_grid,
-};
+pub(crate) use key::BlockKey;
+pub use key::FootnoteNumbers;
+pub(crate) use key::block_keys;
+pub use layout::{BlockExtent, offset_of_line};
 pub use scroll::MarkdownScroll;
 pub use theme::{AlertColors, MarkdownTheme};
 
@@ -130,7 +127,7 @@ pub fn markdown_view_with_scroll(
 /// The view is as wide as its parent and as tall as its content. Links to
 /// anchors of the document ask the scroll views around it to reveal the
 /// heading.
-pub fn markdown_blocks(
+pub(crate) fn markdown_blocks(
     document: impl Fn() -> Rc<Document> + 'static,
     theme: impl Fn() -> MarkdownTheme + 'static,
     callbacks: MarkdownCallbacks,

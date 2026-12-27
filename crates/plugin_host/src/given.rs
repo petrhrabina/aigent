@@ -84,7 +84,7 @@ impl Given {
     }
 
     /// Takes back all that `plugin` has given, and takes nothing more from it.
-    pub fn take_back(&mut self, plugin: PluginId) {
+    pub(crate) fn take_back(&mut self, plugin: PluginId) {
         self.ended.insert(plugin);
         let of_plugin: Vec<_> =
             self.progress.extract_if(|(of, _)| *of == plugin).collect();

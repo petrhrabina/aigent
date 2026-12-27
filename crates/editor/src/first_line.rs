@@ -70,32 +70,32 @@ pub struct FirstLine {
 
 impl FirstLine {
     /// The line that `other` holds, for a view beside its own.
-    pub fn copy_from(&self, other: &FirstLine) {
+    pub(crate) fn copy_from(&self, other: &FirstLine) {
         self.held.set(other.held.get());
     }
 
     /// The view goes to `y0`, whatever becomes of the rows. If there is none yet, it does so once
     /// it is there.
-    pub fn go_to(&self, y0: f64) {
+    pub(crate) fn go_to(&self, y0: f64) {
         self.held.set(None);
         self.place.set(Some(y0));
     }
 
     /// The caret is put at a place that is to be shown, which an editor without a view does when it
     /// gets one.
-    pub fn caret_is_to_be_shown(&self, is_to_be: bool) {
+    pub(crate) fn caret_is_to_be_shown(&self, is_to_be: bool) {
         self.caret_moved.set(is_to_be);
     }
 
     /// The view goes elsewhere, and no longer to where the caret was put.
-    pub fn leave_caret(&self) {
+    pub(crate) fn leave_caret(&self) {
         self.caret_turn.set(self.caret_turn.get() + 1);
         self.caret_moved.set(false);
         self.follows_caret.set(false);
     }
 
     /// Goes along with an edit, to where it puts an offset.
-    pub fn move_along(&self, new_offset: impl Fn(usize) -> usize) {
+    pub(crate) fn move_along(&self, new_offset: impl Fn(usize) -> usize) {
         if let Some(held) = self.held.get() {
             let offset = new_offset(held.offset);
             self.held.set(Some(Held { offset, ..held }));
@@ -169,7 +169,7 @@ impl EditorData {
 
     /// The view as it is once it is back at its first line. An edit drops the rows that were known
     /// of wrapped lines, and the view goes to where that line is then.
-    pub fn view_at_first_line(&self) -> Rect {
+    pub(crate) fn view_at_first_line(&self) -> Rect {
         let view = self.viewport().get_untracked();
         if self.diff_rows().is_some() {
             return view;

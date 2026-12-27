@@ -78,7 +78,7 @@ use rpc::{
     style::LineStyle,
     terminal::TermId,
 };
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use tar::Archive;
 use tempfile::TempDir;
@@ -91,8 +91,6 @@ use self::{
     wasi::load_volt,
 };
 use buffer::language_id_from_path;
-
-pub type PluginName = String;
 
 #[allow(clippy::large_enum_variant)]
 pub enum PluginCatalogRpc {
@@ -1413,7 +1411,7 @@ impl PluginCatalogRpcHandler {
         self.catalog_notification(PluginCatalogNotification::UnactivatedVolts(volts))
     }
 
-    pub fn plugin_server_loaded(
+    pub(crate) fn plugin_server_loaded(
         &self,
         plugin: PluginServerRpcHandler,
     ) -> Result<()> {
@@ -1422,7 +1420,7 @@ impl PluginCatalogRpcHandler {
         ))
     }
 
-    pub fn server_stopped(&self, server: PluginId) -> Result<()> {
+    pub(crate) fn server_stopped(&self, server: PluginId) -> Result<()> {
         self.catalog_notification(PluginCatalogNotification::ServerStopped(server))
     }
 
@@ -1455,11 +1453,7 @@ impl PluginCatalogRpcHandler {
         self.catalog_notification(PluginCatalogNotification::EnableVolt(volt))
     }
 
-    pub fn dap_disconnected(&self, dap_id: DapId) -> Result<()> {
-        self.catalog_notification(PluginCatalogNotification::DapDisconnected(dap_id))
-    }
-
-    pub fn dap_loaded(&self, dap_rpc: DapRpcHandler) -> Result<()> {
+    pub(crate) fn dap_loaded(&self, dap_rpc: DapRpcHandler) -> Result<()> {
         self.catalog_notification(PluginCatalogNotification::DapLoaded(dap_rpc))
     }
 
@@ -1589,7 +1583,7 @@ impl PluginCatalogRpcHandler {
         }
     }
 
-    pub fn register_debugger_type(
+    pub(crate) fn register_debugger_type(
         &self,
         debugger_type: String,
         program: String,
@@ -1605,28 +1599,6 @@ impl PluginCatalogRpcHandler {
             tracing::error!("{:?}", err);
         }
     }
-}
-
-#[derive(Serialize, Deserialize, Debug)]
-#[serde(rename_all = "snake_case")]
-#[serde(tag = "method", content = "params")]
-pub enum PluginNotification {
-    StartLspServer {
-        exec_path: String,
-        language_id: String,
-        options: Option<Value>,
-        system_lsp: Option<bool>,
-    },
-    DownloadFile {
-        url: String,
-        path: PathBuf,
-    },
-    LockFile {
-        path: PathBuf,
-    },
-    MakeFileExecutable {
-        path: PathBuf,
-    },
 }
 
 /// The URI of the file at `path` for a plugin or server, or `None`, which is logged, for a path

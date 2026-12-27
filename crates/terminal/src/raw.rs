@@ -4,10 +4,9 @@ use alacritty_terminal::{
     Term,
     event::EventListener,
     grid::Dimensions,
-    index::{Column, Direction, Line, Point},
+    index::{Column, Line},
     term::{
         cell::{Flags, LineLength},
-        search::{Match, RegexIter, RegexSearch},
         test::TermSize,
     },
     vte::ansi,
@@ -84,7 +83,7 @@ impl RawTerminal {
         }
     }
 
-    pub fn update_content(&mut self, content: Vec<u8>) {
+    pub(crate) fn update_content(&mut self, content: Vec<u8>) {
         for byte in content {
             self.parser.advance(&mut self.term, byte);
         }
@@ -129,21 +128,3 @@ impl RawTerminal {
         lines
     }
 }
-
-pub fn visible_regex_match_iter<'a, EventProxy>(
-    term: &'a Term<EventProxy>,
-    regex: &'a mut RegexSearch,
-) -> impl Iterator<Item = Match> + 'a {
-    let viewport_start = Line(-(term.grid().display_offset() as i32));
-    let viewport_end = viewport_start + term.bottommost_line();
-    let mut start = term.line_search_left(Point::new(viewport_start, Column(0)));
-    let mut end = term.line_search_right(Point::new(viewport_end, Column(0)));
-    start.line = start.line.max(viewport_start - MAX_SEARCH_LINES);
-    end.line = end.line.min(viewport_end + MAX_SEARCH_LINES);
-
-    RegexIter::new(start, end, Direction::Right, term, regex)
-        .skip_while(move |rm| rm.end().line < viewport_start)
-        .take_while(move |rm| rm.start().line <= viewport_end)
-}
-/// todo:should be improved
-pub const MAX_SEARCH_LINES: usize = 100;

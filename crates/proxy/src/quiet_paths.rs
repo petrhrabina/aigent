@@ -17,7 +17,9 @@ const LATEST: Duration = Duration::from_millis(500);
 
 /// Starts a thread that passes each path sent to it to `pass_on`, once its reports have ended.
 /// The thread ends when every sender is dropped.
-pub fn when_quiet(pass_on: impl Fn(PathBuf) + Send + 'static) -> Sender<PathBuf> {
+pub(crate) fn when_quiet(
+    pass_on: impl Fn(PathBuf) + Send + 'static,
+) -> Sender<PathBuf> {
     let (sender, receiver) = unbounded();
     thread::spawn(move || {
         let mut reports = Reports::default();

@@ -44,7 +44,7 @@ pub fn install(logs: Option<PathBuf>, notice: bool) {
 
 /// Has Lapce go on after a panic of one of its jobs on rayon's threads, which would abort it. The
 /// panic's own report is made by then. Call it before the first job.
-pub fn go_on_after_a_jobs_panic() {
+pub(crate) fn go_on_after_a_jobs_panic() {
     let pool = rayon::ThreadPoolBuilder::new().panic_handler(|_| {});
     if let Err(err) = pool.build_global() {
         trace!(TraceLevel::ERROR, "a job's panic will end Aigent: {err}");
@@ -406,7 +406,7 @@ pub mod testing {
     }
 
     /// Panics as [`PANIC_VAR`] says. Returns whether Lapce is to end here.
-    pub fn panic_on_request() -> bool {
+    pub(crate) fn panic_on_request() -> bool {
         if let Ok(offset) = std::env::var(NAME_VAR) {
             print_name(&offset);
             return true;
@@ -482,12 +482,12 @@ pub mod testing {
     }
 
     #[inline(never)]
-    pub fn panics_with_a_str() {
+    pub(crate) fn panics_with_a_str() {
         panic!("a test's panic");
     }
 
     #[inline(never)]
-    pub fn panics_with_a_string(n: usize) {
+    pub(crate) fn panics_with_a_string(n: usize) {
         panic!("a test's panic, number {n}.");
     }
 

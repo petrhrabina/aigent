@@ -30,7 +30,7 @@ impl WasiPipe {
         bytes.drain(..len).collect()
     }
 
-    pub fn read_all(&self) -> Vec<u8> {
+    pub(crate) fn read_all(&self) -> Vec<u8> {
         self.read(usize::MAX)
     }
 }

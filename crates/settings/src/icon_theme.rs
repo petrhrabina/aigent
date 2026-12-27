@@ -36,7 +36,7 @@ impl IconThemeConfig {
     /// If all paths in `paths` have the same file type (as determined by the file name or
     /// extension), and there is an icon associated with that file type, returns the path of the
     /// icon.
-    pub fn resolve_path_to_icon(&self, paths: &[&Path]) -> Option<PathBuf> {
+    pub(crate) fn resolve_path_to_icon(&self, paths: &[&Path]) -> Option<PathBuf> {
         let file_names = paths
             .iter()
             .map(|path| path.file_name().and_then(OsStr::to_str));

@@ -59,7 +59,7 @@ fn blend_colors(background: Color, foreground: Color) -> Color {
     Color::from_rgba8(r, g, b, 255)
 }
 
-pub fn file_explorer_panel(
+pub(crate) fn file_explorer_panel(
     window_tab_data: Rc<WindowTabData>,
     position: PanelPosition,
 ) -> impl View {

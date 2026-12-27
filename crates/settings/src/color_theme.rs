@@ -27,7 +27,7 @@ impl ThemeBaseColor {
     }
 }
 
-pub const THEME_RECURSION_LIMIT: usize = 6;
+pub(crate) const THEME_RECURSION_LIMIT: usize = 6;
 
 #[derive(Debug, Clone, Default)]
 pub struct ThemeColor {
@@ -118,10 +118,6 @@ impl ThemeBaseConfig {
     // also used via ui/syntax
     pub fn get(&self, name: &str) -> Option<&String> {
         self.0.get(name)
-    }
-
-    pub fn key_values(&self) -> BTreeMap<String, String> {
-        self.0.clone()
     }
 }
 

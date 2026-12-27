@@ -316,7 +316,7 @@ impl DiffScroll {
 
     /// Shows the first row of the first difference of a diff that opens. A caret can be far from it,
     /// where the side has no line above the difference.
-    pub fn open_at_first_difference(&self) {
+    pub(crate) fn open_at_first_difference(&self) {
         /// What is shown above it, if it is not in view from the top.
         const ABOVE: usize = 3;
 
@@ -404,7 +404,7 @@ impl DiffScroll {
     }
 
     /// The rows are about to be those of the changes that came last.
-    pub fn changes_have_come(&self) {
+    pub(crate) fn changes_have_come(&self) {
         self.changes_came.set(());
         self.carets_have_their_rows();
     }
@@ -415,7 +415,7 @@ impl DiffScroll {
     }
 
     /// The place of `other`, for views beside its own.
-    pub fn copy_place(&self, other: &DiffScroll) {
+    pub(crate) fn copy_place(&self, other: &DiffScroll) {
         self.held.set(other.held.get());
         self.held_in.replace(other.held_in.borrow().clone());
         self.views_are_new();

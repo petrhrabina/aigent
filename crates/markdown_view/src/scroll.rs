@@ -130,7 +130,7 @@ impl MarkdownScroll {
     }
 
     /// Scrolls to the block at `path` (see [`markdown::BlockPath`]).
-    pub fn scroll_to_block(&self, path: &[usize]) -> bool {
+    pub(crate) fn scroll_to_block(&self, path: &[usize]) -> bool {
         let line = {
             let registry = self.inner.registry.borrow();
             registry
@@ -148,7 +148,7 @@ impl MarkdownScroll {
     /// Scrolls to the heading an in-document link `#fragment` points at.
     /// `fragment` is given without `#`, percent-decoded. Returns `false`
     /// when no heading has that anchor.
-    pub fn scroll_to_anchor(&self, fragment: &str) -> bool {
+    pub(crate) fn scroll_to_anchor(&self, fragment: &str) -> bool {
         let path = {
             let registry = self.inner.registry.borrow();
             registry
@@ -169,7 +169,7 @@ impl MarkdownScroll {
     }
 
     /// Scrolls to the definition of the footnote with the given label.
-    pub fn scroll_to_footnote(&self, label: &str) -> bool {
+    pub(crate) fn scroll_to_footnote(&self, label: &str) -> bool {
         let path = {
             let registry = self.inner.registry.borrow();
             registry
@@ -207,7 +207,7 @@ impl MarkdownScroll {
     }
 
     /// The source line shown at vertical offset `offset` of the content.
-    pub fn line_at_offset(&self, offset: f64) -> Option<usize> {
+    pub(crate) fn line_at_offset(&self, offset: f64) -> Option<usize> {
         line_at_offset(&self.extents(), offset)
     }
 

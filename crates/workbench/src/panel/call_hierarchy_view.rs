@@ -46,7 +46,7 @@ impl CallHierarchyItemData {
         count
     }
 
-    pub fn find_by_id(
+    pub(crate) fn find_by_id(
         root: RwSignal<CallHierarchyItemData>,
         view_id: ViewId,
     ) -> Option<RwSignal<CallHierarchyItemData>> {
@@ -121,7 +121,7 @@ impl VirtualVector<(usize, usize, RwSignal<CallHierarchyItemData>)> for VirtualL
         }
     }
 }
-pub fn show_hierarchy_panel(
+pub(crate) fn show_hierarchy_panel(
     window_tab_data: Rc<WindowTabData>,
     _position: PanelPosition,
 ) -> impl View {

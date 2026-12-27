@@ -156,7 +156,7 @@ impl From<&DocumentHighlight> for language::selection::SelRegion {
 }
 
 impl DocumentHighlight {
-    pub fn find_for_offset(
+    pub(crate) fn find_for_offset(
         list: &[DocumentHighlight],
         offset: usize,
     ) -> Option<usize> {
@@ -514,7 +514,7 @@ impl Doc {
 
     /// Create an [`Editor`] instance from this [`Doc`]. Note that this needs to be registered
     /// appropriately to create the [`EditorData`] and such.
-    pub fn create_editor(
+    pub(crate) fn create_editor(
         self: &Rc<Doc>,
         cx: Scope,
         id: EditorId,
@@ -755,7 +755,7 @@ impl Doc {
         self.buffer.try_update(change)
     }
 
-    pub fn do_insert(
+    pub(crate) fn do_insert(
         &self,
         cursor: &mut Cursor,
         s: &str,
@@ -857,7 +857,7 @@ impl Doc {
         deltas
     }
 
-    pub fn apply_deltas(&self, deltas: &[(Rope, RopeDelta, InvalLines)]) {
+    pub(crate) fn apply_deltas(&self, deltas: &[(Rope, RopeDelta, InvalLines)]) {
         self.apply_changes(&Change::of_edits(deltas));
     }
 
@@ -1530,7 +1530,7 @@ impl Doc {
         self.clear_text_cache();
     }
 
-    pub fn clear_completion_lens(&self) {
+    pub(crate) fn clear_completion_lens(&self) {
         // TODO: more granular invalidation
         if self.completion_lens.get_untracked().is_some() {
             self.completion_lens.set(None);
@@ -1748,7 +1748,7 @@ impl Doc {
         }
     }
 
-    pub fn trigger_head_change(&self) {
+    pub(crate) fn trigger_head_change(&self) {
         let history = if let Some(text) =
             self.histories.with_untracked(|histories| {
                 histories
@@ -1969,7 +1969,7 @@ impl Doc {
         self.common.proxy.read_disk_text(path, send);
     }
 
-    pub fn set_inline_completion(
+    pub(crate) fn set_inline_completion(
         &self,
         inline_completion: String,
         line: usize,
@@ -1983,7 +1983,7 @@ impl Doc {
         });
     }
 
-    pub fn clear_inline_completion(&self) {
+    pub(crate) fn clear_inline_completion(&self) {
         if self.inline_completion.with_untracked(Option::is_some) {
             self.inline_completion.set(None);
             self.clear_text_cache();
@@ -2040,7 +2040,10 @@ impl Doc {
     /// Returns the offsets of the brackets enclosing the given offset.
     /// Uses a language aware algorithm if syntax support is available for the current language,
     /// else falls back to a language unaware algorithm.
-    pub fn find_enclosing_brackets(&self, offset: usize) -> Option<(usize, usize)> {
+    pub(crate) fn find_enclosing_brackets(
+        &self,
+        offset: usize,
+    ) -> Option<(usize, usize)> {
         let rev = self.rev();
         self.syntax
             .with_untracked(|syntax| {
@@ -2057,7 +2060,7 @@ impl Doc {
             })
     }
 
-    pub fn update_highlights(&self, offset: usize) {
+    pub(crate) fn update_highlights(&self, offset: usize) {
         if !self.loaded() {
             return;
         }
@@ -2921,12 +2924,12 @@ fn move_cursor(cursor: &mut Cursor, new_offset: impl Fn(usize) -> usize) {
 }
 
 /// Holds the cursor's offsets, those of its earlier selections too, within `text`.
-pub fn hold_within(cursor: &mut Cursor, text: &Rope) {
+pub(crate) fn hold_within(cursor: &mut Cursor, text: &Rope) {
     move_cursor(cursor, |offset| offset_within(text, offset));
 }
 
 /// Whether `delta` leaves nothing of the text before it.
-pub fn replaces_all(delta: &RopeDelta) -> bool {
+pub(crate) fn replaces_all(delta: &RopeDelta) -> bool {
     !delta
         .els
         .iter()

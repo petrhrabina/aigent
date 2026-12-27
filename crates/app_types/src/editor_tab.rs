@@ -33,8 +33,4 @@ impl EditorTabChild {
             EditorTabChild::MarkdownPreview(id, _) => id.to_raw(),
         }
     }
-
-    pub fn is_settings(&self) -> bool {
-        matches!(self, EditorTabChild::Settings(_))
-    }
 }
