@@ -174,7 +174,16 @@ impl FileWatcher {
                 if let Err(err) = self.inner.unwatch(&removed.path) {
                     // A path that was deleted is no longer watched: there is nothing to
                     // take back.
-                    if matches!(err.kind, notify::ErrorKind::WatchNotFound) {
+                    // Linux takes the watch of a deleted file back itself, and then says
+                    // the watch is not valid.
+                    let gone = match &err.kind {
+                        notify::ErrorKind::WatchNotFound => true,
+                        notify::ErrorKind::Io(io) => {
+                            io.kind() == std::io::ErrorKind::InvalidInput
+                        }
+                        _ => false,
+                    };
+                    if gone {
                         tracing::debug!("{:?}", err);
                     } else {
                         tracing::error!("{:?}", err);
