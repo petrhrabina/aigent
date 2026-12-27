@@ -47,8 +47,12 @@ jobs:
       - name: Install dependencies
         run: task deps:ubuntu
 
+      # Only main saves: a branch restores main's build and compiles what differs, and the
+      # branches do not push main's caches out of the repository's 10 GB.
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Fetch dependencies
         run: cargo fetch --locked
@@ -83,14 +87,19 @@ jobs:
       - name: Update toolchain
         run: rustup update --no-self-update
 
+      # Only main saves: a branch restores main's build and compiles what differs, and the
+      # branches do not push main's caches out of the repository's 10 GB.
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Fetch dependencies
         run: cargo fetch --locked
 
-      - name: Build
-        run: cargo build -p lapce -p proxy --profile ci --frozen
+      # The tests build with `test-support`; this checks that Lapce compiles without it.
+      - name: Check the build without the test features
+        run: cargo check -p lapce -p proxy --profile ci --frozen
 
       - name: Run tests
         run: cargo test --profile ci --workspace --frozen --features lapce/test-support
@@ -108,8 +117,12 @@ jobs:
       - name: Update toolchain
         run: rustup update --no-self-update
 
+      # Only main saves: a branch restores main's build and compiles what differs, and the
+      # branches do not push main's caches out of the repository's 10 GB.
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Fetch dependencies
         run: cargo fetch --locked
