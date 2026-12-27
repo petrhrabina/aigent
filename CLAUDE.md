@@ -12,11 +12,14 @@
 ### Vždy
 
 - Každá změna jde přes větev a PR do `main`, nikdy přímo do `main`.
-- Před vytvořením každé větve aktualizuj lokální `main` (`git fetch` a `git pull --ff-only`). Větev pak vytvoř z `origin/main`.
-- Lokálně pouštěj jen levné kontroly: formát, pravopis, clippy, jednotkové testy dotčených crates. UI testy běží v GitHub Actions.
+- Po naklonování spusť `task setup`. Zapne git hooky z `.githooks`, které hlídají pravidla níže.
+- Větev stačí vytvořit. Hook `post-checkout` stáhne `origin`, posune lokální `main`, posadí novou větev na `origin/main` a smaže větve a worktree sloučených PR.
+- Před commitem pustí hook `pre-commit` formát, clippy s opravami, pravopis, `cargo check`, testy bez UI testů a testy, které na větvi selhaly v CI. Opravy přidá do commitu sám. Necommituj s `--no-verify`.
+- První commit v novém worktree trvá několik minut, pusť ho na pozadí.
+- UI testy běží v GitHub Actions. Lokálně se pouští jen ty, které v CI selhaly: `task test:ci-failed`.
 - PR musí projít celým CI včetně UI testů na macOS. Pak se sloučí sám (auto-merge).
-- Když CI selže, pusť lokálně jen testy, které v něm selhaly, i UI testy. Až projdou, pushni opravu do stejného PR. Opakuj, dokud CI neprojde.
-- Po sloučení PR stáhni `main` a smaž větev lokálně i na GitHubu, případně i její worktree.
+- Když CI selže, oprav příčinu a commitni. Hook selhané testy pustí znovu. Pak pushni do stejného PR a opakuj, dokud CI neprojde.
+- Po sloučení PR stáhni `main`. Větev na GitHubu smaže GitHub, lokální větev a worktree smaže `task prune` nebo hook při vytvoření další větve.
 
 ### Implementace z plan mode
 
