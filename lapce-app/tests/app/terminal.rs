@@ -19,8 +19,8 @@ use lapce_rpc::{
 use crate::{
     driver::{Fixture, Lapce, bounds, has_node, nodes},
     tests::{
-        drag, hold, open_confirmed, read_first_tab, still_alive, terminal_buttons,
-        terminals, two_files, with_first_tab,
+        drag, hold, move_pointer, open_confirmed, read_first_tab, still_alive,
+        terminal_buttons, terminals, two_files, with_first_tab,
     },
 };
 
@@ -509,4 +509,140 @@ pub fn every_panel_can_be_moved() {
             assert!(shown, "{title} at {place:?}");
         }
     }
+}
+
+/// What is selected in the terminal `id`.
+fn selected(lapce: &Lapce, id: TermId) -> Option<String> {
+    read_terminal(lapce, id, |terminal| {
+        let raw = terminal.raw.get_untracked();
+        let raw = raw.read();
+        raw.term.selection_to_string()
+    })
+}
+
+/// The row of the shell's cursor in the terminal `id`: its text, and where its first cell and
+/// its last are in the window, at half its height.
+fn cursor_row(lapce: &Lapce, id: TermId) -> (String, (f64, f64), (f64, f64)) {
+    let target = lapce_app::focus_target::FocusTarget::Terminal(id);
+    read_first_tab(lapce, move |tab| {
+        let view = tab.common.focus_targets.view(&target).expect("its view");
+        let rect = view.visual_rect();
+        let line_height = tab.common.config.get_untracked().terminal_line_height();
+        let terminal = tab.terminal.get_terminal(&id).expect("the terminal");
+        let raw = terminal.raw.get_untracked();
+        let raw = raw.read();
+        let line = raw.term.grid().cursor.point.line;
+        let text = raw
+            .term
+            .renderable_content()
+            .display_iter
+            .filter(|cell| cell.point.line == line)
+            .map(|cell| cell.cell.c)
+            .collect::<String>();
+        let y = rect.y0 + (f64::from(line.0) + 0.5) * line_height as f64;
+        (text, (rect.x0 + 1.0, y), (rect.x1 - 1.0, y))
+    })
+}
+
+/// Types `word` at the shell's prompt of the terminal `id` and leaves it there.
+fn typed_at_the_prompt(lapce: &mut Lapce, id: TermId, word: &'static str) {
+    answers(lapce, id, "ready");
+    lapce.type_keys(word);
+    lapce.wait_until_app(&format!("{word} at the prompt"), move |lapce| {
+        cursor_row(lapce, id).0.contains(word)
+    });
+    lapce.settle();
+}
+
+/// Drags the primary button from `from` to `to`, with the moves a hand makes between.
+fn drag_between(lapce: &mut Lapce, from: (f64, f64), to: (f64, f64)) {
+    move_pointer(lapce, from.0, from.1);
+    lapce.pointer_down("primary", from.0, from.1);
+    for step in 1..=10 {
+        let along = f64::from(step) / 10.0;
+        move_pointer(
+            lapce,
+            from.0 + (to.0 - from.0) * along,
+            from.1 + (to.1 - from.1) * along,
+        );
+    }
+    lapce.pointer_up("primary", to.0, to.1);
+    lapce.settle();
+}
+
+pub fn a_drag_over_shell_input_selects_it() {
+    let mut lapce = Lapce::start(two_files());
+    lapce.settle();
+    let id = terminals(&lapce).0[0][0];
+    typed_at_the_prompt(&mut lapce, id, "abcdef");
+    let (_, first, last) = cursor_row(&lapce, id);
+    drag_between(&mut lapce, first, last);
+    let selected = selected(&lapce, id).unwrap_or_default();
+    assert!(selected.contains("abcdef"), "selected: {selected:?}");
+}
+
+pub fn a_drag_over_shell_output_selects_it() {
+    let mut lapce = Lapce::start(two_files());
+    lapce.settle();
+    let id = terminals(&lapce).0[0][0];
+    typed_at_the_prompt(&mut lapce, id, "abcdef");
+    let (_, first, last) = cursor_row(&lapce, id);
+    let line_height = read_first_tab(&lapce, |tab| {
+        tab.common.config.get_untracked().terminal_line_height() as f64
+    });
+    // The row above the prompt has what the shell wrote for the command before.
+    drag_between(
+        &mut lapce,
+        (first.0, first.1 - line_height),
+        (last.0, last.1 - line_height),
+    );
+    let selected = selected(&lapce, id).unwrap_or_default();
+    assert!(selected.contains("ready"), "selected: {selected:?}");
+}
+
+pub fn backspace_deletes_the_selected_shell_input() {
+    let mut lapce = Lapce::start(two_files());
+    lapce.settle();
+    let id = terminals(&lapce).0[0][0];
+    typed_at_the_prompt(&mut lapce, id, "abcdef");
+    let (_, first, last) = cursor_row(&lapce, id);
+    drag_between(&mut lapce, first, last);
+    lapce.press_key("Backspace", &[]);
+    lapce.wait_until_app("the input deleted", move |lapce| {
+        // All of it, not the one letter a backspace with nothing selected takes.
+        !cursor_row(lapce, id).0.contains("ab")
+    });
+    assert_eq!(selected(&lapce, id), None);
+}
+
+pub fn a_click_in_shell_input_moves_the_cursor_there() {
+    let mut lapce = Lapce::start(two_files());
+    lapce.settle();
+    let id = terminals(&lapce).0[0][0];
+    typed_at_the_prompt(&mut lapce, id, "abcdef");
+    let (_, first, _) = cursor_row(&lapce, id);
+    // A click on the prompt takes the cursor as far left as the input goes.
+    lapce.click_at(first.0, first.1);
+    lapce.settle();
+    lapce.type_keys("X");
+    lapce.wait_until_app("X before the input", move |lapce| {
+        cursor_row(lapce, id).0.contains("Xabcdef")
+    });
+}
+
+pub fn a_double_click_on_shell_input_selects_its_word() {
+    let mut lapce = Lapce::start(two_files());
+    lapce.settle();
+    let id = terminals(&lapce).0[0][0];
+    typed_at_the_prompt(&mut lapce, id, "abcdef");
+    let (text, first, last) = cursor_row(&lapce, id);
+    let columns = text.chars().count() as f64;
+    let column = text.find("abcdef").expect("the input") as f64 + 2.5;
+    let x = first.0 + (last.0 - first.0) * column / columns;
+    lapce.click_at(x, first.1);
+    lapce.click_at(x, first.1);
+    lapce.settle();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    lapce.settle();
+    assert_eq!(selected(&lapce, id).as_deref(), Some("abcdef"));
 }

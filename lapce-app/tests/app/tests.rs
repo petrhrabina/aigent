@@ -42,6 +42,26 @@ pub const ALL: &[Test] = &[
         terminal::a_key_in_an_empty_terminal_panel_starts_the_default_profile,
     ),
     Test::headless_only(
+        "a_drag_over_shell_input_selects_it",
+        terminal::a_drag_over_shell_input_selects_it,
+    ),
+    Test::headless_only(
+        "a_drag_over_shell_output_selects_it",
+        terminal::a_drag_over_shell_output_selects_it,
+    ),
+    Test::headless_only(
+        "backspace_deletes_the_selected_shell_input",
+        terminal::backspace_deletes_the_selected_shell_input,
+    ),
+    Test::headless_only(
+        "a_click_in_shell_input_moves_the_cursor_there",
+        terminal::a_click_in_shell_input_moves_the_cursor_there,
+    ),
+    Test::headless_only(
+        "a_double_click_on_shell_input_selects_its_word",
+        terminal::a_double_click_on_shell_input_selects_its_word,
+    ),
+    Test::headless_only(
         "a_split_terminal_starts_the_default_profile",
         terminal::a_split_terminal_starts_the_default_profile,
     ),

@@ -247,8 +247,10 @@ fn middle(
                     jump_forward(),
                 ))
                 .style(|s| {
-                    s.flex_basis(0)
+                    s.height_full()
+                        .flex_basis(0)
                         .flex_grow(1.0f32)
+                        .items_center()
                         .justify_content(JustifyContent::FLEX_END)
                 }),
             Stack::new()
@@ -322,13 +324,16 @@ fn middle(
                     }),
                 ))
                 .style(move |s| {
-                    s.flex_basis(0)
+                    s.height_full()
+                        .flex_basis(0)
                         .flex_grow(1.0f32)
+                        .items_center()
                         .justify_content(JustifyContent::FLEX_START)
                 }),
         ))
         .style(|s| {
-            s.flex_basis(0)
+            s.height_full()
+                .flex_basis(0)
                 .flex_grow(2.0f32)
                 .align_items(AlignItems::CENTER)
                 .justify_content(JustifyContent::CENTER)
@@ -454,7 +459,7 @@ fn right(
                                 .apply_if(!has_update, |s| s.hide())
                         }),
                 ))
-                .style(move |s| s.margin_horiz(6.0)),
+                .style(move |s| s.margin_horiz(6.0).items_center()),
             window_controls_view(
                 window_command,
                 true,
@@ -464,7 +469,8 @@ fn right(
             ),
         ))
         .style(|s| {
-            s.flex_basis(0)
+            s.height_full()
+                .flex_basis(0)
                 .flex_grow(1.0f32)
                 .justify_content(JustifyContent::FLEX_END)
         })

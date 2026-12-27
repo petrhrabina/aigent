@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+
+version: '3'
+
+silent: true
+
+tasks:
+  default:
+    desc: Vypíše tasky
+    cmd: '{{.TASK_EXE}} --list --sort none'
+
+  run:
+    desc: 'Přeloží a spustí Lapce: task run -- ~/code/projekt'
+    summary: |
+      Profil fastdev: knihovny optimalizované, kód Lapce v debug režimu.
+      První překlad trvá několik minut, další jsou rychlé.
+      --wait drží Lapce v popředí (log v terminálu), --new otevře vždy nové okno.
+    cmd: cargo run --profile fastdev --bin lapce -- --wait --new {{.CLI_ARGS}}
+
+  build:
+    desc: Přeloží debug build do target/fastdev (bez spuštění)
+    cmd: cargo build --profile fastdev --bin lapce {{.CLI_ARGS}}
+
+  release:
+    desc: Přeloží optimalizovaný build do target/release-lto (pomalý překlad)
+    cmd: cargo build --profile release-lto --bin lapce {{.CLI_ARGS}}
+
+  check:
+    desc: Rychle najde chyby překladu, nic nevyrobí
+    cmd: cargo check --workspace {{.CLI_ARGS}}
+
+  fmt:
+    desc: Zformátuje kód
+    cmd: cargo fmt --all
+
+  lint:
+    desc: Vypíše podezřelý kód, nic neopravuje
+    cmd: cargo clippy --workspace {{.CLI_ARGS}}
+
+  test:
+    desc: 'Spustí testy stejně jako CI: task test -- -p lapce-core'
+    cmd: cargo test --workspace --features lapce-app/test-support {{.CLI_ARGS}}
+
+  sync:
+    desc: Stáhne novinky z lapce/lapce do aktuální větve (jen fast-forward)
+    cmds:
+      - git fetch upstream
+      - git merge --ff-only upstream/master
+
+  clean:
+    desc: Smaže target/, další překlad poběží celý znovu
+    prompt: Smazat celou složku target/?
+    cmd: cargo clean

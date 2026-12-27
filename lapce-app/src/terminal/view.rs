@@ -31,7 +31,11 @@ use parking_lot::RwLock;
 use regex::Regex;
 use unicode_width::UnicodeWidthChar;
 
-use super::{panel::TerminalPanelData, raw::RawTerminal};
+use super::{
+    data::{cursor_keys, input_row_end, shell_reads_input},
+    panel::TerminalPanelData,
+    raw::RawTerminal,
+};
 use crate::{
     command::InternalCommand,
     config::{LapceConfig, color::LapceColor},
@@ -232,6 +236,27 @@ impl TerminalView {
             }
         }
         None
+    }
+
+    /// Takes the shell's cursor to the column under `pos`, when `pos` is in the cursor's row.
+    fn move_shell_cursor(&self, pos: Point) {
+        if self.mode.get_untracked() != Mode::Terminal {
+            return;
+        }
+        let point = self.get_terminal_point(pos);
+        let keys = {
+            let raw = self.raw.read();
+            let term = &raw.term;
+            let cursor = term.grid().cursor.point;
+            if !shell_reads_input(term) || point.line != cursor.line {
+                return;
+            }
+            let to = point.column.0.min(input_row_end(term));
+            cursor_keys(cursor.column.0, to)
+        };
+        if !keys.is_empty() {
+            self.proxy.terminal_write(self.term_id, keys);
+        }
     }
 
     fn update_mouse_action_by_down(&mut self, mouse: &PointerButtonEvent) {
@@ -528,10 +553,8 @@ impl View for TerminalView {
         {
             self.resize(layout.new_box.size());
         }
-        EventPropagation::Continue
-    }
-
-    fn event_capture(&mut self, cx: &mut EventCx) -> EventPropagation {
+        // The terminal is the target of its pointer events, so they come here and not in the
+        // capture phase, which only a view above the target gets.
         match &cx.event {
             Event::Pointer(PointerEvent::Down(e)) => {
                 self.update_mouse_action_by_down(e);
@@ -542,8 +565,12 @@ impl View for TerminalView {
                 match self.current_mouse_action {
                     MouseAction::LeftOnce { pos, .. } => {
                         clear_selection = true;
-                        if e.state.modifiers.ctrl() && self.click(pos).is_some() {
-                            return EventPropagation::Stop;
+                        if e.state.modifiers.ctrl() {
+                            if self.click(pos).is_some() {
+                                return EventPropagation::Stop;
+                            }
+                        } else {
+                            self.move_shell_cursor(pos);
                         }
                     }
                     MouseAction::LeftSelect { start_pos, end_pos } => {

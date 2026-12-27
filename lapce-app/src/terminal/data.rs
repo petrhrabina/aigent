@@ -3,6 +3,7 @@ use std::{collections::HashMap, path::PathBuf, rc::Rc, sync::Arc};
 use alacritty_terminal::{
     Term,
     grid::{Dimensions, Scroll},
+    index::Column,
     selection::{Selection, SelectionType},
     term::{TermMode, test::TermSize},
     vi_mode::ViMotion,
@@ -175,9 +176,20 @@ impl KeyPressFocus for TerminalData {
                         term.selection = None;
                     }
                 }
+                EditCommand::ClipboardCut => {
+                    let content =
+                        self.raw.get_untracked().read().term.selection_to_string();
+                    if !self.delete_input_selection() {
+                        return CommandExecuted::No;
+                    }
+                    if let Some(content) = content {
+                        SystemClipboard::new().put_string(content);
+                    }
+                }
                 EditCommand::ClipboardPaste => {
                     let mut clipboard = SystemClipboard::new();
                     let mut check_bracketed_paste: bool = false;
+                    self.delete_input_selection();
                     if self.mode.get_untracked() == Mode::Terminal {
                         let raw = self.raw.get_untracked();
                         let mut raw = raw.write();
@@ -431,6 +443,12 @@ impl TerminalData {
     }
 
     pub fn send_keypress(&self, key: &KeyEvent) -> bool {
+        if key.modifiers.is_empty()
+            && matches!(&key.key, Key::Named(NamedKey::Backspace | NamedKey::Delete))
+            && self.delete_input_selection()
+        {
+            return true;
+        }
         if let Some(command) = Self::resolve_key_event(key) {
             self.receive_char(command);
             true
@@ -449,6 +467,40 @@ impl TerminalData {
         } else {
             false
         }
+    }
+
+    /// The keys that delete the selection, when all of it is in the row of the shell's cursor.
+    fn input_selection_keys(&self) -> Option<String> {
+        if self.mode.get_untracked() != Mode::Terminal {
+            return None;
+        }
+        let raw = self.raw.get_untracked();
+        let raw = raw.read();
+        let term = &raw.term;
+        if !shell_reads_input(term) {
+            return None;
+        }
+        let range = term.selection.as_ref()?.to_range(term)?;
+        let cursor = term.grid().cursor.point;
+        if range.start.line != cursor.line || range.end.line != cursor.line {
+            return None;
+        }
+        delete_keys(
+            cursor.column.0,
+            range.start.column.0,
+            range.end.column.0,
+            input_row_end(term),
+        )
+    }
+
+    /// Deletes the selection from the shell's input. Returns false when there is none there.
+    fn delete_input_selection(&self) -> bool {
+        let Some(keys) = self.input_selection_keys() else {
+            return false;
+        };
+        self.raw.get_untracked().write().term.selection = None;
+        self.receive_char(&keys);
+        true
     }
 
     pub fn resolve_key_event(key: &KeyEvent) -> Option<&str> {
@@ -535,6 +587,14 @@ impl TerminalData {
                     term_sequence!([$($mod)|+], $evt, $pre, $post);
                 )+
             };
+        }
+
+        if cfg!(target_os = "macos") {
+            if let Key::Named(named) = &key.key {
+                if let Some(keys) = macos_edit_keys(named, key.modifiers) {
+                    return Some(keys);
+                }
+            }
         }
 
         match &key.key {
@@ -861,5 +921,141 @@ impl ExpandedRunDebug {
         }
 
         Url::from_file_path(PathBuf::from(path)).ok()
+    }
+}
+
+const ARROW_LEFT: &str = "\x1b[D";
+const ARROW_RIGHT: &str = "\x1b[C";
+const DELETE_BACKWARD: &str = "\x7f";
+
+/// What macOS text fields do with option and command, as the keys a shell's line editor
+/// understands: by word with option, to the end of the line with command.
+fn macos_edit_keys(key: &NamedKey, modifiers: Modifiers) -> Option<&'static str> {
+    let by_word = modifiers == Modifiers::ALT;
+    let by_line = modifiers == Modifiers::META;
+    match key {
+        NamedKey::ArrowLeft if by_word => Some("\x1bb"),
+        NamedKey::ArrowRight if by_word => Some("\x1bf"),
+        NamedKey::Delete if by_word => Some("\x1bd"),
+        NamedKey::ArrowLeft if by_line => Some("\x01"),
+        NamedKey::ArrowRight if by_line => Some("\x05"),
+        NamedKey::Backspace if by_line => Some("\x15"),
+        NamedKey::Delete if by_line => Some("\x0b"),
+        _ => None,
+    }
+}
+
+/// Whether the shell reads what is typed, and not a program that takes the whole screen or
+/// the mouse.
+pub(super) fn shell_reads_input(term: &Term<EventProxy>) -> bool {
+    !term
+        .mode()
+        .intersects(TermMode::ALT_SCREEN | TermMode::MOUSE_MODE | TermMode::VI)
+}
+
+/// The column after the last one of the cursor's row that the input can reach: after its
+/// last character, or the cursor when it is further.
+pub(super) fn input_row_end(term: &Term<EventProxy>) -> usize {
+    let cursor = term.grid().cursor.point;
+    let row = &term.grid()[cursor.line];
+    let text_end = (0..term.columns())
+        .rev()
+        .find(|column| row[Column(*column)].c != ' ')
+        .map_or(0, |column| column + 1);
+    text_end.max(cursor.column.0)
+}
+
+/// The arrow keys that take the shell's cursor from column `from` to column `to` of its row.
+pub(super) fn cursor_keys(from: usize, to: usize) -> String {
+    if to < from {
+        ARROW_LEFT.repeat(from - to)
+    } else {
+        ARROW_RIGHT.repeat(to - from)
+    }
+}
+
+/// The keys that delete columns `start..=end` of the cursor's row: the cursor goes after the
+/// last of them, then deletes backward once for each. Columns from `row_end` on are left out,
+/// and `None` means none is left.
+fn delete_keys(
+    cursor: usize,
+    start: usize,
+    end: usize,
+    row_end: usize,
+) -> Option<String> {
+    let after = (end + 1).min(row_end);
+    if after <= start {
+        return None;
+    }
+    let mut keys = cursor_keys(cursor, after);
+    keys.push_str(&DELETE_BACKWARD.repeat(after - start));
+    Some(keys)
+}
+
+#[cfg(test)]
+mod tests {
+    use floem::ui_events::keyboard::{Modifiers, NamedKey};
+
+    use super::{cursor_keys, delete_keys, macos_edit_keys};
+
+    #[test]
+    fn option_moves_and_deletes_by_word() {
+        let alt = Modifiers::ALT;
+        assert_eq!(macos_edit_keys(&NamedKey::ArrowLeft, alt), Some("\x1bb"));
+        assert_eq!(macos_edit_keys(&NamedKey::ArrowRight, alt), Some("\x1bf"));
+        assert_eq!(macos_edit_keys(&NamedKey::Delete, alt), Some("\x1bd"));
+    }
+
+    #[test]
+    fn command_moves_and_deletes_to_the_end_of_the_line() {
+        let meta = Modifiers::META;
+        assert_eq!(macos_edit_keys(&NamedKey::ArrowLeft, meta), Some("\x01"));
+        assert_eq!(macos_edit_keys(&NamedKey::ArrowRight, meta), Some("\x05"));
+        assert_eq!(macos_edit_keys(&NamedKey::Backspace, meta), Some("\x15"));
+        assert_eq!(macos_edit_keys(&NamedKey::Delete, meta), Some("\x0b"));
+    }
+
+    #[test]
+    fn other_keys_and_modifiers_are_left_to_the_terminal() {
+        let none = Modifiers::empty();
+        assert_eq!(macos_edit_keys(&NamedKey::ArrowLeft, none), None);
+        assert_eq!(macos_edit_keys(&NamedKey::ArrowUp, Modifiers::ALT), None);
+        assert_eq!(macos_edit_keys(&NamedKey::Backspace, Modifiers::ALT), None);
+        assert_eq!(
+            macos_edit_keys(&NamedKey::ArrowLeft, Modifiers::ALT | Modifiers::SHIFT),
+            None
+        );
+    }
+
+    #[test]
+    fn the_cursor_goes_left_or_right_one_key_for_each_column() {
+        assert_eq!(cursor_keys(5, 2), "\x1b[D\x1b[D\x1b[D");
+        assert_eq!(cursor_keys(2, 4), "\x1b[C\x1b[C");
+        assert_eq!(cursor_keys(3, 3), "");
+    }
+
+    #[test]
+    fn a_selection_is_deleted_backward_from_its_end() {
+        // `echo hello` with the cursor after it, `hello` (columns 5 to 9) selected.
+        assert_eq!(
+            delete_keys(10, 5, 9, 10).as_deref(),
+            Some("\x7f\x7f\x7f\x7f\x7f")
+        );
+        // The cursor before the selection goes right first.
+        assert_eq!(
+            delete_keys(0, 2, 3, 10).as_deref(),
+            Some("\x1b[C\x1b[C\x1b[C\x1b[C\x7f\x7f")
+        );
+        // The cursor after it goes left first.
+        assert_eq!(
+            delete_keys(10, 2, 3, 10).as_deref(),
+            Some("\x1b[D\x1b[D\x1b[D\x1b[D\x1b[D\x1b[D\x7f\x7f")
+        );
+    }
+
+    #[test]
+    fn a_selection_past_the_end_of_the_input_deletes_only_what_is_there() {
+        assert_eq!(delete_keys(4, 2, 30, 4).as_deref(), Some("\x7f\x7f"));
+        assert_eq!(delete_keys(4, 10, 30, 4), None);
     }
 }
