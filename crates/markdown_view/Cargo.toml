@@ -1,0 +1,19 @@
+[package]
+name    = "markdown_view"
+version = "0.1.0"
+edition = { workspace = true }
+license = { workspace = true }
+publish = false
+
+[lib]
+path    = "src/markdown_view.rs"
+doctest = false
+
+[dependencies]
+floem    = { workspace = true }
+# Only used to read image headers (format and size) before handing the bytes
+# to floem; the decoders are those floem already enables.
+image    = { version = "0.25.1", default-features = false }
+markdown = { path = "../markdown" }
+mermaid  = { path = "../mermaid" }
+tracing  = { workspace = true }

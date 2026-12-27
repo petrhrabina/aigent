@@ -1,0 +1,394 @@
+//! The block and inline model produced by [`crate::parse`].
+
+use std::ops::Range;
+
+/// Location of a block in the Markdown source.
+///
+/// Byte offsets index the original source string and always fall on UTF-8
+/// character boundaries. Lines are 0-based and both ends are inclusive, so a
+/// single-line block has `start_line == end_line`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct SourceSpan {
+    /// Byte offset of the first byte of the block.
+    pub start: usize,
+    /// Byte offset one past the last byte of the block.
+    pub end: usize,
+    /// 0-based line on which the block starts.
+    pub start_line: usize,
+    /// 0-based line on which the block ends (inclusive).
+    pub end_line: usize,
+}
+
+impl SourceSpan {
+    /// The byte range of the block in the source.
+    pub fn byte_range(&self) -> Range<usize> {
+        self.start..self.end
+    }
+
+    /// Whether the 0-based `line` lies inside the block.
+    pub fn contains_line(&self, line: usize) -> bool {
+        self.start_line <= line && line <= self.end_line
+    }
+
+    /// Number of source lines the block covers (at least 1).
+    pub fn line_count(&self) -> usize {
+        self.end_line.saturating_sub(self.start_line) + 1
+    }
+}
+
+/// A block-level element together with its source location.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Block {
+    /// What kind of block this is, with its content.
+    pub kind: BlockKind,
+    /// Where the block sits in the source.
+    pub span: SourceSpan,
+}
+
+impl Block {
+    /// The child blocks of a container block, in document order.
+    ///
+    /// Lists return their items (each a [`BlockKind::ListItem`]), list items,
+    /// block quotes and footnote definitions return their content. Leaf blocks
+    /// (paragraphs, headings, tables, code, ...) return an empty slice.
+    pub fn children(&self) -> &[Block] {
+        match &self.kind {
+            BlockKind::List(list) => &list.items,
+            BlockKind::ListItem(item) => &item.blocks,
+            BlockKind::BlockQuote(quote) => &quote.blocks,
+            BlockKind::FootnoteDefinition(definition) => &definition.blocks,
+            BlockKind::Heading(_)
+            | BlockKind::Paragraph(_)
+            | BlockKind::Table(_)
+            | BlockKind::CodeBlock(_)
+            | BlockKind::Mermaid(_)
+            | BlockKind::ThematicBreak
+            | BlockKind::Html(_)
+            | BlockKind::Math(_)
+            | BlockKind::Metadata(_) => &[],
+        }
+    }
+
+    pub(crate) fn children_mut(&mut self) -> &mut [Block] {
+        match &mut self.kind {
+            BlockKind::List(list) => &mut list.items,
+            BlockKind::ListItem(item) => &mut item.blocks,
+            BlockKind::BlockQuote(quote) => &mut quote.blocks,
+            BlockKind::FootnoteDefinition(definition) => &mut definition.blocks,
+            BlockKind::Heading(_)
+            | BlockKind::Paragraph(_)
+            | BlockKind::Table(_)
+            | BlockKind::CodeBlock(_)
+            | BlockKind::Mermaid(_)
+            | BlockKind::ThematicBreak
+            | BlockKind::Html(_)
+            | BlockKind::Math(_)
+            | BlockKind::Metadata(_) => &mut [],
+        }
+    }
+}
+
+/// The kinds of block a Markdown document is made of.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BlockKind {
+    /// An ATX or setext heading.
+    Heading(Heading),
+    /// A paragraph of inline content.
+    Paragraph(Vec<Inline>),
+    /// A bullet or ordered list. Its items are [`BlockKind::ListItem`] blocks.
+    List(List),
+    /// One item of a list. Only ever appears as a child of [`BlockKind::List`].
+    ListItem(ListItem),
+    /// A GFM pipe table.
+    Table(Table),
+    /// A block quote, possibly a GFM alert (`> [!NOTE]`).
+    BlockQuote(BlockQuote),
+    /// A fenced or indented code block (except Mermaid diagrams).
+    CodeBlock(CodeBlock),
+    /// A fenced code block whose language is `mermaid`.
+    Mermaid(MermaidDiagram),
+    /// A thematic break (`---`, `***`, `___`).
+    ThematicBreak,
+    /// A raw HTML block, kept verbatim as text.
+    Html(String),
+    /// The definition of a footnote (`[^label]: ...`).
+    FootnoteDefinition(FootnoteDefinition),
+    /// A display math block: a paragraph consisting only of `$$ ... $$`.
+    /// The string is the TeX source without the delimiters.
+    Math(String),
+    /// A front-matter metadata block at the start of the document.
+    Metadata(Metadata),
+}
+
+/// A heading with its level, anchor and inline content.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Heading {
+    /// Heading level, 1 to 6.
+    pub level: u8,
+    /// The id given explicitly with heading attributes (`# Title {#id}`).
+    pub explicit_id: Option<String>,
+    /// The anchor that in-document links (`#anchor`) resolve to: the explicit
+    /// id when present, otherwise a GitHub-style slug of the heading text,
+    /// made unique within the document (`title`, `title-1`, `title-2`, ...).
+    pub anchor: String,
+    /// Classes given with heading attributes (`# Title {.class}`).
+    pub classes: Vec<String>,
+    /// The inline content of the heading.
+    pub content: Vec<Inline>,
+}
+
+/// A bullet or ordered list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct List {
+    /// `Some(n)` for an ordered list starting at `n`, `None` for a bullet list.
+    pub start: Option<u64>,
+    /// A tight list has no blank lines between items and is rendered without
+    /// paragraph spacing; a loose list is rendered with it.
+    pub tight: bool,
+    /// The items, each a block of kind [`BlockKind::ListItem`].
+    pub items: Vec<Block>,
+}
+
+impl List {
+    /// Whether the list is ordered (numbered).
+    pub fn is_ordered(&self) -> bool {
+        self.start.is_some()
+    }
+}
+
+/// One item of a list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListItem {
+    /// `Some(checked)` when the item starts with a task marker (`[ ]`/`[x]`).
+    pub task: Option<bool>,
+    /// The content of the item. In a tight list the item text is still
+    /// delivered as a [`BlockKind::Paragraph`].
+    pub blocks: Vec<Block>,
+}
+
+/// Horizontal alignment of a table column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Alignment {
+    /// No alignment given (`---`).
+    #[default]
+    None,
+    /// Left aligned (`:---`).
+    Left,
+    /// Centred (`:---:`).
+    Center,
+    /// Right aligned (`---:`).
+    Right,
+}
+
+/// A GFM table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Table {
+    /// Alignment of each column; its length is the column count.
+    pub alignments: Vec<Alignment>,
+    /// The header row.
+    pub header: TableRow,
+    /// The body rows.
+    pub rows: Vec<TableRow>,
+}
+
+impl Table {
+    /// Number of columns in the table.
+    pub fn column_count(&self) -> usize {
+        self.alignments.len()
+    }
+}
+
+/// One row of a table.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TableRow {
+    /// The cells of the row, one per column.
+    pub cells: Vec<TableCell>,
+    /// Where the row sits in the source.
+    pub span: SourceSpan,
+}
+
+/// One cell of a table.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TableCell {
+    /// The inline content of the cell.
+    pub content: Vec<Inline>,
+    /// Where the cell sits in the source.
+    pub span: SourceSpan,
+}
+
+/// The kind of a GFM alert block quote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AlertKind {
+    /// `> [!NOTE]`
+    Note,
+    /// `> [!TIP]`
+    Tip,
+    /// `> [!IMPORTANT]`
+    Important,
+    /// `> [!WARNING]`
+    Warning,
+    /// `> [!CAUTION]`
+    Caution,
+}
+
+impl AlertKind {
+    /// The conventional title of the alert, e.g. `"Note"`.
+    pub fn title(self) -> &'static str {
+        match self {
+            AlertKind::Note => "Note",
+            AlertKind::Tip => "Tip",
+            AlertKind::Important => "Important",
+            AlertKind::Warning => "Warning",
+            AlertKind::Caution => "Caution",
+        }
+    }
+}
+
+/// A block quote.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BlockQuote {
+    /// The alert kind when the quote is a GFM alert, otherwise `None`.
+    pub alert: Option<AlertKind>,
+    /// The quoted content. The `[!NOTE]` marker line is not part of it.
+    pub blocks: Vec<Block>,
+}
+
+/// A fenced or indented code block.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CodeBlock {
+    /// `true` for a fenced block, `false` for an indented one.
+    pub fenced: bool,
+    /// The language tag: the first word of the info string, if any.
+    pub language: Option<String>,
+    /// The rest of the info string after the language tag, trimmed.
+    pub attributes: String,
+    /// The complete text of the block, with `\n` line endings preserved as
+    /// delivered by the parser (including the final newline, if any).
+    pub text: String,
+}
+
+/// A Mermaid diagram: a fenced code block tagged `mermaid`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MermaidDiagram {
+    /// The diagram source, i.e. the content of the code block.
+    pub source: String,
+    /// The rest of the info string after the `mermaid` tag, trimmed.
+    pub attributes: String,
+}
+
+/// The definition of a footnote.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FootnoteDefinition {
+    /// The label used to reference the footnote (`[^label]`).
+    pub label: String,
+    /// The content of the footnote.
+    pub blocks: Vec<Block>,
+}
+
+/// The syntax of a front-matter block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MetadataKind {
+    /// Delimited by `---`, conventionally YAML.
+    Yaml,
+    /// Delimited by `+++`, conventionally TOML.
+    Toml,
+}
+
+/// A front-matter metadata block.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Metadata {
+    /// Which delimiter style was used.
+    pub kind: MetadataKind,
+    /// The raw text between the delimiters.
+    pub text: String,
+}
+
+/// An inline element.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Inline {
+    /// Plain text. Adjacent text runs are merged.
+    Text(String),
+    /// Emphasised (usually italic) content.
+    Emphasis(Vec<Inline>),
+    /// Strongly emphasised (usually bold) content.
+    Strong(Vec<Inline>),
+    /// Struck-through content.
+    Strikethrough(Vec<Inline>),
+    /// An inline code span.
+    Code(String),
+    /// A link. Reference-style links arrive resolved.
+    Link(Link),
+    /// An image.
+    Image(Image),
+    /// A reference to a footnote, carrying its label.
+    FootnoteReference(String),
+    /// A line ending inside a paragraph that renders as a space.
+    SoftBreak,
+    /// An explicit line break.
+    HardBreak,
+    /// Inline raw HTML, kept verbatim as text.
+    Html(String),
+    /// Inline math (`$...$`) or display math inside a paragraph (`$$...$$`).
+    Math {
+        /// `true` for `$$...$$`, `false` for `$...$`.
+        display: bool,
+        /// The TeX source without the delimiters.
+        source: String,
+    },
+}
+
+/// A link with its destination and content.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Link {
+    /// The destination URL exactly as resolved by the parser. E-mail
+    /// autolinks are given the `mailto:` scheme. Use
+    /// [`crate::classify_link`] to decide how to open it.
+    pub destination: String,
+    /// The link title, if one was given.
+    pub title: Option<String>,
+    /// The inline content shown for the link.
+    pub content: Vec<Inline>,
+    /// `true` when the link was written as an autolink (`<https://...>`).
+    pub autolink: bool,
+}
+
+/// An image.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Image {
+    /// The image URL exactly as resolved by the parser.
+    pub destination: String,
+    /// The image title, if one was given.
+    pub title: Option<String>,
+    /// The alternative text, flattened to plain text.
+    pub alt: String,
+}
+
+/// Flattens inline content to plain text.
+///
+/// Formatting is dropped, code spans and math contribute their source, images
+/// their alt text, soft breaks become a space and hard breaks a newline. Raw
+/// HTML and footnote references contribute nothing. Useful for heading text,
+/// alt text and accessibility names.
+pub fn plain_text(inlines: &[Inline]) -> String {
+    let mut out = String::new();
+    push_plain_text(inlines, &mut out);
+    out
+}
+
+fn push_plain_text(inlines: &[Inline], out: &mut String) {
+    // Recursion depth is bounded by the parser's nesting cap.
+    for inline in inlines {
+        match inline {
+            Inline::Text(text) | Inline::Code(text) => out.push_str(text),
+            Inline::Emphasis(children)
+            | Inline::Strong(children)
+            | Inline::Strikethrough(children) => push_plain_text(children, out),
+            Inline::Link(link) => push_plain_text(&link.content, out),
+            Inline::Image(image) => out.push_str(&image.alt),
+            Inline::Math { source, .. } => out.push_str(source),
+            Inline::SoftBreak => out.push(' '),
+            Inline::HardBreak => out.push('\n'),
+            Inline::FootnoteReference(_) | Inline::Html(_) => {}
+        }
+    }
+}
