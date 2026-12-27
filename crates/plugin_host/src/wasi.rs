@@ -566,14 +566,12 @@ pub fn start_volt(
     let local_stdin = stdin.clone();
     let volt_name = format!("volt {}", meta.name);
     linker.func_wrap("lapce", "host_handle_rpc", move || {
-        if let Ok(msg) = String::from_utf8(stdout.read_all()) {
-            if let Some(resp) =
+        if let Ok(msg) = String::from_utf8(stdout.read_all())
+            && let Some(resp) =
                 handle_plugin_server_message(&local_rpc, &msg, &volt_name)
-            {
-                if let Ok(msg) = serde_json::to_string(&resp) {
-                    local_stdin.write(format!("{msg}\n").as_bytes());
-                }
-            }
+            && let Ok(msg) = serde_json::to_string(&resp)
+        {
+            local_stdin.write(format!("{msg}\n").as_bytes());
         }
     })?;
     let log_target = format!("plugin_host::wasi::{}::{}", meta.author, meta.name);

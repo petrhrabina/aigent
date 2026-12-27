@@ -478,7 +478,7 @@ fn an_update_that_a_failed_uninstall_has_dropped_is_told() {
         return;
     }
     let proxy = update_and(|proxy| {
-        let _held = keep_from_removal(proxy.volt.dir.as_ref().unwrap());
+        keep_from_removal(proxy.volt.dir.as_ref().unwrap());
         proxy.proxy.remove_volt(proxy.volt.clone());
         let told = proxy.told();
         assert!(told.starts_with("Could not uninstall Volt"), "{told}");
@@ -758,7 +758,7 @@ fn starting_two_servers(
     then: &str,
     prepare: impl FnOnce(&Path),
 ) -> Proxy {
-    let proxy = Proxy::start_volt(Place::Installed, AT_ONCE, false, |folder| {
+    Proxy::start_volt(Place::Installed, AT_ONCE, false, |folder| {
         let path = folder.join("server");
         fs::write(&path, SERVER).unwrap();
         prepare(folder);
@@ -806,8 +806,7 @@ fn starting_two_servers(
             &texts,
             &then,
         )
-    });
-    proxy
+    })
 }
 
 #[cfg(unix)]

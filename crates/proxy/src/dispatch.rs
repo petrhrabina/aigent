@@ -157,7 +157,7 @@ impl ProxyHandler for Dispatcher {
             }
             Shutdown {} => {
                 self.catalog_rpc.shutdown();
-                for (_, sender) in self.terminals.iter() {
+                for sender in self.terminals.values() {
                     sender.send(Msg::Shutdown);
                 }
                 self.proxy_rpc.shutdown();
@@ -845,10 +845,10 @@ impl ProxyHandler for Dispatcher {
 
                         let mut items = Vec::new();
                         for path in walker.flatten() {
-                            if let Some(file_type) = path.file_type() {
-                                if file_type.is_file() {
-                                    items.push(path.into_path());
-                                }
+                            if let Some(file_type) = path.file_type()
+                                && file_type.is_file()
+                            {
+                                items.push(path.into_path());
                             }
                         }
                         Ok(ProxyResponse::GetFilesResponse { items })
@@ -919,8 +919,7 @@ impl ProxyHandler for Dispatcher {
                             code: 0,
                             message: format!(
                                 "Error reading directory {:?}: {}",
-                                &path,
-                                e.to_string()
+                                path, e
                             ),
                         });
                     proxy_rpc.handle_response(id, result);
@@ -1087,15 +1086,15 @@ impl ProxyHandler for Dispatcher {
                         message: format!("{new_path:?} already exists"),
                     })
                 } else {
-                    if let Some(parent) = new_path.parent() {
-                        if let Err(error) = std::fs::create_dir_all(parent) {
-                            let result = Err(RpcError {
-                                code: 0,
-                                message: error.to_string(),
-                            });
-                            self.respond_rpc(id, result);
-                            return;
-                        }
+                    if let Some(parent) = new_path.parent()
+                        && let Err(error) = std::fs::create_dir_all(parent)
+                    {
+                        let result = Err(RpcError {
+                            code: 0,
+                            message: error.to_string(),
+                        });
+                        self.respond_rpc(id, result);
+                        return;
                     }
                     std::fs::copy(existing_path, new_path)
                         .map(|_| ProxyResponse::Success {})
@@ -1663,10 +1662,8 @@ impl FileWatchNotifier {
             match token {
                 OPEN_FILE_EVENT_TOKEN => self.handle_open_file_fs_event(event),
                 WORKSPACE_EVENT_TOKEN => self.handle_workspace_fs_event(event),
-                GIT_EVENT_TOKEN => {
-                    if self.is_news_of_git(&event) {
-                        self.tell_soon(vec![Change::Git]);
-                    }
+                GIT_EVENT_TOKEN if self.is_news_of_git(&event) => {
+                    self.tell_soon(vec![Change::Git]);
                 }
                 _ => {}
             }
@@ -1745,7 +1742,7 @@ impl FileWatchNotifier {
                     let mut parts = path.components();
                     parts
                         .any(|part| part.as_os_str() == ".git")
-                        .then(|| parts.as_path())
+                        .then_some(parts.as_path())
                 }) else {
                     return true;
                 };

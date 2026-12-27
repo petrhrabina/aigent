@@ -348,10 +348,10 @@ impl AppData {
                     return;
                 }
                 let db = LapceDb::global();
-                if self.windows.with_untracked(|w| w.len()) == 1 {
-                    if let Err(err) = db.insert_app(self.clone()) {
-                        tracing::error!("{:?}", err);
-                    }
+                if self.windows.with_untracked(|w| w.len()) == 1
+                    && let Err(err) = db.insert_app(self.clone())
+                {
+                    tracing::error!("{:?}", err);
                 }
                 let window_data = self
                     .windows
@@ -4257,25 +4257,25 @@ pub fn launch() {
     let mut watcher = notify::recommended_watcher(ConfigWatcher::new(tx))
         .context("Failed to spawn file watcher")
         .unwrap();
-    if let Some(path) = LapceConfig::settings_file() {
-        if let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive) {
-            tracing::error!("{:?}", err);
-        }
+    if let Some(path) = LapceConfig::settings_file()
+        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive)
+    {
+        tracing::error!("{:?}", err);
     }
-    if let Some(path) = Directory::themes_directory() {
-        if let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive) {
-            tracing::error!("{:?}", err);
-        }
+    if let Some(path) = Directory::themes_directory()
+        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive)
+    {
+        tracing::error!("{:?}", err);
     }
-    if let Some(path) = LapceConfig::keymaps_file() {
-        if let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive) {
-            tracing::error!("{:?}", err);
-        }
+    if let Some(path) = LapceConfig::keymaps_file()
+        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive)
+    {
+        tracing::error!("{:?}", err);
     }
-    if let Some(path) = Directory::plugins_directory() {
-        if let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive) {
-            tracing::error!("{:?}", err);
-        }
+    if let Some(path) = Directory::plugins_directory()
+        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive)
+    {
+        tracing::error!("{:?}", err);
     }
 
     #[cfg(feature = "automation")]
@@ -4380,10 +4380,10 @@ pub fn launch() {
             .name("LapceUpdater".to_owned())
             .spawn(move || {
                 loop {
-                    if let Ok(release) = crate::update::get_latest_release() {
-                        if let Err(err) = tx.send(release) {
-                            tracing::error!("{:?}", err);
-                        }
+                    if let Ok(release) = crate::update::get_latest_release()
+                        && let Err(err) = tx.send(release)
+                    {
+                        tracing::error!("{:?}", err);
                     }
                     std::thread::sleep(std::time::Duration::from_secs(60 * 60));
                 }
@@ -4396,12 +4396,12 @@ pub fn launch() {
         let notification = ChannelSignal::new(rx);
         let app_data = app_data.clone();
         Effect::new(move |_| {
-            if let Some(CoreNotification::OpenPaths { paths }) = notification.get() {
-                if let Some(window_tab) = app_data.active_window_tab() {
-                    window_tab.open_paths(&paths);
-                    // focus window after open doc
-                    Window::current().focus();
-                }
+            if let Some(CoreNotification::OpenPaths { paths }) = notification.get()
+                && let Some(window_tab) = app_data.active_window_tab()
+            {
+                window_tab.open_paths(&paths);
+                // focus window after open doc
+                Window::current().focus();
             }
         });
         std::thread::Builder::new()
@@ -4469,10 +4469,12 @@ pub fn load_shell_env() {
         .filter_map(|line| line.split_once('='))
         .for_each(|(key, value)| unsafe {
             let value = value.trim_matches('\r');
-            if let Ok(v) = std::env::var(key) {
-                if v != value {
-                    warn!("Overwriting '{key}', previous value: '{v}', new value '{value}'");
-                }
+            if let Ok(v) = std::env::var(key)
+                && v != value
+            {
+                warn!(
+                    "Overwriting '{key}', previous value: '{v}', new value '{value}'"
+                );
             };
             std::env::set_var(key, value);
         })
@@ -4517,10 +4519,10 @@ pub fn try_open_in_existing_process(
 fn listen_local_socket(tx: SyncSender<CoreNotification>) -> Result<()> {
     let local_socket = Directory::local_socket()
         .ok_or_else(|| anyhow!("can't get local socket folder"))?;
-    if local_socket.exists() {
-        if let Err(err) = std::fs::remove_file(&local_socket) {
-            tracing::error!("{:?}", err);
-        }
+    if local_socket.exists()
+        && let Err(err) = std::fs::remove_file(&local_socket)
+    {
+        tracing::error!("{:?}", err);
     }
     let socket =
         interprocess::local_socket::LocalSocketListener::bind(local_socket)?;

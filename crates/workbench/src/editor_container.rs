@@ -125,12 +125,11 @@ pub fn editor_container_view(
             } else {
                 None
             };
-            if let Some(name) = scratch_doc_name {
-                if !scratch_docs
+            if let Some(name) = scratch_doc_name
+                && !scratch_docs
                     .with_untracked(|scratch_docs| scratch_docs.contains_key(&name))
-                {
-                    dispose_after_update(doc.scope);
-                }
+            {
+                dispose_after_update(doc.scope);
             }
         })
         .style(|s| s.flex_col().absolute().size_full())
@@ -187,11 +186,11 @@ fn editor_gutter_breakpoint_view(
                             });
                         } else {
                             let mut toggle_active = false;
-                            if let Some(breakpoint) = breakpoints.get_mut(&line) {
-                                if !breakpoint.active {
-                                    breakpoint.active = true;
-                                    toggle_active = true;
-                                }
+                            if let Some(breakpoint) = breakpoints.get_mut(&line)
+                                && !breakpoint.active
+                            {
+                                breakpoint.active = true;
+                                toggle_active = true;
                             }
                             if !toggle_active {
                                 breakpoints.remove(&line);
@@ -201,8 +200,8 @@ fn editor_gutter_breakpoint_view(
                     })
                     .unwrap();
                 let source_breakpoints: Vec<SourceBreakpoint> = path_breakpoints
-                    .iter()
-                    .filter_map(|(_, b)| {
+                    .values()
+                    .filter_map(|b| {
                         if b.active {
                             Some(SourceBreakpoint {
                                 line: b.line + 1,

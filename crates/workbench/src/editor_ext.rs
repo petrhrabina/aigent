@@ -83,30 +83,28 @@ impl EditorDataExt for EditorData {
             path,
             position,
             self.scope.create_sender(move |result| {
-                if let Ok(ProxyResponse::ShowCallHierarchyResponse {
-                    items, ..
-                }) = result
+                if let Ok(ProxyResponse::ShowCallHierarchyResponse { items, .. }) =
+                    result
+                    && let Some(item) = items.and_then(|x| x.into_iter().next())
                 {
-                    if let Some(item) = items.and_then(|x| x.into_iter().next()) {
-                        let root = scope.create_rw_signal(CallHierarchyItemData {
-                            view_id: ViewId::new(),
-                            item: Rc::new(item),
-                            from_range: range,
-                            init: false,
-                            open: scope.create_rw_signal(true),
-                            children: scope.create_rw_signal(Vec::with_capacity(0)),
-                        });
-                        let item = root;
-                        window_tab_data.call_hierarchy_data.root.update(|x| {
-                            *x = Some(root);
-                        });
-                        window_tab_data.show_panel(PanelKind::CallHierarchy);
-                        window_tab_data.common.internal_command.send(
-                            InternalCommand::CallHierarchyIncoming {
-                                item_id: item.get_untracked().view_id,
-                            },
-                        );
-                    }
+                    let root = scope.create_rw_signal(CallHierarchyItemData {
+                        view_id: ViewId::new(),
+                        item: Rc::new(item),
+                        from_range: range,
+                        init: false,
+                        open: scope.create_rw_signal(true),
+                        children: scope.create_rw_signal(Vec::with_capacity(0)),
+                    });
+                    let item = root;
+                    window_tab_data.call_hierarchy_data.root.update(|x| {
+                        *x = Some(root);
+                    });
+                    window_tab_data.show_panel(PanelKind::CallHierarchy);
+                    window_tab_data.common.internal_command.send(
+                        InternalCommand::CallHierarchyIncoming {
+                            item_id: item.get_untracked().view_id,
+                        },
+                    );
                 }
             }),
         );

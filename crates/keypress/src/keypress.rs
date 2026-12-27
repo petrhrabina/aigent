@@ -270,12 +270,12 @@ impl KeyPressData {
             if !mods.is_empty() {
                 return false;
             }
-            if let Ok(n) = c.parse::<usize>() {
-                if self.count.with_untracked(|count| count.is_some()) || n > 0 {
-                    self.count
-                        .update(|count| *count = Some(count.unwrap_or(0) * 10 + n));
-                    return true;
-                }
+            if let Ok(n) = c.parse::<usize>()
+                && (self.count.with_untracked(|count| count.is_some()) || n > 0)
+            {
+                self.count
+                    .update(|count| *count = Some(count.unwrap_or(0) * 10 + n));
+                return true;
             }
         }
 
@@ -361,14 +361,13 @@ impl KeyPressData {
         self.pending_keypress
             .update(|(pending_keypress, last_time)| {
                 let last_time = last_time.replace(SystemTime::now());
-                if let Some(last_time_val) = last_time {
-                    if last_time_val
+                if let Some(last_time_val) = last_time
+                    && last_time_val
                         .elapsed()
                         .map(|x| x.as_millis() > 1000)
                         .unwrap_or_default()
-                    {
-                        pending_keypress.clear();
-                    }
+                {
+                    pending_keypress.clear();
                 }
                 pending_keypress.push(keypress.clone());
             });
@@ -454,18 +453,16 @@ impl KeyPressData {
                     forms.dedup();
                     if let KeymapMatch::Full(command) =
                         self.match_forms(&[forms], focus)
+                        && let Some(cmd) = self.commands.get(&command)
+                        && let CommandKind::Move(_) = cmd.kind
                     {
-                        if let Some(cmd) = self.commands.get(&command) {
-                            if let CommandKind::Move(_) = cmd.kind {
-                                let handled = focus.run_command(cmd, None, mods)
-                                    == CommandExecuted::Yes;
-                                return KeyPressHandle {
-                                    handled,
-                                    keymatch,
-                                    keypress: old_keypress,
-                                };
-                            }
-                        }
+                        let handled = focus.run_command(cmd, None, mods)
+                            == CommandExecuted::Yes;
+                        return KeyPressHandle {
+                            handled,
+                            keymatch,
+                            keypress: old_keypress,
+                        };
                     }
                 }
             }
@@ -483,18 +480,17 @@ impl KeyPressData {
             mods.set(Modifiers::SHIFT, false);
             mods.set(Modifiers::ALT_GRAPH, false);
         }
-        if mods.is_empty() {
-            if let KeyInput::Keyboard { logical, .. } = &keypress.key {
-                if let Key::Character(c) = logical {
-                    focus.receive_char(c);
-                    self.count.set(None);
-                    return KeyPressHandle {
-                        handled: true,
-                        keymatch,
-                        keypress,
-                    };
-                }
-            }
+        if mods.is_empty()
+            && let KeyInput::Keyboard { logical, .. } = &keypress.key
+            && let Key::Character(c) = logical
+        {
+            focus.receive_char(c);
+            self.count.set(None);
+            return KeyPressHandle {
+                handled: true,
+                keymatch,
+                keypress,
+            };
         }
 
         KeyPressHandle {
@@ -574,10 +570,10 @@ impl KeyPressData {
                 if !keymap.modes.is_empty() && !check.is_in_modes(keymap.modes) {
                     return false;
                 }
-                if let Some(condition) = &keymap.when {
-                    if !Self::check_condition(condition, check) {
-                        return false;
-                    }
+                if let Some(condition) = &keymap.when
+                    && !Self::check_condition(condition, check)
+                {
+                    return false;
                 }
                 true
             })
@@ -669,16 +665,12 @@ impl KeyPressData {
             trace!(TraceLevel::ERROR, "Failed to load OS defaults: {err}");
         }
 
-        if let Some(path) = Self::file() {
-            if let Ok(content) = std::fs::read_to_string(&path) {
-                if let Err(err) = loader.load_from_str(
-                    &content,
-                    is_modal,
-                    &path.display().to_string(),
-                ) {
-                    trace!(TraceLevel::WARN, "Failed to load from {path:?}: {err}");
-                }
-            }
+        if let Some(path) = Self::file()
+            && let Ok(content) = std::fs::read_to_string(&path)
+            && let Err(err) =
+                loader.load_from_str(&content, is_modal, &path.display().to_string())
+        {
+            trace!(TraceLevel::WARN, "Failed to load from {path:?}: {err}");
         }
 
         Ok(loader.finalize())

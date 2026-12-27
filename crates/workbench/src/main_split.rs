@@ -554,13 +554,12 @@ impl MainSplitData {
         scroll_offset: Vec2,
     ) -> bool {
         let mut locations = self.locations.get_untracked();
-        if let Some(last_location) = locations.last() {
-            if last_location.path == path
-                && last_location.position == Some(EditorPosition::Offset(offset))
-                && last_location.scroll_offset == Some(scroll_offset)
-            {
-                return false;
-            }
+        if let Some(last_location) = locations.last()
+            && last_location.path == path
+            && last_location.position == Some(EditorPosition::Offset(offset))
+            && last_location.scroll_offset == Some(scroll_offset)
+        {
+            return false;
         }
         let location = EditorLocation {
             path,
@@ -1259,8 +1258,8 @@ impl MainSplitData {
             for (editor_tab_id, editor_tab) in
                 Effect::untrack(|| self.editor_tabs_in_layout_order())
             {
-                if Some(editor_tab_id) != active_editor_tab_id {
-                    if let Some(index) =
+                if Some(editor_tab_id) != active_editor_tab_id
+                    && let Some(index) =
                         editor_tab.with_untracked(|editor_tab| match &source {
                             EditorTabChildSource::Editor { path, .. } => editor_tab
                                 .get_editor(editors, path)
@@ -1318,17 +1317,15 @@ impl MainSplitData {
                                 }),
                             EditorTabChildSource::NewFileEditor => None,
                         })
-                    {
-                        self.active_editor_tab.set(Some(editor_tab_id));
-                        editor_tab.update(|editor_tab| {
-                            editor_tab.active = index;
-                        });
-                        let (_, _, child) =
-                            editor_tab.with_untracked(|editor_tab| {
-                                editor_tab.children[index].clone()
-                            });
-                        return child;
-                    }
+                {
+                    self.active_editor_tab.set(Some(editor_tab_id));
+                    editor_tab.update(|editor_tab| {
+                        editor_tab.active = index;
+                    });
+                    let (_, _, child) = editor_tab.with_untracked(|editor_tab| {
+                        editor_tab.children[index].clone()
+                    });
+                    return child;
                 }
             }
         }
@@ -1915,10 +1912,8 @@ impl MainSplitData {
 
         if split_children.is_empty() {
             self.split_remove(split_id);
-        } else if split_children.len() == 1 {
-            if parent_split_id.is_some() {
-                self.split_replace_with_its_child(split_id)?;
-            }
+        } else if split_children.len() == 1 && parent_split_id.is_some() {
+            self.split_replace_with_its_child(split_id)?;
         }
 
         Some(())
@@ -2072,115 +2067,113 @@ impl MainSplitData {
         child: EditorTabChild,
         force: bool,
     ) -> Option<()> {
-        if !force {
-            if let Some((name, doc, editor)) =
+        if !force
+            && let Some((name, doc, editor)) =
                 self.editor_tab_child_close_warning(&child)
-            {
-                let internal_command = self.common.internal_command;
-                let main_split = self.clone();
+        {
+            let internal_command = self.common.internal_command;
+            let main_split = self.clone();
 
-                let doc_content = doc.content.get_untracked();
-                let save_button = match doc_content {
-                    DocContent::Scratch { .. } => {
+            let doc_content = doc.content.get_untracked();
+            let save_button = match doc_content {
+                DocContent::Scratch { .. } => {
+                    let child = child.clone();
+                    let doc = doc.clone();
+                    let save_action = Rc::new(move || {
                         let child = child.clone();
+                        let main_split = main_split.clone();
                         let doc = doc.clone();
-                        let save_action = Rc::new(move || {
-                            let child = child.clone();
-                            let main_split = main_split.clone();
-                            let doc = doc.clone();
-                            internal_command.send(InternalCommand::HideAlert);
-                            FileDialog::new().title("Save File").save(
-                                move |file: Option<FileInfo>| {
-                                    let main_split = main_split.clone();
-                                    let child = child.clone();
-                                    let local_main_split = main_split.clone();
-                                    if let Some(file) = file {
-                                        main_split.save_as(
-                                            doc.clone(),
-                                            if let Some(path) =
-                                                file.paths().last().cloned()
-                                            {
-                                                path
-                                            } else {
-                                                tracing::error!("No path");
-                                                return;
-                                            },
-                                            move || {
-                                                local_main_split
-                                                    .clone()
-                                                    .editor_tab_child_close(
-                                                        editor_tab_id,
-                                                        child.clone(),
-                                                        false,
-                                                    );
-                                            },
-                                        );
-                                    }
-                                },
-                            );
-                        });
-                        Some(AlertButton {
-                            text: "Save".to_string(),
-                            action: save_action,
-                        })
-                    }
-                    DocContent::File { .. } => {
-                        let editor = editor.clone();
-                        let editors = self.editors;
-                        let editor_id = editor.id();
-                        let save_action = Rc::new(move || {
-                            internal_command.send(InternalCommand::HideAlert);
-                            editor.save(false, move || {
-                                if let Some(editor) =
-                                    editors.editor_untracked(editor_id)
-                                {
-                                    editor.clone().run_focus_command(
-                                        &FocusCommand::SplitClose,
-                                        None,
-                                        Modifiers::empty(),
+                        internal_command.send(InternalCommand::HideAlert);
+                        FileDialog::new().title("Save File").save(
+                            move |file: Option<FileInfo>| {
+                                let main_split = main_split.clone();
+                                let child = child.clone();
+                                let local_main_split = main_split.clone();
+                                if let Some(file) = file {
+                                    main_split.save_as(
+                                        doc.clone(),
+                                        if let Some(path) =
+                                            file.paths().last().cloned()
+                                        {
+                                            path
+                                        } else {
+                                            tracing::error!("No path");
+                                            return;
+                                        },
+                                        move || {
+                                            local_main_split
+                                                .clone()
+                                                .editor_tab_child_close(
+                                                    editor_tab_id,
+                                                    child.clone(),
+                                                    false,
+                                                );
+                                        },
                                     );
                                 }
-                            });
-                        });
-                        Some(AlertButton {
-                            text: "Save".to_string(),
-                            action: save_action,
-                        })
-                    }
-                    DocContent::Local => None,
-                    DocContent::History(_) => None,
-                };
-                if let Some(save_button) = save_button {
-                    let main_split = self.clone();
-                    let child = child.clone();
-                    self.common
-                        .internal_command
-                        .send(InternalCommand::ShowAlert {
-                            title: format!(
-                                "Do you want to save the changes you made to {name}?"
-                            ),
-                            msg: "Your changes will be lost if you don't save them."
-                                .to_string(),
-                            buttons: vec![
-                                save_button,
-                                AlertButton {
-                                    text: "Don't Save".to_string(),
-                                    action: Rc::new(move || {
-                                        internal_command
-                                            .send(InternalCommand::HideAlert);
-                                        main_split.editor_tab_child_close(
-                                            editor_tab_id,
-                                            child.clone(),
-                                            true,
-                                        );
-                                    }),
-                                },
-                            ],
-                        });
+                            },
+                        );
+                    });
+                    Some(AlertButton {
+                        text: "Save".to_string(),
+                        action: save_action,
+                    })
                 }
-
-                return Some(());
+                DocContent::File { .. } => {
+                    let editor = editor.clone();
+                    let editors = self.editors;
+                    let editor_id = editor.id();
+                    let save_action = Rc::new(move || {
+                        internal_command.send(InternalCommand::HideAlert);
+                        editor.save(false, move || {
+                            if let Some(editor) = editors.editor_untracked(editor_id)
+                            {
+                                editor.clone().run_focus_command(
+                                    &FocusCommand::SplitClose,
+                                    None,
+                                    Modifiers::empty(),
+                                );
+                            }
+                        });
+                    });
+                    Some(AlertButton {
+                        text: "Save".to_string(),
+                        action: save_action,
+                    })
+                }
+                DocContent::Local => None,
+                DocContent::History(_) => None,
+            };
+            if let Some(save_button) = save_button {
+                let main_split = self.clone();
+                let child = child.clone();
+                self.common
+                    .internal_command
+                    .send(InternalCommand::ShowAlert {
+                        title: format!(
+                            "Do you want to save the changes you made to {name}?"
+                        ),
+                        msg: "Your changes will be lost if you don't save them."
+                            .to_string(),
+                        buttons: vec![
+                            save_button,
+                            AlertButton {
+                                text: "Don't Save".to_string(),
+                                action: Rc::new(move || {
+                                    internal_command
+                                        .send(InternalCommand::HideAlert);
+                                    main_split.editor_tab_child_close(
+                                        editor_tab_id,
+                                        child.clone(),
+                                        true,
+                                    );
+                                }),
+                            },
+                        ],
+                    });
             }
+
+            return Some(());
         }
 
         let editor_tabs = self.editor_tabs.get_untracked();
@@ -2270,10 +2263,9 @@ impl MainSplitData {
             .proxy
             .code_action_resolve(action, plugin_id, move |result| {
                 if let Ok(ProxyResponse::CodeActionResolveResponse { item }) = result
+                    && let Some(edit) = item.edit
                 {
-                    if let Some(edit) = item.edit {
-                        send(edit);
-                    }
+                    send(edit);
                 }
             });
     }
@@ -2598,10 +2590,10 @@ impl MainSplitData {
             self.common.breakpoints.update(|all| {
                 let paths: Vec<_> = all.keys().cloned().collect();
                 for old in paths {
-                    if let Some(path) = after(&old) {
-                        if let Some(moved) = all.remove(&old) {
-                            all.insert(path, moved);
-                        }
+                    if let Some(path) = after(&old)
+                        && let Some(moved) = all.remove(&old)
+                    {
+                        all.insert(path, moved);
                     }
                 }
             });
@@ -3024,29 +3016,29 @@ impl MainSplitData {
 
     pub fn export_theme(&self) {
         let child = self.new_file();
-        if let EditorTabChild::Editor(id) = child {
-            if let Some(editor) = self.editors.editor_untracked(id) {
-                let doc = editor.doc();
-                doc.reload(
-                    Rope::from(self.common.config.get_untracked().export_theme()),
-                    true,
-                );
-            }
+        if let EditorTabChild::Editor(id) = child
+            && let Some(editor) = self.editors.editor_untracked(id)
+        {
+            let doc = editor.doc();
+            doc.reload(
+                Rope::from(self.common.config.get_untracked().export_theme()),
+                true,
+            );
         }
     }
 
     pub fn show_env(&self) {
         let child = self.new_file();
-        if let EditorTabChild::Editor(id) = child {
-            if let Some(editor) = self.editors.editor_untracked(id) {
-                let doc = editor.doc();
-                doc.reload(
-                    Rope::from(
-                        std::env::vars().map(|(k, v)| format!("{k}={v}")).join("\n"),
-                    ),
-                    true,
-                );
-            }
+        if let EditorTabChild::Editor(id) = child
+            && let Some(editor) = self.editors.editor_untracked(id)
+        {
+            let doc = editor.doc();
+            doc.reload(
+                Rope::from(
+                    std::env::vars().map(|(k, v)| format!("{k}={v}")).join("\n"),
+                ),
+                true,
+            );
         }
     }
 

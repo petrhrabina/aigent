@@ -155,10 +155,8 @@ impl Buffer {
         } else {
             self.path.clone()
         };
-        if create_parents {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
-            }
+        if create_parents && let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
         }
 
         let remove = |copy: Option<disk::KeptCopy>| {

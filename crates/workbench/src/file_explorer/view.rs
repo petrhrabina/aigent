@@ -551,10 +551,10 @@ fn file_explorer_view(
     )
     .style(|s| s.absolute().size_full().line_height(1.8))
     .on_event_stop(listener::SecondaryClick, move |_, _| {
-        if let Naming::None = naming.get_untracked() {
-            if let Some(path) = &secondary_click_data.common.workspace.path {
-                secondary_click_data.secondary_click(path);
-            }
+        if let Naming::None = naming.get_untracked()
+            && let Some(path) = &secondary_click_data.common.workspace.path
+        {
+            secondary_click_data.secondary_click(path);
         }
     })
     .on_event_stop(floem::event::listener::LayoutChanged, move |_, e| {

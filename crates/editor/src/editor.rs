@@ -418,10 +418,10 @@ impl EditorData {
             doc.do_edit(&mut cursor, cmd, modal, &mut register, smart_tab)
         });
 
-        if !deltas.is_empty() {
-            if let Some(data) = yank_data {
-                register.add_delete(data);
-            }
+        if !deltas.is_empty()
+            && let Some(data) = yank_data
+        {
+            register.add_delete(data);
         }
 
         self.set_cursor_after_edit(cursor);
@@ -1317,8 +1317,7 @@ impl EditorData {
                 if let Ok(ProxyResponse::GetDefinitionResponse {
                     definition, ..
                 }) = result
-                {
-                    if let Some(location) = match definition {
+                    && let Some(location) = match definition {
                         GotoDefinitionResponse::Scalar(location) => Some(location),
                         GotoDefinitionResponse::Array(locations) => {
                             if !locations.is_empty() {
@@ -1334,58 +1333,54 @@ impl EditorData {
                                 range: location_link.target_selection_range,
                             })
                         }
-                    } {
-                        if location.range.start == start_position {
-                            proxy.get_references(
-                                path.clone(),
-                                position,
-                                move |result| {
-                                    if let Ok(
-                                        ProxyResponse::GetReferencesResponse {
-                                            references,
-                                        },
-                                    ) = result
-                                    {
-                                        if references.is_empty() {
-                                            return;
-                                        }
-                                        if references.len() == 1 {
-                                            let location = &references[0];
-                                            send(DefinitionOrReference::Location(
-                                                EditorLocation {
-                                                    path: path_from_url(
-                                                        &location.uri,
-                                                    ),
-                                                    position: Some(
-                                                        EditorPosition::Position(
-                                                            location.range.start,
-                                                        ),
-                                                    ),
-                                                    scroll_offset: None,
-                                                    ignore_unconfirmed: false,
-                                                    same_editor_tab: false,
-                                                },
-                                            ));
-                                        } else {
-                                            send(DefinitionOrReference::References(
-                                                references,
-                                            ));
-                                        }
+                    }
+                {
+                    if location.range.start == start_position {
+                        proxy.get_references(
+                            path.clone(),
+                            position,
+                            move |result| {
+                                if let Ok(ProxyResponse::GetReferencesResponse {
+                                    references,
+                                }) = result
+                                {
+                                    if references.is_empty() {
+                                        return;
                                     }
-                                },
-                            );
-                        } else {
-                            let path = path_from_url(&location.uri);
-                            send(DefinitionOrReference::Location(EditorLocation {
-                                path,
-                                position: Some(EditorPosition::Position(
-                                    location.range.start,
-                                )),
-                                scroll_offset: None,
-                                ignore_unconfirmed: false,
-                                same_editor_tab: false,
-                            }));
-                        }
+                                    if references.len() == 1 {
+                                        let location = &references[0];
+                                        send(DefinitionOrReference::Location(
+                                            EditorLocation {
+                                                path: path_from_url(&location.uri),
+                                                position: Some(
+                                                    EditorPosition::Position(
+                                                        location.range.start,
+                                                    ),
+                                                ),
+                                                scroll_offset: None,
+                                                ignore_unconfirmed: false,
+                                                same_editor_tab: false,
+                                            },
+                                        ));
+                                    } else {
+                                        send(DefinitionOrReference::References(
+                                            references,
+                                        ));
+                                    }
+                                }
+                            },
+                        );
+                    } else {
+                        let path = path_from_url(&location.uri);
+                        send(DefinitionOrReference::Location(EditorLocation {
+                            path,
+                            position: Some(EditorPosition::Position(
+                                location.range.start,
+                            )),
+                            scroll_offset: None,
+                            ignore_unconfirmed: false,
+                            same_editor_tab: false,
+                        }));
                     }
                 }
             },
@@ -2161,17 +2156,17 @@ impl EditorData {
         let code_actions = doc
             .code_actions()
             .with_untracked(|c| c.get(&offset).cloned());
-        if let Some((plugin_id, code_actions)) = code_actions {
-            if !code_actions.is_empty() {
-                self.common.internal_command.send(
-                    InternalCommand::ShowCodeActions {
-                        offset,
-                        mouse_click,
-                        plugin_id,
-                        code_actions,
-                    },
-                );
-            }
+        if let Some((plugin_id, code_actions)) = code_actions
+            && !code_actions.is_empty()
+        {
+            self.common
+                .internal_command
+                .send(InternalCommand::ShowCodeActions {
+                    offset,
+                    mouse_click,
+                    plugin_id,
+                    code_actions,
+                });
         }
     }
 

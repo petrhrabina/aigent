@@ -1246,32 +1246,28 @@ impl WindowTabData {
                 }
             }
             HidePanel => {
-                if let Some(data) = data {
-                    if let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
+                if let Some(data) = data
+                    && let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
                         self.hide_panel(kind);
                     }
-                }
             }
             ShowPanel => {
-                if let Some(data) = data {
-                    if let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
+                if let Some(data) = data
+                    && let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
                         self.show_panel(kind);
                     }
-                }
             }
             TogglePanelFocus => {
-                if let Some(data) = data {
-                    if let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
+                if let Some(data) = data
+                    && let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
                         self.toggle_panel_focus(kind);
                     }
-                }
             }
             TogglePanelVisual => {
-                if let Some(data) = data {
-                    if let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
+                if let Some(data) = data
+                    && let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
                         self.toggle_panel_visual(kind);
                     }
-                }
             }
             TogglePanelLeftVisual => {
                 self.toggle_container_visual(&PanelContainerPosition::Left);
@@ -1381,8 +1377,8 @@ impl WindowTabData {
                 {
                     let release = release.clone();
                     let update_in_progress = self.update_in_progress;
-                    if release.version != *meta::VERSION {
-                        if let Ok(process_path) = env::current_exe() {
+                    if release.version != *meta::VERSION
+                        && let Ok(process_path) = env::current_exe() {
                             update_in_progress.set(true);
                             let send = self.common.scope.create_sender(move |_started| {
                                     update_in_progress.set(false);
@@ -1408,7 +1404,6 @@ impl WindowTabData {
                                 send(false);
                             }).unwrap();
                         }
-                    }
                 }
             }
 
@@ -1476,8 +1471,7 @@ impl WindowTabData {
             RevealInFileExplorer => {
                 if let Some(editor_data) =
                     self.main_split.active_editor.get_untracked()
-                {
-                    if let DocContent::File {path, ..} = editor_data.doc().content.get_untracked() {
+                    && let DocContent::File {path, ..} = editor_data.doc().content.get_untracked() {
                         let path = path.parent().unwrap_or(&path);
                         if !path.exists() {
                             return;
@@ -1489,7 +1483,6 @@ impl WindowTabData {
                         );
                         }
                     }
-                }
             }
             ShowCallHierarchy => {
                 if let Some(editor_data) =
@@ -1719,12 +1712,10 @@ impl WindowTabData {
                                 // Open a new file in the editor
                                 if let ProxyResponse::CreatePathResponse { path } =
                                     response
+                                    && !is_dir
                                 {
-                                    if !is_dir {
-                                        internal_command.send(
-                                            InternalCommand::OpenFile { path },
-                                        );
-                                    }
+                                    internal_command
+                                        .send(InternalCommand::OpenFile { path });
                                 }
                             }
                             Err(err) => {
@@ -2208,8 +2199,7 @@ impl WindowTabData {
                     {
                         let mut line_changed = HashSet::new();
                         let mut i = 0;
-                        for (_, current_breakpoint) in current_breakpoints.iter_mut()
-                        {
+                        for current_breakpoint in current_breakpoints.values_mut() {
                             if !current_breakpoint.active {
                                 continue;
                             }
@@ -2219,12 +2209,12 @@ impl WindowTabData {
                                 current_breakpoint
                                     .message
                                     .clone_from(&breakpoint.message);
-                                if let Some(new_line) = breakpoint.line {
-                                    if current_breakpoint.line + 1 != new_line {
-                                        line_changed.insert(current_breakpoint.line);
-                                        current_breakpoint.line =
-                                            new_line.saturating_sub(1);
-                                    }
+                                if let Some(new_line) = breakpoint.line
+                                    && current_breakpoint.line + 1 != new_line
+                                {
+                                    line_changed.insert(current_breakpoint.line);
+                                    current_breakpoint.line =
+                                        new_line.saturating_sub(1);
                                 }
                             }
                             i += 1;
@@ -2881,10 +2871,10 @@ impl WindowTabData {
         {
             let active_editor = self.main_split.active_editor.get_untracked();
             let word = active_editor.map(|editor| editor.word_at_cursor());
-            if let Some(word) = word {
-                if !word.is_empty() {
-                    self.global_search.set_pattern(word);
-                }
+            if let Some(word) = word
+                && !word.is_empty()
+            {
+                self.global_search.set_pattern(word);
             }
         }
         self.common.focus.set(Focus::Panel(kind));
