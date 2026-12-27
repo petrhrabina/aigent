@@ -11,13 +11,15 @@ A crate may depend on crates of its own layer and of the layers below, never on 
 
 | Crate | Layer | Job | Internal deps |
 | --- | --- | --- | --- |
-| `rpc` | 0 backend | The messages between the app, the proxy and the plugins. | none |
+| `acp` | 0 backend | The client of the Agent Client Protocol: the agent's process, pipes and JSON-RPC. | none |
+| `agent` | 0 backend | The coding agent without UI: the requests and events between the Agent panel and the owner of the agent (`AgentRequest`, `AgentEvent`), and `LocalBackend`, which runs the agent. See `docs/agent-panel.md`. | `acp` |
+| `rpc` | 0 backend | The messages between the app, the proxy and the plugins. | `agent` |
 | `language` | 0 backend | Buffers, syntax, directories, build metadata. | `rpc` |
-| `proxy` | 0 backend | The proxy process: files, language servers, plugins, terminals. | `language`, `rpc` |
+| `proxy` | 0 backend | The proxy process: files, language servers, plugins, terminals, the agent. | `acp`, `agent`, `language`, `rpc` |
 | `app_types` | 1 foundation | Plain data the UI crates share: ids, panel kinds and positions, split enums, `Focus`, `DragContent`, editor locations, `DocContent`, the stored session types (`*Info`), workspaces, breakpoints, icon names, `HoverData`, `ReleaseInfo`, the `tracing` and `Listener` re-exports. No views. | `language`, `rpc` |
 | `text_util` | 1 foundation | Fuzzy matching (`fuzzy`) and snippets (`snippet`). No UI. | none |
 | `find` | 1 foundation | The search state of an editor. | `language` |
-| `settings` | 2 base UI | `LapceConfig`, colours, themes, icon themes, SVGs, the settings watcher. Was the `config` module. | `app_types`, `language`, `proxy`, `rpc` |
+| `settings` | 2 base UI | `LapceConfig`, colours, themes, icon themes, SVGs, the settings watcher. Was the `config` module. | `agent`, `app_types`, `language`, `proxy`, `rpc` |
 | `command` | 2 base UI | `LapceCommand`, `CommandKind`, `LapceWorkbenchCommand`, `InternalCommand`, `WindowCommand`. | `app_types`, `language`, `rpc` |
 | `keypress` | 2 base UI | Key presses, the keymaps, conditions, `KeyPressFocus`, with the keymap fixtures. | `app_types`, `command`, `language`, `settings` |
 | `ui` | 2 base UI | Small shared widgets and styles: icon buttons, tooltip, checkbox, `focus_text`, `focus_target`, `keyed_stack`, `measure`, `pointer`, `viewport`, `wave`, `web_link`, `dispose_after_update`. | `app_types`, `command`, `rpc`, `settings` |
@@ -28,8 +30,10 @@ A crate may depend on crates of its own layer and of the layers below, never on 
 | `debugger` | 3 domain | Run and debug processes, DAP data. Was the `debug` module. | `app_types`, `command`, `common`, `rpc` |
 | `update` | 3 domain | Finds, downloads and installs a release. | `app_types`, `language`, `proxy` |
 | `editor` | 3 domain | `Doc`, `EditorData`, `Editors`, the editor views, diffs, diagnostics, text inputs. | `app_types`, `command`, `common`, `completion`, `db`, `find`, `keypress`, `language`, `rpc`, `settings`, `text_util`, `ui` |
+| `agent_ui` | 3 domain | The Agent panel's model and views, written without the app. | `acp`, `agent` |
+| `markdown_view` | 3 domain | Markdown as floem views. | `markdown`, `mermaid` |
 | `terminal_view` | 3 domain | The terminals of a window tab, their data and views. | `app_types`, `command`, `common`, `debugger`, `editor`, `keypress`, `language`, `rpc`, `settings`, `terminal`, `ui` |
-| `workbench` | 4 shell | The window tab: main split, editor tabs, panels, palette, file explorer, source control, plugins, settings and keymap views, status and title bars, the proxy glue. | `app_types`, `command`, `common`, `completion`, `db`, `debugger`, `editor`, `find`, `keypress`, `language`, `markdown`, `markdown_view`, `proxy`, `rpc`, `settings`, `terminal`, `terminal_view`, `text_util`, `ui`, `update` |
+| `workbench` | 4 shell | The window tab: main split, editor tabs, panels, palette, file explorer, source control, plugins, settings and keymap views, status and title bars, the Agent panel, the proxy glue. | `agent_ui`, `app_types`, `command`, `common`, `completion`, `db`, `debugger`, `editor`, `find`, `keypress`, `language`, `markdown`, `markdown_view`, `proxy`, `rpc`, `settings`, `terminal`, `terminal_view`, `text_util`, `ui`, `update` |
 | `lapce` | 5 app | `app.rs` (start-up, windows, the top-level views), `window.rs`, the app-level database methods, `test_support.rs`, the binary and the UI tests. | `workbench` and every crate `workbench` depends on |
 
 ## The rules
