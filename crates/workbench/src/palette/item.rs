@@ -106,10 +106,6 @@ pub enum PaletteItemContent {
     SshHost {
         host: SshHost,
     },
-    #[cfg(windows)]
-    WslHost {
-        host: app_types::workspace::WslHost,
-    },
     RunAndDebug {
         mode: RunDebugMode,
         config: RunDebugConfig,

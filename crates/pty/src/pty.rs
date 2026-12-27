@@ -25,14 +25,7 @@ use rpc::{
 
 const READ_BUFFER_SIZE: usize = 0x10_0000;
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 const PTY_READ_WRITE_TOKEN: usize = 0;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-const PTY_CHILD_EVENT_TOKEN: usize = 1;
-
-#[cfg(target_os = "windows")]
-const PTY_READ_WRITE_TOKEN: usize = 2;
-#[cfg(target_os = "windows")]
 const PTY_CHILD_EVENT_TOKEN: usize = 1;
 
 pub struct TerminalSender {

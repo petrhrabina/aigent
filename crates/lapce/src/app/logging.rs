@@ -187,36 +187,6 @@ fn log_file_targets() -> Targets {
         .with_default(LevelFilter::from_level(TraceLevel::INFO))
 }
 
-#[cfg(windows)]
-pub(super) fn error_modal(title: &str, msg: &str) -> i32 {
-    use std::{ffi::OsStr, iter::once, mem, os::windows::prelude::OsStrExt};
-
-    use windows::Win32::UI::WindowsAndMessaging::{
-        MB_ICONERROR, MB_SYSTEMMODAL, MessageBoxW,
-    };
-
-    let result: i32;
-
-    let title = OsStr::new(title)
-        .encode_wide()
-        .chain(once(0u16))
-        .collect::<Vec<u16>>();
-    let msg = OsStr::new(msg)
-        .encode_wide()
-        .chain(once(0u16))
-        .collect::<Vec<u16>>();
-    unsafe {
-        result = MessageBoxW(
-            mem::zeroed(),
-            msg.as_ptr(),
-            title.as_ptr(),
-            MB_ICONERROR | MB_SYSTEMMODAL,
-        );
-    }
-
-    result
-}
-
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(super) fn error_notification(title: &str, msg: &str) {
     use std::process::Stdio;

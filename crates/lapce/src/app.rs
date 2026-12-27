@@ -1,8 +1,6 @@
 use crate::viewport::OnViewport;
 use floem::style::CustomStylable;
 use floem::ui_events::pointer::PointerButton;
-#[cfg(target_os = "windows")]
-use std::os::windows::process::CommandExt;
 use std::{
     cell::Cell,
     io::{BufReader, IsTerminal, Read, Write},
@@ -407,19 +405,6 @@ impl AppData {
                 .unwrap_or_else(|_| (Size::new(800.0, 600.0), Point::new(0.0, 0.0)));
 
             for dir in dirs {
-                #[cfg(windows)]
-                let workspace_type = if !std::env::var("WSL_DISTRO_NAME")
-                    .unwrap_or_default()
-                    .is_empty()
-                    || !std::env::var("WSL_INTEROP").unwrap_or_default().is_empty()
-                {
-                    LapceWorkspaceType::RemoteWSL(crate::workspace::WslHost {
-                        host: String::new(),
-                    })
-                } else {
-                    LapceWorkspaceType::Local
-                };
-                #[cfg(not(windows))]
                 let workspace_type = LapceWorkspaceType::Local;
 
                 let info = WindowInfo {
@@ -2812,19 +2797,6 @@ fn palette_item(
                     .style(|s| s.align_items(AlignItems::CENTER).max_width_full()),
             )
         }
-        #[cfg(windows)]
-        PaletteItemContent::WslHost { .. } => {
-            let text = item.filter_text;
-            let indices = item.indices;
-            Stack::new().children(
-                focus_text(
-                    move || text.clone(),
-                    move || indices.clone(),
-                    move || config.get().color(LapceColor::EDITOR_FOCUS),
-                )
-                .style(|s| s.align_items(AlignItems::CENTER).max_width_full()),
-            )
-        }
     }
     .style(move |s| {
         s.width_full()
@@ -3681,8 +3653,6 @@ fn workspace_title(workspace: &LapceWorkspace) -> Option<String> {
     Some(match &workspace.kind {
         LapceWorkspaceType::Local => format!("{dir}"),
         LapceWorkspaceType::RemoteSSH(remote) => format!("{dir} [{remote}]"),
-        #[cfg(windows)]
-        LapceWorkspaceType::RemoteWSL(remote) => format!("{dir} [{remote}]"),
     })
 }
 
@@ -4189,8 +4159,6 @@ pub fn launch() {
         let mut args = std::env::args().collect::<Vec<_>>();
         args.push("--wait".to_string());
         let mut cmd = std::process::Command::new(&args[0]);
-        #[cfg(target_os = "windows")]
-        cmd.creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW);
 
         let logs = Directory::logs_directory();
         let output = |name: &str| {
@@ -4257,9 +4225,6 @@ pub fn launch() {
     let db = match LapceDb::new() {
         Ok(db) => Arc::new(db),
         Err(e) => {
-            #[cfg(windows)]
-            logging::error_modal("Error", &format!("Failed to create LapceDb: {e}"));
-
             trace!(TraceLevel::ERROR, "Failed to create LapceDb: {e}");
             std::process::exit(1);
         }
@@ -4436,7 +4401,6 @@ pub fn load_shell_env() {
 
     use tracing::warn;
 
-    #[cfg(not(windows))]
     let shell = match std::env::var("SHELL") {
         Ok(s) => s,
         Err(error) => {
@@ -4449,22 +4413,9 @@ pub fn load_shell_env() {
         }
     };
 
-    #[cfg(windows)]
-    let shell = "powershell";
-
     let mut command = Command::new(shell);
 
-    #[cfg(not(windows))]
     command.args(["--login", "-c", "printenv"]);
-
-    #[cfg(windows)]
-    command.args([
-        "-Command",
-        "Get-ChildItem env: | ForEach-Object { \"{0}={1}\" -f $_.Name, $_.Value }",
-    ]);
-
-    #[cfg(windows)]
-    command.creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW);
 
     let env = match command.output() {
         Ok(output) => String::from_utf8(output.stdout).unwrap_or_default(),

@@ -510,7 +510,7 @@ command = "line_end"
                 "{written}"
             );
             for press in &keymap.key {
-                for os in [Os::Linux, Os::MacOs, Os::Windows] {
+                for os in [Os::Linux, Os::MacOs] {
                     if let Some(wrong) = label_breaks_a_rule(press, os) {
                         panic!("{os:?} {press}: {wrong}");
                     }
@@ -524,7 +524,6 @@ command = "line_end"
         let label = press.label_on(os);
         let (names, separator) = match os {
             Os::MacOs => (["⌃", "⇧", "⌥", "⌘"], ""),
-            Os::Windows => (["Ctrl", "Shift", "Alt", "Windows"], "+"),
             Os::Linux => (["Ctrl", "Shift", "Alt", "Super"], "+"),
         };
         let mut key = label.as_str();

@@ -113,15 +113,6 @@ fn left(
                         })
                     });
                 }
-                #[cfg(windows)]
-                {
-                    menu = menu.item("Connect to WSL Host", |i| {
-                        i.action(move || {
-                            workbench_command
-                                .send(LapceWorkbenchCommand::ConnectWslHost);
-                        })
-                    });
-                }
                 menu
             })
             .style(move |s| {

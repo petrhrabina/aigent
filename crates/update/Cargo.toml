@@ -28,8 +28,5 @@ fs_extra = "1.2.0"
 flate2 = { workspace = true }
 tar    = { workspace = true }
 
-[target.'cfg(target_os = "windows")'.dependencies]
-zip = { version = "0.6.6", default-features = false, features = ["deflate"] }
-
 [features]
 portable = ["language/portable"]

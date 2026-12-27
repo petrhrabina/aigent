@@ -253,14 +253,8 @@ impl Buffer {
             return Ok(Saved::Broken(message));
         }
 
-        // Windows can write the time as the file closes. Elsewhere that of the open file is surely
-        // of this write.
-        let metadata = if cfg!(windows) {
-            drop(f);
-            fs::metadata(&path)
-        } else {
-            f.metadata()
-        };
+        // The time of the file while it is open is surely that of this write.
+        let metadata = f.metadata();
         if let Err(err) = &metadata {
             // The text that was written stands for what is on disk.
             tracing::warn!(
@@ -788,7 +782,6 @@ mod tests {
         assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_kept_copy_is_for_its_owner_alone() {
         use std::os::unix::fs::PermissionsExt;
@@ -859,7 +852,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_file_that_cannot_be_read_after_the_copy_has_none_left_beside_it() {
         use std::os::unix::fs::PermissionsExt;
@@ -936,7 +928,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_link_has_its_copy_beside_the_file() {
         let folder = tempfile::tempdir().unwrap();

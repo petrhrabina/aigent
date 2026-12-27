@@ -71,8 +71,7 @@ fn text(lapce: &Lapce, id: TermId) -> String {
 fn echo(word: &str) -> String {
     let (first, rest) = word.split_at(1);
     // It says that the next letter is no sign of the shell's, and is not written.
-    let escape = if cfg!(windows) { '^' } else { '\\' };
-    format!("echo {first}{escape}{rest}")
+    format!("echo {first}\\{rest}")
 }
 
 /// Clicks into the terminal `id`, types a command, and waits for what the shell writes for it.
@@ -107,23 +106,15 @@ fn paints_what_comes_later(lapce: &mut Lapce, id: TermId, word: &str) {
     assert!(lapce.counts()["paints"].as_u64().unwrap() > 0, "{word}");
 }
 
-#[cfg(unix)]
 fn shells() -> Vec<u32> {
     let mut shells = crate::descendants(std::process::id());
     shells.sort();
     shells
 }
 
-#[cfg(not(unix))]
-fn shells() -> Vec<u32> {
-    Vec::new()
-}
-
 /// Waits for as many shells as there are terminals.
 fn wait_for_shells(lapce: &mut Lapce, count: usize) -> Vec<u32> {
-    if cfg!(unix) {
-        lapce.wait_until(&format!("{count} shells"), || shells().len() == count);
-    }
+    lapce.wait_until(&format!("{count} shells"), || shells().len() == count);
     shells()
 }
 
@@ -202,10 +193,7 @@ pub fn ctrl_w_in_a_panel_closes_no_file() {
     lapce.wait_until_app("the shell's answer", move |lapce| {
         text(lapce, id).contains("kept")
     });
-    // The shell of Windows takes the key as a letter.
-    if cfg!(unix) {
-        assert!(!text(&lapce, id).contains("gone"), "{}", text(&lapce, id));
-    }
+    assert!(!text(&lapce, id).contains("gone"), "{}", text(&lapce, id));
     assert_eq!(terminals(&lapce).0, [[id]]);
     let has_a_txt = |lapce: &mut Lapce| has_node(&lapce.snapshot(), "Tab \"a.txt\"");
     assert!(has_a_txt(&mut lapce), "after the terminal's");
@@ -241,8 +229,7 @@ pub fn a_key_in_an_empty_terminal_panel_starts_the_default_profile() {
     lapce.settle();
     with_first_tab(&mut lapce, |tab| tab.terminal.close_tab(None));
     assert!(terminals(&lapce).0.is_empty());
-    // As the last shell has ended, which Windows is slow to tell, the panel goes, and the
-    // keyboard to the editors.
+    // As the last shell has ended, the panel goes, and the keyboard to the editors.
     lapce.wait_until_app("the shell's end", |lapce| {
         let terminal = PanelKind::Terminal;
         !read_first_tab(lapce, move |tab| tab.panel.is_panel_visible(&terminal))
@@ -260,7 +247,7 @@ pub fn a_key_in_an_empty_terminal_panel_starts_the_default_profile() {
 
 /// Starts a program that waits for its input, as a run or before a debug session.
 fn start(lapce: &mut Lapce, mode: RunDebugMode) -> TermId {
-    let program = if cfg!(windows) { "cmd" } else { "cat" };
+    let program = "cat";
     let toml = format!(
         "[[configs]]\nname = \"waits\"\nprogram = \"{program}\"\n\
          [configs.prelaunch]\nprogram = \"{program}\"\n"

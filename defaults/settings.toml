@@ -75,7 +75,6 @@ line-height = 0
 [terminal.default-profile]
 macos = "default"
 linux = "default"
-windows = "default"
 
 [terminal.profiles]
 default = {}

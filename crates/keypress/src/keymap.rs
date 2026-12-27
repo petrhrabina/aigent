@@ -106,7 +106,6 @@ impl KeyMapPress {
     pub fn label_on(&self, os: Os) -> String {
         let (names, separator) = match os {
             Os::MacOs => (["⌃", "⇧", "⌥", "⌘"], ""),
-            Os::Windows => (["Ctrl", "Shift", "Alt", "Windows"], "+"),
             Os::Linux => (["Ctrl", "Shift", "Alt", "Super"], "+"),
         };
         let key = self.key.label_on(os);
@@ -123,7 +122,6 @@ impl KeyMapPress {
         let text = self.to_string();
         let meta = match os {
             Os::MacOs => "Cmd+",
-            Os::Windows => "Win+",
             Os::Linux => return text,
         };
         if self.mods.contains(Modifiers::META) {
@@ -138,7 +136,6 @@ impl KeyMapPress {
     fn settings_form_on(&self, os: Os) -> String {
         let meta = match os {
             Os::MacOs => "cmd",
-            Os::Windows => "win",
             Os::Linux => "meta",
         };
         let mods = self.mods | self.key.own_modifier();
@@ -222,14 +219,11 @@ impl KeyMapPress {
 pub enum Os {
     Linux,
     MacOs,
-    Windows,
 }
 
 impl Os {
     pub const CURRENT: Os = if cfg!(target_os = "macos") {
         Os::MacOs
-    } else if cfg!(target_os = "windows") {
-        Os::Windows
     } else {
         Os::Linux
     };
@@ -1076,7 +1070,6 @@ mod tests {
         match name {
             "linux" => Os::Linux,
             "macos" => Os::MacOs,
-            "windows" => Os::Windows,
             other => panic!("no OS {other}"),
         }
     }
@@ -1118,7 +1111,7 @@ mod tests {
                 continue;
             }
             let pressed = press(KeyMapKey::Logical(Key::Named(named)));
-            for os in [Os::Linux, Os::MacOs, Os::Windows] {
+            for os in [Os::Linux, Os::MacOs] {
                 // VS Code's usLayoutResolvedKeybinding draws the arrows on macOS.
                 let arrow = match (os, &named) {
                     (Os::MacOs, NamedKey::ArrowLeft) => Some("←"),
@@ -1185,7 +1178,7 @@ mod tests {
             (KeyMapKey::Logical(Key::Named(NamedKey::Copy)), "Copy"),
             (KeyMapKey::Logical(Key::Character("ß".into())), "ß"),
         ] {
-            for os in [Os::Linux, Os::MacOs, Os::Windows] {
+            for os in [Os::Linux, Os::MacOs] {
                 assert_eq!(press(key.clone()).label_on(os), label, "{os:?}");
             }
         }
@@ -1201,7 +1194,6 @@ mod tests {
         ] {
             for (os, label) in [
                 (Os::MacOs, ["⌃", "⇧", "⌥", "⌘"]),
-                (Os::Windows, ["Ctrl", "Shift", "Alt", "Windows"]),
                 (Os::Linux, ["Ctrl", "Shift", "Alt", "Super"]),
             ] {
                 let expected = match key {
@@ -1218,7 +1210,6 @@ mod tests {
                 assert_eq!(held.label_on(os), expected, "{os:?} {written}+{key}");
                 let settings_form = match (os, key) {
                     (Os::MacOs, NamedKey::Meta) => "cmd",
-                    (Os::Windows, NamedKey::Meta) => "win",
                     _ => written,
                 };
                 assert_eq!(
@@ -1253,17 +1244,12 @@ mod tests {
             (Os::MacOs, "meta+shift+p", "cmd+shift+p", true),
             (Os::MacOs, "alt+meta+up", "alt+cmd+up", true),
             (Os::Linux, "meta+shift+up", "shift+meta+up", true),
-            (Os::Windows, "meta+shift+p", "win+shift+p", true),
-            (Os::Windows, "ctrl+alt+meta+k", "ctrl+alt+win+k", true),
             (Os::MacOs, "meta+shift+p", "ctrl+shift+p", false),
-            (Os::Windows, "meta+shift+p", "shift+win+p", true),
             (Os::Linux, "ctrl+alt+meta+k", "ctrl+alt+meta+k", true),
             (Os::Linux, "meta+shift+delete", "shift+meta+delete", true),
-            (Os::Windows, "ctrl+shift+p", "ctrl+shift+p", true),
             (Os::Linux, "ctrl+shift+p", "Ctrl+Shift+P", true),
             (Os::Linux, "ctrl+shift+p", "ctrl+shift", true),
             (Os::Linux, "ctrl+k ctrl+s", "ctrl+k ctrl+s", true),
-            (Os::Windows, "ctrl+shift+p", "alt+p", false),
         ] {
             assert_eq!(
                 binding(written).keys_match_on(query, os),
@@ -1277,11 +1263,6 @@ mod tests {
     fn a_press_is_labelled_as_vscode_labels_it_on_each_os() {
         for (os, written, label) in [
             (Os::MacOs, "meta+shift+p", "⇧⌘P"),
-            (
-                Os::Windows,
-                "ctrl+shift+alt+meta+k",
-                "Ctrl+Shift+Alt+Windows+K",
-            ),
             (Os::Linux, "meta+a", "Super+A"),
         ] {
             let press = KeyMapPress::parse(written).unwrap().remove(0);

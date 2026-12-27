@@ -244,7 +244,6 @@ pub fn run_in_child_with(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let mut child = command.spawn().expect("the test's process starts");
     let output = collect_output(&mut child);
@@ -292,7 +291,6 @@ fn collect_output(child: &mut std::process::Child) -> mpsc::Receiver<String> {
 }
 
 /// The processes descended from `pid`, children first, as `ps` lists them now.
-#[cfg(unix)]
 pub fn descendants(pid: u32) -> Vec<u32> {
     let ps = Command::new("ps")
         .args(["-A", "-o", "pid=,ppid="])
@@ -325,21 +323,17 @@ pub fn descendants(pid: u32) -> Vec<u32> {
 /// Kills `pid`'s descendants: a terminal's shell starts a session of its own, so it leaves the
 /// test's process group, and once the test's process ends it is no longer its descendant.
 pub fn kill_tree(pid: u32) {
-    #[cfg(unix)]
     for descendant in descendants(pid) {
         // SAFETY: kill only sends a signal, to a pid `ps` listed as a descendant just now.
         unsafe {
             libc::kill(descendant as libc::pid_t, libc::SIGKILL);
         }
     }
-    #[cfg(not(unix))]
-    let _ = pid;
 }
 
 /// Kills the test's process and every process in its group: the shells and the Lapce binary it
 /// started.
 fn kill_group(child: &mut std::process::Child) {
-    #[cfg(unix)]
     {
         // SAFETY: kill only sends a signal. The group's id is the child's pid, from
         // `process_group(0)`; the system keeps that id from a new process while any process of
