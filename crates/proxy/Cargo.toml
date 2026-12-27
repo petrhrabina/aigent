@@ -13,12 +13,10 @@ path = "src/proxy.rs"
 
 [dependencies]
 anyhow            = { workspace = true }
-clap              = { workspace = true }
 crossbeam-channel = { workspace = true }
 directories       = { workspace = true }
 git2              = { workspace = true }
 indexmap          = { workspace = true }
-interprocess      = { workspace = true }
 notify            = { workspace = true }
 parking_lot       = { workspace = true }
 regex             = { workspace = true }

@@ -39,7 +39,7 @@ jobs:
           - key: linux
             os: ubuntu-latest
             build: |
-              cargo check -p lapce -p proxy --profile ci --frozen
+              cargo check -p lapce --profile ci --frozen
               cargo test --no-run --profile ci --workspace --frozen --features lapce/test-support
           - key: macos
             os: macos-latest

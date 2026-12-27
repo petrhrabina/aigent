@@ -27,8 +27,7 @@ pub struct AgentConfig {
 
 impl AgentConfig {
     /// The command to start the agent with. An empty `command` is the default program. A `~`
-    /// in the program stays: the proxy expands it, as the home directory of a remote workspace
-    /// is the remote machine's.
+    /// in the program stays: the proxy expands it.
     pub fn agent_command(&self) -> AgentCommand {
         let program = match self.command.trim() {
             "" => DEFAULT_AGENT_COMMAND,

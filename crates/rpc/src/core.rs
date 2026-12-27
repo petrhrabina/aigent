@@ -24,7 +24,6 @@ use crate::{
     disk::DiskStamp,
     file::PathObject,
     plugin::{PluginId, VoltInfo, VoltMetadata},
-    proxy::ProxyStatus,
     source_control::DiffInfo,
     terminal::TermId,
 };
@@ -48,9 +47,6 @@ pub enum FileChanged {
 #[serde(rename_all = "snake_case")]
 #[serde(tag = "method", content = "params")]
 pub enum CoreNotification {
-    ProxyStatus {
-        status: ProxyStatus,
-    },
     OpenFileChanged {
         path: PathBuf,
         content: FileChanged,
@@ -95,9 +91,6 @@ pub enum CoreNotification {
     },
     LspCancel {
         params: CancelParams,
-    },
-    HomeDir {
-        path: PathBuf,
     },
     VoltInstalled {
         volt: VoltMetadata,
@@ -428,10 +421,6 @@ impl CoreRpcHandler {
             path,
             breakpoints,
         });
-    }
-
-    pub fn home_dir(&self, path: PathBuf) {
-        self.notification(CoreNotification::HomeDir { path });
     }
 }
 

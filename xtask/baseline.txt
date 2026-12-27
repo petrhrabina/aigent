@@ -46,6 +46,4 @@ module-cycle workbench panel::source_control_view
 module-cycle workbench panel::terminal_view
 module-cycle workbench panel::view
 module-cycle workbench plugin
-module-cycle workbench proxy
-module-cycle workbench proxy::ssh
 module-cycle workbench window_tab

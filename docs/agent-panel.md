@@ -16,10 +16,7 @@ output. Any ACP agent works; the default is `claude-agent-acp`, the ACP adapter 
 | The owner of the agent | `proxy` (`agent.rs`) | `AgentHost`: one `agent::LocalBackend` per workspace. It starts the agent's process and forwards its events. |
 | The protocol | `acp` | The ACP client: process, pipes, JSON-RPC. |
 
-The agent's process belongs to the proxy, like a terminal's shell. For a remote workspace the
-proxy runs on the remote machine, so the agent does too, next to the files it edits. That
-needs Aigent's own proxy there. Today a remote machine gets the one Lapce releases, which does
-not know the panel's messages.
+The agent's process belongs to the proxy, like a terminal's shell.
 
 ```mermaid
 sequenceDiagram
@@ -60,9 +57,9 @@ Details worth knowing:
 
 - **The command is a setting, so the app sends it.** The proxy has no settings. The model asks
   for a start, `AgentData` adds the command from the settings to the request, and the proxy
-  runs it. The proxy decides two things the app cannot: the folder the agent runs in (the
+  runs it. The proxy decides two things: the folder the agent runs in (the
   workspace it has open, or the home directory without one) and what `~` in the program's
-  path means (the home directory of the machine the proxy is on).
+  path means (the home directory).
 - **Nothing blocks.** `LocalBackend` runs the agent on its own threads; the proxy's dispatcher
   only hands requests over. Events reach the model on the UI thread, in the order they
   happened, through the proxy's notification channel.

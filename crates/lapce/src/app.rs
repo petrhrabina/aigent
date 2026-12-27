@@ -108,10 +108,9 @@ use crate::{
     text_input::TextInputBuilder,
     title::{title, window_controls_view},
     tracing::*,
-    update::ReleaseInfo,
     window::{TabsInfo, WindowData, WindowInfo},
     window_tab::{Focus, WindowMessage, WindowTabData},
-    workspace::{LapceWorkspace, LapceWorkspaceType},
+    workspace::LapceWorkspace,
 };
 
 pub mod crash;
@@ -154,8 +153,8 @@ struct Cli {
     #[clap(long, action)]
     automation: bool,
 
-    /// Make no network request: grammar and query downloads, the update check, the plugin
-    /// registry, plugin installs and the remote proxy download all fail at once.
+    /// Make no network request: grammar and query downloads, the plugin registry
+    /// and plugin installs all fail at once.
     #[clap(long, action)]
     offline: bool,
 
@@ -180,7 +179,6 @@ pub struct AppData {
     pub app_command: Listener<AppCommand>,
     pub app_terminated: RwSignal<bool>,
     /// The latest release information
-    pub latest_release: RwSignal<Arc<Option<ReleaseInfo>>>,
     pub watcher: Arc<notify::RecommendedWatcher>,
     pub tracing_handle: Handle<Targets>,
     pub config: RwSignal<Arc<LapceConfig>>,
@@ -238,7 +236,6 @@ impl AppData {
             window_scale: scope.create_rw_signal(config.ui.scale()),
             app_terminated: scope.create_rw_signal(false),
             watcher: Arc::new(watcher),
-            latest_release: scope.create_rw_signal(Arc::new(None)),
             app_command: Listener::new_empty(scope),
             tracing_handle,
             config: scope.create_rw_signal(Arc::new(config)),
@@ -406,8 +403,6 @@ impl AppData {
                 .unwrap_or_else(|| (Size::new(800.0, 600.0), Point::new(0.0, 0.0)));
 
             for dir in dirs {
-                let workspace_type = LapceWorkspaceType::Local;
-
                 let info = WindowInfo {
                     size,
                     pos,
@@ -415,7 +410,6 @@ impl AppData {
                     tabs: TabsInfo {
                         active_tab: 0,
                         workspaces: vec![LapceWorkspace {
-                            kind: workspace_type,
                             path: Some(dir.path.to_owned()),
                             last_open: 0,
                         }],
@@ -520,7 +514,6 @@ impl AppData {
             app_view_id,
             info,
             self.window_scale,
-            self.latest_release.read_only(),
             self.plugin_paths.clone(),
             self.app_command,
         );
@@ -2426,9 +2419,6 @@ fn palette_item_name(item: &PaletteItem) -> String {
         PaletteItemContent::RunAndDebug { mode, config } => {
             format!("{mode} {}", config.name)
         }
-        PaletteItemContent::ConfirmFileChooserEntry { .. } => {
-            format!("Open {}", item.filter_text)
-        }
         _ => item.filter_text.clone(),
     }
 }
@@ -2712,7 +2702,6 @@ fn palette_item(
         }
         PaletteItemContent::Line { .. }
         | PaletteItemContent::Workspace { .. }
-        | PaletteItemContent::SshHost { .. }
         | PaletteItemContent::Language { .. }
         | PaletteItemContent::LineEnding { .. }
         | PaletteItemContent::ColorTheme { .. }
@@ -2728,71 +2717,6 @@ fn palette_item(
                     move || config.get().color(LapceColor::EDITOR_FOCUS),
                 )
                 .style(|s| s.align_items(AlignItems::CENTER).max_width_full()),
-            )
-        }
-        PaletteItemContent::FileChooserEntry { is_dir, .. } => {
-            let file_name = item.filter_text;
-            let indices = item.indices;
-
-            let (svg_path, svg_color) = (
-                config.get().ui_svg(if *is_dir {
-                    LapceIcons::DIRECTORY_CLOSED
-                } else {
-                    LapceIcons::FILE
-                }),
-                Some(config.get().color(LapceColor::LAPCE_ICON_ACTIVE)),
-            );
-            Stack::new().children(
-                Stack::new()
-                    .children((
-                        Svg::new(move || svg_path.clone()).style(move |s| {
-                            let config = config.get();
-                            let size = config.ui.icon_size() as f32;
-                            let color = svg_color;
-                            s.min_width(size)
-                                .size(size, size)
-                                .margin_right(5.0)
-                                .apply_opt(color, Style::color)
-                        }),
-                        focus_text(
-                            move || file_name.clone(),
-                            move || indices.clone(),
-                            move || config.get().color(LapceColor::EDITOR_FOCUS),
-                        )
-                        .style(|s| s.margin_right(6.0).max_width_full()),
-                    ))
-                    .style(|s| s.align_items(AlignItems::CENTER).max_width_full()),
-            )
-        }
-        PaletteItemContent::ConfirmFileChooserEntry { .. } => {
-            let text = format!("Open {}", item.filter_text);
-            let indices = item.marks().0;
-
-            let (svg_path, svg_color) = (
-                config.get().ui_svg(LapceIcons::ADD),
-                Some(config.get().color(LapceColor::LAPCE_ICON_ACTIVE)),
-            );
-
-            Stack::new().children(
-                Stack::new()
-                    .children((
-                        Svg::new(move || svg_path.clone()).style(move |s| {
-                            let config = config.get();
-                            let size = config.ui.icon_size() as f32;
-                            let color = svg_color;
-                            s.min_width(size)
-                                .size(size, size)
-                                .margin_right(5.0)
-                                .apply_opt(color, Style::color)
-                        }),
-                        focus_text(
-                            move || text.clone(),
-                            move || indices.clone(),
-                            move || config.get().color(LapceColor::EDITOR_FOCUS),
-                        )
-                        .style(|s| s.margin_right(6.0).max_width_full()),
-                    ))
-                    .style(|s| s.align_items(AlignItems::CENTER).max_width_full()),
             )
         }
     }
@@ -3647,11 +3571,12 @@ fn window_tab(window_tab_data: Rc<WindowTabData>) -> impl View {
 
 fn workspace_title(workspace: &LapceWorkspace) -> Option<String> {
     let p = workspace.path.as_ref()?;
-    let dir = p.file_name().unwrap_or(p.as_os_str()).to_string_lossy();
-    Some(match &workspace.kind {
-        LapceWorkspaceType::Local => format!("{dir}"),
-        LapceWorkspaceType::RemoteSSH(remote) => format!("{dir} [{remote}]"),
-    })
+    Some(
+        p.file_name()
+            .unwrap_or(p.as_os_str())
+            .to_string_lossy()
+            .into(),
+    )
 }
 
 fn workspace_tab_header(window_data: WindowData) -> impl View {
@@ -4236,9 +4161,6 @@ pub fn launch() {
         }
     }
 
-    #[cfg(feature = "updater")]
-    crate::update::cleanup();
-
     if let Err(err) = proxy::register_lapce_path() {
         tracing::warn!("the folder of lapce could not be added to PATH: {err:#}");
     }
@@ -4343,39 +4265,6 @@ pub fn launch() {
                     }
                 };
                 send(updated);
-            })
-            .unwrap();
-    }
-
-    #[cfg(feature = "updater")]
-    {
-        let (tx, rx) = sync_channel(1);
-        let notification = ChannelSignal::new(rx);
-        let latest_release = app_data.latest_release;
-        Effect::new(move |_| {
-            if let Some(release) = notification.get() {
-                latest_release.set(Arc::new(Some(release)));
-            }
-        });
-        std::thread::Builder::new()
-            .name("AigentUpdater".to_owned())
-            .spawn(move || {
-                loop {
-                    match crate::update::get_latest_release() {
-                        Ok(release) => {
-                            if let Err(err) = tx.send(release) {
-                                tracing::debug!(
-                                    "a new release is not told, Aigent is closing: \
-                                     {err}"
-                                );
-                                return;
-                            }
-                        }
-                        // Expected offline, in a debug build and while there is no release.
-                        Err(err) => tracing::debug!("no release is known: {err:#}"),
-                    }
-                    std::thread::sleep(std::time::Duration::from_secs(60 * 60));
-                }
             })
             .unwrap();
     }
@@ -4497,7 +4386,7 @@ pub(crate) fn get_socket() -> Result<interprocess::local_socket::LocalSocketStre
     Ok(socket)
 }
 
-pub fn try_open_in_existing_process(
+pub(crate) fn try_open_in_existing_process(
     mut socket: interprocess::local_socket::LocalSocketStream,
     paths: &[PathObject],
 ) -> Result<()> {

@@ -4,7 +4,7 @@ use language::line_ending::LineEnding;
 use lsp_types::SymbolKind;
 use rpc::dap_types::RunDebugConfig;
 
-use app_types::workspace::{LapceWorkspace, SshHost};
+use app_types::workspace::LapceWorkspace;
 use command::{LapceCommand, LapceWorkbenchCommand};
 use debugger::RunDebugMode;
 use editor::location::EditorLocation;
@@ -50,11 +50,6 @@ impl PaletteItem {
                 let name = format!("{mode} {}", config.name).len();
                 parts(name, name + 1..len)
             }
-            PaletteItemContent::ConfirmFileChooserEntry { .. } => {
-                let open = "Open ".len();
-                let marks = self.indices.iter().map(|at| at + open).collect();
-                (marks, Vec::new())
-            }
             _ => (self.indices.clone(), Vec::new()),
         }
     }
@@ -67,14 +62,6 @@ pub enum PaletteItemContent {
     },
     File {
         path: PathBuf,
-        full_path: PathBuf,
-    },
-    FileChooserEntry {
-        path: PathBuf,
-        full_path: PathBuf,
-        is_dir: bool,
-    },
-    ConfirmFileChooserEntry {
         full_path: PathBuf,
     },
     Line {
@@ -102,9 +89,6 @@ pub enum PaletteItemContent {
         name: String,
         container_name: Option<String>,
         location: EditorLocation,
-    },
-    SshHost {
-        host: SshHost,
     },
     RunAndDebug {
         mode: RunDebugMode,
@@ -201,9 +185,5 @@ mod tests {
         };
         let shown = ["Run app", "cargo run"];
         assert_eq!(marked(run, "Run app cargo run", shown), shown);
-        let open = PaletteItemContent::ConfirmFileChooserEntry {
-            full_path: "/home".into(),
-        };
-        assert_eq!(marked(open, "home", ["Open home", ""]), ["home", ""]);
     }
 }

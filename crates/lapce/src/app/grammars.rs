@@ -6,8 +6,23 @@ use std::{
 
 use anyhow::{Context, Result, anyhow};
 use language::directory::Directory;
+use serde::Deserialize;
 
-use crate::{tracing::*, update::ReleaseInfo};
+use crate::tracing::*;
+
+/// A release on GitHub.
+#[derive(Clone, Deserialize)]
+pub(crate) struct ReleaseInfo {
+    tag_name: String,
+    target_commitish: String,
+    assets: Vec<ReleaseAsset>,
+}
+
+#[derive(Clone, Deserialize)]
+struct ReleaseAsset {
+    name: String,
+    browser_download_url: String,
+}
 
 fn get_github_api(url: &str) -> Result<String> {
     let user_agent = format!("Aigent/{}", language::meta::VERSION);

@@ -2835,7 +2835,6 @@ fn opening_another_folder_in_the_window_tab_raises_no_diagnostic() {
         let window = windows.values().next().unwrap();
         window.run_window_command(lapce::command::WindowCommand::SetWorkspace {
             workspace: lapce::workspace::LapceWorkspace {
-                kind: lapce::workspace::LapceWorkspaceType::Local,
                 path: Some(other),
                 last_open: 0,
             },

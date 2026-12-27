@@ -28,7 +28,7 @@ use self::{
     terminal::TerminalConfig,
     ui::UIConfig,
 };
-use app_types::workspace::{LapceWorkspace, LapceWorkspaceType};
+use app_types::workspace::LapceWorkspace;
 
 pub mod agent;
 pub mod color;
@@ -226,14 +226,9 @@ impl LapceConfig {
             config = Self::add_settings_file(config, &path);
         }
 
-        match workspace.kind {
-            LapceWorkspaceType::Local => {
-                if let Some(path) = workspace.path.as_ref() {
-                    let path = path.join("./.lapce/settings.toml");
-                    config = Self::add_settings_file(config, &path);
-                }
-            }
-            LapceWorkspaceType::RemoteSSH(_) => {}
+        if let Some(path) = workspace.path.as_ref() {
+            let path = path.join("./.lapce/settings.toml");
+            config = Self::add_settings_file(config, &path);
         }
 
         config

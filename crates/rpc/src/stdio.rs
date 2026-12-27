@@ -1,70 +1,9 @@
-use std::{
-    io::{self, BufRead, Write},
-    thread,
-};
+use std::io::{self, BufRead, Write};
 
-use crossbeam_channel::{Receiver, Sender};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::{RpcError, RpcMessage, RpcObject};
-
-pub fn stdio_transport<W, R, Req1, Notif1, Resp1, Req2, Notif2, Resp2>(
-    mut writer: W,
-    writer_receiver: Receiver<RpcMessage<Req2, Notif2, Resp2>>,
-    mut reader: R,
-    reader_sender: Sender<RpcMessage<Req1, Notif1, Resp1>>,
-) where
-    W: 'static + Write + Send,
-    R: 'static + BufRead + Send,
-    Req1: 'static + Serialize + DeserializeOwned + Send + Sync,
-    Notif1: 'static + Serialize + DeserializeOwned + Send + Sync,
-    Resp1: 'static + Serialize + DeserializeOwned + Send + Sync,
-    Req2: 'static + Serialize + DeserializeOwned + Send + Sync,
-    Notif2: 'static + Serialize + DeserializeOwned + Send + Sync,
-    Resp2: 'static + Serialize + DeserializeOwned + Send + Sync,
-{
-    thread::spawn(move || {
-        for value in writer_receiver {
-            if let Err(err) = write_msg(&mut writer, value) {
-                // The other side is gone, or the message could not be serialized.
-                tracing::warn!(
-                    "writing an rpc message failed, nothing more is written: {err:#}"
-                );
-                return;
-            };
-        }
-    });
-    thread::spawn(move || {
-        loop {
-            match read_msg(&mut reader) {
-                Ok(Some(msg)) => {
-                    if let Err(err) = reader_sender.send(msg) {
-                        // Whoever took the messages has ended, as at a shutdown.
-                        tracing::debug!(
-                            "nobody takes the rpc messages any more, reading \
-                             ends: {err}"
-                        );
-                        return;
-                    }
-                }
-                Ok(None) => {}
-                // The other side closed its output, as it does when it ends.
-                Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => {
-                    tracing::info!("the other side of the rpc closed: {err}");
-                    return;
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        "reading an rpc message failed, nothing more is read: \
-                         {err:#}"
-                    );
-                    return;
-                }
-            }
-        }
-    });
-}
 
 pub fn write_msg<W, Req, Notif, Resp>(
     out: &mut W,

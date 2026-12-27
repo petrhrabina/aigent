@@ -113,11 +113,6 @@ dim-text = "#A9AFBC"
 "lapce.icon.active" = "$text"
 "lapce.icon.inactive" = "$dim-text"
 
-"lapce.remote.icon" = "$primary-background"
-"lapce.remote.local" = "#74ADE8"
-"lapce.remote.connected" = "#A1C181"
-"lapce.remote.connecting" = "#DEC184"
-"lapce.remote.disconnected" = "#D07277"
 
 "lapce.plugin.name" = "$text"
 "lapce.plugin.description" = "$text"

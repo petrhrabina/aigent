@@ -14,7 +14,6 @@ use lsp_types::{CodeActionOrCommand, Position, WorkspaceEdit};
 use rpc::{
     dap_types::{DapId, RunDebugConfig},
     plugin::{PluginId, VoltID},
-    proxy::ProxyStatus,
     terminal::{TermId, TerminalProfile},
 };
 use serde_json::Value;
@@ -284,10 +283,6 @@ pub enum LapceWorkbenchCommand {
     #[strum(message = "Open Logs Directory")]
     OpenLogsDirectory,
 
-    #[strum(serialize = "open_proxy_directory")]
-    #[strum(message = "Open Proxy Directory")]
-    OpenProxyDirectory,
-
     #[strum(serialize = "open_themes_directory")]
     #[strum(message = "Open Themes Directory")]
     OpenThemesDirectory,
@@ -363,14 +358,6 @@ pub enum LapceWorkbenchCommand {
     #[strum(message = "New File")]
     #[strum(serialize = "new_file")]
     NewFile,
-
-    #[strum(serialize = "connect_ssh_host")]
-    #[strum(message = "Connect to SSH Host")]
-    ConnectSshHost,
-
-    #[strum(serialize = "disconnect_remote")]
-    #[strum(message = "Disconnect From Remote")]
-    DisconnectRemote,
 
     #[strum(message = "Go To Line")]
     #[strum(serialize = "palette.line")]
@@ -563,9 +550,6 @@ pub enum LapceWorkbenchCommand {
     #[strum(serialize = "toggle_inlay_hints")]
     #[strum(message = "Toggle Inlay Hints")]
     ToggleInlayHints,
-
-    #[strum(serialize = "restart_to_update")]
-    RestartToUpdate,
 
     #[strum(serialize = "show_about")]
     #[strum(message = "About Aigent")]
@@ -800,9 +784,6 @@ pub enum InternalCommand {
         /// The editor's `Doc`: its type is defined above this crate, the one that handles the
         /// command takes it back with `downcast`.
         doc: Rc<dyn Any>,
-    },
-    UpdateProxyStatus {
-        status: ProxyStatus,
     },
     DapFrameScopes {
         dap_id: DapId,

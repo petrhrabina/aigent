@@ -35,7 +35,6 @@ keypress           = { workspace = true }
 language           = { workspace = true }
 text_util          = { workspace = true }
 ui                 = { workspace = true }
-update             = { workspace = true }
 proxy              = { workspace = true }
 rpc                = { workspace = true }
 lsp-types          = { workspace = true }
@@ -44,6 +43,7 @@ notify             = { workspace = true }
 rayon              = { workspace = true }
 semver             = { workspace = true }
 settings           = { workspace = true }
+serde              = { workspace = true }
 serde_json         = { workspace = true }
 tar                = { workspace = true }
 tempfile           = { workspace = true }
@@ -65,11 +65,10 @@ libc           = "0.2"
 core-foundation-sys = "0.8.6"
 
 [features]
-default        = ["updater", "vendored-fonts"]
-portable       = ["language/portable", "update/portable"]
+default        = ["vendored-fonts"]
+portable       = ["language/portable"]
 # floem's MCP automation server, started by `--automation`.
 automation     = ["dep:floem_mcp"]
-updater        = []
 # Builds Lapce's app headless, for its integration tests.
 # It also builds `lapce_fake_agent`, the agent the tests of the Agent panel run.
 test-support   = ["db/test-support", "editor/test-support", "dep:acp", "acp/test-support"]

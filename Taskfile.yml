@@ -235,10 +235,10 @@ tasks:
     env:
       MACOSX_DEPLOYMENT_TARGET: '10.11'
     cmds:
-      - cmd: cargo build -p lapce -p proxy --profile release-lto
+      - cmd: cargo build -p lapce --profile release-lto
         if: '[ "{{.UNIVERSAL}}" != true ]'
       - for: [x86_64-apple-darwin, aarch64-apple-darwin]
-        cmd: cargo build -p lapce -p proxy --profile release-lto --target={{.ITEM}}
+        cmd: cargo build -p lapce --profile release-lto --target={{.ITEM}}
         if: '[ "{{.UNIVERSAL}}" = true ]'
       - cmd: >-
           lipo target/x86_64-apple-darwin/release-lto/aigent

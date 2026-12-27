@@ -31,10 +31,6 @@ impl LapceColor {
     pub const LAPCE_ICON_ACTIVE: &'static str = "lapce.icon.active";
     pub const LAPCE_ICON_INACTIVE: &'static str = "lapce.icon.inactive";
 
-    pub const LAPCE_REMOTE_CONNECTED: &'static str = "lapce.remote.connected";
-    pub const LAPCE_REMOTE_CONNECTING: &'static str = "lapce.remote.connecting";
-    pub const LAPCE_REMOTE_DISCONNECTED: &'static str = "lapce.remote.disconnected";
-
     pub const EDITOR_BACKGROUND: &'static str = "editor.background";
     pub const EDITOR_FOREGROUND: &'static str = "editor.foreground";
     pub const EDITOR_DIM: &'static str = "editor.dim";

@@ -146,24 +146,6 @@ impl Directory {
         }
     }
 
-    /// Directory to store proxy executables used on local
-    /// host as well, as ones uploaded to remote host when
-    /// connecting
-    pub fn proxy_directory() -> Option<PathBuf> {
-        if let Some(dir) = Self::data_local_directory() {
-            let dir = dir.join("proxy");
-            if !dir.exists()
-                && let Err(err) = std::fs::create_dir_all(&dir)
-            {
-                tracing::error!(
-                    "the directory {dir:?} could not be created: {err:?}"
-                );
-            }
-            Some(dir)
-        } else {
-            None
-        }
-    }
     /// Get the path to the themes folder
     /// Themes are stored within as individual toml files
     pub fn themes_directory() -> Option<PathBuf> {
@@ -210,22 +192,6 @@ impl Directory {
 
     pub fn local_socket() -> Option<PathBuf> {
         Self::data_local_directory().map(|dir| dir.join("local.sock"))
-    }
-
-    pub fn updates_directory() -> Option<PathBuf> {
-        if let Some(dir) = Self::data_local_directory() {
-            let dir = dir.join("updates");
-            if !dir.exists()
-                && let Err(err) = std::fs::create_dir_all(&dir)
-            {
-                tracing::error!(
-                    "the directory {dir:?} could not be created: {err:?}"
-                );
-            }
-            Some(dir)
-        } else {
-            None
-        }
     }
 
     pub fn queries_directory() -> Option<PathBuf> {
@@ -281,10 +247,8 @@ mod tests {
             ("data", Some(data)),
             ("logs", Directory::logs_directory()),
             ("cache", Directory::cache_directory()),
-            ("proxy", Directory::proxy_directory()),
             ("themes", Directory::themes_directory()),
             ("plugins", Directory::plugins_directory()),
-            ("updates", Directory::updates_directory()),
             ("queries", Directory::queries_directory()),
             ("grammars", Directory::grammars_directory()),
         ] {

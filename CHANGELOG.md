@@ -7,7 +7,6 @@
 - Add file type detection and syntax highlighting for Verilog, SystemVerilog and VHDL
 - Added document highlight for LSPs which support this feature
 - (Un)confirmed state of the editor is properly (re)stored
-- Implemented Folder/File choosing in remotes
 - The file explorer can now be focused with the mouse, and has keybinds for renaming/deleting files
 - Moving a file to the trash closes its tabs, except where they have unsaved text
 - Text on macOS is as thick as in other apps

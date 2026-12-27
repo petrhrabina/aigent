@@ -12,7 +12,6 @@ impl LapceIcons {
     pub const ERROR: &'static str = "error";
     pub const ADD: &'static str = "add";
     pub const CLOSE: &'static str = "close";
-    pub const REMOTE: &'static str = "remote";
     pub(crate) const PROBLEM: &'static str = "error";
     pub const DEBUG: &'static str = "debug";
     pub const DEBUG_BREAKPOINT: &'static str = "debug_breakpoint";

@@ -50,7 +50,6 @@ pub use ::editor::text_input;
 pub use ::ui::viewport;
 pub use ::ui::wave;
 pub use ::ui::web_link;
-pub use ::update;
 pub use ::workbench::title;
 pub mod window;
 pub use ::workbench::window_tab;

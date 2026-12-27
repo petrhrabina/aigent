@@ -1,5 +1,5 @@
 //! The coding agent of the workspace: the proxy owns its process, like the terminals', so it
-//! runs where the files are, also for a remote workspace.
+//! ends with them.
 //!
 //! The Agent panel sends [`AgentRequest`]s; each is handed to a [`LocalBackend`], which runs
 //! the agent on its own threads and never blocks the dispatcher. Everything the agent does goes
@@ -94,8 +94,7 @@ fn home_dir() -> Option<PathBuf> {
 /// The start request as this machine runs it: in the workspace's folder (in `home` without a
 /// workspace), with `~` in the program's path as `home`.
 ///
-/// The app cannot do either: the folder and the home directory of a remote workspace are the
-/// proxy's.
+/// The app does not do it, because the open folder is the proxy's.
 fn start_here(
     mut start: AgentStart,
     workspace: Option<&Path>,

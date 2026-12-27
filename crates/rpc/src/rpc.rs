@@ -19,7 +19,6 @@ pub mod terminal;
 
 pub use parse::{Call, RequestId, RpcObject};
 use serde::{Deserialize, Serialize};
-pub use stdio::stdio_transport;
 
 #[derive(Debug)]
 pub enum RpcMessage<Req, Notif, Resp> {

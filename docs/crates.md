@@ -15,8 +15,8 @@ A crate may depend on crates of its own layer and of the layers below, never on 
 | `agent` | 0 backend | The coding agent without UI: the requests and events between the Agent panel and the owner of the agent (`AgentRequest`, `AgentEvent`), and `LocalBackend`, which runs the agent. See `docs/agent-panel.md`. | `acp` |
 | `rpc` | 0 backend | The messages between the app, the proxy and the plugins. | `agent` |
 | `language` | 0 backend | Buffers, syntax, directories, build metadata. | `rpc` |
-| `proxy` | 0 backend | The proxy process: files, language servers, plugins, terminals, the agent. | `acp`, `agent`, `language`, `rpc` |
-| `app_types` | 1 foundation | Plain data the UI crates share: ids, panel kinds and positions, split enums, `Focus`, `DragContent`, editor locations, `DocContent`, the stored session types (`*Info`), workspaces, breakpoints, icon names, `HoverData`, `ReleaseInfo`, the `tracing` and `Listener` re-exports, and `answer`, which logs a request to the proxy that got no answer. No views. | `language`, `rpc` |
+| `proxy` | 0 backend | The backend of a window tab, on a thread of its own: files, language servers, plugins, terminals, the agent. | `acp`, `agent`, `language`, `rpc` |
+| `app_types` | 1 foundation | Plain data the UI crates share: ids, panel kinds and positions, split enums, `Focus`, `DragContent`, editor locations, `DocContent`, the stored session types (`*Info`), workspaces, breakpoints, icon names, `HoverData`, the `tracing` and `Listener` re-exports, and `answer`, which logs a request to the proxy that got no answer. No views. | `language`, `rpc` |
 | `text_util` | 1 foundation | Fuzzy matching (`fuzzy`) and snippets (`snippet`). No UI. | none |
 | `find` | 1 foundation | The search state of an editor. | `language` |
 | `settings` | 2 base UI | `LapceConfig`, colours, themes, icon themes, SVGs, the settings watcher. Was the `config` module. | `agent`, `app_types`, `language`, `proxy`, `rpc` |
@@ -28,12 +28,11 @@ A crate may depend on crates of its own layer and of the layers below, never on 
 | `common` | 3 domain | `CommonData` and `WindowCommonData`: what the parts of a window tab share. | `app_types`, `command`, `completion`, `find`, `keypress`, `language`, `rpc`, `settings`, `terminal`, `ui` |
 | `db` | 3 domain | What is stored between sessions (`LapceDb`). | `app_types`, `language`, `rpc` |
 | `debugger` | 3 domain | Run and debug processes, DAP data. Was the `debug` module. | `app_types`, `command`, `common`, `rpc` |
-| `update` | 3 domain | Finds, downloads and installs a release. | `app_types`, `language`, `proxy` |
 | `editor` | 3 domain | `Doc`, `EditorData`, `Editors`, the editor views, diffs, diagnostics, text inputs. | `app_types`, `command`, `common`, `completion`, `db`, `find`, `keypress`, `language`, `rpc`, `settings`, `text_util`, `ui` |
 | `agent_ui` | 3 domain | The Agent panel's model and views, written without the app. | `acp`, `agent` |
 | `markdown_view` | 3 domain | Markdown as floem views. | `markdown`, `mermaid` |
 | `terminal_view` | 3 domain | The terminals of a window tab, their data and views. | `app_types`, `command`, `common`, `debugger`, `editor`, `keypress`, `language`, `rpc`, `settings`, `terminal`, `ui` |
-| `workbench` | 4 shell | The window tab: main split, editor tabs, panels, palette, file explorer, source control, plugins, settings and keymap views, status and title bars, the Agent panel, the proxy glue. | `agent_ui`, `app_types`, `command`, `common`, `completion`, `db`, `debugger`, `editor`, `find`, `keypress`, `language`, `markdown`, `markdown_view`, `proxy`, `rpc`, `settings`, `terminal`, `terminal_view`, `text_util`, `ui`, `update` |
+| `workbench` | 4 shell | The window tab: main split, editor tabs, panels, palette, file explorer, source control, plugins, settings and keymap views, status and title bars, the Agent panel, the proxy glue. | `agent_ui`, `app_types`, `command`, `common`, `completion`, `db`, `debugger`, `editor`, `find`, `keypress`, `language`, `markdown`, `markdown_view`, `proxy`, `rpc`, `settings`, `terminal`, `terminal_view`, `text_util`, `ui` |
 | `lapce` | 5 app | `app.rs` (start-up, windows, the top-level views), `window.rs`, the app-level database methods, `test_support.rs`, the binary and the UI tests. | `workbench` and every crate `workbench` depends on |
 
 ## The rules
@@ -128,7 +127,7 @@ remove them.
   `wave`, `web_link`;
 - from `app_types`: `id`, `listener`, `lsp`, `tracing`;
 - from `text_util`: `fuzzy`, `snippet`;
-- whole crates: `command`, `completion`, `find`, `keypress`, `update`, `settings` as `config`,
+- whole crates: `command`, `completion`, `find`, `keypress`, `settings` as `config`,
   `debugger` as `debug`, `completion::inline_completion` as `inline_completion`.
 
 Modules of `lapce` that only re-export, or re-export beside what stayed:
@@ -146,7 +145,7 @@ Modules of `lapce` that only re-export, or re-export beside what stayed:
 Items re-exported at their old place inside the new crates:
 
 - `settings::icon` is `app_types::icon`;
-- `debugger::{LapceBreakpoint, RunDebugMode}`, `update::{ReleaseAsset, ReleaseInfo}`;
+- `debugger::{LapceBreakpoint, RunDebugMode}`;
 - `editor::location` is `app_types::editor_location`; `editor::EditorInfo`,
   `editor::diff::DiffEditorInfo`, `editor::doc::{DocContent, DocHistory, DocInfo,
   offset_within}`;
