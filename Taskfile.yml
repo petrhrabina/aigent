@@ -32,6 +32,9 @@ tasks:
       Profil fastdev: knihovny optimalizované, kód Lapce v debug režimu.
       První překlad trvá několik minut, další jsou rychlé.
       --wait drží Lapce v popředí (log v terminálu), --new otevře vždy nové okno.
+      Do PATH přidá adaptér claude-agent-acp ze sousedního projektu claude-acp (panel Agent).
+    env:
+      PATH: '{{.HOME}}/code/ade/claude-acp/dist-bin:{{.PATH}}'
     cmd: cargo run --profile fastdev --bin lapce -- --wait --new {{.CLI_ARGS}}
 
   build:

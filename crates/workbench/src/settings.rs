@@ -33,8 +33,9 @@ use common::CommonData;
 use editor::{editors::Editors, text_input::TextInputBuilder};
 use keypress::KeyPressFocus;
 use settings::{
-    DropdownInfo, LapceConfig, color::LapceColor, core::CoreConfig,
-    editor::EditorConfig, icon::LapceIcons, terminal::TerminalConfig, ui::UIConfig,
+    DropdownInfo, LapceConfig, agent::AgentConfig, color::LapceColor,
+    core::CoreConfig, editor::EditorConfig, icon::LapceIcons,
+    terminal::TerminalConfig, ui::UIConfig,
 };
 use ui::{
     focus_target::navigable, keyed_stack::keyed_stack, widgets::scroll_handle_style,
@@ -177,6 +178,12 @@ impl SettingsData {
                     &TerminalConfig::FIELDS[..],
                     &TerminalConfig::DESCS[..],
                     into_settings_map(&config.terminal),
+                ),
+                (
+                    "Agent",
+                    &AgentConfig::FIELDS[..],
+                    &AgentConfig::DESCS[..],
+                    into_settings_map(&config.agent),
                 ),
             ] {
                 let pos = cx.create_rw_signal(Point::new(0.0, item_height_accum));
