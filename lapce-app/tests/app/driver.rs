@@ -71,6 +71,9 @@ pub struct MainState {
     lapce: Option<HeadlessMain>,
     /// Set when a stopped Lapce had raised a diagnostic its test did not expect.
     diagnostics_failed: bool,
+    /// Set when a stopped Lapce had logged at ERROR what its test did not expect, or had not
+    /// logged what it did expect.
+    errors_failed: bool,
 }
 
 impl MainState {
@@ -81,6 +84,7 @@ impl MainState {
             mut diagnostics,
             server,
             lapce,
+            expected_errors,
         }) = self.lapce.take()
         else {
             return;
@@ -94,13 +98,40 @@ impl MainState {
         // Before the terminals close: what their shells started is found through them.
         crate::kill_tree(std::process::id());
         lapce.stop();
+        // After the stop, so that what closing logs counts too.
+        let logged = lapce_app::test_support::take_logged_errors();
+        if !test_failed {
+            self.errors_failed |= !logged_as_expected(&logged, &expected_errors);
+        }
     }
+}
+
+/// Whether every line of `logged`, the lines logged at ERROR, has one of the `expected` parts
+/// in it, and every expected part is in a line. Writes what is wrong to standard error.
+fn logged_as_expected(logged: &[String], expected: &[String]) -> bool {
+    let unexpected: Vec<&String> = logged
+        .iter()
+        .filter(|line| !expected.iter().any(|part| line.contains(part.as_str())))
+        .collect();
+    let missing: Vec<&String> = expected
+        .iter()
+        .filter(|part| !logged.iter().any(|line| line.contains(part.as_str())))
+        .collect();
+    for line in &unexpected {
+        eprintln!("logged at ERROR, not expected by the test: {line}");
+    }
+    for part in &missing {
+        eprintln!("expected by the test, not logged at ERROR: {part}");
+    }
+    unexpected.is_empty() && missing.is_empty()
 }
 
 struct HeadlessMain {
     diagnostics: floem::diagnostics::DiagnosticsGuard,
     server: floem_mcp::McpServer,
     lapce: lapce_app::test_support::HeadlessLapce,
+    /// A part of each line the test expects Lapce to log at ERROR.
+    expected_errors: Vec<String>,
 }
 
 /// Runs `test` on a thread of its own while this thread serves the headless app, then exits
@@ -127,7 +158,7 @@ pub fn run_in_this_process(test: &Test) -> ! {
     }
     let passed = worker.join().is_ok();
     crate::kill_tree(std::process::id());
-    let passed = passed && !state.diagnostics_failed;
+    let passed = passed && !state.diagnostics_failed && !state.errors_failed;
     std::process::exit(if passed { 0 } else { 101 });
 }
 
@@ -982,6 +1013,26 @@ impl Lapce {
         })
     }
 
+    /// Expects Lapce to log at ERROR a line with `part` in it before the test ends. A line
+    /// logged at ERROR that no expected part is in fails the test, and so does an expected
+    /// part that is in no line. Headless only: the window backend's log is not checked.
+    pub fn expect_logged_error(&mut self, part: &str) {
+        assert_eq!(
+            self.backend,
+            Backend::Headless,
+            "the log is checked headless only"
+        );
+        let part = part.to_string();
+        on_main(move |state| {
+            state
+                .lapce
+                .as_mut()
+                .expect("Lapce is running")
+                .expected_errors
+                .push(part);
+        });
+    }
+
     /// Expects a floem diagnostic of `kind` before the test ends.
     pub fn expect_diagnostic(&mut self, kind: floem::diagnostics::DiagnosticKind) {
         match self.backend {
@@ -1261,6 +1312,7 @@ fn start_headless(
         diagnostics,
         server,
         lapce,
+        expected_errors: Vec::new(),
     });
     reach
 }

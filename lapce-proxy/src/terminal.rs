@@ -45,8 +45,11 @@ impl TerminalSender {
     }
 
     pub fn send(&self, msg: Msg) {
-        if let Err(err) = self.tx.send(msg) {
-            tracing::error!("{:?}", err);
+        if self.tx.send(msg).is_err() {
+            // The terminal's loop has ended, as it does when its shell exits, and took the
+            // receiver along: there is no one left to tell, which is no error.
+            tracing::debug!("a message for a terminal that has ended is dropped");
+            return;
         }
         if let Err(err) = self.poller.notify() {
             tracing::error!("{:?}", err);
