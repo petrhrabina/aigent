@@ -11,7 +11,6 @@ use app_types::{
     focus::{DragContent, Focus},
     hover::HoverData,
     listener::Listener,
-    update::ReleaseInfo,
     workspace::LapceWorkspace,
 };
 use command::{InternalCommand, LapceCommand, LapceWorkbenchCommand, WindowCommand};
@@ -24,11 +23,7 @@ use floem::{
 };
 use keypress::KeyPressData;
 use language::register::Register;
-use rpc::{
-    RpcError,
-    proxy::{ProxyRpcHandler, ProxyStatus},
-    terminal::TermId,
-};
+use rpc::{RpcError, proxy::ProxyRpcHandler, terminal::TermId};
 use settings::LapceConfig;
 use terminal::event::{TermEvent, TermNotification};
 use ui::focus_target::FocusTargets;
@@ -56,7 +51,6 @@ pub struct CommonData {
     pub ui_line_height: Memo<f64>,
     pub dragging: RwSignal<Option<DragContent>>,
     pub config: ReadSignal<Arc<LapceConfig>>,
-    pub proxy_status: RwSignal<Option<ProxyStatus>>,
     pub mouse_hover_timer: RwSignal<Option<Timer>>,
     pub breakpoints: RwSignal<BTreeMap<PathBuf, BTreeMap<usize, LapceBreakpoint>>>,
     // the current focused view which will receive keyboard events
@@ -122,7 +116,6 @@ pub struct WindowCommonData {
     pub num_window_tabs: Memo<usize>,
     pub window_maximized: RwSignal<bool>,
     pub window_tab_header_height: RwSignal<f64>,
-    pub latest_release: ReadSignal<Arc<Option<ReleaseInfo>>>,
     pub ime_allowed: RwSignal<bool>,
     pub cursor_blink_timer: RwSignal<Option<Timer>>,
     // the value to be update by cursor blinking

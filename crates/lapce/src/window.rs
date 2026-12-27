@@ -5,9 +5,7 @@ pub use common::WindowCommonData;
 use floem::{
     ViewId,
     peniko::kurbo::{Point, Size},
-    reactive::{
-        Memo, ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith,
-    },
+    reactive::{Memo, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
     window::WindowId,
 };
 
@@ -20,7 +18,6 @@ use crate::{
     id::WindowTabId,
     keypress::EventRef,
     listener::Listener,
-    update::ReleaseInfo,
     window_tab::WindowTabData,
     workspace::LapceWorkspace,
 };
@@ -66,7 +63,6 @@ impl WindowData {
         app_view_id: RwSignal<ViewId>,
         info: WindowInfo,
         window_scale: RwSignal<f64>,
-        latest_release: ReadSignal<Arc<Option<ReleaseInfo>>>,
         extra_plugin_paths: Arc<Vec<PathBuf>>,
         app_command: Listener<AppCommand>,
     ) -> Self {
@@ -101,7 +97,6 @@ impl WindowData {
             num_window_tabs,
             window_maximized,
             window_tab_header_height,
-            latest_release,
             ime_allowed,
             cursor_blink_timer,
             hide_cursor,

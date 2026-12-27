@@ -1,6 +1,5 @@
 use std::{
     collections::{BTreeMap, HashSet},
-    env,
     path::Path,
     rc::Rc,
     sync::{Arc, mpsc::channel},
@@ -32,7 +31,6 @@ use language::{
     command::FocusCommand,
     cursor::CursorAffinity,
     directory::Directory,
-    meta,
     mode::{Mode, Modes},
     register::{Clipboard, Register},
 };
@@ -87,7 +85,7 @@ use app_types::{
     session::WorkspaceInfo,
     split::{SplitDirection, SplitMoveDirection},
     tracing::*,
-    workspace::{LapceWorkspace, LapceWorkspaceType},
+    workspace::LapceWorkspace,
 };
 use command::{
     CommandExecuted, CommandKind, InternalCommand, LapceCommand,
@@ -168,7 +166,6 @@ pub struct WindowTabData {
     pub status_height: RwSignal<f64>,
     pub proxy: ProxyData,
     pub set_config: WriteSignal<Arc<LapceConfig>>,
-    pub update_in_progress: RwSignal<bool>,
     pub progresses: RwSignal<IndexMap<ProgressToken, WorkProgress>>,
     pub messages: RwSignal<Vec<WindowMessage>>,
     pub common: Rc<CommonData>,
@@ -313,7 +310,6 @@ impl WindowTabData {
         let workbench_command = Listener::new_empty(cx);
         let internal_command = Listener::new_empty(cx);
         let keypress = cx.create_rw_signal(KeyPressData::new(cx, &config));
-        let proxy_status = cx.create_rw_signal(None);
 
         let (term_tx, term_rx) = channel();
         let (term_notification_tx, term_notification_rx) = channel();
@@ -382,7 +378,6 @@ impl WindowTabData {
             dragging: cx.create_rw_signal(None),
             workbench_size: cx.create_rw_signal(Size::ZERO),
             config,
-            proxy_status,
             mouse_hover_timer: cx.create_rw_signal(None),
             window_origin: cx.create_rw_signal(Point::ZERO),
             breakpoints: cx.create_rw_signal(BTreeMap::new()),
@@ -593,7 +588,6 @@ impl WindowTabData {
             status_height,
             proxy,
             set_config,
-            update_in_progress: cx.create_rw_signal(false),
             progresses: cx.create_rw_signal(IndexMap::new()),
             messages: cx.create_rw_signal(Vec::new()),
             common,
@@ -754,67 +748,55 @@ impl WindowTabData {
 
             // ==== Files / Folders ====
             OpenFolder => {
-                if !self.workspace.kind.is_remote() {
-                    let window_command = self.common.window_common.window_command;
-                    let mut options = FileDialog::new().title("Choose a folder").select_directories();
-                    options = if let Some(parent) = self.workspace.path.as_ref().and_then(|x| x.parent()) {
-                        options.force_starting_directory(parent)
-                    } else {
-                        options
-                    };
-                    options.open(move |file| {
-                        if let Some(file) = file {
-                            let workspace = LapceWorkspace {
-                                kind: LapceWorkspaceType::Local,
-                                path: Some(if let Some(path) = file.paths().last().cloned() {
-                                    path
-                                } else {
-                                    tracing::warn!("the file dialog gave no path, no folder is opened");
-                                    return;
-                                }),
-                                last_open: std::time::SystemTime::now()
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .unwrap()
-                                    .as_secs(),
-                            };
-                            window_command
-                                .send(WindowCommand::SetWorkspace { workspace });
-                        }
-                    });
+                let window_command = self.common.window_common.window_command;
+                let mut options = FileDialog::new().title("Choose a folder").select_directories();
+                options = if let Some(parent) = self.workspace.path.as_ref().and_then(|x| x.parent()) {
+                    options.force_starting_directory(parent)
                 } else {
-                    self.palette.run(PaletteKind::FileChooser);
-                }
+                    options
+                };
+                options.open(move |file| {
+                    if let Some(file) = file {
+                        let workspace = LapceWorkspace {
+                            path: Some(if let Some(path) = file.paths().last().cloned() {
+                                path
+                            } else {
+                                tracing::warn!("the file dialog gave no path, no folder is opened");
+                                return;
+                            }),
+                            last_open: std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap()
+                                .as_secs(),
+                        };
+                        window_command
+                            .send(WindowCommand::SetWorkspace { workspace });
+                    }
+                });
             }
             CloseFolder => {
-                if !self.workspace.kind.is_remote() {
-                    let window_command = self.common.window_common.window_command;
-                    let workspace = LapceWorkspace {
-                        kind: LapceWorkspaceType::Local,
-                        path: None,
-                        last_open: 0,
-                    };
-                    window_command.send(WindowCommand::SetWorkspace { workspace });
-                }
+                let window_command = self.common.window_common.window_command;
+                let workspace = LapceWorkspace {
+                    path: None,
+                    last_open: 0,
+                };
+                window_command.send(WindowCommand::SetWorkspace { workspace });
             }
             OpenFile => {
-                if !self.workspace.kind.is_remote() {
-                    let internal_command = self.common.internal_command;
-                    let options = FileDialog::new().title("Choose a file");
-                    options.open(move |file| {
-                        if let Some(file) = file {
-                            internal_command.send(InternalCommand::OpenFile {
-                                path: if let Some(path) = file.paths().last().cloned() {
-                                    path
-                                } else {
-                                    tracing::warn!("the file dialog gave no path, no file is opened");
-                                    return;
-                                },
-                            })
-                        }
-                    });
-                } else { // TODO: Force only choosing files?
-                    self.palette.run(PaletteKind::FileChooser);
-                }
+                let internal_command = self.common.internal_command;
+                let options = FileDialog::new().title("Choose a file");
+                options.open(move |file| {
+                    if let Some(file) = file {
+                        internal_command.send(InternalCommand::OpenFile {
+                            path: if let Some(path) = file.paths().last().cloned() {
+                                path
+                            } else {
+                                tracing::warn!("the file dialog gave no path, no file is opened");
+                                return;
+                            },
+                        })
+                    }
+                });
             }
             NewFile => {
                 self.main_split.new_file();
@@ -936,11 +918,6 @@ impl WindowTabData {
             }
             OpenLogsDirectory => {
                 if let Some(dir) = Directory::logs_directory() {
-                    open_uri(&dir);
-                }
-            }
-            OpenProxyDirectory => {
-                if let Some(dir) = Directory::proxy_directory() {
                     open_uri(&dir);
                 }
             }
@@ -1135,22 +1112,6 @@ impl WindowTabData {
                     self.panel.show_panel(&PanelKind::Terminal);
                 }
                 self.common.focus.set(Focus::Panel(PanelKind::Terminal));
-            }
-
-            // ==== Remote ====
-            ConnectSshHost => {
-                self.palette.run(PaletteKind::SshHost);
-            }
-            DisconnectRemote => {
-                self.common.window_common.window_command.send(
-                    WindowCommand::SetWorkspace {
-                        workspace: LapceWorkspace {
-                            kind: LapceWorkspaceType::Local,
-                            path: None,
-                            last_open: 0,
-                        },
-                    },
-                );
             }
 
             // ==== Palette Commands ====
@@ -1398,52 +1359,6 @@ impl WindowTabData {
             }
 
             // ==== Updating ====
-            RestartToUpdate => {
-                if let Some(release) = self
-                    .common
-                    .window_common
-                    .latest_release
-                    .get_untracked()
-                    .as_ref()
-                {
-                    let release = release.clone();
-                    let update_in_progress = self.update_in_progress;
-                    let process_path = env::current_exe()
-                        .inspect_err(|err| {
-                            tracing::warn!(
-                                "Aigent is not updated, its own path is not known: {err}"
-                            );
-                        })
-                        .ok();
-                    if release.version != *meta::VERSION
-                        && let Some(process_path) = process_path {
-                            update_in_progress.set(true);
-                            let send = self.common.scope.create_sender(move |_started| {
-                                    update_in_progress.set(false);
-                                },
-                            );
-                            std::thread::Builder::new().name("RestartToUpdate".to_owned()).spawn(move || {
-                                let do_update = || -> anyhow::Result<()> {
-                                    let src =
-                                        update::download_release(&release)?;
-
-                                    let path =
-                                        update::extract(&src, &process_path)?;
-
-                                    update::restart(&path)?;
-
-                                    Ok(())
-                                };
-
-                                if let Err(err) = do_update() {
-                                    tracing::warn!("updating to {} failed: {err:#}", release.version);
-                                }
-
-                                send(false);
-                            }).unwrap();
-                        }
-                }
-            }
 
             // ==== Movement ====
             #[cfg(target_os = "macos")]
@@ -1993,9 +1908,6 @@ impl WindowTabData {
                     self.main_split.save_scratch_doc(doc);
                 }
             }
-            InternalCommand::UpdateProxyStatus { status } => {
-                self.common.proxy_status.set(Some(status));
-            }
             InternalCommand::DapFrameScopes { dap_id, frame_id } => {
                 self.terminal.dap_frame_scopes(dap_id, frame_id);
             }
@@ -2088,9 +2000,6 @@ impl WindowTabData {
     fn handle_core_notification(&self, rpc: &CoreNotification) {
         let cx = self.scope;
         match rpc {
-            CoreNotification::ProxyStatus { status } => {
-                self.common.proxy_status.set(Some(status.to_owned()));
-            }
             CoreNotification::DiffInfo { diff } => {
                 self.source_control.branch.set(diff.head.clone());
                 self.source_control
@@ -3025,7 +2934,6 @@ impl WindowTabData {
             self.common.window_common.window_command.send(
                 WindowCommand::NewWorkspaceTab {
                     workspace: LapceWorkspace {
-                        kind: self.workspace.kind.clone(),
                         path: Some(folder.path.clone()),
                         last_open: 0,
                     },

@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use super::plugin::VoltID;
 use crate::{
-    RequestId, RpcError, RpcMessage,
+    RequestId, RpcError,
     buffer::BufferId,
     dap_types::{self, DapId, RunDebugConfig, SourceBreakpoint, ThreadId},
     disk::{DiskStamp, Overwrite},
@@ -42,13 +42,6 @@ pub enum ProxyRpc {
     Request(RequestId, ProxyRequest),
     Notification(ProxyNotification),
     Shutdown,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub enum ProxyStatus {
-    Connecting,
-    Connected,
-    Disconnected,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -554,8 +547,6 @@ pub enum ProxyResponse {
         highlights: Option<Vec<DocumentHighlight>>,
     },
 }
-
-pub type ProxyMessage = RpcMessage<ProxyRequest, ProxyNotification, ProxyResponse>;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReadDirResponse {

@@ -19,8 +19,6 @@ Co bylo při přestavbě Lapce na Aigent rozhodnuto bez uživatele, a proč. Co 
 
 - **Panel Agent je vpravo nahoře**, stejně jako v Zedu. Jde přesunout jako ostatní panely.
 - **Agent se při ukončení aplikace jen požádá o konec.** Aplikace na něj nečeká.
-- **Aktualizace se hledají ve vydáních `petrhrabina/aigent`.** S adresou Lapce by se vydaný Aigent přepsal na Lapce.
-- **Na vzdáleném stroji (SSH) běží proxy z vydání Lapce**, protože Aigent vlastní vydání nemá. Ta zprávy panelu Agent nezná, takže panel tam nemůže fungovat (vyzkoušené to není).
 - **`.app` se podepisuje ad hoc**, tedy bez certifikátu. Pro vydání se zadá `CODESIGN_IDENTITY`.
 
 ## CI a postup

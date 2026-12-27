@@ -15,6 +15,5 @@ pub mod panel;
 pub mod session;
 pub mod split;
 pub mod tracing;
-pub mod update;
 pub mod window;
 pub mod workspace;

@@ -65,8 +65,7 @@ document has one preview: asking again brings the one it has to the front and fo
   restart it looks for the old path.
 - An untitled document's preview is restored only together with an editor of that document.
 - Relative links and images in a document that has no folder (an untitled one, a hover, a
-  plugin's README), `data:` images, and images of a remote workspace, whose files are not on
-  this machine.
+  plugin's README), and `data:` images.
 - A selection across several blocks, as `markdown_view` documents.
 - Remote images are not cached between tabs or sessions, and nothing is fetched when Aigent runs
   offline.

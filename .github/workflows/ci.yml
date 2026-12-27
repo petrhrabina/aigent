@@ -112,7 +112,7 @@ jobs:
       # The tests build with `test-support`; this checks that Lapce compiles without it.
       - name: Check the build without the test features
         if: matrix.shard == '0/4'
-        run: cargo check -p lapce -p proxy --profile ci --frozen
+        run: cargo check -p lapce --profile ci --frozen
 
       - name: Run tests
         env:

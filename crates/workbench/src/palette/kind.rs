@@ -6,14 +6,12 @@ use command::LapceWorkbenchCommand;
 pub enum PaletteKind {
     PaletteHelp,
     File,
-    FileChooser,
     Line,
     Command,
     Workspace,
     Reference,
     DocumentSymbol,
     WorkspaceSymbol,
-    SshHost,
     RunAndDebug,
     ColorTheme,
     IconTheme,
@@ -38,9 +36,7 @@ impl PaletteKind {
             PaletteKind::Command => ":",
             PaletteKind::TerminalProfile => "<",
             PaletteKind::File
-            | PaletteKind::FileChooser
             | PaletteKind::Reference
-            | PaletteKind::SshHost
             | PaletteKind::RunAndDebug
             | PaletteKind::ColorTheme
             | PaletteKind::IconTheme
@@ -80,12 +76,10 @@ impl PaletteKind {
             PaletteKind::Workspace => Some(LapceWorkbenchCommand::PaletteWorkspace),
             PaletteKind::Command => Some(LapceWorkbenchCommand::PaletteCommand),
             PaletteKind::File => Some(LapceWorkbenchCommand::Palette),
-            PaletteKind::FileChooser => None,
             PaletteKind::HelpAndFile => {
                 Some(LapceWorkbenchCommand::PaletteHelpAndFile)
             }
             PaletteKind::Reference => None, // InternalCommand::PaletteReferences
-            PaletteKind::SshHost => Some(LapceWorkbenchCommand::ConnectSshHost),
             PaletteKind::RunAndDebug => {
                 Some(LapceWorkbenchCommand::PaletteRunAndDebug)
             }
@@ -117,9 +111,7 @@ impl PaletteKind {
     pub(crate) fn get_input<'a>(&self, input: &'a str) -> &'a str {
         match self {
             PaletteKind::File
-            | PaletteKind::FileChooser
             | PaletteKind::Reference
-            | PaletteKind::SshHost
             | PaletteKind::RunAndDebug
             | PaletteKind::ColorTheme
             | PaletteKind::IconTheme

@@ -200,7 +200,6 @@ const SHELL_SETTINGS: &str = r#"
 [terminal.default-profile]
 macos = "test"
 linux = "test"
-freebsd = "test"
 
 [terminal.profiles.test]
 command = "/bin/sh"

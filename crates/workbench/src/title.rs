@@ -4,35 +4,25 @@ use floem::{
     ParentView, View,
     event::listener,
     menu::Menu,
-    peniko::Color,
-    reactive::{Memo, ReadSignal, RwSignal, SignalGet, SignalUpdate, SignalWith},
-    style::{AlignItems, CursorStyle, JustifyContent},
+    reactive::{Memo, ReadSignal, RwSignal, SignalGet, SignalUpdate},
+    style::{AlignItems, JustifyContent},
     views::{Decorators, DragWindowArea, Empty, Label, Stack, Svg},
     window::Window,
 };
-use language::{
-    command::{EditCommand, FocusCommand},
-    meta,
-};
-use rpc::proxy::ProxyStatus;
+use language::command::{EditCommand, FocusCommand};
 
 use crate::{main_split::MainSplitData, window_tab::WindowTabData};
-use app_types::{
-    listener::Listener, update::ReleaseInfo, workspace::LapceWorkspace,
-};
+use app_types::{listener::Listener, workspace::LapceWorkspace};
 use command::{CommandKind, LapceCommand, LapceWorkbenchCommand, WindowCommand};
 use settings::{LapceConfig, color::LapceColor, icon::LapceIcons};
-use ui::widgets::{clickable_icon, not_clickable_icon, tooltip_label};
+use ui::widgets::{clickable_icon, not_clickable_icon};
 
 fn left(
-    workspace: Arc<LapceWorkspace>,
     lapce_command: Listener<LapceCommand>,
     workbench_command: Listener<LapceWorkbenchCommand>,
     config: ReadSignal<Arc<LapceConfig>>,
-    proxy_status: RwSignal<Option<ProxyStatus>>,
     num_window_tabs: Memo<usize>,
 ) -> impl View {
-    let is_local = workspace.kind.is_local();
     let is_macos = cfg!(target_os = "macos");
     Stack::new()
         .children((
@@ -69,85 +59,6 @@ fn left(
                 s.margin_left(4.0)
                     .margin_right(6.0)
                     .apply_if(is_macos, |s| s.hide())
-            }),
-            tooltip_label(
-                config,
-                Stack::new().children(
-                    Svg::new(move || config.get().ui_svg(LapceIcons::REMOTE)).style(
-                        move |s| {
-                            let config = config.get();
-                            let size =
-                                (config.ui.icon_size() as f32 + 2.0).min(30.0);
-                            s.size(size, size).color(if is_local {
-                                config.color(LapceColor::LAPCE_ICON_ACTIVE)
-                            } else {
-                                match proxy_status.get() {
-                                    Some(_) => Color::WHITE,
-                                    None => {
-                                        config.color(LapceColor::LAPCE_ICON_ACTIVE)
-                                    }
-                                }
-                            })
-                        },
-                    ),
-                ),
-                || "Connect to Remote",
-            )
-            .popout_menu(move || {
-                #[allow(unused_mut)]
-                let mut menu = Menu::new().item("Connect to SSH Host", |i| {
-                    i.action(move || {
-                        workbench_command
-                            .send(LapceWorkbenchCommand::ConnectSshHost);
-                    })
-                });
-                if !is_local
-                    && proxy_status.get().is_some_and(|p| {
-                        matches!(p, ProxyStatus::Connecting | ProxyStatus::Connected)
-                    })
-                {
-                    menu = menu.item("Disconnect remote", |i| {
-                        i.action(move || {
-                            workbench_command
-                                .send(LapceWorkbenchCommand::DisconnectRemote);
-                        })
-                    });
-                }
-                menu
-            })
-            .style(move |s| {
-                let config = config.get();
-                let color = if is_local {
-                    Color::TRANSPARENT
-                } else {
-                    match proxy_status.get() {
-                        Some(ProxyStatus::Connected) => {
-                            config.color(LapceColor::LAPCE_REMOTE_CONNECTED)
-                        }
-                        Some(ProxyStatus::Connecting) => {
-                            config.color(LapceColor::LAPCE_REMOTE_CONNECTING)
-                        }
-                        Some(ProxyStatus::Disconnected) => {
-                            config.color(LapceColor::LAPCE_REMOTE_DISCONNECTED)
-                        }
-                        None => Color::TRANSPARENT,
-                    }
-                };
-                s.height_full()
-                    .padding_horiz(10.0)
-                    .items_center()
-                    .background(color)
-                    .hover(|s| {
-                        s.cursor(CursorStyle::Pointer).background(
-                            config.color(LapceColor::PANEL_HOVERED_BACKGROUND),
-                        )
-                    })
-                    .active(|s| {
-                        s.cursor(CursorStyle::Pointer).background(
-                            config
-                                .color(LapceColor::PANEL_HOVERED_ACTIVE_BACKGROUND),
-                        )
-                    })
             }),
             DragWindowArea::new()
                 .children(Empty::new())
@@ -335,34 +246,17 @@ fn middle(
 fn right(
     window_command: Listener<WindowCommand>,
     workbench_command: Listener<LapceWorkbenchCommand>,
-    latest_release: ReadSignal<Arc<Option<ReleaseInfo>>>,
-    update_in_progress: RwSignal<bool>,
     num_window_tabs: Memo<usize>,
     window_maximized: RwSignal<bool>,
     config: ReadSignal<Arc<LapceConfig>>,
 ) -> impl View {
-    let latest_version = Memo::new(move |_| {
-        let latest_release = latest_release.get();
-        let latest_version =
-            latest_release.as_ref().as_ref().map(|r| r.version.clone());
-        if latest_version.is_some()
-            && latest_version.as_deref() != Some(meta::VERSION)
-        {
-            latest_version
-        } else {
-            None
-        }
-    });
-
-    let has_update = move || latest_version.with(|v| v.is_some());
-
     Stack::new()
         .children((
             DragWindowArea::new()
                 .children(Empty::new())
                 .style(|s| s.height_full().flex_basis(0.0).flex_grow(1.0f32)),
             Stack::new()
-                .children((
+                .children(
                     not_clickable_icon(
                         || LapceIcons::SETTINGS,
                         || false,
@@ -394,34 +288,11 @@ fn right(
                             })
                             .item("Open Theme Color Settings", |i| {
                                 i.action(move || {
-                                    workbench_command
-                                .send(LapceWorkbenchCommand::OpenThemeColorSettings)
+                                    workbench_command.send(
+                                    LapceWorkbenchCommand::OpenThemeColorSettings,
+                                )
                                 })
                             })
-                            .separator()
-                            .item(
-                                match latest_version.get_untracked() {
-                                    Some(v)
-                                        if update_in_progress.get_untracked() =>
-                                    {
-                                        format!("Update in progress ({v})")
-                                    }
-                                    Some(v) => format!("Restart to update ({v})"),
-                                    None => "No update available".to_string(),
-                                },
-                                |i| {
-                                    if latest_version.get_untracked().is_some()
-                                        && !update_in_progress.get_untracked()
-                                    {
-                                        i.action(move || {
-                                            workbench_command
-                                        .send(LapceWorkbenchCommand::RestartToUpdate)
-                                        })
-                                    } else {
-                                        i.enabled(false)
-                                    }
-                                },
-                            )
                             .separator()
                             .item("About Aigent", |i| {
                                 i.action(move || {
@@ -430,26 +301,7 @@ fn right(
                                 })
                             })
                     }),
-                    Stack::new()
-                        .children(Label::new(|| "1".to_string()).style(move |s| {
-                            let config = config.get();
-                            s.font_size(10.0)
-                                .color(config.color(LapceColor::EDITOR_BACKGROUND))
-                                .border_radius(100.0)
-                                .margin_left(5.0)
-                                .margin_top(10.0)
-                                .background(config.color(LapceColor::EDITOR_CARET))
-                        }))
-                        .style(move |s| {
-                            let has_update = has_update();
-                            s.absolute()
-                                .size_full()
-                                .justify_end()
-                                .items_end()
-                                .pointer_events_none()
-                                .apply_if(!has_update, |s| s.hide())
-                        }),
-                ))
+                )
                 .style(move |s| s.margin_horiz(6.0).items_center()),
             window_controls_view(
                 window_command,
@@ -473,23 +325,13 @@ pub fn title(window_tab_data: Rc<WindowTabData>) -> impl View {
     let lapce_command = window_tab_data.common.lapce_command;
     let workbench_command = window_tab_data.common.workbench_command;
     let window_command = window_tab_data.common.window_common.window_command;
-    let latest_release = window_tab_data.common.window_common.latest_release;
-    let proxy_status = window_tab_data.common.proxy_status;
     let num_window_tabs = window_tab_data.common.window_common.num_window_tabs;
     let window_maximized = window_tab_data.common.window_common.window_maximized;
     let title_height = window_tab_data.title_height;
-    let update_in_progress = window_tab_data.update_in_progress;
     let config = window_tab_data.common.config;
     Stack::new()
         .children((
-            left(
-                workspace.clone(),
-                lapce_command,
-                workbench_command,
-                config,
-                proxy_status,
-                num_window_tabs,
-            ),
+            left(lapce_command, workbench_command, config, num_window_tabs),
             middle(
                 workspace,
                 window_tab_data.main_split.clone(),
@@ -499,8 +341,6 @@ pub fn title(window_tab_data: Rc<WindowTabData>) -> impl View {
             right(
                 window_command,
                 workbench_command,
-                latest_release,
-                update_in_progress,
                 num_window_tabs,
                 window_maximized,
                 config,

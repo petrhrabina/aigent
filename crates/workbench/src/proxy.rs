@@ -1,7 +1,6 @@
 use std::{
     collections::HashMap,
     path::PathBuf,
-    process::Command,
     sync::{
         Arc, Mutex, Weak,
         atomic::{AtomicU64, Ordering},
@@ -17,16 +16,12 @@ use proxy::dispatch::Dispatcher;
 use rpc::{
     core::{CoreHandler, CoreNotification, CoreRpcHandler},
     plugin::VoltID,
-    proxy::{PendingHook, ProxyRpcHandler, ProxyStatus},
+    proxy::{PendingHook, ProxyRpcHandler},
     terminal::TermId,
 };
 
-use self::{remote::start_remote, ssh::SshRemote};
-use app_types::workspace::{LapceWorkspace, LapceWorkspaceType};
+use app_types::workspace::LapceWorkspace;
 use terminal::event::TermEvent;
-
-mod remote;
-mod ssh;
 
 pub struct Proxy {
     pub tx: Sender<Notice>,
@@ -132,34 +127,9 @@ pub fn new_proxy(
         std::thread::Builder::new()
             .name("ProxyRpcHandler".to_owned())
             .spawn(move || {
-                core_rpc.notification(CoreNotification::ProxyStatus {
-                    status: ProxyStatus::Connecting,
-                });
-                match &workspace.kind {
-                    LapceWorkspaceType::Local => {
-                        let core_rpc = core_rpc.clone();
-                        let proxy_rpc = proxy_rpc.clone();
-                        let mut dispatcher = Dispatcher::new(core_rpc, proxy_rpc);
-                        let proxy_rpc = dispatcher.proxy_rpc.clone();
-                        proxy_rpc.mainloop(&mut dispatcher);
-                    }
-                    LapceWorkspaceType::RemoteSSH(remote) => {
-                        if let Err(e) = start_remote(
-                            SshRemote {
-                                ssh: remote.clone(),
-                            },
-                            core_rpc.clone(),
-                            proxy_rpc.clone(),
-                        ) {
-                            tracing::warn!(
-                                "the proxy on the remote host did not start: {e:#}"
-                            );
-                        }
-                    }
-                }
-                core_rpc.notification(CoreNotification::ProxyStatus {
-                    status: ProxyStatus::Disconnected,
-                });
+                let mut dispatcher = Dispatcher::new(core_rpc, proxy_rpc);
+                let proxy_rpc = dispatcher.proxy_rpc.clone();
+                proxy_rpc.mainloop(&mut dispatcher);
             })
             .unwrap();
     }
@@ -176,9 +146,6 @@ pub fn new_proxy(
                     pending,
                 };
                 core_rpc.mainloop(&mut proxy);
-                core_rpc.notification(CoreNotification::ProxyStatus {
-                    status: ProxyStatus::Disconnected,
-                });
             })
             .unwrap()
     };
@@ -226,10 +193,6 @@ impl CoreHandler for Proxy {
     }
 }
 
-pub(crate) fn new_command(program: &str) -> Command {
-    Command::new(program)
-}
-
 #[cfg(test)]
 mod tests {
     use std::{
@@ -247,7 +210,6 @@ mod tests {
     };
     use rpc::{
         core::{CoreHandler, CoreNotification},
-        proxy::ProxyStatus,
         terminal::TermId,
     };
 
@@ -290,11 +252,8 @@ mod tests {
                 Box::new(Token(made.clone()))
             }),
         };
-        let status = || CoreNotification::ProxyStatus {
-            status: ProxyStatus::Connected,
-        };
-        proxy.handle_notification(status());
-        proxy.handle_notification(status());
+        proxy.handle_notification(CoreNotification::WorkspaceFileChange);
+        proxy.handle_notification(CoreNotification::WorkspaceFileChange);
         let received = live.load(Ordering::SeqCst);
         let applied = rx.recv().unwrap();
         let copy = applied.clone();

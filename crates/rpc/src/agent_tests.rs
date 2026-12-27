@@ -1,4 +1,4 @@
-//! The messages of the Agent panel as a remote proxy gets and sends them: JSON, one a line.
+//! The messages of the Agent panel as the proxy gets and sends them, in JSON.
 
 use acp::{AgentCommand, ContentBlock, Event, ExitStatus, SessionId};
 use agent::{AgentEvent, AgentRequest, AgentStart};

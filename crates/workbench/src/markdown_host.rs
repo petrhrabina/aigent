@@ -466,10 +466,7 @@ fn follow_link(
                 .send(InternalCommand::OpenWebUri { uri });
         }
         LinkAction::OpenFile { path, place } => {
-            // On this machine a missing file is known to be missing; a remote workspace's files
-            // are not here to look at.
-            let local = common.workspace.kind.is_local();
-            if local && !path.is_file() {
+            if !path.is_file() {
                 tracing::debug!(
                     "markdown link {destination:?}: {} is not a file",
                     path.display()
@@ -479,9 +476,7 @@ fn follow_link(
             let line = match place {
                 FilePlace::None => None,
                 FilePlace::Line(line) => Some(line),
-                FilePlace::Anchor(anchor) => {
-                    anchor_line_in_file(&path, &anchor, local)
-                }
+                FilePlace::Anchor(anchor) => anchor_line_in_file(&path, &anchor),
             };
             common
                 .internal_command
@@ -503,9 +498,9 @@ fn follow_link(
     }
 }
 
-/// The line of the heading `anchor` in the Markdown file at `path`, if it can be read here.
-fn anchor_line_in_file(path: &Path, anchor: &str, local: bool) -> Option<usize> {
-    if !local || !is_markdown_path(path) {
+/// The line of the heading `anchor` in the Markdown file at `path`.
+fn anchor_line_in_file(path: &Path, anchor: &str) -> Option<usize> {
+    if !is_markdown_path(path) {
         return None;
     }
     match std::fs::read_to_string(path) {
