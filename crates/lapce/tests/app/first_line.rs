@@ -840,7 +840,7 @@ fn places(lapce: &Lapce) -> Vec<(usize, f64)> {
 /// The place kept from when a file was closed is for an editor that is made anew.
 pub fn a_file_that_is_open_and_is_opened_again_keeps_its_place() {
     let mut lapce = start(false);
-    // The list of open editors has the name as well.
+    // The tab has the name as well.
     let click = |lapce: &mut Lapce| {
         let outline = lapce.snapshot();
         let item = find_node(&outline, "TreeItem \"a.txt\"").and_then(bounds);
