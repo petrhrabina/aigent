@@ -234,6 +234,7 @@ impl CoreRpcHandler {
         if let Err(err) = self.tx.send(CoreRpc::Request(id, request)) {
             tracing::error!("{:?}", err);
         }
+        // The sender was dropped without an answer: the error tells the caller.
         rx.recv().unwrap_or_else(|_| {
             Err(RpcError {
                 code: 0,

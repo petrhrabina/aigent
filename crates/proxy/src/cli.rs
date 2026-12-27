@@ -16,6 +16,8 @@ pub enum PathObjectType {
 }
 
 pub fn parse_file_line_column(path: &str) -> Result<PathObject, Error> {
+    // A path that cannot be made canonical here or below is one that does not exist yet,
+    // which lapce opens as a new file: no error.
     if let Ok(path) = PathBuf::from(path).canonicalize() {
         return Ok(PathObject {
             is_dir: path.is_dir(),
@@ -24,7 +26,13 @@ pub fn parse_file_line_column(path: &str) -> Result<PathObject, Error> {
         });
     }
 
-    let pwd = std::env::current_dir().unwrap_or_default();
+    let pwd = std::env::current_dir().unwrap_or_else(|err| {
+        tracing::warn!(
+            "the current directory is not known, {path:?} is taken as it is: \
+             {err:#}"
+        );
+        PathBuf::new()
+    });
 
     let mut splits = path.rsplit(':').peekable();
     let (path, linecol) = if let Some(first_rhs) =

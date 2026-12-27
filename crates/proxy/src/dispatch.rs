@@ -488,12 +488,12 @@ impl ProxyHandler for Dispatcher {
                             &WORKER_ID,
                             workspace
                                 .iter()
-                                .flat_map(|w| ignore::Walk::new(w).flatten())
-                                .chain(
-                                    buffers.iter().flat_map(|p| {
-                                        ignore::Walk::new(p).flatten()
-                                    }),
-                                )
+                                .flat_map(|w| {
+                                    ignore::Walk::new(w).filter_map(walked)
+                                })
+                                .chain(buffers.iter().flat_map(|p| {
+                                    ignore::Walk::new(p).filter_map(walked)
+                                }))
                                 .map(|p| p.into_path()),
                             &pattern,
                             case_sensitive,
@@ -837,14 +837,20 @@ impl ProxyHandler for Dispatcher {
                                     .overrides(git_folder)
                                     .build()
                             }
-                            _ => ignore::WalkBuilder::new(&workspace)
-                                .parents(false)
-                                .require_git(false)
-                                .build(),
+                            Ok(Err(err)) | Err(err) => {
+                                tracing::warn!(
+                                    "the files of {workspace:?} are listed without \
+                                     its hidden ones: {err:#}"
+                                );
+                                ignore::WalkBuilder::new(&workspace)
+                                    .parents(false)
+                                    .require_git(false)
+                                    .build()
+                            }
                         };
 
                         let mut items = Vec::new();
-                        for path in walker.flatten() {
+                        for path in walker.filter_map(walked) {
                             if let Some(file_type) = path.file_type() {
                                 if file_type.is_file() {
                                     items.push(path.into_path());
@@ -864,6 +870,7 @@ impl ProxyHandler for Dispatcher {
                     .iter()
                     .filter_map(|(path, buffer)| {
                         Some(TextDocumentItem {
+                            // One without a full path was told to no server when it was opened.
                             uri: Url::from_file_path(path).ok()?,
                             language_id: buffer.language_id.to_string(),
                             version: buffer.rev as i32,
@@ -889,6 +896,12 @@ impl ProxyHandler for Dispatcher {
                                 .into_iter()
                                 .filter_map(|entry| {
                                     entry
+                                        .inspect_err(|err| {
+                                            tracing::warn!(
+                                                "an entry of {path:?} could not \
+                                                 be read and is left out: {err:#}"
+                                            )
+                                        })
                                         .map(|e| FileNodeItem {
                                             path: e.path(),
                                             is_dir: e.path().is_dir(),
@@ -1002,7 +1015,7 @@ impl ProxyHandler for Dispatcher {
                     .map_err(|err| err.to_string())
                     .and_then(|read| {
                         let content = String::from_utf8(read.bytes)
-                            .map_err(|_| "it is not UTF-8 text".to_string())?;
+                            .map_err(|err| format!("it is not UTF-8 text: {err}"))?;
                         Ok(ProxyResponse::DiskText {
                             content,
                             on_disk: read.stamp,
@@ -1423,13 +1436,14 @@ impl Dispatcher {
                     buffer.deleted = false;
                     let content = match String::from_utf8(read.bytes) {
                         Ok(content) => FileChanged::Change(content),
+                        // The app is told that it is no text, which is all there is to say.
                         Err(_) => FileChanged::Unreadable,
                     };
                     self.core_rpc.open_file_changed(path, content, read.stamp);
                 }
                 Err(err) => {
                     tracing::error!(
-                        "Failed to re-read file after change notification: {err}"
+                        "Failed to re-read file {path:?} after change notification: {err}"
                     );
                 }
             }
@@ -1636,9 +1650,13 @@ impl FileWatchNotifier {
         proxy_rpc: ProxyRpcHandler,
         last_diff: Arc<Mutex<DiffInfo>>,
     ) -> Self {
-        let found = workspace
-            .as_deref()
-            .and_then(|workspace| WorkspaceRepository::of(workspace).ok());
+        let found = workspace.as_deref().and_then(|workspace| {
+            git_or_log(
+                "open the repository",
+                workspace,
+                WorkspaceRepository::of(workspace),
+            )
+        });
         let repository = found.as_ref().map(|found| without_links(&found.root));
         let git_folders = found.map_or_else(Vec::new, |found| {
             let (own, common) = git_folders(&found.repo);
@@ -1870,6 +1888,7 @@ fn is_news_in_git_folder(path: &Path) -> bool {
 
 /// The folder of `repo` itself and the one with its branches, which a worktree has elsewhere.
 fn git_folders(repo: &Repository) -> (PathBuf, PathBuf) {
+    // Some volumes on Windows, as RAM disks, know no canonical path: git's own is used.
     let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.into());
     (real(repo.path()), real(repo.commondir()))
 }
@@ -1877,10 +1896,13 @@ fn git_folders(repo: &Repository) -> (PathBuf, PathBuf) {
 /// The folders where git has its commits, its branches, what is staged and what it ignores, each with
 /// whether what is below it counts too, but for those the workspace's own watch covers.
 fn git_folders_outside(workspace: &Path) -> Vec<(PathBuf, bool)> {
-    let Ok(WorkspaceRepository { repo, .. }) = WorkspaceRepository::of(workspace)
+    let found = WorkspaceRepository::of(workspace);
+    let Some(WorkspaceRepository { repo, .. }) =
+        git_or_log("open the repository", workspace, found)
     else {
         return Vec::new();
     };
+    // Some volumes on Windows, as RAM disks, know no canonical path.
     let workspace = workspace
         .canonicalize()
         .unwrap_or_else(|_| workspace.into());
@@ -1921,6 +1943,7 @@ fn report_git_changes(
 }
 
 fn git_init(workspace_path: &Path) -> Result<()> {
+    // Whatever keeps git from finding a repository, making one tells if it cannot be made.
     if Repository::discover(workspace_path).is_err() {
         Repository::init(workspace_path)?;
     };
@@ -2035,10 +2058,15 @@ fn git_commit(
 
     match repo.signature() {
         Ok(signature) => {
-            let parents = repo
-                .head()
-                .and_then(|head| Ok(vec![head.peel_to_commit()?]))
-                .unwrap_or(vec![]);
+            // Without a commit before it, as in a new repository, it is the first one. git
+            // refuses a commit without parents where HEAD has one.
+            let parents = git_or_log(
+                "read the commit of HEAD, the commit is made as the first one",
+                workspace_path,
+                repo.head()
+                    .and_then(|head| Ok(vec![head.peel_to_commit()?])),
+            )
+            .unwrap_or_default();
             let parents_refs = parents.iter().collect::<Vec<_>>();
 
             repo.commit(
@@ -2190,6 +2218,7 @@ fn git_discard_rename(workspace_path: &Path, old: &Path, new: &Path) -> Result<(
         // The folder `new` was in, if it was renamed into one of its own old name.
         Ok(found) if found.is_dir() => fs::remove_dir(old)?,
         Ok(_) => return Ok(()),
+        // Nothing is there, so the checkout below has its place.
         Err(_) => {}
     }
     let mut checkout = CheckoutBuilder::new();
@@ -2253,23 +2282,102 @@ fn similar_files<'a>(
         .collect())
 }
 
+/// The entry of a walk through folders, or `None` with the error logged for one that could not
+/// be read. One that is gone, as an open file that was deleted, is no failure: DEBUG.
+fn walked(
+    entry: Result<ignore::DirEntry, ignore::Error>,
+) -> Option<ignore::DirEntry> {
+    match entry {
+        Ok(entry) => Some(entry),
+        Err(err) => {
+            let is_gone = err
+                .io_error()
+                .is_some_and(|err| err.kind() == io::ErrorKind::NotFound);
+            if is_gone {
+                tracing::debug!("a path is left out of the walk: {err:#}");
+            } else {
+                tracing::warn!("a path is left out of the walk: {err:#}");
+            }
+            None
+        }
+    }
+}
+
+/// What `result` has, or `None` with its error logged. That git has no repository, no commit or
+/// no such object is how a folder is that is not under git, or not yet: DEBUG. Any other error
+/// is a failure of git that leaves the app without git's state: WARN.
+fn git_or_log<T, E: Into<anyhow::Error>>(
+    what: &str,
+    workspace: &Path,
+    result: Result<T, E>,
+) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err(err) => {
+            let err: anyhow::Error = err.into();
+            let is_absent = err.downcast_ref::<git2::Error>().is_some_and(|err| {
+                use git2::ErrorCode::{NotFound, UnbornBranch};
+                matches!(err.code(), NotFound | UnbornBranch)
+            });
+            if is_absent {
+                tracing::debug!("git in {workspace:?}: could not {what}: {err:#}");
+            } else {
+                tracing::warn!("git in {workspace:?}: could not {what}: {err:#}");
+            }
+            None
+        }
+    }
+}
+
 fn git_diff_new(workspace_path: &Path) -> Option<DiffInfo> {
-    let files = WorkspaceRepository::of(workspace_path).ok()?;
+    let log = |what: &str| format!("{what}, its changes are not shown");
+    let files = git_or_log(
+        "open the repository",
+        workspace_path,
+        WorkspaceRepository::of(workspace_path),
+    )?;
     let repo = &files.repo;
     let name = match repo.head() {
-        Ok(head) => head.shorthand().ok()?.to_string(),
-        _ => "(No branch)".to_owned(),
+        Ok(head) => git_or_log(
+            &log("read the name of the branch"),
+            workspace_path,
+            head.shorthand(),
+        )?
+        .to_string(),
+        // A repository without a commit, or with a HEAD that names nothing, has no branch.
+        Err(err) => {
+            tracing::debug!("git in {workspace_path:?} has no branch: {err:#}");
+            "(No branch)".to_owned()
+        }
     };
 
     let mut branches = Vec::new();
-    for branch in repo.branches(None).ok()? {
-        branches.push(branch.ok()?.0.name().ok()??.to_string());
+    for branch in git_or_log(
+        &log("list the branches"),
+        workspace_path,
+        repo.branches(None),
+    )? {
+        let (branch, _) = git_or_log(&log("read a branch"), workspace_path, branch)?;
+        let name =
+            git_or_log(&log("read a branch's name"), workspace_path, branch.name())?;
+        let Some(name) = name else {
+            tracing::warn!(
+                "git in {workspace_path:?}: a branch's name is not UTF-8, its \
+                 changes are not shown"
+            );
+            return None;
+        };
+        branches.push(name.to_string());
     }
 
     let mut tags = Vec::new();
-    if let Ok(git_tags) = repo.tag_names(None) {
-        for tag in git_tags.into_iter().flatten() {
-            let Some(tag) = tag else {
+    if let Some(git_tags) =
+        git_or_log("list the tags", workspace_path, repo.tag_names(None))
+    {
+        for tag in git_tags.into_iter() {
+            // One whose name is not UTF-8 is left out.
+            let Some(Some(tag)) = git_or_log("read a tag", workspace_path, tag)
+            else {
                 continue;
             };
             tags.push(tag.to_owned());
@@ -2278,26 +2386,37 @@ fn git_diff_new(workspace_path: &Path) -> Option<DiffInfo> {
 
     let mut deltas = Vec::new();
     let mut diff_options = DiffOptions::new();
-    let diff = repo
-        .diff_index_to_workdir(
-            None,
-            Some(
-                diff_options
-                    .include_untracked(true)
-                    .recurse_untracked_dirs(true),
-            ),
-        )
-        .ok()?;
+    let diff = repo.diff_index_to_workdir(
+        None,
+        Some(
+            diff_options
+                .include_untracked(true)
+                .recurse_untracked_dirs(true),
+        ),
+    );
+    let diff = git_or_log(
+        &log("compare the files with the index"),
+        workspace_path,
+        diff,
+    )?;
     for delta in diff.deltas() {
         if let Some(delta) = git_delta_format(&files, &delta) {
             deltas.push(delta);
         }
     }
 
-    let head = repo.head().and_then(|head| head.peel_to_tree()).ok();
+    let head = git_or_log(
+        "read the tree of HEAD",
+        workspace_path,
+        repo.head().and_then(|head| head.peel_to_tree()),
+    );
     // The new and the deleted ones in it, by git's names.
     let (mut added, mut deleted) = (Vec::new(), Vec::new());
-    if let Ok(staged_diff) = repo.diff_tree_to_index(head.as_ref(), None, None) {
+    if let Some(staged_diff) = git_or_log(
+        "compare the index with HEAD, what is staged is not shown",
+        workspace_path,
+        repo.diff_tree_to_index(head.as_ref(), None, None),
+    ) {
         for delta in staged_diff.deltas() {
             let of_its_kind = match delta.status() {
                 git2::Delta::Added => Some(&mut added),
@@ -2349,7 +2468,12 @@ fn git_diff_new(workspace_path: &Path) -> Option<DiffInfo> {
     {
         let paths = || added.iter().chain(&deleted).map(|(_, path)| path.as_path());
         // It fails where git lacks an old text, as in a partial clone.
-        let pairs = similar_files(repo, head.as_ref(), paths()).unwrap_or_default();
+        let pairs = git_or_log(
+            "find the renamed files, they are shown as added and deleted",
+            workspace_path,
+            similar_files(repo, head.as_ref(), paths()),
+        )
+        .unwrap_or_default();
         let index_of = |all: &[(usize, PathBuf)], path: &Path| {
             all.iter().find(|(_, p)| p == path).map(|(i, _)| *i)
         };
@@ -2428,11 +2552,14 @@ fn git_get_remote_file_url(workspace_path: &Path, file: &Path) -> Result<String>
     let files = WorkspaceRepository::of(workspace_path)?;
     let repo = &files.repo;
     let head = repo.head()?;
-    let target_remote = repo.find_remote(
-        repo.branch_upstream_remote(head.name().unwrap())?
-            .as_str()
-            .unwrap(),
-    )?;
+    let head_name = head
+        .name()
+        .map_err(|err| anyhow!("The name of HEAD is not UTF-8: {err}"))?;
+    let upstream = repo.branch_upstream_remote(head_name)?;
+    let target_remote =
+        repo.find_remote(upstream.as_str().map_err(|err| {
+            anyhow!("The name of the remote is not UTF-8: {err}")
+        })?)?;
 
     // Grab URL part of remote
     let remote = target_remote
@@ -2502,9 +2629,9 @@ fn search_in_path(
         // Refused for a pattern that has a break in another way.
         false => build(true).or_else(|_| build(false)),
     };
-    let matcher = matcher.map_err(|_| RpcError {
+    let matcher = matcher.map_err(|err| RpcError {
         code: 0,
-        message: "can't build matcher".to_string(),
+        message: format!("can't build matcher: {err}"),
     })?;
     let mut searcher = SearcherBuilder::new()
         .line_terminator(match names_a_break {
@@ -2576,7 +2703,7 @@ fn search_in_path(
                 }),
             ) {
                 {
-                    tracing::error!("{:?}", err);
+                    tracing::warn!("{path:?} could not be searched: {err:#}");
                 }
             }
             if !line_matches.is_empty() {
@@ -2587,6 +2714,9 @@ fn search_in_path(
 
     Ok(ProxyResponse::GlobalSearchResponse { matches })
 }
+
+#[cfg(test)]
+mod logged_tests;
 
 #[cfg(test)]
 mod tests {

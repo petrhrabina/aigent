@@ -195,12 +195,27 @@ impl LspClient {
                     .to_file_path()
                     .map_err(|_| anyhow!("not a path of this computer"))?;
                 #[cfg(unix)]
-                if let Err(err) = std::process::Command::new("chmod")
+                match std::process::Command::new("chmod")
                     .arg("+x")
                     .arg(&path)
                     .output()
                 {
-                    tracing::error!("{:?}", err);
+                    Ok(output) if !output.status.success() => {
+                        // The server may be executable already: starting it tells.
+                        tracing::warn!(
+                            "making the language server {path:?} executable failed \
+                             ({}): {}",
+                            output.status,
+                            String::from_utf8_lossy(&output.stderr).trim_end()
+                        );
+                    }
+                    Ok(_) => {}
+                    Err(err) => {
+                        tracing::warn!(
+                            "running chmod to make the language server {path:?} \
+                             executable failed: {err:#}"
+                        );
+                    }
                 }
                 path.to_str()
                     .ok_or_else(|| anyhow!("its path is not text"))?
@@ -223,6 +238,7 @@ impl LspClient {
             plugin_id,
             io_tx.clone(),
         );
+        let written_to = server.clone();
         thread::spawn(move || {
             for msg in io_rx {
                 if msg
@@ -232,15 +248,29 @@ impl LspClient {
                 {
                     break;
                 }
-                if let Ok(msg) = serde_json::to_string(&msg) {
-                    tracing::debug!("write to lsp: {}", msg);
-                    let msg =
-                        format!("Content-Length: {}\r\n\r\n{}", msg.len(), msg);
-                    if let Err(err) = writer.write(msg.as_bytes()) {
-                        tracing::error!("{:?}", err);
+                match serde_json::to_string(&msg) {
+                    Ok(msg) => {
+                        tracing::debug!("write to lsp: {}", msg);
+                        let msg =
+                            format!("Content-Length: {}\r\n\r\n{}", msg.len(), msg);
+                        // A server that has stopped takes its input along: that is the
+                        // server's failure, which the reading thread reports.
+                        if let Err(err) = writer
+                            .write_all(msg.as_bytes())
+                            .and_then(|()| writer.flush())
+                        {
+                            tracing::warn!(
+                                "writing a message to the language server \
+                                 {written_to} failed: {err:#}"
+                            );
+                        }
                     }
-                    if let Err(err) = writer.flush() {
-                        tracing::error!("{:?}", err);
+                    Err(err) => {
+                        // Lapce built the message itself, so this is a bug of Lapce.
+                        tracing::error!(
+                            "a message for the language server {written_to} could \
+                             not be serialized and is dropped: {err:#}"
+                        );
                     }
                 }
             }
@@ -265,11 +295,16 @@ impl LspClient {
                             &name,
                         ) {
                             if let Err(err) = io_tx.send(resp) {
-                                tracing::error!("{:?}", err);
+                                // The writing thread ends once the server is asked to
+                                // shut down, and takes the receiver along.
+                                tracing::debug!(
+                                    "an answer to the language server {server} is \
+                                     dropped, it is shutting down: {err}"
+                                );
                             }
                         }
                     }
-                    Err(_err) => {
+                    Err(err) => {
                         // A server that Lapce asked to stop has stopped as it should.
                         let level = if local_server_rpc.stop_was_asked() {
                             rpc::core::LogLevel::Info
@@ -278,7 +313,7 @@ impl LspClient {
                         };
                         core_rpc.log(
                             level,
-                            format!("lsp server {server} stopped!"),
+                            format!("lsp server {server} stopped! ({err:#})"),
                             Some(format!(
                                 "plugin_host::lsp::{}::{}::stopped",
                                 volt_id_closure.author, volt_id_closure.name
@@ -317,7 +352,14 @@ impl LspClient {
                             )),
                         );
                     }
-                    Err(_) => {
+                    Err(err) => {
+                        // Text that is not UTF-8 ends here too: what the server writes
+                        // after it is not logged.
+                        tracing::warn!(
+                            "reading the standard error of the language server of \
+                             {volt_id_closure} failed, the rest of it is not \
+                             logged: {err:#}"
+                        );
                         return;
                     }
                 }
@@ -396,10 +438,7 @@ impl LspClient {
     }
 
     fn initialize(&mut self) {
-        let root_uri = self
-            .workspace
-            .clone()
-            .map(|p| Url::from_directory_path(p).unwrap());
+        let root_uri = self.workspace.as_deref().and_then(crate::workspace_uri);
         tracing::debug!("initialization_options {:?}", self.options);
         #[allow(deprecated)]
         let params = InitializeParams {
@@ -445,20 +484,43 @@ impl LspClient {
                     None,
                     false,
                 );
-                if self
+                if let Err(err) = self
                     .plugin_rpc
                     .plugin_server_loaded(self.server_rpc.clone())
-                    .is_err()
                 {
+                    // The catalog has ended, as it does when Lapce closes: the server
+                    // has no one to serve.
+                    tracing::debug!(
+                        "the language server of {} is ended, the plugin catalog is \
+                         gone: {err:#}",
+                        self.server_rpc.volt_id
+                    );
                     self.server_rpc.shutdown();
                     self.shutdown();
                 }
-                let _ = self.started.send(Ok(()));
+                if self.started.send(Ok(())).is_err() {
+                    // `start` returned without this answer because the plugin that
+                    // spawned the server ended, and has ended the server's I/O.
+                    tracing::debug!(
+                        "the language server of {} started after its spawner ended",
+                        self.server_rpc.volt_id
+                    );
+                }
             }
             Err(err) => {
                 self.server_rpc.shutdown();
                 self.shutdown();
-                let _ = self.started.send(Err(err));
+                if let Err(unsent) = self.started.send(Err(err)) {
+                    // `start` returned without this answer because the plugin that
+                    // spawned the server ended: it has reported that itself.
+                    if let Err(err) = unsent.into_inner() {
+                        tracing::debug!(
+                            "the language server of {} did not start, after its \
+                             spawner ended: {err:#}",
+                            self.server_rpc.volt_id
+                        );
+                    }
+                }
             }
         }
         //     move |result| {
@@ -475,10 +537,16 @@ impl LspClient {
 
     fn shutdown(&mut self) {
         if let Err(err) = self.process.kill() {
-            tracing::error!("{:?}", err);
+            tracing::warn!(
+                "the language server of {} could not be killed: {err:#}",
+                self.server_rpc.volt_id
+            );
         }
         if let Err(err) = self.process.wait() {
-            tracing::error!("{:?}", err);
+            tracing::warn!(
+                "waiting for the language server of {} to exit failed: {err:#}",
+                self.server_rpc.volt_id
+            );
         }
     }
 
@@ -524,8 +592,16 @@ impl DocumentFilter {
             pattern: filter
                 .pattern
                 .as_deref()
-                .map(globset::Glob::new)
-                .and_then(Result::ok)
+                .and_then(|pattern| match globset::Glob::new(pattern) {
+                    Ok(glob) => Some(glob),
+                    Err(err) => {
+                        tracing::warn!(
+                            "a document filter's pattern {pattern:?} is not a glob \
+                             and is ignored: {err:#}"
+                        );
+                        None
+                    }
+                })
                 .map(|x| globset::Glob::compile_matcher(&x)),
         }
     }
@@ -557,8 +633,9 @@ pub fn read_message<T: BufRead>(reader: &mut T) -> Result<String> {
 
     loop {
         buffer.clear();
-        let _ = reader.read_line(&mut buffer)?;
-        // eprin
+        if reader.read_line(&mut buffer)? == 0 {
+            return Err(anyhow!("it closed its output"));
+        }
         match &buffer {
             s if s.trim().is_empty() => break,
             s => {
@@ -598,5 +675,32 @@ pub fn get_change_for_sync_kind(
         }
         TextDocumentSyncKind::INCREMENTAL => Some(vec![content_change.clone()]),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::BufReader;
+
+    use super::read_message;
+
+    #[test]
+    fn a_message_is_read_by_its_length() {
+        let input = "Content-Length: 2\r\n\r\n{}Content-Length: 4\r\n\r\nnull";
+        let mut reader = BufReader::new(input.as_bytes());
+        assert_eq!(read_message(&mut reader).unwrap(), "{}");
+        assert_eq!(read_message(&mut reader).unwrap(), "null");
+    }
+
+    /// A server that has ended is told apart from one that writes a message without a length.
+    #[test]
+    fn the_end_of_a_servers_output_is_named_as_that() {
+        let mut ended = BufReader::new("".as_bytes());
+        let err = read_message(&mut ended).unwrap_err().to_string();
+        assert_eq!(err, "it closed its output");
+
+        let mut no_length = BufReader::new("\r\n{}".as_bytes());
+        let err = read_message(&mut no_length).unwrap_err().to_string();
+        assert!(err.starts_with("missing content-length header"), "{err}");
     }
 }

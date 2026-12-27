@@ -77,7 +77,20 @@ impl FileWatcher {
         let rx_event = self.rx_event.take().unwrap();
         let state = self.state.clone();
         std::thread::spawn(move || {
-            while let Ok(Ok(event)) = rx_event.recv() {
+            // The loop ends when the watcher, which holds the sender, is dropped.
+            for event in rx_event {
+                let event = match event {
+                    Ok(event) => event,
+                    Err(err) => {
+                        // What the system could not report of one change says nothing
+                        // of the next: the watch goes on.
+                        tracing::warn!(
+                            "the file watcher reported an error for {:?}: {err:#}",
+                            err.paths
+                        );
+                        continue;
+                    }
+                };
                 let mut events = Vec::new();
                 {
                     let mut state = state.lock();
@@ -132,7 +145,16 @@ impl FileWatcher {
         let asked = path.to_owned();
         let path = match path.canonicalize() {
             Ok(ref p) => p.to_owned(),
-            Err(_) => {
+            // A file that is not there yet, as a new one before it is saved.
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                tracing::debug!("{asked:?} is not watched, it is not there: {err}");
+                return;
+            }
+            Err(err) => {
+                tracing::warn!(
+                    "{asked:?} is not watched, its path could not be resolved: \
+                     {err:#}"
+                );
                 return;
             }
         };
@@ -150,7 +172,10 @@ impl FileWatcher {
 
         if !state.watchees.iter().any(|w2| w.path == w2.path) {
             if let Err(err) = self.inner.watch(&w.path, mode) {
-                tracing::error!("{:?}", err);
+                tracing::warn!(
+                    "{:?} could not be watched, its changes are not seen: {err:#}",
+                    w.path
+                );
             }
         }
 
@@ -184,9 +209,15 @@ impl FileWatcher {
                         _ => false,
                     };
                     if gone {
-                        tracing::debug!("{:?}", err);
+                        tracing::debug!(
+                            "{:?} is gone and no longer watched: {err:?}",
+                            removed.path
+                        );
                     } else {
-                        tracing::error!("{:?}", err);
+                        tracing::error!(
+                            "the watch of {:?} could not be taken back: {err:?}",
+                            removed.path
+                        );
                     }
                 }
             }
@@ -213,7 +244,10 @@ impl FileWatcher {
 
                 for (path, mode) in to_add {
                     if let Err(err) = self.inner.watch(&path, mode) {
-                        tracing::error!("{:?}", err);
+                        tracing::warn!(
+                            "{path:?} could not be watched again, its changes \
+                             are not seen: {err:#}"
+                        );
                     }
                 }
             }
@@ -267,6 +301,7 @@ impl Watchee {
                     path.clone_from(&self.asked)
                 }
                 Ok(rest) => *path = self.asked.join(rest),
+                // A path outside this one, as the other end of a rename, stays as it is.
                 Err(_) => {}
             }
         }
@@ -358,5 +393,29 @@ mod tests {
                 .unwrap_or_else(|_| panic!("no report of {waited_for:?}"));
             waited_for.retain(|waited| *waited != (token, path.clone()));
         }
+    }
+
+    /// What the system could not report of one change does not end the reports of the next.
+    #[test]
+    fn a_report_of_an_error_does_not_end_the_watch() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("a.txt");
+        std::fs::write(&file, "alpha").unwrap();
+        let real = file.canonicalize().unwrap();
+
+        let (sender, receiver) = unbounded();
+        let (reports, taken) = unbounded();
+        let mut watcher = FileWatcher::new();
+        // In place of the system's own reports.
+        watcher.rx_event = Some(taken);
+        watcher.notify(Paths(sender));
+        watcher.watch(&file, false, WatchToken(7));
+
+        let error = notify::Error::generic("the queue ran over");
+        reports.send(Err(error)).unwrap();
+        let kind = notify::EventKind::Modify(notify::event::ModifyKind::Any);
+        reports.send(Ok(Event::new(kind).add_path(real))).unwrap();
+        let reported = receiver.recv_timeout(Duration::from_secs(20));
+        assert_eq!(reported.ok(), Some((7, file)));
     }
 }

@@ -437,13 +437,18 @@ impl LanguageLayer {
         had_edits: bool,
         cancellation_flag: &AtomicUsize,
     ) -> Result<(), Error> {
-        parser
-            .set_included_ranges(&self.ranges)
-            .map_err(|_| Error::InvalidRanges)?;
+        parser.set_included_ranges(&self.ranges).map_err(|err| {
+            tracing::warn!(
+                "the parser refused the ranges {:?} of a layer: {err}",
+                self.ranges
+            );
+            Error::InvalidRanges
+        })?;
 
-        parser
-            .set_language(&self.config.language)
-            .map_err(|_| Error::InvalidLanguage)?;
+        parser.set_language(&self.config.language).map_err(|err| {
+            tracing::warn!("the parser refused the grammar of a layer: {err}");
+            Error::InvalidLanguage
+        })?;
 
         unsafe { parser.set_cancellation_flag(Some(cancellation_flag)) };
         let tree = parser
@@ -502,7 +507,7 @@ impl SyntaxLayers {
         let cancel_flag = AtomicUsize::new(0);
         if let Some(source) = source {
             if let Err(err) = syntax.update(0, 0, source, None, &cancel_flag) {
-                tracing::error!("{:?}", err);
+                tracing::error!("the first parse of a text failed: {err:?}");
             }
         }
 
@@ -680,7 +685,10 @@ impl SyntaxLayers {
                         // Its tree is of the old text, whose offsets can be inside of a letter
                         // of the new one.
                         layer.tree = None;
-                        tracing::error!("{:?}", err);
+                        tracing::error!(
+                            "the parse of an injected layer failed, it is \
+                             not highlighted: {err:?}"
+                        );
                         continue;
                     }
                 }
@@ -759,8 +767,13 @@ impl SyntaxLayers {
                                         injections.push((config, ranges));
                                     }
                                 }
+                                // Text in a language Lapce has no grammar for stays
+                                // without highlighting.
                                 Err(err) => {
-                                    tracing::error!("{:?}", err);
+                                    tracing::warn!(
+                                        "an injected language is not \
+                                         highlighted: {err:?}"
+                                    );
                                 }
                             }
                         }
@@ -783,8 +796,13 @@ impl SyntaxLayers {
                                         injections.push((config, ranges));
                                     }
                                 }
+                                // Text in a language Lapce has no grammar for stays
+                                // without highlighting.
                                 Err(err) => {
-                                    tracing::error!("{:?}", err);
+                                    tracing::warn!(
+                                        "an injected language is not \
+                                         highlighted: {err:?}"
+                                    );
                                 }
                             }
                         }
@@ -950,6 +968,7 @@ impl Syntax {
     }
 
     pub fn from_language(language: LapceLanguage) -> Syntax {
+        // Why a language has no highlighting is logged where its grammar is loaded.
         let highlight = get_highlight_config(language).ok();
         Syntax {
             rev: 0,

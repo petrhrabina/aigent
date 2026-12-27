@@ -26,9 +26,9 @@ impl std::error::Error for Offline {}
 /// network or the server, outside Lapce, and the caller tells the user: WARN.
 pub fn log_network_error(err: &anyhow::Error) {
     if err.is::<Offline>() {
-        tracing::debug!("{:?}", err);
+        tracing::debug!("a network request was not made: {err:?}");
     } else {
-        tracing::warn!("{:?}", err);
+        tracing::warn!("a network request failed: {err:?}");
     }
 }
 
@@ -51,7 +51,18 @@ fn fetch<T: reqwest::IntoUrl + Clone>(
     if offline {
         return Err(anyhow!(Offline));
     }
-    let mut builder = if let Ok(proxy) = std::env::var("https_proxy") {
+    let proxy = match std::env::var("https_proxy") {
+        Ok(proxy) => Some(proxy),
+        // Most run without a proxy.
+        Err(std::env::VarError::NotPresent) => None,
+        Err(err) => {
+            tracing::warn!(
+                "the proxy in the variable https_proxy is not used: {err:#}"
+            );
+            None
+        }
+    };
+    let mut builder = if let Some(proxy) = proxy {
         let proxy = reqwest::Proxy::all(proxy)?;
         reqwest::blocking::Client::builder()
             .proxy(proxy)
@@ -67,10 +78,16 @@ fn fetch<T: reqwest::IntoUrl + Clone>(
     let mut try_time = 0;
     loop {
         let rs = client.get(url.clone()).send();
-        if rs.is_ok() || try_time > 3 {
-            return Ok(rs?);
-        } else {
-            try_time += 1;
+        match rs {
+            // The error of the last try is the one the caller is given.
+            Err(err) if try_time <= 3 => {
+                tracing::debug!(
+                    "a network request failed and is made again (try {}): {err:#}",
+                    try_time + 1
+                );
+                try_time += 1;
+            }
+            rs => return Ok(rs?),
         }
     }
 }

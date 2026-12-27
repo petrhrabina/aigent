@@ -53,7 +53,9 @@ impl TerminalSender {
             return;
         }
         if let Err(err) = self.poller.notify() {
-            tracing::error!("{:?}", err);
+            tracing::error!(
+                "a terminal could not be woken for its message: {err:?}"
+            );
         }
     }
 }
@@ -114,10 +116,16 @@ impl Terminal {
         let mut interest = polling::Event::readable(0);
 
         // Register TTY through EventedRW interface.
-        unsafe {
-            self.pty
-                .register(&self.poller, interest, poll_opts)
-                .unwrap();
+        if let Err(err) =
+            unsafe { self.pty.register(&self.poller, interest, poll_opts) }
+        {
+            tracing::error!(
+                "the terminal {:?} does not run, its PTY could not be \
+                 registered: {err:?}",
+                self.term_id
+            );
+            core_rpc.terminal_process_stopped(self.term_id, None);
+            return;
         }
 
         let mut events =
@@ -130,7 +138,14 @@ impl Terminal {
             if let Err(err) = self.poller.wait(&mut events, timeout) {
                 match err.kind() {
                     ErrorKind::Interrupted => continue,
-                    _ => panic!("EventLoop polling error: {err:?}"),
+                    _ => {
+                        tracing::error!(
+                            "the terminal {:?} ends, waiting for its events \
+                             failed: {err:?}",
+                            self.term_id
+                        );
+                        break;
+                    }
                 }
             }
 
@@ -153,9 +168,17 @@ impl Terminal {
                                 #[cfg(not(target_os = "linux"))]
                                 let hung_up = false;
                                 if hung_up {
-                                    tracing::debug!("{:?}", err);
+                                    tracing::debug!(
+                                        "the PTY of the terminal {:?} hung up as \
+                                         its process exited: {err:?}",
+                                        self.term_id
+                                    );
                                 } else {
-                                    tracing::error!("{:?}", err);
+                                    tracing::error!(
+                                        "reading the last output of the terminal \
+                                         {:?} failed: {err:?}",
+                                        self.term_id
+                                    );
                                 }
                             }
                             exit_code = exited_code;
@@ -190,11 +213,14 @@ impl Terminal {
                         }
 
                         if event.writable {
-                            if let Err(_err) = self.pty_write(&mut state) {
-                                // error!(
-                                //     "Error writing to PTY in event loop: {}",
-                                //     err
-                                // );
+                            if let Err(err) = self.pty_write(&mut state) {
+                                // A shell that has just exited takes no more input:
+                                // the system's failure or the shell's end, no bug.
+                                tracing::warn!(
+                                    "the terminal {:?} ends, writing to its PTY \
+                                     failed: {err:#}",
+                                    self.term_id
+                                );
                                 break 'event_loop;
                             }
                         }
@@ -209,14 +235,24 @@ impl Terminal {
                 interest.writable = needs_write;
 
                 // Re-register with new interest.
-                self.pty
-                    .reregister(&self.poller, interest, poll_opts)
-                    .unwrap();
+                if let Err(err) =
+                    self.pty.reregister(&self.poller, interest, poll_opts)
+                {
+                    tracing::error!(
+                        "the terminal {:?} ends, its PTY could not be registered \
+                         again: {err:?}",
+                        self.term_id
+                    );
+                    break;
+                }
             }
         }
         core_rpc.terminal_process_stopped(self.term_id, exit_code);
         if let Err(err) = self.pty.deregister(&self.poller) {
-            tracing::error!("{:?}", err);
+            tracing::error!(
+                "the PTY of the terminal {:?} could not be deregistered: {err:?}",
+                self.term_id
+            );
         }
     }
 
@@ -299,9 +335,17 @@ impl Terminal {
                     if cwd.exists() {
                         return Some(cwd);
                     }
+                    tracing::warn!(
+                        "the working folder {cwd:?} of the terminal's profile is \
+                         not there, the home folder is used"
+                    );
                 }
-                Err(err) => {
-                    tracing::error!("{:?}", err);
+                // The error carries nothing.
+                Err(()) => {
+                    tracing::warn!(
+                        "the working folder {cwd} of the terminal's profile is no \
+                         path of this computer, the home folder is used"
+                    );
                 }
             }
         }

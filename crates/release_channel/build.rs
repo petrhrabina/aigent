@@ -29,6 +29,7 @@ fn branch() -> &'static str {
         return "Stable";
     }
 
+    // Only a release build names a tag: without one it is a nightly or a debug build.
     let release_tag = env::var("RELEASE_TAG_NAME").unwrap_or_default();
 
     if release_tag.starts_with('v') {
