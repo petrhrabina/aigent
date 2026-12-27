@@ -15,7 +15,8 @@
 - Po naklonování spusť `task setup`. Zapne git hooky z `.githooks`, které hlídají pravidla níže.
 - Větev stačí vytvořit. Hook `post-checkout` stáhne `origin`, posune lokální `main`, posadí novou větev na `origin/main` a smaže větve a worktree sloučených PR.
 - Před commitem pustí hook `pre-commit` formát, clippy s opravami, pravopis, `cargo check`, testy bez UI testů a testy, které na větvi selhaly v CI. Opravy přidá do commitu sám. Necommituj s `--no-verify`.
-- První commit v novém worktree trvá několik minut, pusť ho na pozadí.
+- Nový worktree dostane od hooku klon `target/ci` z hlavní složky, takže překládá jen náš kód. Úlohy v Taskfile překládají přes `sccache`, když je nainstalovaný (`brew install sccache`).
+- První commit v novém worktree i tak trvá pár minut, pusť ho na pozadí.
 - UI testy běží v GitHub Actions. Lokálně se pouští jen ty, které v CI selhaly: `task test:ci-failed`.
 - PR musí projít celým CI včetně UI testů na macOS. Pak se sloučí sám (auto-merge).
 - Když CI selže, oprav příčinu a commitni. Hook selhané testy pustí znovu. Pak pushni do stejného PR a opakuj, dokud CI neprojde.

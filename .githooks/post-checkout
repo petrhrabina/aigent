@@ -4,14 +4,42 @@
 # have left behind. Git has no hook that runs before a branch is made, so this one runs right
 # after, while the branch has no commit of its own.
 #
+# A new worktree also gets the main worktree's build, so that its first build compiles the
+# workspace's own crates only.
+#
 # Arguments: the previous HEAD, the new HEAD, and 1 for a checkout of a branch.
 
 note() { echo "post-checkout: $*" >&2; }
+
+# Copies the build of the `ci` profile from the first worktree into this one, which has none.
+# The copy is a clone: on APFS and on file systems with reflinks it takes seconds and no space
+# until a file changes. Where a clone cannot be made, nothing is copied.
+clone_build() {
+    here=$(git rev-parse --show-toplevel)
+    first=$(git worktree list --porcelain | awk '/^worktree / { print substr($0, 10); exit }')
+    [ "$first" != "$here" ] || return 0
+    [ -d "$first/target/ci" ] || return 0
+    [ ! -e "$here/target" ] || return 0
+    mkdir "$here/target"
+    if cp -cRp "$first/target/ci" "$here/target/ci" 2>/dev/null ||
+        cp -Rp --reflink=always "$first/target/ci" "$here/target/ci" 2>/dev/null; then
+        note "cloned the build of $first/target/ci"
+    else
+        rm -rf "$here/target"
+        note "the build of $first was not cloned: the first build here compiles everything"
+    fi
+}
 
 [ "${3:-0}" = 1 ] || exit 0
 # Git gives a hook its repository in the environment, which would mislead `git -C` below.
 # shellcheck disable=SC2046
 unset $(git rev-parse --local-env-vars)
+
+# A worktree that has just been added has no previous HEAD.
+case ${1:-} in
+    *[!0]*) ;;
+    *) clone_build ;;
+esac
 
 branch=$(git symbolic-ref -q --short HEAD) || exit 0
 remote_main=$(git symbolic-ref -q --short refs/remotes/origin/HEAD) || remote_main=origin/main

@@ -4,6 +4,12 @@ version: '3'
 
 silent: true
 
+env:
+  # Překladač přes sccache, když je nainstalovaný (brew install sccache): přeložené závislosti
+  # pak sdílejí všechny worktree. Prázdná hodnota znamená bez něj.
+  RUSTC_WRAPPER:
+    sh: command -v sccache || true
+
 vars:
   # Stejný překlad jako v CI: profil ci, všechny cíle včetně UI testů.
   CI_BUILD: --profile ci --workspace --all-targets --features lapce/test-support
