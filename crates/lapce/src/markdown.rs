@@ -1,3 +1,4 @@
+pub use app_types::hover::MarkdownContent;
 use floem::text::{
     Attrs, AttrsList, FamilyOwned, FontStyle, FontWeight, LineHeightValue,
 };
@@ -8,17 +9,6 @@ use pulldown_cmark::{CodeBlockKind, CowStr, Event, Options, Parser, Tag};
 use smallvec::SmallVec;
 
 use crate::config::{LapceConfig, color::LapceColor};
-
-#[derive(Clone)]
-pub enum MarkdownContent {
-    /// Text and its attributes.
-    Text(String, AttrsList),
-    Image {
-        url: String,
-        title: String,
-    },
-    Separator,
-}
 
 pub fn parse_markdown(
     text: &str,

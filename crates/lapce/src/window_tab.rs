@@ -3,17 +3,15 @@ use std::{
     env,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{
-        Arc,
-        mpsc::{Sender, channel},
-    },
+    sync::{Arc, mpsc::channel},
     time::Instant,
 };
 
 use alacritty_terminal::vte::ansi::Handler;
 pub use app_types::focus::{DragContent, Focus};
+pub use common::CommonData;
 use floem::{
-    Application, Timer, ViewId,
+    Application, ViewId,
     event::ImeEvent,
     file::FileDialog,
     kurbo::Size,
@@ -21,8 +19,7 @@ use floem::{
     prelude::SignalTrack,
     reactive::ChannelSignal,
     reactive::{
-        Effect, Memo, ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate,
-        SignalWith, WriteSignal,
+        Effect, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith, WriteSignal,
     },
     text::{Attrs, AttrsList, FamilyOwned, LineHeightValue, TextLayout},
     ui_events::keyboard::Modifiers,
@@ -50,13 +47,13 @@ use rpc::{
     disk::Overwrite,
     file::{Naming, PathObject},
     plugin::PluginId,
-    proxy::{ProxyResponse, ProxyRpcHandler, ProxyStatus},
+    proxy::ProxyResponse,
     source_control::FileDiff,
-    terminal::TermId,
 };
 use serde_json::Value;
 use tracing::{Level, debug, error, event};
 
+use crate::editor::completion::CompletionDataExt;
 use crate::{
     about::AboutData,
     alert::{AlertBoxData, AlertButton},
@@ -112,84 +109,6 @@ pub struct WorkProgress {
     pub title: String,
     pub message: Option<String>,
     pub percentage: Option<u32>,
-}
-
-#[derive(Clone)]
-pub struct CommonData {
-    pub workspace: Arc<LapceWorkspace>,
-    pub scope: Scope,
-    pub focus: RwSignal<Focus>,
-    pub keypress: RwSignal<KeyPressData>,
-    pub completion: RwSignal<CompletionData>,
-    pub inline_completion: RwSignal<InlineCompletionData>,
-    pub hover: HoverData,
-    pub register: RwSignal<Register>,
-    pub find: Find,
-    pub workbench_size: RwSignal<Size>,
-    pub window_origin: RwSignal<Point>,
-    pub internal_command: Listener<InternalCommand>,
-    pub lapce_command: Listener<LapceCommand>,
-    pub workbench_command: Listener<LapceWorkbenchCommand>,
-    pub term_tx: Sender<(TermId, TermEvent)>,
-    pub term_notification_tx: Sender<TermNotification>,
-    pub proxy: ProxyRpcHandler,
-    pub view_id: RwSignal<ViewId>,
-    pub ui_line_height: Memo<f64>,
-    pub dragging: RwSignal<Option<DragContent>>,
-    pub config: ReadSignal<Arc<LapceConfig>>,
-    pub proxy_status: RwSignal<Option<ProxyStatus>>,
-    pub mouse_hover_timer: RwSignal<Option<Timer>>,
-    pub breakpoints: RwSignal<BTreeMap<PathBuf, BTreeMap<usize, LapceBreakpoint>>>,
-    // the current focused view which will receive keyboard events
-    pub keyboard_focus: RwSignal<Option<ViewId>>,
-    pub focus_targets: FocusTargets,
-    pub window_common: Rc<WindowCommonData>,
-}
-
-impl CommonData {
-    pub fn show_error(&self, title: &str, message: String) {
-        self.internal_command.send(InternalCommand::ShowError {
-            title: title.to_string(),
-            message,
-        });
-    }
-
-    /// Moves a file or a folder to the trash, and closes the tabs that have no unsaved text of it.
-    pub fn trash(&self, path: PathBuf) {
-        self.trash_then(path, || {});
-    }
-
-    /// [`trash`](Self::trash), and then runs `then` if the file or folder went there.
-    pub fn trash_then(&self, path: PathBuf, then: impl FnOnce() + 'static) {
-        let internal_command = self.internal_command;
-        let trashed = path.clone();
-        let send = self.scope.create_sender(move |result| match result {
-            Ok(_) => {
-                internal_command
-                    .send(InternalCommand::PathDeleted { path: trashed });
-                then();
-            }
-            Err(RpcError { message, .. }) => {
-                internal_command.send(InternalCommand::ShowError {
-                    title: "Move to Trash".to_string(),
-                    message: format!(
-                        "Can't move {} to the trash: {}",
-                        trashed.display(),
-                        message
-                    ),
-                })
-            }
-        });
-        self.proxy.trash_path(path, send);
-    }
-}
-
-impl std::fmt::Debug for CommonData {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CommonData")
-            .field("workspace", &self.workspace)
-            .finish()
-    }
 }
 
 /// A message shown over the window until it is closed.

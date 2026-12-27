@@ -2,8 +2,8 @@ use std::{borrow::Cow, path::PathBuf, str::FromStr, sync::Arc};
 
 use floem::{
     peniko::kurbo::Rect,
-    reactive::{ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
-    views::editor::{id::EditorId, text::Document},
+    reactive::{ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate},
+    views::editor::id::EditorId,
 };
 use floem_rope::{DeltaElement, LinesMetric, RopeDelta};
 use language::{
@@ -15,9 +15,10 @@ use lsp_types::{
 };
 use rpc::{plugin::PluginId, proxy::ProxyRpcHandler};
 
-use crate::{
-    config::LapceConfig, editor::EditorData, fuzzy::Letters, snippet::Snippet,
-};
+use settings::LapceConfig;
+use text_util::{fuzzy::Letters, snippet::Snippet};
+
+pub mod inline_completion;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum CompletionStatus {
@@ -81,7 +82,7 @@ pub struct CompletionData {
     pub latest_editor_id: Option<EditorId>,
     /// Matcher for filtering the completion items
     matcher: RwSignal<nucleo::Matcher>,
-    config: ReadSignal<Arc<LapceConfig>>,
+    pub config: ReadSignal<Arc<LapceConfig>>,
 }
 
 impl CompletionData {
@@ -314,55 +315,13 @@ impl CompletionData {
     pub fn current_item(&self) -> Option<&ScoredCompletionItem> {
         self.filtered_items.get(self.active.get_untracked())
     }
-
-    /// Update the completion lens of the document with the active completion item.  
-    pub fn update_document_completion(
-        &self,
-        editor_data: &EditorData,
-        cursor_offset: usize,
-    ) {
-        let doc = editor_data.doc();
-
-        if !doc.content.with_untracked(|content| content.is_file()) {
-            return;
-        }
-
-        let config = self.config.get_untracked();
-
-        if !config.editor.enable_completion_lens {
-            doc.clear_completion_lens();
-            return;
-        }
-
-        let completion_lens = completion_lens_text(
-            doc.rope_text(),
-            cursor_offset,
-            self,
-            doc.completion_lens().as_deref(),
-        );
-        match completion_lens {
-            Some(Some(lens)) => {
-                let offset = self.offset + self.input.len();
-                // TODO: will need to be adjusted to use visual line.
-                //   Could just store the offset in doc.
-                let (line, col) = editor_data.editor.offset_to_line_col(offset);
-
-                doc.set_completion_lens(lens, line, col);
-            }
-            // Unchanged
-            Some(None) => {}
-            None => {
-                doc.clear_completion_lens();
-            }
-        }
-    }
 }
 
 /// Get the text of the completion lens for the given completion item.  
 /// Returns `None` if the completion lens should be hidden.
 /// Returns `Some(None)` if the completion lens should be shown, but not changed.
 /// Returns `Some(Some(text))` if the completion lens should be shown and changed to the given text.
-fn completion_lens_text(
+pub fn completion_lens_text(
     rope_text: impl RopeText,
     cursor_offset: usize,
     completion: &CompletionData,

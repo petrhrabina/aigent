@@ -806,6 +806,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "common"
+version = "0.4.6"
+dependencies = [
+ "app_types",
+ "command",
+ "completion",
+ "find",
+ "floem",
+ "keypress",
+ "language",
+ "rpc",
+ "settings",
+ "terminal",
+ "ui",
+]
+
+[[package]]
+name = "completion"
+version = "0.4.6"
+dependencies = [
+ "floem",
+ "floem_rope",
+ "im",
+ "language",
+ "lsp-types",
+ "nucleo",
+ "rpc",
+ "settings",
+ "text_util",
+]
+
+[[package]]
 name = "concurrent-queue"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3307,6 +3339,8 @@ dependencies = [
  "chrono",
  "clap",
  "command",
+ "common",
+ "completion",
  "config",
  "core-foundation-sys",
  "criterion",
@@ -3352,6 +3386,7 @@ dependencies = [
  "strum_macros",
  "tar",
  "tempfile",
+ "terminal",
  "text_util",
  "thiserror 1.0.69",
  "toml 1.1.8+spec-1.1.0",
@@ -5985,6 +6020,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "terminal"
+version = "0.4.6"
+dependencies = [
+ "alacritty_terminal",
+ "parking_lot",
+ "rpc",
+ "tracing 0.2.0",
+]
+
+[[package]]
 name = "text_util"
 version = "0.4.6"
 dependencies = [
@@ -6505,6 +6550,7 @@ dependencies = [
  "app_types",
  "command",
  "floem",
+ "rpc",
  "settings",
 ]
 

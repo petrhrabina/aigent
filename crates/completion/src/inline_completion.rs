@@ -1,15 +1,11 @@
 use std::{borrow::Cow, ops::Range, path::PathBuf, str::FromStr};
 
-use floem::reactive::{RwSignal, Scope, SignalGet, SignalUpdate, SignalWith};
+use floem::reactive::{RwSignal, Scope, SignalGet, SignalUpdate};
 use floem_rope::{DeltaElement, Rope, RopeDelta, Transformer};
-use language::{
-    buffer::{Buffer, rope_text::RopeText},
-    rope_text_pos::RopeTextPosition,
-    selection::Selection,
-};
+use language::{buffer::Buffer, rope_text_pos::RopeTextPosition};
 use lsp_types::InsertTextFormat;
 
-use crate::{config::LapceConfig, doc::Doc, editor::EditorData, snippet::Snippet};
+use text_util::snippet::Snippet;
 
 // TODO: we could integrate completion lens with this, so it is considered at the same time
 
@@ -47,39 +43,9 @@ impl InlineCompletionItem {
         }
     }
 
-    pub fn apply(&self, editor: &EditorData) -> anyhow::Result<()> {
-        let text_format = self
-            .insert_text_format
-            .unwrap_or(InsertTextFormat::PLAIN_TEXT);
-
-        let affinity = editor.cursor().with_untracked(|c| c.affinity());
-        let selection =
-            Selection::region(self.range.start, self.range.end, affinity);
-
-        match text_format {
-            InsertTextFormat::PLAIN_TEXT => editor.do_edit(
-                &selection,
-                &[(selection.clone(), self.insert_text.as_str())],
-            ),
-            InsertTextFormat::SNIPPET => {
-                editor.completion_apply_snippet(
-                    &self.insert_text,
-                    &selection,
-                    Vec::new(),
-                    self.range.start,
-                )?;
-            }
-            _ => {
-                // We don't know how to support this text format
-            }
-        }
-
-        Ok(())
-    }
-
     /// The part of it that `text` does not have yet, and the offset where that goes. `None` if
     /// there is none, or if the text in its range is not from it.
-    fn missing(&self, text: &Rope) -> Option<(String, usize)> {
+    pub fn missing(&self, text: &Rope) -> Option<(String, usize)> {
         let insert = match self
             .insert_text_format
             .unwrap_or(InsertTextFormat::PLAIN_TEXT)
@@ -215,24 +181,6 @@ impl InlineCompletionData {
     pub fn apply_delta(&mut self, delta: &RopeDelta) {
         if !self.items.iter_mut().all(|item| item.apply_delta(delta)) {
             self.items.clear();
-        }
-    }
-
-    /// Has `doc`, the file that the items are for, show what it lacks of the active one.
-    pub fn show(&self, config: &LapceConfig, doc: &Doc) {
-        let missing = self
-            .current_item()
-            .filter(|_| config.editor.enable_inline_completion)
-            .and_then(|item| {
-                doc.buffer.with_untracked(|buffer| {
-                    let (text, offset) = item.missing(buffer.text())?;
-                    let (line, col) = buffer.offset_to_line_col(offset);
-                    Some((text, line, col))
-                })
-            });
-        match missing {
-            Some((text, line, col)) => doc.set_inline_completion(text, line, col),
-            None => doc.clear_inline_completion(),
         }
     }
 }

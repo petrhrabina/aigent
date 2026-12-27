@@ -1,23 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
+pub use app_types::update::{ReleaseAsset, ReleaseInfo};
 use language::{directory::Directory, meta};
-use serde::Deserialize;
-
-#[derive(Clone, Deserialize, Debug)]
-pub struct ReleaseInfo {
-    pub tag_name: String,
-    pub target_commitish: String,
-    pub assets: Vec<ReleaseAsset>,
-    #[serde(skip)]
-    pub version: String,
-}
-
-#[derive(Clone, Deserialize, Debug)]
-pub struct ReleaseAsset {
-    pub name: String,
-    pub browser_download_url: String,
-}
 
 pub fn get_latest_release() -> Result<ReleaseInfo> {
     let url = match meta::RELEASE {

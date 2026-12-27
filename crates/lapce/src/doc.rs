@@ -78,6 +78,7 @@ use rpc::{
 };
 use smallvec::SmallVec;
 
+use crate::editor::completion::InlineCompletionDataExt;
 use crate::{
     alert::AlertButton,
     command::{CommandKind, InternalCommand, LapceCommand},

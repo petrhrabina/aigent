@@ -109,7 +109,7 @@ mod tests {
     use super::{
         PendingToken, TermEvent, TermNotification, terminal_update_process,
     };
-    use crate::terminal::raw::RawTerminal;
+    use crate::raw::RawTerminal;
 
     struct Token(Arc<AtomicUsize>);
 

@@ -1,8 +1,9 @@
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 pub use app_types::window::{TabsInfo, WindowInfo};
+pub use common::WindowCommonData;
 use floem::{
-    Timer, ViewId,
+    ViewId,
     peniko::kurbo::{Point, Size},
     reactive::{
         Memo, ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith,
@@ -23,26 +24,6 @@ use crate::{
     window_tab::WindowTabData,
     workspace::LapceWorkspace,
 };
-
-#[derive(Clone)]
-pub struct WindowCommonData {
-    pub window_command: Listener<WindowCommand>,
-    pub window_scale: RwSignal<f64>,
-    /// The window's size, in the window's own units, before the UI scale applies.
-    pub size: RwSignal<Size>,
-    /// The window's size in layout units: `size` divided by the UI scale.
-    pub layout_size: Memo<Size>,
-    pub num_window_tabs: Memo<usize>,
-    pub window_maximized: RwSignal<bool>,
-    pub window_tab_header_height: RwSignal<f64>,
-    pub latest_release: ReadSignal<Arc<Option<ReleaseInfo>>>,
-    pub ime_allowed: RwSignal<bool>,
-    pub cursor_blink_timer: RwSignal<Option<Timer>>,
-    // the value to be update by cursor blinking
-    pub hide_cursor: RwSignal<bool>,
-    pub app_view_id: RwSignal<ViewId>,
-    pub extra_plugin_paths: Arc<Vec<PathBuf>>,
-}
 
 /// `WindowData` is the application model for a top-level window.
 ///

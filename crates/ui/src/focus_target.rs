@@ -13,11 +13,8 @@ use rpc::terminal::TermId;
 
 use floem::views::editor::id::EditorId;
 
-use crate::{
-    config::{LapceConfig, color::LapceColor},
-    editor_tab::EditorTabChild,
-    panel::kind::PanelKind,
-};
+use app_types::{editor_tab::EditorTabChild, panel::kind::PanelKind};
+use settings::{LapceConfig, color::LapceColor};
 
 /// What Lapce sends keys to for its focus.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

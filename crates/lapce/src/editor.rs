@@ -69,6 +69,9 @@ use rpc::{
 use serde::{Deserialize, Serialize};
 use view::StickyHeaderInfo;
 
+use self::completion::{
+    CompletionDataExt, InlineCompletionDataExt, InlineCompletionItemExt,
+};
 use self::{
     diff::DiffInfo,
     diff_rows::{DiffRows, Place, SectionKind, Side},
@@ -107,6 +110,7 @@ use crate::{
 };
 use first_line::FirstLine;
 
+pub mod completion;
 pub mod diff;
 pub mod diff_counts;
 pub mod diff_lines;

@@ -16,4 +16,5 @@ path = "src/ui.rs"
 app_types = { workspace = true }
 command   = { workspace = true }
 floem     = { workspace = true }
+rpc       = { workspace = true }
 settings  = { workspace = true }
