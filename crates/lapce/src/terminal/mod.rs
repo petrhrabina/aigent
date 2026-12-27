@@ -1,5 +1,2 @@
-pub mod data;
-pub mod panel;
 pub use ::terminal::{event, raw};
-pub mod tab;
-pub mod view;
+pub use ::terminal_view::{data, panel, tab, view};

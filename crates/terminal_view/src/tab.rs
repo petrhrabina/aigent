@@ -3,11 +3,10 @@ use std::{rc::Rc, sync::Arc};
 use floem::reactive::{RwSignal, Scope, SignalGet, SignalWith};
 use rpc::terminal::TerminalProfile;
 
-use super::data::TerminalData;
-use crate::{
-    debug::RunDebugProcess, id::TerminalTabId, window_tab::CommonData,
-    workspace::LapceWorkspace,
-};
+use crate::data::TerminalData;
+use app_types::{id::TerminalTabId, workspace::LapceWorkspace};
+use common::CommonData;
+use debugger::RunDebugProcess;
 
 #[derive(Clone)]
 pub struct TerminalTabData {

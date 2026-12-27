@@ -31,22 +31,21 @@ use regex::Regex;
 use rpc::{proxy::ProxyRpcHandler, terminal::TermId};
 use unicode_width::UnicodeWidthChar;
 
-use super::{
+use terminal::raw::RawTerminal;
+
+use crate::{
     data::{cursor_keys, input_row_end, shell_reads_input},
     panel::TerminalPanelData,
-    raw::RawTerminal,
 };
-use crate::{
-    command::InternalCommand,
-    config::{LapceConfig, color::LapceColor},
-    debug::RunDebugProcess,
-    editor::location::{EditorLocation, EditorPosition},
-    focus_target::FocusTarget,
-    listener::Listener,
-    panel::kind::PanelKind,
-    window_tab::Focus,
+use app_types::{
+    focus::Focus, listener::Listener, panel::kind::PanelKind,
     workspace::LapceWorkspace,
 };
+use command::InternalCommand;
+use debugger::RunDebugProcess;
+use editor::location::{EditorLocation, EditorPosition};
+use settings::{LapceConfig, color::LapceColor};
+use ui::focus_target::FocusTarget;
 
 /// Threshold used for double_click/triple_click.
 const CLICK_THRESHOLD: u128 = 400;

@@ -13,19 +13,19 @@ use rpc::{
     terminal::{TermId, TerminalProfile},
 };
 
-use super::{data::TerminalData, tab::TerminalTabData};
-use crate::{
-    debug::{
-        DapData, DapVariable, RunDebugConfigs, RunDebugData, RunDebugMode,
-        RunDebugProcess, ScopeOrVar,
-    },
-    id::TerminalTabId,
-    keypress::{EventRef, KeyPressData, KeyPressFocus, KeyPressHandle},
-    main_split::{MainSplitData, dispose_after_update},
-    panel::kind::PanelKind,
-    window_tab::{CommonData, Focus},
+use crate::{data::TerminalData, tab::TerminalTabData};
+use app_types::{
+    focus::Focus, id::TerminalTabId, panel::kind::PanelKind,
     workspace::LapceWorkspace,
 };
+use common::CommonData;
+use debugger::{
+    DapData, DapVariable, RunDebugConfigs, RunDebugData, RunDebugMode,
+    RunDebugProcess, ScopeOrVar,
+};
+use editor::doc::Doc;
+use keypress::{EventRef, KeyPressData, KeyPressFocus, KeyPressHandle};
+use ui::dispose::dispose_after_update;
 
 pub struct TerminalTabInfo {
     pub active: usize,
@@ -40,7 +40,8 @@ pub struct TerminalPanelData {
     pub debug: RunDebugData,
     pub breakline: Memo<Option<(usize, PathBuf)>>,
     pub common: Rc<CommonData>,
-    pub main_split: MainSplitData,
+    /// The document of a file, as the main split has it: its type is above this crate.
+    pub get_doc: Rc<dyn Fn(PathBuf) -> Rc<Doc>>,
 }
 
 impl TerminalPanelData {
@@ -48,7 +49,7 @@ impl TerminalPanelData {
         workspace: Arc<LapceWorkspace>,
         profile: Option<TerminalProfile>,
         common: Rc<CommonData>,
-        main_split: MainSplitData,
+        get_doc: Rc<dyn Fn(PathBuf) -> Rc<Doc>>,
     ) -> Self {
         let terminal_tab =
             TerminalTabData::new(workspace.clone(), profile, common.clone());
@@ -111,7 +112,7 @@ impl TerminalPanelData {
             debug,
             breakline,
             common,
-            main_split,
+            get_doc,
         }
     }
 
@@ -530,7 +531,7 @@ impl TerminalPanelData {
             return then(None);
         };
         let run_toml = workspace.join(".lapce").join("run.toml");
-        let (doc, _) = self.main_split.get_doc(run_toml, None);
+        let doc = (self.get_doc)(run_toml);
         let buffer = doc.buffer;
         doc.when_loaded(self.common.scope, move || {
             let content = buffer.with_untracked(|b| b.to_string());

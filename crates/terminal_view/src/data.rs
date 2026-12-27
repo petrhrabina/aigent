@@ -29,16 +29,14 @@ use rpc::{
 };
 use url::Url;
 
-use super::{
+use app_types::workspace::LapceWorkspace;
+use command::{CommandExecuted, CommandKind, InternalCommand};
+use common::CommonData;
+use debugger::{RunDebugMode, RunDebugProcess};
+use keypress::{KeyPressFocus, condition::Condition};
+use terminal::{
     event::TermEvent,
     raw::{EventProxy, RawTerminal},
-};
-use crate::{
-    command::{CommandExecuted, CommandKind, InternalCommand},
-    debug::{RunDebugMode, RunDebugProcess},
-    keypress::{KeyPressFocus, condition::Condition},
-    window_tab::CommonData,
-    workspace::LapceWorkspace,
 };
 
 #[derive(Clone, Debug)]
@@ -66,10 +64,10 @@ impl KeyPressFocus for TerminalData {
 
     fn run_command(
         &self,
-        command: &crate::command::LapceCommand,
+        command: &command::LapceCommand,
         count: Option<usize>,
         _mods: Modifiers,
-    ) -> crate::command::CommandExecuted {
+    ) -> command::CommandExecuted {
         self.common.view_id.get_untracked().request_paint();
         let config = self.common.config.get_untracked();
         match &command.kind {

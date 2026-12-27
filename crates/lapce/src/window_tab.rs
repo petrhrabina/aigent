@@ -485,7 +485,10 @@ impl WindowTabData {
             workspace.clone(),
             common.config.get_untracked().terminal.get_default_profile(),
             common.clone(),
-            main_split.clone(),
+            {
+                let main_split = main_split.clone();
+                Rc::new(move |path| main_split.get_doc(path, None).0)
+            },
         );
         if let Some(workspace_info) = workspace_info.as_ref() {
             terminal.debug.breakpoints.set(

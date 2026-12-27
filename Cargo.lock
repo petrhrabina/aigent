@@ -3452,6 +3452,7 @@ dependencies = [
  "tar",
  "tempfile",
  "terminal",
+ "terminal_view",
  "text_util",
  "thiserror 1.0.69",
  "toml 1.1.8+spec-1.1.0",
@@ -6092,6 +6093,34 @@ dependencies = [
  "parking_lot",
  "rpc",
  "tracing 0.2.0",
+]
+
+[[package]]
+name = "terminal_view"
+version = "0.4.6"
+dependencies = [
+ "alacritty_terminal",
+ "anyhow",
+ "app_types",
+ "command",
+ "common",
+ "debugger",
+ "editor",
+ "floem",
+ "im",
+ "keypress",
+ "language",
+ "lsp-types",
+ "parking_lot",
+ "regex",
+ "rpc",
+ "settings",
+ "terminal",
+ "toml 1.1.8+spec-1.1.0",
+ "tracing 0.2.0",
+ "ui",
+ "unicode-width 0.1.13",
+ "url",
 ]
 
 [[package]]
