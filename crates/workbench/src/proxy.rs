@@ -20,7 +20,6 @@ use rpc::{
     proxy::{PendingHook, ProxyRpcHandler, ProxyStatus},
     terminal::TermId,
 };
-use tracing::error;
 
 use self::{remote::start_remote, ssh::SshRemote};
 use app_types::workspace::{LapceWorkspace, LapceWorkspaceType};
@@ -47,9 +46,10 @@ pub struct Notice {
 impl Notice {
     /// Marks the notification as applied.
     pub(crate) fn applied(&self) {
-        if let Ok(mut token) = self.token.lock() {
-            token.take();
-        }
+        self.token
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
     }
 }
 
@@ -151,7 +151,9 @@ pub fn new_proxy(
                             core_rpc.clone(),
                             proxy_rpc.clone(),
                         ) {
-                            error!("Failed to start SSH remote: {e}");
+                            tracing::warn!(
+                                "the proxy on the remote host did not start: {e:#}"
+                            );
                         }
                     }
                 }

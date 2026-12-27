@@ -1,9 +1,9 @@
 use std::{path::Path, process::Command};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use tracing::debug;
 
-use super::remote::Remote;
+use super::remote::{Remote, check};
 use crate::proxy::new_command;
 use app_types::workspace::SshHost;
 
@@ -36,13 +36,12 @@ impl Remote for SshRemote {
 
         let output = cmd
             .arg(local.as_ref())
-            .arg(dbg!(format!("{}:{remote}", self.ssh.user_host())))
-            .output()?;
+            .arg(format!("{}:{remote}", self.ssh.user_host()))
+            .output()
+            .context("scp did not start")?;
 
-        debug!("{}", String::from_utf8_lossy(&output.stderr));
-        debug!("{}", String::from_utf8_lossy(&output.stdout));
-
-        Ok(())
+        debug!("scp: {}", String::from_utf8_lossy(&output.stdout));
+        check(&output, "copying the proxy to the remote host with scp")
     }
 
     fn command_builder(&self) -> Command {
@@ -55,7 +54,7 @@ impl Remote for SshRemote {
 
         cmd.arg(self.ssh.user_host());
 
-        if !std::env::var("LAPCE_DEBUG").unwrap_or_default().is_empty() {
+        if std::env::var_os("LAPCE_DEBUG").is_some_and(|debug| !debug.is_empty()) {
             cmd.arg("-v");
         }
 

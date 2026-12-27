@@ -639,29 +639,16 @@ fn settings_item_view(
                             // FIXME: Figure out how to block certain keys in inputs and not hate myself
                             let value = value.trim();
                             let value = match &item_value {
-                                SettingsValue::Float(_) => {
-                                    value.parse::<f64>().ok().and_then(|v| {
-                                        serde::Serialize::serialize(
-                                            &v,
-                                            toml_edit::ser::ValueSerializer::new(),
-                                        )
-                                        .ok()
-                                    })
-                                }
-                                SettingsValue::Integer(_) => {
-                                    value.parse::<i64>().ok().and_then(|v| {
-                                        serde::Serialize::serialize(
-                                            &v,
-                                            toml_edit::ser::ValueSerializer::new(),
-                                        )
-                                        .ok()
-                                    })
-                                }
-                                _ => serde::Serialize::serialize(
-                                    &value,
-                                    toml_edit::ser::ValueSerializer::new(),
-                                )
-                                .ok(),
+                                // What is no number, as while it is typed, is not saved.
+                                SettingsValue::Float(_) => value
+                                    .parse::<f64>()
+                                    .ok()
+                                    .and_then(|value| toml_value(&value)),
+                                SettingsValue::Integer(_) => value
+                                    .parse::<i64>()
+                                    .ok()
+                                    .and_then(|value| toml_value(&value)),
+                                _ => toml_value(&value),
                             };
 
                             if let Some(value) = value {
@@ -751,10 +738,7 @@ fn settings_item_view(
                         if last.is_none() {
                             return;
                         }
-                        if let Ok(value) = serde::Serialize::serialize(
-                            &checked,
-                            toml_edit::ser::ValueSerializer::new(),
-                        ) {
+                        if let Some(value) = toml_value(&checked) {
                             LapceConfig::update_file(&kind, &field, value);
                         }
                     });
@@ -934,14 +918,7 @@ fn color_section_list(
                                         };
 
                                         if default != Some(&value) {
-                                            let value = serde::Serialize::serialize(
-                                                &value,
-                                                toml_edit::ser::ValueSerializer::new(
-                                                ),
-                                            )
-                                            .ok();
-
-                                            if let Some(value) = value {
+                                            if let Some(value) = toml_value(&value) {
                                                 LapceConfig::update_file(
                                                     &format!("color-theme.{kind}"),
                                                     &field,
@@ -1363,10 +1340,7 @@ fn dropdown_scroll(
         Label::new(move || local_item_string.clone())
             .on_event_stop(listener::Click, move |_, _| {
                 current_value.set(item_string.clone());
-                if let Ok(value) = serde::Serialize::serialize(
-                    &item_string,
-                    toml_edit::ser::ValueSerializer::new(),
-                ) {
+                if let Some(value) = toml_value(&item_string) {
                     LapceConfig::update_file(&kind, &field, value);
                 }
                 expanded.set(false);
@@ -1450,4 +1424,16 @@ fn dropdown_scroll(
             .inset_left(x)
             .inset_top(y)
     })
+}
+
+/// `value` as the settings file has it.
+fn toml_value(value: &impl serde::Serialize) -> Option<toml_edit::Value> {
+    match value.serialize(toml_edit::ser::ValueSerializer::new()) {
+        Ok(value) => Some(value),
+        Err(err) => {
+            // The settings are numbers, texts and yes or no, which TOML has all.
+            tracing::error!("a setting is not saved, TOML cannot have it: {err}");
+            None
+        }
+    }
 }

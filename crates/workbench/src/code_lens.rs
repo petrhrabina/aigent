@@ -53,7 +53,10 @@ impl CodeLensData {
                 }
             }
             _ => {
-                tracing::debug!("todo {:}", command);
+                tracing::warn!(
+                    "the command {command:?} of a language server is not supported \
+                     and is not run"
+                );
             }
         }
     }
@@ -64,11 +67,17 @@ impl CodeLensData {
         mode: RunDebugMode,
     ) -> Option<RunDebugConfig> {
         if let Some(args) = args.first() {
-            let Ok(mut cargo_args) =
-                serde_json::from_value::<RustArgs>(args.clone())
-            else {
-                tracing::error!("serde error");
-                return None;
+            let mut cargo_args = match serde_json::from_value::<RustArgs>(
+                args.clone(),
+            ) {
+                Ok(args) => args,
+                Err(err) => {
+                    tracing::warn!(
+                        "what rust-analyzer gives to run is not understood and is \
+                         not run: {err}"
+                    );
+                    return None;
+                }
             };
             cargo_args
                 .args
@@ -95,7 +104,7 @@ impl CodeLensData {
                 config_source: ConfigSource::CodeLens,
             })
         } else {
-            tracing::error!("no args");
+            tracing::warn!("rust-analyzer gave nothing to run");
             None
         }
     }

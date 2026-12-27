@@ -231,6 +231,11 @@ pub(crate) fn show_hierarchy_panel(
                                     ignore_unconfirmed: false,
                                     same_editor_tab: false,
                                 } });
+                        } else {
+                            tracing::warn!(
+                                "the caller at {} is not opened, it is in no file",
+                                data.item.uri
+                            );
                         }
                     }
                 })

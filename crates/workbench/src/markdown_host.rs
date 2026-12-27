@@ -340,6 +340,7 @@ pub(crate) fn line_of_fragment(fragment: &str) -> Option<usize> {
     if digits == 0 || !known_tail {
         return None;
     }
+    // No file has a line whose number is too large to parse.
     let line: usize = rest[..digits].parse().ok()?;
     Some(line.saturating_sub(1))
 }

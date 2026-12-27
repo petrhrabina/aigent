@@ -285,6 +285,7 @@ fn file_diffs_view(source_control: SourceControlData) -> impl View {
         let in_workspace = |path: &Path| {
             let workspace = workspace.path.as_deref();
             workspace
+                // One outside the workspace is shown with its whole path.
                 .and_then(|workspace| path.strip_prefix(workspace).ok())
                 .unwrap_or(path)
                 .to_path_buf()

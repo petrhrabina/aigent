@@ -131,11 +131,16 @@ impl GlobalSearchData {
                 let is_regex = global_search.common.find.is_regex.get();
                 let send = {
                     let global_search = global_search.clone();
-                    cx.create_sender(move |result| {
+                    cx.create_sender(move |result: Result<_, rpc::RpcError>| {
                         if let Ok(ProxyResponse::GlobalSearchResponse { matches }) =
                             result
                         {
                             global_search.update_matches(matches);
+                        } else if let Err(err) = result {
+                            // A newer search took its place, or what is typed is not a
+                            // regex yet, whose error quotes it: the last line does not.
+                            let why = err.message.lines().last().unwrap_or("");
+                            tracing::debug!("a global search gave nothing: {why}");
                         }
                     })
                 };

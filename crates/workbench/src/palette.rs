@@ -1,7 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
-    ffi::OsString,
     path::PathBuf,
     rc::Rc,
     sync::{
@@ -29,7 +28,6 @@ use language::{
 use lsp_types::{DocumentSymbol, DocumentSymbolResponse};
 use rpc::proxy::{PathRequest, ProxyResponse};
 use strum::{EnumMessage, IntoEnumIterator};
-use tracing::error;
 
 use self::{
     item::{PaletteItem, PaletteItemContent},
@@ -37,6 +35,7 @@ use self::{
 };
 use crate::{main_split::MainSplitData, source_control::SourceControlData};
 use app_types::{
+    answer::log_no_answer,
     focus::Focus,
     lsp::path_from_url,
     workspace::{LapceWorkspace, LapceWorkspaceType, SshHost},
@@ -211,7 +210,11 @@ impl PaletteFilter {
                 reply: Box::new(reply),
                 _pending: pending.guard("palette filter"),
             }) {
-                tracing::error!("{:?}", err);
+                // The thread runs as long as this sender lives, so it has panicked.
+                tracing::error!(
+                    "the palette is not filtered, the thread that does it has \
+                     ended: {err}"
+                );
             }
         };
         {
@@ -537,10 +540,9 @@ impl PaletteData {
                     },
                     filter_text: main_path
                         .file_name()
-                        .unwrap_or(&OsString::from("/"))
-                        .to_str()
-                        .unwrap()
-                        .to_string(),
+                        .unwrap_or("/".as_ref())
+                        .to_string_lossy()
+                        .into_owned(),
                     score: 0,
                     indices: vec![],
                 });
@@ -566,10 +568,9 @@ impl PaletteData {
                         filter_text: item
                             .path
                             .file_name()
-                            .unwrap()
-                            .to_str()
-                            .unwrap()
-                            .to_string(),
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned(),
                         score: 0,
                         indices: vec![],
                     });
@@ -577,7 +578,8 @@ impl PaletteData {
                 // let item_len = palette_items.len();
                 items_set.set(palette_items.into());
             }
-            _ => {
+            result => {
+                log_no_answer("the folder of the file picker", &result);
                 internal_command_sender.send(InternalCommand::ShowAlert {
                     title: "Error loading files.".to_string(),
                     msg: "Could not load file picker.".to_string(),
@@ -668,6 +670,8 @@ impl PaletteData {
         self.common.proxy.get_files(move |result| {
             if let Ok(ProxyResponse::GetFilesResponse { items }) = result {
                 send(items);
+            } else {
+                log_no_answer("the files of the workspace", &result);
             }
         });
     }
@@ -768,7 +772,8 @@ impl PaletteData {
     /// Initialize the palette with all the available workspaces, local and remote.
     fn get_workspaces(&self) {
         let db = LapceDb::global();
-        let workspaces = db.recent_workspaces().unwrap_or_default();
+        let workspaces = db::stored("the recent workspaces", db.recent_workspaces())
+            .unwrap_or_default();
 
         let items = workspaces
             .into_iter()
@@ -841,11 +846,13 @@ impl PaletteData {
         };
 
         let set_items = self.items.write_only();
+        let file = path.clone();
         let send = self.common.scope.create_sender(move |result| {
             if let Ok(ProxyResponse::GetDocumentSymbols { resp }) = result {
                 let items = Self::format_document_symbol_resp(resp);
                 set_items.set(items);
             } else {
+                log_no_answer(format_args!("the symbols of {file:?}"), &result);
                 set_items.update(|items| items.clear());
             }
         });
@@ -952,6 +959,7 @@ impl PaletteData {
                     .collect();
                 set_items.set(items);
             } else {
+                log_no_answer("the symbols of the workspace", &result);
                 set_items.update(|items| items.clear());
             }
         });
@@ -965,7 +973,8 @@ impl PaletteData {
 
     fn get_ssh_hosts(&self) {
         let db = LapceDb::global();
-        let workspaces = db.recent_workspaces().unwrap_or_default();
+        let workspaces = db::stored("the recent workspaces", db.recent_workspaces())
+            .unwrap_or_default();
         let mut hosts = HashSet::new();
         for workspace in workspaces.iter() {
             if let LapceWorkspaceType::RemoteSSH(host) = &workspace.kind {
@@ -986,7 +995,17 @@ impl PaletteData {
     }
 
     fn set_run_configs(&self, content: String) {
-        let configs: Option<RunDebugConfigs> = toml::from_str(&content).ok();
+        let configs: Option<RunDebugConfigs> = match toml::from_str(&content) {
+            Ok(configs) => Some(configs),
+            Err(err) => {
+                tracing::warn!(
+                    "the configurations in .lapce/run.toml are not understood, the \
+                     file is opened: {}",
+                    settings::toml_error(&err)
+                );
+                None
+            }
+        };
         if configs.is_none()
             && let Some(path) = self.workspace.path.as_ref()
         {
@@ -1174,27 +1193,10 @@ impl PaletteData {
         let mut items: im::Vector<PaletteItem> = im::Vector::new();
 
         for (name, profile) in profiles.into_iter() {
-            let uri = match lsp_types::Url::parse(&format!(
-                "file://{}",
-                profile.workdir.unwrap_or_default().display()
-            )) {
-                Ok(v) => Some(v),
-                Err(e) => {
-                    error!("Failed to parse uri: {e}");
-                    None
-                }
-            };
-
             items.push_back(PaletteItem {
                 content: PaletteItemContent::TerminalProfile {
                     name: name.to_owned(),
-                    profile: rpc::terminal::TerminalProfile {
-                        name: name.to_owned(),
-                        command: profile.command,
-                        arguments: profile.arguments,
-                        workdir: uri,
-                        environment: profile.environment,
-                    },
+                    profile: profile.to_launch(&name),
                 },
                 filter_text: name.to_owned(),
                 score: 0,
@@ -1702,6 +1704,7 @@ impl PaletteData {
     fn update_process(run_id: Arc<AtomicU64>, receiver: Receiver<FilterRequest>) {
         let mut matcher =
             nucleo::Matcher::new(nucleo::Config::DEFAULT.match_paths());
+        // An error means that the palette is gone.
         while let Ok(request) = receive_batch(&receiver) {
             if let Some(filtered_items) = Self::filter_items(
                 run_id.clone(),

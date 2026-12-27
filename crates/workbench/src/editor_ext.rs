@@ -17,6 +17,7 @@ use crate::{
     },
     window_tab::WindowTabData,
 };
+use app_types::answer::{log_no_answer, log_request_error};
 use app_types::panel::kind::PanelKind;
 use command::InternalCommand;
 use editor::{EditorData, EditorInfo};
@@ -79,10 +80,19 @@ impl EditorDataExt for EditorData {
             start: _start_position,
             end: position,
         };
+        let file = path.clone();
         self.common.proxy.show_call_hierarchy(
             path,
             position,
             self.scope.create_sender(move |result| {
+                if let Err(err) = &result {
+                    log_request_error(
+                        format_args!(
+                            "the callers of what is at {position:?} of {file:?}"
+                        ),
+                        err,
+                    );
+                }
                 if let Ok(ProxyResponse::ShowCallHierarchyResponse { items, .. }) =
                     result
                     && let Some(item) = items.and_then(|x| x.into_iter().next())
@@ -140,10 +150,13 @@ impl EditorDataExt for EditorData {
                         .references
                         .update(|x| *x = init_implementation_root(items, scope));
                     window_tab_data.show_panel(PanelKind::References);
+                } else {
+                    log_no_answer("the lines of the references", &result);
                 }
             }
         });
         let proxy = self.common.proxy.clone();
+        let file = path.clone();
         self.common.proxy.get_references(
             path,
             position,
@@ -161,6 +174,13 @@ impl EditorDataExt for EditorData {
                             window_tab_data.show_panel(PanelKind::References);
                         }
                     }
+                } else {
+                    log_no_answer(
+                        format_args!(
+                            "the references of what is at {position:?} of {file:?}"
+                        ),
+                        &result,
+                    );
                 }
             }),
         );
@@ -196,10 +216,13 @@ impl EditorDataExt for EditorData {
                         .implementations
                         .update(|x| *x = init_implementation_root(items, scope));
                     window_tab_data.show_panel(PanelKind::Implementation);
+                } else {
+                    log_no_answer("the lines of the implementations", &result);
                 }
             }
         });
         let proxy = self.common.proxy.clone();
+        let file = path.clone();
         self.common.proxy.go_to_implementation(
             path,
             position,
@@ -219,6 +242,14 @@ impl EditorDataExt for EditorData {
                         } else {
                             window_tab_data.show_panel(PanelKind::Implementation);
                         }
+                    } else {
+                        log_no_answer(
+                            format_args!(
+                                "the implementations of what is at {position:?} of \
+                                 {file:?}"
+                            ),
+                            &result,
+                        );
                     }
                 }
             }),

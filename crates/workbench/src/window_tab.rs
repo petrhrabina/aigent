@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, HashSet},
     env,
-    path::{Path, PathBuf},
+    path::Path,
     rc::Rc,
     sync::{Arc, mpsc::channel},
     time::Instant,
@@ -45,10 +45,11 @@ use rpc::{
     dap_types::{ConfigSource, RunDebugConfig},
     disk::Overwrite,
     file::{Naming, PathObject},
-    plugin::PluginId,
+    plugin::{PluginId, VoltID},
     proxy::ProxyResponse,
     source_control::FileDiff,
 };
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tracing::{Level, debug, error, event};
 
@@ -74,6 +75,7 @@ use crate::{
 };
 use app_types::{
     alert::AlertButton,
+    answer::log_no_answer,
     hover::HoverData,
     id::{WindowMessageId, WindowTabId},
     listener::Listener,
@@ -125,6 +127,19 @@ pub struct WindowMessage {
     pub id: WindowMessageId,
     pub title: String,
     pub message: ShowMessageParams,
+}
+
+/// The plugins the person has disabled everywhere, and in `workspace`.
+fn stored_disabled_volts(
+    db: &LapceDb,
+    workspace: &LapceWorkspace,
+) -> (Vec<VoltID>, Vec<VoltID>) {
+    let everywhere = db::stored("the disabled plugins", db.get_disabled_volts());
+    let here = db::stored(
+        "the disabled plugins of the workspace",
+        db.get_workspace_disabled_volts(workspace),
+    );
+    (everywhere.unwrap_or_default(), here.unwrap_or_default())
 }
 
 #[derive(Clone)]
@@ -274,22 +289,20 @@ impl WindowTabData {
     ) -> Self {
         let db = LapceDb::global();
 
-        let disabled_volts = db.get_disabled_volts().unwrap_or_default();
-        let workspace_disabled_volts = db
-            .get_workspace_disabled_volts(&workspace)
-            .unwrap_or_default();
+        let (disabled_volts, workspace_disabled_volts) =
+            stored_disabled_volts(&db, &workspace);
         let mut all_disabled_volts = disabled_volts.clone();
         all_disabled_volts.extend(workspace_disabled_volts.clone());
 
-        let workspace_info = if workspace.path.is_some() {
-            db.get_workspace_info(&workspace).ok()
-        } else {
-            let mut info = db.get_workspace_info(&workspace).ok();
-            if let Some(info) = info.as_mut() {
-                info.split.children.clear();
-            }
-            info
-        };
+        let mut workspace_info = db::stored(
+            "the state of the workspace",
+            db.get_workspace_info(&workspace),
+        );
+        if workspace.path.is_none()
+            && let Some(info) = workspace_info.as_mut()
+        {
+            info.split.children.clear();
+        }
 
         let config = LapceConfig::load(
             &workspace,
@@ -457,9 +470,9 @@ impl WindowTabData {
         let panel = workspace_info
             .as_ref()
             .map(|i| {
-                let panel_order = db
-                    .get_panel_orders()
-                    .unwrap_or_else(|_| default_panel_order());
+                let panel_order =
+                    db::stored("the order of the panels", db.get_panel_orders())
+                        .unwrap_or_else(default_panel_order);
                 PanelData {
                     panels: cx.create_rw_signal(panel_order),
                     styles: cx.create_rw_signal(i.panel.styles.clone()),
@@ -477,9 +490,9 @@ impl WindowTabData {
                 }
             })
             .unwrap_or_else(|| {
-                let panel_order = db
-                    .get_panel_orders()
-                    .unwrap_or_else(|_| default_panel_order());
+                let panel_order =
+                    db::stored("the order of the panels", db.get_panel_orders())
+                        .unwrap_or_else(default_panel_order);
                 PanelData::new(
                     cx,
                     panel_order,
@@ -643,10 +656,8 @@ impl WindowTabData {
     pub fn reload_config(&self) {
         let db = LapceDb::global();
 
-        let disabled_volts = db.get_disabled_volts().unwrap_or_default();
-        let workspace_disabled_volts = db
-            .get_workspace_disabled_volts(&self.workspace)
-            .unwrap_or_default();
+        let (disabled_volts, workspace_disabled_volts) =
+            stored_disabled_volts(&db, &self.workspace);
         let mut all_disabled_volts = disabled_volts;
         all_disabled_volts.extend(workspace_disabled_volts);
 
@@ -690,7 +701,10 @@ impl WindowTabData {
                     if let Some(meta) = plugin_metas.remove(&name) {
                         self.common.proxy.reload_volt(meta);
                     } else {
-                        tracing::error!("not found volt metadata of {}", name);
+                        tracing::warn!(
+                            "the settings of the plugin {name:?} have changed, but \
+                             it is not installed"
+                        );
                     }
                 }
             }
@@ -755,7 +769,7 @@ impl WindowTabData {
                                 path: Some(if let Some(path) = file.paths().last().cloned() {
                                     path
                                 } else {
-                                    tracing::error!("No path");
+                                    tracing::warn!("the file dialog gave no path, no folder is opened");
                                     return;
                                 }),
                                 last_open: std::time::SystemTime::now()
@@ -792,7 +806,7 @@ impl WindowTabData {
                                 path: if let Some(path) = file.paths().last().cloned() {
                                     path
                                 } else {
-                                    tracing::error!("No path");
+                                    tracing::warn!("the file dialog gave no path, no file is opened");
                                     return;
                                 },
                             })
@@ -1244,7 +1258,7 @@ impl WindowTabData {
 
             ToggleMaximizedPanel => {
                 if let Some(data) = data {
-                    if let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
+                    if let Some(kind) = from_command::<PanelKind>(data) {
                         self.panel.toggle_maximize(&kind);
                     }
                 } else {
@@ -1253,25 +1267,25 @@ impl WindowTabData {
             }
             HidePanel => {
                 if let Some(data) = data
-                    && let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
+                    && let Some(kind) = from_command::<PanelKind>(data) {
                         self.hide_panel(kind);
                     }
             }
             ShowPanel => {
                 if let Some(data) = data
-                    && let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
+                    && let Some(kind) = from_command::<PanelKind>(data) {
                         self.show_panel(kind);
                     }
             }
             TogglePanelFocus => {
                 if let Some(data) = data
-                    && let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
+                    && let Some(kind) = from_command::<PanelKind>(data) {
                         self.toggle_panel_focus(kind);
                     }
             }
             TogglePanelVisual => {
                 if let Some(data) = data
-                    && let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
+                    && let Some(kind) = from_command::<PanelKind>(data) {
                         self.toggle_panel_visual(kind);
                     }
             }
@@ -1358,7 +1372,7 @@ impl WindowTabData {
                         self.proxy.proxy_rpc.git_checkout(reference.to_string());
                     }
                 }
-                None => error!("No ref provided"),
+                None => error!("the command to check out a reference names none"),
             },
             SourceControlCommit => {
                 self.source_control.commit();
@@ -1372,8 +1386,7 @@ impl WindowTabData {
                 self.discard_active_file_changes();
             }
             SourceControlDiscardTargetFileChanges => {
-                if let Some(diff) = data
-                    .and_then(|data| serde_json::from_value::<FileDiff>(data).ok())
+                if let Some(diff) = data.and_then(from_command::<FileDiff>)
                 {
                     self.discard_changes(diff);
                 }
@@ -1395,8 +1408,15 @@ impl WindowTabData {
                 {
                     let release = release.clone();
                     let update_in_progress = self.update_in_progress;
+                    let process_path = env::current_exe()
+                        .inspect_err(|err| {
+                            tracing::warn!(
+                                "Aigent is not updated, its own path is not known: {err}"
+                            );
+                        })
+                        .ok();
                     if release.version != *meta::VERSION
-                        && let Ok(process_path) = env::current_exe() {
+                        && let Some(process_path) = process_path {
                             update_in_progress.set(true);
                             let send = self.common.scope.create_sender(move |_started| {
                                     update_in_progress.set(false);
@@ -1416,7 +1436,7 @@ impl WindowTabData {
                                 };
 
                                 if let Err(err) = do_update() {
-                                    error!("Failed to update: {err}");
+                                    tracing::warn!("updating to {} failed: {err:#}", release.version);
                                 }
 
                                 send(false);
@@ -1482,7 +1502,7 @@ impl WindowTabData {
             SourceControlOpenActiveFileRemoteUrl => {
                 self.with_active_file_remote_url(|url| {
                     if let Err(err) = open::that(url) {
-                        error!("Failed to open file in github: {}", err);
+                        tracing::warn!("the link of the active file could not be opened: {err}");
                     }
                 });
             }
@@ -1495,10 +1515,9 @@ impl WindowTabData {
                             return;
                         }
                         if let Err(err) = open::that(path) {
-                            error!(
-                            "Failed to reveal file in system file explorer: {}",
-                            err
-                        );
+                            tracing::warn!(
+                                "{path:?} could not be shown in the system's file explorer: {err}"
+                            );
                         }
                     }
             }
@@ -1704,12 +1723,13 @@ impl WindowTabData {
                             file_explorer.reload();
                             naming.set(Naming::None);
                         }
-                        Ok(response) => {
-                            tracing::error!("Not a rename's answer: {response:?}");
-                        }
                         Err(err) => {
                             naming.update(|naming| naming.set_err(err.message));
                         }
+                        response => log_no_answer(
+                            format_args!("the new path of {from:?}"),
+                            &response,
+                        ),
                     },
                 );
 
@@ -1942,7 +1962,7 @@ impl WindowTabData {
                         }
                         Err(e) => {
                             trace!(
-                                TraceLevel::ERROR,
+                                TraceLevel::WARN,
                                 "failed to open web uri: {uri:?}, error: {e}"
                             );
                         }
@@ -1960,6 +1980,7 @@ impl WindowTabData {
                 self.alert_data.active.set(false);
             }
             InternalCommand::ShowError { title, message } => {
+                tracing::warn!("shown to the person: {title}: {message}");
                 let typ = lsp_types::MessageType::ERROR;
                 self.show_message(&title, &ShowMessageParams { typ, message });
             }
@@ -1993,20 +2014,23 @@ impl WindowTabData {
                 right_path,
             } => self.main_split.open_diff_files(left_path, right_path),
             InternalCommand::ExecuteProcess { program, arguments } => {
-                let mut cmd = match std::process::Command::new(program)
+                let mut cmd = match std::process::Command::new(&program)
                     .args(arguments)
                     .spawn()
                 {
                     Ok(v) => v,
                     Err(e) => {
-                        return event!(Level::ERROR, "Failed to spawn process: {e}");
+                        return event!(Level::WARN, "{program} did not start: {e}");
                     }
                 };
 
                 match cmd.wait() {
-                    Ok(v) => event!(Level::TRACE, "Process exited with status {v}"),
+                    Ok(v) if v.success() => {
+                        event!(Level::TRACE, "Process exited with status {v}")
+                    }
+                    Ok(v) => event!(Level::WARN, "{program} failed: {v}"),
                     Err(e) => {
-                        event!(Level::ERROR, "Process exited with an error: {e}")
+                        event!(Level::WARN, "waiting for {program} failed: {e}")
                     }
                 };
             }
@@ -2167,7 +2191,10 @@ impl WindowTabData {
                     .term_tx
                     .send((*term_id, TermEvent::CloseTerminal))
                 {
-                    tracing::error!("{:?}", err);
+                    tracing::error!(
+                        "the terminal {term_id:?} is kept, the thread that updates \
+                         terminals has ended: {err}"
+                    );
                 }
                 self.terminal.terminal_stopped(term_id, *exit_code);
                 if self
@@ -3126,6 +3153,7 @@ impl WindowTabData {
             format!("L{first}-L{last}")
         };
         let send = self.scope.create_sender(move |result| {
+            // The proxy shows the person why there is none.
             if let Ok(ProxyResponse::GitGetRemoteFileUrl { file_url }) = result {
                 f(format!("{file_url}#{lines}"));
             }
@@ -3217,7 +3245,14 @@ impl WindowTabData {
             return;
         };
         let root_item = item;
-        let path: PathBuf = item.get_untracked().item.uri.to_file_path().unwrap();
+        let uri = item.with_untracked(|item| item.item.uri.clone());
+        let Ok(path) = uri.to_file_path() else {
+            tracing::warn!(
+                "the callers of what is at {uri} are not asked for, it is in no file"
+            );
+            return;
+        };
+        let file = path.clone();
         let scope = self.scope;
         let send = scope.create_sender(
             move |_rs: Result<ProxyResponse, RpcError>| match _rs {
@@ -3247,10 +3282,10 @@ impl WindowTabData {
                         });
                     }
                 }
-                Err(err) => {
-                    tracing::error!("{:?}", err);
-                }
-                Ok(_) => {}
+                answer => log_no_answer(
+                    format_args!("the callers of a function in {file:?}"),
+                    &answer,
+                ),
             },
         );
         self.common.proxy.call_hierarchy_incoming(
@@ -3261,6 +3296,17 @@ impl WindowTabData {
     }
 }
 
+/// What the data of a command names.
+fn from_command<T: DeserializeOwned>(data: serde_json::Value) -> Option<T> {
+    match serde_json::from_value(data) {
+        Ok(value) => Some(value),
+        Err(err) => {
+            tracing::warn!("a command is not run, its data is not for it: {err}");
+            None
+        }
+    }
+}
+
 /// Open path with the default application without blocking.
 fn open_uri(path: &Path) {
     match open::that(path) {
@@ -3268,7 +3314,7 @@ fn open_uri(path: &Path) {
             debug!("opened active file: {path:?}");
         }
         Err(e) => {
-            error!("failed to open active file: {path:?}, error: {e}");
+            tracing::warn!("failed to open {path:?} with its application: {e}");
         }
     }
 }
