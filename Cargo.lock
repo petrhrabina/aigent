@@ -6465,6 +6465,7 @@ name = "ui"
 version = "0.4.6"
 dependencies = [
  "floem",
+ "settings",
 ]
 
 [[package]]
