@@ -12,3 +12,6 @@ vendor/
 *.patch
 *.tar
 *.gz
+
+# Local instructions for the session that drives the work
+instruction.md
