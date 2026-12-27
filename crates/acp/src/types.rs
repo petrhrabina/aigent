@@ -450,7 +450,7 @@ impl InitializeResponse {
 /// Parameters of `authenticate`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AuthenticateRequest {
+pub(crate) struct AuthenticateRequest {
     /// One of the ids from [`InitializeResponse::auth_methods`].
     pub method_id: String,
     /// Extension data.
@@ -465,7 +465,7 @@ pub struct AuthenticateRequest {
 /// Parameters of `session/new`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct NewSessionRequest {
+pub(crate) struct NewSessionRequest {
     /// Working directory of the session; must be absolute.
     pub cwd: PathBuf,
     /// MCP servers the agent should connect to, as raw protocol objects.
@@ -542,7 +542,7 @@ pub struct NewSessionResponse {
 /// Parameters of `session/set_mode`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SetSessionModeRequest {
+pub(crate) struct SetSessionModeRequest {
     /// The session to change.
     pub session_id: SessionId,
     /// The mode to activate.
@@ -552,7 +552,7 @@ pub struct SetSessionModeRequest {
 /// Parameters of `session/set_config_option`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SetSessionConfigOptionRequest {
+pub(crate) struct SetSessionConfigOptionRequest {
     /// The session to change.
     pub session_id: SessionId,
     /// Identifier of the option.
@@ -567,7 +567,7 @@ pub struct SetSessionConfigOptionRequest {
 /// Parameters of `session/prompt`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PromptRequest {
+pub(crate) struct PromptRequest {
     /// The session to send the message to.
     pub session_id: SessionId,
     /// The user message.
@@ -610,7 +610,7 @@ pub struct PromptResponse {
 /// Parameters of the `session/cancel` notification.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CancelNotification {
+pub(crate) struct CancelNotification {
     /// The session whose turn should stop.
     pub session_id: SessionId,
 }
@@ -1213,19 +1213,6 @@ tagged_enum!(
     }
 );
 
-/// Parameters of the `session/update` notification.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionNotification {
-    /// The session the update belongs to.
-    pub session_id: SessionId,
-    /// The update.
-    pub update: SessionUpdate,
-    /// Extension data.
-    #[serde(default, rename = "_meta", skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
-}
-
 // ---------------------------------------------------------------------------
 // permissions
 // ---------------------------------------------------------------------------
@@ -1270,7 +1257,7 @@ pub struct PermissionOption {
 /// Parameters of the `session/request_permission` request.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RequestPermissionRequest {
+pub(crate) struct RequestPermissionRequest {
     /// The session that asks.
     pub session_id: SessionId,
     /// The tool call that needs approval.
@@ -1319,13 +1306,6 @@ impl PermissionOutcome {
             option_id: option_id.into(),
         }
     }
-}
-
-/// Result of `session/request_permission`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RequestPermissionResponse {
-    /// What the user decided.
-    pub outcome: PermissionOutcome,
 }
 
 #[cfg(test)]
@@ -1434,19 +1414,13 @@ mod tests {
 
     #[test]
     fn permission_outcome_wire_format() {
-        let selected = RequestPermissionResponse {
-            outcome: PermissionOutcome::selected("allow"),
-        };
         assert_eq!(
-            serde_json::to_value(&selected).unwrap(),
-            json!({"outcome": {"outcome": "selected", "optionId": "allow"}})
+            serde_json::to_value(PermissionOutcome::selected("allow")).unwrap(),
+            json!({"outcome": "selected", "optionId": "allow"})
         );
-        let cancelled = RequestPermissionResponse {
-            outcome: PermissionOutcome::Cancelled,
-        };
         assert_eq!(
-            serde_json::to_value(&cancelled).unwrap(),
-            json!({"outcome": {"outcome": "cancelled"}})
+            serde_json::to_value(PermissionOutcome::Cancelled).unwrap(),
+            json!({"outcome": "cancelled"})
         );
     }
 

@@ -64,7 +64,7 @@ impl
     }
 }
 
-pub fn symbol_panel(
+pub(crate) fn symbol_panel(
     window_tab_data: Rc<WindowTabData>,
     _position: PanelPosition,
 ) -> impl View {

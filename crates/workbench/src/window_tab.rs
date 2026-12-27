@@ -24,7 +24,6 @@ use floem::{
     text::{Attrs, AttrsList, FamilyOwned, LineHeightValue, TextLayout},
     ui_events::keyboard::Modifiers,
     views::editor::{core::buffer::rope_text::RopeText, text::SystemClipboard},
-    window::Window,
 };
 use im::HashMap;
 use indexmap::IndexMap;
@@ -698,7 +697,7 @@ impl WindowTabData {
         }
     }
 
-    pub fn run_lapce_command(&self, cmd: LapceCommand) {
+    pub(crate) fn run_lapce_command(&self, cmd: LapceCommand) {
         match cmd.kind {
             CommandKind::Workbench(command) => {
                 self.run_workbench_command(command, cmd.data);
@@ -3032,7 +3031,12 @@ impl WindowTabData {
         }
     }
 
-    pub fn show_alert(&self, title: String, msg: String, buttons: Vec<AlertButton>) {
+    pub(crate) fn show_alert(
+        &self,
+        title: String,
+        msg: String,
+        buttons: Vec<AlertButton>,
+    ) {
         self.alert_data.title.set(title);
         self.alert_data.msg.set(msg);
         self.alert_data.buttons.set(buttons);
@@ -3183,19 +3187,7 @@ impl WindowTabData {
         });
     }
 
-    pub fn update_code_lens_id(&self, view_id: Option<ViewId>) {
-        if let Some(Some(old_id)) = self.code_lens.try_update(|x| {
-            let old = x.take();
-            if let Some(id) = view_id {
-                let _ = x.insert(id);
-            }
-            old
-        }) {
-            Window::current().remove_overlay(old_id);
-        }
-    }
-
-    pub fn show_code_lens(
+    pub(crate) fn show_code_lens(
         &self,
         mouse_click: bool,
         plugin_id: PluginId,

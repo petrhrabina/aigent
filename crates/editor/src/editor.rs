@@ -100,10 +100,10 @@ use text_util::{fuzzy::Letters, snippet::Snippet};
 pub mod completion_ext;
 pub mod diagnostics;
 pub mod diff;
-pub mod diff_counts;
-pub mod diff_lines;
+pub(crate) mod diff_counts;
+pub(crate) mod diff_lines;
 pub mod diff_rows;
-pub mod diff_scroll;
+pub(crate) mod diff_scroll;
 pub mod doc;
 pub mod editors;
 pub mod first_line;
@@ -229,7 +229,7 @@ impl EditorData {
     ///
     /// You should prefer calling [`Editors::make_local`] / [`Editors::new_local`] instead to
     /// register the editor.
-    pub fn new_local_id(
+    pub(crate) fn new_local_id(
         cx: Scope,
         editor_id: EditorId,
         editors: Editors,
@@ -259,7 +259,7 @@ impl EditorData {
 
     /// Moves the caret along with the text, for an edit that this editor did not make. The view does
     /// not go to it.
-    pub fn move_caret_along(&self, cursor: Cursor) {
+    pub(crate) fn move_caret_along(&self, cursor: Cursor) {
         let moves = &self.moved_along.moves;
         moves.set(moves.get() + 1);
         self.moved_along.to.replace(Some(cursor.clone()));
@@ -727,7 +727,7 @@ impl EditorData {
         CommandExecuted::Yes
     }
 
-    pub fn run_scroll_command(
+    pub(crate) fn run_scroll_command(
         &self,
         cmd: &ScrollCommand,
         count: Option<usize>,
@@ -1822,7 +1822,7 @@ impl EditorData {
         Ok(())
     }
 
-    pub fn completion_apply_snippet(
+    pub(crate) fn completion_apply_snippet(
         &self,
         snippet: &str,
         selection: &Selection,
@@ -2032,7 +2032,7 @@ impl EditorData {
         });
     }
 
-    pub fn go_to_position(
+    pub(crate) fn go_to_position(
         &self,
         position: EditorPosition,
         scroll_offset: Option<Vec2>,
@@ -2634,7 +2634,7 @@ impl EditorData {
     }
 
     #[instrument]
-    pub fn clear_search(&self) {
+    pub(crate) fn clear_search(&self) {
         self.common.find.visual.set(false);
         self.find_focus.set(false);
     }
@@ -2911,7 +2911,7 @@ impl EditorData {
     }
 
     #[instrument]
-    pub fn pointer_leave(&self) {
+    pub(crate) fn pointer_leave(&self) {
         self.set_mouse_hover_timer(None);
     }
 
@@ -3185,7 +3185,7 @@ impl EditorData {
     /// Lays out the lines of a diff's carets and selections with `around` more to each side. floem
     /// would do so when it needs them, take each for a line that is drawn, and with one above the
     /// view it would shift the view.
-    pub fn lay_out_carets(&self, cursor: &Cursor, around: usize) {
+    pub(crate) fn lay_out_carets(&self, cursor: &Cursor, around: usize) {
         let last_line = self.editor.last_line();
         let lay_out = |offset: usize| {
             // After an edit the carets can still be those of the text before.
@@ -3353,7 +3353,7 @@ impl EditorData {
     }
 
     /// Follows a change of where a diff's lines stand.
-    pub fn track_diff_rows(&self) {
+    pub(crate) fn track_diff_rows(&self) {
         self.kind.with(|kind| {
             if let EditorViewKind::Diff(diff) = kind {
                 diff.rows.track();

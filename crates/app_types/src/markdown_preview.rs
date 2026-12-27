@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::doc::DocContent;
 
 /// The file extensions, in lower case, of the files a Markdown preview can be opened for.
-pub const MARKDOWN_EXTENSIONS: [&str; 3] = ["md", "markdown", "mdx"];
+pub(crate) const MARKDOWN_EXTENSIONS: [&str; 3] = ["md", "markdown", "mdx"];
 
 /// The document a Markdown preview renders.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

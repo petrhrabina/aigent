@@ -33,12 +33,6 @@ impl Editors {
         id
     }
 
-    pub fn insert_with_id(&self, id: EditorId, editor: EditorData) {
-        self.0.update(|editors| {
-            editors.insert(id, editor);
-        });
-    }
-
     pub fn new_local(&self, cx: Scope, common: Rc<CommonData>) -> EditorId {
         let editor = EditorData::new_local(cx, *self, common);
 
@@ -108,7 +102,7 @@ impl Editors {
         Some(self.insert(new_editor))
     }
 
-    pub fn make_copy(
+    pub(crate) fn make_copy(
         &self,
         editor_id: EditorId,
         cx: Scope,
@@ -137,13 +131,6 @@ impl Editors {
     /// Get the editor (not tracking the signal)
     pub fn editor_untracked(&self, id: EditorId) -> Option<EditorData> {
         self.0.with_untracked(|editors| editors.get(&id).cloned())
-    }
-
-    pub fn with_editors<O>(
-        &self,
-        f: impl FnOnce(&im::HashMap<EditorId, EditorData>) -> O,
-    ) -> O {
-        self.0.with(f)
     }
 
     pub fn with_editors_untracked<O>(

@@ -27,7 +27,7 @@ const OLD_SPELLINGS: [(&str, &str); 14] = [
 /// Each binding under every prefix of its key, with the order it loaded in.
 pub type KeyMaps = IndexMap<Vec<KeyMapPress>, Vec<(usize, KeyMap)>>;
 
-pub struct KeyMapLoader {
+pub(crate) struct KeyMapLoader {
     keymaps: KeyMaps,
     command_keymaps: IndexMap<String, Vec<KeyMap>>,
     loaded: usize,
@@ -45,7 +45,7 @@ impl KeyMapLoader {
     }
 
     /// Loads the keymaps in `s`; `source` names it in warnings.
-    pub fn load_from_str<'a>(
+    pub(crate) fn load_from_str<'a>(
         &'a mut self,
         s: &str,
         modal: bool,

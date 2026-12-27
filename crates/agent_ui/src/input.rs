@@ -67,7 +67,7 @@ type EditorParts = Rc<RefCell<Option<(Rc<dyn Document>, Editor)>>>;
 /// The default input: floem's multi-line text editor without a gutter.
 /// Enter sends, Shift+Enter inserts a line break, Escape cancels the
 /// running turn.
-pub fn default_input(data: &AgentPanelData, theme: ThemeFn) -> InputHandle {
+pub(crate) fn default_input(data: &AgentPanelData, theme: ThemeFn) -> InputHandle {
     let text = data.scope().create_rw_signal(String::new());
     let parts: EditorParts = Rc::new(RefCell::new(None));
 

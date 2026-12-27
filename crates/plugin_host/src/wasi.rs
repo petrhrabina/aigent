@@ -221,7 +221,7 @@ impl Plugin {
     fn shutdown(&self) {}
 }
 
-pub fn load_all_volts(
+pub(crate) fn load_all_volts(
     plugin_rpc: PluginCatalogRpcHandler,
     extra_plugin_paths: &[PathBuf],
     disabled_volts: Vec<VoltID>,
@@ -477,7 +477,7 @@ pub fn enable_volt(
 }
 
 /// Starts `meta` and tells the person if it does not start.
-pub fn start_or_tell(
+pub(crate) fn start_or_tell(
     workspace: Option<PathBuf>,
     configurations: Option<HashMap<String, serde_json::Value>>,
     plugin_rpc: PluginCatalogRpcHandler,
@@ -493,7 +493,11 @@ pub fn start_or_tell(
     }
 }
 
-pub fn tell_not_started(core_rpc: &CoreRpcHandler, name: &str, err: &anyhow::Error) {
+pub(crate) fn tell_not_started(
+    core_rpc: &CoreRpcHandler,
+    name: &str,
+    err: &anyhow::Error,
+) {
     tracing::error!("{name} did not start: {err:?}");
     let message = format!(
         "{name} did not start: {}. Reload Plugin tries it again.",

@@ -85,7 +85,7 @@ impl AgentData {
     }
 
     /// Asks the agent to stop the turn that runs.
-    pub fn stop_turn(&self) {
+    pub(crate) fn stop_turn(&self) {
         self.panel.cancel();
     }
 
@@ -96,7 +96,7 @@ impl AgentData {
     }
 
     /// Empties the message.
-    pub fn clear_message(&self) {
+    pub(crate) fn clear_message(&self) {
         self.editor.doc().reload(Rope::from(""), true);
     }
 }

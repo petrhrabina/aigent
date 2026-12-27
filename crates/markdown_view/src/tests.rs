@@ -15,6 +15,11 @@ use markdown::{Alignment, BlockKind, Document, LinkTarget};
 
 use crate::{
     blocks::{Resolved, TextKind, Tone, build_spec},
+    key::{content_hash, diff_keys},
+    layout::{
+        ImageFormat, ListMarker, line_at_offset, list_markers, sniff_image_format,
+        table_grid,
+    },
     *,
 };
 

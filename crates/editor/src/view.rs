@@ -2053,7 +2053,7 @@ fn changes_color_iter<'a>(
 
 /// Get the position and coloring information for over the entire current [`ScreenLines`]
 /// Returns `(y, height_idx, removed, color)`
-pub fn changes_colors_screen(
+pub(crate) fn changes_colors_screen(
     config: &LapceConfig,
     editor: &Editor,
     changes: im::Vector<DiffLines>,
@@ -2107,7 +2107,7 @@ pub fn changes_colors_screen(
 // TODO(minor): This could be a `changes_colors_range` with some minor changes, but it isn't needed
 /// Get the position and coloring information for over the entire current [`ScreenLines`]
 /// Returns `(y, height_idx, removed, color)`
-pub fn changes_colors_all(
+pub(crate) fn changes_colors_all(
     config: &LapceConfig,
     ed: &Editor,
     changes: im::Vector<DiffLines>,

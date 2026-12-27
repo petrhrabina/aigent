@@ -16,14 +16,6 @@ impl PluginId {
     }
 }
 
-#[derive(Deserialize, Clone, Debug, Serialize)]
-pub struct PluginConfiguration {
-    #[serde(rename(deserialize = "type"))]
-    pub kind: String,
-    pub default: Value,
-    pub description: String,
-}
-
 #[derive(Deserialize, Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct VoltInfo {
     pub name: String,

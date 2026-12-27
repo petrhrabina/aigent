@@ -26,7 +26,7 @@ use ui::{
 };
 
 #[derive(Clone)]
-pub struct KeymapPicker {
+pub(crate) struct KeymapPicker {
     cmd: RwSignal<Option<LapceCommand>>,
     keymap: RwSignal<Option<KeyMap>>,
     keys: RwSignal<Vec<(KeyMapPress, bool)>>,

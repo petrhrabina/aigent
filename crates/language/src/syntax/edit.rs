@@ -20,7 +20,7 @@ impl SyntaxEdit {
         Self::from_factored_delta(text, &ins_delta, &deletes)
     }
 
-    pub fn from_factored_delta(
+    pub(crate) fn from_factored_delta(
         text: &Rope,
         ins_delta: &InsertDelta<RopeInfo>,
         deletes: &Subset,
@@ -80,7 +80,7 @@ fn traverse(point: Point, text: &str) -> Point {
     Point { row, column }
 }
 
-pub fn create_insert_edit(
+pub(crate) fn create_insert_edit(
     old_text: &Rope,
     start: usize,
     inserted: &Rope,
@@ -99,7 +99,7 @@ pub fn create_insert_edit(
     }
 }
 
-pub fn create_delete_edit(
+pub(crate) fn create_delete_edit(
     old_text: &Rope,
     start: usize,
     end: usize,

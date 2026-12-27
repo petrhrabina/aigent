@@ -9,7 +9,7 @@ use release_channel::NAME;
 pub use lapce::Copied;
 
 /// The environment variable that names a profile folder when `--profile-dir` is not given.
-pub const PROFILE_DIR_VAR: &str = "LAPCE_PROFILE_DIR";
+pub(crate) const PROFILE_DIR_VAR: &str = "LAPCE_PROFILE_DIR";
 
 static PROFILE_DIR: OnceLock<PathBuf> = OnceLock::new();
 
@@ -104,7 +104,7 @@ impl Directory {
     // Local data directory differs from data directory
     // on some platforms and is not transferred across
     // machines
-    pub fn data_local_directory() -> Option<PathBuf> {
+    pub(crate) fn data_local_directory() -> Option<PathBuf> {
         if let Some(profile) = profile_dir() {
             return Some(created(profile.join("data")));
         }

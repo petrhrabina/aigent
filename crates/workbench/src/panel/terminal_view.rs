@@ -26,7 +26,7 @@ use terminal_view::{
 };
 use ui::{keyed_stack::keyed_stack, widgets::clickable_icon};
 
-pub fn terminal_panel(window_tab_data: Rc<WindowTabData>) -> impl View {
+pub(crate) fn terminal_panel(window_tab_data: Rc<WindowTabData>) -> impl View {
     let focus = window_tab_data.common.focus;
     Stack::new()
         .children((

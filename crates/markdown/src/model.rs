@@ -26,7 +26,7 @@ impl SourceSpan {
     }
 
     /// Whether the 0-based `line` lies inside the block.
-    pub fn contains_line(&self, line: usize) -> bool {
+    pub(crate) fn contains_line(&self, line: usize) -> bool {
         self.start_line <= line && line <= self.end_line
     }
 
@@ -151,7 +151,8 @@ pub struct List {
 
 impl List {
     /// Whether the list is ordered (numbered).
-    pub fn is_ordered(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_ordered(&self) -> bool {
         self.start.is_some()
     }
 }
@@ -193,7 +194,8 @@ pub struct Table {
 
 impl Table {
     /// Number of columns in the table.
-    pub fn column_count(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn column_count(&self) -> usize {
         self.alignments.len()
     }
 }
@@ -369,7 +371,7 @@ pub struct Image {
 /// their alt text, soft breaks become a space and hard breaks a newline. Raw
 /// HTML and footnote references contribute nothing. Useful for heading text,
 /// alt text and accessibility names.
-pub fn plain_text(inlines: &[Inline]) -> String {
+pub(crate) fn plain_text(inlines: &[Inline]) -> String {
     let mut out = String::new();
     push_plain_text(inlines, &mut out);
     out

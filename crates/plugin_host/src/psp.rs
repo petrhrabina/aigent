@@ -107,15 +107,15 @@ impl<Resp, Error, F: Send + FnOnce(Result<Resp, Error>)> RpcCallback<Resp, Error
 }
 
 /// The error of a request that nobody is there to answer any more.
-pub const HAS_STOPPED: &str = "the plugin or language server has stopped";
+pub(crate) const HAS_STOPPED: &str = "the plugin or language server has stopped";
 
 /// The error of a request made while no plugin is installed.
-pub const NO_PLUGIN: &str =
+pub(crate) const NO_PLUGIN: &str =
     "no available plugin could make a callback, because the plugins list is empty";
 
 /// The error of a request to a server that has not said it answers that method, or not for
 /// that document.
-pub const NOT_CAPABLE: &str = "server not capable";
+pub(crate) const NOT_CAPABLE: &str = "server not capable";
 
 /// The answer to a request of a plugin or server that Lapce has no handler for.
 const REQUEST_NOT_SUPPORTED: &str = "request not supported";
@@ -126,7 +126,7 @@ const REQUEST_NOT_SUPPORTED: &str = "request not supported";
 /// not answer a method is that server's choice: neither is a failure, so they are DEBUG.
 /// A request that ended because its server stopped is a consequence of that stop, which is
 /// reported where it happens: WARN. Everything else is an error.
-pub fn log_request_error(err: &RpcError) {
+pub(crate) fn log_request_error(err: &RpcError) {
     match err.message.as_str() {
         NO_PLUGIN | NOT_CAPABLE => tracing::debug!("{:?}", err),
         HAS_STOPPED => tracing::warn!("{:?}", err),
@@ -135,7 +135,7 @@ pub fn log_request_error(err: &RpcError) {
 }
 
 /// Why a server that has started did not get to its answer to `initialize`.
-pub const STOPPED_EARLY: &str = "it stopped before it was ready";
+pub(crate) const STOPPED_EARLY: &str = "it stopped before it was ready";
 
 #[allow(clippy::large_enum_variant)]
 pub enum PluginHandlerNotification {
@@ -239,13 +239,13 @@ impl ResponseSender {
         }
     }
 
-    pub fn send_null(&self) {
+    pub(crate) fn send_null(&self) {
         if let Err(err) = self.tx.send(Ok(Value::Null)) {
             tracing::error!("{:?}", err);
         }
     }
 
-    pub fn send_err(&self, code: i64, message: impl Into<String>) {
+    pub(crate) fn send_err(&self, code: i64, message: impl Into<String>) {
         if let Err(err) = self.tx.send(Err(RpcError {
             code,
             message: message.into(),
@@ -362,7 +362,7 @@ impl PluginServerRpcHandler {
 
     /// Tells that the plugin takes no more messages. Whoever waits for its answer to a request,
     /// or sends one from now on, is given an error.
-    pub fn end_io(&self) {
+    pub(crate) fn end_io(&self) {
         self.io_ended.store(true, Ordering::SeqCst);
         self.end_pending();
     }
@@ -391,7 +391,7 @@ impl PluginServerRpcHandler {
         }
     }
 
-    pub fn handle_rpc(&self, rpc: PluginServerRpc) {
+    pub(crate) fn handle_rpc(&self, rpc: PluginServerRpc) {
         if let Err(err) = self.rpc_tx.send(rpc) {
             tracing::error!("{:?}", err);
         }
@@ -413,7 +413,7 @@ impl PluginServerRpcHandler {
 
     /// Send a notification.  
     /// The callback is called when the function is actually sent.
-    pub fn server_notification<P: Serialize>(
+    pub(crate) fn server_notification<P: Serialize>(
         &self,
         method: impl Into<Cow<'static, str>>,
         params: P,
@@ -442,7 +442,7 @@ impl PluginServerRpcHandler {
     /// do checks like if the server has the capability of the request.
     ///
     /// When check is false, the request will be sent out straight away.
-    pub fn server_request<P: Serialize>(
+    pub(crate) fn server_request<P: Serialize>(
         &self,
         method: impl Into<Cow<'static, str>>,
         params: P,
@@ -469,7 +469,7 @@ impl PluginServerRpcHandler {
         })
     }
 
-    pub fn server_request_async<P: Serialize>(
+    pub(crate) fn server_request_async<P: Serialize>(
         &self,
         method: impl Into<Cow<'static, str>>,
         params: P,
@@ -513,7 +513,11 @@ impl PluginServerRpcHandler {
         }
     }
 
-    pub fn handle_server_response(&self, id: Id, result: Result<Value, RpcError>) {
+    pub(crate) fn handle_server_response(
+        &self,
+        id: Id,
+        result: Result<Value, RpcError>,
+    ) {
         if let Some(handler) = { self.server_pending.lock().remove(&id) } {
             handler.invoke(result);
         } else {
@@ -526,13 +530,13 @@ impl PluginServerRpcHandler {
     }
 
     /// Whether Lapce asked the plugin or server to stop, with [`Self::shutdown`].
-    pub fn stop_was_asked(&self) -> bool {
+    pub(crate) fn stop_was_asked(&self) -> bool {
         self.stop_asked.load(Ordering::SeqCst)
     }
 
     /// Marks the stop that follows as asked for by Lapce, so that it is not logged as a failure.
     /// For what makes the server exit before [`Self::shutdown`] is called.
-    pub fn stop_is_asked(&self) {
+    pub(crate) fn stop_is_asked(&self) {
         self.stop_asked.store(true, Ordering::SeqCst);
     }
 
@@ -646,7 +650,7 @@ impl PluginServerRpcHandler {
     }
 }
 
-pub fn handle_plugin_server_message(
+pub(crate) fn handle_plugin_server_message(
     server_rpc: &PluginServerRpcHandler,
     message: &str,
     from: &str,
@@ -1088,7 +1092,7 @@ impl PluginHostHandler {
         }
     }
 
-    pub fn process_request(
+    pub(crate) fn process_request(
         &mut self,
         method: String,
         params: Params,
@@ -1457,14 +1461,18 @@ impl PluginHostHandler {
         });
     }
 
-    pub fn handle_spawned_plugin_loaded(&mut self, plugin_id: PluginId) {
+    pub(crate) fn handle_spawned_plugin_loaded(&mut self, plugin_id: PluginId) {
         let info = self.spawned_lsp.get_mut(&plugin_id);
         if let Some(resp) = info.and_then(|info| info.resp.take()) {
             resp.send(StartLspServerResult { id: plugin_id.0 });
         }
     }
 
-    pub fn handle_spawned_plugin_failed(&mut self, plugin_id: PluginId, why: &str) {
+    pub(crate) fn handle_spawned_plugin_failed(
+        &mut self,
+        plugin_id: PluginId,
+        why: &str,
+    ) {
         let Some(info) = self.spawned_lsp.remove(&plugin_id) else {
             return;
         };

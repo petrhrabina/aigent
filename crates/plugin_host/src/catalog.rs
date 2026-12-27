@@ -98,7 +98,7 @@ impl PluginCatalog {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn handle_server_request(
+    pub(crate) fn handle_server_request(
         &mut self,
         plugin_id: Option<PluginId>,
         request_sent: Option<Arc<AtomicUsize>>,
@@ -170,7 +170,7 @@ impl PluginCatalog {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn handle_server_notification(
+    pub(crate) fn handle_server_notification(
         &mut self,
         plugin_id: Option<PluginId>,
         method: impl Into<Cow<'static, str>>,
@@ -349,7 +349,10 @@ impl PluginCatalog {
         self.start_unactivated_volts(to_be_activated);
     }
 
-    pub fn handle_did_open_text_document(&mut self, document: TextDocumentItem) {
+    pub(crate) fn handle_did_open_text_document(
+        &mut self,
+        document: TextDocumentItem,
+    ) {
         match document.uri.to_file_path() {
             Ok(path) => {
                 self.open_files.insert(path, document.language_id.clone());
@@ -392,7 +395,7 @@ impl PluginCatalog {
         }
     }
 
-    pub fn handle_did_close_text_document(
+    pub(crate) fn handle_did_close_text_document(
         &mut self,
         language_id: String,
         document: TextDocumentIdentifier,

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use structdesc::FieldNames;
 
 /// The program the Agent panel runs when the settings name none.
-pub const DEFAULT_AGENT_COMMAND: &str = "claude-agent-acp";
+pub(crate) const DEFAULT_AGENT_COMMAND: &str = "claude-agent-acp";
 
 /// The settings of the Agent panel: the program that speaks the Agent Client Protocol.
 #[derive(FieldNames, Debug, Clone, Deserialize, Serialize, Default, PartialEq)]

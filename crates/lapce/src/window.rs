@@ -55,7 +55,7 @@ pub struct WindowData {
 
 impl WindowData {
     /// Ends the proxies of the window's tabs, with their plugins, terminals and file watchers.
-    pub fn shutdown_proxies(&self) {
+    pub(crate) fn shutdown_proxies(&self) {
         for (_, tab) in self.window_tabs.get_untracked() {
             tab.proxy.shutdown();
         }
@@ -386,7 +386,7 @@ impl WindowData {
         window_tabs.get(active).map(|(_, tab)| tab.clone())
     }
 
-    pub fn move_tab(&self, tab: WindowTabId, to_index: usize) {
+    pub(crate) fn move_tab(&self, tab: WindowTabId, to_index: usize) {
         let from_index = self.window_tabs.with_untracked(|tabs| {
             tabs.iter().position(|(_, t)| t.window_tab_id == tab)
         });

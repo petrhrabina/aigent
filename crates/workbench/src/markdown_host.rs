@@ -33,7 +33,7 @@ const MAX_REMOTE_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 
 /// The colours and fonts of the application a Markdown theme is made from.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ThemeInputs {
+pub(crate) struct ThemeInputs {
     /// The editor's background, which the Markdown is shown on.
     pub background: Color,
     /// The editor's text colour.
@@ -68,7 +68,7 @@ pub struct ThemeInputs {
 
 impl ThemeInputs {
     /// The inputs of the document theme: prose in the UI font, code in the editor's.
-    pub fn from_config(config: &LapceConfig) -> Self {
+    pub(crate) fn from_config(config: &LapceConfig) -> Self {
         Self {
             background: config.color(LapceColor::EDITOR_BACKGROUND),
             foreground: config.color(LapceColor::EDITOR_FOREGROUND),
@@ -90,7 +90,7 @@ impl ThemeInputs {
 }
 
 /// The theme of rendered Markdown for the application's colours and fonts.
-pub fn theme_from(inputs: &ThemeInputs) -> MarkdownTheme {
+pub(crate) fn theme_from(inputs: &ThemeInputs) -> MarkdownTheme {
     let dark = is_dark(inputs.background);
     let base = if dark {
         MarkdownTheme::dark()
@@ -149,7 +149,7 @@ pub fn theme_from(inputs: &ThemeInputs) -> MarkdownTheme {
 }
 
 /// The theme of a Markdown document shown in an editor tab.
-pub fn markdown_theme(config: &LapceConfig) -> MarkdownTheme {
+pub(crate) fn markdown_theme(config: &LapceConfig) -> MarkdownTheme {
     theme_from(&ThemeInputs::from_config(config))
 }
 
@@ -170,7 +170,7 @@ pub fn hover_theme(config: &LapceConfig) -> MarkdownTheme {
 const HOVER_BLOCK_SPACING: f32 = 8.0;
 
 /// Whether `color` is a dark surface, by its perceived brightness.
-pub fn is_dark(color: Color) -> bool {
+pub(crate) fn is_dark(color: Color) -> bool {
     let rgba = color.to_rgba8();
     let brightness = 0.299 * f64::from(rgba.r)
         + 0.587 * f64::from(rgba.g)
@@ -193,7 +193,7 @@ fn mix(from: Color, to: Color, amount: f64) -> Color {
 }
 
 /// The language a fenced code block names: by its name (`rust`) or as a file extension (`rs`).
-pub fn language_of_tag(tag: &str) -> Option<LapceLanguage> {
+pub(crate) fn language_of_tag(tag: &str) -> Option<LapceLanguage> {
     // The tag can be followed by attributes: "rust,ignore", "js {1,3}".
     let tag = tag
         .split(|c: char| c == ',' || c == '{' || c.is_whitespace())
@@ -269,7 +269,10 @@ pub enum FilePlace {
 
 /// What a click on a link with destination `target` does, in a document whose folder is
 /// `base_dir`. A relative path in a document without a folder opens nothing.
-pub fn resolve_link(target: &LinkTarget, base_dir: Option<&Path>) -> LinkAction {
+pub(crate) fn resolve_link(
+    target: &LinkTarget,
+    base_dir: Option<&Path>,
+) -> LinkAction {
     match target {
         LinkTarget::External { url } => {
             // A protocol-relative URL has no scheme for the system to open it with.
@@ -299,7 +302,7 @@ pub fn resolve_link(target: &LinkTarget, base_dir: Option<&Path>) -> LinkAction 
 
 /// `path` as written in a document whose folder is `base_dir`, absolute and without `.` and
 /// `..`. `None` for an empty path and for a relative one without a folder.
-pub fn resolve_path(path: &str, base_dir: Option<&Path>) -> Option<PathBuf> {
+pub(crate) fn resolve_path(path: &str, base_dir: Option<&Path>) -> Option<PathBuf> {
     if path.is_empty() {
         return None;
     }
@@ -324,7 +327,7 @@ pub fn resolve_path(path: &str, base_dir: Option<&Path>) -> Option<PathBuf> {
 }
 
 /// The 0-based line a fragment of the form `L10`, `L10-L20` or `L10C4` names.
-pub fn line_of_fragment(fragment: &str) -> Option<usize> {
+pub(crate) fn line_of_fragment(fragment: &str) -> Option<usize> {
     let rest = fragment
         .strip_prefix('L')
         .or_else(|| fragment.strip_prefix('l'))?;
@@ -342,7 +345,7 @@ pub fn line_of_fragment(fragment: &str) -> Option<usize> {
 }
 
 /// The 0-based line of the heading with anchor `anchor` in the Markdown `source`.
-pub fn line_of_anchor(source: &str, anchor: &str) -> Option<usize> {
+pub(crate) fn line_of_anchor(source: &str, anchor: &str) -> Option<usize> {
     let document = markdown::parse(source);
     let path = document.resolve_anchor(anchor)?;
     Some(document.block(&path)?.span.start_line)

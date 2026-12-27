@@ -758,7 +758,7 @@ impl TerminalPanelData {
         self.get_dap(active_term, tracked)
     }
 
-    pub fn get_dap(&self, term_id: TermId, tracked: bool) -> Option<DapData> {
+    pub(crate) fn get_dap(&self, term_id: TermId, tracked: bool) -> Option<DapData> {
         let terminal = self.get_terminal(&term_id)?;
         let dap_id = if tracked {
             terminal

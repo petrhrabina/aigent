@@ -440,7 +440,7 @@ impl TerminalData {
         raw
     }
 
-    pub fn send_keypress(&self, key: &KeyEvent) -> bool {
+    pub(crate) fn send_keypress(&self, key: &KeyEvent) -> bool {
         if key.modifiers.is_empty()
             && matches!(&key.key, Key::Named(NamedKey::Backspace | NamedKey::Delete))
             && self.delete_input_selection()
@@ -501,7 +501,7 @@ impl TerminalData {
         true
     }
 
-    pub fn resolve_key_event(key: &KeyEvent) -> Option<&str> {
+    pub(crate) fn resolve_key_event(key: &KeyEvent) -> Option<&str> {
         let key = key.clone();
 
         // Generates a `Modifiers` value to check against.
@@ -749,7 +749,7 @@ impl TerminalData {
         }
     }
 
-    pub fn toggle_selection(
+    pub(crate) fn toggle_selection(
         &self,
         term: &mut Term<EventProxy>,
         ty: SelectionType,
@@ -823,7 +823,7 @@ impl TerminalData {
 
 /// [`RunDebugConfig`] with expanded out program/arguments/etc. Used for creating the terminal.
 #[derive(Debug, Clone)]
-pub struct ExpandedRunDebug {
+pub(crate) struct ExpandedRunDebug {
     pub work_dir: Option<Url>,
     pub env: Option<HashMap<String, String>>,
     pub program: String,

@@ -115,7 +115,7 @@ impl PanelData {
         }
     }
 
-    pub fn panel_info(&self) -> PanelInfo {
+    pub(crate) fn panel_info(&self) -> PanelInfo {
         PanelInfo {
             panels: self.panels.get_untracked(),
             styles: self.styles.get_untracked(),
@@ -138,7 +138,7 @@ impl PanelData {
             || self.is_position_shown(&position.second(), tracked)
     }
 
-    pub fn is_position_empty(
+    pub(crate) fn is_position_empty(
         &self,
         position: &PanelPosition,
         tracked: bool,
@@ -154,7 +154,7 @@ impl PanelData {
         }
     }
 
-    pub fn is_position_shown(
+    pub(crate) fn is_position_shown(
         &self,
         position: &PanelPosition,
         tracked: bool,
@@ -180,7 +180,7 @@ impl PanelData {
     }
 
     /// Whether `kind` is the selected panel of a shown position.
-    pub fn is_panel_shown(&self, kind: &PanelKind, tracked: bool) -> bool {
+    pub(crate) fn is_panel_shown(&self, kind: &PanelKind, tracked: bool) -> bool {
         let position = |panels: &PanelOrder| panel_position(panels, kind);
         let Some((index, position)) = (if tracked {
             self.panels.with(position)
@@ -256,7 +256,7 @@ impl PanelData {
             .map(|p| (p, style.shown))
     }
 
-    pub fn set_shown(&self, position: &PanelPosition, shown: bool) {
+    pub(crate) fn set_shown(&self, position: &PanelPosition, shown: bool) {
         self.styles.update(|styles| {
             if let Some(style) = styles.get_mut(position) {
                 style.shown = shown;
@@ -264,7 +264,7 @@ impl PanelData {
         });
     }
 
-    pub fn toggle_active_maximize(&self) {
+    pub(crate) fn toggle_active_maximize(&self) {
         let focus = self.common.focus.get_untracked();
         if let Focus::Panel(kind) = focus
             && let Some((_, pos)) = self.panel_position(&kind)
@@ -274,7 +274,7 @@ impl PanelData {
         }
     }
 
-    pub fn toggle_maximize(&self, kind: &PanelKind) {
+    pub(crate) fn toggle_maximize(&self, kind: &PanelKind) {
         if let Some((_, p)) = self.panel_position(kind)
             && p.is_bottom()
         {
@@ -282,7 +282,7 @@ impl PanelData {
         }
     }
 
-    pub fn toggle_bottom_maximize(&self) {
+    pub(crate) fn toggle_bottom_maximize(&self) {
         let maximized = !self.panel_bottom_maximized(false);
         self.styles.update(|styles| {
             if let Some(style) = styles.get_mut(&PanelPosition::BottomLeft) {
@@ -339,7 +339,11 @@ impl PanelData {
         }
     }
 
-    pub fn move_panel_to_position(&self, kind: PanelKind, position: &PanelPosition) {
+    pub(crate) fn move_panel_to_position(
+        &self,
+        kind: PanelKind,
+        position: &PanelPosition,
+    ) {
         let current_position = self.panel_position(&kind);
         if current_position.as_ref().map(|(_, pos)| pos) == Some(position) {
             return;
@@ -381,7 +385,7 @@ impl PanelData {
         db.save_panel_orders(self.panels.get_untracked());
     }
 
-    pub fn section_open(&self, section: PanelSection) -> RwSignal<bool> {
+    pub(crate) fn section_open(&self, section: PanelSection) -> RwSignal<bool> {
         let open = self
             .sections
             .with_untracked(|sections| sections.get(&section).cloned());

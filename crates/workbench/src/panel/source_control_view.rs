@@ -40,7 +40,7 @@ use ui::{
     widgets::{checkbox, tooltip_label},
 };
 
-pub fn source_control_panel(
+pub(crate) fn source_control_panel(
     window_tab_data: Rc<WindowTabData>,
     _position: PanelPosition,
 ) -> impl View {

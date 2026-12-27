@@ -76,33 +76,8 @@ impl Color {
         Self { r, g, b, a }
     }
 
-    /// Parses `#RGB`, `#RGBA`, `#RRGGBB` or `#RRGGBBAA` (the `#` is
-    /// optional). Returns `None` for anything else.
-    pub fn from_hex(hex: &str) -> Option<Self> {
-        let hex = hex.trim();
-        let digits = hex.strip_prefix('#').unwrap_or(hex);
-        if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return None;
-        }
-        let nibble = |index: usize| {
-            u8::from_str_radix(digits.get(index..index + 1)?, 16)
-                .ok()
-                .map(|value| value * 17)
-        };
-        let byte = |index: usize| {
-            u8::from_str_radix(digits.get(index..index + 2)?, 16).ok()
-        };
-        match digits.len() {
-            3 => Some(Self::rgb(nibble(0)?, nibble(1)?, nibble(2)?)),
-            4 => Some(Self::rgba(nibble(0)?, nibble(1)?, nibble(2)?, nibble(3)?)),
-            6 => Some(Self::rgb(byte(0)?, byte(2)?, byte(4)?)),
-            8 => Some(Self::rgba(byte(0)?, byte(2)?, byte(4)?, byte(6)?)),
-            _ => None,
-        }
-    }
-
     /// Formats the colour as `#RRGGBB`, or `#RRGGBBAA` when not opaque.
-    pub fn to_hex(self) -> String {
+    pub(crate) fn to_hex(self) -> String {
         if self.a == 255 {
             format!("#{:02X}{:02X}{:02X}", self.r, self.g, self.b)
         } else {
@@ -151,11 +126,11 @@ pub struct RenderOptions {
 impl RenderOptions {
     /// Default cap on either output dimension, chosen to stay well inside
     /// GPU texture limits.
-    pub const DEFAULT_MAX_SIZE: f32 = 4096.0;
+    pub(crate) const DEFAULT_MAX_SIZE: f32 = 4096.0;
     /// Default base font size in pixels.
     pub const DEFAULT_FONT_SIZE: f32 = 14.0;
     /// Default time limit for one render.
-    pub const DEFAULT_TIME_LIMIT: Duration = Duration::from_secs(10);
+    pub(crate) const DEFAULT_TIME_LIMIT: Duration = Duration::from_secs(10);
 
     /// Options for a light editor theme.
     pub fn light() -> Self {

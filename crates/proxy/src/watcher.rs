@@ -1,5 +1,4 @@
 use std::{
-    collections::VecDeque,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -23,7 +22,6 @@ pub struct FileWatcher {
 
 #[derive(Debug, Default)]
 struct WatcherState {
-    events: EventQueue,
     watchees: Vec<Watchee>,
 }
 
@@ -54,9 +52,7 @@ pub trait Notify: Send {
     fn notify(&self, events: Vec<(WatchToken, Event)>);
 }
 
-pub type EventQueue = VecDeque<(WatchToken, Event)>;
-
-pub type PathFilter = dyn Fn(&Path) -> bool + Send + 'static;
+pub(crate) type PathFilter = dyn Fn(&Path) -> bool + Send + 'static;
 
 impl FileWatcher {
     pub fn new() -> Self {
@@ -120,21 +116,6 @@ impl FileWatcher {
         self.watch_impl(path, recursive, token, None);
     }
 
-    /// Like `watch`, but taking a predicate function that filters delivery
-    /// of events based on their path.
-    pub fn watch_filtered<F>(
-        &mut self,
-        path: &Path,
-        recursive: bool,
-        token: WatchToken,
-        filter: F,
-    ) where
-        F: Fn(&Path) -> bool + Send + 'static,
-    {
-        let filter = Box::new(filter) as Box<PathFilter>;
-        self.watch_impl(path, recursive, token, Some(filter));
-    }
-
     fn watch_impl(
         &mut self,
         path: &Path,
@@ -185,7 +166,7 @@ impl FileWatcher {
     /// Removes the provided token/path pair from the watch list, by the path `watch` was given.
     /// Does not stop watching this path, if it is associated with
     /// other tokens.
-    pub fn unwatch(&mut self, path: &Path, token: WatchToken) {
+    pub(crate) fn unwatch(&mut self, path: &Path, token: WatchToken) {
         let mut state = self.state.lock();
 
         let idx = state
@@ -252,13 +233,6 @@ impl FileWatcher {
                 }
             }
         }
-    }
-
-    /// Takes ownership of this `Watcher`'s current event queue.
-    pub fn take_events(&self) -> VecDeque<(WatchToken, Event)> {
-        let mut state = self.state.lock();
-        let WatcherState { ref mut events, .. } = *state;
-        std::mem::take(events)
     }
 }
 

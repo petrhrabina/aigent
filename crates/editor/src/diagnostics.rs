@@ -78,7 +78,7 @@ impl From<im::Vector<EditorDiagnostic>> for Diagnostics {
 
 impl Diagnostics {
     /// Those with any of their place within `line`, a line's offsets, in their order.
-    pub fn on_line(
+    pub(crate) fn on_line(
         &self,
         line: &Range<usize>,
     ) -> impl Iterator<Item = &EditorDiagnostic> {

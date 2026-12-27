@@ -8,13 +8,6 @@ use rpc::{
     proxy::{ProxyMessage, ProxyNotification},
 };
 
-#[derive(Default, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum PathObjectType {
-    #[default]
-    Directory,
-    File,
-}
-
 pub fn parse_file_line_column(path: &str) -> Result<PathObject, Error> {
     // A path that cannot be made canonical here or below is one that does not exist yet,
     // which lapce opens as a new file: no error.

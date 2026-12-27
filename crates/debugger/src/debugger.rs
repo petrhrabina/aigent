@@ -430,7 +430,7 @@ impl DapVariable {
         i
     }
 
-    pub fn get_var_mut(
+    pub(crate) fn get_var_mut(
         &mut self,
         parent: &[usize],
         reference: usize,
@@ -450,7 +450,11 @@ impl DapVariable {
             .find(|c| c.item.reference() == reference)
     }
 
-    pub fn update_count_recursive(&mut self, parent: &[usize], reference: usize) {
+    pub(crate) fn update_count_recursive(
+        &mut self,
+        parent: &[usize],
+        reference: usize,
+    ) {
         let mut parent = parent.to_vec();
         self.update_count(&parent, reference);
         while let Some(reference) = parent.pop() {
@@ -463,7 +467,7 @@ impl DapVariable {
             .sum::<usize>();
     }
 
-    pub fn update_count(
+    pub(crate) fn update_count(
         &mut self,
         parent: &[usize],
         reference: usize,

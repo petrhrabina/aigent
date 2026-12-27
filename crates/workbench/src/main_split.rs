@@ -81,7 +81,7 @@ impl SplitContent {
         }
     }
 
-    pub fn content_info(&self, data: &WindowTabData) -> SplitContentInfo {
+    pub(crate) fn content_info(&self, data: &WindowTabData) -> SplitContentInfo {
         match &self {
             SplitContent::EditorTab(editor_tab_id) => {
                 let editor_tab_data = data
@@ -190,7 +190,7 @@ impl SplitContentInfoExt for SplitContentInfo {
 }
 
 impl SplitData {
-    pub fn split_info(&self, data: &WindowTabData) -> SplitInfo {
+    pub(crate) fn split_info(&self, data: &WindowTabData) -> SplitInfo {
         SplitInfo {
             direction: self.direction,
             children: self
@@ -201,13 +201,16 @@ impl SplitData {
         }
     }
 
-    pub fn editor_tab_index(&self, editor_tab_id: EditorTabId) -> Option<usize> {
+    pub(crate) fn editor_tab_index(
+        &self,
+        editor_tab_id: EditorTabId,
+    ) -> Option<usize> {
         self.children
             .iter()
             .position(|(_, c)| c == &SplitContent::EditorTab(editor_tab_id))
     }
 
-    pub fn content_index(&self, content: &SplitContent) -> Option<usize> {
+    pub(crate) fn content_index(&self, content: &SplitContent) -> Option<usize> {
         self.children.iter().position(|(_, c)| c == content)
     }
 }
@@ -246,7 +249,7 @@ impl std::fmt::Debug for MainSplitData {
 
 impl MainSplitData {
     /// Whether the editor is there, and at the front of its group if it is a tab.
-    pub fn is_in_front(&self, editor_id: EditorId) -> bool {
+    pub(crate) fn is_in_front(&self, editor_id: EditorId) -> bool {
         let Some(editor) = self.editors.editor(editor_id) else {
             return false;
         };
@@ -268,7 +271,7 @@ impl MainSplitData {
 
     /// The editor tabs in split layout order: depth first from the root split, so left to right
     /// and top to bottom.
-    pub fn editor_tabs_in_layout_order(
+    pub(crate) fn editor_tabs_in_layout_order(
         &self,
     ) -> Vec<(EditorTabId, RwSignal<EditorTabData>)> {
         let splits = self.splits.get();
@@ -426,7 +429,7 @@ impl MainSplitData {
 
     /// Makes the editor tab showing `child` active with it, untracked. False when no editor tab
     /// shows it.
-    pub fn focus_child(&self, child: &EditorTabChild) -> bool {
+    pub(crate) fn focus_child(&self, child: &EditorTabChild) -> bool {
         let shown = self.editor_tabs.with_untracked(|editor_tabs| {
             editor_tabs.iter().find_map(|(id, editor_tab)| {
                 editor_tab
@@ -501,7 +504,7 @@ impl MainSplitData {
 
     /// The editor key presses and input method text go to: the active tab's editor, or the
     /// focused side of its diff editor.
-    pub fn key_editor(&self) -> Option<EditorData> {
+    pub(crate) fn key_editor(&self) -> Option<EditorData> {
         let active_editor_tab = self.active_editor_tab.get_untracked()?;
         let editor_tab = self.editor_tabs.with_untracked(|editor_tabs| {
             editor_tabs.get(&active_editor_tab).copied()
@@ -548,7 +551,7 @@ impl MainSplitData {
         false
     }
 
-    pub fn save_jump_location(
+    pub(crate) fn save_jump_location(
         &self,
         path: PathBuf,
         offset: usize,
@@ -721,7 +724,7 @@ impl MainSplitData {
         }
     }
 
-    pub fn open_file_changes(&self, old: PathBuf, path: PathBuf) {
+    pub(crate) fn open_file_changes(&self, old: PathBuf, path: PathBuf) {
         let (right, _) = self.get_doc(path, None);
         let left =
             Doc::of_the_head(self.scope, old, self.editors, self.common.clone());
@@ -756,7 +759,7 @@ impl MainSplitData {
         }
     }
 
-    pub fn open_diff_files(&self, left_path: PathBuf, right_path: PathBuf) {
+    pub(crate) fn open_diff_files(&self, left_path: PathBuf, right_path: PathBuf) {
         let [left, right] =
             [left_path, right_path].map(|path| self.get_doc(path, None).0);
 
@@ -1379,7 +1382,7 @@ impl MainSplitData {
         }
     }
 
-    pub fn remove_editor(&self, editor_id: EditorId) {
+    pub(crate) fn remove_editor(&self, editor_id: EditorId) {
         if let Some(editor) = self.editors.remove(editor_id) {
             editor.save_doc_position();
 
@@ -1675,7 +1678,7 @@ impl MainSplitData {
         Some(editor_tab)
     }
 
-    pub fn split_move(
+    pub(crate) fn split_move(
         &self,
         direction: SplitMoveDirection,
         editor_tab_id: EditorTabId,
@@ -1929,7 +1932,7 @@ impl MainSplitData {
         Some(())
     }
 
-    pub fn editor_tab_close(&self, editor_tab_id: EditorTabId) -> Option<()> {
+    pub(crate) fn editor_tab_close(&self, editor_tab_id: EditorTabId) -> Option<()> {
         let editor_tabs = self.editor_tabs.get_untracked();
         let editor_tab = editor_tabs.get(&editor_tab_id).copied()?;
         let editor_tab = editor_tab.get_untracked();
@@ -1988,19 +1991,22 @@ impl MainSplitData {
         }
     }
 
-    pub fn split_exchange_active(&self) -> Option<()> {
+    pub(crate) fn split_exchange_active(&self) -> Option<()> {
         let active_editor_tab = self.active_editor_tab.get_untracked()?;
         self.split_exchange(active_editor_tab)?;
         Some(())
     }
 
-    pub fn split_move_active(&self, direction: SplitMoveDirection) -> Option<()> {
+    pub(crate) fn split_move_active(
+        &self,
+        direction: SplitMoveDirection,
+    ) -> Option<()> {
         let active_editor_tab = self.active_editor_tab.get_untracked()?;
         self.split_move(direction, active_editor_tab)?;
         Some(())
     }
 
-    pub fn split_active(&self, direction: SplitDirection) -> Option<()> {
+    pub(crate) fn split_active(&self, direction: SplitDirection) -> Option<()> {
         let active_editor_tab = self.active_editor_tab.get_untracked()?;
         self.split(direction, active_editor_tab)?;
         Some(())
@@ -2018,7 +2024,7 @@ impl MainSplitData {
         Some(())
     }
 
-    pub fn editor_tab_child_close_by_kind(
+    pub(crate) fn editor_tab_child_close_by_kind(
         &self,
         editor_tab_id: EditorTabId,
         child: EditorTabChild,
@@ -2072,7 +2078,7 @@ impl MainSplitData {
         Some(())
     }
 
-    pub fn editor_tab_child_close(
+    pub(crate) fn editor_tab_child_close(
         &self,
         editor_tab_id: EditorTabId,
         child: EditorTabChild,
@@ -2243,7 +2249,11 @@ impl MainSplitData {
         Some(())
     }
 
-    pub fn run_code_action(&self, plugin_id: PluginId, action: CodeActionOrCommand) {
+    pub(crate) fn run_code_action(
+        &self,
+        plugin_id: PluginId,
+        action: CodeActionOrCommand,
+    ) {
         match action {
             CodeActionOrCommand::Command(command) => {
                 self.run_code_lens(
@@ -2261,7 +2271,7 @@ impl MainSplitData {
         }
     }
 
-    pub fn run_code_lens(&self, command: &str, args: Vec<Value>) {
+    pub(crate) fn run_code_lens(&self, command: &str, args: Vec<Value>) {
         self.code_lens.get_untracked().run(command, args);
     }
 
@@ -2320,7 +2330,7 @@ impl MainSplitData {
     }
 
     /// The document of the active editor, and with the old text of a diff active, that of the file.
-    pub fn active_doc(&self) -> Option<Rc<Doc>> {
+    pub(crate) fn active_doc(&self) -> Option<Rc<Doc>> {
         let editor = self.active_editor.get_untracked()?;
         let doc = editor.doc();
         if !matches!(doc.content.get_untracked(), DocContent::History(_)) {
@@ -2434,7 +2444,7 @@ impl MainSplitData {
     }
 
     /// Closes the editor tabs of the files at or in `path` that have no unsaved text.
-    pub fn close_unchanged_in(&self, path: &Path) {
+    pub(crate) fn close_unchanged_in(&self, path: &Path) {
         let mut tabs = Vec::new();
         for (id, editor_tab) in self.editor_tabs.get_untracked() {
             for (_, _, child) in editor_tab.get_untracked().children {
@@ -2458,7 +2468,7 @@ impl MainSplitData {
         }
     }
 
-    pub fn set_find_pattern(&self, pattern: Option<String>) {
+    pub(crate) fn set_find_pattern(&self, pattern: Option<String>) {
         if let Some(pattern) = pattern {
             self.find_editor.doc().reload(Rope::from(pattern), true);
         }
@@ -2472,7 +2482,7 @@ impl MainSplitData {
         });
     }
 
-    pub fn open_volt_view(&self, id: VoltID) {
+    pub(crate) fn open_volt_view(&self, id: VoltID) {
         self.get_editor_tab_child(EditorTabChildSource::Volt(id), false, false);
     }
 
@@ -2488,7 +2498,7 @@ impl MainSplitData {
         );
     }
 
-    pub fn open_keymap(&self) {
+    pub(crate) fn open_keymap(&self) {
         self.get_editor_tab_child(EditorTabChildSource::Keymap, false, false);
     }
 
@@ -2545,7 +2555,7 @@ impl MainSplitData {
     }
 
     /// Why nothing can take the place of `path`, if a file at or in it is open in a tab.
-    pub fn open_in_a_tab(&self, path: &Path) -> Option<String> {
+    pub(crate) fn open_in_a_tab(&self, path: &Path) -> Option<String> {
         let editors = self.editor_tabs.get_untracked();
         let mut docs = editors
             .values()
@@ -2658,7 +2668,7 @@ impl MainSplitData {
         format!("{PREFIX}{new_num}")
     }
 
-    pub fn can_jump_location_backward(&self, tracked: bool) -> bool {
+    pub(crate) fn can_jump_location_backward(&self, tracked: bool) -> bool {
         if tracked {
             self.current_location.get() >= 1
         } else {
@@ -2666,7 +2676,7 @@ impl MainSplitData {
         }
     }
 
-    pub fn can_jump_location_forward(&self, tracked: bool) -> bool {
+    pub(crate) fn can_jump_location_forward(&self, tracked: bool) -> bool {
         if tracked {
             !(self.locations.with(|l| l.is_empty())
                 || self.current_location.get()
@@ -2678,7 +2688,7 @@ impl MainSplitData {
         }
     }
 
-    pub fn save_scratch_doc(&self, doc: Rc<Doc>) {
+    pub(crate) fn save_scratch_doc(&self, doc: Rc<Doc>) {
         let main_split = self.clone();
         FileDialog::new()
             .title("Save File")
@@ -3055,7 +3065,7 @@ impl MainSplitData {
         }
     }
 
-    pub fn get_active_editor(&self) -> Option<EditorData> {
+    pub(crate) fn get_active_editor(&self) -> Option<EditorData> {
         let active_editor_tab = self.active_editor_tab.get()?;
         let editor_tabs = self.editor_tabs;
         let editor_tab = editor_tabs

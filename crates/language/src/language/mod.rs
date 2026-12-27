@@ -95,7 +95,7 @@ macro_rules! comment_properties {
 }
 
 #[derive(Eq, PartialEq, Hash, Clone, Copy, Debug, PartialOrd, Ord, Default)]
-pub struct SyntaxProperties {
+pub(crate) struct SyntaxProperties {
     /// An extra check to make sure that the array elements are in the correct order.  
     /// If this id does not match the enum value, a panic will happen with a debug assertion message.
     id: LapceLanguage,
@@ -1804,7 +1804,7 @@ impl LapceLanguage {
         strum::EnumMessage::get_message(self).unwrap_or(self.into())
     }
 
-    pub fn sticky_header_tags(&self) -> &[&'static str] {
+    pub(crate) fn sticky_header_tags(&self) -> &[&'static str] {
         self.properties().tree_sitter.sticky_headers
     }
 

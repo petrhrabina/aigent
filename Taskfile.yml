@@ -75,7 +75,10 @@ tasks:
   lint:fix:
     desc: Opraví, co clippy opravit umí, zbytek vypíše
     sources: *rust-sources
-    cmd: cargo clippy --fix --allow-dirty --allow-staged {{.CI_BUILD}}
+    cmds:
+      # cargo fix občas uvázne a čeká navždy. Po limitu úlohu pusť znovu.
+      - cmd: cargo clippy --fix --allow-dirty --allow-staged {{.CI_BUILD}}
+        timeout: 8m
 
   lint:structure:
     desc: Najde exporty, které nikdo nečte, a nové kruhy mezi moduly

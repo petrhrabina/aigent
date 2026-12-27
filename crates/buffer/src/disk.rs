@@ -61,7 +61,7 @@ pub fn stamp(path: &Path) -> io::Result<DiskStamp> {
     Ok(DiskStamp::Bytes(format!("{:x}", hash.finalize())))
 }
 
-pub fn stamp_of_large(metadata: &Metadata) -> Option<DiskStamp> {
+pub(crate) fn stamp_of_large(metadata: &Metadata) -> Option<DiskStamp> {
     let since_1970 = |time: SystemTime| {
         let since = time.duration_since(UNIX_EPOCH).ok()?;
         Some((since.as_secs(), since.subsec_nanos()))
@@ -72,7 +72,9 @@ pub fn stamp_of_large(metadata: &Metadata) -> Option<DiskStamp> {
     })
 }
 
-pub fn stamp_of_bytes<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> DiskStamp {
+pub(crate) fn stamp_of_bytes<'a>(
+    parts: impl IntoIterator<Item = &'a [u8]>,
+) -> DiskStamp {
     let mut hash = Sha256::new();
     for part in parts {
         hash.update(part);
@@ -114,7 +116,7 @@ impl KeptCopy {
     }
 
     /// The file is at `path` now, and has taken the copy along if its folder was renamed.
-    pub fn goes_beside(&mut self, path: &Path) {
+    pub(crate) fn goes_beside(&mut self, path: &Path) {
         let moved = path.with_file_name(self.path.file_name().unwrap_or_default());
         if !self.path.exists() && moved.exists() {
             self.path = moved;

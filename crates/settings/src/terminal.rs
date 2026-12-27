@@ -44,7 +44,7 @@ pub struct TerminalProfile {
 }
 
 impl TerminalConfig {
-    pub fn get_indexed_colors(&mut self) {
+    pub(crate) fn get_indexed_colors(&mut self) {
         let mut indexed_colors = HashMap::new();
         // Build colors.
         for r in 0..6 {

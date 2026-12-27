@@ -17,4 +17,3 @@ floem      = { workspace = true }
 floem_rope = { workspace = true }
 language   = { workspace = true }
 regex      = { workspace = true }
-serde      = { workspace = true }

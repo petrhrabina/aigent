@@ -27,7 +27,7 @@ use editor::{
 use settings::{LapceConfig, color::LapceColor, icon::LapceIcons};
 use ui::keyed_stack::keyed_stack;
 
-pub fn problem_panel(
+pub(crate) fn problem_panel(
     window_tab_data: Rc<WindowTabData>,
     position: PanelPosition,
 ) -> impl View {

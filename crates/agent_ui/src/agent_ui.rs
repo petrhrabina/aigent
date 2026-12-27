@@ -55,17 +55,15 @@ pub use agent::{
     AgentBackend, AgentEvent, AgentRequest, AgentStart, FailedRequest, LocalBackend,
     LocalBackendOptions,
 };
-pub use input::{InputHandle, default_input};
+pub use input::InputHandle;
 pub use model::{
-    AgentPanelData, AgentPanelOptions, ConnectionState, DEFAULT_COALESCE,
-    DEFAULT_STDERR_CAPACITY, Entry, EntryId, EntryKind, EntrySnapshot,
-    PermissionRequest, PermissionState, StreamedText, ThoughtEntry, ToolCallEntry,
-    TurnState,
+    AgentPanelData, AgentPanelOptions, ConnectionState, Entry, EntryId, EntryKind,
+    EntrySnapshot, PermissionRequest, PermissionState, StreamedText, ThoughtEntry,
+    ToolCallEntry, TurnState,
 };
 pub use theme::{AgentTheme, ThemeFn};
 pub use ui_events::{UiEventSender, ui_event_sender};
 pub use view::{
     AgentPanelConfig, CopyText, MarkdownArgs, MarkdownRenderer, MessageKind,
-    OpenDiff, OpenPath, agent_panel, plain_text_renderer, tool_call_name,
-    turn_end_text, usage_text,
+    OpenDiff, OpenPath, agent_panel, usage_text,
 };

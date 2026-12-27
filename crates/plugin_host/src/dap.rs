@@ -652,7 +652,7 @@ impl DapRpcHandler {
         }
     }
 
-    pub fn handle_server_message(&self, message_str: &str) {
+    pub(crate) fn handle_server_message(&self, message_str: &str) {
         match serde_json::from_str::<DapPayload>(message_str) {
             Err(err) => {
                 tracing::warn!(
@@ -710,7 +710,7 @@ impl DapRpcHandler {
         }
     }
 
-    pub fn disconnect(&self) -> Result<()> {
+    pub(crate) fn disconnect(&self) -> Result<()> {
         self.request::<Disconnect>(())
             .map_err(|e| anyhow!(e.message))?;
         Ok(())
@@ -722,7 +722,7 @@ impl DapRpcHandler {
         Ok(())
     }
 
-    pub fn set_breakpoints_async(
+    pub(crate) fn set_breakpoints_async(
         &self,
         file: PathBuf,
         breakpoints: Vec<SourceBreakpoint>,
@@ -745,7 +745,7 @@ impl DapRpcHandler {
         self.request_async::<SetBreakpoints>(params, f);
     }
 
-    pub fn set_breakpoints(
+    pub(crate) fn set_breakpoints(
         &self,
         file: PathBuf,
         breakpoints: Vec<SourceBreakpoint>,
@@ -770,7 +770,10 @@ impl DapRpcHandler {
         Ok(resp)
     }
 
-    pub fn continue_thread(&self, thread_id: ThreadId) -> Result<ContinueResponse> {
+    pub(crate) fn continue_thread(
+        &self,
+        thread_id: ThreadId,
+    ) -> Result<ContinueResponse> {
         let params = ContinueArguments { thread_id };
         let resp = self
             .request::<Continue>(params)
@@ -778,7 +781,7 @@ impl DapRpcHandler {
         Ok(resp)
     }
 
-    pub fn pause_thread(&self, thread_id: ThreadId) -> Result<()> {
+    pub(crate) fn pause_thread(&self, thread_id: ThreadId) -> Result<()> {
         let params = PauseArguments { thread_id };
         self.request::<Pause>(params)
             .map_err(|e| anyhow!(e.message))?;
@@ -812,7 +815,7 @@ impl DapRpcHandler {
         Ok(response.scopes)
     }
 
-    pub fn scopes_async(
+    pub(crate) fn scopes_async(
         &self,
         frame_id: usize,
         f: impl RpcCallback<ScopesResponse, RpcError> + 'static,
@@ -837,7 +840,7 @@ impl DapRpcHandler {
         Ok(response.variables)
     }
 
-    pub fn variables_async(
+    pub(crate) fn variables_async(
         &self,
         variables_reference: usize,
         f: impl RpcCallback<VariablesResponse, RpcError> + 'static,
@@ -864,7 +867,7 @@ impl DapRpcHandler {
         });
     }
 
-    pub fn step_in(&self, thread_id: ThreadId) {
+    pub(crate) fn step_in(&self, thread_id: ThreadId) {
         let args = StepInArguments {
             thread_id,
             target_id: None,
@@ -876,7 +879,7 @@ impl DapRpcHandler {
         });
     }
 
-    pub fn step_out(&self, thread_id: ThreadId) {
+    pub(crate) fn step_out(&self, thread_id: ThreadId) {
         let args = StepOutArguments {
             thread_id,
             granularity: None,

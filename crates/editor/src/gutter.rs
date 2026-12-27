@@ -215,28 +215,7 @@ impl View for EditorGutterView {
 #[derive(Default, Clone)]
 pub struct FoldingRanges(pub Vec<FoldingRange>);
 
-#[derive(Default, Clone)]
-pub struct FoldedRanges(pub Vec<FoldedRange>);
-
 impl FoldingRanges {
-    pub fn get_folded_range(&self) -> FoldedRanges {
-        let mut range = Vec::new();
-        let mut limit_line = 0;
-        for item in &self.0 {
-            if item.start.line < limit_line && limit_line > 0 {
-                continue;
-            }
-            if item.status.is_folded() {
-                range.push(crate::gutter::FoldedRange {
-                    start: item.start,
-                    end: item.end,
-                });
-                limit_line = item.end.line;
-            }
-        }
-
-        FoldedRanges(range)
-    }
     pub fn to_display_items(&self) -> Vec<FoldingDisplayItem> {
         let mut folded = HashMap::new();
         let mut unfold_start: HashMap<u32, FoldingDisplayItem> = HashMap::new();
@@ -276,31 +255,6 @@ impl FoldingRanges {
 
         unfold_start.into_iter().map(|x| x.1).collect()
     }
-}
-
-impl FoldedRanges {
-    pub fn contain_line(&self, start_index: usize, line: u32) -> (bool, usize) {
-        if start_index >= self.0.len() {
-            return (false, start_index);
-        }
-        let mut last_index = start_index;
-        for range in self.0[start_index..].iter() {
-            if range.start.line >= line {
-                return (false, last_index);
-            } else if range.start.line < line && range.end.line > line {
-                return (true, last_index);
-            } else if range.end.line < line {
-                last_index += 1;
-            }
-        }
-        (false, last_index)
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct FoldedRange {
-    pub start: FoldingPosition,
-    pub end: FoldingPosition,
 }
 
 #[derive(Debug, Clone)]
@@ -363,9 +317,6 @@ impl FoldingRangeStatus {
         //         *self = FoldingRangeStatus::Fold;
         //     }
         // }
-    }
-    pub fn is_folded(&self) -> bool {
-        *self == Self::Fold
     }
 }
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]

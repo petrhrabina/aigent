@@ -190,7 +190,7 @@ impl Naming {
         }
     }
 
-    pub fn state_mut(&mut self) -> Option<&mut NamingState> {
+    pub(crate) fn state_mut(&mut self) -> Option<&mut NamingState> {
         match self {
             Self::None => None,
             Self::Renaming(rename) => Some(&mut rename.state),
@@ -247,7 +247,7 @@ impl Naming {
     }
 
     /// The extra node that should be added after the node at `path`
-    pub fn extra_node(
+    pub(crate) fn extra_node(
         &self,
         is_dir: bool,
         level: usize,
@@ -330,19 +330,8 @@ impl Ord for FileNodeItem {
 impl FileNodeItem {
     /// Collect the children, sorted by name.
     /// Note: this will be empty if the directory has not been read.
-    pub fn sorted_children(&self) -> Vec<&FileNodeItem> {
+    pub(crate) fn sorted_children(&self) -> Vec<&FileNodeItem> {
         let mut children = self.children.values().collect::<Vec<&FileNodeItem>>();
-        children.sort();
-        children
-    }
-
-    /// Collect the children, sorted by name.
-    /// Note: this will be empty if the directory has not been read.
-    pub fn sorted_children_mut(&mut self) -> Vec<&mut FileNodeItem> {
-        let mut children = self
-            .children
-            .values_mut()
-            .collect::<Vec<&mut FileNodeItem>>();
         children.sort();
         children
     }
@@ -396,66 +385,13 @@ impl FileNodeItem {
             .try_fold(self, |node, path| node.children.get_mut(path))
     }
 
-    /// Remove a specific child from the node.
-    /// The path is recursive and will remove the child from parent indicated by the path.
-    pub fn remove_child(&mut self, path: &Path) -> Option<FileNodeItem> {
-        let parent = path.parent()?;
-        let node = self.get_file_node_mut(parent)?;
-        let node = node.children.remove(path)?;
-        for p in path.ancestors() {
-            self.update_node_count(p);
-        }
-
-        Some(node)
-    }
-
-    /// Add a new (unread & unopened) child to the node.
-    pub fn add_child(&mut self, path: &Path, is_dir: bool) -> Option<()> {
-        let parent = path.parent()?;
-        let node = self.get_file_node_mut(parent)?;
-        node.children.insert(
-            PathBuf::from(path),
-            FileNodeItem {
-                path: PathBuf::from(path),
-                is_dir,
-                read: false,
-                open: false,
-                children: HashMap::new(),
-                children_open_count: 0,
-            },
-        );
-        for p in path.ancestors() {
-            self.update_node_count(p);
-        }
-
-        Some(())
-    }
-
-    /// Set the children of the node.
-    /// Note: this opens the node.
-    pub fn set_item_children(
-        &mut self,
-        path: &Path,
-        children: HashMap<PathBuf, FileNodeItem>,
-    ) {
-        if let Some(node) = self.get_file_node_mut(path) {
-            node.open = true;
-            node.read = true;
-            node.children = children;
-        }
-
-        for p in path.ancestors() {
-            self.update_node_count(p);
-        }
-    }
-
     pub fn update_node_count_recursive(&mut self, path: &Path) {
         for current_path in path.ancestors() {
             self.update_node_count(current_path);
         }
     }
 
-    pub fn update_node_count(&mut self, path: &Path) -> Option<()> {
+    pub(crate) fn update_node_count(&mut self, path: &Path) -> Option<()> {
         let node = self.get_file_node_mut(path)?;
         if node.is_dir {
             node.children_open_count = if node.open {
@@ -537,7 +473,7 @@ impl FileNodeItem {
     }
 
     /// Append the children of this item with the given level
-    pub fn append_children_view_slice(
+    pub(crate) fn append_children_view_slice(
         &self,
         view_items: &mut Vec<FileNodeViewData>,
         naming: &Naming,

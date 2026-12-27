@@ -28,10 +28,10 @@ use serde_json::Value;
 use crate::input::InputHandle;
 
 /// Default for [`AgentPanelOptions::coalesce`].
-pub const DEFAULT_COALESCE: Duration = Duration::from_millis(30);
+pub(crate) const DEFAULT_COALESCE: Duration = Duration::from_millis(30);
 
 /// Default for [`AgentPanelOptions::stderr_capacity`].
-pub const DEFAULT_STDERR_CAPACITY: usize = 200;
+pub(crate) const DEFAULT_STDERR_CAPACITY: usize = 200;
 
 /// How many events for a session that is still being created are kept.
 const MAX_STASHED_EVENTS: usize = 256;

@@ -25,7 +25,7 @@ const BREAKS: [char; 3] = ['\n', '\u{2028}', '\u{2029}'];
 
 /// The lines that were asked for in the last pass, and in the one under way.
 #[derive(Default)]
-pub struct Counts {
+pub(crate) struct Counts {
     /// What the shape of all lines hangs on: the config with its fonts and tabs, and whether they
     /// are wrapped.
     of: Option<(ConfigId, bool)>,

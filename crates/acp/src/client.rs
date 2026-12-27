@@ -26,10 +26,10 @@ use crate::{
 };
 
 /// Default for [`ConnectionOptions::shutdown_grace`].
-pub const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
+pub(crate) const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 
 /// Default for [`ConnectionOptions::max_line_bytes`]: 64 MiB.
-pub const DEFAULT_MAX_LINE_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const DEFAULT_MAX_LINE_BYTES: usize = 64 * 1024 * 1024;
 
 /// Longest stderr line that is forwarded in full; longer ones are truncated.
 const MAX_STDERR_LINE_BYTES: usize = 64 * 1024;
@@ -930,7 +930,7 @@ impl Client {
     }
 
     /// `session/new` with full control over the request.
-    pub fn new_session_with(
+    pub(crate) fn new_session_with(
         &self,
         request: NewSessionRequest,
     ) -> PendingResponse<NewSessionResponse> {

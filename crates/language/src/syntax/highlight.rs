@@ -92,7 +92,7 @@ pub(crate) struct LocalScope<'a> {
 }
 
 #[derive(Debug, Clone)]
-pub enum InjectionLanguageMarker<'a> {
+pub(crate) enum InjectionLanguageMarker<'a> {
     Name(Cow<'a, str>),
     Filename(Cow<'a, Path>),
     Shebang(String),
@@ -287,7 +287,7 @@ impl HighlightConfiguration {
         self.highlight_indices.store(Arc::new(indices));
     }
 
-    pub fn injection_pair<'a>(
+    pub(crate) fn injection_pair<'a>(
         &self,
         query_match: &QueryMatch<'a, 'a>,
         source: &'a Rope,
@@ -412,7 +412,7 @@ impl HighlightIterLayer<'_> {
     // First, sort scope boundaries by their byte offset in the document. At a
     // given position, emit scope endings before scope beginnings. Finally, emit
     // scope boundaries from deeper layers first.
-    pub fn sort_key(&self) -> Option<(usize, bool, isize)> {
+    pub(crate) fn sort_key(&self) -> Option<(usize, bool, isize)> {
         let depth = -(self.depth as isize);
         let next_start = self
             .captures

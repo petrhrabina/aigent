@@ -18,7 +18,7 @@ const CONTEXT: usize = 3;
 ///
 /// Unlike [`rope_diff`]'s, they have the empty line after a text's last line break. If one side
 /// alone has it, the last block has a line more on that side.
-pub fn diff_lines(
+pub(crate) fn diff_lines(
     texts: [&Rope; 2],
     rev: u64,
     atomic_rev: &Arc<AtomicU64>,
@@ -68,7 +68,7 @@ pub fn len(both: &DiffBothInfo) -> usize {
 }
 
 /// Hides what is far from any change.
-pub fn hide_far_lines(changes: &mut [DiffLines]) {
+pub(crate) fn hide_far_lines(changes: &mut [DiffLines]) {
     let last = changes.len().saturating_sub(1);
     for (i, change) in changes.iter_mut().enumerate() {
         if let DiffLines::Both(both) = change {
@@ -82,7 +82,7 @@ pub fn hide_far_lines(changes: &mut [DiffLines]) {
 
 /// Hides, of the lines hidden in `changes`, those alone for which `hidden` says so of the line on
 /// each side.
-pub fn hide_only(
+pub(crate) fn hide_only(
     changes: &[DiffLines],
     hidden: impl Fn([Option<usize>; 2]) -> bool,
 ) -> Vec<DiffLines> {
@@ -124,7 +124,7 @@ pub fn hide_only(
 }
 
 /// Shows a line of the left or the right side, and the lines around it.
-pub fn show_line(
+pub(crate) fn show_line(
     changes: &[DiffLines],
     is_right: bool,
     line: usize,
@@ -140,7 +140,7 @@ pub type Moved = Option<Vec<DiffLines>>;
 
 /// Hides, of the lines hidden in `new`, those alone that were hidden in `old`, so that an edit
 /// takes no line out of sight.
-pub fn hide_what_was_hidden(
+pub(crate) fn hide_what_was_hidden(
     old: &[DiffLines],
     moved: &[Moved; 2],
     new: &[DiffLines],
@@ -188,7 +188,7 @@ pub fn hide_what_was_hidden(
 }
 
 /// Where `line` is after an edit. For one that is gone it is the line in its place, or the next.
-pub fn moved_line(moved: &Moved, line: usize) -> usize {
+pub(crate) fn moved_line(moved: &Moved, line: usize) -> usize {
     let Some(moved) = moved else {
         return line;
     };

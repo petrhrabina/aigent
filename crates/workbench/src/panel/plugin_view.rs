@@ -32,7 +32,7 @@ use editor::text_input::TextInputBuilder;
 use settings::{color::LapceColor, icon::LapceIcons};
 use ui::widgets::not_clickable_icon;
 
-pub const VOLT_DEFAULT_PNG: &[u8] =
+pub(crate) const VOLT_DEFAULT_PNG: &[u8] =
     include_bytes!("../../../../extra/images/volt.png");
 
 struct IndexMapItems<K, V>(IndexMap<K, V>);
@@ -67,7 +67,7 @@ impl<K: Clone + 'static, V: Clone + 'static> VirtualVector<(usize, K, V)>
     }
 }
 
-pub fn plugin_panel(
+pub(crate) fn plugin_panel(
     window_tab_data: Rc<WindowTabData>,
     position: PanelPosition,
 ) -> impl View {

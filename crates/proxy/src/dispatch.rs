@@ -1822,15 +1822,6 @@ impl FileWatchNotifier {
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct DiffHunk {
-    pub old_start: u32,
-    pub old_lines: u32,
-    pub new_start: u32,
-    pub new_lines: u32,
-    pub header: String,
-}
-
 /// Where the links in `path` lead, as far as it is there.
 fn without_links(path: &Path) -> PathBuf {
     path.ancestors()

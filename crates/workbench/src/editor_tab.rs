@@ -295,7 +295,7 @@ impl DiffEditorInfoExt for DiffEditorInfo {
     }
 }
 
-pub enum EditorTabChildSource {
+pub(crate) enum EditorTabChildSource {
     Editor { path: PathBuf, doc: Rc<Doc> },
     DiffEditor { left: Rc<Doc>, right: Rc<Doc> },
     NewFileEditor,
@@ -591,11 +591,11 @@ pub struct EditorTabData {
 }
 
 impl EditorTabData {
-    pub fn child_index(&self, child: &EditorTabChild) -> Option<usize> {
+    pub(crate) fn child_index(&self, child: &EditorTabChild) -> Option<usize> {
         self.children.iter().position(|(_, _, c)| c == child)
     }
 
-    pub fn get_editor(
+    pub(crate) fn get_editor(
         &self,
         editors: Editors,
         path: &Path,
@@ -619,7 +619,7 @@ impl EditorTabData {
         None
     }
 
-    pub fn get_unconfirmed_editor_tab_child(
+    pub(crate) fn get_unconfirmed_editor_tab_child(
         &self,
         editors: Editors,
         diff_editors: &im::HashMap<EditorId, DiffEditorData>,

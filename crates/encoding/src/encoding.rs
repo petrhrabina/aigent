@@ -43,7 +43,8 @@ pub fn offset_utf8_to_utf16(
     utf16_offset
 }
 
-pub fn offset_utf8_to_utf16_str(text: &str, offset: usize) -> usize {
+#[cfg(test)]
+fn offset_utf8_to_utf16_str(text: &str, offset: usize) -> usize {
     offset_utf8_to_utf16(text.char_indices(), offset)
 }
 
@@ -93,7 +94,8 @@ pub fn offset_utf16_to_utf8(
     }
 }
 
-pub fn offset_utf16_to_utf8_str(text: &str, offset: usize) -> usize {
+#[cfg(test)]
+fn offset_utf16_to_utf8_str(text: &str, offset: usize) -> usize {
     offset_utf16_to_utf8(text.char_indices(), offset)
 }
 

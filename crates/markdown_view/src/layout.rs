@@ -5,7 +5,7 @@ use markdown::{Alignment, BlockKind, List, Table, TableCell};
 
 /// What is shown in front of a list item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ListMarker {
+pub(crate) enum ListMarker {
     /// A bullet; the glyph depends on the nesting depth of the list.
     Bullet {
         /// Nesting depth of the list, 0 for a top-level list.
@@ -38,7 +38,7 @@ impl ListMarker {
 ///
 /// Ordered lists count from their start number. A task item shows its
 /// checkbox instead of the bullet or number, but still takes its number.
-pub fn list_markers(list: &List, depth: usize) -> Vec<ListMarker> {
+pub(crate) fn list_markers(list: &List, depth: usize) -> Vec<ListMarker> {
     list.items
         .iter()
         .enumerate()
@@ -60,7 +60,7 @@ pub fn list_markers(list: &List, depth: usize) -> Vec<ListMarker> {
 
 /// The shape of a table as it is laid out in a grid.
 #[derive(Debug, Clone, PartialEq)]
-pub struct TableGrid<'a> {
+pub(crate) struct TableGrid<'a> {
     /// Alignment of each column; its length is the column count.
     pub alignments: Vec<Alignment>,
     /// The header cells, one per column; `None` for a missing cell.
@@ -81,7 +81,7 @@ impl TableGrid<'_> {
 /// The column count is that of the delimiter row (falling back to the header
 /// when the table has no alignments). Every row is brought to that count:
 /// missing cells are empty, surplus cells are dropped, as GFM specifies.
-pub fn table_grid(table: &Table) -> TableGrid<'_> {
+pub(crate) fn table_grid(table: &Table) -> TableGrid<'_> {
     let columns = if table.alignments.is_empty() {
         table.header.cells.len()
     } else {
@@ -105,7 +105,7 @@ pub fn table_grid(table: &Table) -> TableGrid<'_> {
 
 /// The format of image data, as far as the views care.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ImageFormat {
+pub(crate) enum ImageFormat {
     /// An SVG document, shown by the vector view.
     Svg,
     /// A raster image, shown by the image view.
@@ -113,7 +113,7 @@ pub enum ImageFormat {
 }
 
 /// Tells SVG from raster images by content.
-pub fn sniff_image_format(bytes: &[u8]) -> ImageFormat {
+pub(crate) fn sniff_image_format(bytes: &[u8]) -> ImageFormat {
     let head = &bytes[..bytes.len().min(1024)];
     let head = String::from_utf8_lossy(head);
     let head = head.trim_start_matches('\u{FEFF}').trim_start();
@@ -163,7 +163,7 @@ pub fn offset_of_line(extents: &[BlockExtent], line: usize) -> Option<f64> {
 
 /// The source line shown at vertical offset `offset` of the content: the
 /// inverse of [`offset_of_line`].
-pub fn line_at_offset(extents: &[BlockExtent], offset: f64) -> Option<usize> {
+pub(crate) fn line_at_offset(extents: &[BlockExtent], offset: f64) -> Option<usize> {
     let index = extents.partition_point(|extent| extent.bottom <= offset);
     let Some(extent) = extents.get(index) else {
         return extents.last().map(|extent| extent.end_line);

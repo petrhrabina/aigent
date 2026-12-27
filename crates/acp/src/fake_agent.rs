@@ -65,11 +65,11 @@ use std::{
 use serde_json::{Value, json};
 
 /// Environment variable with the default script, see the module docs.
-pub const SCRIPT_ENV: &str = "FAKE_ACP_SCRIPT";
+pub(crate) const SCRIPT_ENV: &str = "FAKE_ACP_SCRIPT";
 /// Environment variable with the start-up directives, see the module docs.
-pub const ON_START_ENV: &str = "FAKE_ACP_ON_START";
+pub(crate) const ON_START_ENV: &str = "FAKE_ACP_ON_START";
 /// Environment variable that overrides what [`binary_path`] returns.
-pub const BINARY_ENV: &str = "FAKE_ACP_AGENT_BIN";
+pub(crate) const BINARY_ENV: &str = "FAKE_ACP_AGENT_BIN";
 
 /// Environment variable with the path of the file the agent writes when it
 /// exits because its input ended, see the module docs.

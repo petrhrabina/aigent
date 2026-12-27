@@ -39,7 +39,7 @@ use ui::{
     widgets::{clickable_icon_base, clickable_icon_with_state},
 };
 
-pub fn foldable_panel_section(
+pub(crate) fn foldable_panel_section(
     header: impl View + 'static,
     child: impl View + 'static,
     open: RwSignal<bool>,
@@ -79,7 +79,7 @@ pub fn foldable_panel_section(
 }
 
 /// A builder for creating a foldable panel out of sections
-pub struct PanelBuilder {
+pub(crate) struct PanelBuilder {
     views: Vec<AnyView>,
     config: ReadSignal<Arc<LapceConfig>>,
     position: PanelPosition,
@@ -144,7 +144,7 @@ impl PanelBuilder {
     }
 
     /// Add a view to the panel with a custom style applied to the overall header+section-content
-    pub fn add_style(
+    pub(crate) fn add_style(
         self,
         name: &'static str,
         view: impl View + 'static,
@@ -155,7 +155,7 @@ impl PanelBuilder {
     }
 
     /// Add a view to the panel with a custom height that is only used when the panel is open
-    pub fn add_height(
+    pub(crate) fn add_height(
         self,
         name: &'static str,
         height: impl Into<LengthAuto>,
@@ -173,7 +173,7 @@ impl PanelBuilder {
 
     /// Add a view to the panel with a custom height that is only used when the panel is open
     /// and a custom style applied to the overall header+section-content
-    pub fn add_height_style(
+    pub(crate) fn add_height_style(
         self,
         name: &'static str,
         height: impl Into<LengthAuto>,
@@ -182,23 +182,6 @@ impl PanelBuilder {
         style: impl Fn(Style) -> Style + 'static,
     ) -> Self {
         self.add_general(name, Some(height.into()), view, open, style)
-    }
-
-    /// Add a view to the panel with a custom height that is only used when the panel is open
-    pub fn add_height_pct(
-        self,
-        name: &'static str,
-        height: f64,
-        view: impl View + 'static,
-        open: RwSignal<bool>,
-    ) -> Self {
-        self.add_general(
-            name,
-            Some(LengthAuto::Pct(height)),
-            view,
-            open,
-            std::convert::identity,
-        )
     }
 
     /// Build the panel into a view
@@ -537,20 +520,6 @@ fn panel_view(
             |s| s.hide(),
         )
     })
-}
-
-pub fn panel_header(
-    header: String,
-    config: ReadSignal<Arc<LapceConfig>>,
-) -> impl View {
-    Stack::new()
-        .children(Label::new(move || header.clone()))
-        .style(move |s| {
-            s.padding_horiz(10.0)
-                .padding_vert(6.0)
-                .width_full()
-                .background(config.get().color(LapceColor::EDITOR_BACKGROUND))
-        })
 }
 
 fn panel_picker(

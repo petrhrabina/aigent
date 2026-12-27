@@ -1823,7 +1823,6 @@ dependencies = [
  "floem_rope",
  "language",
  "regex",
- "serde",
 ]
 
 [[package]]

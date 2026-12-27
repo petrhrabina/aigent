@@ -1,5 +1,4 @@
-use anyhow::{Result, anyhow};
-use serde::de::DeserializeOwned;
+use anyhow::Result;
 use serde_json::Value;
 
 #[derive(Debug, Clone)]
@@ -21,29 +20,11 @@ impl RpcObject {
         self.0.get("id").and_then(Value::as_u64)
     }
 
-    pub fn is_response(&self) -> bool {
+    pub(crate) fn is_response(&self) -> bool {
         self.0.get("id").is_some() && self.0.get("method").is_none()
     }
 
-    pub fn into_rpc<N, R>(self) -> Result<Call<N, R>>
-    where
-        N: DeserializeOwned,
-        R: DeserializeOwned,
-    {
-        let id = self.get_id();
-        match id {
-            Some(id) => match serde_json::from_value::<R>(self.0) {
-                Ok(resp) => Ok(Call::Request(id, resp)),
-                Err(err) => Err(anyhow!(err)),
-            },
-            None => {
-                let result = serde_json::from_value::<N>(self.0)?;
-                Ok(Call::Notification(result))
-            }
-        }
-    }
-
-    pub fn into_response(mut self) -> Result<Result<Value, Value>, String> {
+    pub(crate) fn into_response(mut self) -> Result<Result<Value, Value>, String> {
         let _ = self
             .get_id()
             .ok_or_else(|| "Response requires 'id' field.".to_string())?;

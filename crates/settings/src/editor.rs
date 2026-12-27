@@ -2,7 +2,7 @@ use floem::views::editor::text::RenderWhitespace;
 use serde::{Deserialize, Serialize};
 use structdesc::FieldNames;
 
-pub const SCALE_OR_SIZE_LIMIT: f64 = 5.0;
+pub(crate) const SCALE_OR_SIZE_LIMIT: f64 = 5.0;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub enum ClickMode {
@@ -38,7 +38,7 @@ impl WrapStyle {
         }
     }
 
-    pub fn try_from_str(s: &str) -> Option<Self> {
+    pub(crate) fn try_from_str(s: &str) -> Option<Self> {
         match s {
             "none" => Some(WrapStyle::None),
             "editor-width" => Some(WrapStyle::EditorWidth),
@@ -285,15 +285,6 @@ impl EditorConfig {
             self.inlay_hint_font_size()
         } else {
             self.completion_lens_font_size
-        }
-    }
-
-    /// Returns the tab width if atomic soft tabs are enabled.
-    pub fn atomic_soft_tab_width(&self) -> Option<usize> {
-        if self.atomic_soft_tabs {
-            Some(self.tab_width)
-        } else {
-            None
         }
     }
 

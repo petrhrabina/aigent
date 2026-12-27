@@ -90,14 +90,15 @@ impl InlineText {
     }
 
     /// Index of the link whose text contains the byte at `index`.
-    pub fn link_at(&self, index: usize) -> Option<usize> {
+    #[cfg(test)]
+    pub(crate) fn link_at(&self, index: usize) -> Option<usize> {
         self.links
             .iter()
             .position(|link| link.range.contains(&index))
     }
 
     /// The text of the link with the given index.
-    pub fn link_text(&self, link: usize) -> &str {
+    pub(crate) fn link_text(&self, link: usize) -> &str {
         self.links
             .get(link)
             .and_then(|link| self.text.get(link.range.clone()))
@@ -105,7 +106,7 @@ impl InlineText {
     }
 
     /// Whether there is nothing to show.
-    pub fn is_blank(&self) -> bool {
+    pub(crate) fn is_blank(&self) -> bool {
         self.text.trim().is_empty()
     }
 

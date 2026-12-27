@@ -80,10 +80,7 @@ mod types;
 #[cfg(feature = "test-support")]
 pub mod fake_agent;
 
-pub use client::{
-    Client, Connection, ConnectionOptions, DEFAULT_MAX_LINE_BYTES,
-    DEFAULT_SHUTDOWN_GRACE, Event, PendingResponse,
-};
+pub use client::{Client, Connection, ConnectionOptions, Event, PendingResponse};
 pub use process::{AgentCommand, ExitStatus};
 pub use rpc::{Error, RpcError};
 pub use types::*;
