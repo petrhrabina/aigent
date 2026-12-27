@@ -2485,8 +2485,11 @@ fn closing_a_confirmed_editor_tab_raises_no_diagnostic() {
     );
 }
 
+/// The settings that show the list of open editors, which is hidden by default.
+const OPEN_EDITORS_SHOWN: &str = "[ui]\nopen-editors-visible = true\n";
+
 fn open_editors_follows_after_a_nested_split_has_closed() {
-    let mut lapce = Lapce::start(two_files());
+    let mut lapce = Lapce::start(two_files().settings(OPEN_EDITORS_SHOWN));
     split_a_file(&mut lapce);
     lapce.run_command("Split Horizontal");
     let group = |n: u32| format!("Label value=\"Group {n}\"");
@@ -2600,7 +2603,8 @@ fn opening_a_file_over_a_preview_tab_raises_no_diagnostic() {
 
 /// Keyboard Shortcuts takes the preview tab of a file listed under Open Editors.
 fn keyboard_shortcuts_taking_a_listed_preview_tab_raises_no_diagnostic() {
-    let mut lapce = Lapce::start(Fixture::new().file("a.txt", "alpha\n"));
+    let fixture = Fixture::new().file("a.txt", "alpha\n");
+    let mut lapce = Lapce::start(fixture.settings(OPEN_EDITORS_SHOWN));
     lapce.settle();
     lapce.click_node("Label value=\"a.txt\"");
     lapce.settle();
@@ -3438,13 +3442,12 @@ fn an_automation_lapce_on_a_profile_in_use_opens_its_own_window_and_server() {
 
 /// Starts with a setting of the profile that shows, and changes another from the palette.
 fn with_a_setting_changed_from_the_palette() -> Lapce {
-    let settings = "[ui]\nopen-editors-visible = false\n";
-    let mut lapce = Lapce::start(repository(false).settings(settings));
+    let mut lapce = Lapce::start(repository(false).settings(OPEN_EDITORS_SHOWN));
     lapce.settle();
     let outline = lapce.snapshot();
     assert!(
-        !has_node(&outline, "Label value=\"Open Editors\""),
-        "hidden by the profile's settings; outline:\n{outline}"
+        has_node(&outline, "Label value=\"Open Editors\""),
+        "shown by the profile's settings; outline:\n{outline}"
     );
     lapce.run_command("Reset Zoom");
     let settings = lapce.fixture.profile().join("config").join("settings.toml");
@@ -9845,12 +9848,12 @@ fn three_groups(fixture: Fixture) -> Lapce {
 }
 
 fn each_open_editors_group_is_its_split_from_the_left() {
-    let mut lapce = three_groups(Fixture::new());
+    let mut lapce = three_groups(Fixture::new().settings(OPEN_EDITORS_SHOWN));
     assert_open_editors_match_the_screen(&mut lapce);
 }
 
 fn open_editors_follows_a_split_exchange() {
-    let mut lapce = three_groups(Fixture::new());
+    let mut lapce = three_groups(Fixture::new().settings(OPEN_EDITORS_SHOWN));
     assert_open_editors_match_the_screen(&mut lapce);
     let before = groups_on_screen(&lapce);
     click_group(&mut lapce, 0);
@@ -10590,8 +10593,8 @@ fn a_deleted_file_with_no_unsaved_text_keeps_its_tabs_and_their_neighbours() {
         before,
         "the tabs of a.txt and b.txt"
     );
-    // Each on its tab and in Open Editors.
-    assert_eq!(count_nodes(&lapce.snapshot(), &gone("a.txt")), 4);
+    // Each on its tab.
+    assert_eq!(count_nodes(&lapce.snapshot(), &gone("a.txt")), 2);
     // With nothing unsaved the tab closes without a question.
     close_focused_editor(&mut lapce);
     assert_nothing_asked(&mut lapce);
@@ -10613,8 +10616,8 @@ fn a_deleted_file_with_unsaved_text_keeps_its_tabs_and_their_undo() {
             .iter()
             .all(|e| e.changed && e.text.starts_with("NEW "))
     );
-    // Each on its tab and in Open Editors.
-    assert_eq!(count_nodes(&lapce.snapshot(), &gone("a.txt")), 4);
+    // Each on its tab.
+    assert_eq!(count_nodes(&lapce.snapshot(), &gone("a.txt")), 2);
     lapce.focus_editor();
     lapce.press_command_key("z", &[]);
     lapce.settle();
@@ -10862,8 +10865,8 @@ fn unsaved_text_stays_and_is_marked_as_its_file_changes() {
     assert_eq!(before.len(), 2);
     write_on_disk(&lapce, "a.txt", "two\n");
     wait_marked(&mut lapce, "a.txt");
-    // Each on its tab and in Open Editors.
-    assert_eq!(count_nodes(&lapce.snapshot(), &changed("a.txt")), 4);
+    // Each on its tab.
+    assert_eq!(count_nodes(&lapce.snapshot(), &changed("a.txt")), 2);
     assert_nothing_asked(&mut lapce);
     assert_eq!(editors_on(&lapce, "a.txt"), before);
     // The text it comes from is there again.
