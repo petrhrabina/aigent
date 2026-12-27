@@ -177,7 +177,7 @@ fn main() {
                         && backend == driver::Backend::Window
                     {
                         println!(
-                            "test {} ... ignored, reads Lapce's state",
+                            "test {} ... ignored, reads Aigent's state",
                             test.name
                         );
                         *skipped.lock().unwrap() += 1;
@@ -187,7 +187,7 @@ fn main() {
                         && backend == driver::Backend::Headless
                     {
                         println!(
-                            "test {} ... ignored, drives the Lapce binary",
+                            "test {} ... ignored, drives the Aigent binary",
                             test.name
                         );
                         *skipped.lock().unwrap() += 1;

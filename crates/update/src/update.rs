@@ -10,12 +10,12 @@ pub fn get_latest_release() -> Result<ReleaseInfo> {
             return Err(anyhow!("no release for debug"));
         }
         meta::ReleaseType::Nightly => {
-            "https://api.github.com/repos/lapce/lapce/releases/tags/nightly"
+            "https://api.github.com/repos/petrhrabina/aigent/releases/tags/nightly"
         }
-        _ => "https://api.github.com/repos/lapce/lapce/releases/latest",
+        _ => "https://api.github.com/repos/petrhrabina/aigent/releases/latest",
     };
 
-    let resp = proxy::get_url(url, Some("Lapce"))?;
+    let resp = proxy::get_url(url, Some("Aigent"))?;
     if !resp.status().is_success() {
         return Err(anyhow!("get release info failed {}", resp.text()?));
     }
@@ -41,10 +41,10 @@ pub fn download_release(release: &ReleaseInfo) -> Result<PathBuf> {
     let dir =
         Directory::updates_directory().ok_or_else(|| anyhow!("no directory"))?;
     let name = match std::env::consts::OS {
-        "macos" => "Lapce-macos.dmg",
+        "macos" => "Aigent-macos.dmg",
         "linux" => match std::env::consts::ARCH {
-            "aarch64" => "lapce-linux-arm64.tar.gz",
-            "x86_64" => "lapce-linux-amd64.tar.gz",
+            "aarch64" => "aigent-linux-arm64.tar.gz",
+            "x86_64" => "aigent-linux-amd64.tar.gz",
             _ => return Err(anyhow!("arch not supported")),
         },
         _ => return Err(anyhow!("os not supported")),
@@ -75,9 +75,9 @@ pub fn extract(src: &Path, process_path: &Path) -> Result<PathBuf> {
     } else {
         dest
     };
-    std::fs::remove_dir_all(dest.join("Lapce.app"))?;
+    std::fs::remove_dir_all(dest.join("Aigent.app"))?;
     fs_extra::copy_items(
-        &[info.mount_point.join("Lapce.app")],
+        &[info.mount_point.join("Aigent.app")],
         dest,
         &fs_extra::dir::CopyOptions {
             overwrite: true,
@@ -88,7 +88,7 @@ pub fn extract(src: &Path, process_path: &Path) -> Result<PathBuf> {
             depth: 0,
         },
     )?;
-    Ok(dest.join("Lapce.app"))
+    Ok(dest.join("Aigent.app"))
 }
 
 #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
@@ -99,7 +99,7 @@ pub fn extract(src: &Path, process_path: &Path) -> Result<PathBuf> {
     let parent = src.parent().ok_or_else(|| anyhow::anyhow!("no parent"))?;
     archive.unpack(parent)?;
     std::fs::remove_file(process_path)?;
-    std::fs::copy(parent.join("Lapce").join("lapce"), process_path)?;
+    std::fs::copy(parent.join("Aigent").join("aigent"), process_path)?;
     Ok(process_path.to_path_buf())
 }
 

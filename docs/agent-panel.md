@@ -1,16 +1,16 @@
 # The Agent panel
 
-The Agent panel is a chat with a coding agent that works in the open workspace. Lapce talks to
+The Agent panel is a chat with a coding agent that works in the open workspace. Aigent talks to
 the agent over the [Agent Client Protocol](https://agentclientprotocol.com) (ACP): the agent is
-a program Lapce starts, and the two exchange JSON lines over the program's standard input and
+a program Aigent starts, and the two exchange JSON lines over the program's standard input and
 output. Any ACP agent works; the default is `claude-agent-acp`, the ACP adapter of Claude Code.
 
 ## How the pieces connect
 
 | Piece | Crate | Job |
 | --- | --- | --- |
-| The panel's views and model | `agent_ui` | Header, transcript, input; `AgentPanelData` holds the state. Knows nothing about Lapce. |
-| The panel in the window tab | `workbench` (`agent.rs`, `panel/agent_view.rs`) | `AgentData`: one model per window tab, the editor the message is written in, the keys. The view gives the panel Lapce's theme, Markdown and callbacks. |
+| The panel's views and model | `agent_ui` | Header, transcript, input; `AgentPanelData` holds the state. Knows nothing about Aigent. |
+| The panel in the window tab | `workbench` (`agent.rs`, `panel/agent_view.rs`) | `AgentData`: one model per window tab, the editor the message is written in, the keys. The view gives the panel Aigent's theme, Markdown and callbacks. |
 | The messages | `agent` | `AgentRequest` (panel to agent) and `AgentEvent` (agent to panel): plain serializable data. |
 | The transport | `rpc` | `ProxyNotification::AgentRequest` and `CoreNotification::AgentEvent` carry them between the app and the proxy. |
 | The owner of the agent | `proxy` (`agent.rs`) | `AgentHost`: one `agent::LocalBackend` per workspace. It starts the agent's process and forwards its events. |
@@ -65,7 +65,7 @@ Details worth knowing:
   only hands requests over. Events reach the model on the UI thread, in the order they
   happened, through the proxy's notification channel.
 - **The agent starts lazily:** when the panel is shown for the first time in a window tab, not
-  when Lapce starts. An agent that was stopped, has failed to start or has exited is started
+  when Aigent starts. An agent that was stopped, has failed to start or has exited is started
   again only by the panel's Start, Retry or Restart button.
 - **The agent stops with the workspace.** When the window tab closes, the proxy closes the
   agent's input. The agent leaves by itself; if it has not after a grace period, its whole
@@ -74,7 +74,7 @@ Details worth knowing:
   changes shows the new text, one with unsaved changes is marked as changed on disk.
 - **Logging.** What the agent writes to its standard error is logged at WARN. A program that
   cannot be started, a failed start and a crash of the agent are WARN too and are shown in the
-  panel; none of them is an ERROR, which is for faults of Lapce itself.
+  panel; none of them is an ERROR, which is for faults of Aigent itself.
 
 ## Using the panel
 
@@ -101,7 +101,7 @@ command = "claude-agent-acp"
 # Its arguments.
 args = []
 
-# Environment variables added to those Lapce has.
+# Environment variables added to those Aigent has.
 [agent.env]
 # KEY = "VALUE"
 ```
@@ -111,7 +111,7 @@ A workspace can have its own values in `.lapce/settings.toml`. A change takes ef
 time the agent is started (Restart, Retry, or a new window tab), not for one that runs.
 
 The lookup in `PATH` uses the `PATH` of the proxy's process, changed by `agent.env` if that
-sets it. A Lapce started from the macOS Dock has a short `PATH`: give `agent.command` the full
+sets it. A Aigent started from the macOS Dock has a short `PATH`: give `agent.command` the full
 path of the program there, or set `PATH` in `agent.env`.
 
 ## Running against the real adapter
@@ -119,7 +119,7 @@ path of the program there, or set `PATH` in `agent.env`.
 The adapter is built by the sibling project `~/code/ade/claude-acp`, into its `dist-bin`
 folder.
 
-- `task run -- ~/code/some-project` builds and starts Lapce with that folder first in `PATH`,
+- `task run -- ~/code/some-project` builds and starts Aigent with that folder first in `PATH`,
   so the default `agent.command` finds the adapter.
 - Or set the command in the settings:
 
@@ -136,7 +136,7 @@ prompt and talks to no service.
 ## Tests
 
 - `cargo test -p acp -p agent -p agent_ui`: the protocol client, the backend and the panel
-  without Lapce.
+  without Aigent.
 - `cargo test -p rpc agent`, `cargo test -p proxy --lib agent`, `cargo test -p settings --lib
   agent`: the messages, the proxy's part and the settings.
 - `cargo test -p lapce --features test-support --test app -- agent_panel`: the panel in the
@@ -150,17 +150,17 @@ prompt and talks to no service.
   conversation. Sessions are not loaded again (`session/load`).
 - **No diff view for the agent's edits.** "Open diff" on a tool call opens the file; the old
   and new text the agent sent are not shown side by side.
-- **The agent reads and writes files itself.** Lapce offers the agent neither its buffers nor
+- **The agent reads and writes files itself.** Aigent offers the agent neither its buffers nor
   its terminals (the ACP `fs` and `terminal` capabilities), so the agent does not see unsaved
   changes of an open file.
 - **No modes, models, slash commands or attachments.** The model keeps what the agent reports
   about them; the views do not show it. A prompt is plain text.
-- **No authentication flow.** An agent that needs a login has to be logged in outside Lapce.
+- **No authentication flow.** An agent that needs a login has to be logged in outside Aigent.
 - **No restart on a changed setting**, and no way to stop the agent's process from the panel
   other than closing the window tab.
-- **Quitting Lapce does not wait for the agent.** Closing a window tab stops the agent as
+- **Quitting Aigent does not wait for the agent.** Closing a window tab stops the agent as
   described above. When the whole application quits, which on Linux closing the last window
-  does too, the agent's input is closed the same way and a well-behaved agent leaves; Lapce
+  does too, the agent's input is closed the same way and a well-behaved agent leaves; Aigent
   does not wait for that, and one that ignores the end of its input is not killed, because
   nothing is left to do it.
 - **Links in a message are not opened**, and images in a message are not loaded.

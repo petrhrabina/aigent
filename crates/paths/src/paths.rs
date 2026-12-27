@@ -1,8 +1,12 @@
+mod lapce;
+
 use std::{ffi::OsString, path::PathBuf, sync::OnceLock};
 
 use directories::{BaseDirs, ProjectDirs};
 
 use release_channel::NAME;
+
+pub use lapce::Copied;
 
 /// The environment variable that names a profile folder when `--profile-dir` is not given.
 pub const PROFILE_DIR_VAR: &str = "LAPCE_PROFILE_DIR";
@@ -57,27 +61,38 @@ impl Directory {
         BaseDirs::new().map(|d| PathBuf::from(d.home_dir()))
     }
 
-    #[cfg(not(feature = "portable"))]
-    fn project_dirs() -> Option<ProjectDirs> {
-        ProjectDirs::from("dev", "lapce", NAME)
+    pub(crate) fn project_dirs() -> Option<ProjectDirs> {
+        Self::dirs_of("aigent", NAME)
     }
 
-    /// Return path adjacent to lapce executable when built as portable
+    /// The folders of the Lapce of the same release channel.
+    pub(crate) fn lapce_dirs() -> Option<ProjectDirs> {
+        Self::dirs_of("lapce", &NAME.replace("Aigent", "Lapce"))
+    }
+
+    #[cfg(not(feature = "portable"))]
+    fn dirs_of(organization: &str, name: &str) -> Option<ProjectDirs> {
+        ProjectDirs::from("dev", organization, name)
+    }
+
+    /// Return path adjacent to the executable when built as portable
     #[cfg(feature = "portable")]
-    fn project_dirs() -> Option<ProjectDirs> {
+    fn dirs_of(organization: &str, _name: &str) -> Option<ProjectDirs> {
         match std::env::current_exe() {
             Ok(current_exe) => {
                 if let Some(parent) = current_exe.parent() {
-                    return ProjectDirs::from_path(parent.join("lapce-data"));
+                    return ProjectDirs::from_path(
+                        parent.join(format!("{organization}-data")),
+                    );
                 }
                 tracing::error!(
-                    "Lapce has no directories: its executable {current_exe:?} is \
+                    "Aigent has no directories: its executable {current_exe:?} is \
                      in no folder"
                 );
             }
             Err(err) => {
                 tracing::error!(
-                    "Lapce has no directories: the path of its executable is not \
+                    "Aigent has no directories: the path of its executable is not \
                      known: {err:#}"
                 );
             }

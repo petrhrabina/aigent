@@ -80,12 +80,15 @@ pub fn stamp_of_bytes<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> DiskStam
     DiskStamp::Bytes(format!("{:x}", hash.finalize()))
 }
 
-const COPY: &str = ".lapce-copy";
+const COPY: &str = ".aigent-copy";
+/// What Lapce calls them: one it left behind is still a copy.
+const LAPCE_COPY: &str = ".lapce-copy";
 
 /// Whether the name is one that [`KeptCopy::of`] gives.
 pub fn is_copy(path: &Path) -> bool {
     path.file_name()
-        .is_some_and(|name| name.to_string_lossy().contains(COPY))
+        .map(|name| name.to_string_lossy())
+        .is_some_and(|name| name.contains(COPY) || name.contains(LAPCE_COPY))
 }
 
 /// What a file held before a save, in a file of Lapce's own beside it.

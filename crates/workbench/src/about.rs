@@ -24,10 +24,8 @@ use ui::{
 struct AboutUri {}
 
 impl AboutUri {
-    const LAPCE: &'static str = "https://lapce.dev";
-    const GITHUB: &'static str = "https://github.com/lapce/lapce";
-    const MATRIX: &'static str = "https://matrix.to/#/#lapce-editor:matrix.org";
-    const DISCORD: &'static str = "https://discord.gg/n8tGJ6Rn6D";
+    const GITHUB: &'static str = "https://github.com/petrhrabina/aigent";
+    const LAPCE: &'static str = "https://github.com/lapce/lapce";
     const CODICONS: &'static str = "https://github.com/microsoft/vscode-codicons";
 }
 
@@ -106,7 +104,7 @@ pub fn about_popup(window_tab_data: Rc<WindowTabData>) -> impl View {
                     s.size(logo_size, logo_size)
                         .color(config.get().color(LapceColor::EDITOR_FOREGROUND))
                 }),
-                Label::new(|| "Lapce".to_string()).style(move |s| {
+                Label::new(|| "Aigent".to_string()).style(move |s| {
                     s.font_bold()
                         .margin_top(10.0)
                         .color(config.get().color(LapceColor::EDITOR_FOREGROUND))
@@ -116,42 +114,26 @@ pub fn about_popup(window_tab_data: Rc<WindowTabData>) -> impl View {
                         .color(config.get().color(LapceColor::EDITOR_DIM))
                 }),
                 web_link(
-                    || "Website".to_string(),
-                    || AboutUri::LAPCE.to_string(),
-                    move || config.get().color(LapceColor::EDITOR_LINK),
-                    internal_command,
-                )
-                .style(move |s| navigable(s, &config.get()))
-                .style(|s| s.margin_top(20.0)),
-                web_link(
                     || "GitHub".to_string(),
                     || AboutUri::GITHUB.to_string(),
                     move || config.get().color(LapceColor::EDITOR_LINK),
                     internal_command,
                 )
                 .style(move |s| navigable(s, &config.get()))
-                .style(|s| s.margin_top(10.0)),
-                web_link(
-                    || "Discord".to_string(),
-                    || AboutUri::DISCORD.to_string(),
-                    move || config.get().color(LapceColor::EDITOR_LINK),
-                    internal_command,
-                )
-                .style(move |s| navigable(s, &config.get()))
-                .style(|s| s.margin_top(10.0)),
-                web_link(
-                    || "Matrix".to_string(),
-                    || AboutUri::MATRIX.to_string(),
-                    move || config.get().color(LapceColor::EDITOR_LINK),
-                    internal_command,
-                )
-                .style(move |s| navigable(s, &config.get()))
-                .style(|s| s.margin_top(10.0)),
+                .style(|s| s.margin_top(20.0)),
                 Label::new(|| "Attributions".to_string()).style(move |s| {
                     s.font_bold()
                         .color(config.get().color(LapceColor::EDITOR_DIM))
                         .margin_top(40.0)
                 }),
+                web_link(
+                    || "Lapce (Apache-2.0)".to_string(),
+                    || AboutUri::LAPCE.to_string(),
+                    move || config.get().color(LapceColor::EDITOR_LINK),
+                    internal_command,
+                )
+                .style(move |s| navigable(s, &config.get()))
+                .style(|s| s.margin_top(10.0)),
                 web_link(
                     || "Codicons (CC-BY-4.0)".to_string(),
                     || AboutUri::CODICONS.to_string(),
@@ -167,7 +149,7 @@ pub fn about_popup(window_tab_data: Rc<WindowTabData>) -> impl View {
             focus_targets,
             FocusTarget::About,
             Role::Dialog,
-            || "About Lapce".to_string(),
+            || "About Aigent".to_string(),
         )
     })
     .debug_name("About Popup")

@@ -51,7 +51,7 @@ document has one preview: asking again brings the one it has to the front and fo
   view. Other schemes are not opened.
 - Images: a path is resolved in the folder of the document. An `http` or `https` image is
   downloaded on a thread of its own through `proxy::get_url`, the application's HTTP client, and
-  shown when it has arrived; a failure is logged by `log_network_error` (DEBUG when Lapce runs
+  shown when it has arrived; a failure is logged by `log_network_error` (DEBUG when Aigent runs
   offline, WARN otherwise) and the alternative text stays.
 - The hover popup (`app.rs`) and the plugin page (`workbench::plugin`) use `markdown_snippet`.
   `app_types::hover::hover_markdown` turns a language server's answer into Markdown source:
@@ -68,5 +68,5 @@ document has one preview: asking again brings the one it has to the front and fo
   plugin's README), `data:` images, and images of a remote workspace, whose files are not on
   this machine.
 - A selection across several blocks, as `markdown_view` documents.
-- Remote images are not cached between tabs or sessions, and nothing is fetched when Lapce runs
+- Remote images are not cached between tabs or sessions, and nothing is fetched when Aigent runs
   offline.

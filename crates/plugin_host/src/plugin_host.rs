@@ -1949,7 +1949,7 @@ fn installed_folder(volt: &VoltMetadata) -> Result<Option<PathBuf>> {
         .find(|path| path.canonicalize().is_ok_and(|path| path == *folder))
         .map(Some)
         .ok_or_else(|| {
-            anyhow!("Lapce did not install it, it is in {}", folder.display())
+            anyhow!("Aigent did not install it, it is in {}", folder.display())
         })
 }
 

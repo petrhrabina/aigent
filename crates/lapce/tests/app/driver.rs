@@ -434,7 +434,7 @@ impl Lapce {
             if let Some(&first) = lapce.windows().first() {
                 break first;
             }
-            assert!(!remaining().is_zero(), "Lapce opened no window");
+            assert!(!remaining().is_zero(), "Aigent opened no window");
             std::thread::sleep(Duration::from_millis(50));
         };
         lapce.mcp.window = Some(first);
@@ -448,7 +448,7 @@ impl Lapce {
         if let Err(err) =
             self.mcp.call("settle", json!({ "timeout_ms": timeout_ms }))
         {
-            panic!("Lapce did not settle: {err}");
+            panic!("Aigent did not settle: {err}");
         }
     }
 
@@ -483,11 +483,11 @@ impl Lapce {
             Waited::Done(windows) => windows,
             Waited::NeverSettled(pending) => {
                 panic!(
-                    "Lapce did not settle in {bound:?}, waiting for {count} windows; {pending}"
+                    "Aigent did not settle in {bound:?}, waiting for {count} windows; {pending}"
                 )
             }
             Waited::NeverHeld => panic!(
-                "Lapce did not reach {count} windows in {bound:?}; settled, it has {last:?}"
+                "Aigent did not reach {count} windows in {bound:?}; settled, it has {last:?}"
             ),
         }
     }
@@ -610,7 +610,7 @@ impl Lapce {
     pub fn effect_writes(&mut self) -> Vec<(String, String, u64)> {
         assert!(
             self.backend != Backend::Window,
-            "effect writes are counted in Lapce's process"
+            "effect writes are counted in Aigent's process"
         );
         on_main(|_| {
             floem::reactive::debug::effect_write_counts()
@@ -714,7 +714,8 @@ impl Lapce {
             "IME events are sent headless only"
         );
         on_main(move |state| {
-            let app = &mut state.lapce.as_mut().expect("Lapce is running").lapce.app;
+            let app =
+                &mut state.lapce.as_mut().expect("Aigent is running").lapce.app;
             let window = app.windows()[0];
             app.send_window_event(window, winit::event::WindowEvent::Ime(ime));
         });
@@ -730,11 +731,12 @@ impl Lapce {
             return;
         }
         on_main(|state| {
-            let app = &mut state.lapce.as_mut().expect("Lapce is running").lapce.app;
+            let app =
+                &mut state.lapce.as_mut().expect("Aigent is running").lapce.app;
             let window = app.windows()[0];
             app.send_window_event(window, winit::event::WindowEvent::CloseRequested);
         });
-        self.wait_until("Lapce's last window closes", || {
+        self.wait_until("Aigent's last window closes", || {
             on_main(|state| {
                 state
                     .lapce
@@ -810,7 +812,7 @@ impl Lapce {
         }) {
             Waited::Done(outline) => outline,
             Waited::NeverSettled(pending) => panic!(
-                "{what}: Lapce did not settle in {bound:?}; {pending}\nlast outline:\n{}",
+                "{what}: Aigent did not settle in {bound:?}; {pending}\nlast outline:\n{}",
                 self.snapshot()
             ),
             Waited::NeverHeld => panic!(
@@ -827,7 +829,7 @@ impl Lapce {
         match self.wait_settled(bound, |_| done().then_some(())) {
             Waited::Done(()) => {}
             Waited::NeverSettled(pending) => {
-                panic!("{what}: Lapce did not settle in {bound:?}; {pending}")
+                panic!("{what}: Aigent did not settle in {bound:?}; {pending}")
             }
             Waited::NeverHeld => panic!("{what} did not happen in {bound:?}"),
         }
@@ -840,7 +842,7 @@ impl Lapce {
         match self.wait_settled(bound, |lapce| done(lapce).then_some(())) {
             Waited::Done(()) => {}
             Waited::NeverSettled(pending) => {
-                panic!("{what}: Lapce did not settle in {bound:?}; {pending}")
+                panic!("{what}: Aigent did not settle in {bound:?}; {pending}")
             }
             Waited::NeverHeld => panic!("{what} did not happen in {bound:?}"),
         }
@@ -854,7 +856,7 @@ impl Lapce {
             Waited::Done(()) => panic!("{what}"),
             Waited::NeverSettled(pending) => {
                 panic!(
-                    "{what}: Lapce did not settle in {period:?}, so nothing was judged; {pending}"
+                    "{what}: Aigent did not settle in {period:?}, so nothing was judged; {pending}"
                 )
             }
             Waited::NeverHeld => {}
@@ -939,7 +941,7 @@ impl Lapce {
         &mut self
             .window
             .as_mut()
-            .expect("the window backend runs the Lapce binary")
+            .expect("the window backend runs the Aigent binary")
             .child
     }
 
@@ -982,7 +984,7 @@ impl Lapce {
             if let Some(status) = self.process().try_wait().unwrap() {
                 break status;
             }
-            assert!(!remaining().is_zero(), "Lapce did not exit after {what}");
+            assert!(!remaining().is_zero(), "Aigent did not exit after {what}");
             std::thread::sleep(Duration::from_millis(100));
         };
         self.window = None;
@@ -991,7 +993,7 @@ impl Lapce {
             "floem diagnostics:\n{}",
             failures.join("\n")
         );
-        assert!(status.success(), "Lapce exited with {status} after {what}");
+        assert!(status.success(), "Aigent exited with {status} after {what}");
     }
 
     /// Runs `read` with Lapce's app state on its own thread. Headless only.
@@ -1005,7 +1007,7 @@ impl Lapce {
             "app state is read headless only"
         );
         on_main(move |state| {
-            let main = state.lapce.as_ref().expect("Lapce is running");
+            let main = state.lapce.as_ref().expect("Aigent is running");
             read(&main.lapce.app_data)
         })
     }
@@ -1021,7 +1023,7 @@ impl Lapce {
             "the headless app is reached headless only"
         );
         on_main(move |state| {
-            job(&mut state.lapce.as_mut().expect("Lapce is running").lapce)
+            job(&mut state.lapce.as_mut().expect("Aigent is running").lapce)
         })
     }
 
@@ -1044,7 +1046,7 @@ impl Lapce {
                 state
                     .lapce
                     .as_mut()
-                    .expect("Lapce is running")
+                    .expect("Aigent is running")
                     .diagnostics
                     .expect(kind);
             }),
@@ -1052,7 +1054,7 @@ impl Lapce {
             Backend::Window => {
                 self.window
                     .as_mut()
-                    .expect("Lapce is running")
+                    .expect("Aigent is running")
                     .expected
                     .push(kind);
             }
@@ -1067,7 +1069,8 @@ impl Lapce {
     /// only.
     pub fn close_by_request(&mut self, window: WindowId) {
         on_main(move |state| {
-            let app = &mut state.lapce.as_mut().expect("Lapce is running").lapce.app;
+            let app =
+                &mut state.lapce.as_mut().expect("Aigent is running").lapce.app;
             app.send_window_event(window, winit::event::WindowEvent::CloseRequested);
         });
     }
@@ -1114,7 +1117,7 @@ impl Lapce {
         if let Some(response) = self.mcp.raw_call("close_window", json!({})) {
             assert_eq!(tool_result(&response).as_deref(), Ok("closed"));
         }
-        let process = self.window.as_mut().expect("Lapce is running");
+        let process = self.window.as_mut().expect("Aigent is running");
         let deadline = Instant::now() + test_bound();
         let status = loop {
             if let Some(status) =
@@ -1124,11 +1127,11 @@ impl Lapce {
             }
             assert!(
                 Instant::now() < deadline,
-                "Lapce did not exit after its last window closed"
+                "Aigent did not exit after its last window closed"
             );
             std::thread::sleep(Duration::from_millis(100));
         };
-        assert!(status.success(), "Lapce exited with {status}");
+        assert!(status.success(), "Aigent exited with {status}");
         self.window = None;
     }
 
@@ -1153,12 +1156,12 @@ impl Lapce {
     /// and not raised, or dropped.
     #[cfg(feature = "automation")]
     fn diagnostic_failures(&mut self) -> Vec<String> {
-        let window = self.window.as_ref().expect("Lapce is running");
+        let window = self.window.as_ref().expect("Aigent is running");
         let report: Value = serde_json::from_str(
             &self
                 .mcp
                 .call("diagnostics", json!({}))
-                .expect("Lapce reports its diagnostics"),
+                .expect("Aigent reports its diagnostics"),
         )
         .unwrap();
         let raised = report["diagnostics"].as_array().unwrap();
@@ -1226,11 +1229,11 @@ mod window {
             // cargo builds the binary with this test's profile.
             if !cfg!(debug_assertions) {
                 panic!(
-                    "the window backend needs Lapce built with debug assertions, which floem's \
+                    "the window backend needs Aigent built with debug assertions, which floem's \
                      disposed-reader diagnostic needs; this build has none"
                 );
             }
-            let mut command = Command::new(env!("CARGO_BIN_EXE_lapce"));
+            let mut command = Command::new(env!("CARGO_BIN_EXE_aigent"));
             command
                 .arg("--automation")
                 .arg("--profile-dir")
@@ -1302,7 +1305,7 @@ fn start_headless(
     {
         state.stop(false);
     }
-    assert!(state.lapce.is_none(), "one running Lapce per test");
+    assert!(state.lapce.is_none(), "one running Aigent per test");
     let diagnostics = floem::diagnostics::DiagnosticsGuard::new();
     let lapce = lapce::test_support::HeadlessLapce::start(profile, workspace, flags);
     let server = floem_mcp::start_with(

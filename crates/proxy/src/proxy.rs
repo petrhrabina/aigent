@@ -34,6 +34,7 @@ use rpc::{
 use tracing::error;
 
 #[derive(Parser)]
+// Lapce asks a remote host's proxy for this name, and so does Aigent, which runs Lapce's there.
 #[clap(name = "Lapce-proxy")]
 #[clap(version = meta::VERSION)]
 struct Cli {

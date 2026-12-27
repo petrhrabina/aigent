@@ -68,7 +68,7 @@ impl AgentHost {
         if self.backend.is_none() {
             let core_rpc = self.core_rpc.clone();
             let options = LocalBackendOptions {
-                client_info: acp::Implementation::new("lapce", meta::VERSION),
+                client_info: acp::Implementation::new("aigent", meta::VERSION),
                 ..LocalBackendOptions::default()
             };
             match LocalBackend::spawn_without_command(options, move |event| {

@@ -1022,7 +1022,7 @@ impl PluginHostHandler {
             let method = registration.method.clone();
             if let Err(err) = self.register_capability(registration) {
                 tracing::warn!(
-                    "{} registered the capability {method} in a way Lapce does \
+                    "{} registered the capability {method} in a way Aigent does \
                      not understand, it is ignored: {err:#}",
                     self.volt_id
                 );
@@ -1054,7 +1054,7 @@ impl PluginHostHandler {
                 // Servers register whatever they can do: most of it Lapce asks for
                 // by the static capabilities, so this is no failure.
                 tracing::debug!(
-                    "{} registered the capability {}, which Lapce does not handle",
+                    "{} registered the capability {}, which Aigent does not handle",
                     self.volt_id,
                     registration.method
                 );
@@ -1075,7 +1075,7 @@ impl PluginHostHandler {
             if err.to_string() == REQUEST_NOT_SUPPORTED {
                 // Servers ask for what a client may refuse: the error answers them.
                 tracing::debug!(
-                    "{} made the request {method}, which Lapce does not support",
+                    "{} made the request {method}, which Aigent does not support",
                     self.volt_id
                 );
             } else {

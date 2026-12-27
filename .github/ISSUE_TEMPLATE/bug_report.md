@@ -7,9 +7,9 @@ assignees: ''
 
 ---
 
-## Lapce Version
+## Aigent Version
 
-The Lapce version you are using, which can be found in "About Lapce" at the top right settings icon. 
+The Aigent version you are using, which can be found in "About Aigent" at the top right settings icon. 
 
 ## System information
 

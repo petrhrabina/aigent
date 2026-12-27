@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+    <id>dev.aigent.aigent</id>
+    <name>Aigent</name>
+    <developer_name>Dongdong Zhou, et al.</developer_name>
+    <summary>Lightning-fast and powerful code editor written in Rust</summary>
+    <metadata_license>MIT</metadata_license>
+    <project_license>Apache-2.0</project_license>
+    <url type="homepage">https://github.com/petrhrabina/aigent</url>
+    <url type="bugtracker">https://github.com/petrhrabina/aigent/issues</url>
+    <categories>
+        <category>IDE</category>
+        <category>Development</category>
+    </categories>
+    <description>
+        <p>
+            Aigent is an open source code editor written in Rust, a fork of Lapce. By utilising native GUI and GPU rendering, and with the performance Rust provides, Aigent is one of the fastest code editors out there.
+        </p>
+        <p>Features:</p>
+        <ul>
+            <li>Modal Editing (Vim like) support as first class citizen (can be turned off as well)</li>
+            <li>Built-in LSP (Language Server Protocol) support to give you code intelligence like code completion, diagnostics and code actions etc.</li>
+            <li>Built-in remote development support (inspired by VSCode Remote Development) for a seamless "local" experience, benefiting from the full power of the remote system.</li>
+            <li>Plugins can be written in programming languages that can compile to the WASI format (C, Rust, AssemblyScript)</li>
+            <li>Built-in terminal, so you can execute commands in your workspace, without leaving Aigent.</li>
+        </ul>
+    </description>
+    <content_rating type="oars-1.1" />
+    <launchable type="desktop-id">dev.aigent.aigent.desktop</launchable>
+    <screenshots>
+        <screenshot type="default" environment="plasma">
+            <caption>The Lapce source project opened in the editor with Rust source code file opened</caption>
+            <image type="source" width="1000" height="700">https://raw.githubusercontent.com/lapce/lapce/refs/tags/v0.4.5/extra/images/linux/code-file-with-highlight.png</image>
+        </screenshot>
+    </screenshots>
+</component>

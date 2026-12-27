@@ -365,8 +365,8 @@ impl DapClient {
 
     pub(crate) fn initialize(&mut self) -> Result<()> {
         let params = dap_types::InitializeParams {
-            client_id: Some("lapce".to_owned()),
-            client_name: Some("Lapce".to_owned()),
+            client_id: Some("aigent".to_owned()),
+            client_name: Some("Aigent".to_owned()),
             adapter_id: "".to_string(),
             locale: Some("en-us".to_owned()),
             lines_start_at_one: Some(true),
@@ -644,7 +644,7 @@ impl DapRpcHandler {
             rh.invoke(Ok(resp));
         } else {
             tracing::warn!(
-                "the dap server answered {} (request {}), which Lapce did not ask \
+                "the dap server answered {} (request {}), which Aigent did not ask \
                  or no longer waits for",
                 resp.command,
                 resp.request_seq

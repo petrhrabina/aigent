@@ -76,7 +76,7 @@ impl HeadlessLapce {
         let tracing_handle =
             LOGGING.get_or_init(crate::app::logging::logging).0.clone();
         let db = Arc::new(
-            LapceDb::new().expect("Lapce's database in the profile folder"),
+            LapceDb::new().expect("Aigent's database in the profile folder"),
         );
         let watcher =
             notify::recommended_watcher(|_: notify::Result<notify::Event>| {})
