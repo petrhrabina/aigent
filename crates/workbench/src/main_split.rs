@@ -1,6 +1,6 @@
 use std::{
     cmp::Ordering,
-    collections::HashMap,
+    collections::VecDeque,
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -23,8 +23,8 @@ use language::{
     rope_text_pos::RopeTextPosition, selection::Selection,
 };
 use lsp_types::{
-    CodeAction, CodeActionOrCommand, DiagnosticSeverity, DocumentChangeOperation,
-    DocumentChanges, OneOf, Position, TextEdit, Url, WorkspaceEdit,
+    CodeAction, CodeActionOrCommand, DiagnosticSeverity, Position, TextEdit,
+    WorkspaceEdit,
 };
 use rpc::{
     RpcError,
@@ -43,6 +43,7 @@ use crate::{
     editor_tab::{EditorTabChildSource, EditorTabData},
     panel::implementation_view::ReferencesRoot,
     window_tab::WindowTabData,
+    workspace_edit::{self, Checked, OnDisk, Step},
 };
 use app_types::{
     alert::AlertButton,
@@ -2305,56 +2306,119 @@ impl MainSplitData {
             });
     }
 
-    /// Perform a workspace edit, which are from the LSP (such as code actions, or symbol renaming)
+    /// Does what a language server's edit asks for, such as a code action's or a rename's: the
+    /// whole of it, or nothing if something in it cannot be done.
     pub fn apply_workspace_edit(&self, edit: &WorkspaceEdit) {
-        if let Some(DocumentChanges::Operations(changes)) =
-            edit.document_changes.as_ref()
-        {
-            // TODO
-            let left_out = changes
-                .iter()
-                .filter(|c| matches!(c, DocumentChangeOperation::Op(_)))
-                .count();
-            if edit.changes.is_none() && left_out > 0 {
-                tracing::warn!(
-                    "{left_out} files that a language server wants to create, \
-                     rename or delete stay as they are, it is not supported"
-                );
-            }
+        match workspace_edit::steps(edit) {
+            Ok(steps) => self.check_workspace_edit(steps, OnDisk::new()),
+            Err(why) => self.refuse_workspace_edit(&why),
         }
+    }
 
-        if let Some(edits) = workspace_edits(edit) {
-            for (url, edits) in edits {
-                let Ok(path) = url.to_file_path() else {
-                    tracing::warn!(
-                        "the edits a language server gave for {url} are left out, \
-                         it is no file"
-                    );
-                    continue;
-                };
-                let active_path = self
-                    .active_editor
-                    .get_untracked()
-                    .map(|editor| editor.doc())
-                    .map(|doc| doc.content.get_untracked())
-                    .and_then(|content| content.path().cloned());
-                let position = if active_path.as_ref() == Some(&path) {
-                    None
-                } else {
-                    edits
-                        .first()
-                        .map(|edit| EditorPosition::Position(edit.range.start))
-                };
-                let location = EditorLocation {
-                    path,
-                    position,
-                    scroll_offset: None,
-                    ignore_unconfirmed: true,
-                    same_editor_tab: false,
-                };
-                self.jump_to_location(location, Some(edits));
+    fn refuse_workspace_edit(&self, why: &str) {
+        self.common
+            .show_error("Refactoring", format!("Nothing was changed: {why}"));
+    }
+
+    fn check_workspace_edit(&self, steps: Vec<Step>, mut on_disk: OnDisk) {
+        let path = match workspace_edit::check(&steps, &on_disk, |path| {
+            self.open_in_a_tab(path)
+        }) {
+            Checked::Ready(steps) => return self.run_workspace_edit(steps.into()),
+            Checked::Refused(why) => return self.refuse_workspace_edit(&why),
+            Checked::Ask(path) => path,
+        };
+        let main_split = self.clone();
+        let asked = path.clone();
+        let send = self.scope.create_sender(
+            move |result: Result<ProxyResponse, RpcError>| {
+                on_disk.insert(asked, result.err().map(|err| err.message));
+                main_split.check_workspace_edit(steps, on_disk);
+            },
+        );
+        self.common.proxy.test_create_at_path(path, send);
+    }
+
+    fn run_workspace_edit(&self, mut steps: VecDeque<Step>) {
+        while let Some(step) = steps.pop_front() {
+            let Step::Edit { path, edits } = step else {
+                self.run_file_operation(step, steps);
+                return;
+            };
+            self.apply_text_edits(path.clone(), edits);
+            if !matches!(steps.front(), None | Some(Step::Edit { .. })) {
+                // A file goes on under another name only with its text. The proxy answers in
+                // order, so the files edited before this one have theirs too.
+                let (doc, _) = self.get_doc(path, None);
+                let main_split = self.clone();
+                doc.when_loaded(self.scope, move || {
+                    main_split.run_workspace_edit(steps);
+                });
+                return;
             }
         }
+    }
+
+    /// Does `step`, and then the steps in `rest`.
+    fn run_file_operation(&self, step: Step, rest: VecDeque<Step>) {
+        let main_split = self.clone();
+        let running = step.clone();
+        let send = self.scope.create_sender(
+            move |result: Result<ProxyResponse, RpcError>| {
+                if let Err(RpcError { message, .. }) = result {
+                    main_split.common.show_error(
+                        "Refactoring",
+                        format!(
+                            "It is not complete. Can't {running}: {message}. \
+                                 Steps left out after it: {}",
+                            rest.len()
+                        ),
+                    );
+                    return;
+                }
+                match &running {
+                    Step::Rename { from, to, .. } => {
+                        main_split.path_renamed(from, to);
+                    }
+                    Step::Delete { path, .. } => {
+                        main_split.close_unchanged_in(path);
+                    }
+                    Step::Edit { .. } | Step::Create { .. } => {}
+                }
+                main_split.run_workspace_edit(rest);
+            },
+        );
+        let proxy = &self.common.proxy;
+        match step {
+            Step::Create { path, .. } => proxy.create_file(path, send),
+            Step::Rename { from, to, .. } => proxy.rename_path(from, to, send),
+            Step::Delete { path, .. } => proxy.trash_path(path, send),
+            Step::Edit { path, edits } => self.apply_text_edits(path, edits),
+        }
+    }
+
+    fn apply_text_edits(&self, path: PathBuf, edits: Vec<TextEdit>) {
+        let active_path = self
+            .active_editor
+            .get_untracked()
+            .map(|editor| editor.doc())
+            .map(|doc| doc.content.get_untracked())
+            .and_then(|content| content.path().cloned());
+        let position = if active_path.as_ref() == Some(&path) {
+            None
+        } else {
+            edits
+                .first()
+                .map(|edit| EditorPosition::Position(edit.range.start))
+        };
+        let location = EditorLocation {
+            path,
+            position,
+            scroll_offset: None,
+            ignore_unconfirmed: true,
+            same_editor_tab: false,
+        };
+        self.jump_to_location(location, Some(edits));
     }
 
     /// The document of the active editor, and with the old text of a diff active, that of the file.
@@ -3108,48 +3172,6 @@ impl MainSplitData {
             _ => None,
         }
     }
-}
-
-fn workspace_edits(edit: &WorkspaceEdit) -> Option<HashMap<Url, Vec<TextEdit>>> {
-    if let Some(changes) = edit.changes.as_ref() {
-        return Some(changes.clone());
-    }
-
-    let changes = edit.document_changes.as_ref()?;
-    let edits = match changes {
-        DocumentChanges::Edits(edits) => edits
-            .iter()
-            .map(|e| {
-                (
-                    e.text_document.uri.clone(),
-                    e.edits
-                        .iter()
-                        .map(|e| match e {
-                            OneOf::Left(e) => e.clone(),
-                            OneOf::Right(e) => e.text_edit.clone(),
-                        })
-                        .collect(),
-                )
-            })
-            .collect::<HashMap<Url, Vec<TextEdit>>>(),
-        DocumentChanges::Operations(ops) => ops
-            .iter()
-            .filter_map(|o| match o {
-                DocumentChangeOperation::Op(_op) => None,
-                DocumentChangeOperation::Edit(e) => Some((
-                    e.text_document.uri.clone(),
-                    e.edits
-                        .iter()
-                        .map(|e| match e {
-                            OneOf::Left(e) => e.clone(),
-                            OneOf::Right(e) => e.text_edit.clone(),
-                        })
-                        .collect(),
-                )),
-            })
-            .collect::<HashMap<Url, Vec<TextEdit>>>(),
-    };
-    Some(edits)
 }
 
 /// The next error after the caret, or else the first of the next file, or of the first one.
