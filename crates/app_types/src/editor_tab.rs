@@ -1,8 +1,12 @@
 use floem::views::editor::id::EditorId;
 use rpc::plugin::VoltID;
 
-use crate::id::{
-    DiffEditorId, KeymapId, SettingsId, ThemeColorSettingsId, VoltViewId,
+use crate::{
+    id::{
+        DiffEditorId, KeymapId, MarkdownPreviewId, SettingsId, ThemeColorSettingsId,
+        VoltViewId,
+    },
+    markdown_preview::MarkdownPreviewSource,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -13,6 +17,8 @@ pub enum EditorTabChild {
     ThemeColorSettings(ThemeColorSettingsId),
     Keymap(KeymapId),
     Volt(VoltViewId, VoltID),
+    /// The rendered preview of a Markdown document.
+    MarkdownPreview(MarkdownPreviewId, MarkdownPreviewSource),
 }
 
 impl EditorTabChild {
@@ -24,6 +30,7 @@ impl EditorTabChild {
             EditorTabChild::ThemeColorSettings(id) => id.to_raw(),
             EditorTabChild::Keymap(id) => id.to_raw(),
             EditorTabChild::Volt(id, _) => id.to_raw(),
+            EditorTabChild::MarkdownPreview(id, _) => id.to_raw(),
         }
     }
 

@@ -7,7 +7,9 @@ use rpc::{disk::DiskStamp, plugin::VoltID};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    debug::LapceBreakpoint, doc::DocContent, panel::PanelInfo, split::SplitDirection,
+    debug::LapceBreakpoint, doc::DocContent,
+    markdown_preview::MarkdownPreviewSource, panel::PanelInfo,
+    split::SplitDirection,
 };
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -30,6 +32,8 @@ pub enum EditorTabChildInfo {
     ThemeColorSettings,
     Keymap,
     Volt(VoltID),
+    /// The preview of a Markdown document. Sessions stored before it existed have none.
+    MarkdownPreview(MarkdownPreviewSource),
 }
 
 #[derive(Clone, Serialize, Deserialize)]

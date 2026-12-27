@@ -7,6 +7,7 @@ pub type SettingsId = Id;
 pub type KeymapId = Id;
 pub type ThemeColorSettingsId = Id;
 pub type VoltViewId = Id;
+pub type MarkdownPreviewId = Id;
 pub type DiffEditorId = Id;
 pub type TerminalTabId = Id;
 pub type WindowMessageId = Id;

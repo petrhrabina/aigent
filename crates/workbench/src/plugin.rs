@@ -1,4 +1,4 @@
-use std::{collections::HashSet, rc::Rc, sync::atomic::AtomicU64};
+use std::{collections::HashSet, rc::Rc};
 
 use anyhow::Result;
 use floem::{
@@ -6,10 +6,10 @@ use floem::{
     event::listener,
     kurbo::Rect,
     menu::Menu,
-    reactive::{Effect, Memo, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
+    reactive::{Memo, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
     style::CursorStyle,
     ui_events::keyboard::Modifiers,
-    views::{Decorators, Empty, Img, Label, RichText, Scroll, Stack, Svg},
+    views::{Decorators, Empty, Img, Label, Scroll, Stack, Svg},
     window::Window,
 };
 use indexmap::IndexMap;
@@ -27,14 +27,13 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::panel::plugin_view::VOLT_DEFAULT_PNG;
-use app_types::hover::MarkdownContent;
 use command::{CommandExecuted, CommandKind};
 use common::CommonData;
 use db::LapceDb;
 use editor::{EditorData, editors::Editors};
 use keypress::{KeyPressFocus, condition::Condition};
-use settings::{LapceConfig, color::LapceColor};
-use ui::{keyed_stack::keyed_stack, web_link::web_link};
+use settings::color::LapceColor;
+use ui::web_link::web_link;
 
 type PluginInfo = Option<(
     Option<VoltMetadata>,
@@ -452,23 +451,17 @@ impl PluginData {
         VoltIcon::from_bytes(&content)
     }
 
-    fn download_readme(
-        volt: &VoltInfo,
-        config: &LapceConfig,
-        parse_markdown: fn(&str, f64, &LapceConfig) -> Vec<MarkdownContent>,
-    ) -> Result<Vec<MarkdownContent>> {
+    /// The README of a plugin as Markdown source.
+    fn download_readme(volt: &VoltInfo) -> Result<String> {
         let url = format!(
             "https://plugins.lapce.dev/api/v1/plugins/{}/{}/{}/readme",
             volt.author, volt.name, volt.version
         );
         let resp = proxy::get_url(&url, None)?;
         if resp.status() != 200 {
-            let text = parse_markdown("Plugin doesn't have a README", 2.0, config);
-            return Ok(text);
+            return Ok(NO_README.to_string());
         }
-        let text = resp.text()?;
-        let text = parse_markdown(&text, 2.0, config);
-        Ok(text)
+        Ok(resp.text()?)
     }
 
     fn query_volts(query: &str, offset: usize) -> Result<VoltsInfo> {
@@ -743,9 +736,15 @@ impl PluginData {
     }
 }
 
+/// Shown in place of a README while it is downloaded.
+const LOADING_README: &str = "Loading README";
+/// Shown in place of the README of a plugin that has none.
+const NO_README: &str = "Plugin doesn't have a README";
+/// Shown in place of a README that could not be downloaded.
+const README_NOT_LOADED: &str = "The README could not be loaded";
+
 pub fn plugin_info_view(plugin: PluginData, volt: VoltID) -> impl View {
     let config = plugin.common.config;
-    let parse_markdown = plugin.common.window_common.parse_markdown;
     let header_rect = RwSignal::new(Rect::ZERO);
     let scroll_width: RwSignal<f64> = RwSignal::new(0.0);
     let internal_command = plugin.common.internal_command;
@@ -1012,83 +1011,54 @@ pub fn plugin_info_view(plugin: PluginData, volt: VoltID) -> impl View {
                                 )
                             }),
                             {
-                                let readme = RwSignal::new(None);
+                                let readme: RwSignal<Option<String>> =
+                                    RwSignal::new(None);
                                 let info = plugin_info
                                     .as_ref()
                                     .map(|(_, info, _, _, _)| info.to_owned());
-                                Effect::new(move |_| {
-                                    let config = config.get();
-                                    let info = info.clone();
-                                    if let Some(info) = info {
-                                        let cx = Scope::current();
-                                        let send = cx.create_sender(move |result| {
-                                            if let Ok(md) = result {
-                                                readme.set(Some(md));
+                                if let Some(info) = info {
+                                    let cx = Scope::current();
+                                    let send = cx.create_sender(
+                                        move |result: Result<String>| match result {
+                                            Ok(markdown) => {
+                                                readme.set(Some(markdown));
                                             }
-                                        });
-                                        std::thread::spawn(move || {
-                                            let result = PluginData::download_readme(
-                                                &info,
-                                                &config,
-                                                parse_markdown,
-                                            );
-                                            send(result);
-                                        });
-                                    }
-                                });
-                                {
-                                    let id = AtomicU64::new(0);
-                                    keyed_stack(
-                                        move || {
-                                            readme.get().unwrap_or_else(|| {
-                                                parse_markdown(
-                                                    "Loading README",
-                                                    2.0,
-                                                    &config.get(),
-                                                )
-                                            })
-                                        },
-                                        move |_| {
-                                            id.fetch_add(
-                                                1,
-                                                std::sync::atomic::Ordering::Relaxed,
-                                            )
-                                        },
-                                        move |content| match content {
-                                            MarkdownContent::Text(text, attrs) => {
-                                                Stack::new()
-                                                    .children(
-                                                        RichText::new(move || {
-                                                            (
-                                                                text.clone(),
-                                                                attrs.clone(),
-                                                            )
-                                                        })
-                                                        .style(|s| s.width_full()),
-                                                    )
-                                                    .style(|s| s.width_full())
-                                            }
-                                            MarkdownContent::Image { .. } => {
-                                                Stack::new().children(Empty::new())
-                                            }
-                                            MarkdownContent::Separator => {
-                                                Stack::new().children(
-                                                    Empty::new().style(move |s| {
-                                                        s.width_full()
-                                                .margin_vert(5.0)
-                                                .height(1.0)
-                                                .background(
-                                                    config.get().color(
-                                                        LapceColor::LAPCE_BORDER,
-                                                    ),
-                                                )
-                                                    }),
-                                                )
+                                            Err(err) => {
+                                                proxy::log_network_error(&err);
+                                                readme.set(Some(
+                                                    README_NOT_LOADED.to_string(),
+                                                ));
                                             }
                                         },
-                                    )
-                                    .style(|s| s.flex_col().width_full())
+                                    );
+                                    std::thread::spawn(move || {
+                                        send(PluginData::download_readme(&info));
+                                    });
                                 }
+                                let theme = Memo::new(move |_| {
+                                    config.with(|config| {
+                                        crate::markdown_host::markdown_theme(config)
+                                    })
+                                });
+                                // The links and images of a README on the web that are
+                                // relative have no folder here.
+                                let callbacks =
+                                    crate::markdown_host::markdown_callbacks(
+                                        Scope::current(),
+                                        &local_plugin.common,
+                                        None,
+                                    );
+                                markdown_view::markdown_snippet(
+                                    move || {
+                                        readme.get().unwrap_or_else(|| {
+                                            LOADING_README.to_string()
+                                        })
+                                    },
+                                    move || theme.get(),
+                                    callbacks,
+                                )
+                                .into_view()
+                                .style(|s| s.width_full())
                             },
                         ))
                         .style(move |s| {

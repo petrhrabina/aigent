@@ -9,6 +9,7 @@ pub mod icon;
 pub mod id;
 pub mod listener;
 pub mod lsp;
+pub mod markdown_preview;
 pub mod panel;
 pub mod session;
 pub mod split;

@@ -3052,15 +3052,14 @@ impl EditorData {
             Some(path) => path,
             None => return,
         };
-        let config = self.common.config;
         let hover_data = self.common.hover.clone();
-        let parse_hover = self.common.window_common.parse_hover;
         let editor_id = self.id();
         let buffer_id = doc.buffer_id;
         let send = self.scope.create_sender(move |resp| {
             if let Ok(ProxyResponse::HoverResponse { hover, .. }) = resp {
-                let content = parse_hover(hover, &config.get_untracked());
-                hover_data.content.set(content);
+                hover_data
+                    .content
+                    .set(app_types::hover::hover_markdown(hover));
                 hover_data.offset.set(offset);
                 hover_data.editor_id.set(editor_id);
                 hover_data.buffer_id.set(Some(buffer_id));

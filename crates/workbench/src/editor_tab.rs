@@ -72,6 +72,12 @@ impl EditorTabChildInfoExt for EditorTabChildInfo {
             EditorTabChildInfo::Volt(id) => {
                 EditorTabChild::Volt(VoltViewId::next(), id.to_owned())
             }
+            EditorTabChildInfo::MarkdownPreview(source) => {
+                EditorTabChild::MarkdownPreview(
+                    app_types::id::MarkdownPreviewId::next(),
+                    source.to_owned(),
+                )
+            }
         }
     }
 }
@@ -369,6 +375,9 @@ impl EditorTabChildExt for EditorTabChild {
             }
             EditorTabChild::Keymap(_) => EditorTabChildInfo::Keymap,
             EditorTabChild::Volt(_, id) => EditorTabChildInfo::Volt(id.to_owned()),
+            EditorTabChild::MarkdownPreview(_, source) => {
+                EditorTabChildInfo::MarkdownPreview(source.to_owned())
+            }
         }
     }
 
@@ -561,6 +570,9 @@ impl EditorTabChildExt for EditorTabChild {
                     is_pristine: true,
                 }
             }),
+            EditorTabChild::MarkdownPreview(_, source) => {
+                crate::markdown_preview::tab_view_info(source, config)
+            }
         }
     }
 }

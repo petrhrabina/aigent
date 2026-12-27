@@ -107,8 +107,6 @@ impl WindowData {
             hide_cursor,
             app_view_id,
             extra_plugin_paths,
-            parse_hover: crate::hover::parse_hover_resp,
-            parse_markdown: crate::markdown::parse_markdown,
         });
 
         for w in info.tabs.workspaces {

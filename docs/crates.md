@@ -29,8 +29,8 @@ A crate may depend on crates of its own layer and of the layers below, never on 
 | `update` | 3 domain | Finds, downloads and installs a release. | `app_types`, `language`, `proxy` |
 | `editor` | 3 domain | `Doc`, `EditorData`, `Editors`, the editor views, diffs, diagnostics, text inputs. | `app_types`, `command`, `common`, `completion`, `db`, `find`, `keypress`, `language`, `rpc`, `settings`, `text_util`, `ui` |
 | `terminal_view` | 3 domain | The terminals of a window tab, their data and views. | `app_types`, `command`, `common`, `debugger`, `editor`, `keypress`, `language`, `rpc`, `settings`, `terminal`, `ui` |
-| `workbench` | 4 shell | The window tab: main split, editor tabs, panels, palette, file explorer, source control, plugins, settings and keymap views, status and title bars, the proxy glue. | `app_types`, `command`, `common`, `completion`, `db`, `debugger`, `editor`, `find`, `keypress`, `language`, `proxy`, `rpc`, `settings`, `terminal`, `terminal_view`, `text_util`, `ui`, `update` |
-| `lapce` | 5 app | `app.rs` (start-up, windows, the top-level views), `window.rs`, the app-level database methods, `hover.rs`, `markdown.rs`, `test_support.rs`, the binary and the UI tests. | `workbench` and every crate `workbench` depends on |
+| `workbench` | 4 shell | The window tab: main split, editor tabs, panels, palette, file explorer, source control, plugins, settings and keymap views, status and title bars, the proxy glue. | `app_types`, `command`, `common`, `completion`, `db`, `debugger`, `editor`, `find`, `keypress`, `language`, `markdown`, `markdown_view`, `proxy`, `rpc`, `settings`, `terminal`, `terminal_view`, `text_util`, `ui`, `update` |
+| `lapce` | 5 app | `app.rs` (start-up, windows, the top-level views), `window.rs`, the app-level database methods, `test_support.rs`, the binary and the UI tests. | `workbench` and every crate `workbench` depends on |
 
 ## The rules
 
@@ -43,8 +43,6 @@ A crate may depend on crates of its own layer and of the layers below, never on 
   trait. The examples in the code:
   - `InternalCommand::SaveScratchDoc` carries its `Doc` as `Rc<dyn Any>`; the window tab takes
     it back with `downcast`.
-  - `WindowCommonData::parse_hover` and `parse_markdown` are functions `window.rs` sets, as the
-    markdown code is in `lapce`.
   - `TerminalPanelData::get_doc` is a function the window tab makes from its main split.
   - Methods of a low type that need a high type are extension traits where the high type is:
     `EditorTabChildExt`, `EditorTabInfoExt`, `EditorTabChildInfoExt`, `EditorInfoExt`,
@@ -103,8 +101,7 @@ Modules of `lapce` that only re-export, or re-export beside what stayed:
 - `workspace`: `app_types::workspace::*`, `app_types::session::WorkspaceInfo`;
 - `terminal`: `terminal::{event, raw}`, `terminal_view::{data, panel, tab, view}`;
 - `db`: `db::*` (beside `LapceDbExt`);
-- `hover`: `app_types::hover::HoverData` (beside `parse_hover_resp`);
-- `markdown`: `app_types::hover::MarkdownContent`;
+- `hover`: `app_types::hover::{HoverData, hover_markdown}`;
 - `window`: `app_types::window::{TabsInfo, WindowInfo}`, `common::WindowCommonData`;
 - `app`: `app_types::window::{AppCommand, AppInfo}`, `ui::widgets::{clickable_icon,
   clickable_icon_base, clickable_icon_with_state, not_clickable_icon, scroll_handle_style,
@@ -155,8 +152,14 @@ crate of layer 3 as it is: `alert`, `code_action`, `code_lens`, `keymap`, `proxy
 
 In `lapce`, `app.rs` still holds the top-level views of a window tab (the editor tab headers,
 the split views, the palette, the completion, hover, code action and rename popups); they take
-`WindowTabData` and could move to `workbench`. `hover.rs` and `markdown.rs` stay in `lapce`;
-the lower crates reach them through the two functions on `WindowCommonData`.
+`WindowTabData` and could move to `workbench`.
+
+## Markdown
+
+Markdown is rendered by `markdown_view` (layer 3) from the block model of `markdown` (layer 1),
+with diagrams by `mermaid` (layer 1). `workbench::markdown_host` gives the views what they need
+from the application; `workbench::markdown_preview` is the preview tab. The hover popup and the
+plugin page render through the same views. See [markdown-preview.md](markdown-preview.md).
 
 ## Measured build times
 

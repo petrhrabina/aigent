@@ -9,6 +9,8 @@ pub mod file_explorer;
 pub mod global_search;
 pub mod keymap;
 pub mod main_split;
+pub mod markdown_host;
+pub mod markdown_preview;
 pub mod palette;
 pub mod panel;
 pub mod plugin;
