@@ -54,7 +54,6 @@ impl KeyPressFocus for RenameData {
             | CommandKind::MultiSelection(_) => {
                 self.editor.run_command(command, count, mods);
             }
-            CommandKind::MotionMode(_) => {}
         }
         CommandExecuted::Yes
     }

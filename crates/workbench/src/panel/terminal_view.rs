@@ -341,7 +341,6 @@ fn terminal_tab_split(
                     let terminal_view = terminal_view(
                         terminal.term_id,
                         terminal.raw.read_only(),
-                        terminal.mode.read_only(),
                         terminal.run_debug.read_only(),
                         terminal_panel_data,
                         terminal.launch_error,

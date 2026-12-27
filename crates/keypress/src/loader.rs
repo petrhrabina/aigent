@@ -1,7 +1,7 @@
 use anyhow::{Result, anyhow};
 use indexmap::IndexMap;
 use language::mode::Modes;
-use tracing::{debug, warn};
+use tracing::warn;
 
 use super::{
     condition::unknown_conditions,
@@ -10,19 +10,8 @@ use super::{
 
 /// The keys the shipped defaults were written with before they were written as typed, and the
 /// key each is written with now. A `-command` entry keyed the old way still removes the default.
-const OLD_SPELLINGS: [(&str, &str); 14] = [
+const OLD_SPELLINGS: [(&str, &str); 3] = [
     ("ctrl+shift+-", "ctrl+_"),
-    ("shift+;", ":"),
-    ("shift+6", "^"),
-    ("shift+4", "$"),
-    ("shift+.", ">"),
-    ("shift+,", "<"),
-    ("shift+8", "*"),
-    ("shift+5", "%"),
-    ("] shift+0", "] )"),
-    ("[ shift+9", "[ ("),
-    ("] shift+]", "] }"),
-    ("[ shift+[", "[ {"),
     ("meta+shift+\\", "meta+|"),
     ("ctrl+shift+\\", "ctrl+|"),
 ];
@@ -51,7 +40,6 @@ impl KeyMapLoader {
     pub(crate) fn load_from_str<'a>(
         &'a mut self,
         s: &str,
-        modal: bool,
         source: &str,
     ) -> Result<&'a mut Self> {
         let toml_keymaps: toml_edit::Document = s.parse()?;
@@ -61,12 +49,8 @@ impl KeyMapLoader {
             .ok_or_else(|| anyhow!("no keymaps"))?;
 
         for toml_keymap in toml_keymaps {
-            let keymap = match Self::get_keymap(toml_keymap, modal) {
-                Ok(Some(keymap)) => keymap,
-                Ok(None) => {
-                    // Keymap ignored
-                    continue;
-                }
+            let keymap = match Self::get_keymap(toml_keymap) {
+                Ok(keymap) => keymap,
                 Err(err) => {
                     self.warn(format!("{source}: {err}"));
                     continue;
@@ -151,30 +135,17 @@ impl KeyMapLoader {
         (map, command_map)
     }
 
-    /// The binding in `toml_keymap`, or `None` for a modal binding loaded without modal editing.
-    fn get_keymap(
-        toml_keymap: &toml_edit::Table,
-        modal: bool,
-    ) -> Result<Option<KeyMap>> {
+    /// The binding in `toml_keymap`.
+    fn get_keymap(toml_keymap: &toml_edit::Table) -> Result<KeyMap> {
         let key = toml_keymap
             .get("key")
             .and_then(|v| v.as_str())
             .ok_or_else(|| anyhow!("no key in keymap"))?;
 
         let modes = get_modes(toml_keymap);
-        // If not using modal editing, remove keymaps that only make sense in modal.
-        if !modal
-            && !modes.is_empty()
-            && !modes.contains(Modes::INSERT)
-            && !modes.contains(Modes::TERMINAL)
-        {
-            debug!("Keymap ignored: {}", key);
-            return Ok(None);
-        }
-
         let presses = KeyMapPress::parse(key)
             .map_err(|err| anyhow!("key \"{key}\" is dropped: {err}"))?;
-        Ok(Some(KeyMap {
+        Ok(KeyMap {
             key: presses,
             modes,
             when: toml_keymap
@@ -186,7 +157,7 @@ impl KeyMapLoader {
                 .and_then(|c| c.as_str())
                 .map(|w| w.trim().to_string())
                 .unwrap_or_default(),
-        }))
+        })
     }
 }
 
@@ -239,9 +210,7 @@ mod tests {
             let doc: toml_edit::Document = file.parse().unwrap();
             let tables = doc["keymaps"].as_array_of_tables().unwrap();
             for table in tables {
-                let keymap = KeyMapLoader::get_keymap(table, true)
-                    .unwrap()
-                    .expect("modal loading keeps every binding");
+                let keymap = KeyMapLoader::get_keymap(table).unwrap();
                 let _ = writeln!(
                     out,
                     "{name}\t{}\t{}\t{:?}\t{}",
@@ -303,7 +272,7 @@ when = "n"
         
         "#;
         let mut loader = KeyMapLoader::new();
-        loader.load_from_str(keymaps, true, "test").unwrap();
+        loader.load_from_str(keymaps, "test").unwrap();
 
         let (keymaps, _) = loader.finalize();
 
@@ -358,9 +327,7 @@ when = "n"
 
     fn load(keymaps: &str) -> KeyMapLoader {
         let mut loader = KeyMapLoader::new();
-        loader
-            .load_from_str(keymaps, true, "my/keymaps.toml")
-            .unwrap();
+        loader.load_from_str(keymaps, "my/keymaps.toml").unwrap();
         loader
     }
 
@@ -394,7 +361,7 @@ command = "line_end"
         for file in DEFAULTS {
             let doc: toml_edit::Document = file.parse().unwrap();
             for table in doc["keymaps"].as_array_of_tables().unwrap() {
-                let keymap = KeyMapLoader::get_keymap(table, true).unwrap().unwrap();
+                let keymap = KeyMapLoader::get_keymap(table).unwrap();
                 let Some((old, _)) = OLD_SPELLINGS
                     .iter()
                     .find(|(_, new)| KeyMapPress::parse(new).unwrap() == keymap.key)
@@ -419,10 +386,8 @@ command = "line_end"
                 user_doc.insert("keymaps", toml_edit::Item::ArrayOfTables(user));
 
                 let mut loader = KeyMapLoader::new();
-                loader.load_from_str(file, true, "defaults").unwrap();
-                loader
-                    .load_from_str(&user_doc.to_string(), true, "user")
-                    .unwrap();
+                loader.load_from_str(file, "defaults").unwrap();
+                loader.load_from_str(&user_doc.to_string(), "user").unwrap();
                 let (keymaps, commands) = loader.finalize();
                 let left = |k: &KeyMap| {
                     k.command == keymap.command
@@ -440,8 +405,7 @@ command = "line_end"
                 );
             }
         }
-        // `shift+.` and `shift+,` were each written on two defaults.
-        assert_eq!(rewritten, OLD_SPELLINGS.len() + 2);
+        assert_eq!(rewritten, OLD_SPELLINGS.len());
     }
 
     #[test]
@@ -454,7 +418,7 @@ command = "line_end"
                     .as_array_of_tables()
                     .unwrap()
                     .iter()
-                    .map(|t| KeyMapLoader::get_keymap(t, true).unwrap().unwrap().key)
+                    .map(|t| KeyMapLoader::get_keymap(t).unwrap().key)
                     .collect::<Vec<_>>()
             })
             .collect();
@@ -524,7 +488,7 @@ when = "!list_focus && editor_focsu || !search_focus"
                 include_str!("../../../defaults/keymaps-nonmacos.toml"),
             ),
         ] {
-            loader.load_from_str(file, true, name).unwrap();
+            loader.load_from_str(file, name).unwrap();
         }
         assert_eq!(loader.warnings(), [] as [String; 0]);
         let (_, commands) = loader.finalize();

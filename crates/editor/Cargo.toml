@@ -38,8 +38,6 @@ text_util         = { workspace = true }
 tracing           = { workspace = true }
 ui                = { workspace = true }
 
-nucleo = { version = "0.5.0" }
-
 [features]
 # Counts the diagnostics looked at, for the tests.
 test-support = []

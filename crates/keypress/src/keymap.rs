@@ -58,17 +58,6 @@ pub struct KeyMapPress {
 }
 
 impl KeyMapPress {
-    pub(crate) fn is_char(&self) -> bool {
-        let mut mods = self.mods;
-        mods.set(Modifiers::SHIFT, false);
-        if mods.is_empty()
-            && let KeyMapKey::Logical(Key::Character(_)) = &self.key
-        {
-            return true;
-        }
-        false
-    }
-
     pub fn is_modifiers(&self) -> bool {
         if let KeyMapKey::Physical(physical) = &self.key {
             matches!(

@@ -4,9 +4,7 @@ use alacritty_terminal::{
     Term,
     grid::{Dimensions, Scroll},
     index::Column,
-    selection::{Selection, SelectionType},
     term::{TermMode, test::TermSize},
-    vi_mode::ViMotion,
 };
 use anyhow::anyhow;
 use floem::{
@@ -18,8 +16,7 @@ use floem::{
 };
 use language::{
     command::{EditCommand, FocusCommand, ScrollCommand},
-    mode::{Mode, VisualMode},
-    movement::{LinePosition, Movement},
+    mode::Mode,
     register::Clipboard,
 };
 use parking_lot::RwLock;
@@ -46,8 +43,6 @@ pub struct TerminalData {
     pub workspace: Arc<LapceWorkspace>,
     pub title: RwSignal<String>,
     pub launch_error: RwSignal<Option<String>>,
-    pub mode: RwSignal<Mode>,
-    pub visual_mode: RwSignal<VisualMode>,
     pub raw: RwSignal<Arc<RwLock<RawTerminal>>>,
     pub run_debug: RwSignal<Option<RunDebugProcess>>,
     pub common: Rc<CommonData>,
@@ -55,7 +50,7 @@ pub struct TerminalData {
 
 impl KeyPressFocus for TerminalData {
     fn get_mode(&self) -> Mode {
-        self.mode.get_untracked()
+        Mode::Terminal
     }
 
     fn check_condition(&self, condition: Condition) -> bool {
@@ -65,113 +60,19 @@ impl KeyPressFocus for TerminalData {
     fn run_command(
         &self,
         command: &command::LapceCommand,
-        count: Option<usize>,
+        _count: Option<usize>,
         _mods: Modifiers,
     ) -> command::CommandExecuted {
         self.common.view_id.get_untracked().request_paint();
-        let config = self.common.config.get_untracked();
         match &command.kind {
-            CommandKind::Move(cmd) => {
-                let movement = cmd.to_movement(count);
-                let raw = self.raw.get_untracked();
-                let mut raw = raw.write();
-                let term = &mut raw.term;
-                match movement {
-                    Movement::Left => {
-                        term.vi_motion(ViMotion::Left);
-                    }
-                    Movement::Right => {
-                        term.vi_motion(ViMotion::Right);
-                    }
-                    Movement::Up => {
-                        term.vi_motion(ViMotion::Up);
-                    }
-                    Movement::Down => {
-                        term.vi_motion(ViMotion::Down);
-                    }
-                    Movement::FirstNonBlank => {
-                        term.vi_motion(ViMotion::FirstOccupied);
-                    }
-                    Movement::StartOfLine => {
-                        term.vi_motion(ViMotion::First);
-                    }
-                    Movement::EndOfLine => {
-                        term.vi_motion(ViMotion::Last);
-                    }
-                    Movement::WordForward => {
-                        term.vi_motion(ViMotion::SemanticRight);
-                    }
-                    Movement::WordEndForward => {
-                        term.vi_motion(ViMotion::SemanticRightEnd);
-                    }
-                    Movement::WordBackward => {
-                        term.vi_motion(ViMotion::SemanticLeft);
-                    }
-                    Movement::Line(line) => {
-                        match line {
-                            LinePosition::First => {
-                                term.scroll_display(Scroll::Top);
-                                term.vi_mode_cursor.point.line = term.topmost_line();
-                            }
-                            LinePosition::Last => {
-                                term.scroll_display(Scroll::Bottom);
-                                term.vi_mode_cursor.point.line =
-                                    term.bottommost_line();
-                            }
-                            LinePosition::Line(_) => {}
-                        };
-                    }
-                    _ => (),
-                };
-            }
             CommandKind::Edit(cmd) => match cmd {
-                EditCommand::NormalMode => {
-                    if !config.core.modal {
-                        return CommandExecuted::Yes;
-                    }
-                    self.mode.set(Mode::Normal);
-                    let raw = self.raw.get_untracked();
-                    let mut raw = raw.write();
-                    let term = &mut raw.term;
-                    if !term.mode().contains(TermMode::VI) {
-                        term.toggle_vi_mode();
-                    }
-                    term.selection = None;
-                }
-                EditCommand::ToggleVisualMode => {
-                    self.toggle_visual(VisualMode::Normal);
-                }
-                EditCommand::ToggleLinewiseVisualMode => {
-                    self.toggle_visual(VisualMode::Linewise);
-                }
-                EditCommand::ToggleBlockwiseVisualMode => {
-                    self.toggle_visual(VisualMode::Blockwise);
-                }
-                EditCommand::InsertMode => {
-                    self.mode.set(Mode::Terminal);
-                    let raw = self.raw.get_untracked();
-                    let mut raw = raw.write();
-                    let term = &mut raw.term;
-                    if term.mode().contains(TermMode::VI) {
-                        term.toggle_vi_mode();
-                    }
-                    let scroll = alacritty_terminal::grid::Scroll::Bottom;
-                    term.scroll_display(scroll);
-                    term.selection = None;
-                }
                 EditCommand::ClipboardCopy => {
                     let mut clipboard = SystemClipboard::new();
-                    if matches!(self.mode.get_untracked(), Mode::Visual(_)) {
-                        self.mode.set(Mode::Normal);
-                    }
                     let raw = self.raw.get_untracked();
                     let mut raw = raw.write();
                     let term = &mut raw.term;
                     if let Some(content) = term.selection_to_string() {
                         clipboard.put_string(content);
-                    }
-                    if self.mode.get_untracked() != Mode::Terminal {
-                        term.selection = None;
                     }
                 }
                 EditCommand::ClipboardCut => {
@@ -188,7 +89,7 @@ impl KeyPressFocus for TerminalData {
                     let mut clipboard = SystemClipboard::new();
                     let mut check_bracketed_paste: bool = false;
                     self.delete_input_selection();
-                    if self.mode.get_untracked() == Mode::Terminal {
+                    {
                         let raw = self.raw.get_untracked();
                         let mut raw = raw.write();
                         let term = &mut raw.term;
@@ -215,8 +116,6 @@ impl KeyPressFocus for TerminalData {
                     let mut raw = raw.write();
                     let term = &mut raw.term;
                     let scroll_lines = term.screen_lines() as i32 / 2;
-                    term.vi_mode_cursor =
-                        term.vi_mode_cursor.scroll(term, scroll_lines);
 
                     term.scroll_display(alacritty_terminal::grid::Scroll::Delta(
                         scroll_lines,
@@ -227,8 +126,6 @@ impl KeyPressFocus for TerminalData {
                     let mut raw = raw.write();
                     let term = &mut raw.term;
                     let scroll_lines = -(term.screen_lines() as i32 / 2);
-                    term.vi_mode_cursor =
-                        term.vi_mode_cursor.scroll(term, scroll_lines);
 
                     term.scroll_display(alacritty_terminal::grid::Scroll::Delta(
                         scroll_lines,
@@ -302,16 +199,14 @@ impl KeyPressFocus for TerminalData {
     }
 
     fn receive_char(&self, c: &str) {
-        if self.mode.get_untracked() == Mode::Terminal {
-            self.common
-                .proxy
-                .terminal_write(self.term_id, c.to_string());
-            self.raw
-                .get_untracked()
-                .write()
-                .term
-                .scroll_display(Scroll::Bottom);
-        }
+        self.common
+            .proxy
+            .terminal_write(self.term_id, c.to_string());
+        self.raw
+            .get_untracked()
+            .write()
+            .term
+            .scroll_display(Scroll::Bottom);
     }
 }
 
@@ -353,8 +248,6 @@ impl TerminalData {
         );
 
         let run_debug = cx.create_rw_signal(run_debug);
-        let mode = cx.create_rw_signal(Mode::Terminal);
-        let visual_mode = cx.create_rw_signal(VisualMode::Normal);
         let raw = cx.create_rw_signal(raw);
 
         Self {
@@ -364,8 +257,6 @@ impl TerminalData {
             raw,
             title,
             run_debug,
-            mode,
-            visual_mode,
             common,
             launch_error,
         }
@@ -473,9 +364,6 @@ impl TerminalData {
 
     /// The keys that delete the selection, when all of it is in the row of the shell's cursor.
     fn input_selection_keys(&self) -> Option<String> {
-        if self.mode.get_untracked() != Mode::Terminal {
-            return None;
-        }
         let raw = self.raw.get_untracked();
         let raw = raw.read();
         let term = &raw.term;
@@ -709,78 +597,6 @@ impl TerminalData {
         }
     }
 
-    fn toggle_visual(&self, visual_mode: VisualMode) {
-        let config = self.common.config.get_untracked();
-        if !config.core.modal {
-            return;
-        }
-
-        match self.mode.get_untracked() {
-            Mode::Normal => {
-                self.mode.set(Mode::Visual(visual_mode));
-                self.visual_mode.set(visual_mode);
-            }
-            Mode::Visual(_) => {
-                if self.visual_mode.get_untracked() == visual_mode {
-                    self.mode.set(Mode::Normal);
-                } else {
-                    self.visual_mode.set(visual_mode);
-                }
-            }
-            _ => (),
-        }
-
-        let raw = self.raw.get_untracked();
-        let mut raw = raw.write();
-        let term = &mut raw.term;
-        if !term.mode().contains(TermMode::VI) {
-            term.toggle_vi_mode();
-        }
-        let ty = match visual_mode {
-            VisualMode::Normal => SelectionType::Simple,
-            VisualMode::Linewise => SelectionType::Lines,
-            VisualMode::Blockwise => SelectionType::Block,
-        };
-        let point = term.renderable_content().cursor.point;
-        self.toggle_selection(
-            term,
-            ty,
-            point,
-            alacritty_terminal::index::Side::Left,
-        );
-        if let Some(selection) = term.selection.as_mut() {
-            selection.include_all();
-        }
-    }
-
-    pub(crate) fn toggle_selection(
-        &self,
-        term: &mut Term<EventProxy>,
-        ty: SelectionType,
-        point: alacritty_terminal::index::Point,
-        side: alacritty_terminal::index::Side,
-    ) {
-        match &mut term.selection {
-            Some(selection) if selection.ty == ty && !selection.is_empty() => {
-                term.selection = None;
-            }
-            Some(selection) if !selection.is_empty() => {
-                selection.ty = ty;
-            }
-            _ => self.start_selection(term, ty, point, side),
-        }
-    }
-
-    fn start_selection(
-        &self,
-        term: &mut Term<EventProxy>,
-        ty: SelectionType,
-        point: alacritty_terminal::index::Point,
-        side: alacritty_terminal::index::Side,
-    ) {
-        term.selection = Some(Selection::new(ty, point, side));
-    }
-
     pub fn new_process(&self, run_debug: Option<RunDebugProcess>) {
         let (width, height) = {
             let raw = self.raw.get_untracked();
@@ -957,7 +773,7 @@ fn macos_edit_keys(key: &NamedKey, modifiers: Modifiers) -> Option<&'static str>
 pub(super) fn shell_reads_input(term: &Term<EventProxy>) -> bool {
     !term
         .mode()
-        .intersects(TermMode::ALT_SCREEN | TermMode::MOUSE_MODE | TermMode::VI)
+        .intersects(TermMode::ALT_SCREEN | TermMode::MOUSE_MODE)
 }
 
 /// The column after the last one of the cursor's row that the input can reach: after its

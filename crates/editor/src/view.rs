@@ -22,10 +22,10 @@ use floem::{
         Decorators, Empty, Label, Stack, Svg,
         editor::{
             CurrentLineColor, CursorSurroundingLines, Editor, EditorStyle,
-            IndentGuideColor, IndentStyleProp, Modal, ModalRelativeLine,
-            PhantomColor, PlaceholderColor, PreeditUnderlineColor,
-            RenderWhitespaceProp, ScrollBeyondLastLine, SelectionColor,
-            ShowIndentGuide, SmartTab, VisibleWhitespaceColor, WrapProp,
+            IndentGuideColor, IndentStyleProp, PhantomColor, PlaceholderColor,
+            PreeditUnderlineColor, RenderWhitespaceProp, ScrollBeyondLastLine,
+            SelectionColor, ShowIndentGuide, SmartTab, VisibleWhitespaceColor,
+            WrapProp,
             text::WrapMethod,
             view::{
                 DiffSectionKind, EditorView as FloemEditorView, EditorViewClass,
@@ -115,11 +115,6 @@ pub fn editor_style(
         config.color(LapceColor::EDITOR_FOREGROUND),
     )
     .set(ShowIndentGuide, config.editor.show_indent_guide)
-    .set(Modal, config.core.modal)
-    .set(
-        ModalRelativeLine,
-        config.editor.modal_mode_relative_line_numbers,
-    )
     .set(SmartTab, config.editor.smart_tab)
     .set(WrapProp, editor_wrap(&config))
     .set(
@@ -544,7 +539,7 @@ impl EditorView {
 
     fn paint_find(&self, cx: &mut PaintCx, screen_lines: &ScreenLines) {
         let find_visual = self.editor.common.find.visual.get_untracked();
-        if !find_visual && self.editor.on_screen_find.with_untracked(|f| !f.active) {
+        if !find_visual {
             return;
         }
         if screen_lines.lines.is_empty() {
@@ -572,36 +567,19 @@ impl EditorView {
 
         // TODO: The selection rect creation logic for find is quite similar to the version
         // within insert cursor. It would be good to deduplicate it.
-        if find_visual {
-            doc.update_find();
-            for region in occurrences.with_untracked(|selection| {
-                selection.regions_in_range(start, end).to_vec()
-            }) {
-                self.paint_find_region(
-                    cx,
-                    ed,
-                    &region,
-                    color,
-                    screen_lines,
-                    line_height,
-                );
-            }
+        doc.update_find();
+        for region in occurrences.with_untracked(|selection| {
+            selection.regions_in_range(start, end).to_vec()
+        }) {
+            self.paint_find_region(
+                cx,
+                ed,
+                &region,
+                color,
+                screen_lines,
+                line_height,
+            );
         }
-
-        self.editor.on_screen_find.with_untracked(|find| {
-            if find.active {
-                for region in &find.regions {
-                    self.paint_find_region(
-                        cx,
-                        ed,
-                        region,
-                        color,
-                        screen_lines,
-                        line_height,
-                    );
-                }
-            }
-        });
     }
 
     fn paint_document_highlights(

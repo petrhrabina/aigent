@@ -43,13 +43,10 @@ use language::{
         InvalLines,
         rope_text::{RopeText, RopeTextVal},
     },
-    command::{
-        EditCommand, FocusCommand, MotionModeCommand, MultiSelectionCommand,
-        ScrollCommand,
-    },
+    command::{EditCommand, FocusCommand, MultiSelectionCommand, ScrollCommand},
     cursor::{ColPosition, Cursor, CursorAffinity, CursorMode},
     editor::EditType,
-    mode::{Mode, MotionMode},
+    mode::Mode,
     movement::Movement,
     rope_text_pos::RopeTextPosition,
     selection::{InsertDrift, SelRegion, Selection},
@@ -96,7 +93,7 @@ use find::Find;
 use first_line::FirstLine;
 use keypress::{KeyPressFocus, condition::Condition};
 use settings::{LapceConfig, editor::WrapStyle};
-use text_util::{fuzzy::Letters, snippet::Snippet};
+use text_util::snippet::Snippet;
 
 pub mod completion_ext;
 pub mod diagnostics;
@@ -151,13 +148,6 @@ impl EditorViewKind {
     }
 }
 
-#[derive(Clone)]
-pub struct OnScreenFind {
-    pub active: bool,
-    pub pattern: String,
-    pub regions: Vec<SelRegion>,
-}
-
 pub type SnippetIndex = Vec<(usize, (usize, usize))>;
 
 /// Tells the moves that an edit made elsewhere gives an editor's caret, along with the text, from
@@ -177,9 +167,6 @@ pub struct EditorData {
     pub diff_editor_id: RwSignal<Option<(EditorTabId, DiffEditorId)>>,
     pub confirmed: RwSignal<bool>,
     pub snippet: RwSignal<Option<SnippetIndex>>,
-    pub inline_find: RwSignal<Option<InlineFindDirection>>,
-    pub on_screen_find: RwSignal<OnScreenFind>,
-    pub last_inline_find: RwSignal<Option<(InlineFindDirection, String)>>,
     pub find_focus: RwSignal<bool>,
     pub editor: Rc<Editor>,
     pub kind: RwSignal<EditorViewKind>,
@@ -218,13 +205,6 @@ impl EditorData {
             moved_along: Rc::default(),
             first_line: Rc::default(),
             snippet: cx.create_rw_signal(None),
-            inline_find: cx.create_rw_signal(None),
-            on_screen_find: cx.create_rw_signal(OnScreenFind {
-                active: false,
-                pattern: "".to_string(),
-                regions: Vec::new(),
-            }),
-            last_inline_find: cx.create_rw_signal(None),
             find_focus: cx.create_rw_signal(false),
             editor: Rc::new(editor),
             kind: cx.create_rw_signal(EditorViewKind::Normal),
@@ -255,7 +235,7 @@ impl EditorData {
     ) -> Self {
         let cx = cx.create_child();
         let doc = Rc::new(Doc::new_local(cx, editors, common.clone()));
-        let editor = doc.create_editor(cx, editor_id, true);
+        let editor = doc.create_editor(cx, editor_id);
         Self::new(cx, editor, None, None, None, common)
     }
 
@@ -271,7 +251,7 @@ impl EditorData {
         common: Rc<CommonData>,
     ) -> Self {
         let cx = cx.create_child();
-        let editor = doc.create_editor(cx, EditorId::next(), false);
+        let editor = doc.create_editor(cx, EditorId::next());
         Self::new(cx, editor, editor_tab_id, diff_editor_id, confirmed, common)
     }
 
@@ -416,8 +396,6 @@ impl EditorData {
     fn run_edit_command(&self, cmd: &EditCommand) -> CommandExecuted {
         let doc = self.doc();
         let text = self.editor.rope_text();
-        let is_local = doc.content.with_untracked(|content| content.is_local());
-        let modal = self.editor.es.with_untracked(|s| s.modal()) && !is_local;
         let smart_tab = self
             .common
             .config
@@ -426,22 +404,9 @@ impl EditorData {
         let mut cursor = self.editor.cursor.get_untracked();
         let mut register = self.common.register.get_untracked();
 
-        let yank_data =
-            if let language::cursor::CursorMode::Visual { .. } = &cursor.mode {
-                Some(cursor.yank(&text))
-            } else {
-                None
-            };
-
         let deltas = Effect::batch(|| {
-            doc.do_edit(&mut cursor, cmd, modal, &mut register, smart_tab)
+            doc.do_edit(&mut cursor, cmd, &mut register, smart_tab)
         });
-
-        if !deltas.is_empty()
-            && let Some(data) = yank_data
-        {
-            register.add_delete(data);
-        }
 
         self.set_cursor_after_edit(cursor);
         self.editor.register.set(register);
@@ -456,7 +421,6 @@ impl EditorData {
             // Cancel so that there's no flickering
             self.cancel_inline_completion();
             self.update_inline_completion(InlineCompletionTriggerKind::Automatic);
-            self.quit_on_screen_find();
         } else if show_inline_completion(cmd) {
             self.update_inline_completion(InlineCompletionTriggerKind::Automatic);
         } else {
@@ -466,37 +430,7 @@ impl EditorData {
         self.apply_deltas(&deltas);
         if let EditCommand::NormalMode = cmd {
             self.snippet.set(None);
-            self.quit_on_screen_find();
         }
-
-        CommandExecuted::Yes
-    }
-
-    fn run_motion_mode_command(
-        &self,
-        cmd: &MotionModeCommand,
-        count: Option<usize>,
-    ) -> CommandExecuted {
-        let count = count.unwrap_or(1);
-        let motion_mode = match cmd {
-            MotionModeCommand::MotionModeDelete => MotionMode::Delete { count },
-            MotionModeCommand::MotionModeIndent => MotionMode::Indent,
-            MotionModeCommand::MotionModeOutdent => MotionMode::Outdent,
-            MotionModeCommand::MotionModeYank => MotionMode::Yank { count },
-        };
-        let mut cursor = self.editor.cursor.get_untracked();
-        let mut register = self.common.register.get_untracked();
-
-        movement::do_motion_mode(
-            &self.editor,
-            &*self.doc(),
-            &mut cursor,
-            motion_mode,
-            &mut register,
-        );
-
-        self.set_cursor_after_edit(cursor);
-        self.common.register.set(register);
 
         CommandExecuted::Yes
     }
@@ -712,9 +646,7 @@ impl EditorData {
         };
         let count = count.unwrap_or(1);
         match self.diff_rows() {
-            Some((rows, side))
-                if is_step(movement) && cursor.motion_mode.is_none() =>
-            {
+            Some((rows, side)) if is_step(movement) => {
                 let rows = rows.get_untracked();
                 for _ in 0..count {
                     self.lay_out_around_carets(&cursor);
@@ -1095,24 +1027,6 @@ impl EditorData {
             FocusCommand::FormatDocument => {
                 self.format();
             }
-            FocusCommand::InlineFindLeft => {
-                self.inline_find.set(Some(InlineFindDirection::Left));
-            }
-            FocusCommand::InlineFindRight => {
-                self.inline_find.set(Some(InlineFindDirection::Right));
-            }
-            FocusCommand::OnScreenFind => {
-                self.on_screen_find.update(|find| {
-                    find.active = true;
-                    find.pattern.clear();
-                    find.regions.clear();
-                });
-            }
-            FocusCommand::RepeatLastInlineFind => {
-                if let Some((direction, c)) = self.last_inline_find.get_untracked() {
-                    self.inline_find(direction, &c);
-                }
-            }
             FocusCommand::Rename => {
                 self.rename();
             }
@@ -1167,109 +1081,6 @@ impl EditorData {
         }
 
         CommandExecuted::Yes
-    }
-
-    /// Jump to the next/previous column on the line which matches the given text
-    fn inline_find(&self, direction: InlineFindDirection, c: &str) {
-        let offset = self.cursor().with_untracked(|c| c.offset());
-        let doc = self.doc();
-        let (line_content, line_start_offset) =
-            doc.buffer.with_untracked(|buffer| {
-                let line = buffer.line_of_offset(offset);
-                let line_content = buffer.line_content(line);
-                let line_start_offset = buffer.offset_of_line(line);
-                (line_content.to_string(), line_start_offset)
-            });
-        let index = offset - line_start_offset;
-        if let Some(new_index) = match direction {
-            InlineFindDirection::Left => line_content[..index].rfind(c),
-            InlineFindDirection::Right => {
-                if index + 1 >= line_content.len() {
-                    None
-                } else {
-                    let index = index
-                        + doc.buffer.with_untracked(|buffer| {
-                            buffer.next_grapheme_offset(
-                                offset,
-                                1,
-                                buffer.offset_line_end(offset, false),
-                            )
-                        })
-                        - offset;
-                    line_content[index..].find(c).map(|i| i + index)
-                }
-            }
-        } {
-            self.run_move_command(
-                &language::movement::Movement::Offset(new_index + line_start_offset),
-                None,
-                Modifiers::empty(),
-            );
-        }
-    }
-
-    fn quit_on_screen_find(&self) {
-        if self.on_screen_find.with_untracked(|s| s.active) {
-            self.on_screen_find.update(|f| {
-                f.active = false;
-                f.pattern.clear();
-                f.regions.clear();
-            })
-        }
-    }
-
-    fn on_screen_find(&self, pattern: &str) -> Vec<SelRegion> {
-        let screen_lines = self.screen_lines().get_untracked();
-        let lines: HashSet<usize> =
-            screen_lines.lines.iter().map(|l| l.line).collect();
-
-        let mut matcher = nucleo::Matcher::new(nucleo::Config::DEFAULT);
-        let pattern = nucleo::pattern::Pattern::parse(
-            pattern,
-            nucleo::pattern::CaseMatching::Ignore,
-            nucleo::pattern::Normalization::Smart,
-        );
-        let mut indices = Vec::new();
-        let mut letters = Letters::default();
-        let mut items = Vec::new();
-
-        let buffer = self.doc().buffer;
-
-        for line in lines {
-            indices.clear();
-
-            buffer.with_untracked(|buffer| {
-                let start = buffer.offset_of_line(line);
-                let end = buffer.offset_of_line(line + 1);
-                let text = buffer.text().slice_to_cow(start..end);
-                if let Some(score) =
-                    pattern.indices(letters.of(&text), &mut matcher, &mut indices)
-                {
-                    let places = letters.places(&indices);
-                    let first = places.iter().min().copied().unwrap_or(0);
-                    let last = places.iter().max().copied().unwrap_or(0);
-                    let letter = text[last..].chars().next();
-                    let end = last + letter.map_or(0, char::len_utf8);
-                    items.push((score, start + first, start + end));
-                }
-            });
-        }
-
-        items.sort_by_key(|(score, _, _)| -(*score as i64));
-        if let Some((_, offset, _)) = items.first().copied() {
-            self.run_move_command(
-                &language::movement::Movement::Offset(offset),
-                None,
-                Modifiers::empty(),
-            );
-        }
-
-        items
-            .into_iter()
-            .map(|(_, start, end)| {
-                SelRegion::new(start, end, CursorAffinity::Backward, None)
-            })
-            .collect()
     }
 
     fn go_to_definition(&self) {
@@ -2107,25 +1918,11 @@ impl EditorData {
         let is_wrapped = config.editor.wrap_style != WrapStyle::None;
         self.first_line
             .caret_is_to_be_shown(scroll_offset.is_none() || is_wrapped);
-        self.cursor().set(if config.core.modal {
-            Cursor::new(
-                CursorMode::Normal {
-                    offset,
-                    affinity: CursorAffinity::Backward,
-                },
-                None,
-                None,
-            )
-        } else {
-            Cursor::new(
-                CursorMode::Insert(Selection::caret(
-                    offset,
-                    CursorAffinity::Backward,
-                )),
-                None,
-                None,
-            )
-        });
+        self.cursor().set(Cursor::new(
+            CursorMode::Insert(Selection::caret(offset, CursorAffinity::Backward)),
+            None,
+            None,
+        ));
         if let Some(scroll_offset) = scroll_offset {
             self.first_line.go_to(scroll_offset.y);
             self.editor.scroll_to.set(Some(scroll_offset));
@@ -3519,9 +3316,6 @@ impl KeyPressFocus for EditorData {
             Condition::ListFocus => self.has_completions(),
             Condition::CompletionFocus => self.has_completions(),
             Condition::InlineCompletionVisible => self.has_inline_completions(),
-            Condition::OnScreenFindActive => {
-                self.on_screen_find.with_untracked(|f| f.active)
-            }
             Condition::InSnippet => self.snippet.with_untracked(|s| s.is_some()),
             Condition::EditorFocus => self
                 .doc()
@@ -3537,15 +3331,7 @@ impl KeyPressFocus for EditorData {
                     && self.find_focus.get_untracked()
                     && self.common.find.replace_focus.get_untracked()
             }
-            Condition::SearchActive => {
-                if self.common.config.get_untracked().core.modal
-                    && self.cursor().with_untracked(|c| !c.is_normal())
-                {
-                    false
-                } else {
-                    self.common.find.visual.get_untracked()
-                }
-            }
+            Condition::SearchActive => self.common.find.visual.get_untracked(),
             _ => false,
         }
     }
@@ -3613,22 +3399,9 @@ impl KeyPressFocus for EditorData {
                 }
                 self.run_focus_command(cmd, count, mods)
             }
-            command::CommandKind::MotionMode(cmd) => {
-                self.run_motion_mode_command(cmd, count)
-            }
             command::CommandKind::MultiSelection(cmd) => {
                 self.run_multi_selection_command(cmd)
             }
-        }
-    }
-
-    fn expect_char(&self) -> bool {
-        if self.common.find.visual.get_untracked() && self.find_focus.get_untracked()
-        {
-            false
-        } else {
-            self.inline_find.with_untracked(|f| f.is_some())
-                || self.on_screen_find.with_untracked(|f| f.active)
         }
     }
 
@@ -3670,16 +3443,6 @@ impl KeyPressFocus for EditorData {
                 );
 
                 self.apply_deltas(&deltas);
-            } else if let Some(direction) = self.inline_find.get_untracked() {
-                self.inline_find(direction.clone(), c);
-                self.last_inline_find.set(Some((direction, c.to_string())));
-                self.inline_find.set(None);
-            } else if self.on_screen_find.with_untracked(|f| f.active) {
-                self.on_screen_find.update(|find| {
-                    let pattern = format!("{}{c}", find.pattern);
-                    find.regions = self.on_screen_find(&pattern);
-                    find.pattern = pattern;
-                });
             }
         }
     }

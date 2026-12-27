@@ -74,7 +74,6 @@ impl KeyPressFocus for CodeActionData {
             CommandKind::Focus(cmd) => {
                 self.run_focus_command(cmd);
             }
-            CommandKind::MotionMode(_) => {}
             CommandKind::MultiSelection(_) => {}
         }
         CommandExecuted::Yes

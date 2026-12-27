@@ -7,8 +7,7 @@ use floem::{
 };
 use indexmap::IndexMap;
 use language::command::{
-    EditCommand, FocusCommand, MotionModeCommand, MoveCommand,
-    MultiSelectionCommand, ScrollCommand,
+    EditCommand, FocusCommand, MoveCommand, MultiSelectionCommand, ScrollCommand,
 };
 use lsp_types::{CodeActionOrCommand, Position, WorkspaceEdit};
 use rpc::{
@@ -43,7 +42,6 @@ pub enum CommandKind {
     Move(MoveCommand),
     Scroll(ScrollCommand),
     Focus(FocusCommand),
-    MotionMode(MotionModeCommand),
     MultiSelection(MultiSelectionCommand),
 }
 
@@ -51,11 +49,14 @@ impl CommandKind {
     pub fn desc(&self) -> Option<&'static str> {
         match &self {
             CommandKind::Workbench(cmd) => cmd.get_message(),
+            // What Escape does. Its name in the library is from Vim.
+            CommandKind::Edit(EditCommand::NormalMode) => {
+                Some("Cancel Selections and Search")
+            }
             CommandKind::Edit(cmd) => cmd.get_message(),
             CommandKind::Move(cmd) => cmd.get_message(),
             CommandKind::Scroll(cmd) => cmd.get_message(),
             CommandKind::Focus(cmd) => cmd.get_message(),
-            CommandKind::MotionMode(cmd) => cmd.get_message(),
             CommandKind::MultiSelection(cmd) => cmd.get_message(),
         }
     }
@@ -67,24 +68,55 @@ impl CommandKind {
             CommandKind::Move(cmd) => cmd.into(),
             CommandKind::Scroll(cmd) => cmd.into(),
             CommandKind::Focus(cmd) => cmd.into(),
-            CommandKind::MotionMode(cmd) => cmd.into(),
             CommandKind::MultiSelection(cmd) => cmd.into(),
         }
     }
-}
-impl From<Command> for CommandKind {
-    fn from(cmd: Command) -> Self {
-        use Command::*;
-        match cmd {
-            Edit(edit) => CommandKind::Edit(edit),
-            Move(movement) => CommandKind::Move(movement),
-            Scroll(scroll) => CommandKind::Scroll(scroll),
-            MotionMode(motion_mode) => CommandKind::MotionMode(motion_mode),
-            MultiSelection(multi_selection) => {
-                CommandKind::MultiSelection(multi_selection)
-            }
-        }
+
+    /// The command of the library, or `None` for one of its Vim modes.
+    pub fn from_library(cmd: Command) -> Option<Self> {
+        Some(match cmd {
+            Command::Edit(cmd) => CommandKind::Edit(cmd),
+            Command::Move(cmd) => CommandKind::Move(cmd),
+            Command::Scroll(cmd) => CommandKind::Scroll(cmd),
+            Command::MultiSelection(cmd) => CommandKind::MultiSelection(cmd),
+            Command::MotionMode(_) => return None,
+        })
     }
+}
+
+/// The commands of the library that do something only in its Vim modes.
+fn is_for_vim(command: &EditCommand) -> bool {
+    use EditCommand::*;
+    matches!(
+        command,
+        Yank | Paste
+            | PasteBefore
+            | InsertMode
+            | InsertFirstNonBlank
+            | Append
+            | AppendEndOfLine
+            | ToggleVisualMode
+            | ToggleLinewiseVisualMode
+            | ToggleBlockwiseVisualMode
+            | DeleteForwardAndInsert
+            | DeleteWordAndInsert
+            | DeleteLineAndInsert
+            | DeleteToEndOfLineAndInsert
+    )
+}
+
+/// The commands of the library that take the next character, which only its Vim modes give them.
+fn waits_for_a_character(command: &FocusCommand) -> bool {
+    use FocusCommand::*;
+    matches!(
+        command,
+        InlineFindLeft
+            | InlineFindRight
+            | RepeatLastInlineFind
+            | OnScreenFind
+            | CreateMark
+            | GoToMark
+    )
 }
 
 pub fn lapce_internal_commands() -> IndexMap<String, LapceCommand> {
@@ -98,7 +130,7 @@ pub fn lapce_internal_commands() -> IndexMap<String, LapceCommand> {
         commands.insert(c.to_string(), command);
     }
 
-    for c in EditCommand::iter() {
+    for c in EditCommand::iter().filter(|c| !is_for_vim(c)) {
         let command = LapceCommand {
             kind: CommandKind::Edit(c.clone()),
             data: None,
@@ -122,17 +154,9 @@ pub fn lapce_internal_commands() -> IndexMap<String, LapceCommand> {
         commands.insert(c.to_string(), command);
     }
 
-    for c in FocusCommand::iter() {
+    for c in FocusCommand::iter().filter(|c| !waits_for_a_character(c)) {
         let command = LapceCommand {
             kind: CommandKind::Focus(c.clone()),
-            data: None,
-        };
-        commands.insert(c.to_string(), command);
-    }
-
-    for c in MotionModeCommand::iter() {
-        let command = LapceCommand {
-            kind: CommandKind::MotionMode(c.clone()),
             data: None,
         };
         commands.insert(c.to_string(), command);
@@ -161,14 +185,6 @@ pub fn lapce_internal_commands() -> IndexMap<String, LapceCommand> {
     IntoStaticStr,
 )]
 pub enum LapceWorkbenchCommand {
-    #[strum(serialize = "enable_modal_editing")]
-    #[strum(message = "Enable Modal Editing")]
-    EnableModal,
-
-    #[strum(serialize = "disable_modal_editing")]
-    #[strum(message = "Disable Modal Editing")]
-    DisableModal,
-
     #[strum(serialize = "open_folder")]
     #[strum(message = "Open Folder")]
     OpenFolder,
@@ -756,9 +772,6 @@ pub enum InternalCommand {
         name: String,
         /// Whether to save the theme to the config file
         save: bool,
-    },
-    SetModal {
-        modal: bool,
     },
     UpdateLogLevel {
         level: tracing_subscriber::filter::LevelFilter,

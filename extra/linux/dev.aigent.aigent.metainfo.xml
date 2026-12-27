@@ -18,7 +18,6 @@
         </p>
         <p>Features:</p>
         <ul>
-            <li>Modal Editing (Vim like) support as first class citizen (can be turned off as well)</li>
             <li>Built-in LSP (Language Server Protocol) support to give you code intelligence like code completion, diagnostics and code actions etc.</li>
             <li>Plugins can be written in programming languages that can compile to the WASI format (C, Rust, AssemblyScript)</li>
             <li>Built-in terminal, so you can execute commands in your workspace, without leaving Aigent.</li>

@@ -18,7 +18,7 @@ use crate::{
 };
 
 #[remain::sorted]
-pub enum Indent {
+pub(crate) enum Indent {
     Space(u8),
     Tab,
 }

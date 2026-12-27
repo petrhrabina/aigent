@@ -184,12 +184,11 @@ impl KeyPressFocus for WindowTabData {
         Mode::Normal
     }
 
-    /// Without modal editing the keys bound for inserting are for a tab without an editor too.
+    /// The keys bound for inserting are for a tab without an editor too.
     fn is_in_modes(&self, modes: Modes) -> bool {
-        let is_modal = self.common.config.get_untracked().core.modal;
         let is_workbench = self.common.focus.get_untracked() == Focus::Workbench;
         modes.contains(Modes::NORMAL)
-            || (is_workbench && !is_modal && modes.contains(Modes::INSERT))
+            || (is_workbench && modes.contains(Modes::INSERT))
     }
 
     fn check_condition(&self, condition: Condition) -> bool {
@@ -724,7 +723,6 @@ impl WindowTabData {
                     // TODO: dispatch to current focused view?
                 }
             }
-            CommandKind::MotionMode(_) => {}
             CommandKind::MultiSelection(_) => {}
         }
     }
@@ -736,16 +734,6 @@ impl WindowTabData {
     ) {
         use LapceWorkbenchCommand::*;
         match cmd {
-            // ==== Modal ====
-            EnableModal => {
-                let internal_command = self.common.internal_command;
-                internal_command.send(InternalCommand::SetModal { modal: true });
-            }
-            DisableModal => {
-                let internal_command = self.common.internal_command;
-                internal_command.send(InternalCommand::SetModal { modal: false });
-            }
-
             // ==== Files / Folders ====
             OpenFolder => {
                 let window_command = self.common.window_common.window_command;
@@ -1862,13 +1850,6 @@ impl WindowTabData {
                     self.set_config.set(new_config);
                 }
             }
-            InternalCommand::SetModal { modal } => {
-                LapceConfig::update_file(
-                    "core",
-                    "modal",
-                    toml_edit::Value::from(modal),
-                );
-            }
             InternalCommand::OpenWebUri { uri } => {
                 if !uri.is_empty() {
                     match open::that(&uri) {
@@ -2721,24 +2702,6 @@ impl WindowTabData {
         }
 
         origin
-    }
-
-    /// Get the mode for the current editor or terminal
-    pub fn mode(&self) -> Mode {
-        if self.common.config.get().core.modal {
-            let mode = if self.common.focus.get() == Focus::Workbench {
-                self.main_split
-                    .active_editor
-                    .get()
-                    .map(|editor| editor.cursor().with(|c| c.get_mode()))
-            } else {
-                None
-            };
-
-            mode.unwrap_or(Mode::Normal)
-        } else {
-            Mode::Insert
-        }
     }
 
     pub fn toggle_panel_visual(&self, kind: PanelKind) {

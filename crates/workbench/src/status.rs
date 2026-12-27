@@ -12,7 +12,6 @@ use floem::{
     views::{Decorators, Label, Stack, Svg},
 };
 use indexmap::IndexMap;
-use language::mode::{Mode, VisualMode};
 use lsp_types::{DiagnosticSeverity, ProgressToken};
 
 use crate::{
@@ -72,60 +71,11 @@ pub fn status(
     };
 
     let progresses = window_tab_data.progresses;
-    let mode = Memo::new(move |_| window_tab_data.mode());
 
     Stack::new()
         .children((
             Stack::new()
                 .children((
-                    Label::new(move || match mode.get() {
-                        Mode::Normal => "Normal".to_string(),
-                        Mode::Insert => "Insert".to_string(),
-                        Mode::Visual(mode) => match mode {
-                            VisualMode::Normal => "Visual".to_string(),
-                            VisualMode::Linewise => "Visual Line".to_string(),
-                            VisualMode::Blockwise => "Visual Block".to_string(),
-                        },
-                        Mode::Terminal => "Terminal".to_string(),
-                    })
-                    .style(move |s| {
-                        let config = config.get();
-                        let display = if config.core.modal {
-                            Display::Flex
-                        } else {
-                            Display::None
-                        };
-
-                        let (bg, fg) = match mode.get() {
-                            Mode::Normal => (
-                                LapceColor::STATUS_MODAL_NORMAL_BACKGROUND,
-                                LapceColor::STATUS_MODAL_NORMAL_FOREGROUND,
-                            ),
-                            Mode::Insert => (
-                                LapceColor::STATUS_MODAL_INSERT_BACKGROUND,
-                                LapceColor::STATUS_MODAL_INSERT_FOREGROUND,
-                            ),
-                            Mode::Visual(_) => (
-                                LapceColor::STATUS_MODAL_VISUAL_BACKGROUND,
-                                LapceColor::STATUS_MODAL_VISUAL_FOREGROUND,
-                            ),
-                            Mode::Terminal => (
-                                LapceColor::STATUS_MODAL_TERMINAL_BACKGROUND,
-                                LapceColor::STATUS_MODAL_TERMINAL_FOREGROUND,
-                            ),
-                        };
-
-                        let bg = config.color(bg);
-                        let fg = config.color(fg);
-
-                        s.display(display)
-                            .padding_horiz(10.0)
-                            .color(fg)
-                            .background(bg)
-                            .height_full()
-                            .align_items(AlignItems::CENTER)
-                            .selectable(false)
-                    }),
                     Stack::new()
                         .children((
                             Svg::new(move || config.get().ui_svg(LapceIcons::SCM))

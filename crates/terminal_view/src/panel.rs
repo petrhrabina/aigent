@@ -4,7 +4,6 @@ use floem::{
     reactive::{Memo, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
     window::Window,
 };
-use language::mode::Mode;
 use rpc::{
     dap_types::{
         self, DapId, RunDebugConfig, StackFrame, Stopped, ThreadId, Variable,
@@ -24,7 +23,7 @@ use debugger::{
     RunDebugProcess, ScopeOrVar,
 };
 use editor::doc::Doc;
-use keypress::{EventRef, KeyPressData, KeyPressFocus, KeyPressHandle};
+use keypress::{EventRef, KeyPressData, KeyPressHandle};
 use ui::dispose::dispose_after_update;
 
 pub struct TerminalTabInfo {
@@ -149,10 +148,8 @@ impl TerminalPanelData {
         let terminal = tab.and_then(|tab| tab.active_terminal(false));
         if let Some(terminal) = terminal {
             let handle = keypress.key_down(event, &terminal);
-            let mode = terminal.get_mode();
 
             if !handle.handled
-                && mode == Mode::Terminal
                 && let EventRef::Keyboard(key_event) = event.into()
                 && terminal.send_keypress(key_event)
             {

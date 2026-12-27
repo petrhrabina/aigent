@@ -37,7 +37,6 @@ pub fn keymap_view(editors: Editors, common: Rc<CommonData>) -> impl View {
     let keypress = common.keypress;
     let ui_line_height_memo = common.ui_line_height;
     let ui_line_height = move || ui_line_height_memo.get() * 1.2;
-    let modal = Memo::new(move |_| config.get().core.modal);
     let picker = KeymapPicker {
         cmd: RwSignal::new(None),
         keymap: RwSignal::new(None),
@@ -183,58 +182,6 @@ pub fn keymap_view(editors: Editors, common: Rc<CommonData>) -> impl View {
                                 )
                         })
                     },
-                    {
-                        let keymap = keymap.clone();
-                        let bits = [
-                            (Modes::INSERT, "Insert"),
-                            (Modes::NORMAL, "Normal"),
-                            (Modes::VISUAL, "Visual"),
-                            (Modes::TERMINAL, "Terminal"),
-                        ];
-                        let modes = keymap
-                            .as_ref()
-                            .map(|keymap| {
-                                bits.iter()
-                                    .filter_map(|(bit, mode)| {
-                                        if keymap.modes.contains(*bit) {
-                                            Some(mode.to_string())
-                                        } else {
-                                            None
-                                        }
-                                    })
-                                    .collect::<Vec<String>>()
-                            })
-                            .unwrap_or_default();
-                        keyed_stack(
-                            move || modes.clone(),
-                            |m| m.clone(),
-                            move |mode| {
-                                Label::new(mode.clone()).style(move |s| {
-                                    s.padding_horiz(5.0)
-                                        .padding_vert(1.0)
-                                        .margin_right(5.0)
-                                        .border(1.0)
-                                        .border_radius(3.0)
-                                        .border_color(
-                                            config
-                                                .get()
-                                                .color(LapceColor::LAPCE_BORDER),
-                                        )
-                                })
-                            },
-                        )
-                        .style(move |s| {
-                            s.items_center()
-                                .padding_horiz(10.0)
-                                .min_width(200.0)
-                                .height_full()
-                                .border_right(1.0)
-                                .border_color(
-                                    config.get().color(LapceColor::LAPCE_BORDER),
-                                )
-                                .apply_if(!modal.get(), |s| s.hide())
-                        })
-                    },
                     Stack::new()
                         .children(
                             Label::new(
@@ -338,17 +285,6 @@ pub fn keymap_view(editors: Editors, common: Rc<CommonData>) -> impl View {
                             .border_color(
                                 config.get().color(LapceColor::LAPCE_BORDER),
                             )
-                    }),
-                    Label::new("Modes").style(move |s| {
-                        s.width(200.0)
-                            .items_center()
-                            .padding_horiz(10.0)
-                            .height_full()
-                            .border_right(1.0)
-                            .border_color(
-                                config.get().color(LapceColor::LAPCE_BORDER),
-                            )
-                            .apply_if(!modal.get(), |s| s.hide())
                     }),
                     Stack::new()
                         .children(Label::new("When").style(move |s| {

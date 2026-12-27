@@ -1578,7 +1578,6 @@ impl KeyPressFocus for PaletteData {
             | CommandKind::MultiSelection(_) => {
                 self.input_editor.run_command(command, count, mods);
             }
-            CommandKind::MotionMode(_) => {}
         }
         CommandExecuted::Yes
     }
