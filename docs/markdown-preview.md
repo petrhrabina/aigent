@@ -1,0 +1,72 @@
+# Markdown preview
+
+A Markdown document can be shown rendered in an editor tab, beside or in place of its source.
+The same views render the hover popup and the README of a plugin page.
+
+## Commands
+
+| Command | Id | What it does |
+| --- | --- | --- |
+| Open Markdown Preview | `open_markdown_preview` | Opens the preview as a tab of the active editor's group, in front. |
+| Open Markdown Preview to the Side | `open_markdown_preview_to_the_side` | Opens the preview in the group after the active one, or in a new split to the right; the focus stays in the source. |
+
+Neither has a default key binding. They act on the active editor when it shows a Markdown
+document: a file whose extension is `md`, `markdown` or `mdx`, or any file or untitled document
+whose language is Markdown. For another document they do nothing and log one line at DEBUG. A
+document has one preview: asking again brings the one it has to the front and focuses it.
+
+## How it is wired
+
+- `app_types::markdown_preview::MarkdownPreviewSource` names the document: `File(path)` or
+  `Scratch(name)`. The tab is `EditorTabChild::MarkdownPreview(id, source)`, stored in a session
+  as `EditorTabChildInfo::MarkdownPreview(source)` and restored like any other tab. A session
+  stored before the preview existed has no such entry and restores as before.
+- `workbench::markdown_preview`:
+  - `MainSplitData::open_markdown_preview(to_the_side)` is what the commands run. It adds the
+    tab itself and does not go through `get_editor_tab_child`, so a preview never takes the
+    place of an unconfirmed tab.
+  - `markdown_preview_view` builds the tab's view. It takes the document from the main split
+    (`get_doc` for a file, which reads it if no editor has it; `scratch_docs` for an untitled
+    one) and keeps it, so the preview goes on when the source's editors close.
+  - The text is parsed at once when the tab opens and when the file has been read, and
+    `REPARSE_DEBOUNCE` (120 ms, a `floem::Timer`) after an edit. `markdown_view` keeps the views
+    of the blocks that did not change.
+  - Scrolling: the preview follows the first visible line of the editor that shows the document
+    in front of its group (the active one first) with `MarkdownScroll::scroll_to_line`; when the
+    user scrolls the preview, `MarkdownScroll::user_scrolled_line` scrolls that editor. For
+    250 ms after the preview scrolled the editor, the editor's scrolling is not sent back.
+- `workbench::markdown_host` is what all Markdown views of the application share:
+  - `markdown_theme` / `hover_theme` make a `MarkdownTheme` from the configuration: the
+    editor's background, foreground, dim, link and selection colours, `lapce.border`,
+    `markdown.blockquote`, `lapce.error` and `lapce.warn`, `source_control.added` and
+    `terminal.magenta` for alerts; prose in the UI font and size, code in the editor's font and
+    size. The preview paints the editor background itself.
+  - `markdown_callbacks`: links (`resolve_link`), code highlighting with the tree-sitter
+    grammars and the theme's syntax colours (`highlight_code`), images, and the system clipboard.
+- Links: `http`, `https` and `mailto` go to `InternalCommand::OpenWebUri`, as other web links
+  do. A file link is resolved in the folder of the document and opened in an editor with
+  `InternalCommand::JumpToLocation`; `#L10`, `#L10-L20` and `#L10C4` go to the line, another
+  fragment to the heading with that anchor if the target is a Markdown file. A link to a
+  Markdown file opens its source. Links to anchors of the same document are followed by the
+  view. Other schemes are not opened.
+- Images: a path is resolved in the folder of the document. An `http` or `https` image is
+  downloaded on a thread of its own through `proxy::get_url`, the application's HTTP client, and
+  shown when it has arrived; a failure is logged by `log_network_error` (DEBUG when Lapce runs
+  offline, WARN otherwise) and the alternative text stays.
+- The hover popup (`app.rs`) and the plugin page (`workbench::plugin`) use `markdown_snippet`.
+  `app_types::hover::hover_markdown` turns a language server's answer into Markdown source:
+  plain text is escaped, a piece of code becomes a fenced block.
+
+## What is not supported
+
+- Key bindings for the commands, and a palette that hides them for other documents.
+- Following the cursor's line on its own: the preview follows the editor's scrolling.
+- The preview of a renamed file keeps rendering it, but its tab keeps the old name, and after a
+  restart it looks for the old path.
+- An untitled document's preview is restored only together with an editor of that document.
+- Relative links and images in a document that has no folder (an untitled one, a hover, a
+  plugin's README), `data:` images, and images of a remote workspace, whose files are not on
+  this machine.
+- A selection across several blocks, as `markdown_view` documents.
+- Remote images are not cached between tabs or sessions, and nothing is fetched when Lapce runs
+  offline.
