@@ -47,12 +47,12 @@ jobs:
       - name: Install dependencies
         run: task deps:ubuntu
 
-      # Only main saves: a branch restores main's build and compiles what differs, and the
-      # branches do not push main's caches out of the repository's 10 GB.
-      - name: Cache Rust dependencies
+      # From main, see cache.yml. A branch saves none: they would push main's out of the 10 GB.
+      - name: Restore built dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: lint
+          save-if: false
 
       - name: Fetch dependencies
         run: cargo fetch --locked
@@ -87,12 +87,12 @@ jobs:
       - name: Update toolchain
         run: rustup update --no-self-update
 
-      # Only main saves: a branch restores main's build and compiles what differs, and the
-      # branches do not push main's caches out of the repository's 10 GB.
-      - name: Cache Rust dependencies
+      # From main, see cache.yml. A branch saves none: they would push main's out of the 10 GB.
+      - name: Restore built dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: linux
+          save-if: false
 
       - name: Fetch dependencies
         run: cargo fetch --locked
@@ -117,12 +117,12 @@ jobs:
       - name: Update toolchain
         run: rustup update --no-self-update
 
-      # Only main saves: a branch restores main's build and compiles what differs, and the
-      # branches do not push main's caches out of the repository's 10 GB.
-      - name: Cache Rust dependencies
+      # From main, see cache.yml. A branch saves none: they would push main's out of the 10 GB.
+      - name: Restore built dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: macos
+          save-if: false
 
       - name: Fetch dependencies
         run: cargo fetch --locked

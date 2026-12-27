@@ -1,0 +1,74 @@
+# Builds the dependencies on main and saves them, for every branch's CI to restore. A branch can
+# read only its own caches and main's, and CI does not run on main: the merge is made by a bot,
+# and what a bot does starts no workflow. The end of a CI run does, and this then runs on main.
+name: Build cache
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  workflow_dispatch:
+
+concurrency:
+  group: build-cache
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_REGISTRIES_CRATES_IO_PROTOCOL: sparse
+
+permissions: {}
+
+jobs:
+  # One for each job of ci.yml, with the same shared-key and the same build.
+  build:
+    name: ${{ matrix.key }}
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - key: lint
+            os: ubuntu-latest
+            build: cargo clippy --profile ci --workspace --all-targets --frozen --features lapce/test-support
+          - key: linux
+            os: ubuntu-latest
+            build: |
+              cargo check -p lapce -p proxy --profile ci --frozen
+              cargo test --no-run --profile ci --workspace --frozen --features lapce/test-support
+          - key: macos
+            os: macos-latest
+            build: cargo test --no-run --profile ci -p lapce --frozen --features test-support --test app
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: main
+
+      - name: Update toolchain
+        run: |
+          rustup update --no-self-update
+          rustup component add rustfmt clippy
+
+      # With the same dependencies the cache is there already, and nothing is built.
+      - name: Cache Rust dependencies
+        id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ${{ matrix.key }}
+
+      - name: Set up Task
+        if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+
+      - name: Install dependencies
+        if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        run: task deps:ubuntu
+
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          cargo fetch --locked
+          ${{ matrix.build }}
