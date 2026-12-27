@@ -41,6 +41,7 @@ pub(crate) fn logging() -> (Handle<Targets>, Option<WorkerGuard>) {
             .with_filter(log_file_filter);
         registry
             .with(file_layer)
+            .with(error_recorder())
             .with(
                 fmt::Subscriber::default()
                     .with_line_number(true)
@@ -51,11 +52,80 @@ pub(crate) fn logging() -> (Handle<Targets>, Option<WorkerGuard>) {
             .init();
     } else {
         registry
+            .with(error_recorder())
             .with(fmt::Subscriber::default().with_filter(console_filter_targets))
             .init();
     };
 
     (reload_handle, guard)
+}
+
+/// The lines logged at ERROR since the process started or since they were last taken, each as
+/// its target and what it says.
+static LOGGED_ERRORS: std::sync::Mutex<Vec<String>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Keeps what is logged at ERROR, for tests to check that a run logged none they do not
+/// expect. It is there only with `test-support`.
+struct ErrorRecorder;
+
+fn error_recorder() -> Option<ErrorRecorder> {
+    cfg!(feature = "test-support").then_some(ErrorRecorder)
+}
+
+impl<C: tracing::Collect> tracing_subscriber::subscribe::Subscribe<C>
+    for ErrorRecorder
+{
+    fn on_event(
+        &self,
+        event: &tracing::Event<'_>,
+        _ctx: tracing_subscriber::subscribe::Context<'_, C>,
+    ) {
+        if *event.metadata().level() != tracing::Level::ERROR {
+            return;
+        }
+        let metadata = event.metadata();
+        let mut line = format!(
+            "{} ({}:{})",
+            metadata.target(),
+            metadata.file().unwrap_or("?"),
+            metadata.line().unwrap_or(0)
+        );
+        event.record(&mut FieldText(&mut line));
+        LOGGED_ERRORS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(line);
+    }
+}
+
+/// Writes an event's fields after its target: the message as it is, the others by name.
+struct FieldText<'a>(&'a mut String);
+
+impl tracing::field::Visit for FieldText<'_> {
+    fn record_debug(
+        &mut self,
+        field: &tracing::field::Field,
+        value: &dyn std::fmt::Debug,
+    ) {
+        use std::fmt::Write;
+        // Writing to a String does not fail.
+        let _ = if field.name() == "message" {
+            write!(self.0, ": {value:?}")
+        } else {
+            write!(self.0, " {}={value:?}", field.name())
+        };
+    }
+}
+
+/// Takes the lines logged at ERROR so far, leaving none.
+#[cfg(feature = "test-support")]
+pub(crate) fn take_logged_errors() -> Vec<String> {
+    std::mem::take(
+        &mut *LOGGED_ERRORS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    )
 }
 
 /// What goes into the log file.

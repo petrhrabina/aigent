@@ -45,8 +45,11 @@ impl TerminalSender {
     }
 
     pub fn send(&self, msg: Msg) {
-        if let Err(err) = self.tx.send(msg) {
-            tracing::error!("{:?}", err);
+        if self.tx.send(msg).is_err() {
+            // The terminal's loop has ended, as it does when its shell exits, and took the
+            // receiver along: there is no one left to tell, which is no error.
+            tracing::debug!("a message for a terminal that has ended is dropped");
+            return;
         }
         if let Err(err) = self.poller.notify() {
             tracing::error!("{:?}", err);
@@ -142,7 +145,17 @@ impl Terminal {
                             self.pty.next_child_event()
                         {
                             if let Err(err) = self.pty_read(&core_rpc, &mut buf) {
-                                tracing::error!("{:?}", err);
+                                // On Linux a read of a PTY whose other side has hung up
+                                // fails with `EIO`, which the exit of the child is.
+                                #[cfg(target_os = "linux")]
+                                let hung_up = err.raw_os_error() == Some(libc::EIO);
+                                #[cfg(not(target_os = "linux"))]
+                                let hung_up = false;
+                                if hung_up {
+                                    tracing::debug!("{:?}", err);
+                                } else {
+                                    tracing::error!("{:?}", err);
+                                }
                             }
                             exit_code = exited_code;
                             break 'event_loop;

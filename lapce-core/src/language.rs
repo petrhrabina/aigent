@@ -1829,6 +1829,15 @@ impl LapceLanguage {
                 Ok(grammar) => {
                     return Some(grammar);
                 }
+                // A language without a grammar is shown without highlighting, and where the
+                // grammar was looked for is logged by `load_grammar`.
+                Err(HighlightIssue::Error(reason))
+                    if reason == GRAMMAR_NOT_FOUND =>
+                {
+                    if self != &LapceLanguage::PlainText {
+                        tracing::warn!("{:?}: {reason}", self);
+                    }
+                }
                 Err(err) => {
                     if self != &LapceLanguage::PlainText {
                         tracing::error!("{:?} {:?}", self, err);
@@ -1915,6 +1924,9 @@ impl LapceLanguage {
     }
 }
 
+/// Why a grammar that is not in the grammars folder could not be loaded.
+const GRAMMAR_NOT_FOUND: &str = "grammar not found";
+
 fn load_grammar(
     grammar_name: &str,
     grammar_fn_name: &str,
@@ -1932,7 +1944,7 @@ fn load_grammar(
 
         if !library_path.exists() {
             event!(Level::WARN, "Grammar not found at: {library_path:?}");
-            return Err(HighlightIssue::Error("grammar not found".to_string()));
+            return Err(HighlightIssue::Error(GRAMMAR_NOT_FOUND.to_string()));
         }
     }
 

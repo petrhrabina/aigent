@@ -172,7 +172,22 @@ impl FileWatcher {
             let removed = state.watchees.remove(idx);
             if !state.watchees.iter().any(|w| w.path == removed.path) {
                 if let Err(err) = self.inner.unwatch(&removed.path) {
-                    tracing::error!("{:?}", err);
+                    // A path that was deleted is no longer watched: there is nothing to
+                    // take back.
+                    // Linux takes the watch of a deleted file back itself, and then says
+                    // the watch is not valid.
+                    let gone = match &err.kind {
+                        notify::ErrorKind::WatchNotFound => true,
+                        notify::ErrorKind::Io(io) => {
+                            io.kind() == std::io::ErrorKind::InvalidInput
+                        }
+                        _ => false,
+                    };
+                    if gone {
+                        tracing::debug!("{:?}", err);
+                    } else {
+                        tracing::error!("{:?}", err);
+                    }
                 }
             }
             //TODO: Ideally we would be tracking what paths we're watching with

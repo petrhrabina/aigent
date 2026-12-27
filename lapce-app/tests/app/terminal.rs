@@ -571,7 +571,7 @@ fn drag_between(lapce: &mut Lapce, from: (f64, f64), to: (f64, f64)) {
 }
 
 pub fn a_drag_over_shell_input_selects_it() {
-    let mut lapce = Lapce::start(two_files());
+    let mut lapce = Lapce::start(two_files().bash());
     lapce.settle();
     let id = terminals(&lapce).0[0][0];
     typed_at_the_prompt(&mut lapce, id, "abcdef");
@@ -582,7 +582,7 @@ pub fn a_drag_over_shell_input_selects_it() {
 }
 
 pub fn a_drag_over_shell_output_selects_it() {
-    let mut lapce = Lapce::start(two_files());
+    let mut lapce = Lapce::start(two_files().bash());
     lapce.settle();
     let id = terminals(&lapce).0[0][0];
     typed_at_the_prompt(&mut lapce, id, "abcdef");
@@ -601,7 +601,7 @@ pub fn a_drag_over_shell_output_selects_it() {
 }
 
 pub fn backspace_deletes_the_selected_shell_input() {
-    let mut lapce = Lapce::start(two_files());
+    let mut lapce = Lapce::start(two_files().bash());
     lapce.settle();
     let id = terminals(&lapce).0[0][0];
     typed_at_the_prompt(&mut lapce, id, "abcdef");
@@ -616,7 +616,7 @@ pub fn backspace_deletes_the_selected_shell_input() {
 }
 
 pub fn a_click_in_shell_input_moves_the_cursor_there() {
-    let mut lapce = Lapce::start(two_files());
+    let mut lapce = Lapce::start(two_files().bash());
     lapce.settle();
     let id = terminals(&lapce).0[0][0];
     typed_at_the_prompt(&mut lapce, id, "abcdef");
@@ -631,7 +631,7 @@ pub fn a_click_in_shell_input_moves_the_cursor_there() {
 }
 
 pub fn a_double_click_on_shell_input_selects_its_word() {
-    let mut lapce = Lapce::start(two_files());
+    let mut lapce = Lapce::start(two_files().bash());
     lapce.settle();
     let id = terminals(&lapce).0[0][0];
     typed_at_the_prompt(&mut lapce, id, "abcdef");

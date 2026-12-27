@@ -71,6 +71,10 @@ pub struct MainState {
     lapce: Option<HeadlessMain>,
     /// Set when a stopped Lapce had raised a diagnostic its test did not expect.
     diagnostics_failed: bool,
+    /// What every Lapce the test has stopped logged at ERROR.
+    logged_errors: Vec<String>,
+    /// A part of each line the test expects a Lapce of its to log at ERROR.
+    expected_errors: Vec<String>,
 }
 
 impl MainState {
@@ -91,10 +95,48 @@ impl MainState {
         let check = std::panic::AssertUnwindSafe(|| drop(diagnostics));
         self.diagnostics_failed |= std::panic::catch_unwind(check).is_err();
         drop(server);
+        self.logged_errors
+            .extend(lapce_app::test_support::take_logged_errors());
         // Before the terminals close: what their shells started is found through them.
         crate::kill_tree(std::process::id());
         lapce.stop();
+        // What closing logs counts too, but for the servers the line above has killed: to
+        // Lapce they stopped without being asked, which only this driver does to them.
+        self.logged_errors.extend(
+            lapce_app::test_support::take_logged_errors()
+                .into_iter()
+                .filter(|line| {
+                    !line.contains(" server ") || !line.contains(" stopped!")
+                }),
+        );
     }
+}
+
+/// Expects a Lapce of this test to log at ERROR a line with `part` in it: see
+/// [`Lapce::expect_logged_error`]. For a test that has no Lapce at hand where it knows.
+pub fn expect_logged_error(part: &str) {
+    let part = part.to_string();
+    on_main(move |state| state.expected_errors.push(part));
+}
+
+/// Whether every line of `logged`, the lines logged at ERROR, has one of the `expected` parts
+/// in it, and every expected part is in a line. Writes what is wrong to standard error.
+fn logged_as_expected(logged: &[String], expected: &[String]) -> bool {
+    let unexpected: Vec<&String> = logged
+        .iter()
+        .filter(|line| !expected.iter().any(|part| line.contains(part.as_str())))
+        .collect();
+    let missing: Vec<&String> = expected
+        .iter()
+        .filter(|part| !logged.iter().any(|line| line.contains(part.as_str())))
+        .collect();
+    for line in &unexpected {
+        eprintln!("logged at ERROR, not expected by the test: {line}");
+    }
+    for part in &missing {
+        eprintln!("expected by the test, not logged at ERROR: {part}");
+    }
+    unexpected.is_empty() && missing.is_empty()
 }
 
 struct HeadlessMain {
@@ -127,7 +169,10 @@ pub fn run_in_this_process(test: &Test) -> ! {
     }
     let passed = worker.join().is_ok();
     crate::kill_tree(std::process::id());
-    let passed = passed && !state.diagnostics_failed;
+    // Of the whole test: it may start Lapce more than once.
+    let passed = passed
+        && !state.diagnostics_failed
+        && logged_as_expected(&state.logged_errors, &state.expected_errors);
     std::process::exit(if passed { 0 } else { 101 });
 }
 
@@ -308,6 +353,21 @@ impl Fixture {
             format!("arguments = [\"-c\", \"echo {word}; exec /bin/sh\"]")
         };
         self.settings = self.settings.replace("arguments = []", &arguments);
+        self.write_settings();
+        self
+    }
+
+    /// Has the default profile run bash with no startup files, for tests of what a shell
+    /// with line editing does with keys: `/bin/sh` has none on every system.
+    #[cfg(unix)]
+    pub fn bash(mut self) -> Fixture {
+        self.settings = self
+            .settings
+            .replace("command = \"/bin/sh\"", "command = \"/bin/bash\"")
+            .replace(
+                "arguments = []",
+                "arguments = [\"--noprofile\", \"--norc\"]",
+            );
         self.write_settings();
         self
     }
@@ -980,6 +1040,18 @@ impl Lapce {
         on_main(move |state| {
             job(&mut state.lapce.as_mut().expect("Lapce is running").lapce)
         })
+    }
+
+    /// Expects Lapce to log at ERROR a line with `part` in it before the test ends. A line
+    /// logged at ERROR that no expected part is in fails the test, and so does an expected
+    /// part that is in no line. Headless only: the window backend's log is not checked.
+    pub fn expect_logged_error(&mut self, part: &str) {
+        assert_eq!(
+            self.backend,
+            Backend::Headless,
+            "the log is checked headless only"
+        );
+        expect_logged_error(part);
     }
 
     /// Expects a floem diagnostic of `kind` before the test ends.

@@ -376,14 +376,15 @@ impl PluginCatalogRpcHandler {
         }
     }
 
+    /// Ends the catalog and its plugins. A catalog that has ended already, as after an
+    /// earlier call, has no one left to tell, which is no error.
     pub fn shutdown(&self) {
-        if let Err(err) =
-            self.catalog_notification(PluginCatalogNotification::Shutdown)
+        if self
+            .catalog_notification(PluginCatalogNotification::Shutdown)
+            .is_err()
+            || self.plugin_tx.send(PluginCatalogRpc::Shutdown).is_err()
         {
-            tracing::error!("{:?}", err);
-        }
-        if let Err(err) = self.plugin_tx.send(PluginCatalogRpc::Shutdown) {
-            tracing::error!("{:?}", err);
+            tracing::debug!("the plugin catalog has ended already");
         }
     }
 
@@ -1201,7 +1202,7 @@ impl PluginCatalogRpcHandler {
                     }
                 }
                 Err(err) => {
-                    tracing::error!("{:?}", err);
+                    crate::plugin::psp::log_request_error(&err);
                 }
             },
         );
@@ -1282,7 +1283,7 @@ impl PluginCatalogRpcHandler {
                     }
                 }
                 Err(err) => {
-                    tracing::error!("{:?}", err);
+                    crate::plugin::psp::log_request_error(&err);
                 }
             },
         );

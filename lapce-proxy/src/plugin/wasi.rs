@@ -204,7 +204,7 @@ impl Plugin {
                     }
                 }
                 Err(err) => {
-                    tracing::error!("{:?}", err);
+                    crate::plugin::psp::log_request_error(&err);
                 }
             },
         );

@@ -3096,6 +3096,7 @@ fn with_plugins_disabled_a_matching_plugin_is_not_activated() {
 }
 
 fn without_the_flags_a_matching_plugin_is_activated() {
+    crate::driver::expect_logged_error("Activates on txt did not start");
     let mut lapce = Lapce::start(
         Fixture::new()
             .without_flags()
@@ -4469,6 +4470,7 @@ fn floem_focus_moved_into_a_diff_side_focuses_that_side() {
 }
 
 fn a_plugin_off_for_a_workspace_is_off_there_alone_after_a_restart() {
+    crate::driver::expect_logged_error("there is no plugin test.here");
     let volt = |name: &str| lapce_rpc::plugin::VoltInfo {
         name: name.to_string(),
         version: "0.1.0".to_string(),
@@ -4628,6 +4630,7 @@ fn what_a_server_gave_goes_when_its_plugin_is_turned_off() {
 fn what_a_server_gave_goes_when_it_dies() {
     let one = crate::language_server::Script::new().marks("one");
     what_one_server_gave_goes(one.exit_on_signal(), |lapce| {
+        lapce.expect_logged_error("scripted-language-server::stopped");
         lapce.fixture.signal_server()
     });
 }
@@ -9108,6 +9111,8 @@ fn a_server_that_exits_early_leaves_lapce_running_and_is_logged() {
             .file("a.txt", "alpha\n")
             .language_server(Script::new().exit_on("initialize")),
     );
+    lapce.expect_logged_error("it stopped before it was ready");
+    lapce.expect_logged_error("scripted-language-server::stopped");
     let profile = lapce.fixture.profile().to_path_buf();
     lapce.wait_until("Lapce logs that the server stopped", move || {
         logged(&profile)
@@ -12264,6 +12269,7 @@ fn told_of_plugin(wat: &str) -> Vec<String> {
 }
 
 fn a_plugin_that_stops_is_told_once() {
+    crate::driver::expect_logged_error("the plugin test.volt has stopped");
     let wat = r#"(module
       (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
       (memory (export "memory") 1)
@@ -12274,6 +12280,7 @@ fn a_plugin_that_stops_is_told_once() {
 }
 
 fn a_plugin_that_does_not_start_is_told_once() {
+    crate::driver::expect_logged_error("Volt did not start");
     let told = told_of_plugin("(module (memory (export \"memory\") 1))");
     assert!(told[0].starts_with("Volt did not start: "), "{told:?}");
     assert_eq!(told.len(), 1, "{told:?}");
@@ -15574,6 +15581,7 @@ fn crashes_in(left: &tempfile::TempDir) -> usize {
             .sum::<usize>()
     };
     let before = count();
+    crate::driver::expect_logged_error("panicked: a panic to be written");
     let _ = std::panic::catch_unwind(|| panic!("a panic to be written"));
     let _ = std::panic::take_hook();
     assert_eq!(count(), before + 1, "a panic was not written");
@@ -15627,6 +15635,8 @@ fn lapce_starts_with_no_file_for_its_output() {
 }
 
 fn a_plugin_that_does_not_fit_is_an_error_and_no_panic() {
+    crate::driver::expect_logged_error("no-function did not start");
+    crate::driver::expect_logged_error("another-type did not start");
     let volt = |name: &str| {
         format!(
             "name = \"{name}\"\nversion = \"0.1.0\"\ndisplay-name = \"{name}\"\n\

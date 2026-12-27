@@ -35,6 +35,12 @@ pub fn diagnostics_looked_at() -> usize {
     DIAGNOSTICS_LOOKED_AT.load(Ordering::Relaxed)
 }
 
+/// The lines Lapce has logged at ERROR since the process started or since the last call, each
+/// as its target and what it says. A test run that logs one it does not expect has failed.
+pub fn take_logged_errors() -> Vec<String> {
+    crate::app::logging::take_logged_errors()
+}
+
 /// The start flags a test runs Lapce with, as `lapce` takes them on its command line.
 #[derive(Clone, Copy, Debug)]
 pub struct Flags {
