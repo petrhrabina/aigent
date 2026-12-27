@@ -34,7 +34,9 @@ use super::{
         STOPPED_EARLY, handle_plugin_server_message,
     },
 };
-use crate::{buffer::Buffer, plugin::PluginCatalogRpcHandler};
+use buffer::Buffer;
+
+use crate::plugin::PluginCatalogRpcHandler;
 
 const HEADER_CONTENT_LENGTH: &str = "content-length";
 const HEADER_CONTENT_TYPE: &str = "content-type";

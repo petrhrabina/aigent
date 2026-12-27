@@ -26,7 +26,6 @@ parking_lot        = { workspace = true }
 regex              = { workspace = true }
 serde              = { workspace = true }
 serde_json         = { workspace = true }
-sha2               = { version = "0.10.8" }
 tar                = { workspace = true }
 tempfile           = { workspace = true }
 toml               = { workspace = true }
@@ -39,6 +38,7 @@ lsp-types = { workspace = true }
 psp-types = { workspace = true }
 
 floem_rope        = { workspace = true }
+buffer            = { workspace = true }
 floem-editor-core = { workspace = true }
 http_client       = { workspace = true }
 language          = { workspace = true }

@@ -11,6 +11,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, bail};
+use buffer::{Buffer, Saved, disk, get_mod_time};
 use crossbeam_channel::Sender;
 use floem_rope::{Rope, find::is_multiline_regex};
 use git2::{
@@ -45,8 +46,6 @@ use rpc::{
 };
 
 use crate::{
-    buffer::{Buffer, Saved, get_mod_time},
-    disk,
     plugin::{PluginCatalogRpcHandler, catalog::PluginCatalog},
     quiet_paths::when_quiet,
     watcher::{FileWatcher, Notify, WatchToken},

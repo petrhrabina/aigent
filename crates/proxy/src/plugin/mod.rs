@@ -88,7 +88,7 @@ use self::{
     psp::{CloneableCallback, PluginServerRpcHandler, RpcCallback},
     wasi::load_volt,
 };
-use crate::buffer::language_id_from_path;
+use buffer::language_id_from_path;
 
 pub type PluginName = String;
 

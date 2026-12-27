@@ -1,3 +1,5 @@
+pub mod disk;
+
 use std::{
     borrow::Cow,
     fs,
@@ -8,16 +10,14 @@ use std::{
 };
 
 use anyhow::{Result, anyhow};
+use encoding::offset_utf8_to_utf16;
 use floem_editor_core::buffer::rope_text::CharIndicesJoin;
 use floem_rope::{RopeDelta, interval::IntervalBounds, rope::Rope};
-use language::encoding::offset_utf8_to_utf16;
 use lsp_types::*;
 use rpc::{
     buffer::BufferId,
     disk::{DiskStamp, Overwrite},
 };
-
-use crate::disk;
 
 /// How a save ended that got as far as the disk.
 #[derive(Debug, PartialEq)]
