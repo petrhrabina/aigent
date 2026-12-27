@@ -885,6 +885,12 @@ impl WindowTabData {
             OpenKeyboardShortcuts => {
                 self.main_split.open_keymap();
             }
+            OpenMarkdownPreview => {
+                self.main_split.open_markdown_preview(false);
+            }
+            OpenMarkdownPreviewToTheSide => {
+                self.main_split.open_markdown_preview(true);
+            }
             OpenKeyboardShortcutsFile => {
                 if let Some(path) = LapceConfig::keymaps_file() {
                     self.main_split.jump_to_location(

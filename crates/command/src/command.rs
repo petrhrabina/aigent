@@ -268,6 +268,14 @@ pub enum LapceWorkbenchCommand {
     #[strum(message = "Open Keyboard Shortcuts File")]
     OpenKeyboardShortcutsFile,
 
+    #[strum(serialize = "open_markdown_preview")]
+    #[strum(message = "Open Markdown Preview")]
+    OpenMarkdownPreview,
+
+    #[strum(serialize = "open_markdown_preview_to_the_side")]
+    #[strum(message = "Open Markdown Preview to the Side")]
+    OpenMarkdownPreviewToTheSide,
+
     #[strum(serialize = "open_log_file")]
     #[strum(message = "Open Log File")]
     OpenLogFile,

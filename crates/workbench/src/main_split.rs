@@ -528,6 +528,7 @@ impl MainSplitData {
             EditorTabChild::ThemeColorSettings(_) => None,
             EditorTabChild::Keymap(_) => None,
             EditorTabChild::Volt(_, _) => None,
+            EditorTabChild::MarkdownPreview(_, _) => None,
         }
     }
 
@@ -905,6 +906,7 @@ impl MainSplitData {
                         EditorTabChild::ThemeColorSettings(_) => true,
                         EditorTabChild::Keymap(_) => true,
                         EditorTabChild::Volt(_, _) => true,
+                        EditorTabChild::MarkdownPreview(_, _) => true,
                     };
 
                     if can_be_selected {
@@ -1163,6 +1165,7 @@ impl MainSplitData {
                         EditorTabChild::ThemeColorSettings(_) => {}
                         EditorTabChild::Keymap(_) => {}
                         EditorTabChild::Volt(_, _) => {}
+                        EditorTabChild::MarkdownPreview(_, _) => {}
                     }
                     (editor_tab_id, current_child.clone())
                 });
@@ -1238,6 +1241,7 @@ impl MainSplitData {
                 EditorTabChild::ThemeColorSettings(_) => {}
                 EditorTabChild::Keymap(_) => {}
                 EditorTabChild::Volt(_, _) => {}
+                EditorTabChild::MarkdownPreview(_, _) => {}
             }
 
             // Now loading the new child
@@ -1637,6 +1641,12 @@ impl MainSplitData {
             EditorTabChild::Volt(_, id) => {
                 EditorTabChild::Volt(VoltViewId::next(), id.to_owned())
             }
+            EditorTabChild::MarkdownPreview(_, source) => {
+                EditorTabChild::MarkdownPreview(
+                    app_types::id::MarkdownPreviewId::next(),
+                    source.to_owned(),
+                )
+            }
         };
 
         let editor_tab = {
@@ -1974,6 +1984,7 @@ impl MainSplitData {
             EditorTabChild::ThemeColorSettings(_) => None,
             EditorTabChild::Keymap(_) => None,
             EditorTabChild::Volt(_, _) => None,
+            EditorTabChild::MarkdownPreview(_, _) => None,
         }
     }
 
@@ -2203,6 +2214,7 @@ impl MainSplitData {
             EditorTabChild::ThemeColorSettings(_) => {}
             EditorTabChild::Keymap(_) => {}
             EditorTabChild::Volt(_, _) => {}
+            EditorTabChild::MarkdownPreview(_, _) => {}
         }
 
         if editor_tab_children_len == 0 {
@@ -2806,6 +2818,7 @@ impl MainSplitData {
             EditorTabChild::ThemeColorSettings(_) => {}
             EditorTabChild::Keymap(_) => {}
             EditorTabChild::Volt(_, _) => {}
+            EditorTabChild::MarkdownPreview(_, _) => {}
         }
         Some(())
     }

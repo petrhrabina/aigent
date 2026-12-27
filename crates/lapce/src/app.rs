@@ -1669,6 +1669,13 @@ fn editor_tab_content(
             EditorTabChild::Volt(_, id) => {
                 plugin_info_view(plugin.clone(), id).into_any()
             }
+            EditorTabChild::MarkdownPreview(_, source) => {
+                workbench::markdown_preview::markdown_preview_view(
+                    main_split.clone(),
+                    source,
+                )
+                .into_any()
+            }
         };
         let name = match &target {
             EditorTabChild::Editor(_) | EditorTabChild::DiffEditor(_) => None,
@@ -1678,6 +1685,7 @@ fn editor_tab_content(
             }
             EditorTabChild::Keymap(_) => Some("Keyboard Shortcuts".to_string()),
             EditorTabChild::Volt(_, id) => Some(id.name.clone()),
+            EditorTabChild::MarkdownPreview(_, source) => Some(source.title()),
         };
         let child = match name {
             Some(name) => focus_target_view(
