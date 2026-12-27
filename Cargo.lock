@@ -1322,6 +1322,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5c297a1c74b71ae29df00c3e22dd9534821d60eb9af5a0192823fa2acea70c2a"
 
 [[package]]
+name = "db"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "app_types",
+ "crossbeam-channel",
+ "floem",
+ "language",
+ "rpc",
+ "serde_json",
+ "sha2 0.10.8",
+ "strum",
+ "tracing 0.2.0",
+ "url",
+]
+
+[[package]]
 name = "debugger"
 version = "0.4.6"
 dependencies = [
@@ -3358,6 +3375,7 @@ dependencies = [
  "core-foundation-sys",
  "criterion",
  "crossbeam-channel",
+ "db",
  "debugger",
  "dmg",
  "find",

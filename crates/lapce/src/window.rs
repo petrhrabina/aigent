@@ -15,7 +15,7 @@ use crate::{
     app::AppCommand,
     command::{InternalCommand, WindowCommand},
     config::LapceConfig,
-    db::LapceDb,
+    db::{LapceDb, LapceDbExt},
     focus_target::FocusTarget,
     id::WindowTabId,
     keypress::EventRef,

@@ -81,7 +81,7 @@ use crate::{
         LapceConfig, color::LapceColor, icon::LapceIcons, ui::TabSeparatorHeight,
         watcher::ConfigWatcher,
     },
-    db::LapceDb,
+    db::{LapceDb, LapceDbExt},
     debug::RunDebugMode,
     editor::{
         diff::diff_show_more_section_view,

@@ -59,14 +59,7 @@ use lsp_types::{
     HoverContents, InlayHint, InlayHintLabel, InlineCompletionTriggerKind, Location,
     MarkedString, MarkupKind, Range, TextEdit,
 };
-use rpc::{
-    RpcError,
-    buffer::BufferId,
-    disk::{DiskStamp, Overwrite},
-    plugin::PluginId,
-    proxy::ProxyResponse,
-};
-use serde::{Deserialize, Serialize};
+use rpc::{RpcError, disk::Overwrite, plugin::PluginId, proxy::ProxyResponse};
 use view::StickyHeaderInfo;
 
 use self::completion::{
@@ -93,9 +86,7 @@ use crate::{
     inline_completion::{InlineCompletionItem, InlineCompletionStatus},
     keypress::{KeyPressFocus, condition::Condition},
     lsp::path_from_url,
-    main_split::{
-        Editors, MainSplitData, SplitDirection, SplitMoveDirection, UnsavedText,
-    },
+    main_split::{Editors, SplitDirection, SplitMoveDirection},
     markdown::{
         MarkdownContent, from_marked_string, from_plaintext, parse_markdown,
     },
@@ -118,112 +109,13 @@ pub mod diff_rows;
 pub mod diff_scroll;
 pub mod first_line;
 pub mod gutter;
-pub use app_types::editor_location as location;
+pub use app_types::{editor_location as location, session::EditorInfo};
 pub mod view;
 
 #[derive(Clone, Debug)]
 pub enum InlineFindDirection {
     Left,
     Right,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-pub struct EditorInfo {
-    pub content: DocContent,
-    pub unsaved: Option<String>,
-    /// Whether the file had been on disk when the session was stored.
-    #[serde(default)]
-    pub was_on_disk: bool,
-    /// What was on disk when the unsaved text was read from it or last saved.
-    #[serde(default)]
-    pub text_from: Option<DiskStamp>,
-    pub offset: usize,
-    pub scroll_offset: (f64, f64),
-    pub confirmed: Option<bool>,
-}
-
-impl EditorInfo {
-    pub fn to_data(
-        &self,
-        data: MainSplitData,
-        editor_tab_id: EditorTabId,
-    ) -> EditorId {
-        let editors = &data.editors;
-        let common = data.common.clone();
-        match &self.content {
-            DocContent::File { path, .. } => {
-                let unsaved = self.unsaved.clone().map(|text| UnsavedText {
-                    text,
-                    was_on_disk: self.was_on_disk,
-                    text_from: self.text_from.clone(),
-                });
-                let (doc, _) = data.get_doc(path.clone(), unsaved);
-                let editor = editors.make_from_doc(
-                    data.scope,
-                    doc,
-                    Some(editor_tab_id),
-                    None,
-                    None,
-                    common,
-                );
-                if let Some(confirmed) = self.confirmed {
-                    editor.confirmed.set(confirmed);
-                }
-                editor.go_to_location(
-                    EditorLocation {
-                        path: path.clone(),
-                        position: Some(EditorPosition::Offset(self.offset)),
-                        scroll_offset: Some(Vec2::new(
-                            self.scroll_offset.0,
-                            self.scroll_offset.1,
-                        )),
-                        ignore_unconfirmed: false,
-                        same_editor_tab: false,
-                    },
-                    None,
-                );
-
-                editor.id()
-            }
-            DocContent::Local => editors.new_local(data.scope, common),
-            DocContent::History(_) => editors.new_local(data.scope, common),
-            DocContent::Scratch { name, .. } => {
-                let doc = data
-                    .scratch_docs
-                    .try_update(|scratch_docs| {
-                        if let Some(doc) = scratch_docs.get(name) {
-                            return doc.clone();
-                        }
-                        let content = DocContent::Scratch {
-                            id: BufferId::next(),
-                            name: name.to_string(),
-                        };
-                        let doc = Doc::new_content(
-                            data.scope,
-                            content,
-                            data.editors,
-                            data.common.clone(),
-                        );
-                        let doc = Rc::new(doc);
-                        if let Some(unsaved) = &self.unsaved {
-                            doc.reload(Rope::from(unsaved), false);
-                        }
-                        scratch_docs.insert(name.to_string(), doc.clone());
-                        doc
-                    })
-                    .unwrap();
-
-                editors.new_from_doc(
-                    data.scope,
-                    doc,
-                    Some(editor_tab_id),
-                    None,
-                    None,
-                    common,
-                )
-            }
-        }
-    }
 }
 
 #[derive(Clone)]

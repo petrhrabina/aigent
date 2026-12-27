@@ -4,19 +4,22 @@ use std::{
     sync::Arc,
 };
 
-pub use app_types::editor_tab::EditorTabChild;
+pub use app_types::{
+    editor_tab::EditorTabChild,
+    session::{EditorTabChildInfo, EditorTabInfo},
+};
 use floem::{
     peniko::{
         Color,
-        kurbo::{Point, Rect},
+        kurbo::{Point, Rect, Vec2},
     },
     reactive::{
         Memo, ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith,
     },
     views::editor::id::EditorId,
 };
-use rpc::plugin::VoltID;
-use serde::{Deserialize, Serialize};
+use floem_rope::Rope;
+use rpc::{buffer::BufferId, plugin::VoltID};
 
 use crate::{
     config::{LapceConfig, color::LapceColor, icon::LapceIcons},
@@ -24,29 +27,28 @@ use crate::{
     editor::{
         EditorData, EditorInfo,
         diff::{DiffEditorData, DiffEditorInfo},
-        location::EditorLocation,
+        location::{EditorLocation, EditorPosition},
     },
     id::{
         DiffEditorId, EditorTabId, KeymapId, SettingsId, SplitId,
         ThemeColorSettingsId, VoltViewId,
     },
-    main_split::{Editors, MainSplitData},
+    main_split::{Editors, MainSplitData, UnsavedText},
     plugin::PluginData,
     window_tab::WindowTabData,
 };
 
-#[derive(Clone, Serialize, Deserialize)]
-pub enum EditorTabChildInfo {
-    Editor(EditorInfo),
-    DiffEditor(DiffEditorInfo),
-    Settings,
-    ThemeColorSettings,
-    Keymap,
-    Volt(VoltID),
+/// Makes the tab a stored [`EditorTabChildInfo`] describes.
+pub trait EditorTabChildInfoExt {
+    fn to_data(
+        &self,
+        data: MainSplitData,
+        editor_tab_id: EditorTabId,
+    ) -> EditorTabChild;
 }
 
-impl EditorTabChildInfo {
-    pub fn to_data(
+impl EditorTabChildInfoExt for EditorTabChildInfo {
+    fn to_data(
         &self,
         data: MainSplitData,
         editor_tab_id: EditorTabId,
@@ -74,15 +76,17 @@ impl EditorTabChildInfo {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-pub struct EditorTabInfo {
-    pub active: usize,
-    pub is_focus: bool,
-    pub children: Vec<EditorTabChildInfo>,
+/// Makes the editor tab a stored [`EditorTabInfo`] describes.
+pub trait EditorTabInfoExt {
+    fn to_data(
+        &self,
+        data: MainSplitData,
+        split: SplitId,
+    ) -> RwSignal<EditorTabData>;
 }
 
-impl EditorTabInfo {
-    pub fn to_data(
+impl EditorTabInfoExt for EditorTabInfo {
+    fn to_data(
         &self,
         data: MainSplitData,
         split: SplitId,
@@ -120,6 +124,168 @@ impl EditorTabInfo {
             editor_tabs.insert(editor_tab_id, editor_tab_data);
         });
         editor_tab_data
+    }
+}
+
+/// Makes the editor a stored [`EditorInfo`] describes.
+pub trait EditorInfoExt {
+    fn to_data(&self, data: MainSplitData, editor_tab_id: EditorTabId) -> EditorId;
+}
+
+impl EditorInfoExt for EditorInfo {
+    fn to_data(&self, data: MainSplitData, editor_tab_id: EditorTabId) -> EditorId {
+        let editors = &data.editors;
+        let common = data.common.clone();
+        match &self.content {
+            DocContent::File { path, .. } => {
+                let unsaved = self.unsaved.clone().map(|text| UnsavedText {
+                    text,
+                    was_on_disk: self.was_on_disk,
+                    text_from: self.text_from.clone(),
+                });
+                let (doc, _) = data.get_doc(path.clone(), unsaved);
+                let editor = editors.make_from_doc(
+                    data.scope,
+                    doc,
+                    Some(editor_tab_id),
+                    None,
+                    None,
+                    common,
+                );
+                if let Some(confirmed) = self.confirmed {
+                    editor.confirmed.set(confirmed);
+                }
+                editor.go_to_location(
+                    EditorLocation {
+                        path: path.clone(),
+                        position: Some(EditorPosition::Offset(self.offset)),
+                        scroll_offset: Some(Vec2::new(
+                            self.scroll_offset.0,
+                            self.scroll_offset.1,
+                        )),
+                        ignore_unconfirmed: false,
+                        same_editor_tab: false,
+                    },
+                    None,
+                );
+
+                editor.id()
+            }
+            DocContent::Local => editors.new_local(data.scope, common),
+            DocContent::History(_) => editors.new_local(data.scope, common),
+            DocContent::Scratch { name, .. } => {
+                let doc = data
+                    .scratch_docs
+                    .try_update(|scratch_docs| {
+                        if let Some(doc) = scratch_docs.get(name) {
+                            return doc.clone();
+                        }
+                        let content = DocContent::Scratch {
+                            id: BufferId::next(),
+                            name: name.to_string(),
+                        };
+                        let doc = Doc::new_content(
+                            data.scope,
+                            content,
+                            data.editors,
+                            data.common.clone(),
+                        );
+                        let doc = Rc::new(doc);
+                        if let Some(unsaved) = &self.unsaved {
+                            doc.reload(Rope::from(unsaved), false);
+                        }
+                        scratch_docs.insert(name.to_string(), doc.clone());
+                        doc
+                    })
+                    .unwrap();
+
+                editors.new_from_doc(
+                    data.scope,
+                    doc,
+                    Some(editor_tab_id),
+                    None,
+                    None,
+                    common,
+                )
+            }
+        }
+    }
+}
+
+/// Makes the diff editor a stored [`DiffEditorInfo`] describes.
+pub trait DiffEditorInfoExt {
+    fn to_data(
+        &self,
+        data: MainSplitData,
+        editor_tab_id: EditorTabId,
+    ) -> DiffEditorData;
+}
+
+impl DiffEditorInfoExt for DiffEditorInfo {
+    fn to_data(
+        &self,
+        data: MainSplitData,
+        editor_tab_id: EditorTabId,
+    ) -> DiffEditorData {
+        let cx = data.scope;
+
+        let diff_editor_id = DiffEditorId::next();
+
+        let new_doc = {
+            let data = data.clone();
+            let common = data.common.clone();
+            move |content: &DocContent| match content {
+                DocContent::File { path, .. } => {
+                    let (doc, _) = data.get_doc(path.clone(), None);
+                    doc
+                }
+                DocContent::Local => {
+                    Rc::new(Doc::new_local(cx, data.editors, common.clone()))
+                }
+                DocContent::History(history) => Doc::of_the_head(
+                    cx,
+                    history.path.clone(),
+                    data.editors,
+                    common.clone(),
+                ),
+                DocContent::Scratch { name, .. } => {
+                    let doc_content = DocContent::Scratch {
+                        id: BufferId::next(),
+                        name: name.to_string(),
+                    };
+                    let doc = Doc::new_content(
+                        cx,
+                        doc_content,
+                        data.editors,
+                        common.clone(),
+                    );
+                    let doc = Rc::new(doc);
+                    data.scratch_docs.update(|scratch_docs| {
+                        scratch_docs.insert(name.to_string(), doc.clone());
+                    });
+                    doc
+                }
+            }
+        };
+
+        let left_doc = new_doc(&self.left_content);
+        let right_doc = new_doc(&self.right_content);
+
+        let diff_editor_data = DiffEditorData::new(
+            cx,
+            diff_editor_id,
+            editor_tab_id,
+            left_doc,
+            right_doc,
+            data.editors,
+            data.common.clone(),
+        );
+
+        data.diff_editors.update(|diff_editors| {
+            diff_editors.insert(diff_editor_id, diff_editor_data.clone());
+        });
+
+        diff_editor_data
     }
 }
 

@@ -54,6 +54,7 @@ use serde_json::Value;
 use tracing::{Level, debug, error, event};
 
 use crate::editor::completion::CompletionDataExt;
+use crate::main_split::SplitInfoExt;
 use crate::{
     about::AboutData,
     alert::{AlertBoxData, AlertButton},

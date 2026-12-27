@@ -10,6 +10,7 @@ pub mod id;
 pub mod listener;
 pub mod lsp;
 pub mod panel;
+pub mod session;
 pub mod split;
 pub mod tracing;
 pub mod update;

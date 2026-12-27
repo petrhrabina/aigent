@@ -6,7 +6,10 @@ use std::{
     time::Duration,
 };
 
-pub use app_types::split::{SplitDirection, SplitMoveDirection, TabCloseKind};
+pub use app_types::{
+    session::{SplitContentInfo, SplitInfo},
+    split::{SplitDirection, SplitMoveDirection, TabCloseKind},
+};
 use floem::{
     Timer,
     file::{FileDialog, FileInfo},
@@ -34,10 +37,10 @@ use rpc::{
     plugin::{PluginId, VoltID},
     proxy::ProxyResponse,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tracing::{Level, event};
 
+use crate::editor_tab::EditorTabInfoExt;
 use crate::{
     alert::AlertButton,
     code_lens::CodeLensData,
@@ -49,9 +52,7 @@ use crate::{
         diff::DiffEditorData,
         location::{EditorLocation, EditorPosition},
     },
-    editor_tab::{
-        EditorTabChild, EditorTabChildSource, EditorTabData, EditorTabInfo,
-    },
+    editor_tab::{EditorTabChild, EditorTabChildSource, EditorTabData},
     focus_target::FocusTarget,
     id::{
         DiffEditorId, EditorTabId, KeymapId, SettingsId, SplitId,
@@ -115,14 +116,18 @@ pub struct SplitData {
     pub layout_rect: Rect,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-pub struct SplitInfo {
-    pub children: Vec<SplitContentInfo>,
-    pub direction: SplitDirection,
+/// Makes the split a stored [`SplitInfo`] describes.
+pub trait SplitInfoExt {
+    fn to_data(
+        &self,
+        data: MainSplitData,
+        parent_split: Option<SplitId>,
+        split_id: SplitId,
+    ) -> RwSignal<SplitData>;
 }
 
-impl SplitInfo {
-    pub fn to_data(
+impl SplitInfoExt for SplitInfo {
+    fn to_data(
         &self,
         data: MainSplitData,
         parent_split: Option<SplitId>,
@@ -157,18 +162,13 @@ impl SplitInfo {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-pub enum SplitContentInfo {
-    EditorTab(EditorTabInfo),
-    Split(SplitInfo),
+/// Makes the split or the editor tab a stored [`SplitContentInfo`] describes.
+pub trait SplitContentInfoExt {
+    fn to_data(&self, data: MainSplitData, parent_split: SplitId) -> SplitContent;
 }
 
-impl SplitContentInfo {
-    pub fn to_data(
-        &self,
-        data: MainSplitData,
-        parent_split: SplitId,
-    ) -> SplitContent {
+impl SplitContentInfoExt for SplitContentInfo {
+    fn to_data(&self, data: MainSplitData, parent_split: SplitId) -> SplitContent {
         match &self {
             SplitContentInfo::EditorTab(tab_info) => {
                 let tab_data = tab_info.to_data(data, parent_split);

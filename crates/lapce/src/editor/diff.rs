@@ -31,7 +31,6 @@ use language::{
     cursor::{Cursor, CursorAffinity, CursorMode},
 };
 use rpc::buffer::BufferId;
-use serde::{Deserialize, Serialize};
 
 use super::{
     EditorData, EditorViewKind,
@@ -45,13 +44,14 @@ use super::{
 };
 use crate::{
     config::{color::LapceColor, icon::LapceIcons},
-    doc::{Doc, DocContent},
+    doc::Doc,
     id::{DiffEditorId, EditorTabId},
     keyed_stack::keyed_stack,
-    main_split::{Editors, MainSplitData},
+    main_split::Editors,
     wave::wave_box,
     window_tab::CommonData,
 };
+pub use app_types::session::DiffEditorInfo;
 
 /// What an editor knows of the diff it is a side of.
 #[derive(Clone)]
@@ -64,80 +64,6 @@ pub struct DiffInfo {
 impl DiffInfo {
     pub fn side(&self) -> Side {
         Side::right(self.is_right)
-    }
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-pub struct DiffEditorInfo {
-    pub left_content: DocContent,
-    pub right_content: DocContent,
-}
-
-impl DiffEditorInfo {
-    pub fn to_data(
-        &self,
-        data: MainSplitData,
-        editor_tab_id: EditorTabId,
-    ) -> DiffEditorData {
-        let cx = data.scope;
-
-        let diff_editor_id = DiffEditorId::next();
-
-        let new_doc = {
-            let data = data.clone();
-            let common = data.common.clone();
-            move |content: &DocContent| match content {
-                DocContent::File { path, .. } => {
-                    let (doc, _) = data.get_doc(path.clone(), None);
-                    doc
-                }
-                DocContent::Local => {
-                    Rc::new(Doc::new_local(cx, data.editors, common.clone()))
-                }
-                DocContent::History(history) => Doc::of_the_head(
-                    cx,
-                    history.path.clone(),
-                    data.editors,
-                    common.clone(),
-                ),
-                DocContent::Scratch { name, .. } => {
-                    let doc_content = DocContent::Scratch {
-                        id: BufferId::next(),
-                        name: name.to_string(),
-                    };
-                    let doc = Doc::new_content(
-                        cx,
-                        doc_content,
-                        data.editors,
-                        common.clone(),
-                    );
-                    let doc = Rc::new(doc);
-                    data.scratch_docs.update(|scratch_docs| {
-                        scratch_docs.insert(name.to_string(), doc.clone());
-                    });
-                    doc
-                }
-            }
-        };
-
-        let left_doc = new_doc(&self.left_content);
-        let right_doc = new_doc(&self.right_content);
-
-        let diff_editor_data = DiffEditorData::new(
-            cx,
-            diff_editor_id,
-            editor_tab_id,
-            left_doc,
-            right_doc,
-            data.editors,
-            data.common.clone(),
-        );
-
-        data.diff_editors.update(|diff_editors| {
-            diff_editors.insert(diff_editor_id, diff_editor_data.clone());
-        });
-
-        diff_editor_data
     }
 }
 

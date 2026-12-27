@@ -17,6 +17,7 @@ app_types  = { path = "crates/app_types" }
 command    = { path = "crates/command" }
 common     = { path = "crates/common" }
 completion = { path = "crates/completion" }
+db         = { path = "crates/db" }
 debugger   = { path = "crates/debugger" }
 find       = { path = "crates/find" }
 keypress   = { path = "crates/keypress" }
