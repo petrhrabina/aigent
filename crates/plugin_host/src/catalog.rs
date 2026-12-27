@@ -215,6 +215,10 @@ impl PluginCatalog {
                 && (but_by.is_none() || plugin.spawned_by != but_by)
         };
         let plugins: Vec<_> = self.plugins.extract_if(of_volt).collect();
+        // Ending the plugin can end a server it has started before that server's turn comes.
+        for (_, plugin) in &plugins {
+            plugin.stop_is_asked();
+        }
         for (_, plugin) in plugins {
             self.end(plugin);
         }
@@ -222,6 +226,8 @@ impl PluginCatalog {
 
     fn end(&mut self, plugin: PluginServerRpcHandler) {
         self.ended.insert(plugin.plugin_id);
+        // A server may exit as soon as it reads the request below, before `shutdown` is called.
+        plugin.stop_is_asked();
         // Without this request the thread that a plugin runs on would wait for the next message.
         plugin.server_request_async(
             lsp_types::request::Shutdown::METHOD,

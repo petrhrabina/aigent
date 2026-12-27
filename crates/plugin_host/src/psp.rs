@@ -530,6 +530,12 @@ impl PluginServerRpcHandler {
         self.stop_asked.load(Ordering::SeqCst)
     }
 
+    /// Marks the stop that follows as asked for by Lapce, so that it is not logged as a failure.
+    /// For what makes the server exit before [`Self::shutdown`] is called.
+    pub fn stop_is_asked(&self) {
+        self.stop_asked.store(true, Ordering::SeqCst);
+    }
+
     pub fn shutdown(&self) {
         self.stop_asked.store(true, Ordering::SeqCst);
         // to kill lsp
