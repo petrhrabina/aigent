@@ -13,6 +13,13 @@ env:
 vars:
   # Stejný překlad jako v CI: profil ci, všechny cíle včetně UI testů.
   CI_BUILD: --profile ci --workspace --all-targets --features lapce/test-support
+  # Balíček pro macOS.
+  RELEASE_DIR: target/release-lto
+  MAC_DIR: '{{.RELEASE_DIR}}/macos'
+  MAC_APP: '{{.MAC_DIR}}/Lapce.app'
+  # Čím se podepisuje. Výchozí "-" je podpis ad hoc bez certifikátu, pro vydání zadej otisk
+  # certifikátu Developer ID: task mac:dmg CODESIGN_IDENTITY=otisk
+  CODESIGN_IDENTITY: '-'
 
 tasks:
   default:
@@ -137,6 +144,82 @@ tasks:
   prune:
     desc: Smaže lokální větve a worktree, jejichž PR je sloučený
     cmd: sh .github/scripts/prune-merged.sh
+
+  deps:ubuntu:
+    desc: Nainstaluje knihovny pro překlad na Ubuntu (přes sudo)
+    platforms: [linux]
+    cmds:
+      - sudo apt-get update -y
+      - >-
+        sudo apt-get install -y clang libfontconfig-dev libxkbcommon-x11-dev pkg-config
+        libvulkan-dev libgtk-3-dev libwayland-dev xorg-dev libxcb-shape0-dev libxcb-xfixes0-dev
+
+  mac:binary:
+    desc: 'Přeloží vydání pro macOS do target/release-lto: task mac:binary [UNIVERSAL=true]'
+    summary: |
+      UNIVERSAL=true přeloží pro Intel i Apple Silicon, spojí oba do jedné binárky a podepíše ji.
+      Potřebuje oba cíle: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+    platforms: [darwin]
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '10.11'
+    cmds:
+      - cmd: cargo build -p lapce -p proxy --profile release-lto
+        if: '[ "{{.UNIVERSAL}}" != true ]'
+      - for: [x86_64-apple-darwin, aarch64-apple-darwin]
+        cmd: cargo build -p lapce -p proxy --profile release-lto --target={{.ITEM}}
+        if: '[ "{{.UNIVERSAL}}" = true ]'
+      - cmd: >-
+          lipo target/x86_64-apple-darwin/release-lto/lapce
+          target/aarch64-apple-darwin/release-lto/lapce
+          -create -output {{.RELEASE_DIR}}/lapce
+        if: '[ "{{.UNIVERSAL}}" = true ]'
+      - task: mac:sign
+        vars:
+          FILE: '{{.RELEASE_DIR}}/lapce'
+          SKIP: '{{if eq .UNIVERSAL "true"}}false{{else}}true{{end}}'
+
+  mac:app:
+    desc: 'Sestaví podepsaný Lapce.app do target/release-lto/macos: task mac:app [UNIVERSAL=true]'
+    platforms: [darwin]
+    cmds:
+      - task: mac:binary
+      - mkdir -p {{.MAC_APP}}/Contents/MacOS {{.MAC_APP}}/Contents/Resources
+      - cp -fRp extra/macos/Lapce.app {{.MAC_DIR}}
+      - cp -fp {{.RELEASE_DIR}}/lapce {{.MAC_APP}}/Contents/MacOS
+      - touch -r {{.RELEASE_DIR}}/lapce {{.MAC_APP}}
+      - xattr -c {{.MAC_APP}}/Contents/Info.plist
+      - xattr -c {{.MAC_APP}}/Contents/Resources/lapce.icns
+      - task: mac:sign
+        vars:
+          FILE: '{{.MAC_APP}}'
+
+  mac:dmg:
+    desc: 'Zabalí Lapce.app do podepsaného Lapce.dmg: task mac:dmg [UNIVERSAL=true]'
+    platforms: [darwin]
+    cmds:
+      - task: mac:app
+      - ln -sf /Applications {{.MAC_DIR}}/Applications
+      - hdiutil create {{.MAC_DIR}}/Lapce.dmg -volname Lapce -fs HFS+ -srcfolder {{.MAC_DIR}} -ov -format UDZO
+      - task: mac:sign
+        vars:
+          FILE: '{{.MAC_DIR}}/Lapce.dmg'
+
+  mac:install:
+    desc: 'Sestaví Lapce.dmg a otevře ho: task mac:install [UNIVERSAL=true]'
+    platforms: [darwin]
+    cmds:
+      - task: mac:dmg
+      - open {{.MAC_DIR}}/Lapce.dmg
+
+  mac:sign:
+    internal: true
+    requires:
+      vars: [FILE]
+    cmds:
+      - cmd: >-
+          /usr/bin/codesign -vvv --deep --entitlements extra/entitlements.plist --strict
+          --options=runtime --force -s {{.CODESIGN_IDENTITY}} {{.FILE}}
+        if: '[ "{{.SKIP}}" != true ]'
 
   sync:
     desc: Stáhne novinky z lapce/lapce do aktuální větve (jen fast-forward)

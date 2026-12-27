@@ -41,8 +41,11 @@ jobs:
       - name: Spell Check Repo
         uses: crate-ci/typos@02ea592e44b3a53c302f697cddca7641cd051c3d
 
+      - name: Install Task
+        uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+
       - name: Install dependencies
-        run: sudo make ubuntu-deps
+        run: task deps:ubuntu
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
@@ -63,8 +66,11 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
 
+      - name: Install Task
+        uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+
       - name: Install dependencies
-        run: sudo make ubuntu-deps
+        run: task deps:ubuntu
 
       - name: Update toolchain
         run: rustup update --no-self-update
