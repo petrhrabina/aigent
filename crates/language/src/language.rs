@@ -1,6 +1,5 @@
 #![allow(clippy::manual_clamp)]
 
-pub mod directory;
 pub mod encoding;
 // This file is the crate root, so the module of the same name cannot be `src/language.rs`.
 #[path = "language/mod.rs"]
@@ -16,3 +15,4 @@ pub use floem_editor_core::*;
 // Kept for the crates that still name these by their old paths. To be removed once they name
 // the crates themselves.
 pub use meta;
+pub use paths as directory;
