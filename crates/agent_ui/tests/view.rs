@@ -384,7 +384,7 @@ fn escape_in_the_panel_cancels_the_turn() {
 #[test]
 fn streamed_text_is_written_once_per_interval() {
     let mut panel = Panel::running();
-    panel.update(message("Hel"));
+    panel.update(message("Hello"));
     let EntryKind::Assistant(content) =
         panel.data.entries.get_untracked()[1].kind.clone()
     else {
@@ -398,7 +398,7 @@ fn streamed_text_is_written_once_per_interval() {
     });
     assert_eq!(writes.get_untracked(), 1, "the effect's first run");
 
-    for chunk in ["lo", " wor", "ld"] {
+    for chunk in [" wo", "r", "ld"] {
         panel.update(message(chunk));
     }
     panel.harness.settle().unwrap();

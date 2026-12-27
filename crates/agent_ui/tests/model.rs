@@ -249,7 +249,7 @@ fn send_is_refused_when_the_agent_is_not_ready() {
 #[test]
 fn chunks_are_coalesced_into_one_message() {
     let fixture = Fixture::running();
-    for text in ["Hel", "lo ", "world"] {
+    for text in ["Hello", " ", "world"] {
         fixture.update(message(text));
     }
     assert_eq!(
