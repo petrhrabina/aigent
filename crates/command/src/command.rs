@@ -105,6 +105,20 @@ fn is_for_vim(command: &EditCommand) -> bool {
     )
 }
 
+/// The commands of the library that take the next character, which only its Vim modes give them.
+fn waits_for_a_character(command: &FocusCommand) -> bool {
+    use FocusCommand::*;
+    matches!(
+        command,
+        InlineFindLeft
+            | InlineFindRight
+            | RepeatLastInlineFind
+            | OnScreenFind
+            | CreateMark
+            | GoToMark
+    )
+}
+
 pub fn lapce_internal_commands() -> IndexMap<String, LapceCommand> {
     let mut commands = IndexMap::new();
 
@@ -140,7 +154,7 @@ pub fn lapce_internal_commands() -> IndexMap<String, LapceCommand> {
         commands.insert(c.to_string(), command);
     }
 
-    for c in FocusCommand::iter() {
+    for c in FocusCommand::iter().filter(|c| !waits_for_a_character(c)) {
         let command = LapceCommand {
             kind: CommandKind::Focus(c.clone()),
             data: None,

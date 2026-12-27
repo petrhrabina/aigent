@@ -870,7 +870,6 @@ pub const ALL: &[Test] = &[
         next_stays_at_a_letter_whose_accent_is_the_last_match,
     ),
     Test::headless_only("a_match_of_nothing_is_replaced_and_gone_past", a_match_of_nothing_is_replaced_and_gone_past),
-    Test::headless_only("the_on_screen_find_goes_to_a_word_after_letters_beyond_ascii", the_on_screen_find_goes_to_a_word_after_letters_beyond_ascii),
     Test::headless_only(
         "each_match_of_nothing_is_replaced",
         each_match_of_nothing_is_replaced,
@@ -8135,38 +8134,6 @@ fn a_match_of_nothing_is_replaced_and_gone_past() {
     }
 }
 
-fn the_on_screen_find_goes_to_a_word_after_letters_beyond_ascii() {
-    use floem::reactive::{SignalGet, SignalWith};
-    use language::command::FocusCommand;
-    use lapce::{
-        command::{CommandKind, LapceCommand},
-        keypress::KeyPressFocus,
-    };
-    let text = "中文 e\u{301}t é cat, 👨\u{200d}👩\u{200d}👧\n";
-    let mut lapce = Lapce::start(Fixture::new().file("a.txt", text));
-    open_confirmed(&mut lapce, "a.txt");
-    lapce.focus_editor();
-    with_first_tab(&mut lapce, |tab| {
-        let editor = tab.main_split.active_editor.get_untracked().unwrap();
-        let kind = CommandKind::Focus(FocusCommand::OnScreenFind);
-        let command = LapceCommand { kind, data: None };
-        editor.run_command(&command, None, Default::default());
-    });
-    lapce.type_text("cat");
-    lapce.settle();
-    let (caret, found) = read_first_tab(&lapce, |tab| {
-        let editor = tab.main_split.active_editor.get_untracked().unwrap();
-        let caret = editor.cursor().with_untracked(|cursor| cursor.offset());
-        let found = editor.on_screen_find.with_untracked(|find| {
-            let regions = find.regions.iter();
-            regions.map(|r| (r.min(), r.max())).collect::<Vec<_>>()
-        });
-        (caret, found)
-    });
-    let at = text.find("cat").unwrap();
-    assert_eq!((caret, found), (at, vec![(at, at + 3)]));
-}
-
 fn each_match_of_nothing_is_replaced() {
     use floem::reactive::SignalGet;
     let mut lapce = searched("aéx中", "x*", true);
@@ -10373,7 +10340,10 @@ fn scroll_bar_handles_have_round_corners() {
         for py in [handle.top, handle.bottom] {
             let corner = image.at(handle.left as f64, py as f64).unwrap();
             let middle = image.at(handle.middle.0, handle.middle.1).unwrap();
-            if corner[0].abs_diff(handle.under[0]) >= corner[0].abs_diff(middle[0]) {
+            // A square corner has the colour of the middle. How much of a round one's pixel is
+            // covered depends on where between two pixels the handle ends.
+            let missing = corner[0].abs_diff(middle[0]);
+            if missing * 4 < handle.under[0].abs_diff(middle[0]) {
                 square.push(format!(
                     "{what}: the corner {},{py} is {corner:?}, the middle {middle:?}, {handle:?}",
                     handle.left

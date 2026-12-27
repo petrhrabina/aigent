@@ -1638,7 +1638,6 @@ dependencies = [
  "keypress",
  "language",
  "lsp-types",
- "nucleo",
  "once_cell",
  "rayon",
  "rpc",
