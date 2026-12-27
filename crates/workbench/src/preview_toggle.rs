@@ -43,7 +43,7 @@ impl Place {
 /// The preview source of the document `editor` shows. Tracked.
 fn source_of(editor: &EditorData) -> Option<MarkdownPreviewSource> {
     let doc: Rc<Doc> = editor.doc_signal().get();
-    let language = doc.syntax().with(|syntax| syntax.language);
+    let language = doc.language().get();
     doc.content
         .with(|content| preview_source(content, language))
 }
