@@ -7,7 +7,7 @@
 
 use std::{ops::Range, rc::Rc};
 
-use markdown::{Image, Inline, Link};
+use markdown::{Image, Inline, Link, TextStyle};
 
 use crate::key::FootnoteNumbers;
 
@@ -24,8 +24,12 @@ pub struct InlineStyle {
     pub code: bool,
     /// Inline math, shown as its source in monospace.
     pub math: bool,
-    /// Raw inline HTML, shown dim in monospace.
-    pub html: bool,
+    /// Inside `<u>` or `<ins>`.
+    pub underline: bool,
+    /// Inside `<mark>`.
+    pub highlight: bool,
+    /// Inside `<small>`, `<sub>` or `<sup>`.
+    pub small: bool,
     /// A footnote reference marker.
     pub footnote: bool,
     /// Index into [`InlineText::links`] of the link the run belongs to.
@@ -278,13 +282,15 @@ impl Flattener<'_> {
                         ..style
                     },
                 ),
-                Inline::Html(html) => self.current.push(
-                    html,
-                    InlineStyle {
-                        html: true,
-                        ..style
-                    },
-                ),
+                Inline::Styled(look, children) => {
+                    let mut style = style;
+                    match look {
+                        TextStyle::Underline => style.underline = true,
+                        TextStyle::Highlight => style.highlight = true,
+                        TextStyle::Small => style.small = true,
+                    }
+                    self.walk(children, style, link);
+                }
                 Inline::SoftBreak => self.current.push(" ", style),
                 Inline::HardBreak => self.current.push("\n", style),
                 Inline::Link(target) => {
@@ -326,7 +332,9 @@ impl Flattener<'_> {
     }
 
     fn push_image(&mut self, image: InlineImage) {
+        // A line break between two images puts them in two rows.
         if self.current.is_blank()
+            && !self.current.text.contains('\n')
             && let Some(Segment::Images(images)) = self.segments.last_mut()
         {
             self.current = InlineText::default();

@@ -6,8 +6,12 @@
 //! from in the source ([`SourceSpan`]), so a preview can scroll to the block
 //! for an editor line and back.
 //!
+//! HTML in the document becomes the same blocks and inlines as Markdown
+//! syntax does, as far as the model has a place for it.
+//!
 //! The crate is a pure library: no UI, no I/O.
 
+mod html;
 mod link;
 mod model;
 mod parser;
@@ -21,9 +25,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 pub use link::{LinkTarget, classify_link};
 pub(crate) use model::plain_text;
 pub use model::{
-    AlertKind, Alignment, Block, BlockKind, BlockQuote, CodeBlock,
-    FootnoteDefinition, Heading, Image, Inline, Link, List, ListItem,
+    AlertKind, Aligned, Alignment, Block, BlockKind, BlockQuote, CodeBlock, Details,
+    FootnoteDefinition, Heading, Image, Inline, Length, Link, List, ListItem,
     MermaidDiagram, Metadata, MetadataKind, SourceSpan, Table, TableCell, TableRow,
+    TextStyle,
 };
 
 use parser::LineIndex;
@@ -38,6 +43,8 @@ pub struct Document {
     /// The top-level blocks in document order.
     pub blocks: Vec<Block>,
     line_count: usize,
+    /// The ids and names of HTML elements with the line each is on.
+    html_anchors: Vec<(String, usize)>,
 }
 
 /// A heading as listed by [`Document::outline`].
@@ -81,7 +88,10 @@ impl BlockEntry<'_> {
 ///
 /// Enabled syntax: CommonMark plus tables, footnotes, strikethrough, task
 /// lists, heading attributes, GFM alerts, math (`$...$`, `$$...$$`) and
-/// YAML/TOML front matter.
+/// YAML/TOML front matter. HTML elements become the blocks and inlines that
+/// Markdown syntax gives, or [`BlockKind::Aligned`], [`BlockKind::Details`] and
+/// [`Inline::Styled`]; comments, scripts and styles are left out, and a tag
+/// that HTML does not have stays as text.
 ///
 /// Never panics: should the underlying parser fail on some input, the failure
 /// is logged and the whole source is returned as a single paragraph of plain
@@ -89,12 +99,12 @@ impl BlockEntry<'_> {
 pub fn parse(source: &str) -> Document {
     let lines = LineIndex::new(source);
     let line_count = lines.line_count(source.len());
-    let blocks = match catch_unwind(AssertUnwindSafe(|| {
+    let (blocks, html_anchors) = match catch_unwind(AssertUnwindSafe(|| {
         parser::build(source, &lines)
     })) {
-        Ok(mut blocks) => {
+        Ok((mut blocks, html_anchors)) => {
             slug::assign_anchors(&mut blocks);
-            blocks
+            (blocks, html_anchors)
         }
         Err(panic) => {
             let message = panic
@@ -106,10 +116,14 @@ pub fn parse(source: &str) -> Document {
                 source_len = source.len(),
                 "markdown parser panicked, showing source as plain text: {message}"
             );
-            fallback_blocks(source, line_count)
+            (fallback_blocks(source, line_count), Vec::new())
         }
     };
-    Document { blocks, line_count }
+    Document {
+        blocks,
+        line_count,
+        html_anchors,
+    }
 }
 
 /// The document shown when parsing failed: the source as one plain paragraph.
@@ -218,7 +232,25 @@ impl Document {
             .collect()
     }
 
-    /// Finds the heading an in-document link points at.
+    /// The path of the innermost block at the 0-based `line`, or of the first
+    /// one after it: what an anchor written on that line stands in front of.
+    fn block_from_line(&self, line: usize) -> Option<BlockPath> {
+        let mut path = BlockPath::new();
+        let mut blocks: &[Block] = &self.blocks;
+        while let Some(index) =
+            blocks.iter().position(|block| block.span.end_line >= line)
+        {
+            path.push(index);
+            if blocks[index].span.start_line >= line {
+                break;
+            }
+            blocks = blocks[index].children();
+        }
+        (!path.is_empty()).then_some(path)
+    }
+
+    /// Finds the heading an in-document link points at, or the block at an
+    /// HTML element with that `id` or `name`.
     ///
     /// `fragment` is the link fragment without `#`, percent-decoded (as given
     /// by [`LinkTarget::Anchor`]). Matching is exact first, then
@@ -233,12 +265,18 @@ impl Document {
         let exact = headings()
             .find(|(_, anchor)| anchor.as_str() == fragment)
             .map(|(path, _)| path);
-        exact.or_else(|| {
-            let lowered = fragment.to_lowercase();
-            headings()
-                .find(|(_, anchor)| anchor.to_lowercase() == lowered)
-                .map(|(path, _)| path)
-        })
+        exact
+            .or_else(|| {
+                let (_, line) =
+                    self.html_anchors.iter().find(|(id, _)| id == fragment)?;
+                self.block_from_line(*line)
+            })
+            .or_else(|| {
+                let lowered = fragment.to_lowercase();
+                headings()
+                    .find(|(_, anchor)| anchor.to_lowercase() == lowered)
+                    .map(|(path, _)| path)
+            })
     }
 
     /// Finds the definition of the footnote with the given label.

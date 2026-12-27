@@ -49,7 +49,7 @@ pub struct MarkdownTheme {
     pub background: Color,
     /// Colour of body text.
     pub text: Color,
-    /// Colour of de-emphasised text: raw HTML, metadata, placeholders,
+    /// Colour of de-emphasised text: metadata, placeholders,
     /// language labels, list markers.
     pub dim_text: Color,
     /// Colour of headings.

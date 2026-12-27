@@ -63,7 +63,8 @@ pub(crate) fn list_markers(list: &List, depth: usize) -> Vec<ListMarker> {
 pub(crate) struct TableGrid<'a> {
     /// Alignment of each column; its length is the column count.
     pub alignments: Vec<Alignment>,
-    /// The header cells, one per column; `None` for a missing cell.
+    /// The header cells, one per column; `None` for a missing cell. Empty for
+    /// a table without a header.
     pub header: Vec<Option<&'a TableCell>>,
     /// The body rows, each with one entry per column.
     pub rows: Vec<Vec<Option<&'a TableCell>>>,
@@ -94,7 +95,11 @@ pub(crate) fn table_grid(table: &Table) -> TableGrid<'_> {
     }
     TableGrid {
         alignments,
-        header: normalize(&table.header.cells, columns),
+        header: if table.header.cells.is_empty() {
+            Vec::new()
+        } else {
+            normalize(&table.header.cells, columns)
+        },
         rows: table
             .rows
             .iter()

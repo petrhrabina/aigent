@@ -57,7 +57,28 @@ document has one preview: asking again brings the one it has to the front and fo
   `app_types::hover::hover_markdown` turns a language server's answer into Markdown source:
   plain text is escaped, a piece of code becomes a fenced block.
 
+## HTML
+
+`markdown::parse` turns the HTML in a document into the blocks and inlines Markdown syntax gives, so
+it looks the same and Markdown between the tags is rendered:
+
+| Elements | Shown as |
+| --- | --- |
+| `details`, `summary` | A section that a click on the summary folds and unfolds; `open` starts it unfolded. |
+| `div`, `p`, `center`, `section`, … | Their content, with `align="center"` or `"right"` applied. |
+| `h1`–`h6`, `ul`, `ol`, `li`, `blockquote`, `pre`, `hr`, `table` | The same as in Markdown. A table cell can hold any blocks. |
+| `b`, `i`, `s`, `u`, `mark`, `small`, `code`, `kbd`, `a`, `br` and their synonyms | Formatted text. `sub` and `sup` are only smaller, not lowered or raised. |
+| `img` | A picture; `width` in pixels or percent, `height` in pixels. |
+| `script`, `style`, `svg`, comments | Nothing, and neither is what is inside. |
+| Other HTML elements | Their content. |
+
+A tag that HTML does not have (`Vec<String>`) stays as text. An `id` or `name` can be the target of a
+link. An element without a closing tag ends with the Markdown block it is in.
+
 ## What is not supported
+
+- `style` and `class` attributes, `colspan` and `rowspan`, and links inside a `summary`: a click on
+  them folds the section. A link to a heading inside a folded section does not unfold it.
 
 - Key bindings for the commands, and a palette that hides them for other documents.
 - Following the cursor's line on its own: the preview follows the editor's scrolling.

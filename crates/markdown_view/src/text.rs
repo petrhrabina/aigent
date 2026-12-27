@@ -7,7 +7,7 @@
 //! layout node of its own) and adds what Markdown needs:
 //!
 //! - backgrounds behind byte ranges (inline code) and lines through byte
-//!   ranges (strikethrough), drawn over the laid-out glyph runs,
+//!   ranges (strikethrough) or under them, drawn over the laid-out glyph runs,
 //! - links that are hit-tested per byte range, so each link of a wrapped
 //!   paragraph is clickable on its own,
 //! - selection by dragging and copying the selection.
@@ -38,13 +38,23 @@ use floem::{
     view::LayoutNodeCx,
 };
 
-/// A line drawn through a byte range of the text.
+/// A line drawn along a byte range of the text.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Strike {
     pub range: Range<usize>,
     pub color: Color,
     /// Thickness of the line in pixels.
     pub width: f64,
+    /// How far down the line box the line is, from 0 to 1.
+    pub height: f64,
+}
+
+impl Strike {
+    /// The height of a line through the text: the middle of the x-height sits
+    /// a little below the middle of the line box.
+    pub(crate) const THROUGH: f64 = 0.56;
+    /// The height of a line under the text.
+    pub(crate) const UNDER: f64 = 0.86;
 }
 
 /// Everything [`MdText`] shows. It is rebuilt whenever the theme changes.
@@ -53,7 +63,7 @@ pub(crate) struct TextSpec {
     pub attrs: AttrsList,
     /// Rounded backgrounds behind byte ranges.
     pub backgrounds: Vec<(Range<usize>, Color)>,
-    /// Lines through byte ranges.
+    /// Lines through and under byte ranges.
     pub strikes: Vec<Strike>,
     /// Byte ranges that are clickable; a click reports the index.
     pub links: Vec<Range<usize>>,
@@ -612,9 +622,7 @@ impl View for MdText {
 
         for strike in &self.spec.strikes {
             for rect in self.range_rects(&strike.range, origin) {
-                // The middle of the x-height sits a little below the middle
-                // of the line box.
-                let y = rect.y0 + rect.height() * 0.56;
+                let y = rect.y0 + rect.height() * strike.height;
                 cx.stroke(
                     &Line::new((rect.x0, y), (rect.x1, y)),
                     strike.color,

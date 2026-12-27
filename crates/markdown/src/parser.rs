@@ -7,11 +7,14 @@ use pulldown_cmark::{
     LinkType, MetadataBlockKind, Options, Parser, Tag,
 };
 
-use crate::model::{
-    AlertKind, Alignment, Block, BlockKind, BlockQuote, CodeBlock,
-    FootnoteDefinition, Heading, Image, Inline, Link, List, ListItem,
-    MermaidDiagram, Metadata, MetadataKind, SourceSpan, Table, TableCell, TableRow,
-    plain_text,
+use crate::{
+    html::{self, Element, OpenTag, Token},
+    model::{
+        AlertKind, Aligned, Alignment, Block, BlockKind, BlockQuote, CodeBlock,
+        Details, FootnoteDefinition, Heading, Image, Inline, Link, List, ListItem,
+        MermaidDiagram, Metadata, MetadataKind, SourceSpan, Table, TableCell,
+        TableRow, TextStyle, plain_text,
+    },
 };
 
 /// Maximum nesting depth kept in the model.
@@ -113,6 +116,40 @@ enum FrameKind {
         destination: String,
         title: String,
     },
+    // The kinds below are only opened by HTML elements.
+    Styled(TextStyle),
+    /// An element shown as code.
+    InlineCode,
+    /// An element that is not shown.
+    Hidden,
+    /// A block with nothing but an alignment.
+    Division(Alignment),
+    Details {
+        open: bool,
+    },
+    Summary,
+    HtmlHeading {
+        level: u8,
+        id: Option<String>,
+        align: Alignment,
+    },
+    Preformatted {
+        language: String,
+    },
+    HtmlTable {
+        /// Whether a `thead` is open.
+        in_head: bool,
+    },
+    HtmlRow {
+        in_head: bool,
+        /// How many of the cells are header cells.
+        headers: usize,
+    },
+    HtmlCell {
+        header: bool,
+        align: Alignment,
+    },
+    Caption,
 }
 
 impl FrameKind {
@@ -124,6 +161,36 @@ impl FrameKind {
                 | FrameKind::BlockQuote(_)
                 | FrameKind::Item { .. }
                 | FrameKind::FootnoteDefinition(_)
+                | FrameKind::Division(_)
+                | FrameKind::Details { .. }
+                | FrameKind::Summary
+                | FrameKind::HtmlHeading { .. }
+                | FrameKind::HtmlCell { .. }
+                | FrameKind::Caption
+        )
+    }
+
+    /// Frames of content inside a line of text.
+    fn is_inline(&self) -> bool {
+        matches!(
+            self,
+            FrameKind::Emphasis
+                | FrameKind::Strong
+                | FrameKind::Strikethrough
+                | FrameKind::Link { .. }
+                | FrameKind::Image { .. }
+                | FrameKind::Styled(_)
+                | FrameKind::InlineCode
+        )
+    }
+
+    /// Frames that hold items, rows or cells and no content of their own.
+    fn is_structure(&self) -> bool {
+        matches!(
+            self,
+            FrameKind::List { .. }
+                | FrameKind::HtmlTable { .. }
+                | FrameKind::HtmlRow { .. }
         )
     }
 
@@ -134,18 +201,25 @@ impl FrameKind {
             FrameKind::CodeBlock { .. }
                 | FrameKind::HtmlBlock
                 | FrameKind::Metadata(_)
+                | FrameKind::Preformatted { .. }
         )
     }
 }
 
 struct Frame {
     kind: FrameKind,
+    /// The name of the HTML element that opened the frame; `None` for one
+    /// opened by Markdown syntax.
+    element: Option<String>,
     range: Range<usize>,
     blocks: Vec<Block>,
     inlines: Vec<Inline>,
     /// Source range covered by `inlines`, for implicit paragraphs.
     inline_range: Option<Range<usize>>,
     text: String,
+    /// Where each piece of `text` starts in it and sits in the source. Kept
+    /// for HTML blocks only.
+    pieces: Vec<(usize, Range<usize>)>,
     header: Option<TableRow>,
     rows: Vec<TableRow>,
     cells: Vec<TableCell>,
@@ -155,11 +229,13 @@ impl Frame {
     fn new(kind: FrameKind, range: Range<usize>) -> Self {
         Self {
             kind,
+            element: None,
             range,
             blocks: Vec::new(),
             inlines: Vec::new(),
             inline_range: None,
             text: String::new(),
+            pieces: Vec::new(),
             header: None,
             rows: Vec::new(),
             cells: Vec::new(),
@@ -175,15 +251,26 @@ struct Builder<'s> {
     /// For every open tag, whether it has a frame on `stack` (`true`) or was
     /// flattened because of the depth cap (`false`).
     opened: Vec<bool>,
+    /// The end of the source read so far, where an HTML element ends that
+    /// has no closing tag.
+    position: usize,
+    /// The ids and names of HTML elements with their lines.
+    anchors: Vec<(String, usize)>,
 }
 
-/// Parses `source` into top-level blocks.
-pub(crate) fn build(source: &str, lines: &LineIndex) -> Vec<Block> {
+/// Parses `source` into top-level blocks, and the ids of HTML elements with
+/// the line each is on.
+pub(crate) fn build(
+    source: &str,
+    lines: &LineIndex,
+) -> (Vec<Block>, Vec<(String, usize)>) {
     let mut builder = Builder {
         source,
         lines,
         stack: vec![Frame::new(FrameKind::Root, 0..source.len())],
         opened: Vec::new(),
+        position: 0,
+        anchors: Vec::new(),
     };
     let parser = Parser::new_ext(source, parser_options());
     for (event, range) in parser.into_offset_iter() {
@@ -233,8 +320,12 @@ impl Builder<'_> {
         if !frame.kind.is_block_container() || frame.inlines.is_empty() {
             return;
         }
-        let inlines = std::mem::take(&mut frame.inlines);
+        let mut inlines = std::mem::take(&mut frame.inlines);
         let range = frame.inline_range.take().unwrap_or(frame.range.clone());
+        trim_breaks(&mut inlines);
+        if inlines.is_empty() {
+            return;
+        }
         let block = paragraph_block(inlines, self.span(&range));
         self.top().blocks.push(block);
     }
@@ -246,11 +337,12 @@ impl Builder<'_> {
     }
 
     fn add_inline(&mut self, inline: Inline, range: &Range<usize>) {
+        self.open_content();
         let frame = self.top();
         if frame.kind.is_text() {
             // Text frames only ever receive text events; anything else would
             // be a parser bug. Keep what can be kept.
-            if let Inline::Text(text) | Inline::Html(text) = inline {
+            if let Inline::Text(text) = inline {
                 frame.text.push_str(&text);
             }
             return;
@@ -270,8 +362,12 @@ impl Builder<'_> {
     }
 
     fn event(&mut self, event: Event<'_>, range: Range<usize>) {
+        let end = range.end;
         match event {
-            Event::Start(tag) => self.start(tag, range),
+            Event::Start(tag) => {
+                self.start(tag, range);
+                return;
+            }
             Event::End(_) => self.end(),
             Event::Text(text) => {
                 self.add_inline(Inline::Text(text.into_string()), &range)
@@ -294,15 +390,27 @@ impl Builder<'_> {
                 &range,
             ),
             Event::Html(html) | Event::InlineHtml(html) => {
-                self.add_inline(Inline::Html(html.into_string()), &range)
+                let frame = self.top();
+                if matches!(frame.kind, FrameKind::HtmlBlock) {
+                    // Read as a whole when the block ends: a tag can go on
+                    // over several lines.
+                    frame.pieces.push((frame.text.len(), range));
+                    frame.text.push_str(&html);
+                } else {
+                    self.html(&html, &[(0, range)]);
+                }
             }
             Event::FootnoteReference(label) => self
                 .add_inline(Inline::FootnoteReference(label.into_string()), &range),
             Event::SoftBreak => self.add_inline(Inline::SoftBreak, &range),
             Event::HardBreak => self.add_inline(Inline::HardBreak, &range),
-            Event::Rule => self.add_block(BlockKind::ThematicBreak, &range),
+            Event::Rule => {
+                self.open_block();
+                self.add_block(BlockKind::ThematicBreak, &range)
+            }
             Event::TaskListMarker(checked) => self.task_marker(checked, &range),
         }
+        self.position = self.position.max(end);
     }
 
     fn task_marker(&mut self, checked: bool, range: &Range<usize>) {
@@ -417,6 +525,16 @@ impl Builder<'_> {
             | FrameKind::Image { .. } => 1,
             _ => 0,
         };
+        match kind {
+            // These go where they are; HTML may continue a list or a table.
+            FrameKind::HtmlBlock
+            | FrameKind::Item { .. }
+            | FrameKind::TableHead
+            | FrameKind::TableRow
+            | FrameKind::TableCell => {}
+            _ if kind.is_inline() => self.open_content(),
+            _ => self.open_block(),
+        }
         // An item whose list was flattened is flattened as well, so that
         // items only ever appear inside lists.
         let orphan_item = matches!(kind, FrameKind::Item { .. })
@@ -428,14 +546,7 @@ impl Builder<'_> {
             self.opened.push(false);
             return;
         }
-        if !matches!(
-            kind,
-            FrameKind::Emphasis
-                | FrameKind::Strong
-                | FrameKind::Strikethrough
-                | FrameKind::Link { .. }
-                | FrameKind::Image { .. }
-        ) {
+        if !kind.is_inline() {
             // A block starts: inline content collected so far in the parent
             // container is a finished implicit paragraph.
             self.flush_inlines();
@@ -458,7 +569,13 @@ impl Builder<'_> {
 
     fn end(&mut self) {
         match self.opened.pop() {
-            Some(true) => self.close_top(),
+            Some(true) => {
+                // HTML elements end with the Markdown they were opened in.
+                while self.top().element.is_some() {
+                    self.close_top();
+                }
+                self.close_top();
+            }
             Some(false) => {}
             None => {
                 tracing::warn!("markdown parser produced an unbalanced end tag")
@@ -475,9 +592,14 @@ impl Builder<'_> {
         let Some(frame) = self.stack.pop() else {
             return;
         };
-        let range = frame.range.clone();
+        let mut range = frame.range.clone();
+        if frame.element.is_some() {
+            range.end = range.end.max(self.position);
+        }
         match frame.kind {
-            FrameKind::Root => {}
+            FrameKind::Root | FrameKind::Hidden => {}
+            // Nothing but HTML that is not shown.
+            FrameKind::Paragraph if frame.inlines.is_empty() => {}
             FrameKind::Paragraph => {
                 let span = self.span(&range);
                 self.flush_inlines();
@@ -527,7 +649,11 @@ impl Builder<'_> {
                 self.add_block(code_block(info, frame.text), &range)
             }
             FrameKind::HtmlBlock => {
-                self.add_block(BlockKind::Html(frame.text), &range)
+                self.html(&frame.text, &frame.pieces);
+                // Elements inside a line of text do not go on in the blocks
+                // that follow.
+                self.close_inline_elements();
+                self.flush_inlines();
             }
             FrameKind::Metadata(kind) => self.add_block(
                 BlockKind::Metadata(Metadata {
@@ -561,6 +687,7 @@ impl Builder<'_> {
             FrameKind::TableCell => {
                 let cell = TableCell {
                     content: frame.inlines,
+                    blocks: Vec::new(),
                     span: self.span(&range),
                 };
                 self.top().cells.push(cell);
@@ -592,24 +719,734 @@ impl Builder<'_> {
                     destination,
                     title: non_empty(title),
                     alt: plain_text(&frame.inlines),
+                    width: None,
+                    height: None,
                 }),
                 &range,
             ),
+            FrameKind::Styled(style) => {
+                self.add_inline(Inline::Styled(style, frame.inlines), &range)
+            }
+            FrameKind::InlineCode => {
+                self.add_inline(Inline::Code(plain_text(&frame.inlines)), &range)
+            }
+            FrameKind::Division(align) => {
+                self.add_aligned(frame.blocks, align, &range)
+            }
+            FrameKind::Details { open } => self.add_block(
+                BlockKind::Details(Details {
+                    open,
+                    blocks: frame.blocks,
+                }),
+                &range,
+            ),
+            FrameKind::Summary => {
+                let span = self.span(&range);
+                let kind = BlockKind::Summary(frame.blocks);
+                // First also when it is written after some of the content.
+                self.top().blocks.insert(0, Block { kind, span });
+            }
+            FrameKind::HtmlHeading { level, id, align } => {
+                let (content, rest) = split_text(frame.blocks);
+                let mut blocks = Vec::new();
+                if !content.is_empty() {
+                    blocks.push(Block {
+                        kind: BlockKind::Heading(Heading {
+                            level,
+                            explicit_id: id,
+                            anchor: String::new(),
+                            classes: Vec::new(),
+                            content,
+                        }),
+                        span: self.span(&range),
+                    });
+                }
+                blocks.extend(rest);
+                self.add_aligned(blocks, align, &range);
+            }
+            FrameKind::Preformatted { language } => {
+                // As in browsers, a line ending right after the tag is not
+                // part of the text.
+                let text = frame.text.trim_start_matches('\r');
+                let text = text.strip_prefix('\n').unwrap_or(text).to_string();
+                self.add_block(code_block(Some(language), text), &range)
+            }
+            FrameKind::HtmlTable { .. } => {
+                // The caption.
+                self.flush_inlines();
+                self.top().blocks.extend(frame.blocks);
+                let header = frame.header.unwrap_or_default();
+                let columns = std::iter::once(&header)
+                    .chain(&frame.rows)
+                    .map(|row| row.cells.len())
+                    .max()
+                    .unwrap_or_default();
+                if columns > 0 {
+                    self.add_block(
+                        BlockKind::Table(Table {
+                            alignments: vec![Alignment::None; columns],
+                            header,
+                            rows: frame.rows,
+                        }),
+                        &range,
+                    );
+                }
+            }
+            FrameKind::HtmlRow { in_head, headers } => {
+                let is_header = in_head || headers == frame.cells.len();
+                let row = TableRow {
+                    cells: frame.cells,
+                    span: self.span(&range),
+                };
+                let table = self.top();
+                if row.cells.is_empty() {
+                    return;
+                }
+                if is_header && table.header.is_none() && table.rows.is_empty() {
+                    table.header = Some(row);
+                } else {
+                    table.rows.push(row);
+                }
+            }
+            FrameKind::HtmlCell { header, align } => {
+                let span = self.span(&range);
+                let mut cell = TableCell {
+                    span,
+                    ..TableCell::default()
+                };
+                let mut blocks = frame.blocks;
+                match (align, blocks.as_mut_slice()) {
+                    (_, []) => {}
+                    (
+                        Alignment::None,
+                        [
+                            Block {
+                                kind: BlockKind::Paragraph(inlines),
+                                ..
+                            },
+                        ],
+                    ) if !has_image(inlines) => {
+                        cell.content = std::mem::take(inlines);
+                    }
+                    (Alignment::None, _) => cell.blocks = blocks,
+                    (alignment, _) => {
+                        cell.blocks = vec![Block {
+                            kind: BlockKind::Aligned(Aligned { alignment, blocks }),
+                            span,
+                        }];
+                    }
+                }
+                let row = self.top();
+                if header && let FrameKind::HtmlRow { headers, .. } = &mut row.kind {
+                    *headers += 1;
+                }
+                row.cells.push(cell);
+            }
+            FrameKind::Caption => self.top().blocks.extend(frame.blocks),
         }
     }
 
-    fn finish(mut self) -> Vec<Block> {
-        // pulldown-cmark closes every tag it opens; this loop only matters if
-        // that invariant is ever broken.
+    /// Adds `blocks` with the alignment of the element around them.
+    fn add_aligned(
+        &mut self,
+        blocks: Vec<Block>,
+        alignment: Alignment,
+        range: &Range<usize>,
+    ) {
+        if blocks.is_empty() {
+            return;
+        }
+        if alignment == Alignment::None {
+            self.flush_inlines();
+            self.top().blocks.extend(blocks);
+        } else {
+            let aligned = Aligned { alignment, blocks };
+            self.add_block(BlockKind::Aligned(aligned), range);
+        }
+    }
+
+    /// Opens an item, row or cell when the innermost frame is a list or table
+    /// that content was put directly into.
+    fn open_content(&mut self) {
+        loop {
+            let (kind, element) = match self.top().kind {
+                FrameKind::List { .. } => (FrameKind::Item { task: None }, "li"),
+                FrameKind::HtmlTable { in_head } => (
+                    FrameKind::HtmlRow {
+                        in_head,
+                        headers: 0,
+                    },
+                    "tr",
+                ),
+                FrameKind::HtmlRow { .. } => (
+                    FrameKind::HtmlCell {
+                        header: false,
+                        align: Alignment::None,
+                    },
+                    "td",
+                ),
+                _ => return,
+            };
+            let at = self.position;
+            self.push_element(kind, element, at..at);
+        }
+    }
+
+    /// Makes the innermost frame one that a block can be put into.
+    fn open_block(&mut self) {
+        self.close_inline_elements();
+        if self.top().element.is_some()
+            && matches!(self.top().kind, FrameKind::Preformatted { .. })
+        {
+            self.close_top();
+        }
+        self.open_content();
+        self.flush_inlines();
+    }
+
+    /// Closes the HTML elements that are part of a line of text, and one that
+    /// is not shown: without its closing tag it would hide what follows.
+    fn close_inline_elements(&mut self) {
+        while self.top().element.is_some()
+            && (self.top().kind.is_inline()
+                || matches!(self.top().kind, FrameKind::Hidden))
+        {
+            self.close_top();
+        }
+    }
+
+    fn push_element(&mut self, kind: FrameKind, name: &str, range: Range<usize>) {
+        let mut frame = Frame::new(kind, range);
+        frame.element = Some(name.to_string());
+        self.stack.push(frame);
+    }
+
+    /// Opens an HTML element unless that would exceed the depth cap; its
+    /// content is then added to the frame around it.
+    fn open_element(&mut self, kind: FrameKind, name: &str, range: Range<usize>) {
+        // Lists and tables need room for their items, rows and cells.
+        let needed = match kind {
+            FrameKind::List { .. } => 2,
+            FrameKind::HtmlTable { .. } => 3,
+            _ => 1,
+        };
+        if self.stack.len() + needed <= MAX_DEPTH {
+            self.push_element(kind, name, range);
+        }
+    }
+
+    /// The index of the innermost HTML frame that `matches`, not looking
+    /// further than the Markdown frame around the HTML.
+    fn find_element(&self, matches: impl Fn(&Frame) -> bool) -> Option<usize> {
+        self.stack
+            .iter()
+            .enumerate()
+            .rev()
+            .take_while(|(_, frame)| frame.element.is_some())
+            .find(|(_, frame)| matches(frame))
+            .map(|(index, _)| index)
+    }
+
+    /// Closes the frames inside the one at `index`.
+    fn close_inside(&mut self, index: usize) {
+        while self.stack.len() > index + 1 {
+            self.close_top();
+        }
+    }
+
+    /// Whether the innermost frame is in a line of text, where no block can
+    /// be: a Markdown paragraph, heading or table cell.
+    fn in_text(&self) -> bool {
+        self.stack
+            .iter()
+            .rev()
+            .find(|frame| frame.element.is_none() || !frame.kind.is_inline())
+            .is_some_and(|frame| {
+                !frame.kind.is_block_container() && !frame.kind.is_structure()
+            })
+    }
+
+    /// Whether text added now would be the first on its line.
+    fn at_line_start(&self) -> bool {
+        for frame in self.stack.iter().rev() {
+            if let Some(inline) = frame.inlines.last() {
+                return ends_with_space(inline);
+            }
+            if !frame.kind.is_inline() {
+                break;
+            }
+        }
+        true
+    }
+
+    /// Adds what the HTML in `text` stands for. `pieces` say where the text
+    /// is in the source.
+    fn html(&mut self, text: &str, pieces: &[(usize, Range<usize>)]) {
+        for (token, range) in html::tokenize(text) {
+            let written = &text[range.clone()];
+            let range = self.source_range(&range, pieces);
+            let end = range.end;
+            match token {
+                Token::Open(tag) => self.html_open(&tag, written, range),
+                Token::Close(name) => {
+                    self.position = self.position.max(end);
+                    self.html_close(&name, written, range)
+                }
+                Token::Text => self.html_text(written, range),
+            }
+            self.position = self.position.max(end);
+        }
+    }
+
+    /// Maps a range of the text of an HTML block to the source.
+    fn source_range(
+        &self,
+        range: &Range<usize>,
+        pieces: &[(usize, Range<usize>)],
+    ) -> Range<usize> {
+        let source_offset = |offset: usize| {
+            let index = pieces.partition_point(|(start, _)| *start <= offset);
+            let (start, source) = &pieces[index.saturating_sub(1)];
+            (source.start + (offset - start)).min(source.end)
+        };
+        if pieces.is_empty() {
+            return self.position..self.position;
+        }
+        let mut start = source_offset(range.start);
+        // The end is where the last byte is, not where the next piece starts.
+        let mut end = source_offset(range.end.saturating_sub(1)) + 1;
+        // The parser replaces some characters, so the text can differ.
+        end = end.min(self.source.len());
+        while !self.source.is_char_boundary(start) {
+            start -= 1;
+        }
+        while end < self.source.len() && !self.source.is_char_boundary(end) {
+            end += 1;
+        }
+        start..end.max(start)
+    }
+
+    fn html_text(&mut self, written: &str, range: Range<usize>) {
+        let text = html::decode(written);
+        if self.top().kind.is_text() {
+            self.top().text.push_str(&text);
+            return;
+        }
+        let mut shown = String::with_capacity(text.len());
+        for part in text.split_inclusive(|c: char| c.is_ascii_whitespace()) {
+            let word = part.trim_end_matches(|c: char| c.is_ascii_whitespace());
+            shown.push_str(word);
+            if word.len() < part.len() && !shown.ends_with(' ') {
+                shown.push(' ');
+            }
+        }
+        if self.top().kind.is_structure() && shown.trim().is_empty() {
+            return;
+        }
+        let shown = if self.at_line_start() {
+            shown.trim_start_matches(' ')
+        } else {
+            &shown
+        };
+        if !shown.is_empty() {
+            self.add_inline(Inline::Text(shown.to_string()), &range);
+        }
+    }
+
+    /// Starts a new line for a block element inside a line of text.
+    fn break_line(&mut self, range: &Range<usize>) {
+        if !self.at_line_start() {
+            self.add_inline(Inline::HardBreak, range);
+        }
+    }
+
+    fn html_open(&mut self, tag: &OpenTag, written: &str, range: Range<usize>) {
+        let element = html::element(&tag.name);
+        if element == Element::Unknown {
+            self.html_text(written, range);
+            return;
+        }
+        if let Some(id) = tag.non_blank("id").or_else(|| tag.non_blank("name")) {
+            let line = self.lines.line_of(range.start);
+            self.anchors.push((id, line));
+        }
+        if let FrameKind::Preformatted { language } = &mut self.top().kind {
+            match element {
+                Element::Code if language.is_empty() => {
+                    *language = code_language(tag);
+                }
+                Element::LineBreak => self.top().text.push('\n'),
+                _ => {}
+            }
+            return;
+        }
+        if element.is_inline() {
+            self.open_inline_element(element, tag, range);
+        } else if self.in_text() {
+            match element {
+                // Common in table cells, which have no other way to a list.
+                Element::Item => {
+                    self.break_line(&range);
+                    self.add_inline(Inline::Text("\u{2022} ".into()), &range);
+                }
+                Element::TableCell { .. } => {
+                    self.add_inline(Inline::Text(" ".into()), &range)
+                }
+                _ => self.break_line(&range),
+            }
+        } else {
+            self.open_block_element(element, tag, range);
+        }
+    }
+
+    fn open_inline_element(
+        &mut self,
+        element: Element,
+        tag: &OpenTag,
+        range: Range<usize>,
+    ) {
+        let kind = match element {
+            Element::Emphasis => FrameKind::Emphasis,
+            Element::Strong => FrameKind::Strong,
+            Element::Strikethrough => FrameKind::Strikethrough,
+            Element::Styled(style) => FrameKind::Styled(style),
+            Element::Code => FrameKind::InlineCode,
+            Element::Hidden => FrameKind::Hidden,
+            Element::Link => {
+                // Links do not nest: a second one ends the first.
+                let is_link =
+                    |frame: &Frame| matches!(frame.kind, FrameKind::Link { .. });
+                if let Some(open) = self
+                    .find_element(|frame| is_link(frame) || !frame.kind.is_inline())
+                    && is_link(&self.stack[open])
+                {
+                    self.close_inside(open);
+                    self.close_top();
+                }
+                let Some(destination) = tag.non_blank("href") else {
+                    return;
+                };
+                FrameKind::Link {
+                    destination,
+                    title: tag.non_blank("title").unwrap_or_default(),
+                    autolink: false,
+                }
+            }
+            Element::Image => {
+                if let Some(destination) = tag.non_blank("src") {
+                    let image = Image {
+                        destination,
+                        title: tag.non_blank("title"),
+                        alt: tag.non_blank("alt").unwrap_or_default(),
+                        width: tag.length("width"),
+                        height: tag.length("height"),
+                    };
+                    self.add_inline(Inline::Image(image), &range);
+                }
+                return;
+            }
+            Element::LineBreak => {
+                self.add_inline(Inline::HardBreak, &range);
+                return;
+            }
+            _ => return,
+        };
+        if element != Element::Hidden {
+            self.open_content();
+        }
+        self.open_element(kind, &tag.name, range);
+    }
+
+    fn open_block_element(
+        &mut self,
+        element: Element,
+        tag: &OpenTag,
+        range: Range<usize>,
+    ) {
+        let name = tag.name.as_str();
+        let align = tag.alignment();
+        // Close what the start of this element ends, as the closing tags of
+        // paragraphs, items, rows and cells can be left out.
+        match element {
+            Element::Paragraph => {
+                self.close_inline_elements();
+                if self.top().element.as_deref() == Some("p") {
+                    self.close_top();
+                }
+            }
+            Element::Item => {
+                match self.find_element(|frame| {
+                    matches!(frame.kind, FrameKind::List { .. })
+                }) {
+                    Some(list) => {
+                        self.close_inside(list);
+                        let kind = FrameKind::Item { task: None };
+                        self.push_element(kind, name, range);
+                        return;
+                    }
+                    None => {
+                        self.open_block();
+                        self.open_element(FrameKind::Division(align), name, range);
+                        return;
+                    }
+                }
+            }
+            Element::TableSection { .. }
+            | Element::TableRow
+            | Element::TableCell { .. }
+            | Element::Caption => {
+                self.open_table_part(element, tag, range);
+                return;
+            }
+            _ => {}
+        }
+        self.open_block();
+        let kind = match element {
+            Element::Rule => {
+                self.add_block(BlockKind::ThematicBreak, &range);
+                return;
+            }
+            Element::Heading(level) => FrameKind::HtmlHeading {
+                level,
+                id: tag.non_blank("id"),
+                align,
+            },
+            Element::Details => FrameKind::Details {
+                open: tag.attribute("open").is_some(),
+            },
+            Element::Summary if self.takes_summary() => FrameKind::Summary,
+            Element::List { ordered } => FrameKind::List {
+                start: ordered.then(|| {
+                    tag.attribute("start")
+                        .and_then(|start| start.trim().parse().ok())
+                        .unwrap_or(1)
+                }),
+                loose: false,
+            },
+            Element::Quote => FrameKind::BlockQuote(None),
+            Element::Preformatted => FrameKind::Preformatted {
+                language: code_language(tag),
+            },
+            Element::Table => FrameKind::HtmlTable { in_head: false },
+            _ => FrameKind::Division(align),
+        };
+        self.open_element(kind, name, range.clone());
+        if element == Element::Term {
+            self.open_element(FrameKind::Strong, "b", range);
+        }
+    }
+
+    /// Whether the innermost frame is a `details` element without a summary.
+    fn takes_summary(&mut self) -> bool {
+        let frame = self.top();
+        matches!(frame.kind, FrameKind::Details { .. })
+            && !matches!(
+                frame.blocks.first().map(|block| &block.kind),
+                Some(BlockKind::Summary(_))
+            )
+    }
+
+    fn open_table_part(
+        &mut self,
+        element: Element,
+        tag: &OpenTag,
+        range: Range<usize>,
+    ) {
+        let is_table =
+            |frame: &Frame| matches!(frame.kind, FrameKind::HtmlTable { .. });
+        let is_row = |frame: &Frame| matches!(frame.kind, FrameKind::HtmlRow { .. });
+        let around = match element {
+            Element::TableCell { .. } => {
+                self.find_element(|frame| is_table(frame) || is_row(frame))
+            }
+            _ => self.find_element(is_table),
+        };
+        let Some(around) = around else {
+            // Outside a table only the content counts.
+            self.open_block();
+            return;
+        };
+        self.close_inside(around);
+        let kind = match (element, &mut self.top().kind) {
+            (Element::TableSection { head }, FrameKind::HtmlTable { in_head }) => {
+                *in_head = head;
+                return;
+            }
+            (Element::TableRow, FrameKind::HtmlTable { in_head }) => {
+                FrameKind::HtmlRow {
+                    in_head: *in_head,
+                    headers: 0,
+                }
+            }
+            (Element::TableCell { header }, kind) => {
+                if let FrameKind::HtmlTable { in_head } = kind {
+                    let in_head = *in_head;
+                    let row = FrameKind::HtmlRow {
+                        in_head,
+                        headers: 0,
+                    };
+                    self.push_element(row, "tr", range.clone());
+                }
+                FrameKind::HtmlCell {
+                    header,
+                    align: tag.alignment(),
+                }
+            }
+            _ => FrameKind::Caption,
+        };
+        // A table is only opened where there is room for its rows and cells.
+        self.push_element(kind, &tag.name, range);
+    }
+
+    fn html_close(&mut self, name: &str, written: &str, range: Range<usize>) {
+        let element = html::element(name);
+        match element {
+            Element::Unknown => {
+                self.html_text(written, range);
+                return;
+            }
+            // What browsers make of `</br>`.
+            Element::LineBreak => {
+                if self.top().kind.is_text() {
+                    self.top().text.push('\n');
+                } else {
+                    self.add_inline(Inline::HardBreak, &range);
+                }
+                return;
+            }
+            Element::TableSection { .. } => {
+                if let Some(table) = self.find_element(|frame| {
+                    matches!(frame.kind, FrameKind::HtmlTable { .. })
+                }) {
+                    self.close_inside(table);
+                    if let FrameKind::HtmlTable { in_head } = &mut self.top().kind {
+                        *in_head = false;
+                    }
+                }
+                return;
+            }
+            _ => {}
+        }
+        let is_target = |frame: &Frame| frame.element.as_deref() == Some(name);
+        // A tag does not close elements around the block or the cell it is in.
+        let is_barrier = |frame: &Frame| {
+            if element.is_inline() {
+                !frame.kind.is_inline()
+            } else {
+                matches!(frame.kind, FrameKind::HtmlCell { .. })
+                    && !element.is_table_part()
+            }
+        };
+        let found = self.find_element(|frame| is_target(frame) || is_barrier(frame));
+        if let Some(index) = found
+            && is_target(&self.stack[index])
+        {
+            self.close_inside(index);
+            self.close_top();
+        } else if !element.is_inline() && self.in_text() {
+            self.break_line(&range);
+        }
+    }
+
+    fn finish(mut self) -> (Vec<Block>, Vec<(String, usize)>) {
+        // pulldown-cmark closes every tag it opens, so what is left here are
+        // HTML elements that were not closed.
         while self.stack.len() > 1 {
             self.close_top();
         }
         self.flush_inlines();
-        self.stack.pop().map(|root| root.blocks).unwrap_or_else(|| {
+        let blocks = self.stack.pop().map(|root| root.blocks).unwrap_or_else(|| {
             tracing::error!("markdown builder finished without a root frame");
             Vec::new()
-        })
+        });
+        (blocks, self.anchors)
     }
+}
+
+/// Whether text after `inline` starts a line or follows a space.
+fn ends_with_space(inline: &Inline) -> bool {
+    match inline {
+        Inline::Text(text) => text.ends_with(|c: char| c.is_ascii_whitespace()),
+        Inline::SoftBreak | Inline::HardBreak => true,
+        Inline::Emphasis(children)
+        | Inline::Strong(children)
+        | Inline::Strikethrough(children)
+        | Inline::Styled(_, children) => {
+            children.last().is_some_and(ends_with_space)
+        }
+        Inline::Link(link) => link.content.last().is_some_and(ends_with_space),
+        Inline::Code(_)
+        | Inline::Image(_)
+        | Inline::FootnoteReference(_)
+        | Inline::Math { .. } => false,
+    }
+}
+
+/// Removes white space and line breaks around the content of a paragraph.
+fn trim_breaks(inlines: &mut Vec<Inline>) {
+    fn is_blank(inline: &Inline) -> bool {
+        match inline {
+            Inline::Text(text) => text.trim_ascii().is_empty(),
+            Inline::SoftBreak | Inline::HardBreak => true,
+            _ => false,
+        }
+    }
+    let blank = inlines.iter().take_while(|inline| is_blank(inline)).count();
+    inlines.drain(..blank);
+    while inlines.last().is_some_and(is_blank) {
+        inlines.pop();
+    }
+    if let Some(Inline::Text(text)) = inlines.last_mut() {
+        text.truncate(text.trim_ascii_end().len());
+    }
+}
+
+/// Splits the blocks of a heading into its text and what a heading cannot
+/// have.
+fn split_text(blocks: Vec<Block>) -> (Vec<Inline>, Vec<Block>) {
+    let mut text = Vec::new();
+    let mut rest = Vec::new();
+    for block in blocks {
+        match block.kind {
+            BlockKind::Paragraph(inlines)
+            | BlockKind::Heading(Heading {
+                content: inlines, ..
+            }) => {
+                if !text.is_empty() {
+                    text.push(Inline::HardBreak);
+                }
+                text.extend(inlines);
+            }
+            _ => rest.push(block),
+        }
+    }
+    (text, rest)
+}
+
+fn has_image(inlines: &[Inline]) -> bool {
+    // Recursion depth is bounded by the nesting cap.
+    inlines.iter().any(|inline| match inline {
+        Inline::Image(_) => true,
+        Inline::Emphasis(children)
+        | Inline::Strong(children)
+        | Inline::Strikethrough(children)
+        | Inline::Styled(_, children) => has_image(children),
+        Inline::Link(link) => has_image(&link.content),
+        _ => false,
+    })
+}
+
+/// The language of an HTML `pre` or `code` element: `lang="rust"` or
+/// `class="language-rust"`.
+fn code_language(tag: &OpenTag) -> String {
+    tag.non_blank("lang")
+        .or_else(|| {
+            tag.attribute("class")?
+                .split_ascii_whitespace()
+                .find_map(|class| class.strip_prefix("language-"))
+                .map(str::to_string)
+        })
+        .unwrap_or_default()
 }
 
 /// Builds a paragraph, or a math block when the paragraph is nothing but one

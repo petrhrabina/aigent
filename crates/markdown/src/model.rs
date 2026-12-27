@@ -49,7 +49,8 @@ impl Block {
     /// The child blocks of a container block, in document order.
     ///
     /// Lists return their items (each a [`BlockKind::ListItem`]), list items,
-    /// block quotes and footnote definitions return their content. Leaf blocks
+    /// block quotes, footnote definitions, aligned blocks, details and their
+    /// summaries return their content. Leaf blocks
     /// (paragraphs, headings, tables, code, ...) return an empty slice.
     pub fn children(&self) -> &[Block] {
         match &self.kind {
@@ -57,13 +58,15 @@ impl Block {
             BlockKind::ListItem(item) => &item.blocks,
             BlockKind::BlockQuote(quote) => &quote.blocks,
             BlockKind::FootnoteDefinition(definition) => &definition.blocks,
+            BlockKind::Aligned(aligned) => &aligned.blocks,
+            BlockKind::Details(details) => &details.blocks,
+            BlockKind::Summary(blocks) => blocks,
             BlockKind::Heading(_)
             | BlockKind::Paragraph(_)
             | BlockKind::Table(_)
             | BlockKind::CodeBlock(_)
             | BlockKind::Mermaid(_)
             | BlockKind::ThematicBreak
-            | BlockKind::Html(_)
             | BlockKind::Math(_)
             | BlockKind::Metadata(_) => &[],
         }
@@ -75,13 +78,15 @@ impl Block {
             BlockKind::ListItem(item) => &mut item.blocks,
             BlockKind::BlockQuote(quote) => &mut quote.blocks,
             BlockKind::FootnoteDefinition(definition) => &mut definition.blocks,
+            BlockKind::Aligned(aligned) => &mut aligned.blocks,
+            BlockKind::Details(details) => &mut details.blocks,
+            BlockKind::Summary(blocks) => blocks,
             BlockKind::Heading(_)
             | BlockKind::Paragraph(_)
             | BlockKind::Table(_)
             | BlockKind::CodeBlock(_)
             | BlockKind::Mermaid(_)
             | BlockKind::ThematicBreak
-            | BlockKind::Html(_)
             | BlockKind::Math(_)
             | BlockKind::Metadata(_) => &mut [],
         }
@@ -109,8 +114,14 @@ pub enum BlockKind {
     Mermaid(MermaidDiagram),
     /// A thematic break (`---`, `***`, `___`).
     ThematicBreak,
-    /// A raw HTML block, kept verbatim as text.
-    Html(String),
+    /// Blocks inside an HTML element that aligns them
+    /// (`<div align="center">`, `<center>`).
+    Aligned(Aligned),
+    /// An HTML `<details>` element, whose content can be folded away.
+    Details(Details),
+    /// The `<summary>` of a `<details>` element: what shows when it is folded.
+    /// Only ever appears as the first child of [`BlockKind::Details`].
+    Summary(Vec<Block>),
     /// The definition of a footnote (`[^label]: ...`).
     FootnoteDefinition(FootnoteDefinition),
     /// A display math block: a paragraph consisting only of `$$ ... $$`.
@@ -181,12 +192,12 @@ pub enum Alignment {
     Right,
 }
 
-/// A GFM table.
+/// A GFM table or an HTML `<table>`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Table {
     /// Alignment of each column; its length is the column count.
     pub alignments: Vec<Alignment>,
-    /// The header row.
+    /// The header row. Without cells in an HTML table that has none.
     pub header: TableRow,
     /// The body rows.
     pub rows: Vec<TableRow>,
@@ -214,6 +225,9 @@ pub struct TableRow {
 pub struct TableCell {
     /// The inline content of the cell.
     pub content: Vec<Inline>,
+    /// The content of a cell of an HTML table that is more than a line of
+    /// text; `content` is empty then.
+    pub blocks: Vec<Block>,
     /// Where the cell sits in the source.
     pub span: SourceSpan,
 }
@@ -287,6 +301,41 @@ pub struct FootnoteDefinition {
     pub blocks: Vec<Block>,
 }
 
+/// Blocks with a horizontal alignment.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Aligned {
+    /// The alignment, never [`Alignment::None`].
+    pub alignment: Alignment,
+    /// The aligned content.
+    pub blocks: Vec<Block>,
+}
+
+/// An HTML `<details>` element.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Details {
+    /// Whether it starts unfolded (`<details open>`).
+    pub open: bool,
+    /// The [`BlockKind::Summary`], if there is one, and the content that is
+    /// folded away.
+    pub blocks: Vec<Block>,
+}
+
+impl Details {
+    /// The content of the summary and the content that is folded away.
+    pub fn parts(&self) -> (&[Block], &[Block]) {
+        match self.blocks.split_first() {
+            Some((
+                Block {
+                    kind: BlockKind::Summary(summary),
+                    ..
+                },
+                content,
+            )) => (summary, content),
+            _ => (&[], &self.blocks),
+        }
+    }
+}
+
 /// The syntax of a front-matter block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MetadataKind {
@@ -316,6 +365,8 @@ pub enum Inline {
     Strong(Vec<Inline>),
     /// Struck-through content.
     Strikethrough(Vec<Inline>),
+    /// Content with a look that only HTML can give it.
+    Styled(TextStyle, Vec<Inline>),
     /// An inline code span.
     Code(String),
     /// A link. Reference-style links arrive resolved.
@@ -328,8 +379,6 @@ pub enum Inline {
     SoftBreak,
     /// An explicit line break.
     HardBreak,
-    /// Inline raw HTML, kept verbatim as text.
-    Html(String),
     /// Inline math (`$...$`) or display math inside a paragraph (`$$...$$`).
     Math {
         /// `true` for `$$...$$`, `false` for `$...$`.
@@ -337,6 +386,26 @@ pub enum Inline {
         /// The TeX source without the delimiters.
         source: String,
     },
+}
+
+/// The look of [`Inline::Styled`] content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TextStyle {
+    /// `<ins>` and `<u>`.
+    Underline,
+    /// `<mark>`.
+    Highlight,
+    /// `<small>`, `<sub>` and `<sup>`.
+    Small,
+}
+
+/// The width or height given to an HTML `<img>`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Length {
+    /// A length in pixels.
+    Pixels(f32),
+    /// A percentage of the space there is.
+    Percent(f32),
 }
 
 /// A link with its destination and content.
@@ -363,13 +432,17 @@ pub struct Image {
     pub title: Option<String>,
     /// The alternative text, flattened to plain text.
     pub alt: String,
+    /// The width given with an HTML `<img>`.
+    pub width: Option<Length>,
+    /// The height given with an HTML `<img>`.
+    pub height: Option<Length>,
 }
 
 /// Flattens inline content to plain text.
 ///
 /// Formatting is dropped, code spans and math contribute their source, images
-/// their alt text, soft breaks become a space and hard breaks a newline. Raw
-/// HTML and footnote references contribute nothing. Useful for heading text,
+/// their alt text, soft breaks become a space and hard breaks a newline.
+/// Footnote references contribute nothing. Useful for heading text,
 /// alt text and accessibility names.
 pub(crate) fn plain_text(inlines: &[Inline]) -> String {
     let mut out = String::new();
@@ -384,13 +457,14 @@ fn push_plain_text(inlines: &[Inline], out: &mut String) {
             Inline::Text(text) | Inline::Code(text) => out.push_str(text),
             Inline::Emphasis(children)
             | Inline::Strong(children)
-            | Inline::Strikethrough(children) => push_plain_text(children, out),
+            | Inline::Strikethrough(children)
+            | Inline::Styled(_, children) => push_plain_text(children, out),
             Inline::Link(link) => push_plain_text(&link.content, out),
             Inline::Image(image) => out.push_str(&image.alt),
             Inline::Math { source, .. } => out.push_str(source),
             Inline::SoftBreak => out.push(' '),
             Inline::HardBreak => out.push('\n'),
-            Inline::FootnoteReference(_) | Inline::Html(_) => {}
+            Inline::FootnoteReference(_) => {}
         }
     }
 }

@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use crate::{
-    AlertKind, Alignment, Block, BlockKind, Document, Inline, LinkTarget,
-    MetadataKind, classify_link, parse, parser, plain_text,
+    AlertKind, Alignment, Block, BlockKind, Document, Inline, Length, LinkTarget,
+    MetadataKind, TextStyle, classify_link, parse, parser, plain_text,
 };
 
 fn text(value: &str) -> Inline {
@@ -193,8 +193,6 @@ fn paragraph_with_every_inline_kind() {
         }
         other => panic!("{other:?}"),
     }
-    assert!(inlines.contains(&Inline::Html("<span>".into())));
-    assert!(inlines.contains(&Inline::Html("</span>".into())));
     assert!(inlines.contains(&Inline::Math {
         display: false,
         source: "x^2".into()
@@ -632,22 +630,225 @@ fn info_string_splitting() {
 }
 
 #[test]
-fn thematic_breaks_and_html_blocks() {
-    let source = "above\n\n---\n\n<div class=\"x\">\n  <b>raw</b>\n</div>\n\n***\n\n<!-- comment -->\n";
+fn thematic_breaks_and_comments() {
+    let source = "above\n\n---\n\n<!-- comment -->\n\n***\n\n<!-- another\n\nin <b>two</b> parts -->\n";
     let document = parse_checked(source);
     assert!(matches!(document.blocks[0].kind, BlockKind::Paragraph(_)));
     assert_eq!(document.blocks[1].kind, BlockKind::ThematicBreak);
     assert_eq!(lines(&document.blocks[1]), (2, 2));
+    assert_eq!(document.blocks[2].kind, BlockKind::ThematicBreak);
+    assert_eq!(lines(&document.blocks[2]), (6, 6));
+    assert_eq!(document.blocks.len(), 3);
+}
+
+/// The structure of blocks in one line: kinds with their children and text.
+fn outline_of(blocks: &[Block]) -> String {
+    let text = |inlines: &[Inline]| {
+        inlines
+            .iter()
+            .map(|inline| match inline {
+                Inline::Text(text) => text.clone(),
+                Inline::HardBreak => "\\".into(),
+                Inline::SoftBreak => " ".into(),
+                Inline::Code(code) => format!("`{code}`"),
+                Inline::Strong(children) => format!("*{}*", plain_text(children)),
+                Inline::Emphasis(children) => format!("_{}_", plain_text(children)),
+                Inline::Styled(style, children) => {
+                    format!("{style:?}<{}>", plain_text(children))
+                }
+                Inline::Link(link) => {
+                    let images = link
+                        .content
+                        .iter()
+                        .filter(|inline| matches!(inline, Inline::Image(_)))
+                        .count();
+                    let shown = "!".repeat(images) + &plain_text(&link.content);
+                    format!("[{shown}]({})", link.destination)
+                }
+                Inline::Image(image) => format!("!({})", image.destination),
+                other => format!("{other:?}"),
+            })
+            .collect::<String>()
+    };
+    let parts: Vec<String> = blocks
+        .iter()
+        .map(|block| {
+            let children = || outline_of(block.children());
+            match &block.kind {
+                BlockKind::Paragraph(inlines) => format!("p({})", text(inlines)),
+                BlockKind::Heading(heading) => {
+                    format!("h{}({})", heading.level, text(&heading.content))
+                }
+                BlockKind::Details(details) => {
+                    let open = if details.open { " open" } else { "" };
+                    format!("details{open}({})", children())
+                }
+                BlockKind::Summary(_) => format!("summary({})", children()),
+                BlockKind::Aligned(aligned) => {
+                    format!("{:?}({})", aligned.alignment, children())
+                }
+                BlockKind::List(list) => match list.start {
+                    Some(start) => format!("ol{start}({})", children()),
+                    None => format!("ul({})", children()),
+                },
+                BlockKind::ListItem(_) => format!("li({})", children()),
+                BlockKind::BlockQuote(_) => format!("quote({})", children()),
+                BlockKind::CodeBlock(code) => {
+                    format!("code({:?} {:?})", code.language, code.text)
+                }
+                BlockKind::Table(table) => {
+                    let row = |row: &crate::TableRow| {
+                        let cells: Vec<String> = row
+                            .cells
+                            .iter()
+                            .map(|cell| {
+                                text(&cell.content) + &outline_of(&cell.blocks)
+                            })
+                            .collect();
+                        cells.join("|")
+                    };
+                    let rows: Vec<String> = table.rows.iter().map(row).collect();
+                    format!("table({} / {})", row(&table.header), rows.join(" / "))
+                }
+                BlockKind::ThematicBreak => "hr".to_string(),
+                other => format!("{other:?}"),
+            }
+        })
+        .collect();
+    parts.join(" ")
+}
+
+#[track_caller]
+fn assert_html(source: &str, expected: &str) {
     assert_eq!(
-        document.blocks[2].kind,
-        BlockKind::Html("<div class=\"x\">\n  <b>raw</b>\n</div>\n".into())
+        outline_of(&parse_checked(source).blocks),
+        expected,
+        "{source}"
     );
-    assert_eq!(lines(&document.blocks[2]), (4, 6));
-    assert_eq!(document.blocks[3].kind, BlockKind::ThematicBreak);
+}
+
+#[test]
+fn details_fold_what_is_between_their_tags() {
+    assert_html(
+        "![](a.png)\n<details><summary>Toggle me!</summary>Peek a boo!</details>\n",
+        "p(!(a.png)) details(summary(p(Toggle me!)) p(Peek a boo!))",
+    );
+    // Markdown in between, as GitHub documents it.
+    let source = "<details open>\n<summary>\n  <b>More</b> &amp; more\n</summary>\n\n### Title\n\n- a\n- b\n\n```rust\nx\n```\n\n</details>\n\nafter\n";
+    assert_html(
+        source,
+        "details open(summary(p(*More* & more)) h3(Title) ul(li(p(a)) li(p(b))) code(Some(\"rust\") \"x\\n\")) p(after)",
+    );
+    let document = parse(source);
+    assert_eq!(lines(&document.blocks[0]), (0, 14));
+    assert_eq!(lines(&document.blocks[0].children()[0]), (1, 3));
+    assert_eq!(document.outline()[0].path, [0, 1]);
+    assert_html(
+        "<details>\n\n<details><summary>In</summary>\n\nx\n\n</details>\n\ny\n\n</details>\n\nz\n",
+        "details(details(summary(p(In)) p(x)) p(y)) p(z)",
+    );
+    // An element without its closing tag ends with what it is in.
+    assert_html(
+        "- <details><summary>S</summary>\n\n  x\n- b\n",
+        "ul(li(details(summary(p(S)) p(x))) li(p(b)))",
+    );
+}
+
+#[test]
+fn html_aligns_blocks() {
+    assert_html(
+        "<div align=\"center\">\n  <a href=\"https://ci\"\n     target=\"_blank\">\n    <img src=\"badge.svg\" />\n  </a>\n</div>\n<br/>\n",
+        "Center(p([! ](https://ci)))",
+    );
+    assert_html(
+        "<h1 align=\"center\">Aigent</h1>\n\n<p align=right>\n\n**md** text\n\n</p>\n\n<center>c</center>\n",
+        "Center(h1(Aigent)) Right(p(*md* text)) Center(p(c))",
+    );
+    assert_html("<div>a<p>b<p>c</div>d\n", "p(a) p(b) p(c) p(d)");
+}
+
+#[test]
+fn html_inside_a_line_of_text() {
+    assert_html(
+        "Press <kbd>Ctrl</kbd>, <b>bold</b> <i>it</i> H<sub>2</sub>O <u>u</u> <mark>m</mark><br>next <span title='x'>plain</span><!-- no -->\n",
+        "p(Press `Ctrl`, *bold* _it_ HSmall<2>O Underline<u> Highlight<m>\\next plain)",
+    );
+    assert_html(
+        "A <a href=\"x.md\" title=\"t\">link **b**</a> and <a>no link</a>\n",
+        "p(A [link b](x.md) and no link)",
+    );
+    // Tags that cross or lack the other one.
+    assert_html("**a <i>b** c</i> d</b>\n", "p(*a b* c d)");
+    // What HTML does not have is text.
+    assert_html("a Vec<String> b </T>\n", "p(a Vec<String> b </T>)");
+    assert_html("<Foo>\n\nx\n", "p(<Foo>) p(x)");
+    assert_html("a <script>b</script> c\n", "p(a  c)");
+    assert_html("<style>\nb { }\n\n</style>\nc\n", "p(c)");
+    assert_html(
+        "| a |\n|---|\n| x<br>y<ul><li>1</li><li>2</li></ul> |\n",
+        "table(a / x\\y\\\u{2022} 1\\\u{2022} 2\\)",
+    );
+    let document = parse_checked(
+        "<img src='a.png' width=\"50%\" height=20px alt='A &gt; B'>\n",
+    );
+    let [Inline::Image(image)] = paragraph(&document.blocks[0]) else {
+        panic!("{:?}", document.blocks);
+    };
+    assert_eq!(image.width, Some(Length::Percent(50.0)));
+    assert_eq!(image.height, Some(Length::Pixels(20.0)));
+    assert_eq!(image.alt, "A > B");
+    let inserted = parse_checked("<ins>x</ins> y\n");
     assert_eq!(
-        document.blocks[4].kind,
-        BlockKind::Html("<!-- comment -->\n".into())
+        paragraph(&inserted.blocks[0])[0],
+        Inline::Styled(TextStyle::Underline, vec![text("x")])
     );
+}
+
+#[test]
+fn html_lists_quotes_and_code() {
+    assert_html(
+        "<ul>\n  <li>a\n    <ol start=3><li>b</li></ol>\n  <li><p>c</p></li>\n</ul>\n<hr>\n<blockquote>q</blockquote>\n",
+        "ul(li(p(a) ol3(li(p(b)))) li(p(c))) hr quote(p(q))",
+    );
+    assert_html(
+        "<pre lang=\"rust\"><code>\nif a &lt; b {\n\n    <b>x</b>\n}\n</code></pre>\n",
+        "code(Some(\"rust\") \"if a < b {\\n\\n    x\\n}\\n\")",
+    );
+    assert_html(
+        "<pre><code class=\"x language-js\">a</code></pre>\n",
+        "code(Some(\"js\") \"a\")",
+    );
+    assert_html(
+        "<dl><dt>Term</dt><dd>What it is</dd></dl>\n",
+        "p(*Term*) p(What it is)",
+    );
+    // Content that is put directly into a list still shows.
+    assert_html("<ul>\n\ntext\n\n</ul>\n", "ul(li(p(text)))");
+}
+
+#[test]
+fn html_tables() {
+    assert_html(
+        "<table>\n<caption>C</caption>\n<thead><tr><th>A</th><th>B</th></tr></thead>\n<tbody>\n<tr><td>1<td>2\n<tr><td>3</td></tr>\n</tbody></table>\nafter\n",
+        "p(C) table(A|B / 1|2 / 3) p(after)",
+    );
+    // Without a header, with Markdown and pictures in the cells.
+    assert_html(
+        "<table><tr>\n<td>\n\n**md**\n\n- a\n\n</td>\n<td align=center><img src=x.png></td>\n</tr></table>\n",
+        "table( / p(*md*) ul(li(p(a)))|Center(p(!(x.png))))",
+    );
+    assert_html("<table></table>\n\n<td>x</td>\n", "p(x)");
+}
+
+#[test]
+fn anchors_of_html_elements_resolve() {
+    let document = parse_checked(
+        "# One\n\ntext\n\n<a name=\"There\"></a>\n\n## Two\n\n<h2 id=\"three\">3</h2>\n",
+    );
+    assert_eq!(document.resolve_anchor("There"), Some(vec![2]));
+    assert_eq!(document.resolve_anchor("three"), Some(vec![3]));
+    assert_eq!(document.resolve_anchor("one"), Some(vec![0]));
+    assert_eq!(document.resolve_anchor("nope"), None);
 }
 
 #[test]
@@ -918,6 +1119,17 @@ fn deep_nesting_is_capped_without_losing_content() {
         format!("{}core{}\n", "*_".repeat(depth / 2), "_*".repeat(depth / 2));
     let document = parse_checked(&emphasis);
     assert!(plain_text(paragraph(&document.blocks[0])).contains("core"));
+
+    // Deeply nested HTML.
+    let html = format!(
+        "{}<b>core</b>{}\n",
+        "<div align=center><table><tr><td><ul><li>".repeat(depth),
+        "</li></ul></td></tr></table></div>".repeat(depth)
+    );
+    let started_html = Instant::now();
+    drop(parse_checked(&html));
+    assert!(started_html.elapsed() < Duration::from_secs(5));
+
     // Clone, compare and drop must not overflow the stack either.
     let copy = document.clone();
     assert_eq!(copy, document);
@@ -968,13 +1180,101 @@ impl Rng {
 #[test]
 fn arbitrary_input_never_panics() {
     const FRAGMENTS: &[&str] = &[
-        "#", "##", " ", "\n", "\r\n", "\t", "    ", ">", "> ", "- ", "* ", "+ ",
-        "1. ", "10) ", "[", "]", "(", ")", "![", "](", "[^", "]:", "<", "</",
-        "<!--", "-->", "`", "``", "```", "~~~", "~~", "*", "**", "_", "__", "|",
-        "|-", ":-:", "---", "===", "+++", "$", "$$", "\\", "&amp;", "&#x", ";",
-        "[!NOTE]", "[ ]", "[x]", "{#", "}", ".", "http://", "mermaid", "é", "🐎",
-        "\u{0}", "\u{feff}", "\u{2028}", "a", "word", "<div>", "</div>", "<a@b.c>",
-        "\u{b}", "\u{c}",
+        "#",
+        "##",
+        " ",
+        "\n",
+        "\r\n",
+        "\t",
+        "    ",
+        ">",
+        "> ",
+        "- ",
+        "* ",
+        "+ ",
+        "1. ",
+        "10) ",
+        "[",
+        "]",
+        "(",
+        ")",
+        "![",
+        "](",
+        "[^",
+        "]:",
+        "<",
+        "</",
+        "<!--",
+        "-->",
+        "`",
+        "``",
+        "```",
+        "~~~",
+        "~~",
+        "*",
+        "**",
+        "_",
+        "__",
+        "|",
+        "|-",
+        ":-:",
+        "---",
+        "===",
+        "+++",
+        "$",
+        "$$",
+        "\\",
+        "&amp;",
+        "&#x",
+        ";",
+        "[!NOTE]",
+        "[ ]",
+        "[x]",
+        "{#",
+        "}",
+        ".",
+        "http://",
+        "mermaid",
+        "é",
+        "🐎",
+        "\u{0}",
+        "\u{feff}",
+        "\u{2028}",
+        "a",
+        "word",
+        "<div>",
+        "</div>",
+        "<a@b.c>",
+        "<details>",
+        "</details>",
+        "<summary>",
+        "</summary>",
+        "<table>",
+        "<tr>",
+        "<td>",
+        "</td>",
+        "</table>",
+        "<ul>",
+        "<li>",
+        "</ul>",
+        "<pre>",
+        "</pre>",
+        "<p align=center>",
+        "</p>",
+        "<b>",
+        "</b>",
+        "<a href=x>",
+        "</a>",
+        "<h1>",
+        "</h1>",
+        "<svg>",
+        "<thead>",
+        "<img src=x>",
+        "<br>",
+        "<X>",
+        "\n\n",
+        "\u{b}",
+        "\u{c}",
     ];
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     for _ in 0..3_000 {
