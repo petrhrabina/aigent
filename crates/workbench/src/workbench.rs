@@ -20,6 +20,7 @@ pub mod rename;
 pub mod settings;
 pub mod source_control;
 pub mod status;
+mod tasks;
 pub mod title;
 pub mod window_tab;
 mod workspace_edit;

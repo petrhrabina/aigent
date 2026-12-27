@@ -80,7 +80,6 @@ use crate::{
         watcher::ConfigWatcher,
     },
     db::{LapceDb, LapceDbExt},
-    debug::RunDebugMode,
     editor::{
         diff::diff_show_more_section_view,
         location::{EditorLocation, EditorPosition},
@@ -2416,9 +2415,7 @@ fn palette_item_name(item: &PaletteItem) -> String {
         }
         PaletteItemContent::DocumentSymbol { name, .. }
         | PaletteItemContent::WorkspaceSymbol { name, .. } => name.clone(),
-        PaletteItemContent::RunAndDebug { mode, config } => {
-            format!("{mode} {}", config.name)
-        }
+        PaletteItemContent::Task { name, .. } => name.clone(),
         _ => item.filter_text.clone(),
     }
 }
@@ -2595,31 +2592,16 @@ fn palette_item(
                     .style(|s| s.align_items(AlignItems::CENTER).max_width_full()),
             )
         }
-        PaletteItemContent::RunAndDebug {
-            mode,
-            config: run_config,
-        } => {
-            let mode = *mode;
-            let text = format!("{mode} {}", run_config.name);
-            let hint = format!(
-                "{} {}",
-                run_config.program,
-                run_config.args.clone().unwrap_or_default().join(" ")
-            );
+        PaletteItemContent::Task { name, desc } => {
+            let text = name.clone();
+            let hint = desc.clone();
             let (text_indices, hint_indices) = item.marks();
             Stack::new().children(
                 Stack::new()
                     .children((
                         Svg::new(move || {
                             let config = config.get();
-                            match mode {
-                                RunDebugMode::Run => {
-                                    config.ui_svg(LapceIcons::START)
-                                }
-                                RunDebugMode::Debug => {
-                                    config.ui_svg(LapceIcons::DEBUG)
-                                }
-                            }
+                            config.ui_svg(LapceIcons::START)
                         })
                         .style(move |s| {
                             let config = config.get();

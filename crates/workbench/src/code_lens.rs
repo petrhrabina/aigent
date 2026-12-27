@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use rpc::dap_types::{ConfigSource, RunDebugConfig};
+use rpc::dap_types::RunDebugConfig;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -101,7 +101,6 @@ impl CodeLensData {
                 debug_command: None,
                 dap_id: Default::default(),
                 tracing_output: mode == RunDebugMode::Debug,
-                config_source: ConfigSource::CodeLens,
             })
         } else {
             tracing::warn!("rust-analyzer gave nothing to run");

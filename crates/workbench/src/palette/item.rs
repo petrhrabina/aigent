@@ -2,11 +2,9 @@ use std::{ops::Range, path::PathBuf};
 
 use language::line_ending::LineEnding;
 use lsp_types::SymbolKind;
-use rpc::dap_types::RunDebugConfig;
 
 use app_types::workspace::LapceWorkspace;
 use command::{LapceCommand, LapceWorkbenchCommand};
-use debugger::RunDebugMode;
 use editor::location::EditorLocation;
 use text_util::fuzzy::places_in;
 
@@ -46,9 +44,8 @@ impl PaletteItem {
             PaletteItemContent::WorkspaceSymbol { name, .. } => {
                 parts(name.len(), 0..0)
             }
-            PaletteItemContent::RunAndDebug { mode, config } => {
-                let name = format!("{mode} {}", config.name).len();
-                parts(name, name + 1..len)
+            PaletteItemContent::Task { name, .. } => {
+                parts(name.len(), name.len() + 1..len)
             }
             _ => (self.indices.clone(), Vec::new()),
         }
@@ -90,9 +87,10 @@ pub enum PaletteItemContent {
         container_name: Option<String>,
         location: EditorLocation,
     },
-    RunAndDebug {
-        mode: RunDebugMode,
-        config: RunDebugConfig,
+    /// A task of the workspace's Taskfile.
+    Task {
+        name: String,
+        desc: String,
     },
     ColorTheme {
         name: String,
@@ -120,7 +118,6 @@ mod tests {
     use lsp_types::SymbolKind;
 
     use super::{PaletteItem, PaletteItemContent};
-    use debugger::RunDebugMode;
     use editor::location::EditorLocation;
 
     /// The letters marked in what is shown of an item that is found by all of its text.
@@ -178,12 +175,11 @@ mod tests {
         };
         assert_eq!(marked(symbol, "n\u{f6}of", [name, "src/a.rs"]), [name, ""]);
 
-        let run = PaletteItemContent::RunAndDebug {
-            mode: RunDebugMode::Run,
-            config: serde_json::from_str(r#"{"name": "app", "program": "cargo"}"#)
-                .unwrap(),
+        let task = PaletteItemContent::Task {
+            name: "build".to_string(),
+            desc: "Builds it".to_string(),
         };
-        let shown = ["Run app", "cargo run"];
-        assert_eq!(marked(run, "Run app cargo run", shown), shown);
+        let shown = ["build", "Builds it"];
+        assert_eq!(marked(task, "build Builds it", shown), shown);
     }
 }

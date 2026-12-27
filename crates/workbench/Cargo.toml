@@ -46,7 +46,6 @@ strum_macros       = { workspace = true }
 terminal           = { workspace = true }
 terminal_view      = { workspace = true }
 text_util          = { workspace = true }
-toml               = { workspace = true }
 toml_edit          = { workspace = true }
 tracing            = { workspace = true }
 tracing-log        = { workspace = true }

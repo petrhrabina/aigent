@@ -33,7 +33,11 @@ use self::{
     item::{PaletteItem, PaletteItemContent},
     kind::PaletteKind,
 };
-use crate::{main_split::MainSplitData, source_control::SourceControlData};
+use crate::{
+    main_split::MainSplitData,
+    source_control::SourceControlData,
+    tasks::{self, Task},
+};
 use app_types::{
     answer::log_no_answer, focus::Focus, lsp::path_from_url,
     workspace::LapceWorkspace,
@@ -43,7 +47,7 @@ use command::{
 };
 use common::CommonData;
 use db::LapceDb;
-use debugger::{RunDebugConfigs, RunDebugMode};
+use debugger::RunDebugMode;
 use editor::{
     EditorData,
     location::{EditorLocation, EditorPosition},
@@ -98,8 +102,6 @@ fn watch_input(
         Some((run, new_input))
     });
 }
-
-pub(crate) const DEFAULT_RUN_TOML: &str = include_str!("../../../defaults/run.toml");
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum PaletteStatus {
@@ -263,7 +265,8 @@ pub struct PaletteData {
     /// Listened on for which entry in the palette has been clicked
     pub clicked_index: RwSignal<Option<usize>>,
     pub executed_commands: Rc<RefCell<HashMap<String, Instant>>>,
-    pub executed_run_configs: Rc<RefCell<HashMap<(RunDebugMode, String), Instant>>>,
+    /// The tasks that were run, by name, and when.
+    executed_tasks: Rc<RefCell<HashMap<String, Instant>>>,
     pub main_split: MainSplitData,
     pub references: RwSignal<Vec<EditorLocation>>,
     pub source_control: SourceControlData,
@@ -347,7 +350,7 @@ impl PaletteData {
             keypress,
             clicked_index,
             executed_commands: Rc::new(RefCell::new(HashMap::new())),
-            executed_run_configs: Rc::new(RefCell::new(HashMap::new())),
+            executed_tasks: Rc::new(RefCell::new(HashMap::new())),
             references,
             source_control,
             common,
@@ -483,8 +486,8 @@ impl PaletteData {
             PaletteKind::WorkspaceSymbol => {
                 self.get_workspace_symbols();
             }
-            PaletteKind::RunAndDebug => {
-                self.get_run_configs();
+            PaletteKind::Task => {
+                self.get_tasks();
             }
             PaletteKind::ColorTheme => {
                 self.get_color_themes();
@@ -881,93 +884,49 @@ impl PaletteData {
             });
     }
 
-    fn set_run_configs(&self, content: String) {
-        let configs: Option<RunDebugConfigs> = match toml::from_str(&content) {
-            Ok(configs) => Some(configs),
-            Err(err) => {
-                tracing::warn!(
-                    "the configurations in .lapce/run.toml are not understood, the \
-                     file is opened: {}",
-                    settings::toml_error(&err)
-                );
-                None
-            }
+    fn get_tasks(&self) {
+        let Some(folder) = self.workspace.path.clone() else {
+            return self.show_no_tasks("No folder is open".to_string());
         };
-        if configs.is_none()
-            && let Some(path) = self.workspace.path.as_ref()
-        {
-            let path = path.join(".lapce").join("run.toml");
-            self.common
-                .internal_command
-                .send(InternalCommand::OpenFile { path });
-        }
-
-        let executed_run_configs = self.executed_run_configs.borrow();
-        let mut items = Vec::new();
-        if let Some(configs) = configs.as_ref() {
-            for config in &configs.configs {
-                items.push((
-                    executed_run_configs
-                        .get(&(RunDebugMode::Run, config.name.clone())),
-                    PaletteItem {
-                        content: PaletteItemContent::RunAndDebug {
-                            mode: RunDebugMode::Run,
-                            config: config.clone(),
-                        },
-                        filter_text: format!(
-                            "Run {} {} {}",
-                            config.name,
-                            config.program,
-                            config.args.clone().unwrap_or_default().join(" ")
-                        ),
-                        score: 0,
-                        indices: vec![],
-                    },
-                ));
-                if config.ty.is_some() {
-                    items.push((
-                        executed_run_configs
-                            .get(&(RunDebugMode::Debug, config.name.clone())),
-                        PaletteItem {
-                            content: PaletteItemContent::RunAndDebug {
-                                mode: RunDebugMode::Debug,
-                                config: config.clone(),
-                            },
-                            filter_text: format!(
-                                "Debug {} {} {}",
-                                config.name,
-                                config.program,
-                                config.args.clone().unwrap_or_default().join(" ")
-                            ),
-                            score: 0,
-                            indices: vec![],
-                        },
-                    ));
-                }
+        let palette = self.clone();
+        let run_id = self.run_id.get_untracked();
+        let send = self.common.scope.create_sender(move |tasks| {
+            // Another palette can be open by now.
+            if palette.run_id.get_untracked() == run_id {
+                palette.set_tasks(tasks);
             }
-        }
-
-        items.sort_by_key(|(executed, _item)| std::cmp::Reverse(executed.copied()));
-        self.items
-            .set(items.into_iter().map(|(_, item)| item).collect());
+        });
+        let pending = PendingWork::current().guard("the list of tasks");
+        std::thread::Builder::new()
+            .name("ListTasks".to_owned())
+            .spawn(move || {
+                send(tasks::list(&folder));
+                drop(pending);
+            })
+            .unwrap();
     }
 
-    fn get_run_configs(&self) {
-        if let Some(workspace) = self.common.workspace.path.as_deref() {
-            let run_toml = workspace.join(".lapce").join("run.toml");
-            let (doc, new_doc) = self.main_split.get_doc(run_toml.clone(), None);
-            let palette = self.clone();
-            let run_id = self.run_id.get_untracked();
-            doc.clone().when_loaded(self.common.scope, move || {
-                let content = doc.buffer.with_untracked(|b| b.to_string());
-                if new_doc && content.is_empty() {
-                    doc.reload(Rope::from(DEFAULT_RUN_TOML), false);
-                }
-                if palette.run_id.get_untracked() == run_id {
-                    palette.set_run_configs(content);
-                }
-            });
-        }
+    fn set_tasks(&self, tasks: Result<Vec<Task>, String>) {
+        let mut tasks = match tasks {
+            Ok(tasks) => tasks,
+            Err(why) => return self.show_no_tasks(why),
+        };
+        let executed = self.executed_tasks.borrow();
+        tasks.sort_by_key(|task| {
+            std::cmp::Reverse(executed.get(&task.name).copied())
+        });
+        let items = tasks.into_iter().map(|Task { name, desc }| PaletteItem {
+            filter_text: format!("{name} {desc}"),
+            content: PaletteItemContent::Task { name, desc },
+            score: 0,
+            indices: vec![],
+        });
+        self.items.set(items.collect());
+    }
+
+    fn show_no_tasks(&self, why: String) {
+        self.cancel();
+        self.common.show_error("Run Task", why);
     }
 
     fn get_color_themes(&self) {
@@ -1225,11 +1184,14 @@ impl PaletteData {
                         },
                     );
                 }
-                PaletteItemContent::RunAndDebug { mode, config } => {
+                PaletteItemContent::Task { name, .. } => {
+                    self.executed_tasks
+                        .borrow_mut()
+                        .insert(name.clone(), Instant::now());
                     self.common.internal_command.send(
                         InternalCommand::RunAndDebug {
-                            mode: *mode,
-                            config: config.clone(),
+                            mode: RunDebugMode::Run,
+                            config: Task::run_config(name),
                         },
                     );
                 }
@@ -1337,7 +1299,7 @@ impl PaletteData {
                 }
                 PaletteItemContent::Command { .. } => {}
                 PaletteItemContent::Workspace { .. } => {}
-                PaletteItemContent::RunAndDebug { .. } => {}
+                PaletteItemContent::Task { .. } => {}
                 PaletteItemContent::Language { .. } => {}
                 PaletteItemContent::LineEnding { .. } => {}
                 PaletteItemContent::Reference { location, .. } => {

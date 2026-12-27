@@ -19,4 +19,3 @@ common    = { workspace = true }
 floem     = { workspace = true }
 im        = { workspace = true }
 rpc       = { workspace = true }
-serde     = { workspace = true }

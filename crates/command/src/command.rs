@@ -399,9 +399,9 @@ pub enum LapceWorkbenchCommand {
     #[strum(serialize = "palette.workspace")]
     PaletteWorkspace,
 
-    #[strum(message = "Run and Debug")]
-    #[strum(serialize = "palette.run_and_debug")]
-    PaletteRunAndDebug,
+    #[strum(message = "Run Task")]
+    #[strum(serialize = "palette.task")]
+    PaletteTask,
 
     #[strum(message = "Source Control: Checkout")]
     #[strum(serialize = "palette.scm_references")]
@@ -415,13 +415,13 @@ pub enum LapceWorkbenchCommand {
     #[strum(serialize = "palette.palette_help_and_file")]
     PaletteHelpAndFile,
 
-    #[strum(message = "Run and Debug Restart Current Running")]
-    #[strum(serialize = "palette.run_and_debug_restart")]
-    RunAndDebugRestart,
+    #[strum(message = "Restart Task")]
+    #[strum(serialize = "restart_task")]
+    RestartTask,
 
-    #[strum(message = "Run and Debug Stop Current Running")]
-    #[strum(serialize = "palette.run_and_debug_stop")]
-    RunAndDebugStop,
+    #[strum(message = "Stop Task")]
+    #[strum(serialize = "stop_task")]
+    StopTask,
 
     #[strum(serialize = "source_control.checkout_reference")]
     CheckoutReference,
@@ -616,10 +616,6 @@ pub enum LapceWorkbenchCommand {
     #[strum(serialize = "go_to_location")]
     #[strum(message = "Go to Location")]
     GoToLocation,
-
-    #[strum(serialize = "add_run_debug_config")]
-    #[strum(message = "Add Run Debug Config")]
-    AddRunDebugConfig,
 
     #[strum(serialize = "jump_highlight_next")]
     #[strum(message = "Jump to next document highlight")]
