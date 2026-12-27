@@ -128,12 +128,23 @@ pub(crate) fn take_logged_errors() -> Vec<String> {
     )
 }
 
+/// The workspace crates whose events go into the log file from DEBUG up, by library name: an
+/// event's target is the path of the module it is logged in, which starts with it.
+const DEBUG_LOGGED_CRATES: [&str; 3] = ["lapce", "proxy", "language"];
+
+/// The workspace crates whose events go into the log file from the default level (INFO) up,
+/// each with the reason it is not in [`DEBUG_LOGGED_CRATES`]. A workspace crate is in one of
+/// the two lists; a test checks it.
+#[cfg(test)]
+const NOT_DEBUG_LOGGED_CRATES: [(&str, &str); 1] = [(
+    "rpc",
+    "its events were at INFO before the crates were renamed: it was not among the DEBUG targets",
+)];
+
 /// What goes into the log file.
 fn log_file_targets() -> Targets {
     Targets::new()
-        .with_target("lapce", LevelFilter::DEBUG)
-        .with_target("proxy", LevelFilter::DEBUG)
-        .with_target("language", LevelFilter::DEBUG)
+        .with_targets(DEBUG_LOGGED_CRATES.map(|name| (name, LevelFilter::DEBUG)))
         // One line for each call of a plugin, at INFO.
         .with_target("wasmtime", LevelFilter::WARN)
         .with_target("wiggle", LevelFilter::WARN)
@@ -203,8 +214,79 @@ pub(super) fn error_notification(title: &str, msg: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::log_file_targets;
+    use super::{DEBUG_LOGGED_CRATES, NOT_DEBUG_LOGGED_CRATES, log_file_targets};
     use crate::tracing::TraceLevel;
+
+    /// The library names of the workspace's crates, read from `crates/*/Cargo.toml`.
+    fn workspace_crates() -> Vec<String> {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let manifest = |path: String| -> toml::Table {
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|err| panic!("{path}: {err}"));
+            text.parse().unwrap_or_else(|err| panic!("{path}: {err}"))
+        };
+        // The crates are looked for in `crates/`, so the workspace must have them nowhere else.
+        let workspace = manifest(format!("{root}/Cargo.toml"));
+        let members = workspace["workspace"]["members"].as_array().unwrap();
+        assert_eq!(members.len(), 1, "{members:?}");
+        assert_eq!(members[0].as_str(), Some("crates/*"));
+
+        let mut names = Vec::new();
+        for entry in std::fs::read_dir(format!("{root}/crates")).unwrap() {
+            let path = entry.unwrap().path().join("Cargo.toml");
+            if !path.is_file() {
+                continue;
+            }
+            let manifest = manifest(path.display().to_string());
+            let name = manifest
+                .get("lib")
+                .and_then(|lib| lib.get("name"))
+                .unwrap_or(&manifest["package"]["name"])
+                .as_str()
+                .unwrap();
+            names.push(name.replace('-', "_"));
+        }
+        names.sort();
+        names
+    }
+
+    /// A crate added to the workspace is logged at DEBUG or is listed with the reason it is
+    /// not: without either its DEBUG lines would be missing from the log file unnoticed.
+    #[test]
+    fn each_workspace_crate_is_logged_at_debug_or_says_why_not() {
+        let crates = workspace_crates();
+        assert!(crates.len() >= 4, "{crates:?}");
+        let targets = log_file_targets();
+        for name in &crates {
+            let debug = DEBUG_LOGGED_CRATES.contains(&name.as_str());
+            let not_debug = NOT_DEBUG_LOGGED_CRATES
+                .iter()
+                .any(|(listed, reason)| listed == name && !reason.is_empty());
+            assert!(
+                debug != not_debug,
+                "the workspace crate `{name}` must be in exactly one of \
+                 DEBUG_LOGGED_CRATES and NOT_DEBUG_LOGGED_CRATES (with a reason) in \
+                 app/logging.rs"
+            );
+            let target = format!("{name}::module");
+            assert_eq!(
+                targets.would_enable(&target, &TraceLevel::DEBUG),
+                debug,
+                "{target}"
+            );
+            assert!(targets.would_enable(&target, &TraceLevel::INFO), "{target}");
+        }
+        // Neither list names a crate that is gone.
+        for listed in DEBUG_LOGGED_CRATES
+            .iter()
+            .chain(NOT_DEBUG_LOGGED_CRATES.iter().map(|(name, _)| name))
+        {
+            assert!(
+                crates.iter().any(|name| name == listed),
+                "`{listed}` is not a workspace crate"
+            );
+        }
+    }
 
     #[test]
     fn the_log_file_has_no_line_for_each_call_of_a_plugin() {
