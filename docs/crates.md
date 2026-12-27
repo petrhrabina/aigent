@@ -1,0 +1,189 @@
+# The workspace's crates
+
+Lapce's code is a Cargo workspace of the crates in `crates/`. The UI application used to be one
+crate, `lapce`; it is split into layered crates so that a change to one part of the editor
+rebuilds that part and what is above it, not the whole application.
+
+## The crate map
+
+A crate may depend on crates of its own layer and of the layers below, never on one above.
+"Internal deps" are the workspace crates a crate names in its manifest.
+
+| Crate | Layer | Job | Internal deps |
+| --- | --- | --- | --- |
+| `rpc` | 0 backend | The messages between the app, the proxy and the plugins. | none |
+| `language` | 0 backend | Buffers, syntax, directories, build metadata. | `rpc` |
+| `proxy` | 0 backend | The proxy process: files, language servers, plugins, terminals. | `language`, `rpc` |
+| `app_types` | 1 foundation | Plain data the UI crates share: ids, panel kinds and positions, split enums, `Focus`, `DragContent`, editor locations, `DocContent`, the stored session types (`*Info`), workspaces, breakpoints, icon names, `HoverData`, `ReleaseInfo`, the `tracing` and `Listener` re-exports. No views. | `language`, `rpc` |
+| `text_util` | 1 foundation | Fuzzy matching (`fuzzy`) and snippets (`snippet`). No UI. | none |
+| `find` | 1 foundation | The search state of an editor. | `language` |
+| `settings` | 2 base UI | `LapceConfig`, colours, themes, icon themes, SVGs, the settings watcher. Was the `config` module. | `app_types`, `language`, `proxy`, `rpc` |
+| `command` | 2 base UI | `LapceCommand`, `CommandKind`, `LapceWorkbenchCommand`, `InternalCommand`, `WindowCommand`. | `app_types`, `language`, `rpc` |
+| `keypress` | 2 base UI | Key presses, the keymaps, conditions, `KeyPressFocus`, with the keymap fixtures. | `app_types`, `command`, `language`, `settings` |
+| `ui` | 2 base UI | Small shared widgets and styles: icon buttons, tooltip, checkbox, `focus_text`, `focus_target`, `keyed_stack`, `measure`, `pointer`, `viewport`, `wave`, `web_link`, `dispose_after_update`. | `app_types`, `command`, `rpc`, `settings` |
+| `completion` | 3 domain | The completion and inline completion lists. | `language`, `rpc`, `settings`, `text_util` |
+| `terminal` | 3 domain | A terminal's screen (`RawTerminal`) and the events that update it. | `rpc` |
+| `common` | 3 domain | `CommonData` and `WindowCommonData`: what the parts of a window tab share. | `app_types`, `command`, `completion`, `find`, `keypress`, `language`, `rpc`, `settings`, `terminal`, `ui` |
+| `db` | 3 domain | What is stored between sessions (`LapceDb`). | `app_types`, `language`, `rpc` |
+| `debugger` | 3 domain | Run and debug processes, DAP data. Was the `debug` module. | `app_types`, `command`, `common`, `rpc` |
+| `update` | 3 domain | Finds, downloads and installs a release. | `app_types`, `language`, `proxy` |
+| `editor` | 3 domain | `Doc`, `EditorData`, `Editors`, the editor views, diffs, diagnostics, text inputs. | `app_types`, `command`, `common`, `completion`, `db`, `find`, `keypress`, `language`, `rpc`, `settings`, `text_util`, `ui` |
+| `terminal_view` | 3 domain | The terminals of a window tab, their data and views. | `app_types`, `command`, `common`, `debugger`, `editor`, `keypress`, `language`, `rpc`, `settings`, `terminal`, `ui` |
+| `workbench` | 4 shell | The window tab: main split, editor tabs, panels, palette, file explorer, source control, plugins, settings and keymap views, status and title bars, the proxy glue. | `app_types`, `command`, `common`, `completion`, `db`, `debugger`, `editor`, `find`, `keypress`, `language`, `proxy`, `rpc`, `settings`, `terminal`, `terminal_view`, `text_util`, `ui`, `update` |
+| `lapce` | 5 app | `app.rs` (start-up, windows, the top-level views), `window.rs`, the app-level database methods, `hover.rs`, `markdown.rs`, `test_support.rs`, the binary and the UI tests. | `workbench` and every crate `workbench` depends on |
+
+## The rules
+
+- A crate depends only on crates of its own layer or of a lower one. Only `lapce` depends on
+  `workbench`.
+- A unit test enforces both: `app::layering` in `crates/lapce/src/app/layering.rs` reads the
+  manifests and fails when a crate depends on a higher layer, when a crate other than `lapce`
+  depends on `workbench`, or when a workspace crate has no layer in its table.
+- A lower crate that needs something from a higher one takes it as a value, a function or a
+  trait. The examples in the code:
+  - `InternalCommand::SaveScratchDoc` carries its `Doc` as `Rc<dyn Any>`; the window tab takes
+    it back with `downcast`.
+  - `WindowCommonData::parse_hover` and `parse_markdown` are functions `window.rs` sets, as the
+    markdown code is in `lapce`.
+  - `TerminalPanelData::get_doc` is a function the window tab makes from its main split.
+  - Methods of a low type that need a high type are extension traits where the high type is:
+    `EditorTabChildExt`, `EditorTabInfoExt`, `EditorTabChildInfoExt`, `EditorInfoExt`,
+    `DiffEditorInfoExt` (`workbench::editor_tab`), `SplitInfoExt`, `SplitContentInfoExt`
+    (`workbench::main_split`), `EditorDataExt` (`workbench::editor_ext`), `LapceDbExt`
+    (`lapce::db`), `CompletionDataExt`, `InlineCompletionItemExt`, `InlineCompletionDataExt`
+    (`editor::completion_ext`).
+- Each manifest lists what the crate's own code uses, so a heavy dependency stays in the crates
+  that need it.
+- Every workspace crate is in `DEBUG_LOGGED_CRATES` or `NOT_DEBUG_LOGGED_CRATES` in
+  `crates/lapce/src/app/logging.rs`; a test checks it. A log line's target is the module path,
+  so it starts with the crate's name.
+
+## How to add a crate
+
+1. `crates/<name>/Cargo.toml`: `name` in snake_case with no prefix; `version`, `edition`,
+   `license`, `authors`, `rust-version` and `publish` as `{ workspace = true }`;
+   `[lib] path = "src/<name>.rs"`. No `mod.rs` files.
+2. Add `<name> = { path = "crates/<name>" }` to the "workspace member crates" block of the root
+   `Cargo.toml`, in alphabetical order. Name sibling crates as `{ workspace = true }`.
+3. Add the crate to `LAYERS` in `crates/lapce/src/app/layering.rs`, in the lowest layer above
+   every workspace crate it depends on.
+4. Add it to `DEBUG_LOGGED_CRATES` in `crates/lapce/src/app/logging.rs`, or to
+   `NOT_DEBUG_LOGGED_CRATES` with the reason.
+5. If the code has `#[cfg(feature = "test-support")]` items, give the crate a `test-support`
+   feature and forward it from `lapce`'s.
+6. If the crate uses `toml` (the workspace asks for `*`), check that `Cargo.lock` gives it the
+   version the other workspace crates have, not the older one a third-party crate needs.
+7. Paths to `defaults/`, `icons/` and `extra/` in `include_str!`, `include_dir!` and
+   `CARGO_MANIFEST_DIR` count from the file: from `crates/<name>/src/x.rs` the repository root
+   is `../../..`.
+
+## Compatibility re-exports still in place
+
+The moved modules and items are re-exported at their old paths, so the code that was not moved
+and the UI tests compile unchanged. A later pass can point the users at the new paths and
+remove them.
+
+`crates/lapce/src/lapce.rs` re-exports, as `lapce::<old module>`:
+
+- from `workbench`: `about`, `alert`, `code_action`, `code_lens`, `editor_container`,
+  `editor_ext`, `editor_tab`, `file_explorer`, `global_search`, `keymap`, `main_split`,
+  `palette`, `panel`, `plugin`, `proxy`, `rename`, `settings`, `source_control`, `status`,
+  `title`, `window_tab`;
+- from `editor`: `editor` (the crate), `diagnostics`, `doc`, `history`, `text_area`,
+  `text_input`;
+- from `ui`: `focus_target`, `focus_text`, `keyed_stack`, `measure`, `pointer`, `viewport`,
+  `wave`, `web_link`;
+- from `app_types`: `id`, `listener`, `lsp`, `tracing`;
+- from `text_util`: `fuzzy`, `snippet`;
+- whole crates: `command`, `completion`, `find`, `keypress`, `update`, `settings` as `config`,
+  `debugger` as `debug`, `completion::inline_completion` as `inline_completion`.
+
+Modules of `lapce` that only re-export, or re-export beside what stayed:
+
+- `workspace`: `app_types::workspace::*`, `app_types::session::WorkspaceInfo`;
+- `terminal`: `terminal::{event, raw}`, `terminal_view::{data, panel, tab, view}`;
+- `db`: `db::*` (beside `LapceDbExt`);
+- `hover`: `app_types::hover::HoverData` (beside `parse_hover_resp`);
+- `markdown`: `app_types::hover::MarkdownContent`;
+- `window`: `app_types::window::{TabsInfo, WindowInfo}`, `common::WindowCommonData`;
+- `app`: `app_types::window::{AppCommand, AppInfo}`, `ui::widgets::{clickable_icon,
+  clickable_icon_base, clickable_icon_with_state, not_clickable_icon, scroll_handle_style,
+  tooltip_label}`, `workbench::title::window_menu`;
+- `test_support`: `editor::diagnostics::diagnostics_looked_at`.
+
+Items re-exported at their old place inside the new crates:
+
+- `settings::icon` is `app_types::icon`;
+- `debugger::{LapceBreakpoint, RunDebugMode}`, `update::{ReleaseAsset, ReleaseInfo}`;
+- `editor::location` is `app_types::editor_location`; `editor::EditorInfo`,
+  `editor::diff::DiffEditorInfo`, `editor::doc::{DocContent, DocHistory, DocInfo,
+  offset_within}`;
+- `workbench::main_split::{SplitContentInfo, SplitInfo, SplitDirection, SplitMoveDirection,
+  TabCloseKind, Editors, UnsavedText, dispose_after_update}`;
+- `workbench::editor_tab::{EditorTabChild, EditorTabChildInfo, EditorTabInfo}`;
+- `workbench::panel::{kind, position, style}`, `workbench::panel::data::{PanelInfo, PanelOrder,
+  PanelSection, PanelSize, default_panel_order}`,
+  `workbench::panel::document_symbol::{SymbolData, SymbolInformationItemData}`;
+- `workbench::window_tab::{CommonData, DragContent, Focus}`, `workbench::alert::AlertButton`,
+  `workbench::settings::checkbox`.
+
+## What is still one piece
+
+`workbench` (24k lines) is one crate, and ten of its modules still depend on each other in a
+cycle: `about`, `editor_ext`, `editor_tab`, `file_explorer`, `global_search`, `main_split`,
+`palette`, `panel`, `plugin`, `window_tab`. The edges between the modules of the crate:
+
+- `window_tab` → `about`, `alert`, `code_action`, `editor_ext`, `file_explorer`,
+  `global_search`, `main_split`, `palette`, `panel`, `plugin`, `proxy`, `rename`,
+  `source_control`
+- `main_split` → `code_lens`, `editor_tab`, `panel` (`implementation_view::ReferencesRoot`),
+  `window_tab` (`WindowTabData`)
+- `editor_tab` → `editor_ext`, `main_split`, `plugin` (`PluginData`), `window_tab`
+- `editor_ext` → `panel`, `window_tab`
+- `panel` → `file_explorer`, `global_search`, `plugin`, `source_control`, `window_tab`
+- `file_explorer` → `editor_tab`, `panel`, `plugin`, `source_control`, `window_tab`
+- `plugin` → `panel` (`plugin_view::VOLT_DEFAULT_PNG`)
+- `global_search` → `main_split`; `palette` → `main_split`, `source_control`;
+  `about` → `window_tab`
+
+Outside the cycle and above it: `editor_container` → `window_tab`; `settings` → `plugin`;
+`status` → `palette`, `window_tab`; `title` → `main_split`, `window_tab`.
+
+Outside the cycle with no dependency on another module of the crate, so each could become a
+crate of layer 3 as it is: `alert`, `code_action`, `code_lens`, `keymap`, `proxy`, `rename`,
+`source_control`.
+
+In `lapce`, `app.rs` still holds the top-level views of a window tab (the editor tab headers,
+the split views, the palette, the completion, hover, code action and rename popups); they take
+`WindowTabData` and could move to `workbench`. `hover.rs` and `markdown.rs` stay in `lapce`;
+the lower crates reach them through the two functions on `WindowCommonData`.
+
+## Measured build times
+
+`cargo build -p lapce` (dev profile, macOS, aarch64) after `touch` of one file, from an
+up-to-date build. The file's content is unchanged, so the compiler reuses its incremental
+results and most of the time goes to linking the binary.
+
+Crates rebuilt:
+
+| File touched | Before the split | After the split |
+| --- | --- | --- |
+| terminal `data.rs` | `lapce` | `terminal_view`, `workbench`, `lapce` |
+| `config.rs` / `settings.rs` | `lapce` | `settings`, `ui`, `keypress`, `completion`, `common`, `debugger`, `editor`, `terminal_view`, `workbench`, `lapce` |
+| `editor.rs` | `lapce` | `editor`, `terminal_view`, `workbench`, `lapce` |
+
+Wall time. The first measurements were taken at different times, the second ones back to back
+while other builds ran on the machine (load average 10 to 18), three runs each:
+
+| File touched | Before, first | After, first | Before, loaded (3 runs) | After, loaded (3 runs) |
+| --- | --- | --- | --- | --- |
+| terminal `data.rs` | 5 s | 8 s | 9.9, 10.3, 9.4 s | 7.5, 9.7, 9.2 s |
+| `config.rs` / `settings.rs` | 6 s | 8 s | 11.0, 9.8, 10.0 s | 42.9, 10.0, 12.0 s |
+| `editor.rs` | 7 s | 8 s | 10.6, 9.8, 6.8 s | 24.8, 9.9, 10.1 s |
+
+The two long first runs after the split came right after a branch switch. The split does not
+shorten this build: the incremental compiler already kept a touch of the single crate to a few
+seconds, and the crates above the touched one and the link are still redone. What the split
+gives is the dependency structure: a crate of a low layer can be checked and tested alone
+(`cargo test -p keypress`, `cargo check -p terminal_view`), and a change in `workbench` or
+`lapce` no longer touches the crates below.
