@@ -7,7 +7,7 @@ pub use ::command;
 pub use ::completion;
 pub use ::settings as config;
 pub mod db;
-pub mod debug;
+pub use ::debugger as debug;
 pub mod diagnostics;
 pub mod doc;
 pub mod editor;

@@ -23,6 +23,7 @@ command            = { workspace = true }
 common             = { workspace = true }
 completion         = { workspace = true }
 crossbeam-channel  = { workspace = true }
+debugger           = { workspace = true }
 flate2             = { workspace = true }
 globset            = { workspace = true }
 im                 = { workspace = true }

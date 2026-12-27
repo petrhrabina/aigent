@@ -20,11 +20,9 @@ use rpc::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    command::InternalCommand,
-    editor::location::{EditorLocation, EditorPosition},
-    window_tab::CommonData,
-};
+use app_types::editor_location::{EditorLocation, EditorPosition};
+use command::InternalCommand;
+use common::CommonData;
 
 #[derive(Clone)]
 pub struct RunDebugProcess {

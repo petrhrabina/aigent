@@ -1322,6 +1322,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5c297a1c74b71ae29df00c3e22dd9534821d60eb9af5a0192823fa2acea70c2a"
 
 [[package]]
+name = "debugger"
+version = "0.4.6"
+dependencies = [
+ "app_types",
+ "command",
+ "common",
+ "floem",
+ "im",
+ "rpc",
+ "serde",
+]
+
+[[package]]
 name = "deranged"
 version = "0.5.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3345,6 +3358,7 @@ dependencies = [
  "core-foundation-sys",
  "criterion",
  "crossbeam-channel",
+ "debugger",
  "dmg",
  "find",
  "flate2",
