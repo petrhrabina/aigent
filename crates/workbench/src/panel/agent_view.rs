@@ -1,0 +1,434 @@
+//! The Agent panel's view: `agent_ui`'s panel with what the app gives it, which is its theme,
+//! the editor of the message, the Markdown of the messages, and what its buttons open and copy.
+
+use std::{
+    ops::Range,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+};
+
+use agent_ui::{
+    AgentPanelConfig, AgentTheme, InputHandle, MarkdownArgs, MarkdownRenderer,
+    MessageKind, ThemeFn,
+};
+use app_types::{
+    editor_location::{EditorLocation, EditorPosition},
+    focus::Focus,
+};
+use command::InternalCommand;
+use editor::{EditorData, first_line::keep_first_line, view::editor_view};
+use floem::{
+    IntoView, ParentView, View,
+    event::listener,
+    kurbo::{Rect, Vec2},
+    peniko::Color,
+    prelude::SignalTrack,
+    reactive::{
+        Effect, Memo, ReadSignal, RwSignal, SignalGet, SignalUpdate, SignalWith,
+    },
+    style::CursorStyle,
+    views::{
+        Decorators, Label, Scroll, Stack,
+        editor::{
+            text::SystemClipboard,
+            view::{LineRegion, cursor_caret},
+        },
+    },
+};
+use floem_rope::Rope;
+use language::{
+    buffer::rope_text::RopeText, language::LapceLanguage, register::Clipboard,
+    syntax::Syntax,
+};
+use markdown_view::{MarkdownCallbacks, MarkdownTheme, markdown_snippet};
+use settings::{LapceConfig, color::LapceColor};
+use ui::{
+    pointer::{capture_pointer, offset_state},
+    viewport::OnViewport,
+};
+
+use super::{kind::PanelKind, position::PanelPosition};
+use crate::{agent::AgentData, window_tab::WindowTabData};
+
+/// The space between the message's text and the edge of its box.
+const INPUT_PADDING: (f64, f64) = (8.0, 6.0);
+/// The height of the message's box.
+const INPUT_HEIGHT: f32 = 84.0;
+
+/// The Agent panel of a window tab. The agent is started when the panel is shown first.
+pub fn agent_panel(
+    window_tab_data: Rc<WindowTabData>,
+    _position: PanelPosition,
+) -> impl View {
+    let agent = window_tab_data.agent.clone();
+    let common = window_tab_data.common.clone();
+    let config = common.config;
+    let focus = common.focus;
+    let internal_command = common.internal_command;
+    let workspace = common.workspace.path.clone();
+
+    {
+        let agent = agent.clone();
+        let panel = window_tab_data.panel.clone();
+        Effect::new(move |_| {
+            if panel.is_panel_shown(&PanelKind::Agent, true) {
+                agent.shown();
+            }
+        });
+    }
+
+    let theme = Memo::new(move |_| Rc::new(agent_theme(&config.get())));
+    let theme: ThemeFn = Rc::new(move || theme.get());
+
+    let open = move |path: &Path, line: Option<u32>| {
+        let path = in_workspace(workspace.as_deref(), path);
+        // The agent counts lines from one.
+        let position =
+            line.map(|line| EditorPosition::Line(line.saturating_sub(1) as usize));
+        internal_command.send(InternalCommand::JumpToLocation {
+            location: EditorLocation {
+                path,
+                position,
+                scroll_offset: None,
+                ignore_unconfirmed: false,
+                same_editor_tab: false,
+            },
+        });
+    };
+
+    let config = AgentPanelConfig {
+        theme,
+        input: Some(message_input(&agent)),
+        render_markdown: markdown_renderer(config),
+        open_path: Rc::new(open.clone()),
+        open_diff: Rc::new(move |path, _old, _new| {
+            tracing::debug!(
+                "showing the agent's diff of {} is not implemented, opening the file",
+                path.display()
+            );
+            open(path, None);
+        }),
+        copy: Rc::new(|text| {
+            let mut clipboard = SystemClipboard::new();
+            clipboard.put_string(text);
+        }),
+    };
+
+    // In a box of its own: the panel's place takes the name of the box, and the panel's views
+    // keep theirs.
+    Stack::new()
+        .children(agent_ui::agent_panel(agent.panel.clone(), config).into_any())
+        .on_event_cont(listener::PointerDown, move |_, _| {
+            if focus.get_untracked() != Focus::Panel(PanelKind::Agent) {
+                focus.set(Focus::Panel(PanelKind::Agent));
+            }
+        })
+        .style(|s| s.size_full())
+        .debug_name("Agent Panel")
+}
+
+/// `path` as the agent names it: one that is not absolute is in the workspace's folder.
+fn in_workspace(workspace: Option<&Path>, path: &Path) -> PathBuf {
+    match workspace {
+        Some(workspace) if path.is_relative() => workspace.join(path),
+        _ => path.to_path_buf(),
+    }
+}
+
+/// The panel's colours and fonts, from the app's.
+fn agent_theme(config: &LapceConfig) -> AgentTheme {
+    let color = |name: &str| config.color(name);
+    let family = |family: &str| {
+        let family = family.trim();
+        (!family.is_empty()).then(|| family.to_string())
+    };
+    let font_size = config.ui.font_size() as f32;
+    AgentTheme {
+        panel_background: color(LapceColor::AGENT_PANEL_BACKGROUND),
+        message_foreground: color(LapceColor::AGENT_MESSAGE_FOREGROUND),
+        user_message_foreground: color(LapceColor::AGENT_USER_MESSAGE_FOREGROUND),
+        user_message_background: color(LapceColor::AGENT_USER_MESSAGE_BACKGROUND),
+        user_message_border: color(LapceColor::AGENT_USER_MESSAGE_BORDER),
+        text: color(LapceColor::PANEL_FOREGROUND),
+        dim_text: color(LapceColor::EDITOR_DIM),
+        border: color(LapceColor::LAPCE_BORDER),
+        accent: color(LapceColor::EDITOR_LINK),
+        error: color(LapceColor::LAPCE_ERROR),
+        warning: color(LapceColor::LAPCE_WARN),
+        success: color(LapceColor::SOURCE_CONTROL_ADDED),
+        tool_card_background: color(LapceColor::PANEL_BACKGROUND),
+        code_background: color(LapceColor::EDITOR_BACKGROUND),
+        input_background: color(LapceColor::EDITOR_BACKGROUND),
+        button_background: color(LapceColor::PANEL_CURRENT_BACKGROUND),
+        button_foreground: color(LapceColor::PANEL_FOREGROUND),
+        primary_button_background: color(
+            LapceColor::LAPCE_BUTTON_PRIMARY_BACKGROUND,
+        ),
+        primary_button_foreground: color(
+            LapceColor::LAPCE_BUTTON_PRIMARY_FOREGROUND,
+        ),
+        hover_background: color(LapceColor::PANEL_HOVERED_BACKGROUND),
+        active_background: color(LapceColor::PANEL_HOVERED_ACTIVE_BACKGROUND),
+        font_family: family(&config.ui.font_family),
+        mono_font_family: family(&config.editor.font_family),
+        font_size,
+        small_font_size: (font_size - 1.0).max(6.0),
+    }
+}
+
+/// The look of a message's Markdown: the app's colours and fonts, with `text` as the colour of
+/// its prose.
+fn markdown_theme(config: &LapceConfig, text: Color) -> MarkdownTheme {
+    let color = |name: &str| config.color(name);
+    let background = color(LapceColor::AGENT_PANEL_BACKGROUND);
+    let bright = |color: Color| {
+        let color = color.to_rgba8();
+        u32::from(color.r) + u32::from(color.g) + u32::from(color.b)
+    };
+    let dark = bright(background) < bright(text);
+    let base = if dark {
+        MarkdownTheme::dark()
+    } else {
+        MarkdownTheme::light()
+    };
+    let border = color(LapceColor::LAPCE_BORDER);
+    let dim = color(LapceColor::EDITOR_DIM);
+    let monospace = config.editor.font_family.trim();
+    MarkdownTheme {
+        dark,
+        background,
+        text,
+        dim_text: dim,
+        heading: color(LapceColor::PANEL_FOREGROUND),
+        link: color(LapceColor::EDITOR_LINK),
+        code_text: color(LapceColor::EDITOR_FOREGROUND),
+        code_block_background: color(LapceColor::EDITOR_BACKGROUND),
+        blockquote_bar: border,
+        blockquote_text: color(LapceColor::MARKDOWN_BLOCKQUOTE),
+        table_border: border,
+        table_header_background: color(LapceColor::PANEL_BACKGROUND),
+        rule: border,
+        selection: color(LapceColor::EDITOR_SELECTION),
+        error: color(LapceColor::LAPCE_ERROR),
+        prose_font_family: config.ui.font_family.trim().to_string(),
+        monospace_font_family: if monospace.is_empty() {
+            base.monospace_font_family.clone()
+        } else {
+            monospace.to_string()
+        },
+        font_size: config.ui.font_size() as f32,
+        // A message is in a narrow column of the panel, with the panel's own padding.
+        block_spacing: 8.0,
+        list_indent: 20.0,
+        box_padding: 8.0,
+        document_padding: 0.0,
+        max_content_width: None,
+        ..base
+    }
+}
+
+/// The colours of `code` in the language a fenced block names, from the app's syntax
+/// highlighting: byte ranges with the colour of each. `None` for a language Lapce does not
+/// know or has no grammar for.
+fn highlight_code(
+    config: &LapceConfig,
+    language: &str,
+    code: &str,
+) -> Option<Vec<(Range<usize>, Color)>> {
+    let language = LapceLanguage::from_name(language)?;
+    let mut syntax = Syntax::from_language(language);
+    if let Err(err) = syntax.parse(0, Rope::from(code), None) {
+        tracing::debug!("no highlighting of a code block of a message: {err:?}");
+        return None;
+    }
+    let styles = syntax.styles?;
+    Some(
+        styles
+            .iter()
+            .filter_map(|(range, style)| {
+                let color = config.style_color(style.fg_color.as_ref()?)?;
+                Some((range.start..range.end, color))
+            })
+            .collect(),
+    )
+}
+
+/// Renders the messages with `markdown_view`, in the app's colours.
+fn markdown_renderer(config: ReadSignal<Arc<LapceConfig>>) -> MarkdownRenderer {
+    Rc::new(move |args: MarkdownArgs| {
+        let MarkdownArgs { text, kind, .. } = args;
+        let callbacks = MarkdownCallbacks::new()
+            .highlight_code(move |language, code| {
+                highlight_code(&config.get(), language, code)
+            })
+            .copy_text(|text| {
+                let mut clipboard = SystemClipboard::new();
+                clipboard.put_string(text);
+            });
+        markdown_snippet(
+            move || text.get(),
+            move || {
+                let config = config.get();
+                let foreground = match kind {
+                    MessageKind::User => LapceColor::AGENT_USER_MESSAGE_FOREGROUND,
+                    MessageKind::Assistant => LapceColor::AGENT_MESSAGE_FOREGROUND,
+                    MessageKind::Thought => LapceColor::EDITOR_DIM,
+                };
+                markdown_theme(&config, config.color(foreground))
+            },
+            callbacks,
+        )
+        .into_view()
+        .style(|s| s.width_full().min_width(0.0))
+        .into_any()
+    })
+}
+
+/// The message's input as the panel takes it: one of the app's editors, as the commit message
+/// of the Source Control panel is.
+fn message_input(agent: &AgentData) -> InputHandle {
+    let text = {
+        let agent = agent.clone();
+        Rc::new(move || agent.message())
+    };
+    let clear = {
+        let agent = agent.clone();
+        Rc::new(move || agent.clear_message())
+    };
+    let focus = {
+        let focus = agent.common.focus;
+        Rc::new(move || {
+            if focus.get_untracked() != Focus::Panel(PanelKind::Agent) {
+                focus.set(Focus::Panel(PanelKind::Agent));
+            }
+        })
+    };
+    let view = {
+        let agent = agent.clone();
+        Rc::new(move || message_editor(&agent).into_any())
+    };
+    InputHandle {
+        view,
+        text,
+        clear,
+        focus,
+    }
+}
+
+/// The editor of the message in a box of a fixed height that scrolls.
+fn message_editor(agent: &AgentData) -> impl View + use<> {
+    let config = agent.common.config;
+    let focus = agent.common.focus;
+    let editor = agent.editor.clone();
+    let doc = editor.doc_signal();
+    let cursor = editor.cursor();
+    let viewport = editor.viewport();
+    let window_origin = editor.window_origin();
+    let scroll_to = editor.scroll_to();
+    let editor = RwSignal::new(editor);
+    let is_active = move |tracked| {
+        let focus = if tracked {
+            focus.get()
+        } else {
+            focus.get_untracked()
+        };
+        focus == Focus::Panel(PanelKind::Agent)
+    };
+    let is_empty = Memo::new(move |_| {
+        let doc = doc.get();
+        doc.buffer.with(|b| b.len() == 0)
+    });
+    let debug_breakline = Memo::new(move |_| None);
+    let padding = Vec2::new(INPUT_PADDING.0, INPUT_PADDING.1);
+
+    let scroll = Scroll::new({
+        let message =
+            editor_view(editor.get_untracked(), debug_breakline, is_active)
+                .style(|s| s.flex_grow(1.0));
+        editor
+            .get_untracked()
+            .editor
+            .editor_view_id
+            .set(Some(message.id()));
+        keep_first_line(editor);
+        let hint = "Message the agent";
+        Stack::new()
+            .children((
+                message,
+                Label::new(hint).style(move |s| {
+                    let config = config.get();
+                    s.absolute()
+                        .items_center()
+                        .height(config.editor.line_height() as f32)
+                        .color(config.color(LapceColor::EDITOR_DIM))
+                        .apply_if(!is_empty.get(), |s| s.hide())
+                        .selectable(false)
+                }),
+            ))
+            .style(move |s| {
+                s.absolute()
+                    .min_size_full()
+                    .padding_horiz(INPUT_PADDING.0)
+                    .padding_vert(INPUT_PADDING.1)
+                    .hover(|s| s.cursor(CursorStyle::Text))
+            })
+            .on_event_cont(listener::PointerDown, move |cx, event| {
+                let mut pointer_event = event.clone();
+                offset_state(&mut pointer_event.state, padding);
+                capture_pointer(cx, event);
+                editor.get_untracked().pointer_down(&pointer_event);
+            })
+            .on_event_stop(listener::PointerMove, move |_, event| {
+                let mut pointer_event = event.clone();
+                offset_state(&mut pointer_event.current, padding);
+                editor.get_untracked().pointer_move(&pointer_event);
+            })
+            .on_event_stop(listener::PointerUp, move |_, event| {
+                let mut pointer_event = event.clone();
+                offset_state(&mut pointer_event.state, padding);
+                editor.get_untracked().pointer_up(&pointer_event);
+            })
+    })
+    .on_event_stop(listener::VisualChanged, move |_, e| {
+        let pos = e.visual_window_origin();
+        window_origin.set(pos + INPUT_PADDING);
+    })
+    .on_viewport(move |rect| {
+        // Text is wrapped at its width, and has room on both sides.
+        let x1 = rect.x1 - 2.0 * INPUT_PADDING.0;
+        viewport.set(Rect { x1, ..rect });
+        editor.with_untracked(EditorData::note_first_line);
+    })
+    .scroll_to(move || scroll_to.get().map(|to| to.to_point()))
+    .ensure_visible(move || {
+        let cursor = cursor.get();
+        let offset = cursor.offset();
+        let e_data = editor.get_untracked();
+        e_data.doc_signal().track();
+        e_data.kind.track();
+        e_data.show_caret.track();
+        let height = viewport.with_untracked(|viewport| viewport.height());
+        e_data.lay_out_from_first_line(height);
+        let LineRegion { x, width, rvline } = cursor_caret(
+            &e_data.editor,
+            offset,
+            !cursor.is_insert(),
+            cursor.affinity(),
+        );
+        let config = config.get_untracked();
+        let line_height = config.editor.line_height();
+        let vline = e_data.editor.vline_of_rvline(rvline);
+        Rect::from_origin_size(
+            (x, (vline.get() * line_height) as f64),
+            (width, line_height as f64),
+        )
+        .inflate(30.0, 10.0)
+    })
+    .style(|s| s.absolute().size_full());
+
+    Stack::new()
+        .children(scroll)
+        .style(|s| s.width_full().height(INPUT_HEIGHT))
+        .debug_name("Agent Message")
+}

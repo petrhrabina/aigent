@@ -397,7 +397,13 @@ fn header(cx: &Cx) -> impl IntoView + use<> {
         Label::new(move || {
             data.agent_name.get().unwrap_or_else(|| "Agent".to_string())
         })
-        .style(|s| s.font_bold().selectable(false))
+        // In a narrow panel the name gives way, not the state or the button.
+        .style(|s| {
+            s.font_bold()
+                .selectable(false)
+                .min_width(0.0)
+                .text_ellipsis()
+        })
     };
     let status = {
         let data = data.clone();
@@ -424,6 +430,7 @@ fn header(cx: &Cx) -> impl IntoView + use<> {
             s.color(color)
                 .font_size(theme.small_font_size)
                 .selectable(false)
+                .flex_shrink(0.0)
         })
     };
     let usage = {
@@ -458,6 +465,7 @@ fn header(cx: &Cx) -> impl IntoView + use<> {
             move || enabled.connection.get() != ConnectionState::Ready,
             move || action.new_thread(),
         )
+        .style(|s| s.flex_shrink(0.0))
     };
 
     Stack::horizontal()

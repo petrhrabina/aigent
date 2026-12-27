@@ -19,6 +19,8 @@ pub enum PanelKind {
     DocumentSymbol,
     References,
     Implementation,
+    /// The chat with a coding agent.
+    Agent,
 }
 
 impl PanelKind {
@@ -36,6 +38,7 @@ impl PanelKind {
             PanelKind::DocumentSymbol => "Document Symbol",
             PanelKind::References => "References",
             PanelKind::Implementation => "Implementation",
+            PanelKind::Agent => "Agent",
         }
     }
 
@@ -52,6 +55,7 @@ impl PanelKind {
             PanelKind::DocumentSymbol => LapceIcons::DOCUMENT_SYMBOL,
             PanelKind::References => LapceIcons::REFERENCES,
             PanelKind::Implementation => LapceIcons::IMPLEMENTATION,
+            PanelKind::Agent => LapceIcons::LIGHTBULB,
         }
     }
 
@@ -78,6 +82,7 @@ impl PanelKind {
             PanelKind::DocumentSymbol => PanelPosition::RightTop,
             PanelKind::References => PanelPosition::BottomLeft,
             PanelKind::Implementation => PanelPosition::BottomLeft,
+            PanelKind::Agent => PanelPosition::RightTop,
         }
     }
 }

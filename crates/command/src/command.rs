@@ -481,6 +481,10 @@ pub enum LapceWorkbenchCommand {
     #[strum(serialize = "toggle_search_focus")]
     ToggleSearchFocus,
 
+    #[strum(message = "Toggle Agent Focus")]
+    #[strum(serialize = "toggle_agent_focus")]
+    ToggleAgentFocus,
+
     // Visual toggle commands
     #[strum(serialize = "toggle_terminal_visual")]
     ToggleTerminalVisual,
@@ -502,6 +506,10 @@ pub enum LapceWorkbenchCommand {
 
     #[strum(serialize = "toggle_search_visual")]
     ToggleSearchVisual,
+
+    #[strum(message = "Toggle Agent Visual")]
+    #[strum(serialize = "toggle_agent_visual")]
+    ToggleAgentVisual,
 
     #[strum(serialize = "focus_editor")]
     FocusEditor,
@@ -526,6 +534,16 @@ pub enum LapceWorkbenchCommand {
 
     #[strum(serialize = "source_control_discard_target_file_changes")]
     SourceControlDiscardTargetFileChanges,
+
+    /// Starts a new conversation with the agent, with an empty transcript.
+    #[strum(message = "Agent: New Thread")]
+    #[strum(serialize = "agent_new_thread")]
+    AgentNewThread,
+
+    /// Asks the agent to stop the turn that runs.
+    #[strum(message = "Agent: Stop")]
+    #[strum(serialize = "agent_stop")]
+    AgentStop,
 
     #[strum(serialize = "export_current_theme_settings")]
     #[strum(message = "Export current settings to a theme file")]
