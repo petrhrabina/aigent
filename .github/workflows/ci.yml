@@ -119,11 +119,13 @@ jobs:
           LAPCE_TEST_SHARD: ${{ matrix.shard }}
         run: cargo test --profile ci --workspace --frozen --features lapce/test-support ${{ matrix.only }}
 
-  # The check that `main` requires: one name, however many machines there are.
+  # The check that `main` requires: one name, however many machines there are. It fails for a
+  # draft, whose tests do not run: GitHub takes a skipped check for a passed one, and a draft
+  # made ready could be merged before its tests have begun.
   linux:
     name: Build, unit tests and UI tests (Linux)
     needs: linux-tests
-    if: always() && github.event.pull_request.draft != true
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

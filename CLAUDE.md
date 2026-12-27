@@ -20,6 +20,7 @@
 - Nový worktree dostane od hooku klon `target/ci` z hlavní složky, takže překládá jen náš kód. Úlohy v Taskfile překládají přes `sccache`, když je nainstalovaný (`brew install sccache`).
 - První commit v novém worktree i tak trvá pár minut, pusť ho na pozadí.
 - UI testy běží v GitHub Actions, na Linuxu rozdělené na čtyři stroje (`LAPCE_TEST_SHARD=2/4`). Lokálně se pouští jen ty, které v CI selhaly: `task test:ci-failed`.
+- Draft PR má v CI schválně jednu červenou kontrolu, testy se pustí až po označení „ready“.
 - PR musí projít celým CI včetně UI testů na macOS. Pak se sloučí sám (auto-merge).
 - Když CI selže, oprav příčinu a commitni. Hook selhané testy pustí znovu. Pak pushni do stejného PR a opakuj, dokud CI neprojde.
 - Po sloučení PR stáhni `main`. Větev na GitHubu smaže GitHub, lokální větev a worktree smaže `task prune` nebo hook při vytvoření další větve.
