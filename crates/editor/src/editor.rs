@@ -3059,7 +3059,7 @@ impl EditorData {
         };
         let config = self.common.config;
         let hover_data = self.common.hover.clone();
-        let parse_hover = self.common.parse_hover;
+        let parse_hover = self.common.window_common.parse_hover;
         let editor_id = self.id();
         let buffer_id = doc.buffer_id;
         let send = self.scope.create_sender(move |resp| {
