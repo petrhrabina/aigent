@@ -125,7 +125,7 @@ pub(crate) mod logging;
 #[clap(version=meta::VERSION)]
 #[derive(Debug)]
 struct Cli {
-    /// Launch new window even if Lapce is already running
+    /// Launch new window even if Aigent is already running
     #[clap(short, long, action)]
     new: bool,
     /// Don't return instantly when opened in a terminal
@@ -140,14 +140,14 @@ struct Cli {
     #[clap(long, action)]
     plugin_path: Vec<PathBuf>,
 
-    /// Keep every Lapce folder (settings, keymaps, data, logs, plugins, themes) under this
+    /// Keep every Aigent folder (settings, keymaps, data, logs, plugins, themes) under this
     /// folder instead of the usual ones. LAPCE_PROFILE_DIR sets it too.
     #[clap(long, value_name = "DIR")]
     profile_dir: Option<PathBuf>,
 
-    /// Start floem's MCP automation server, which reads and drives Lapce's windows. It listens
-    /// on 127.0.0.1 only and needs the token Lapce prints to standard output with its URL.
-    /// Lapce stays in the foreground and opens its own window, as with --wait and --new. Its
+    /// Start floem's MCP automation server, which reads and drives Aigent's windows. It listens
+    /// on 127.0.0.1 only and needs the token Aigent prints to standard output with its URL.
+    /// Aigent stays in the foreground and opens its own window, as with --wait and --new. Its
     /// windows open without taking focus from the app in front, and its own focus requests do
     /// nothing.
     #[cfg(feature = "automation")]

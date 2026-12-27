@@ -32,6 +32,7 @@ pub(crate) fn outline(
     };
 
     let raw_svg = strip_filter_references(raw_svg);
+    let raw_svg = strip_default_declarations(&raw_svg);
     let tree = Tree::from_str(&raw_svg, &usvg_options).map_err(|error| {
         MermaidError::Svg(format!(
             "renderer produced SVG that does not parse: {error}"
@@ -103,6 +104,34 @@ fn strip_filter_references(svg: &str) -> std::borrow::Cow<'_, str> {
     }
     out.push_str(rest);
     std::borrow::Cow::Owned(out)
+}
+
+/// Removes style declarations that only state the default of their property.
+///
+/// The SVG parser does not know these keywords and logs a warning for each,
+/// dozens per diagram. As above, the unescaped quote keeps label text out.
+pub(crate) fn strip_default_declarations(svg: &str) -> String {
+    const NEEDLE: &str = " style=\"";
+    const DEFAULTS: [&str; 3] = [
+        "transform:none",
+        "letter-spacing:normal",
+        "word-spacing:normal",
+    ];
+    let mut out = String::with_capacity(svg.len());
+    let mut rest = svg;
+    while let Some(start) = rest.find(NEEDLE) {
+        let (before, value) = rest.split_at(start + NEEDLE.len());
+        out.push_str(before);
+        let end = value.find('"').unwrap_or(value.len());
+        let kept: Vec<&str> = value[..end]
+            .split(';')
+            .filter(|declaration| !DEFAULTS.contains(&declaration.trim()))
+            .collect();
+        out.push_str(&kept.join(";"));
+        rest = &value[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The uniform scale (at most 1) that makes the diagram fit the size cap.

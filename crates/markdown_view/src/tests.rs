@@ -775,6 +775,15 @@ impl Fixture {
         found[0]
     }
 
+    /// How far the document can be scrolled, in each direction.
+    fn overflow(&self) -> (f32, f32) {
+        let layout = self
+            .view
+            .taffy_layout(self.view.taffy_node())
+            .expect("the view is laid out");
+        (layout.scroll_width(), layout.scroll_height())
+    }
+
     fn center(&self, id: ViewId) -> Point {
         id.visual_rect_no_clip().center()
     }
@@ -1053,6 +1062,11 @@ fn a_diagram_keeps_its_aspect_ratio_and_is_never_scaled_up() {
         (rect.width() / rect.height() - ratio).abs() < 0.02,
         "aspect ratio {} is not {ratio}",
         rect.width() / rect.height()
+    );
+    assert_eq!(
+        fixture.overflow(),
+        (0.0, 0.0),
+        "the document scrolls no further than the scaled diagram"
     );
 }
 
@@ -1559,6 +1573,12 @@ fn images_come_from_the_loader_and_fall_back_to_their_alt_text() {
     assert!(
         (size.width / size.height - 4.0).abs() < 0.05,
         "aspect ratio kept: {size:?}"
+    );
+
+    assert_eq!(
+        fixture.overflow(),
+        (0.0, 0.0),
+        "the document scrolls no further than the scaled image"
     );
 
     let (name, size) = size_of(&fixture, 2);

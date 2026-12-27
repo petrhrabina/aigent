@@ -17,7 +17,7 @@ use floem::{
 use mermaid::{CachedRender, DiagramCache, RenderOptions, RenderedDiagram};
 
 use crate::{
-    blocks::{Ctx, TextKind, plain_text_view},
+    blocks::{Ctx, TextKind, plain_text_view, shown_scaled},
     inline::InlineText,
 };
 
@@ -213,8 +213,7 @@ fn picture(diagram: &RenderedDiagram) -> AnyView {
     let ratio = if height > 0.0 { width / height } else { 1.0 };
     Svg::new(diagram.svg.clone())
         .style(move |s| {
-            s.width(width)
-                .max_width_full()
+            shown_scaled(s.width(width))
                 .aspect_ratio(ratio)
                 .flex_shrink(1.0)
         })
