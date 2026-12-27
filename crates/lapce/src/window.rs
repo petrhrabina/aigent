@@ -1,5 +1,6 @@
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
+pub use app_types::window::{TabsInfo, WindowInfo};
 use floem::{
     Timer, ViewId,
     peniko::kurbo::{Point, Size},
@@ -8,7 +9,6 @@ use floem::{
     },
     window::WindowId,
 };
-use serde::{Deserialize, Serialize};
 
 use crate::{
     app::AppCommand,
@@ -23,20 +23,6 @@ use crate::{
     window_tab::WindowTabData,
     workspace::LapceWorkspace,
 };
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TabsInfo {
-    pub active_tab: usize,
-    pub workspaces: Vec<LapceWorkspace>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WindowInfo {
-    pub size: Size,
-    pub pos: Point,
-    pub maximised: bool,
-    pub tabs: TabsInfo,
-}
 
 #[derive(Clone)]
 pub struct WindowCommonData {

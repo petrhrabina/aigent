@@ -199,7 +199,15 @@ name = "app_types"
 version = "0.4.6"
 dependencies = [
  "floem",
+ "floem_rope",
+ "im",
+ "language",
+ "lsp-types",
  "percent-encoding",
+ "rpc",
+ "serde",
+ "strum",
+ "strum_macros",
  "tracing 0.2.0",
  "url",
 ]

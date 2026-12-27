@@ -114,7 +114,7 @@ pub mod diff_rows;
 pub mod diff_scroll;
 pub mod first_line;
 pub mod gutter;
-pub mod location;
+pub use app_types::editor_location as location;
 pub mod view;
 
 #[derive(Clone, Debug)]

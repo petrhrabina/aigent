@@ -19,6 +19,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow};
+pub use app_types::window::{AppCommand, AppInfo};
 use clap::Parser;
 use floem::{
     IntoView, ParentView, View,
@@ -66,7 +67,6 @@ use rpc::{
     core::{CoreMessage, CoreNotification},
     file::PathObject,
 };
-use serde::{Deserialize, Serialize};
 use tracing_subscriber::{filter::Targets, reload::Handle};
 
 use crate::{
@@ -87,7 +87,7 @@ use crate::{
         location::{EditorLocation, EditorPosition},
         view::editor_container_view,
     },
-    editor_tab::{EditorTabChild, EditorTabData},
+    editor_tab::{EditorTabChild, EditorTabChildExt, EditorTabData},
     focus_target::{FocusTarget, focus_target_view, popup_focus_scope},
     focus_text::focus_text,
     id::{EditorTabId, SplitId, WindowTabId},
@@ -171,20 +171,6 @@ struct Cli {
     #[clap(value_parser = proxy::cli::parse_file_line_column)]
     #[clap(value_hint = clap::ValueHint::AnyPath)]
     paths: Vec<PathObject>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AppInfo {
-    pub windows: Vec<WindowInfo>,
-}
-
-#[derive(Clone)]
-pub enum AppCommand {
-    SaveApp,
-    NewWindow { folder: Option<PathBuf> },
-    CloseWindow(WindowId),
-    WindowGotFocus(WindowId),
-    WindowClosed(WindowId),
 }
 
 #[derive(Clone)]

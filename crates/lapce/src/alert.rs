@@ -1,9 +1,9 @@
 use std::{
-    fmt,
     rc::Rc,
     sync::{Arc, atomic::AtomicU64},
 };
 
+pub use app_types::alert::AlertButton;
 use floem::{
     ParentView, View,
     accesskit::Role,
@@ -20,20 +20,6 @@ use crate::{
     keyed_stack::keyed_stack,
     window_tab::CommonData,
 };
-
-#[derive(Clone)]
-pub struct AlertButton {
-    pub text: String,
-    pub action: Rc<dyn Fn()>,
-}
-
-impl fmt::Debug for AlertButton {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut s = f.debug_struct("AlertButton");
-        s.field("text", &self.text);
-        s.finish()
-    }
-}
 
 /// Text that takes as many lines as it needs. A word that is too long for one, as a path can be, is
 /// broken.

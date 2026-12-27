@@ -24,7 +24,7 @@ use crate::{
     app::clickable_icon,
     command::InternalCommand,
     config::{LapceConfig, color::LapceColor, icon::LapceIcons},
-    editor_tab::{EditorTabChild, EditorTabData},
+    editor_tab::{EditorTabChild, EditorTabChildExt, EditorTabData},
     keyed_stack::keyed_stack,
     panel::{
         data::PanelSection, kind::PanelKind, position::PanelPosition,

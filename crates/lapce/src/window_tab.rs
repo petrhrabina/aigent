@@ -11,6 +11,7 @@ use std::{
 };
 
 use alacritty_terminal::vte::ansi::Handler;
+pub use app_types::focus::{DragContent, Focus};
 use floem::{
     Application, Timer, ViewId,
     event::ImeEvent,
@@ -74,7 +75,6 @@ use crate::{
         InlineFindDirection,
         location::{EditorLocation, EditorPosition},
     },
-    editor_tab::EditorTabChild,
     file_explorer::data::FileExplorerData,
     find::Find,
     focus_target::{FocusTarget, FocusTargets},
@@ -105,28 +105,6 @@ use crate::{
     window::WindowCommonData,
     workspace::{LapceWorkspace, LapceWorkspaceType, WorkspaceInfo},
 };
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Focus {
-    Workbench,
-    Palette,
-    CodeAction,
-    Rename,
-    AboutPopup,
-    Panel(PanelKind),
-}
-
-#[derive(Clone)]
-pub enum DragContent {
-    Panel(PanelKind),
-    EditorTab(EditorTabChild),
-}
-
-impl DragContent {
-    pub fn is_panel(&self) -> bool {
-        matches!(self, DragContent::Panel(_))
-    }
-}
 
 #[derive(Clone)]
 pub struct WorkProgress {

@@ -1,11 +1,11 @@
 use std::{
     collections::{BTreeMap, HashMap},
-    fmt::Display,
     path::PathBuf,
     rc::Rc,
     time::Instant,
 };
 
+pub use app_types::debug::{LapceBreakpoint, RunDebugMode};
 use floem::{
     reactive::{Memo, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
     views::VirtualVector,
@@ -25,22 +25,6 @@ use crate::{
     editor::location::{EditorLocation, EditorPosition},
     window_tab::CommonData,
 };
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum RunDebugMode {
-    Run,
-    Debug,
-}
-
-impl Display for RunDebugMode {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let s = match self {
-            RunDebugMode::Run => "Run",
-            RunDebugMode::Debug => "Debug",
-        };
-        f.write_str(s)
-    }
-}
 
 #[derive(Clone)]
 pub struct RunDebugProcess {
@@ -113,17 +97,6 @@ pub struct StackTraceData {
     pub expanded: RwSignal<bool>,
     pub frames: RwSignal<im::Vector<StackFrame>>,
     pub frames_shown: usize,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-pub struct LapceBreakpoint {
-    pub id: Option<usize>,
-    pub verified: bool,
-    pub message: Option<String>,
-    pub line: usize,
-    pub offset: usize,
-    pub dap_line: Option<usize>,
-    pub active: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]

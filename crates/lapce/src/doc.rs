@@ -10,6 +10,10 @@ use std::{
     time::Duration,
 };
 
+pub use app_types::{
+    doc::{DocContent, DocHistory, DocInfo},
+    editor_location::offset_within,
+};
 use floem::{
     Timer, ViewId,
     peniko::Color,
@@ -72,7 +76,6 @@ use rpc::{
     proxy::ProxyResponse,
     style::{LineStyle, LineStyles, Style},
 };
-use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
 
 use crate::{
@@ -91,7 +94,6 @@ use crate::{
         kind::PanelKind,
     },
     window_tab::{CommonData, Focus},
-    workspace::LapceWorkspace,
 };
 
 /// The offsets on `line`, to compare the many places of a file with. The end of the text is on the
@@ -123,60 +125,6 @@ fn underlined(
         let line_start = buffer.offset_of_line(line);
         (buffer.prev_grapheme_offset(start, 1, line_start), start)
     }
-}
-
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
-pub struct DocHistory {
-    pub path: PathBuf,
-    pub version: String,
-}
-
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
-pub enum DocContent {
-    /// A file at some location. This can be a remote path.
-    File { path: PathBuf, read_only: bool },
-    /// A local document, which doesn't need to be sync to the disk.
-    Local,
-    /// A document of an old version in the source control
-    History(DocHistory),
-    /// A new file which doesn't exist in the file system
-    Scratch { id: BufferId, name: String },
-}
-
-impl DocContent {
-    pub fn is_local(&self) -> bool {
-        matches!(self, DocContent::Local)
-    }
-
-    pub fn is_file(&self) -> bool {
-        matches!(self, DocContent::File { .. })
-    }
-
-    pub fn read_only(&self) -> bool {
-        match self {
-            DocContent::File { read_only, .. } => *read_only,
-            DocContent::Local => false,
-            DocContent::History(_) => true,
-            DocContent::Scratch { .. } => false,
-        }
-    }
-
-    pub fn path(&self) -> Option<&PathBuf> {
-        match self {
-            DocContent::File { path, .. } => Some(path),
-            DocContent::Local => None,
-            DocContent::History(_) => None,
-            DocContent::Scratch { .. } => None,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct DocInfo {
-    pub workspace: LapceWorkspace,
-    pub path: PathBuf,
-    pub scroll_offset: (f64, f64),
-    pub cursor_offset: usize,
 }
 
 /// (Offset -> (Plugin the code actions are from, Code Actions))
@@ -2981,18 +2929,6 @@ fn move_cursor(cursor: &mut Cursor, new_offset: impl Fn(usize) -> usize) {
 /// Holds the cursor's offsets, those of its earlier selections too, within `text`.
 pub fn hold_within(cursor: &mut Cursor, text: &Rope) {
     move_cursor(cursor, |offset| offset_within(text, offset));
-}
-
-/// `offset`, or the end of `text` past it, at the start of a character. A `\r\n` counts as one.
-pub fn offset_within(text: &Rope, offset: usize) -> usize {
-    let offset = text
-        .at_or_prev_codepoint_boundary(offset.min(text.len()))
-        .unwrap_or(0);
-    let is_in_break = offset > 0
-        && offset < text.len()
-        && text.byte_at(offset - 1) == b'\r'
-        && text.byte_at(offset) == b'\n';
-    offset - usize::from(is_in_break)
 }
 
 /// Whether `delta` leaves nothing of the text before it.

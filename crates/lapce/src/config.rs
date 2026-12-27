@@ -34,7 +34,7 @@ pub mod color;
 pub mod color_theme;
 pub mod core;
 pub mod editor;
-pub mod icon;
+pub use app_types::icon;
 pub mod icon_theme;
 pub mod svg;
 pub mod terminal;

@@ -4,6 +4,7 @@ use std::{
     sync::Arc,
 };
 
+pub use app_types::editor_tab::EditorTabChild;
 use floem::{
     peniko::{
         Color,
@@ -132,16 +133,6 @@ pub enum EditorTabChildSource {
     Volt(VoltID),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum EditorTabChild {
-    Editor(EditorId),
-    DiffEditor(DiffEditorId),
-    Settings(SettingsId),
-    ThemeColorSettings(ThemeColorSettingsId),
-    Keymap(KeymapId),
-    Volt(VoltViewId, VoltID),
-}
-
 #[derive(PartialEq)]
 pub struct EditorTabChildViewInfo {
     pub icon: String,
@@ -171,23 +162,22 @@ fn tab_name(path: &Path, disk_mark: &str) -> String {
     format!("{name}{disk_mark}")
 }
 
-impl EditorTabChild {
-    pub fn id(&self) -> u64 {
-        match self {
-            EditorTabChild::Editor(id) => id.to_raw(),
-            EditorTabChild::DiffEditor(id) => id.to_raw(),
-            EditorTabChild::Settings(id) => id.to_raw(),
-            EditorTabChild::ThemeColorSettings(id) => id.to_raw(),
-            EditorTabChild::Keymap(id) => id.to_raw(),
-            EditorTabChild::Volt(id, _) => id.to_raw(),
-        }
-    }
+/// What [`EditorTabChild`] does with the editors' and the window tab's data: the enum itself is
+/// plain data in `app_types`.
+pub trait EditorTabChildExt {
+    fn child_info(&self, data: &WindowTabData) -> EditorTabChildInfo;
 
-    pub fn is_settings(&self) -> bool {
-        matches!(self, EditorTabChild::Settings(_))
-    }
+    fn view_info(
+        &self,
+        editors: Editors,
+        diff_editors: RwSignal<im::HashMap<DiffEditorId, DiffEditorData>>,
+        plugin: PluginData,
+        config: ReadSignal<Arc<LapceConfig>>,
+    ) -> Memo<EditorTabChildViewInfo>;
+}
 
-    pub fn child_info(&self, data: &WindowTabData) -> EditorTabChildInfo {
+impl EditorTabChildExt for EditorTabChild {
+    fn child_info(&self, data: &WindowTabData) -> EditorTabChildInfo {
         match &self {
             EditorTabChild::Editor(editor_id) => {
                 let editor_data = data
@@ -216,7 +206,7 @@ impl EditorTabChild {
         }
     }
 
-    pub fn view_info(
+    fn view_info(
         &self,
         editors: Editors,
         diff_editors: RwSignal<im::HashMap<DiffEditorId, DiffEditorData>>,

@@ -1,4 +1,15 @@
+pub mod alert;
+pub mod debug;
+pub mod doc;
+pub mod editor_location;
+pub mod editor_tab;
+pub mod focus;
+pub mod icon;
 pub mod id;
 pub mod listener;
 pub mod lsp;
+pub mod panel;
+pub mod split;
 pub mod tracing;
+pub mod window;
+pub mod workspace;

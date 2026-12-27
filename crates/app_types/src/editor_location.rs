@@ -1,10 +1,9 @@
 use std::path::PathBuf;
 
 use floem::peniko::kurbo::Vec2;
+use floem_rope::Rope;
 use language::{buffer::rope_text::RopeText, rope_text_pos::RopeTextPosition};
 use lsp_types::Position;
-
-use crate::doc::offset_within;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct EditorLocation {
@@ -34,6 +33,18 @@ impl EditorPosition {
             EditorPosition::Offset(offset) => offset_within(text.text(), *offset),
         }
     }
+}
+
+/// `offset`, or the end of `text` past it, at the start of a character. A `\r\n` counts as one.
+pub fn offset_within(text: &Rope, offset: usize) -> usize {
+    let offset = text
+        .at_or_prev_codepoint_boundary(offset.min(text.len()))
+        .unwrap_or(0);
+    let is_in_break = offset > 0
+        && offset < text.len()
+        && text.byte_at(offset - 1) == b'\r'
+        && text.byte_at(offset) == b'\n';
+    offset - usize::from(is_in_break)
 }
 
 #[cfg(test)]

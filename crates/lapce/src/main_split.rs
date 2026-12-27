@@ -6,6 +6,7 @@ use std::{
     time::Duration,
 };
 
+pub use app_types::split::{SplitDirection, SplitMoveDirection, TabCloseKind};
 use floem::{
     Timer,
     file::{FileDialog, FileInfo},
@@ -60,33 +61,6 @@ use crate::{
     panel::implementation_view::ReferencesRoot,
     window_tab::{CommonData, Focus, WindowTabData},
 };
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum SplitDirection {
-    Vertical,
-    Horizontal,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub enum SplitMoveDirection {
-    Up,
-    Down,
-    Right,
-    Left,
-}
-
-impl SplitMoveDirection {
-    pub fn direction(&self) -> SplitDirection {
-        match self {
-            SplitMoveDirection::Up | SplitMoveDirection::Down => {
-                SplitDirection::Horizontal
-            }
-            SplitMoveDirection::Left | SplitMoveDirection::Right => {
-                SplitDirection::Vertical
-            }
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SplitContent {
@@ -3334,13 +3308,6 @@ fn start_of(diagnostic: &EditorDiagnostic) -> EditorPosition {
         Some((start, _)) => EditorPosition::Offset(start),
         None => EditorPosition::Position(diagnostic.diagnostic.range.start),
     }
-}
-
-#[derive(Clone, Copy, Debug)]
-pub enum TabCloseKind {
-    CloseOther,
-    CloseToLeft,
-    CloseToRight,
 }
 
 thread_local! {
