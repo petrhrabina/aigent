@@ -51,7 +51,7 @@ jobs:
         run: cargo fetch --locked
 
       - name: Run clippy
-        run: cargo clippy --profile ci --workspace --all-targets --frozen --features lapce-app/test-support
+        run: cargo clippy --profile ci --workspace --all-targets --frozen --features lapce/test-support
 
   linux:
     name: Build, unit tests and UI tests (Linux)
@@ -76,10 +76,10 @@ jobs:
         run: cargo fetch --locked
 
       - name: Build
-        run: cargo build -p lapce -p lapce-proxy --profile ci --frozen
+        run: cargo build -p lapce -p proxy --profile ci --frozen
 
       - name: Run tests
-        run: cargo test --profile ci --workspace --frozen --features lapce-app/test-support
+        run: cargo test --profile ci --workspace --frozen --features lapce/test-support
 
   macos:
     name: UI tests (macOS)
@@ -101,4 +101,4 @@ jobs:
         run: cargo fetch --locked
 
       - name: Run UI tests
-        run: cargo test --profile ci -p lapce-app --frozen --features test-support --test app
+        run: cargo test --profile ci -p lapce --frozen --features test-support --test app
