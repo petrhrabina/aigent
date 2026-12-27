@@ -5,7 +5,7 @@ pub mod code_action;
 pub mod code_lens;
 pub mod command;
 pub mod completion;
-pub mod config;
+pub use ::settings as config;
 pub mod db;
 pub mod debug;
 pub mod diagnostics;

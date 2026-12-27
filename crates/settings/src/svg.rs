@@ -6,7 +6,7 @@ use std::{
 
 use include_dir::{Dir, include_dir};
 
-use crate::config::LOGO;
+use crate::LOGO;
 
 const CODICONS_ICONS_DIR: Dir =
     include_dir!("$CARGO_MANIFEST_DIR/../../icons/codicons");

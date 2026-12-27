@@ -59,7 +59,7 @@ impl IconThemeConfig {
 #[cfg(test)]
 mod tests {
     use super::IconThemeConfig;
-    use crate::config::icon_theme::try_all_equal_value;
+    use crate::icon_theme::try_all_equal_value;
 
     #[test]
     fn try_all_equal_value_empty_none() {

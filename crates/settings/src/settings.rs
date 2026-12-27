@@ -28,7 +28,7 @@ use self::{
     terminal::TerminalConfig,
     ui::UIConfig,
 };
-use crate::workspace::{LapceWorkspace, LapceWorkspaceType};
+use app_types::workspace::{LapceWorkspace, LapceWorkspaceType};
 
 pub mod color;
 pub mod color_theme;

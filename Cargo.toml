@@ -18,6 +18,7 @@ find      = { path = "crates/find" }
 language  = { path = "crates/language" }
 proxy     = { path = "crates/proxy" }
 rpc       = { path = "crates/rpc" }
+settings  = { path = "crates/settings" }
 text_util = { path = "crates/text_util" }
 ui        = { path = "crates/ui" }
 

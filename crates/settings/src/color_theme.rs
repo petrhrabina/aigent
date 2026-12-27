@@ -185,7 +185,9 @@ mod tests {
     use config::Config;
     use floem::{peniko::Color, prelude::palette::css};
 
-    use crate::{config::LapceConfig, workspace::LapceWorkspace};
+    use app_types::workspace::LapceWorkspace;
+
+    use crate::LapceConfig;
 
     #[test]
     fn test_resolve() {

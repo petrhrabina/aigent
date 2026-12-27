@@ -3306,6 +3306,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "settings",
  "sha2 0.10.8",
  "smallvec",
  "structdesc",
@@ -5411,6 +5412,37 @@ dependencies = [
  "itoa",
  "ryu",
  "serde",
+]
+
+[[package]]
+name = "settings"
+version = "0.4.6"
+dependencies = [
+ "alacritty_terminal",
+ "app_types",
+ "config",
+ "floem",
+ "im",
+ "include_dir",
+ "indexmap",
+ "itertools 0.12.1",
+ "language",
+ "lsp-types",
+ "notify",
+ "once_cell",
+ "parking_lot",
+ "proxy",
+ "rpc",
+ "serde",
+ "serde_json",
+ "structdesc",
+ "strum",
+ "strum_macros",
+ "thiserror 1.0.69",
+ "toml 0.5.9",
+ "toml_edit 0.20.2",
+ "tracing 0.2.0",
+ "url",
 ]
 
 [[package]]
