@@ -5,4 +5,3 @@
 - Rust: `Cargo.toml`
 - Obviously changelog: `CHANGELOG.md`
 - RPM spec: `lapce.spec`
-- Windows wix spec (`<Product [...] Version=X.X.X>`): `extra/windows/wix/lapce.wxs`
