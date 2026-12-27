@@ -214,3 +214,9 @@ dim-text = "#A0A1A7"
 "status.modal.terminal.foreground" = "$white"
 
 "markdown.blockquote" = "#686868"
+
+"agent.panel.background" = "$secondary-background"
+"agent.message.foreground" = "$text"
+"agent.user_message.foreground" = "$text"
+"agent.user_message.background" = "$primary-background"
+"agent.user_message.border" = "#B4B4B4"

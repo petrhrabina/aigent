@@ -179,4 +179,12 @@ impl LapceColor {
         "status.modal.terminal.foreground";
 
     pub const MARKDOWN_BLOCKQUOTE: &'static str = "markdown.blockquote";
+
+    pub const AGENT_PANEL_BACKGROUND: &'static str = "agent.panel.background";
+    pub const AGENT_MESSAGE_FOREGROUND: &'static str = "agent.message.foreground";
+    pub const AGENT_USER_MESSAGE_FOREGROUND: &'static str =
+        "agent.user_message.foreground";
+    pub const AGENT_USER_MESSAGE_BACKGROUND: &'static str =
+        "agent.user_message.background";
+    pub const AGENT_USER_MESSAGE_BORDER: &'static str = "agent.user_message.border";
 }

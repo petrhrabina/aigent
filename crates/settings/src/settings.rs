@@ -45,6 +45,8 @@ pub const LOGO: &str = include_str!("../../../extra/images/logo.svg");
 const DEFAULT_SETTINGS: &str = include_str!("../../../defaults/settings.toml");
 const DEFAULT_LIGHT_THEME: &str = include_str!("../../../defaults/light-theme.toml");
 const DEFAULT_DARK_THEME: &str = include_str!("../../../defaults/dark-theme.toml");
+const DEFAULT_ONE_DARK_THEME: &str =
+    include_str!("../../../defaults/one-dark-theme.toml");
 const DEFAULT_ICON_THEME: &str = include_str!("../../../defaults/icon-theme.toml");
 
 static DEFAULT_CONFIG: Lazy<config::Config> = Lazy::new(LapceConfig::default_config);
@@ -319,6 +321,9 @@ impl LapceConfig {
         themes.insert(name.to_lowercase(), (name, theme));
         let (name, theme) =
             Self::load_color_theme_from_str(DEFAULT_DARK_THEME).unwrap();
+        themes.insert(name.to_lowercase(), (name, theme));
+        let (name, theme) =
+            Self::load_color_theme_from_str(DEFAULT_ONE_DARK_THEME).unwrap();
         themes.insert(name.to_lowercase(), (name, theme));
 
         themes
@@ -1016,5 +1021,51 @@ impl LapceConfig {
         std::fs::write(path, main_table.to_string().as_bytes()).ok()?;
 
         Some(())
+    }
+}
+
+#[cfg(test)]
+mod one_dark_tests {
+    use super::*;
+
+    fn theme(text: &str) -> ColorThemeConfig {
+        let (_, config) = LapceConfig::load_color_theme_from_str(text).unwrap();
+        config.get::<ColorThemeConfig>("color-theme").unwrap()
+    }
+
+    #[test]
+    fn one_dark_is_the_default_colour_theme() {
+        assert_eq!(DEFAULT_LAPCE_CONFIG.core.color_theme, "One Dark");
+        assert_eq!(theme(DEFAULT_ONE_DARK_THEME).name, "One Dark");
+    }
+
+    #[test]
+    fn one_dark_names_each_colour_lapce_dark_names_and_no_other() {
+        let (dark, one) = (theme(DEFAULT_DARK_THEME), theme(DEFAULT_ONE_DARK_THEME));
+        let keys = |map: &std::collections::BTreeMap<String, String>| {
+            map.keys().cloned().collect::<Vec<_>>()
+        };
+        assert_eq!(keys(&one.ui), keys(&dark.ui));
+        assert_eq!(keys(&one.syntax), keys(&dark.syntax));
+    }
+
+    #[test]
+    fn one_dark_has_the_colours_of_the_agent_panel() {
+        let one = theme(DEFAULT_ONE_DARK_THEME);
+        let color = |name: &str| one.ui.get(name).map(String::as_str);
+        assert_eq!(color(LapceColor::AGENT_PANEL_BACKGROUND), Some("#282C34"));
+        assert_eq!(color(LapceColor::AGENT_MESSAGE_FOREGROUND), Some("#A9AFBC"));
+        assert_eq!(
+            color(LapceColor::AGENT_USER_MESSAGE_FOREGROUND),
+            Some("#E1C65E")
+        );
+        assert_eq!(
+            color(LapceColor::AGENT_USER_MESSAGE_BACKGROUND),
+            Some("#282C34")
+        );
+        assert_eq!(
+            color(LapceColor::AGENT_USER_MESSAGE_BORDER),
+            Some("#33373E")
+        );
     }
 }
