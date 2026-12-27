@@ -85,6 +85,22 @@ const PROCESS_BOUND: Duration = Duration::from_secs(180);
 /// Set in a test's own process to the test it runs.
 const RUN_ONE: &str = "LAPCE_TEST_RUN";
 
+/// Which part of the tests runs, for CI to divide them among machines: `2/4` is the second of
+/// four parts, and `0/4` none of them.
+const SHARD: &str = "LAPCE_TEST_SHARD";
+
+/// The part and the number of parts [`SHARD`] asks for.
+fn shard() -> Option<(usize, usize)> {
+    let text = std::env::var(SHARD).ok()?;
+    let parsed = text
+        .split_once('/')
+        .and_then(|(part, parts)| Some((part.parse().ok()?, parts.parse().ok()?)));
+    match parsed {
+        Some((part, parts)) if part <= parts && parts > 0 => Some((part, parts)),
+        _ => panic!("{SHARD}={text}: a part and their number is needed, as 2/4"),
+    }
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() == Some(language_server::SERVE) {
@@ -139,6 +155,10 @@ fn main() {
             filters.is_empty() || filters.iter().any(|f| matches(test.name, f))
         })
         .filter(|test| !skips.iter().any(|skip| matches(test.name, skip)))
+        // Every so many, not a run of them: neighbours are alike, and so is how long they take.
+        .enumerate()
+        .filter(|(at, _)| shard().is_none_or(|(part, parts)| at % parts + 1 == part))
+        .map(|(_, test)| test)
         .collect();
 
     if flag("--list") {
