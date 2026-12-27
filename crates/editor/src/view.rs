@@ -1191,6 +1191,7 @@ impl View for EditorView {
             Ok(run) => return (run.0)(),
             Err(state) => state,
         };
+        // Only the states this view sends itself come here.
         if let Ok(state) = state.downcast() {
             self.editor.sticky_header_info.set(*state);
             self.id.request_layout();

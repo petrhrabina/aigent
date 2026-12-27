@@ -11,9 +11,15 @@ pub fn path_from_url(url: &Url) -> PathBuf {
     event!(Level::DEBUG, "Converting `{:?}` to path", url);
     url.to_file_path().unwrap_or_else(|_| {
         let path = url.path();
-        if let Ok(path) = percent_encoding::percent_decode_str(path).decode_utf8() {
-            return PathBuf::from(path.into_owned());
+        match percent_encoding::percent_decode_str(path).decode_utf8() {
+            Ok(path) => PathBuf::from(path.into_owned()),
+            Err(err) => {
+                tracing::warn!(
+                    "the path of {url} is not UTF-8 when decoded and is used as it \
+                     is written: {err}"
+                );
+                PathBuf::from(path)
+            }
         }
-        PathBuf::from(path)
     })
 }

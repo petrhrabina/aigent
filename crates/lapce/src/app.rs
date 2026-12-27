@@ -257,7 +257,9 @@ impl AppData {
                 floem::AppEvent::WillTerminate => {
                     app_data.app_terminated.set(true);
                     if let Err(err) = db.insert_app(app_data.clone()) {
-                        tracing::error!("{:?}", err);
+                        tracing::warn!(
+                            "the open windows could not be saved at the end: {err:#}"
+                        );
                     }
                     // The windows stay as they are for the next start, so none of them is
                     // closed as `AppCommand::WindowClosed` does: what runs for them is asked
@@ -296,7 +298,7 @@ impl AppData {
             })
             .or_else(|| {
                 let db = LapceDb::global();
-                db.get_window().ok().map(|info| {
+                stored_window(&db).map(|info| {
                     self.default_window_config()
                         .size(info.size)
                         .position(info.pos)
@@ -342,7 +344,7 @@ impl AppData {
             AppCommand::SaveApp => {
                 let db = LapceDb::global();
                 if let Err(err) = db.save_app(self) {
-                    tracing::error!("{:?}", err);
+                    tracing::error!("the open windows are not saved: {err:#}");
                 }
             }
             AppCommand::WindowClosed(window_id) => {
@@ -353,7 +355,7 @@ impl AppData {
                 if self.windows.with_untracked(|w| w.len()) == 1
                     && let Err(err) = db.insert_app(self.clone())
                 {
-                    tracing::error!("{:?}", err);
+                    tracing::warn!("the last window could not be saved: {err:#}");
                 }
                 let window_data = self
                     .windows
@@ -364,7 +366,7 @@ impl AppData {
                     dispose_after_update(window_data.scope);
                 }
                 if let Err(err) = db.save_app(self) {
-                    tracing::error!("{:?}", err);
+                    tracing::error!("the open windows are not saved: {err:#}");
                 }
             }
             AppCommand::CloseWindow(window_id) => {
@@ -399,10 +401,9 @@ impl AppData {
             // There were directories specified, so we'll load those as windows
 
             // Use the last opened window's size and position as the default
-            let (size, mut pos) = db
-                .get_window()
+            let (size, mut pos) = stored_window(&db)
                 .map(|i| (i.size, i.pos))
-                .unwrap_or_else(|_| (Size::new(800.0, 600.0), Point::new(0.0, 0.0)));
+                .unwrap_or_else(|| (Size::new(800.0, 600.0), Point::new(0.0, 0.0)));
 
             for dir in dirs {
                 let workspace_type = LapceWorkspaceType::Local;
@@ -444,36 +445,33 @@ impl AppData {
             }
         } else if files.is_none() {
             // There were no dirs and no files specified, so we'll load the last windows
-            match db.get_app() {
-                Ok(app_info) => {
-                    for info in app_info.windows {
-                        let config = self
-                            .default_window_config()
-                            .size(info.size)
-                            .position(info.pos);
-                        let config = if cfg!(target_os = "macos")
-                            || self.config.get_untracked().core.custom_titlebar
-                        {
-                            config.show_titlebar(false)
-                        } else {
-                            config
-                        };
-                        let app_data = self.clone();
-                        app = app.open_window(
-                            move |window| app_data.app_view(window, info, vec![]),
-                            Some(config),
-                        );
-                        initial_windows += 1;
-                    }
-                }
-                Err(err) => {
-                    tracing::error!("{:?}", err);
+            if let Some(app_info) =
+                crate::db::stored("the open windows", db.get_app())
+            {
+                for info in app_info.windows {
+                    let config = self
+                        .default_window_config()
+                        .size(info.size)
+                        .position(info.pos);
+                    let config = if cfg!(target_os = "macos")
+                        || self.config.get_untracked().core.custom_titlebar
+                    {
+                        config.show_titlebar(false)
+                    } else {
+                        config
+                    };
+                    let app_data = self.clone();
+                    app = app.open_window(
+                        move |window| app_data.app_view(window, info, vec![]),
+                        Some(config),
+                    );
+                    initial_windows += 1;
                 }
             }
         }
 
         if initial_windows == 0 {
-            let mut info = db.get_window().unwrap_or_else(|_| WindowInfo {
+            let mut info = stored_window(&db).unwrap_or_else(|| WindowInfo {
                 size: Size::new(800.0, 600.0),
                 pos: Point::ZERO,
                 maximised: false,
@@ -4071,6 +4069,7 @@ fn start_automation() -> floem_mcp::McpServer {
         Ok(server) => {
             use std::io::Write;
             let mut out = std::io::stdout().lock();
+            // Without a reader of standard output nobody can use the server.
             let _ = writeln!(out, "LAPCE_AUTOMATION_URL={}", server.url());
             let _ = writeln!(out, "LAPCE_AUTOMATION_TOKEN={}", server.token());
             let _ = out.flush();
@@ -4187,7 +4186,10 @@ pub fn launch() {
             match opened {
                 Some(Ok(file)) => Stdio::from(file),
                 Some(Err(err)) => {
-                    trace!(TraceLevel::ERROR, "no {name}: {err}");
+                    trace!(
+                        TraceLevel::WARN,
+                        "what Aigent prints is lost, no {name}: {err}"
+                    );
                     Stdio::null()
                 }
                 None => Stdio::null(),
@@ -4201,6 +4203,7 @@ pub fn launch() {
             .env("LAPCE_LOG", "lapce::app=error,off")
             .spawn()
         {
+            trace!(TraceLevel::ERROR, "Failed to launch aigent: {why}");
             eprintln!("Failed to launch aigent: {why}");
             std::process::exit(1);
         };
@@ -4220,13 +4223,16 @@ pub fn launch() {
         match get_socket() {
             Ok(socket) => {
                 if let Err(e) = try_open_in_existing_process(socket, &cli.paths) {
-                    trace!(TraceLevel::ERROR, "failed to open path(s): {e}");
+                    trace!(
+                        TraceLevel::ERROR,
+                        "the Aigent that runs did not open {} paths: {e:#}",
+                        cli.paths.len()
+                    );
                 };
                 return;
             }
-            Err(err) => {
-                tracing::error!("{:?}", err);
-            }
+            // As at every start without another Aigent.
+            Err(err) => tracing::debug!("no other Aigent runs: {err:#}"),
         }
     }
 
@@ -4234,12 +4240,12 @@ pub fn launch() {
     crate::update::cleanup();
 
     if let Err(err) = proxy::register_lapce_path() {
-        tracing::error!("{:?}", err);
+        tracing::warn!("the folder of lapce could not be added to PATH: {err:#}");
     }
     let db = match LapceDb::new() {
         Ok(db) => Arc::new(db),
         Err(e) => {
-            trace!(TraceLevel::ERROR, "Failed to create LapceDb: {e}");
+            trace!(TraceLevel::ERROR, "Failed to create LapceDb: {e:#}");
             std::process::exit(1);
         }
     };
@@ -4249,25 +4255,19 @@ pub fn launch() {
     let mut watcher = notify::recommended_watcher(ConfigWatcher::new(tx))
         .context("Failed to spawn file watcher")
         .unwrap();
-    if let Some(path) = LapceConfig::settings_file()
-        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive)
-    {
-        tracing::error!("{:?}", err);
-    }
-    if let Some(path) = Directory::themes_directory()
-        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive)
-    {
-        tracing::error!("{:?}", err);
-    }
-    if let Some(path) = LapceConfig::keymaps_file()
-        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive)
-    {
-        tracing::error!("{:?}", err);
-    }
-    if let Some(path) = Directory::plugins_directory()
-        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive)
-    {
-        tracing::error!("{:?}", err);
+    let watched = [
+        LapceConfig::settings_file(),
+        Directory::themes_directory(),
+        LapceConfig::keymaps_file(),
+        Directory::plugins_directory(),
+    ];
+    for path in watched.into_iter().flatten() {
+        if let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive) {
+            tracing::warn!(
+                "{path:?} is not watched, a change of it is seen at the next start: \
+                 {err}"
+            );
+        }
     }
 
     #[cfg(feature = "automation")]
@@ -4326,30 +4326,19 @@ pub fn launch() {
                     Ok(release) => {
                         let mut updated = false;
                         match fetch_grammars(&release) {
-                            Err(e) => {
-                                trace!(
-                                    TraceLevel::ERROR,
-                                    "failed to fetch grammars: {e}"
-                                );
-                            }
+                            Err(err) => log_not_fetched("the grammars", &err),
                             Ok(u) => updated |= u,
                         }
                         match fetch_queries(&release) {
-                            Err(e) => {
-                                trace!(
-                                    TraceLevel::ERROR,
-                                    "failed to fetch grammars: {e}"
-                                );
+                            Err(err) => {
+                                log_not_fetched("the queries of the grammars", &err)
                             }
                             Ok(u) => updated |= u,
                         }
                         updated
                     }
-                    Err(e) => {
-                        trace!(
-                            TraceLevel::ERROR,
-                            "failed to obtain release info: {e}"
-                        );
+                    Err(err) => {
+                        log_not_fetched("the release of the grammars", &err);
                         false
                     }
                 };
@@ -4375,7 +4364,11 @@ pub fn launch() {
                     match crate::update::get_latest_release() {
                         Ok(release) => {
                             if let Err(err) = tx.send(release) {
-                                tracing::error!("{:?}", err);
+                                tracing::debug!(
+                                    "a new release is not told, Aigent is closing: \
+                                     {err}"
+                                );
+                                return;
                             }
                         }
                         // Expected offline, in a debug build and while there is no release.
@@ -4404,13 +4397,30 @@ pub fn launch() {
             .name("ListenLocalSocket".to_owned())
             .spawn(move || {
                 if let Err(err) = listen_local_socket(tx) {
-                    tracing::error!("{:?}", err);
+                    tracing::warn!(
+                        "listening on the local socket failed, paths given to \
+                         another aigent are not opened here: {err:#}"
+                    );
                 }
             })
             .unwrap();
     }
 
     app.run();
+}
+
+/// The size and the place of the window that was closed last.
+fn stored_window(db: &LapceDb) -> Option<WindowInfo> {
+    crate::db::stored("the last window", db.get_window())
+}
+
+/// Logs why `what` was not fetched, below WARN when Aigent was started to be offline.
+fn log_not_fetched(what: &str, err: &anyhow::Error) {
+    if err.is::<proxy::Offline>() {
+        tracing::debug!("{what}: not fetched, {err:#}");
+    } else {
+        tracing::warn!("{what} could not be fetched: {err:#}");
+    }
 }
 
 /// Uses a login shell to load the correct shell environment for the current user.
@@ -4424,7 +4434,7 @@ pub(crate) fn load_shell_env() {
         Err(error) => {
             // Shell variable is not set, so we can't determine the correct shell executable.
             trace!(
-                TraceLevel::ERROR,
+                TraceLevel::WARN,
                 "Failed to obtain shell environment: {error}"
             );
             return;
@@ -4436,11 +4446,26 @@ pub(crate) fn load_shell_env() {
     command.args(["--login", "-c", "printenv"]);
 
     let env = match command.output() {
-        Ok(output) => String::from_utf8(output.stdout).unwrap_or_default(),
+        Ok(output) => {
+            if !output.status.success() {
+                warn!(
+                    "the login shell that prints the environment failed: {}",
+                    output.status
+                );
+            }
+            String::from_utf8(output.stdout).unwrap_or_else(|err| {
+                warn!(
+                    "the environment of the login shell is not UTF-8 and is not \
+                     used: {}",
+                    err.utf8_error()
+                );
+                String::new()
+            })
+        }
 
         Err(error) => {
             trace!(
-                TraceLevel::ERROR,
+                TraceLevel::WARN,
                 "Failed to obtain shell environment: {error}"
             );
             return;
@@ -4454,8 +4479,10 @@ pub(crate) fn load_shell_env() {
             if let Ok(v) = std::env::var(key)
                 && v != value
             {
-                warn!(
-                    "Overwriting '{key}', previous value: '{v}', new value '{value}'"
+                // Not the values: they can be secrets.
+                tracing::debug!(
+                    "the environment variable {key:?} is set as the login shell \
+                     has it"
                 );
             };
             std::env::set_var(key, value);
@@ -4482,12 +4509,16 @@ pub fn try_open_in_existing_process(
     let (tx, rx) = crossbeam_channel::bounded(1);
     std::thread::spawn(move || {
         let mut buf = [0; 100];
-        let received = if let Ok(n) = socket.read(&mut buf) {
-            &buf[..n] == b"received"
-        } else {
-            false
+        let received = match socket.read(&mut buf) {
+            Ok(n) => &buf[..n] == b"received",
+            Err(err) => {
+                tracing::warn!("the Aigent that runs did not answer: {err}");
+                false
+            }
         };
-        tx.send(received)
+        if tx.send(received).is_err() {
+            tracing::debug!("the Aigent that runs answered too late");
+        }
     });
 
     let received = rx.recv_timeout(std::time::Duration::from_millis(500))?;
@@ -4504,30 +4535,72 @@ fn listen_local_socket(tx: SyncSender<CoreNotification>) -> Result<()> {
     if local_socket.exists()
         && let Err(err) = std::fs::remove_file(&local_socket)
     {
-        tracing::error!("{:?}", err);
+        tracing::warn!(
+            "the local socket {local_socket:?} of an Aigent before could not be \
+             removed: {err}"
+        );
     }
     let socket =
         interprocess::local_socket::LocalSocketListener::bind(local_socket)?;
 
-    for stream in socket.incoming().flatten() {
+    for stream in socket.incoming() {
+        let stream = match stream {
+            Ok(stream) => stream,
+            Err(err) => {
+                tracing::warn!(
+                    "a connection to the local socket was not accepted: {err}"
+                );
+                continue;
+            }
+        };
         let tx = tx.clone();
-        std::thread::spawn(move || -> Result<()> {
+        std::thread::spawn(move || {
             let mut reader = BufReader::new(stream);
             loop {
-                let msg: Option<CoreMessage> = rpc::stdio::read_msg(&mut reader)?;
+                let msg: Option<CoreMessage> =
+                    match rpc::stdio::read_msg(&mut reader) {
+                        Ok(msg) => msg,
+                        // The other Aigent has said what it had to say.
+                        Err(err)
+                            if err.kind() == std::io::ErrorKind::UnexpectedEof =>
+                        {
+                            tracing::debug!(
+                                "a connection to the local socket closed: {err}"
+                            );
+                            return;
+                        }
+                        Err(err) => {
+                            tracing::warn!(
+                                "reading from a connection to the local socket \
+                                 failed: {err}"
+                            );
+                            return;
+                        }
+                    };
 
                 if let Some(RpcMessage::Notification(msg)) = msg {
-                    tx.send(msg)?;
+                    if tx.send(msg).is_err() {
+                        tracing::debug!(
+                            "a message to the local socket is dropped, Aigent is \
+                             closing"
+                        );
+                        return;
+                    }
                 } else {
-                    trace!(TraceLevel::ERROR, "Unhandled message: {msg:?}");
+                    tracing::warn!(
+                        "a message to the local socket is not a notification and \
+                         is dropped"
+                    );
                 }
 
                 let stream_ref = reader.get_mut();
-                if let Err(err) = stream_ref.write_all(b"received") {
-                    tracing::error!("{:?}", err);
-                }
-                if let Err(err) = stream_ref.flush() {
-                    tracing::error!("{:?}", err);
+                if let Err(err) = stream_ref
+                    .write_all(b"received")
+                    .and_then(|()| stream_ref.flush())
+                {
+                    tracing::warn!(
+                        "the other Aigent is not told that its message came: {err}"
+                    );
                 }
             }
         });

@@ -52,6 +52,7 @@ impl InlineCompletionItem {
         {
             InsertTextFormat::PLAIN_TEXT => Cow::Borrowed(&self.insert_text),
             InsertTextFormat::SNIPPET => {
+                // Nothing is shown of a snippet that is not one.
                 Cow::Owned(Snippet::from_str(&self.insert_text).ok()?.text())
             }
             // We don't know how to support this text format

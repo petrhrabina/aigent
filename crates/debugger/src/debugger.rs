@@ -20,7 +20,10 @@ use rpc::{
 };
 use serde::{Deserialize, Serialize};
 
-use app_types::editor_location::{EditorLocation, EditorPosition};
+use app_types::{
+    answer::log_no_answer,
+    editor_location::{EditorLocation, EditorPosition},
+};
 use command::InternalCommand;
 use common::CommonData;
 
@@ -352,6 +355,8 @@ impl DapData {
                         root.update_count_recursive(&parent, reference);
                     }
                 });
+            } else {
+                log_no_answer("the parts of a variable being debugged", &result);
             }
         });
         self.common

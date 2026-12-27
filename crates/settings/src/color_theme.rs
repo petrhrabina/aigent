@@ -63,9 +63,9 @@ impl ThemeBaseConfig {
             match self.resolve_variable(&default, key, value, 0) {
                 Ok(Some(color)) => {
                     let color = Color::from_str(color)
-                        .unwrap_or_else(|_| {
+                        .unwrap_or_else(|err| {
                             tracing::warn!(
-                                "Failed to parse color theme variable for ({key}: {value})"
+                                "Failed to parse color theme variable for ({key}: {value}): {err}"
                             );
                             css::HOT_PINK
                         });
@@ -77,7 +77,7 @@ impl ThemeBaseConfig {
                     );
                 }
                 Err(err) => {
-                    tracing::error!(
+                    tracing::warn!(
                         "Failed to resolve color theme variable ({key}: {value}): {err}"
                     );
                 }
@@ -145,7 +145,18 @@ impl ColorThemeConfig {
                 let color = if let Some(stripped) = hex.strip_prefix('$') {
                     base.get(stripped)
                 } else {
-                    Color::from_str(hex).ok()
+                    match Color::from_str(hex) {
+                        Ok(color) => Some(color),
+                        // The theme names the colour and leaves it to the default.
+                        Err(_) if hex.is_empty() => None,
+                        Err(err) => {
+                            tracing::warn!(
+                                "the theme's {name} is {hex:?}, which is no color, \
+                                 the default theme's is used: {err}"
+                            );
+                            None
+                        }
+                    }
                 };
 
                 let color = color

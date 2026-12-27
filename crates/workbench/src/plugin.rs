@@ -50,11 +50,11 @@ pub enum VoltIcon {
 }
 
 impl VoltIcon {
-    pub(crate) fn from_bytes(buf: &[u8]) -> Result<Self> {
-        if let Ok(s) = std::str::from_utf8(buf) {
-            Ok(VoltIcon::Svg(s.to_string()))
-        } else {
-            Ok(VoltIcon::Img(buf.to_vec()))
+    /// An icon that is text is an SVG.
+    pub(crate) fn from_bytes(buf: &[u8]) -> Self {
+        match std::str::from_utf8(buf) {
+            Ok(svg) => VoltIcon::Svg(svg.to_string()),
+            Err(_) => VoltIcon::Img(buf.to_vec()),
         }
     }
 }
@@ -260,8 +260,7 @@ impl PluginData {
                     let data = InstalledVoltData {
                         meta: self.common.scope.create_rw_signal(volt.clone()),
                         icon: self.common.scope.create_rw_signal(
-                            icon.as_ref()
-                                .and_then(|icon| VoltIcon::from_bytes(icon).ok()),
+                            icon.as_deref().map(VoltIcon::from_bytes),
                         ),
                         latest,
                     };
@@ -274,10 +273,9 @@ impl PluginData {
 
         if existing {
             volt_data.meta.set(volt.clone());
-            volt_data.icon.set(
-                icon.as_ref()
-                    .and_then(|icon| VoltIcon::from_bytes(icon).ok()),
-            );
+            volt_data
+                .icon
+                .set(icon.as_deref().map(VoltIcon::from_bytes));
         }
 
         let latest = volt_data.latest;
@@ -286,15 +284,18 @@ impl PluginData {
                 "https://plugins.lapce.dev/api/v1/plugins/{}/{}/latest",
                 volt.author, volt.name
             );
-            let send = self.common.scope.create_sender(move |info| {
-                if let Some(info) = info {
-                    latest.set(info);
-                }
-            });
+            let send = self
+                .common
+                .scope
+                .create_sender(move |info: VoltInfo| latest.set(info));
             std::thread::spawn(move || {
-                let info: Option<VoltInfo> =
-                    proxy::get_url(url, None).ok().and_then(|r| r.json().ok());
-                send(info);
+                let info = proxy::get_url(url, None)
+                    .and_then(|resp| Ok(resp.error_for_status()?.json()?));
+                match info {
+                    Ok(info) => send(info),
+                    // Whether there is a newer version stays unknown.
+                    Err(err) => proxy::log_network_error(&err),
+                }
             });
         }
     }
@@ -366,16 +367,19 @@ impl PluginData {
                         volts.update(|volts| {
                             volts.extend(new.plugins.into_iter().map(|volt| {
                                 let icon = cx.create_rw_signal(None);
-                                let send = cx.create_sender(move |result| {
-                                    if let Ok(i) = result {
-                                        icon.set(Some(i));
-                                    }
-                                });
+                                let send =
+                                    cx.create_sender(move |i| icon.set(Some(i)));
                                 {
                                     let volt = volt.clone();
                                     std::thread::spawn(move || {
-                                        let result = Self::load_icon(&volt);
-                                        send(result);
+                                        match Self::load_icon(&volt) {
+                                            Ok(icon) => send(icon),
+                                            // A plugin need not have one.
+                                            Err(err) => tracing::debug!(
+                                                "no icon of the plugin {}: {err:#}",
+                                                volt.id()
+                                            ),
+                                        }
                                     });
                                 }
 
@@ -427,28 +431,44 @@ impl PluginData {
         });
 
         let cache_content =
-            cache_file_path.as_ref().and_then(|p| std::fs::read(p).ok());
+            cache_file_path
+                .as_ref()
+                .and_then(|path| match std::fs::read(path) {
+                    Ok(content) => Some(content),
+                    // It was not downloaded before.
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+                    Err(err) => {
+                        tracing::warn!(
+                            "the kept icon {path:?} could not be read, it is \
+                             downloaded again: {err}"
+                        );
+                        None
+                    }
+                });
 
         let content = match cache_content {
             Some(content) => content,
             None => {
                 let resp = proxy::get_url(&url, None)?;
                 if !resp.status().is_success() {
-                    return Err(anyhow::anyhow!("can't download icon"));
+                    return Err(anyhow::anyhow!(
+                        "the server answered {}",
+                        resp.status()
+                    ));
                 }
                 let buf = resp.bytes()?.to_vec();
 
                 if let Some(path) = cache_file_path.as_ref()
                     && let Err(err) = std::fs::write(path, &buf)
                 {
-                    tracing::error!("{:?}", err);
+                    tracing::warn!("the icon {path:?} could not be kept: {err}");
                 }
 
                 buf
             }
         };
 
-        VoltIcon::from_bytes(&content)
+        Ok(VoltIcon::from_bytes(&content))
     }
 
     /// The README of a plugin as Markdown source.
@@ -459,6 +479,7 @@ impl PluginData {
         );
         let resp = proxy::get_url(&url, None)?;
         if resp.status() != 200 {
+            tracing::debug!("no README at {url}: {}", resp.status());
             return Ok(NO_README.to_string());
         }
         Ok(resp.text()?)

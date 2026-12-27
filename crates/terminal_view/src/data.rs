@@ -1,4 +1,4 @@
-use std::{collections::HashMap, path::PathBuf, rc::Rc, sync::Arc};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use alacritty_terminal::{
     Term,
@@ -391,6 +391,7 @@ impl TerminalData {
             profile.workdir = url::Url::from_file_path(
                 workspace.path.as_ref().cloned().unwrap_or_default(),
             )
+            // No folder is open: the terminal starts where the proxy runs.
             .ok();
         }
 
@@ -432,7 +433,10 @@ impl TerminalData {
             if let Err(err) =
                 common.term_tx.send((term_id, TermEvent::NewTerminal(raw)))
             {
-                tracing::error!("{:?}", err);
+                tracing::error!(
+                    "the terminal {term_id:?} will show nothing, the thread that \
+                     updates terminals has ended: {err}"
+                );
             }
             common.proxy.new_terminal(term_id, profile);
         }
@@ -904,18 +908,26 @@ impl ExpandedRunDebug {
         workspace: &LapceWorkspace,
         run_debug: &RunDebugConfig,
     ) -> Option<Url> {
-        let path = run_debug.cwd.as_ref()?;
+        let mut path = run_debug.cwd.clone()?;
 
         if path.contains("${workspace}")
             && let Some(workspace) = workspace.path.as_ref().and_then(|x| x.to_str())
         {
-            let path = path.replace("${workspace}", workspace);
-            if let Ok(as_url) = Url::from_file_path(PathBuf::from(path)) {
-                return Some(as_url);
-            }
+            path = path.replace("${workspace}", workspace);
         }
 
-        Url::from_file_path(PathBuf::from(path)).ok()
+        match Url::from_file_path(&path) {
+            Ok(url) => Some(url),
+            // The error carries nothing.
+            Err(()) => {
+                tracing::warn!(
+                    "the working folder {path:?} of the run configuration {:?} is \
+                     not an absolute path and is not used",
+                    run_debug.name
+                );
+                None
+            }
+        }
     }
 }
 

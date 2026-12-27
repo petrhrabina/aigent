@@ -17,6 +17,8 @@ pub(crate) fn logging() -> (Handle<Targets>, Option<WorkerGuard>) {
                 .filename_prefix("aigent")
                 .filename_suffix("log")
                 .build(dir)
+                // Nothing is logged to yet but this.
+                .inspect_err(|err| eprintln!("there is no log file: {err}"))
                 .ok()
         })
         .map(tracing_appender::non_blocking)
@@ -29,9 +31,13 @@ pub(crate) fn logging() -> (Handle<Targets>, Option<WorkerGuard>) {
         reload::Subscriber::new(log_file_targets());
 
     let console_filter_targets = std::env::var("LAPCE_LOG")
+        // Nothing goes to the console when it is not set.
         .unwrap_or_default()
         .parse::<filter::Targets>()
-        .unwrap_or_default();
+        .unwrap_or_else(|err| {
+            eprintln!("LAPCE_LOG is not understood and not used: {err}");
+            Default::default()
+        });
 
     let registry = tracing_subscriber::registry();
     if let Some(log_file) = log_file {
@@ -196,6 +202,7 @@ pub(super) fn error_notification(title: &str, msg: &str) {
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
+    // Without it the person is not told; the crash file says what this would.
     let _ = std::process::Command::new("notify-send")
         .args([
             "-a",

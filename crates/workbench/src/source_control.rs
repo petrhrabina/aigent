@@ -114,6 +114,7 @@ impl SourceControlData {
         let send = self.common.scope.create_sender(
             move |result: Result<ProxyResponse, RpcError>| {
                 committing.set(false);
+                // The proxy shows the person why.
                 if result.is_err() {
                     return;
                 }

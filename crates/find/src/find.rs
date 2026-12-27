@@ -162,6 +162,7 @@ impl Find {
                 .size_limit(REGEX_SIZE_LIMIT)
                 .case_insensitive(!self.case_sensitive(false))
                 .build()
+                // Not every step of typing a pattern is a regex: there is nothing to find then.
                 .ok(),
         };
         self.triggered_by_changes.set(true);

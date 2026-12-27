@@ -145,7 +145,7 @@ impl PluginCatalog {
                     rpc::plugin::PluginId(0),
                     Err(RpcError {
                         code: 0,
-                        message: super::psp::NO_PLUGIN.to_string(),
+                        message: RpcError::NO_PLUGIN.to_string(),
                     }),
                 );
                 return;

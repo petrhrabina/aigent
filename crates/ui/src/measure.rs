@@ -38,6 +38,7 @@ pub fn set_measure(
     });
     // `taffy_node` borrows the tree, so it is read before the mutable borrow.
     let node = id.taffy_node();
+    // It fails for a node that is not in the tree, which `node` is.
     let _ = id.taffy().borrow_mut().set_node_context(
         node,
         Some(LayoutNodeCx::Custom {

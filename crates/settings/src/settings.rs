@@ -143,7 +143,9 @@ impl LapceConfig {
         let mut lapce_config: LapceConfig = match config.try_deserialize() {
             Ok(config) => config,
             Err(error) => {
-                error!("Failed to deserialize configuration file: {error}");
+                tracing::warn!(
+                    "the settings are not understood, the defaults are used: {error}"
+                );
                 DEFAULT_LAPCE_CONFIG.clone()
             }
         };
@@ -197,7 +199,13 @@ impl LapceConfig {
                 .add_source(DEFAULT_DARK_THEME_CONFIG.clone())
                 .add_source(theme)
                 .build()
-                .unwrap_or_else(|_| config.clone());
+                .unwrap_or_else(|err| {
+                    tracing::warn!(
+                        "the colour theme could not be added to the settings and is \
+                         left out: {err}"
+                    );
+                    config.clone()
+                });
         }
 
         if let Some(theme) = icon_theme_config {
@@ -205,28 +213,24 @@ impl LapceConfig {
                 .add_source(config.clone())
                 .add_source(theme)
                 .build()
-                .unwrap_or_else(|_| config.clone());
+                .unwrap_or_else(|err| {
+                    tracing::warn!(
+                        "the icon theme could not be added to the settings and is \
+                         left out: {err}"
+                    );
+                    config.clone()
+                });
         }
 
         if let Some(path) = Self::settings_file() {
-            config = config::Config::builder()
-                .add_source(config.clone())
-                .add_source(config::File::from(path.as_path()).required(false))
-                .build()
-                .unwrap_or_else(|_| config.clone());
+            config = Self::add_settings_file(config, &path);
         }
 
         match workspace.kind {
             LapceWorkspaceType::Local => {
                 if let Some(path) = workspace.path.as_ref() {
                     let path = path.join("./.lapce/settings.toml");
-                    config = config::Config::builder()
-                        .add_source(config.clone())
-                        .add_source(
-                            config::File::from(path.as_path()).required(false),
-                        )
-                        .build()
-                        .unwrap_or_else(|_| config.clone());
+                    config = Self::add_settings_file(config, &path);
                 }
             }
             LapceWorkspaceType::RemoteSSH(_) => {}
@@ -235,10 +239,26 @@ impl LapceConfig {
         config
     }
 
+    /// `config` with the settings of the file at `path` over it, if there is one.
+    fn add_settings_file(config: config::Config, path: &Path) -> config::Config {
+        config::Config::builder()
+            .add_source(config.clone())
+            .add_source(config::File::from(path).required(false))
+            .build()
+            .unwrap_or_else(|err| {
+                tracing::warn!(
+                    "the settings in {path:?} could not be read and are left out: {}",
+                    toml_error(&err)
+                );
+                config
+            })
+    }
+
     fn update_id(&mut self) {
         self.id = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
+            // A clock before 1970: every id is the same then.
             .unwrap_or(0);
     }
 
@@ -282,27 +302,35 @@ impl LapceConfig {
             .get(&self.core.icon_theme.to_lowercase())
             .map(|(_, _, path)| path.clone().unwrap_or_default());
 
-        if let Ok(new) = Self::merge_config(
+        match Self::merge_config(
             workspace,
             Some(color_theme_config.clone()),
             Some(icon_theme_config.clone()),
         )
         .try_deserialize::<LapceConfig>()
         {
-            self.core = new.core;
-            self.rename_lapce_themes();
-            self.ui = new.ui;
-            self.editor = new.editor;
-            self.terminal = new.terminal;
-            self.terminal.get_indexed_colors();
-            self.agent = new.agent;
+            Ok(new) => {
+                self.core = new.core;
+                self.rename_lapce_themes();
+                self.ui = new.ui;
+                self.editor = new.editor;
+                self.terminal = new.terminal;
+                self.terminal.get_indexed_colors();
+                self.agent = new.agent;
 
-            self.color_theme = new.color_theme;
-            self.icon_theme = new.icon_theme;
-            if let Some(path) = icon_theme_path {
-                self.icon_theme.path = path;
+                self.color_theme = new.color_theme;
+                self.icon_theme = new.icon_theme;
+                if let Some(path) = icon_theme_path {
+                    self.icon_theme.path = path;
+                }
+                self.plugins = new.plugins;
             }
-            self.plugins = new.plugins;
+            Err(err) => tracing::warn!(
+                "the settings with the themes {:?} and {:?} are not understood and \
+                 the ones before them stay: {err}",
+                self.core.color_theme,
+                self.core.icon_theme
+            ),
         }
         self.resolve_colors(Some(&default_lapce_config));
         self.update_id();
@@ -445,15 +473,27 @@ impl LapceConfig {
 
     fn load_local_themes() -> Option<HashMap<String, (String, config::Config)>> {
         let themes_folder = Directory::themes_directory()?;
-        let themes: HashMap<String, (String, config::Config)> =
-            std::fs::read_dir(themes_folder)
-                .ok()?
-                .filter_map(|entry| {
-                    entry
-                        .ok()
-                        .and_then(|entry| Self::load_color_theme(&entry.path()))
-                })
-                .collect();
+        let entries = match std::fs::read_dir(&themes_folder) {
+            Ok(entries) => entries,
+            Err(err) => {
+                tracing::warn!(
+                    "the themes folder {themes_folder:?} could not be read: {err}"
+                );
+                return None;
+            }
+        };
+        let themes: HashMap<String, (String, config::Config)> = entries
+            .filter_map(|entry| match entry {
+                Ok(entry) => Self::load_color_theme(&entry.path()),
+                Err(err) => {
+                    tracing::warn!(
+                        "a file of the themes folder {themes_folder:?} could not be \
+                         read: {err}"
+                    );
+                    None
+                }
+            })
+            .collect();
         Some(themes)
     }
 
@@ -461,25 +501,19 @@ impl LapceConfig {
         if !path.is_file() {
             return None;
         }
-        let config = config::Config::builder()
-            .add_source(config::File::from(path))
-            .build()
-            .ok()?;
-        let table = config.get_table("color-theme").ok()?;
-        let name = table.get("name")?.to_string();
+        let (name, config) = read_theme(path, "color-theme")?;
         Some((name.to_lowercase(), (name, config)))
     }
 
     /// Load the given theme by its contents.  
     /// Returns `(name, theme fields)`
-    fn load_color_theme_from_str(s: &str) -> Option<(String, config::Config)> {
+    fn load_color_theme_from_str(
+        s: &str,
+    ) -> Result<(String, config::Config), config::ConfigError> {
         let config = config::Config::builder()
             .add_source(config::File::from_str(s, config::FileFormat::Toml))
-            .build()
-            .ok()?;
-        let table = config.get_table("color-theme").ok()?;
-        let name = table.get("name")?.to_string();
-        Some((name, config))
+            .build()?;
+        named_theme(config, "color-theme")
     }
 
     fn load_icon_themes(
@@ -501,14 +535,13 @@ impl LapceConfig {
         themes
     }
 
-    fn load_icon_theme_from_str(s: &str) -> Option<(String, config::Config)> {
+    fn load_icon_theme_from_str(
+        s: &str,
+    ) -> Result<(String, config::Config), config::ConfigError> {
         let config = config::Config::builder()
             .add_source(config::File::from_str(s, config::FileFormat::Toml))
-            .build()
-            .ok()?;
-        let table = config.get_table("icon-theme").ok()?;
-        let name = table.get("name")?.to_string();
-        Some((name, config))
+            .build()?;
+        named_theme(config, "icon-theme")
     }
 
     fn load_plugin_color_themes(
@@ -562,12 +595,7 @@ impl LapceConfig {
         if !path.is_file() {
             return None;
         }
-        let config = config::Config::builder()
-            .add_source(config::File::from(path))
-            .build()
-            .ok()?;
-        let table = config.get_table("icon-theme").ok()?;
-        let name = table.get("name")?.to_string();
+        let (name, config) = read_theme(path, "icon-theme")?;
         Some((
             name.to_lowercase(),
             (name, config, path.parent().unwrap().to_path_buf()),
@@ -596,7 +624,7 @@ impl LapceConfig {
                 .write(true)
                 .open(&path)
         {
-            tracing::error!("{:?}", err);
+            tracing::warn!("the file {path:?} could not be created: {err}");
         }
 
         Some(path)
@@ -611,7 +639,7 @@ impl LapceConfig {
                 .write(true)
                 .open(&path)
         {
-            tracing::error!("{:?}", err);
+            tracing::warn!("the file {path:?} could not be created: {err}");
         }
 
         Some(path)
@@ -969,33 +997,44 @@ impl LapceConfig {
         }
     }
 
-    fn get_file_table() -> Option<toml_edit::Document> {
-        let path = Self::settings_file()?;
-        let content = std::fs::read_to_string(path).ok()?;
-        let document: toml_edit::Document = content.parse().ok()?;
-        Some(document)
+    pub fn reset_setting(parent: &str, key: &str) -> Option<()> {
+        Self::edit_settings_file(&Self::settings_file()?, parent, |table| {
+            table.remove(key);
+        })
     }
 
-    pub fn reset_setting(parent: &str, key: &str) -> Option<()> {
-        let mut main_table = Self::get_file_table().unwrap_or_default();
+    /// Changes the table `parent` of the settings file at `path` with `edit`, making the table
+    /// if it is not there. `None`, which is logged, when the file could not be changed.
+    fn edit_settings_file(
+        path: &Path,
+        parent: &str,
+        edit: impl FnOnce(&mut toml_edit::Table),
+    ) -> Option<()> {
+        let mut main_table = toml_document(path)?;
 
         // Find the container table
         let mut table = main_table.as_table_mut();
         for key in parent.split('.') {
-            if !table.contains_key(key) {
-                table.insert(
-                    key,
-                    toml_edit::Item::Table(toml_edit::Table::default()),
+            let item = table
+                .entry(key)
+                .or_insert(toml_edit::Item::Table(toml_edit::Table::default()));
+            let Some(inner) = item.as_table_mut() else {
+                tracing::warn!(
+                    "a setting is not saved: {key:?} of {parent:?} is not a table \
+                     in {path:?}"
                 );
-            }
-            table = table.get_mut(key)?.as_table_mut()?;
+                return None;
+            };
+            table = inner;
         }
 
-        table.remove(key);
+        edit(table);
 
         // Store
-        let path = Self::settings_file()?;
-        std::fs::write(path, main_table.to_string().as_bytes()).ok()?;
+        if let Err(err) = std::fs::write(path, main_table.to_string()) {
+            tracing::warn!("the settings could not be saved to {path:?}: {err}");
+            return None;
+        }
 
         Some(())
     }
@@ -1017,28 +1056,136 @@ impl LapceConfig {
             (parent, key)
         };
 
-        let mut main_table = Self::get_file_table().unwrap_or_default();
+        Self::edit_settings_file(&Self::settings_file()?, parent, |table| {
+            table.insert(key, toml_edit::Item::Value(value));
+        })
+    }
+}
 
-        // Find the container table
-        let mut table = main_table.as_table_mut();
-        for key in parent.split('.') {
-            if !table.contains_key(key) {
-                table.insert(
-                    key,
-                    toml_edit::Item::Table(toml_edit::Table::default()),
-                );
-            }
-            table = table.get_mut(key)?.as_table_mut()?;
+/// The theme file at `path` with the theme's name, or `None`, which is logged. `table` is the
+/// table a theme of its kind has.
+fn read_theme(path: &Path, table: &str) -> Option<(String, config::Config)> {
+    let theme = config::Config::builder()
+        .add_source(config::File::from(path))
+        .build()
+        .and_then(|config| named_theme(config, table));
+    match theme {
+        Ok(theme) => Some(theme),
+        // A file without an extension, such as the .DS_Store of macOS, is no theme.
+        Err(err) if path.extension().is_none() => {
+            tracing::debug!(
+                "{path:?} is no theme and is passed over: {}",
+                toml_error(&err)
+            );
+            None
         }
+        Err(err) => {
+            tracing::warn!(
+                "the theme {path:?} could not be read and is left out: {}",
+                toml_error(&err)
+            );
+            None
+        }
+    }
+}
 
-        // Update key
-        table.insert(key, toml_edit::Item::Value(value));
+/// `config` with the name its `table` gives it.
+fn named_theme(
+    config: config::Config,
+    table: &str,
+) -> Result<(String, config::Config), config::ConfigError> {
+    let name = config
+        .get_table(table)?
+        .get("name")
+        .ok_or_else(|| config::ConfigError::NotFound(format!("{table}.name")))?
+        .to_string();
+    Ok((name, config))
+}
 
-        // Store
-        let path = Self::settings_file()?;
-        std::fs::write(path, main_table.to_string().as_bytes()).ok()?;
+/// The TOML file at `path`, to change and write back. `None`, which is logged, when it is there
+/// and cannot be read or is not TOML: writing it then would lose what the person has in it.
+pub fn toml_document(path: &Path) -> Option<toml_edit::Document> {
+    let content = match std::fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => {
+            tracing::warn!("{path:?} could not be read and is not changed: {err}");
+            return None;
+        }
+    };
+    match content.parse() {
+        Ok(document) => Some(document),
+        Err(err) => {
+            tracing::warn!(
+                "{path:?} is not valid TOML and is not changed: {}",
+                toml_error(&err)
+            );
+            None
+        }
+    }
+}
 
-        Some(())
+/// Where and what a TOML error is, on one line and without the text of the file, which it
+/// quotes: the settings may hold secrets.
+pub fn toml_error(err: &dyn std::fmt::Display) -> String {
+    err.to_string()
+        .lines()
+        .filter(|line| {
+            let quoted =
+                line.trim_start_matches(|c: char| c == ' ' || c.is_ascii_digit());
+            !quoted.starts_with('|')
+        })
+        .join(": ")
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    fn file(name: &str, content: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "aigent-settings-{}-{name}.toml",
+            std::process::id()
+        ));
+        std::fs::write(&path, content).unwrap();
+        path
+    }
+
+    /// A file with a mistake in it was replaced by one that had only the changed setting.
+    #[test]
+    fn a_settings_file_that_is_not_toml_is_not_overwritten() {
+        let written = "[core]\nmodal = yes\n";
+        let path = file("broken", written);
+        let changed = LapceConfig::edit_settings_file(&path, "core", |table| {
+            table.insert("modal", toml_edit::value(false));
+        });
+        assert_eq!(changed, None);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), written);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_setting_is_written_beside_the_others() {
+        let path = file("valid", "[core]\nmodal = true\n");
+        let changed = LapceConfig::edit_settings_file(&path, "ui.font", |table| {
+            table.insert("size", toml_edit::value(3));
+        });
+        assert_eq!(changed, Some(()));
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert!(content.contains("modal = true"), "{content}");
+        assert!(content.contains("size = 3"), "{content}");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_toml_error_does_not_quote_the_file() {
+        let err = "a = 1\ntoken = secret\n"
+            .parse::<toml_edit::Document>()
+            .unwrap_err();
+        let said = toml_error(&err);
+        assert!(said.contains("line 2"), "{said}");
+        assert!(!said.contains("secret"), "{said}");
+        assert!(!said.contains('\n'), "{said}");
     }
 }
 

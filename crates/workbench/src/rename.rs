@@ -10,6 +10,7 @@ use language::{command::FocusCommand, mode::Mode, selection::Selection};
 use lsp_types::Position;
 use rpc::proxy::ProxyResponse;
 
+use app_types::answer::log_no_answer;
 use app_types::focus::Focus;
 use command::{CommandExecuted, CommandKind, InternalCommand, LapceCommand};
 use common::CommonData;
@@ -143,10 +144,16 @@ impl RenameData {
             let path = self.path.get_untracked();
             let position = self.position.get_untracked();
             let internal_command = self.common.internal_command;
+            let file = path.clone();
             let send = self.common.scope.create_sender(move |result| {
                 if let Ok(ProxyResponse::Rename { edit }) = result {
                     internal_command
                         .send(InternalCommand::ApplyWorkspaceEdit { edit });
+                } else {
+                    log_no_answer(
+                        format_args!("renaming what is at {position:?} of {file:?}"),
+                        &result,
+                    );
                 }
             });
             self.common.proxy.rename(

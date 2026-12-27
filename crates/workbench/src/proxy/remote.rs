@@ -1,10 +1,10 @@
 use std::{
     io::BufReader,
     path::Path,
-    process::{Command, Stdio},
+    process::{Command, Output, Stdio},
 };
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use flate2::read::GzDecoder;
 use language::{
     directory::Directory,
@@ -17,7 +17,7 @@ use rpc::{
     stdio_transport,
 };
 use thiserror::Error;
-use tracing::{debug, error};
+use tracing::debug;
 
 const UNIX_PROXY_SCRIPT: &[u8] = include_bytes!("../../../../extra/proxy.sh");
 
@@ -70,6 +70,18 @@ pub trait Remote: Sized {
     fn command_builder(&self) -> Command;
 }
 
+/// An error with what a command wrote if it failed. `what` names what it was to do.
+pub(super) fn check(output: &Output, what: &str) -> Result<()> {
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(anyhow!(
+        "{what} failed ({}): {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim_end()
+    ))
+}
+
 pub(crate) fn start_remote(
     remote: impl Remote,
     core_rpc: CoreRpcHandler,
@@ -80,11 +92,12 @@ pub(crate) fn start_remote(
     // shells retain similar syntax, although shells like Nushell might not
     // work (hopefully no one uses it as login shell)
     use HostPlatform::*;
-    let (platform, architecture) = host_specification(&remote).unwrap();
+    let (platform, architecture) = host_specification(&remote)?;
 
     if platform == UnknownOS || architecture == HostArchitecture::UnknownArch {
-        error!("detected remote host: {platform}/{architecture}");
-        return Err(anyhow!("Unknown OS and/or architecture"));
+        return Err(anyhow!(
+            "Unknown OS and/or architecture: {platform}/{architecture}"
+        ));
     }
 
     // ! Below paths have to be synced with what is
@@ -114,7 +127,13 @@ pub(crate) fn start_remote(
                     == format!("Lapce-proxy {}", meta::VERSION)
             }
         })
-        .unwrap_or(false)
+        .unwrap_or_else(|err| {
+            tracing::warn!(
+                "the version of the remote proxy could not be asked, it is \
+                 installed again: {err}"
+            );
+            false
+        })
     {
         download_remote(
             &remote,
@@ -158,25 +177,30 @@ pub(crate) fn start_remote(
             for msg in local_proxy_rpc.rx() {
                 match msg {
                     ProxyRpc::Request(id, rpc) => {
-                        if let Err(err) =
-                            local_writer_tx.send(RpcMessage::Request(id, rpc))
+                        if local_writer_tx.send(RpcMessage::Request(id, rpc)).is_err()
                         {
-                            tracing::error!("{:?}", err);
+                            log_remote_gone("a request to the remote proxy");
                         }
                     }
                     ProxyRpc::Notification(rpc) => {
-                        if let Err(err) =
-                            local_writer_tx.send(RpcMessage::Notification(rpc))
+                        if local_writer_tx
+                            .send(RpcMessage::Notification(rpc))
+                            .is_err()
                         {
-                            tracing::error!("{:?}", err);
+                            log_remote_gone("a notification to the remote proxy");
                         }
                     }
                     ProxyRpc::Shutdown => {
                         if let Err(err) = child.kill() {
-                            tracing::error!("{:?}", err);
+                            tracing::warn!(
+                                "the ssh of the remote proxy could not be ended: {err}"
+                            );
                         }
                         if let Err(err) = child.wait() {
-                            tracing::error!("{:?}", err);
+                            tracing::warn!(
+                                "waiting for the ssh of the remote proxy to end \
+                                 failed: {err}"
+                            );
                         }
                         return;
                     }
@@ -190,18 +214,13 @@ pub(crate) fn start_remote(
             RpcMessage::Request(id, req) => {
                 let writer_tx = writer_tx.clone();
                 let core_rpc = core_rpc.clone();
-                std::thread::spawn(move || match core_rpc.request(req) {
-                    Ok(resp) => {
-                        if let Err(err) =
-                            writer_tx.send(RpcMessage::Response(id, resp))
-                        {
-                            tracing::error!("{:?}", err);
-                        }
-                    }
-                    Err(e) => {
-                        if let Err(err) = writer_tx.send(RpcMessage::Error(id, e)) {
-                            tracing::error!("{:?}", err);
-                        }
+                std::thread::spawn(move || {
+                    let answer = match core_rpc.request(req) {
+                        Ok(resp) => RpcMessage::Response(id, resp),
+                        Err(err) => RpcMessage::Error(id, err),
+                    };
+                    if writer_tx.send(answer).is_err() {
+                        log_remote_gone("an answer to the remote proxy");
                     }
                 });
             }
@@ -218,6 +237,11 @@ pub(crate) fn start_remote(
     }
 
     Ok(())
+}
+
+/// The writing thread logs why it ended.
+fn log_remote_gone(what: &str) {
+    tracing::debug!("{what} is dropped, the connection to it has ended");
 }
 
 fn download_remote(
@@ -256,6 +280,11 @@ fn download_remote(
     debug!("{}", String::from_utf8_lossy(&cmd.stdout));
 
     if !cmd.status.success() {
+        tracing::warn!(
+            "the remote host could not download the proxy itself ({}), it is \
+             downloaded here if it is not there",
+            cmd.status
+        );
         let cmd = remote
             .command_builder()
             .arg("test")
@@ -281,30 +310,38 @@ fn download_remote(
                 "https://github.com/lapce/lapce/releases/download/{proxy_version}/{proxy_filename}.gz"
             );
             debug!("proxy download URI: {url}");
-            let mut resp = proxy::get_url(url, None).expect("request failed");
-            if resp.status().is_success() {
-                let mut out = std::fs::File::create(&local_proxy_file)
-                    .expect("failed to create file");
-                let mut gz = GzDecoder::new(&mut resp);
-                std::io::copy(&mut gz, &mut out).expect("failed to copy content");
-            } else {
-                error!("proxy download failed with: {}", resp.status());
+            let mut resp = proxy::get_url(url, None)
+                .context("the proxy for the remote host could not be downloaded")?;
+            if !resp.status().is_success() {
+                return Err(anyhow!(
+                    "the proxy for the remote host could not be downloaded: {}",
+                    resp.status()
+                ));
             }
+            let mut out =
+                std::fs::File::create(&local_proxy_file).with_context(|| {
+                    format!("{local_proxy_file:?} could not be created")
+                })?;
+            let mut gz = GzDecoder::new(&mut resp);
+            std::io::copy(&mut gz, &mut out)
+                .context("the downloaded proxy could not be unpacked")?;
 
-            remote
+            let output = remote
                 .command_builder()
                 .arg("mkdir")
                 .arg("-p")
                 .arg(remote_proxy_path)
-                .status()?;
+                .output()?;
+            check(&output, "making the folder of the proxy on the remote host")?;
 
             remote.upload_file(&local_proxy_file, remote_proxy_file)?;
-            remote
+            let output = remote
                 .command_builder()
                 .arg("chmod")
                 .arg("+x")
                 .arg(remote_proxy_file)
-                .status()?;
+                .output()?;
+            check(&output, "making the proxy on the remote host executable")?;
         }
     }
 
@@ -317,24 +354,20 @@ fn host_specification(
     use HostArchitecture::*;
     use HostPlatform::*;
 
-    let cmd = remote.command_builder().args(["uname", "-sm"]).output();
+    let cmd = remote
+        .command_builder()
+        .args(["uname", "-sm"])
+        .output()
+        .context("ssh did not start")?;
+    check(&cmd, "asking the remote host for its system")?;
 
-    let spec = match cmd {
-        Ok(cmd) => {
-            let stdout = String::from_utf8_lossy(&cmd.stdout).to_lowercase();
-            let stdout = stdout.trim();
-            debug!("{}", &stdout);
-            match stdout.split_once(' ') {
-                Some((os, arch)) => (parse_os(os), parse_arch(arch)),
-                None => (UnknownOS, UnknownArch),
-            }
-        }
-        Err(e) => {
-            error!("{e}");
-            (UnknownOS, UnknownArch)
-        }
-    };
-    Ok(spec)
+    let stdout = String::from_utf8_lossy(&cmd.stdout).to_lowercase();
+    let stdout = stdout.trim();
+    debug!("the remote host is {stdout:?}");
+    Ok(match stdout.split_once(' ') {
+        Some((os, arch)) => (parse_os(os), parse_arch(arch)),
+        None => (UnknownOS, UnknownArch),
+    })
 }
 
 fn parse_arch(arch: &str) -> HostArchitecture {

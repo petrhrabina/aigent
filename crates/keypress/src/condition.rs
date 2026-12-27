@@ -1,3 +1,5 @@
+use std::str::FromStr;
+
 use strum_macros::EnumString;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -35,6 +37,17 @@ impl<'a> CheckCondition<'a> {
             }
         }
     }
+}
+
+/// The names in `when` that are no condition.
+pub(super) fn unknown_conditions(when: &str) -> impl Iterator<Item = &str> {
+    when.split("||")
+        .flat_map(|part| part.split("&&"))
+        .map(|part| {
+            let part = part.trim();
+            part.strip_prefix('!').unwrap_or(part)
+        })
+        .filter(|name| Condition::from_str(name).is_err())
 }
 
 #[derive(Clone, Copy, Debug, EnumString, PartialEq, Eq)]

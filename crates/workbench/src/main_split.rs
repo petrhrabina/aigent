@@ -46,6 +46,7 @@ use crate::{
 };
 use app_types::{
     alert::AlertButton,
+    answer::{log_no_answer, log_request_error},
     editor_tab::EditorTabChild,
     focus::Focus,
     id::{
@@ -634,6 +635,7 @@ impl MainSplitData {
             {
                 let doc = doc.clone();
                 let local_doc = doc.clone();
+                let file = path.clone();
                 let send = cx.create_sender(move |result| {
                     if let Ok(ProxyResponse::NewBufferResponse {
                         content,
@@ -667,6 +669,8 @@ impl MainSplitData {
                             }
                             local_doc.reload(Rope::from(unsaved.text), false);
                         }
+                    } else {
+                        log_no_answer(format_args!("the text of {file:?}"), &result);
                     }
                 });
 
@@ -2114,7 +2118,9 @@ impl MainSplitData {
                                         {
                                             path
                                         } else {
-                                            tracing::error!("No path");
+                                            tracing::warn!(
+                                "the file dialog gave no path, nothing is saved"
+                            );
                                             return;
                                         },
                                         move || {
@@ -2281,9 +2287,16 @@ impl MainSplitData {
         let send = self.scope.create_sender(move |edit| {
             main_split.apply_workspace_edit(&edit);
         });
+        let title = action.title.clone();
         self.common
             .proxy
             .code_action_resolve(action, plugin_id, move |result| {
+                if let Err(err) = &result {
+                    log_request_error(
+                        format_args!("the edits of the code action {title:?}"),
+                        err,
+                    );
+                }
                 if let Ok(ProxyResponse::CodeActionResolveResponse { item }) = result
                     && let Some(edit) = item.edit
                 {
@@ -2294,37 +2307,52 @@ impl MainSplitData {
 
     /// Perform a workspace edit, which are from the LSP (such as code actions, or symbol renaming)
     pub fn apply_workspace_edit(&self, edit: &WorkspaceEdit) {
-        if let Some(DocumentChanges::Operations(_op)) =
+        if let Some(DocumentChanges::Operations(changes)) =
             edit.document_changes.as_ref()
         {
             // TODO
+            let left_out = changes
+                .iter()
+                .filter(|c| matches!(c, DocumentChangeOperation::Op(_)))
+                .count();
+            if edit.changes.is_none() && left_out > 0 {
+                tracing::warn!(
+                    "{left_out} files that a language server wants to create, \
+                     rename or delete stay as they are, it is not supported"
+                );
+            }
         }
 
         if let Some(edits) = workspace_edits(edit) {
             for (url, edits) in edits {
-                if let Ok(path) = url.to_file_path() {
-                    let active_path = self
-                        .active_editor
-                        .get_untracked()
-                        .map(|editor| editor.doc())
-                        .map(|doc| doc.content.get_untracked())
-                        .and_then(|content| content.path().cloned());
-                    let position = if active_path.as_ref() == Some(&path) {
-                        None
-                    } else {
-                        edits
-                            .first()
-                            .map(|edit| EditorPosition::Position(edit.range.start))
-                    };
-                    let location = EditorLocation {
-                        path,
-                        position,
-                        scroll_offset: None,
-                        ignore_unconfirmed: true,
-                        same_editor_tab: false,
-                    };
-                    self.jump_to_location(location, Some(edits));
-                }
+                let Ok(path) = url.to_file_path() else {
+                    tracing::warn!(
+                        "the edits a language server gave for {url} are left out, \
+                         it is no file"
+                    );
+                    continue;
+                };
+                let active_path = self
+                    .active_editor
+                    .get_untracked()
+                    .map(|editor| editor.doc())
+                    .map(|doc| doc.content.get_untracked())
+                    .and_then(|content| content.path().cloned());
+                let position = if active_path.as_ref() == Some(&path) {
+                    None
+                } else {
+                    edits
+                        .first()
+                        .map(|edit| EditorPosition::Position(edit.range.start))
+                };
+                let location = EditorLocation {
+                    path,
+                    position,
+                    scroll_offset: None,
+                    ignore_unconfirmed: true,
+                    same_editor_tab: false,
+                };
+                self.jump_to_location(location, Some(edits));
             }
         }
     }
@@ -2699,7 +2727,9 @@ impl MainSplitData {
                         if let Some(path) = file.paths().last().cloned() {
                             path
                         } else {
-                            tracing::error!("No path");
+                            tracing::warn!(
+                                "the file dialog gave no path, nothing is saved"
+                            );
                             return;
                         },
                         move || {},

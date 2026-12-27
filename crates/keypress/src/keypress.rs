@@ -9,7 +9,6 @@ use std::{path::PathBuf, rc::Rc, str::FromStr, time::SystemTime};
 use ::command::{
     CommandExecuted, CommandKind, LapceCommand, lapce_internal_commands,
 };
-use anyhow::Result;
 use app_types::tracing::*;
 use floem::{
     event::KeyEvent,
@@ -22,7 +21,7 @@ use floem::{
 use indexmap::IndexMap;
 use itertools::Itertools;
 use language::mode::{Mode, Modes};
-use settings::LapceConfig;
+use settings::{LapceConfig, toml_document, toml_error};
 
 pub use self::press::KeyPress;
 use self::{
@@ -196,8 +195,7 @@ pub struct KeyPressData {
 
 impl KeyPressData {
     pub fn new(cx: Scope, config: &LapceConfig) -> Self {
-        let (keymaps, command_keymaps) =
-            Self::get_keymaps(config).unwrap_or((IndexMap::new(), IndexMap::new()));
+        let (keymaps, command_keymaps) = Self::get_keymaps(config);
         let mut keypress = Self {
             count: cx.create_rw_signal(None),
             pending_keypress: cx.create_rw_signal((Vec::new(), None)),
@@ -215,11 +213,10 @@ impl KeyPressData {
 
     pub fn update_keymaps(&mut self, config: &LapceConfig) {
         self.read_settings(config);
-        if let Ok((new_keymaps, new_command_keymaps)) = Self::get_keymaps(config) {
-            self.keymaps = Rc::new(new_keymaps);
-            self.command_keymaps = Rc::new(new_command_keymaps);
-            self.load_commands();
-        }
+        let (new_keymaps, new_command_keymaps) = Self::get_keymaps(config);
+        self.keymaps = Rc::new(new_keymaps);
+        self.command_keymaps = Rc::new(new_command_keymaps);
+        self.load_commands();
     }
 
     /// Takes the settings that change how presses match.
@@ -292,6 +289,11 @@ impl KeyPressData {
         if let Some(cmd) = self.commands.get(command) {
             focus.run_command(cmd, count, mods)
         } else {
+            trace!(
+                TraceLevel::WARN,
+                "the command {command:?} of a key binding is not known, the key does \
+                 nothing"
+            );
             CommandExecuted::No
         }
     }
@@ -606,6 +608,7 @@ impl KeyPressData {
             condition: &str,
             check: &T,
         ) -> bool {
+            // An unknown condition was reported when the binding was loaded.
             let trimmed = condition.trim();
             if let Some(stripped) = trimmed.strip_prefix('!') {
                 if let Ok(condition) = Condition::from_str(stripped) {
@@ -639,9 +642,10 @@ impl KeyPressData {
         }
     }
 
+    /// The defaults with the person's bindings over them. What could not be loaded is logged.
     fn get_keymaps(
         config: &LapceConfig,
-    ) -> Result<(KeyMaps, IndexMap<String, Vec<KeyMap>>)> {
+    ) -> (KeyMaps, IndexMap<String, Vec<KeyMap>>) {
         let is_modal = config.core.modal;
 
         let mut loader = KeyMapLoader::new();
@@ -665,39 +669,54 @@ impl KeyPressData {
             trace!(TraceLevel::ERROR, "Failed to load OS defaults: {err}");
         }
 
-        if let Some(path) = Self::file()
-            && let Ok(content) = std::fs::read_to_string(&path)
-            && let Err(err) =
-                loader.load_from_str(&content, is_modal, &path.display().to_string())
-        {
-            trace!(TraceLevel::WARN, "Failed to load from {path:?}: {err}");
+        if let Some(path) = Self::file() {
+            match std::fs::read_to_string(&path) {
+                // As it is made when it is not there.
+                Ok(content) if content.trim().is_empty() => {}
+                Ok(content) => {
+                    if let Err(err) = loader.load_from_str(
+                        &content,
+                        is_modal,
+                        &path.display().to_string(),
+                    ) {
+                        trace!(
+                            TraceLevel::WARN,
+                            "Failed to load from {path:?}: {}",
+                            toml_error(&err)
+                        );
+                    }
+                }
+                Err(err) => trace!(
+                    TraceLevel::WARN,
+                    "the key bindings in {path:?} could not be read and are left \
+                     out: {err}"
+                ),
+            }
         }
 
-        Ok(loader.finalize())
+        loader.finalize()
     }
 
     pub fn file() -> Option<PathBuf> {
         LapceConfig::keymaps_file()
     }
 
-    fn get_file_array() -> Option<toml_edit::ArrayOfTables> {
-        let path = Self::file()?;
-        let content = std::fs::read_to_string(path).ok()?;
-        let document: toml_edit::Document = content.parse().ok()?;
-        document
-            .as_table()
-            .get("keymaps")?
-            .as_array_of_tables()
-            .cloned()
-    }
-
     pub fn update_file(keymap: &KeyMap, keys: &[KeyMapPress]) -> Option<()> {
-        let mut array = Self::get_file_array().unwrap_or_default();
+        let path = Self::file()?;
+        let mut array = toml_document(&path)?
+            .get("keymaps")
+            .and_then(|keymaps| keymaps.as_array_of_tables())
+            .cloned()
+            .unwrap_or_default();
         Self::rebind(&mut array, keymap, keys)?;
         let mut table = toml_edit::Document::new();
         table.insert("keymaps", toml_edit::Item::ArrayOfTables(array));
-        let path = Self::file()?;
-        std::fs::write(path, table.to_string().as_bytes()).ok()?;
+        if let Err(err) = std::fs::write(&path, table.to_string()) {
+            trace!(
+                TraceLevel::WARN,
+                "the key bindings could not be saved to {path:?}: {err}"
+            );
+        }
         None
     }
 
@@ -718,6 +737,7 @@ impl KeyPressData {
                     == value
                         .get("key")
                         .and_then(|v| v.as_str())
+                        // One that is no key was warned about when it was loaded.
                         .and_then(|key| KeyMapPress::parse(key).ok())
         });
 

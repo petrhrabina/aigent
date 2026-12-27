@@ -143,6 +143,7 @@ impl Snippet {
             //   UTF-8 sequence boundaries, since we take the entire slice, with the
             //   exception of the first `$` char which is 1 byte in accordance with
             //   the UTF-8 standard.
+            // A number too large for a tab stop is not one: it stays as text, here and below.
             let n = unsafe {
                 matched.as_str().get_unchecked(1..).parse::<usize>().ok()?
             };

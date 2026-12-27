@@ -187,7 +187,7 @@ impl WindowData {
             WindowCommand::SetWorkspace { workspace } => {
                 let db = LapceDb::global();
                 if let Err(err) = db.update_recent_workspace(&workspace) {
-                    tracing::error!("{:?}", err);
+                    tracing::error!("the recent workspaces are not saved: {err:#}");
                 }
 
                 let active = self.active.get_untracked();
@@ -197,7 +197,10 @@ impl WindowData {
                         if let Err(err) =
                             db.insert_window_tab(window_tabs[active].1.clone())
                         {
-                            tracing::error!("{:?}", err);
+                            tracing::warn!(
+                                "the state of a workspace that is left could not \
+                                 be saved: {err:#}"
+                            );
                         }
                     }
                 });
@@ -224,7 +227,7 @@ impl WindowData {
             WindowCommand::NewWorkspaceTab { workspace, end } => {
                 let db = LapceDb::global();
                 if let Err(err) = db.update_recent_workspace(&workspace) {
-                    tracing::error!("{:?}", err);
+                    tracing::error!("the recent workspaces are not saved: {err:#}");
                 }
 
                 let window_tab = Rc::new(WindowTabData::new(
@@ -267,7 +270,10 @@ impl WindowData {
                         old_window_tab.proxy.shutdown();
                         let db = LapceDb::global();
                         if let Err(err) = db.save_window_tab(old_window_tab) {
-                            tracing::error!("{:?}", err);
+                            tracing::error!(
+                                "the state of a closed workspace is not saved: \
+                                 {err:#}"
+                            );
                         }
                     }
                 });

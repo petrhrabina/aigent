@@ -17,7 +17,11 @@ pub fn get_latest_release() -> Result<ReleaseInfo> {
 
     let resp = proxy::get_url(url, Some("Aigent"))?;
     if !resp.status().is_success() {
-        return Err(anyhow!("get release info failed {}", resp.text()?));
+        return Err(anyhow!(
+            "get release info failed: {} {}",
+            resp.status(),
+            resp.text()?
+        ));
     }
     let mut release: ReleaseInfo = serde_json::from_str(&resp.text()?)?;
 
@@ -25,7 +29,11 @@ pub fn get_latest_release() -> Result<ReleaseInfo> {
         "nightly" => format!(
             "{}+Nightly.{}",
             env!("CARGO_PKG_VERSION"),
-            &release.target_commitish[..7]
+            // The name of a branch can be shorter than a commit's.
+            release
+                .target_commitish
+                .get(..7)
+                .unwrap_or(&release.target_commitish)
         ),
         _ => release
             .tag_name
@@ -55,7 +63,11 @@ pub fn download_release(release: &ReleaseInfo) -> Result<PathBuf> {
         if asset.name == name {
             let mut resp = proxy::get_url(&asset.browser_download_url, None)?;
             if !resp.status().is_success() {
-                return Err(anyhow!("download file error {}", resp.text()?));
+                return Err(anyhow!(
+                    "download file error: {} {}",
+                    resp.status(),
+                    resp.text()?
+                ));
             }
             let mut out = std::fs::File::create(&file_path)?;
             resp.copy_to(&mut out)?;
@@ -106,20 +118,22 @@ pub fn extract(src: &Path, process_path: &Path) -> Result<PathBuf> {
 #[cfg(target_os = "macos")]
 pub fn restart(path: &Path) -> Result<()> {
     use std::os::unix::process::CommandExt;
-    let _ = std::process::Command::new("open")
+    // It comes back only when it failed.
+    let err = std::process::Command::new("open")
         .arg("-n")
         .arg(path)
         .arg("--args")
         .arg("-n")
         .exec();
-    Ok(())
+    Err(anyhow!("can't open {path:?}: {err}"))
 }
 
 #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
 pub fn restart(path: &Path) -> Result<()> {
     use std::os::unix::process::CommandExt;
-    let _ = std::process::Command::new(path).arg("-n").exec();
-    Ok(())
+    // It comes back only when it failed.
+    let err = std::process::Command::new(path).arg("-n").exec();
+    Err(anyhow!("can't start {path:?}: {err}"))
 }
 
 pub fn cleanup() {

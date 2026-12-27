@@ -29,6 +29,7 @@ use rpc::{
     proxy::{PathRequest, ProxyResponse},
 };
 
+use app_types::answer::log_no_answer;
 use command::{CommandExecuted, CommandKind, InternalCommand, LapceCommand};
 use common::CommonData;
 use editor::{EditorData, editors::Editors};
@@ -234,6 +235,10 @@ impl FileExplorerData {
             self.common.scope.create_sender(move |result| {
                 let Ok(ProxyResponse::ReadDirResponse { mut items, .. }) = result
                 else {
+                    log_no_answer(
+                        format_args!("reading {path:?} for the file explorer"),
+                        &result,
+                    );
                     done(false);
                     return;
                 };
@@ -249,10 +254,10 @@ impl FileExplorerData {
                                 let matcher = glob.compile_matcher();
                                 items.retain(|i| !matcher.is_match(&i.path));
                             }
-                            Err(e) => tracing::error!(
+                            Err(err) => tracing::warn!(
                                 target:"files_exclude",
-                                "Failed to compile glob: {}",
-                                e
+                                "the setting editor.files-exclude is not a glob and \
+                                 no file is left out: {err}"
                             ),
                         }
 
@@ -615,9 +620,9 @@ impl FileExplorerData {
                     }
 
                     if let Err(err) = open::that(path) {
-                        tracing::error!(
-                            "Failed to reveal file in system file explorer: {}",
-                            err
+                        tracing::warn!(
+                            "{path:?} could not be shown in the system's file \
+                             explorer: {err}"
                         );
                     }
                 })

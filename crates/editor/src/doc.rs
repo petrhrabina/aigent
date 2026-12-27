@@ -87,7 +87,12 @@ use crate::{
     history::DocumentHistory,
     symbol::{SymbolData, SymbolInformationItemData},
 };
-use app_types::{alert::AlertButton, focus::Focus, panel::kind::PanelKind};
+use app_types::{
+    alert::AlertButton,
+    answer::{log_no_answer, log_request_error},
+    focus::Focus,
+    panel::kind::PanelKind,
+};
 use command::{CommandKind, InternalCommand, LapceCommand};
 use common::CommonData;
 use completion::{CompletionData, CompletionStatus};
@@ -169,6 +174,7 @@ impl DocumentHighlight {
                 Ordering::Equal
             }
         })
+        // The error is where one would go: there is none.
         .ok()
     }
 
@@ -436,6 +442,7 @@ impl Doc {
             cx.create_sender(move |result| {
                 let content = match result {
                     Ok(ProxyResponse::BufferHeadResponse { content, .. }) => content,
+                    // The proxy logs why, when it is not that the head has no such file.
                     _ => String::new(),
                 };
                 doc.init_content(Rope::from(content));
@@ -1047,6 +1054,7 @@ impl Doc {
                         let formatted = doc.clone();
                         let format = move |by, over, after| {
                             let proxy = formatted.common.proxy.clone();
+                            let file = path.clone();
                             let send = scope.create_sender(move |result| {
                                 let doc = formatted;
                                 let current_rev = doc.rev();
@@ -1061,6 +1069,13 @@ impl Doc {
                                 }) = result
                                 {
                                     doc.do_text_edit(&edits);
+                                } else {
+                                    log_no_answer(
+                                        format_args!(
+                                            "formatting {file:?} before it is saved"
+                                        ),
+                                        &result,
+                                    );
                                 }
                                 doc.write(by, over, after);
                             });
@@ -1246,6 +1261,7 @@ impl Doc {
                 }
             });
 
+        let file = path.clone();
         self.common.proxy.get_semantic_tokens(path, move |result| {
             if let Ok(ProxyResponse::GetSemanticTokens { styles }) = result {
                 if styles.styles.is_empty() {
@@ -1273,6 +1289,10 @@ impl Doc {
                     send(Some(styles));
                 });
             } else {
+                log_no_answer(
+                    format_args!("the semantic highlighting of {file:?}"),
+                    &result,
+                );
                 send(None);
             }
         });
@@ -1286,6 +1306,7 @@ impl Doc {
         });
         let rev = self.rev();
         if let DocContent::File { path, .. } = doc.content.get_untracked() {
+            let file = path.clone();
             let send = cx.create_sender(move |result| {
                 if rev != doc.rev() {
                     return;
@@ -1319,6 +1340,11 @@ impl Doc {
                             entry.2.push_back(codelens);
                         }
                     });
+                } else {
+                    log_no_answer(
+                        format_args!("the code lenses of {file:?}"),
+                        &result,
+                    );
                 }
             });
             self.common.proxy.get_code_lens(path, move |result| {
@@ -1361,8 +1387,14 @@ impl Doc {
                         doc.document_symbol_data.update(|symbol| {
                             *symbol = symbol_new;
                         });
-                    } else if or_none {
-                        doc.document_symbol_data.set(None);
+                    } else {
+                        log_no_answer(
+                            format_args!("the symbols of {path:?}"),
+                            &result,
+                        );
+                        if or_none {
+                            doc.document_symbol_data.set(None);
+                        }
                     }
                 }
             });
@@ -1405,6 +1437,7 @@ impl Doc {
             }
         });
 
+        let file = path.clone();
         self.common.proxy.get_inlay_hints(path, move |result| {
             let hints = if let Ok(ProxyResponse::GetInlayHints { mut hints }) =
                 result
@@ -1424,6 +1457,7 @@ impl Doc {
                 }
                 Some(Some(hints_span.build()))
             } else {
+                log_no_answer(format_args!("the inlay hints of {file:?}"), &result);
                 or_none.then_some(None)
             };
             send(hints);
@@ -1720,6 +1754,7 @@ impl Doc {
                 let path = path.clone();
                 let doc = self.clone();
                 self.scope.create_sender(move |result| {
+                    // An error means that git has no such file, or the proxy has logged it.
                     if let Ok(ProxyResponse::BufferHeadResponse {
                         content, ..
                     }) = result
@@ -1958,13 +1993,14 @@ impl Doc {
                 doc.take_disk_text(Rope::from(content), Some(on_disk));
                 after();
             }
-            Ok(response) => {
-                tracing::error!("Not the disk's text: {response:?}");
-            }
             Err(RpcError { message, .. }) => {
                 let message = format!("Can't read {}: {message}", file.display());
                 doc.common.show_error("Use the disk's text", message);
             }
+            response => log_no_answer(
+                format_args!("the text of {file:?} on disk"),
+                &response,
+            ),
         });
         self.common.proxy.read_disk_text(path, send);
     }
@@ -2103,8 +2139,17 @@ impl Doc {
 
         let doc = self.clone();
 
+        let file = path.clone();
         let handle_response = self.scope.create_sender(move |response| {
             let mut new_highlights: Option<Vec<DocumentHighlight>> = None;
+            if let Err(err) = &response {
+                log_request_error(
+                    format_args!(
+                        "the other places of what is at {position:?} of {file:?}"
+                    ),
+                    err,
+                );
+            }
 
             if doc.buffer.with_untracked(|b| b.rev()) == rev
                 && let DocumentHighlightsStatus::Busy(offset) =

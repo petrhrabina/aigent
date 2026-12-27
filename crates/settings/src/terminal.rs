@@ -1,4 +1,4 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, path::Path, sync::Arc};
 
 use floem::peniko::Color;
 use serde::{Deserialize, Serialize};
@@ -80,20 +80,56 @@ impl TerminalConfig {
                 .get(std::env::consts::OS)
                 .unwrap_or(&String::from("default")),
         )?;
-        let workdir = if let Some(workdir) = &profile.workdir {
-            url::Url::parse(&workdir.display().to_string()).ok()
-        } else {
+        Some(profile.to_launch(std::env::consts::OS))
+    }
+}
+
+impl TerminalProfile {
+    /// The profile as the proxy takes it, called `name`.
+    pub fn to_launch(&self, name: &str) -> rpc::terminal::TerminalProfile {
+        rpc::terminal::TerminalProfile {
+            name: name.to_string(),
+            command: self.command.clone(),
+            arguments: self.arguments.clone(),
+            workdir: self.workdir.as_deref().and_then(workdir_url),
+            environment: self.environment.clone(),
+        }
+    }
+}
+
+/// The working folder of a profile as the URL the proxy takes. The settings name a path or a
+/// `file` URL.
+fn workdir_url(workdir: &Path) -> Option<url::Url> {
+    if let Ok(url) = url::Url::from_file_path(workdir) {
+        return Some(url);
+    }
+    match url::Url::parse(&workdir.to_string_lossy()) {
+        Ok(url) => Some(url),
+        Err(err) => {
+            tracing::warn!(
+                "the working folder {workdir:?} of the terminal profile is neither an \
+                 absolute path nor a URL and is not used: {err}"
+            );
             None
-        };
+        }
+    }
+}
 
-        let profile = profile.clone();
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
 
-        Some(rpc::terminal::TerminalProfile {
-            name: std::env::consts::OS.to_string(),
-            command: profile.command,
-            arguments: profile.arguments,
-            workdir,
-            environment: profile.environment,
-        })
+    use super::workdir_url;
+
+    /// The default settings show a plain path, which was taken for a broken URL.
+    #[test]
+    fn a_working_folder_is_a_path_or_a_url() {
+        let url = |workdir: &str| workdir_url(Path::new(workdir)).map(String::from);
+        assert_eq!(url("/home/user").as_deref(), Some("file:///home/user"));
+        assert_eq!(
+            url("file:///home/user").as_deref(),
+            Some("file:///home/user")
+        );
+        assert_eq!(url("home/user"), None);
     }
 }

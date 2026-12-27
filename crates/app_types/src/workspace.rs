@@ -20,7 +20,18 @@ impl SshHost {
         let mut splits = splits.iter().rev();
         let host = splits.next().unwrap().to_string();
         let user = splits.next().map(|s| s.to_string());
-        let port = whole_splits.next().and_then(|s| s.parse::<usize>().ok());
+        let port = whole_splits.next().and_then(|port| {
+            match port.parse::<usize>() {
+                Ok(port) => Some(port),
+                Err(err) => {
+                    tracing::warn!(
+                        "the port {port:?} of the SSH host {host} is not a number, \
+                             the default port is used: {err}"
+                    );
+                    None
+                }
+            }
+        });
         Self { user, host, port }
     }
 

@@ -38,4 +38,35 @@ pub struct RpcError {
 impl RpcError {
     /// The code of an autosave that would write a file another program has deleted.
     pub const FILE_DELETED: i64 = 1;
+
+    /// The error of a request that nobody is there to answer any more.
+    pub const HAS_STOPPED: &str = "the plugin or language server has stopped";
+
+    /// The error of a request made while no plugin is installed.
+    pub const NO_PLUGIN: &str = "no available plugin could make a callback, because the plugins list is empty";
+
+    /// The error of a request to a server that has not said it answers that method, or not for
+    /// that document.
+    pub const NOT_CAPABLE: &str = "server not capable";
+
+    /// The error of a request a server answered with `null`: it has nothing to say there.
+    pub const NOTHING: &str = "the server has nothing to say";
+
+    /// What the Language Server Protocol names RequestCancelled, ContentModified and
+    /// ServerCancelled: the text or the server's state changed under the request.
+    const OUTDATED: [i64; 3] = [-32800, -32801, -32802];
+
+    /// Whether the request ended so in ordinary use, with nothing wrong: no server has the
+    /// feature or something to say, or the request is outdated. Why a server stopped is logged
+    /// where it stops.
+    pub fn is_expected(&self) -> bool {
+        Self::OUTDATED.contains(&self.code)
+            || [
+                Self::HAS_STOPPED,
+                Self::NO_PLUGIN,
+                Self::NOT_CAPABLE,
+                Self::NOTHING,
+            ]
+            .contains(&self.message.as_str())
+    }
 }

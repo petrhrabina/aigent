@@ -13,7 +13,11 @@ fn get_github_api(url: &str) -> Result<String> {
     let user_agent = format!("Aigent/{}", language::meta::VERSION);
     let resp = proxy::get_url(url, Some(user_agent.as_str()))?;
     if !resp.status().is_success() {
-        return Err(anyhow!("get release info failed {}", resp.text()?));
+        return Err(anyhow!(
+            "get release info failed: {} {}",
+            resp.status(),
+            resp.text()?
+        ));
     }
 
     Ok(resp.text()?)
@@ -43,6 +47,7 @@ pub(crate) fn find_grammar_release() -> Result<ReleaseInfo> {
 
             use semver::Version;
 
+            // A tag that is no version, such as nightly, is not the one looked for.
             let sv = Version::parse(tag_name).ok()?;
             let version = Version::parse(VERSION).ok()?;
 
@@ -96,10 +101,22 @@ fn download_release(
         fs::create_dir(&dir)?;
     }
 
-    let current_version =
-        fs::read_to_string(dir.join("version")).unwrap_or_default();
+    let current_version = match fs::read_to_string(dir.join("version")) {
+        Ok(version) => version,
+        // Nothing was downloaded yet.
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => {
+            tracing::warn!(
+                "the version in {dir:?} could not be read, it is downloaded again: \
+                 {err}"
+            );
+            String::new()
+        }
+    };
     let release_version = if release.tag_name == "nightly" {
-        format!("nightly-{}", &release.target_commitish[..7])
+        // The name of a branch can be shorter than a commit's.
+        let commit = &release.target_commitish;
+        format!("nightly-{}", commit.get(..7).unwrap_or(commit))
     } else {
         release.tag_name.clone()
     };
@@ -112,7 +129,11 @@ fn download_release(
         if asset.name.starts_with(file_name) {
             let mut resp = proxy::get_url(&asset.browser_download_url, None)?;
             if !resp.status().is_success() {
-                return Err(anyhow!("download file error {}", resp.text()?));
+                return Err(anyhow!(
+                    "download file error: {} {}",
+                    resp.status(),
+                    resp.text()?
+                ));
             }
 
             let file = tempfile::tempfile()?;
@@ -132,6 +153,11 @@ fn download_release(
                 let mut archive =
                     tar::Archive::new(zstd::stream::read::Decoder::new(file)?);
                 archive.unpack(&dir)?;
+            } else {
+                tracing::warn!(
+                    "{} is not unpacked, its kind of archive is not known",
+                    asset.name
+                );
             }
 
             fs::write(dir.join("version"), &release_version)?;

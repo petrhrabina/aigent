@@ -56,7 +56,19 @@ impl SvgStore {
 
     pub(crate) fn get_svg_on_disk(&mut self, path: &Path) -> Option<String> {
         if !self.svgs_on_disk.contains_key(path) {
-            let svg = fs::read_to_string(path).ok();
+            let svg = match fs::read_to_string(path) {
+                Ok(svg) => Some(svg),
+                // The icons of the default theme are compiled in: its paths have no folder and
+                // no file.
+                Err(_) if path.is_relative() => None,
+                Err(err) => {
+                    tracing::warn!(
+                        "the icon {path:?} of the icon theme could not be read, the \
+                         default icon is used: {err}"
+                    );
+                    None
+                }
+            };
             self.svgs_on_disk.insert(path.to_path_buf(), svg);
         }
 

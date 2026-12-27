@@ -136,6 +136,7 @@ impl Crashes {
                 file.display(),
             ),
             Err(why) => {
+                // There may be no standard error to write to.
                 let _ =
                     writeln!(std::io::stderr(), "no crash file: {why}\n{report}");
                 trace!(
@@ -165,6 +166,7 @@ impl Crashes {
             .append(true)
             .open(path)?;
         file.write_all(report.as_bytes())?;
+        // The report is written: this only makes it outlast a crash of the system.
         let _ = file.sync_data();
         remove_old(logs, path);
         Ok(path)
@@ -203,6 +205,7 @@ fn notice(message: &str, file: Option<&Path>) -> String {
         text.push_str("...");
     }
     if let Some(file) = file {
+        // Writing to a String does not fail.
         let _ = write!(text, "\n\nDetails: {}", file.display());
     }
     text
@@ -222,6 +225,7 @@ fn message<'a>(info: &'a PanicHookInfo<'_>) -> &'a str {
 fn report(info: &PanicHookInfo<'_>, message: &str, now: DateTime<Utc>) -> String {
     let thread = std::thread::current();
     let mut report = String::new();
+    // Writing to a String does not fail, here and in `write_frames`.
     let _ = writeln!(
         report,
         "The message can quote text from an open file: read it before you post it.\n\
@@ -314,6 +318,9 @@ fn is_file_name(name: &str) -> bool {
 
 /// Removes all but the newest crash files in `logs`. `current` stays, whatever the clock said
 /// when the others were named.
+///
+/// A file that cannot be removed stays for the next time: this runs in a panic, whose report
+/// comes first.
 fn remove_old(logs: &Path, current: &Path) {
     let Ok(entries) = std::fs::read_dir(logs) else {
         return;

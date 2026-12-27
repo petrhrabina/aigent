@@ -187,6 +187,7 @@ impl View for FocusText {
         _cx: &mut floem::context::UpdateCx,
         state: Box<dyn std::any::Any>,
     ) {
+        // Only the states this view sends itself come here.
         if let Ok(state) = state.downcast() {
             match *state {
                 FocusTextState::Text(text) => {
