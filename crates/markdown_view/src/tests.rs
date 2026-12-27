@@ -103,6 +103,16 @@ fn keys_depend_on_kind_and_nested_content() {
     assert_ne!(hash("```rust\na\n```\n"), hash("```ts\na\n```\n"));
     assert_ne!(hash("| a |\n|---|\n| 1 |\n"), hash("| a |\n|--:|\n| 1 |\n"));
     assert_ne!(hash("> a\n"), hash("> [!NOTE]\n> a\n"));
+    assert_ne!(hash("<u>a</u> b\n"), hash("<mark>a</mark> b\n"));
+    assert_ne!(hash("<img src=a>\n"), hash("<img src=a width=9>\n"));
+    assert_ne!(
+        hash("<div align=center>a</div>\n"),
+        hash("<div align=right>a</div>\n")
+    );
+    assert_ne!(
+        hash("<details>a</details>\n"),
+        hash("<details open>a</details>\n")
+    );
     assert_eq!(
         hash("text\n"),
         hash("\n\n\ntext\n"),
@@ -321,7 +331,7 @@ fn runs_cover_the_text_without_overlap() {
     assert!(style_of("c").italic && style_of("c").bold);
     assert!(style_of("e").code);
     assert!(style_of("f").strikethrough);
-    assert!(style_of("<i>").html);
+    assert!(style_of("g").italic);
     assert!(style_of("h").math);
     assert_eq!(style_of("a"), InlineStyle::default());
 }
@@ -886,6 +896,9 @@ fn every_kind_of_block_is_built_and_painted() {
         "MarkdownRule",
         "MarkdownFootnote",
         "MarkdownLink",
+        "MarkdownAligned",
+        "MarkdownDetails",
+        "MarkdownSummary",
         "floem::views::svg::Svg",
     ] {
         assert!(dump.contains(name), "no {name} in {dump}");
@@ -899,7 +912,8 @@ fn every_kind_of_block_is_built_and_painted() {
     fixture.text("Markdown showcase");
     fixture.text("title: Markdown showcase\nauthor: markdown_view");
     fixture.text("\\int_0^1 x^2 \\, dx = \\frac{1}{3}");
-    fixture.text("<div align=\"center\">\n  <b>Raw HTML block</b>\n</div>");
+    fixture.text("Centred HTML block");
+    fixture.text("Folded away");
     fixture.text("An indented code block\nwith two lines.");
     fixture.text("A missing image");
     fixture.text("Warning");
@@ -1614,6 +1628,116 @@ fn images_come_from_the_loader_and_fall_back_to_their_alt_text() {
     );
     assert!(asked.borrow().contains(&"linked.png".to_string()));
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_click_on_the_summary_folds_and_unfolds_the_details() {
+    let source = "<details><summary>Toggle <a href=x>me</a>!</summary>Peek a boo!</details>\n\nafter\n";
+    let mut fixture = Fixture::new(source, 400.0, 400.0);
+    let top_of =
+        |fixture: &Fixture, text: &str| fixture.text(text).visual_rect_no_clip().y0;
+    let shown = |fixture: &Fixture| {
+        let content = fixture.named("MarkdownDetailsContent")[0];
+        content.layout_rect_in_parent().height() > 0.0
+    };
+    let folded_top = top_of(&fixture, "after");
+    assert!(!shown(&fixture), "{}", fixture.dump());
+
+    // On the text, on the link in it and far from both.
+    let summary = fixture.text("Toggle me!");
+    fixture.click(summary);
+    assert!(shown(&fixture), "{}", fixture.dump());
+    assert!(top_of(&fixture, "Peek a boo!") > top_of(&fixture, "Toggle me!"));
+    assert!(top_of(&fixture, "after") > folded_top + 10.0);
+    assert!(fixture.clicks.borrow().is_empty(), "a summary only folds");
+    let row = fixture.named("MarkdownSummary")[0];
+    fixture.click(row);
+    assert!(!shown(&fixture));
+    assert_eq!(top_of(&fixture, "after"), folded_top);
+    fixture.click(row);
+
+    // An edit of the content keeps it unfolded.
+    fixture.set_source(&source.replace("boo", "BOO"));
+    fixture.text("Peek a BOO!");
+    assert!(shown(&fixture), "{}", fixture.dump());
+    assert!(fixture.accessibility().contains("DisclosureTriangle"));
+
+    fixture.set_source("<details open>x</details>\n");
+    fixture.text("Details");
+    assert!(shown(&fixture), "open from the start");
+}
+
+#[test]
+fn aligned_html_is_centred_or_on_the_right() {
+    let fixture = Fixture::with(
+        "<div align=\"center\"><h1>Head</h1><img src=\"a.png\" width=\"60\"><br><img src=\"a.png\"><table><tr><td>cell</td></tr></table></div>\n\n<p align=\"right\"><img src=\"a.png\" width=\"50%\"></p>\n\n<p align=\"right\"><img src=\"v.svg\" height=\"10\"></p>\n",
+        400.0,
+        2000.0,
+        |callbacks| {
+            callbacks.load_image(|destination| {
+                Some(ImageSource::Bytes(match destination {
+                    "v.svg" => b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"30\"><rect width=\"60\" height=\"30\"/></svg>".to_vec(),
+                    _ => png(40, 20),
+                }))
+            })
+        },
+    );
+    let pictures: Vec<_> = fixture
+        .named("MarkdownImage")
+        .iter()
+        .map(|image| image.children()[0].visual_rect_no_clip())
+        .collect();
+    let padding = f64::from(test_theme().document_padding);
+    let width = 400.0 - 2.0 * padding;
+    let sizes: Vec<_> = pictures
+        .iter()
+        .map(|rect| (rect.width().round(), rect.height().round()))
+        .collect();
+    let half = (width / 2.0).round();
+    assert_eq!(
+        sizes,
+        [
+            (60.0, 30.0),
+            (40.0, 20.0),
+            (half, (half / 2.0).round()),
+            (20.0, 10.0)
+        ],
+        "{}",
+        fixture.dump()
+    );
+    let table = fixture.named("MarkdownTableScroll")[0].visual_rect_no_clip();
+    for centred in [pictures[0], pictures[1], table] {
+        assert!((centred.center().x - 200.0).abs() < 1.0, "{centred:?}");
+    }
+    assert!(pictures[1].y0 >= pictures[0].y1, "the break starts a row");
+    for right in &pictures[2..] {
+        assert!((right.x1 - (400.0 - padding)).abs() < 1.0, "{right:?}");
+    }
+}
+
+#[test]
+fn cells_of_html_tables_hold_blocks() {
+    let fixture = Fixture::new(
+        "<table><tr><td>\n\n- one\n- two\n\n</td><td>\n\n```rust\nfn main() {}\n```\n\n</td><td align=\"center\">c</td></tr></table>\n",
+        600.0,
+        400.0,
+    );
+    let cells = fixture.named("MarkdownTableCell");
+    assert_eq!(cells.len(), 3, "no header row: {}", fixture.dump());
+    for text in ["one", "two", "fn main() {}", "c"] {
+        let rect = fixture.text(text).visual_rect_no_clip();
+        assert!(
+            rect.width() > 0.0 && rect.height() > 0.0,
+            "{text}: {rect:?}"
+        );
+    }
+    let code = fixture.text("fn main() {}").visual_rect_no_clip();
+    let cell = cells[1].visual_rect_no_clip();
+    assert!(
+        code.x0 >= cell.x0 && code.x1 <= cell.x1,
+        "{code:?} in {cell:?}: {}",
+        fixture.dump()
+    );
 }
 
 #[test]

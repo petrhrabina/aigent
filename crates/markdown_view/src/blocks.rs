@@ -1,6 +1,13 @@
 //! Turning blocks of a Markdown document into floem views.
 
-use std::{ops::Range, rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
+    ops::Range,
+    rc::Rc,
+    sync::Arc,
+};
 
 use floem::{
     AnyView, IntoView, ParentView, accesskit,
@@ -8,16 +15,17 @@ use floem::{
     peniko::Color,
     reactive::{Memo, RwSignal, SignalGet, SignalUpdate, SignalWith},
     style::{CursorStyle, Style},
-    taffy::{Overflow, prelude::auto},
+    taffy::{AlignItems, Overflow, prelude::auto},
     text::{
         Alignment, Attrs, AttrsList, FamilyOwned, FontStyle, FontWeight,
         LineHeightValue,
     },
+    unit::UnitExt,
     views::{Decorators, Empty, Img, Label, Scroll, Stack, Svg},
 };
 use markdown::{
-    AlertKind, Block, BlockKind, BlockQuote, FootnoteDefinition, Heading, Inline,
-    LinkTarget, List, Table, classify_link,
+    AlertKind, Aligned, Block, BlockKind, BlockQuote, Details, FootnoteDefinition,
+    Heading, Inline, Length, LinkTarget, List, Table, classify_link,
 };
 use mermaid::{DiagramCache, RenderOptions};
 
@@ -25,7 +33,7 @@ use crate::{
     callbacks::{ImageSource, MarkdownCallbacks},
     diagram::{diagram_view, shared_cache},
     inline::{InlineImage, InlineText, LinkAction, Segment, flatten, flatten_text},
-    key::FootnoteNumbers,
+    key::{FootnoteNumbers, block_keys},
     layout::{
         ImageFormat, ListMarker, list_markers, sniff_image_format, table_grid,
     },
@@ -39,6 +47,9 @@ const CODE_LINE_HEIGHT: f32 = 1.45;
 
 /// Width at which the text of a table cell wraps.
 const TABLE_CELL_MAX_WIDTH: f32 = 480.0;
+
+/// Opacity of the background of `<mark>`.
+const HIGHLIGHT_ALPHA: f32 = 0.3;
 
 /// A theme with its font family lists parsed.
 #[derive(Debug, PartialEq)]
@@ -64,6 +75,9 @@ pub(crate) struct Ctx {
     pub scroll: MarkdownScroll,
     pub mermaid_options: Memo<RenderOptions>,
     pub cache: Arc<DiagramCache>,
+    /// Which `<details>` the user folded or unfolded, by their summary: an
+    /// edit of the content builds the view anew.
+    unfolded: Rc<RefCell<HashMap<u64, bool>>>,
 }
 
 impl Ctx {
@@ -84,6 +98,7 @@ impl Ctx {
             scroll,
             mermaid_options,
             cache,
+            unfolded: Rc::default(),
         }
     }
 
@@ -135,6 +150,8 @@ pub(crate) struct Env {
     /// gets no extra space above it. The top-level column handles its first
     /// heading itself, because its blocks move while their views are kept.
     pub at_top: bool,
+    /// The alignment given by an HTML element around the block.
+    pub align: Option<Alignment>,
 }
 
 impl Env {
@@ -144,6 +161,7 @@ impl Env {
             list_depth: 0,
             tone: Tone::Body,
             at_top: false,
+            align: None,
         }
     }
 }
@@ -155,8 +173,6 @@ pub(crate) enum TextKind {
     Heading(u8),
     TableCell(Tone),
     TableHeader,
-    /// Raw HTML: dim monospace.
-    Html,
     /// Placeholder of an image that is not available.
     Placeholder,
     /// List bullets and numbers.
@@ -226,12 +242,6 @@ fn base(theme: &MarkdownTheme, kind: TextKind) -> Base {
         TextKind::TableHeader => Base {
             bold: true,
             wrap: Wrap::Words,
-            ..body
-        },
-        TextKind::Html => Base {
-            size: theme.code_font_size(theme.font_size),
-            color: theme.dim_text,
-            mono: true,
             ..body
         },
         TextKind::Placeholder => Base {
@@ -320,7 +330,7 @@ pub(crate) fn build_spec(
     let mut strikes = Vec::new();
     for run in &inline.runs {
         let style = run.style;
-        let monospace = style.code || style.math || style.html;
+        let monospace = style.code || style.math;
         let mut size = base.size;
         let mut color = base.color;
         if monospace && !base.mono {
@@ -329,13 +339,10 @@ pub(crate) fn build_spec(
         if style.code || style.math {
             color = colors.code_text;
         }
-        if style.html {
-            color = colors.dim_text;
-        }
         if style.link.is_some() {
             color = colors.link;
         }
-        if style.footnote {
+        if style.footnote || style.small {
             size *= 0.75;
         }
         attrs.add_span(
@@ -351,12 +358,22 @@ pub(crate) fn build_spec(
         if style.code {
             backgrounds.push((run.range.clone(), colors.inline_code_background));
         }
-        if style.strikethrough {
-            strikes.push(Strike {
-                range: run.range.clone(),
-                color,
-                width: f64::from((size / 14.0).max(1.0)),
-            });
+        if style.highlight {
+            let color = colors.alerts.warning.multiply_alpha(HIGHLIGHT_ALPHA);
+            backgrounds.push((run.range.clone(), color));
+        }
+        for (wanted, height) in [
+            (style.strikethrough, Strike::THROUGH),
+            (style.underline, Strike::UNDER),
+        ] {
+            if wanted {
+                strikes.push(Strike {
+                    range: run.range.clone(),
+                    color,
+                    width: f64::from((size / 14.0).max(1.0)),
+                    height,
+                });
+            }
         }
     }
     for (range, color) in highlight {
@@ -541,7 +558,7 @@ pub(crate) fn block_view(ctx: &Ctx, env: &Env, block: &Block) -> AnyView {
     match &block.kind {
         BlockKind::Heading(heading) => heading_view(ctx, env, heading),
         BlockKind::Paragraph(inlines) => {
-            inlines_view(ctx, env, inlines, TextKind::Body(env.tone), None)
+            inlines_view(ctx, env, inlines, TextKind::Body(env.tone))
         }
         BlockKind::List(list) => list_view(ctx, env, list),
         BlockKind::ListItem(item) => {
@@ -554,8 +571,10 @@ pub(crate) fn block_view(ctx: &Ctx, env: &Env, block: &Block) -> AnyView {
         }
         BlockKind::Mermaid(diagram) => diagram_view(ctx, &diagram.source),
         BlockKind::ThematicBreak => rule_view(ctx),
-        BlockKind::Html(html) => {
-            plain_text_view(ctx, InlineText::plain(html.trim_end()), TextKind::Html)
+        BlockKind::Aligned(aligned) => aligned_view(ctx, env, aligned),
+        BlockKind::Details(details) => details_view(ctx, env, details),
+        BlockKind::Summary(blocks) => {
+            blocks_column(ctx, env, blocks, Spacing::Loose).into_any()
         }
         BlockKind::FootnoteDefinition(definition) => {
             footnote_view(ctx, env, definition)
@@ -579,8 +598,7 @@ fn heading_view(ctx: &Ctx, env: &Env, heading: &Heading) -> AnyView {
     let level = heading.level;
     let underlined = level <= 2;
     let at_top = env.at_top;
-    let content =
-        inlines_view(ctx, env, &heading.content, TextKind::Heading(level), None);
+    let content = inlines_view(ctx, env, &heading.content, TextKind::Heading(level));
     boxed(content)
         .style(move |s| {
             let theme = theme.get();
@@ -606,8 +624,8 @@ fn inlines_view(
     env: &Env,
     inlines: &[Inline],
     kind: TextKind,
-    align: Option<Alignment>,
 ) -> AnyView {
+    let align = env.align;
     let mut segments = flatten(inlines, &env.footnotes);
     if segments.len() == 1
         && let Some(Segment::Text(_)) = segments.first()
@@ -629,8 +647,8 @@ fn inlines_view(
                     .collect();
                 Stack::horizontal()
                     .children(images)
-                    .style(|s| {
-                        s.flex_row()
+                    .style(move |s| {
+                        justified(s.flex_row(), align)
                             .flex_wrap(floem::taffy::FlexWrap::Wrap)
                             .items_center()
                             .gap(6.0)
@@ -644,6 +662,118 @@ fn inlines_view(
     Stack::vertical()
         .children(children)
         .style(|s| s.flex_col().width_full().min_width(0.0).gap(6.0))
+        .into_any()
+}
+
+/// Places the children of a row as text with the given alignment is.
+fn justified(s: Style, align: Option<Alignment>) -> Style {
+    match align {
+        Some(Alignment::Center) => s.justify_center(),
+        Some(Alignment::End) => s.justify_end(),
+        _ => s,
+    }
+}
+
+fn text_alignment(alignment: markdown::Alignment) -> Option<Alignment> {
+    match alignment {
+        markdown::Alignment::Left => Some(Alignment::Start),
+        markdown::Alignment::Center => Some(Alignment::Center),
+        markdown::Alignment::Right => Some(Alignment::End),
+        markdown::Alignment::None => None,
+    }
+}
+
+fn aligned_view(ctx: &Ctx, env: &Env, aligned: &Aligned) -> AnyView {
+    let env = Env {
+        align: text_alignment(aligned.alignment),
+        ..env.clone()
+    };
+    blocks_column(ctx, &env, &aligned.blocks, Spacing::Loose)
+        .debug_name("MarkdownAligned")
+        .into_any()
+}
+
+/// The triangle in front of a summary, folded and unfolded.
+const FOLDED_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M5 2.5v11l7.5-5.5z"/></svg>"#;
+const UNFOLDED_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M2.5 5h11l-5.5 7.5z"/></svg>"#;
+
+fn details_view(ctx: &Ctx, env: &Env, details: &Details) -> AnyView {
+    let theme = ctx.theme;
+    let (summary, content) = details.parts();
+    let id = {
+        let mut hasher = DefaultHasher::new();
+        details.open.hash(&mut hasher);
+        block_keys(summary, &env.footnotes).hash(&mut hasher);
+        hasher.finish()
+    };
+    let unfolded = ctx.unfolded.clone();
+    let open =
+        RwSignal::new(unfolded.borrow().get(&id).copied().unwrap_or(details.open));
+
+    let marker = Svg::new(
+        move || if open.get() { UNFOLDED_SVG } else { FOLDED_SVG },
+    )
+    .style(move |s| {
+        let theme = theme.get();
+        let theme = &theme.theme;
+        let size = (theme.font_size * 0.75).round();
+        let line = theme.font_size * theme.line_height;
+        s.size(size, size)
+            .flex_shrink(0.0)
+            .margin_top(((line - size) / 2.0).max(0.0))
+            .color(theme.dim_text)
+    });
+    let summary_env = Env {
+        at_top: true,
+        ..env.clone()
+    };
+    let summary = if summary.is_empty() {
+        // What browsers show for one without a summary.
+        plain_text_view(ctx, InlineText::plain("Details"), TextKind::Body(env.tone))
+    } else {
+        blocks_column(ctx, &summary_env, summary, Spacing::Loose).into_any()
+    };
+    // A click anywhere on the summary folds, so its text takes no pointer
+    // input of its own.
+    let summary = boxed(summary).style(|s| {
+        s.flex_grow(1.0)
+            .flex_basis(0.0)
+            .min_width(0.0)
+            .pointer_events_none()
+    });
+    let header = Stack::horizontal()
+        .children((marker, summary))
+        .style(|s| {
+            s.flex_row()
+                .items_start()
+                .width_full()
+                .min_width(0.0)
+                .gap(6.0)
+                .cursor(CursorStyle::Pointer)
+        })
+        .on_click(move |_| {
+            let next = !open.get_untracked();
+            open.set(next);
+            unfolded.borrow_mut().insert(id, next);
+        })
+        .semantics(move |node| {
+            node.set_role(accesskit::Role::DisclosureTriangle);
+            node.set_expanded(open.get());
+        })
+        .debug_name("MarkdownSummary");
+    let content = blocks_column(ctx, env, content, Spacing::Loose)
+        .style(move |s| s.apply_if(!open.get(), |s| s.hide()))
+        .debug_name("MarkdownDetailsContent");
+    Stack::vertical()
+        .children((header, content))
+        .style(move |s| {
+            s.flex_col()
+                .width_full()
+                .min_width(0.0)
+                .gap(gap(&theme.get().theme, Spacing::Tight))
+        })
+        .accessible_role(accesskit::Role::Details)
+        .debug_name("MarkdownDetails")
         .into_any()
 }
 
@@ -705,6 +835,30 @@ fn load_image(destination: &str, source: ImageSource) -> Option<LoadedImage> {
     }
 }
 
+/// The ratio of the sides given with an image when both are in pixels.
+fn given_ratio(width: Option<Length>, height: Option<Length>) -> Option<f32> {
+    match (width, height) {
+        (Some(Length::Pixels(width)), Some(Length::Pixels(height))) => {
+            Some(width / height)
+        }
+        _ => None,
+    }
+}
+
+/// The size given with an image. A percentage of the width is that of the box
+/// around the image; the height of a document has no end to take one from.
+fn sized(s: Style, width: Option<Length>, height: Option<Length>) -> Style {
+    let s = match width {
+        Some(Length::Pixels(width)) => s.width(width),
+        Some(Length::Percent(_)) => s.width_full(),
+        None => s,
+    };
+    match height {
+        Some(Length::Pixels(height)) => s.height(height),
+        Some(Length::Percent(_)) | None => s,
+    }
+}
+
 fn image_view(ctx: &Ctx, image: InlineImage) -> AnyView {
     let loader = ctx.callbacks.load_image.clone();
     let destination = image.image.destination.clone();
@@ -716,6 +870,7 @@ fn image_view(ctx: &Ctx, image: InlineImage) -> AnyView {
     };
     let link = image.link.clone();
     let has_link = link.is_some();
+    let (given_width, given_height) = (image.image.width, image.image.height);
     let inner = {
         let ctx = ctx.clone();
         Stack::new()
@@ -739,16 +894,31 @@ fn image_view(ctx: &Ctx, image: InlineImage) -> AnyView {
                             height,
                         }) => {
                             let (width, height) = (width as f32, height as f32);
+                            let ratio = width / height;
                             Img::new(bytes)
                                 .style(move |s| {
-                                    shown_scaled(s.width(width))
-                                        .aspect_ratio(width / height)
+                                    let s = match (given_width, given_height) {
+                                        (None, None) => s.width(width),
+                                        // A width leaves the height to the
+                                        // ratio, so a picture scaled down in
+                                        // a narrow view is not distorted.
+                                        (None, Some(Length::Pixels(height))) => {
+                                            s.width(height * ratio)
+                                        }
+                                        _ => sized(s, given_width, None),
+                                    };
+                                    let ratio =
+                                        given_ratio(given_width, given_height)
+                                            .unwrap_or(ratio);
+                                    shown_scaled(s).aspect_ratio(ratio)
                                 })
                                 .semantics(semantics)
                                 .into_any()
                         }
                         Some(LoadedImage::Svg(svg)) => Svg::new(svg)
-                            .style(shown_scaled)
+                            .style(move |s| {
+                                shown_scaled(sized(s, given_width, given_height))
+                            })
                             .semantics(semantics)
                             .into_any(),
                         None => {
@@ -775,7 +945,14 @@ fn image_view(ctx: &Ctx, image: InlineImage) -> AnyView {
                     }
                 },
             )
-            .style(|s| s.max_width_full().min_width(0.0))
+            .style(move |s| {
+                // A percentage is one of the row the image is in.
+                let s = match given_width {
+                    Some(Length::Percent(percent)) => s.width(percent.pct()),
+                    _ => s,
+                };
+                s.max_width_full().min_width(0.0)
+            })
             .debug_name("MarkdownImage")
     };
     match link {
@@ -903,18 +1080,23 @@ fn table_view(ctx: &Ctx, env: &Env, table: &Table) -> AnyView {
         .chain(grid.rows.iter().map(|row| (row, false)));
     for (row, header) in rows {
         for (column, cell) in row.iter().enumerate() {
-            let align = match grid.alignments.get(column) {
-                Some(markdown::Alignment::Left) => Some(Alignment::Start),
-                Some(markdown::Alignment::Center) => Some(Alignment::Center),
-                Some(markdown::Alignment::Right) => Some(Alignment::End),
-                Some(markdown::Alignment::None) | None => None,
-            };
+            let align = grid
+                .alignments
+                .get(column)
+                .and_then(|alignment| text_alignment(*alignment));
             let kind = if header {
                 TextKind::TableHeader
             } else {
                 TextKind::TableCell(env.tone)
             };
             let content = match cell {
+                Some(cell) if !cell.blocks.is_empty() => {
+                    let env = Env {
+                        align: None,
+                        ..env.clone()
+                    };
+                    blocks_column(ctx, &env, &cell.blocks, Spacing::Loose).into_any()
+                }
                 Some(cell) => text_view(
                     ctx,
                     flatten_text(&cell.content, &env.footnotes),
@@ -963,10 +1145,18 @@ fn table_view(ctx: &Ctx, env: &Env, table: &Table) -> AnyView {
         })
         .accessible_role(accesskit::Role::Table)
         .debug_name("MarkdownTable");
+    let align = env.align;
     // Wider than the view: the table scrolls horizontally on its own.
     Scroll::new(grid_view)
         .scroll_style(|s| s.propagate_pointer_wheel(true))
-        .style(|s| s.max_width_full().min_width(0.0))
+        .style(move |s| {
+            let s = s.max_width_full().min_width(0.0);
+            match align {
+                Some(Alignment::Center) => s.align_self(AlignItems::CENTER),
+                Some(Alignment::End) => s.align_self(AlignItems::FLEX_END),
+                _ => s,
+            }
+        })
         .debug_name("MarkdownTableScroll")
         .into_any()
 }

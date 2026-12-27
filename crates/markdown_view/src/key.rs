@@ -10,7 +10,7 @@ use std::{
     hash::{Hash, Hasher},
 };
 
-use markdown::{Block, BlockKind, Document, Inline, Table};
+use markdown::{Block, BlockKind, Document, Inline, Length, Table};
 
 /// Identity of a block among its siblings.
 ///
@@ -84,7 +84,8 @@ impl FootnoteNumbers {
 }
 
 /// Calls `f` for every inline directly owned by `block` (not by its child
-/// blocks), including inlines nested in emphasis, links and so on.
+/// blocks), including inlines nested in emphasis, links and so on, and all of
+/// those in the cells of a table.
 pub(crate) fn for_each_inline<'a>(block: &'a Block, f: &mut impl FnMut(&'a Inline)) {
     match &block.kind {
         BlockKind::Heading(heading) => walk_inlines(&heading.content, f),
@@ -93,6 +94,7 @@ pub(crate) fn for_each_inline<'a>(block: &'a Block, f: &mut impl FnMut(&'a Inlin
             for row in std::iter::once(&table.header).chain(&table.rows) {
                 for cell in &row.cells {
                     walk_inlines(&cell.content, f);
+                    for_each_inline_below(&cell.blocks, f);
                 }
             }
         }
@@ -102,10 +104,21 @@ pub(crate) fn for_each_inline<'a>(block: &'a Block, f: &mut impl FnMut(&'a Inlin
         | BlockKind::CodeBlock(_)
         | BlockKind::Mermaid(_)
         | BlockKind::ThematicBreak
-        | BlockKind::Html(_)
         | BlockKind::FootnoteDefinition(_)
+        | BlockKind::Aligned(_)
+        | BlockKind::Details(_)
+        | BlockKind::Summary(_)
         | BlockKind::Math(_)
         | BlockKind::Metadata(_) => {}
+    }
+}
+
+/// Like [`for_each_inline`] for `blocks` and all blocks inside them.
+fn for_each_inline_below<'a>(blocks: &'a [Block], f: &mut impl FnMut(&'a Inline)) {
+    // Recursion depth is bounded by the parser's nesting cap.
+    for block in blocks {
+        for_each_inline(block, f);
+        for_each_inline_below(block.children(), f);
     }
 }
 
@@ -116,7 +129,8 @@ fn walk_inlines<'a>(inlines: &'a [Inline], f: &mut impl FnMut(&'a Inline)) {
         match inline {
             Inline::Emphasis(children)
             | Inline::Strong(children)
-            | Inline::Strikethrough(children) => walk_inlines(children, f),
+            | Inline::Strikethrough(children)
+            | Inline::Styled(_, children) => walk_inlines(children, f),
             Inline::Link(link) => walk_inlines(&link.content, f),
             Inline::Text(_)
             | Inline::Code(_)
@@ -124,7 +138,6 @@ fn walk_inlines<'a>(inlines: &'a [Inline], f: &mut impl FnMut(&'a Inline)) {
             | Inline::FootnoteReference(_)
             | Inline::SoftBreak
             | Inline::HardBreak
-            | Inline::Html(_)
             | Inline::Math { .. } => {}
         }
     }
@@ -222,9 +235,10 @@ fn hash_block(
             diagram.attributes.hash(state);
         }
         BlockKind::ThematicBreak => 8u8.hash(state),
-        BlockKind::Html(html) => {
+        BlockKind::Aligned(aligned) => {
             9u8.hash(state);
-            html.hash(state);
+            aligned.alignment.hash(state);
+            hash_blocks(&aligned.blocks, footnotes, state);
         }
         BlockKind::FootnoteDefinition(definition) => {
             10u8.hash(state);
@@ -241,6 +255,15 @@ fn hash_block(
             metadata.kind.hash(state);
             metadata.text.hash(state);
         }
+        BlockKind::Details(details) => {
+            13u8.hash(state);
+            details.open.hash(state);
+            hash_blocks(&details.blocks, footnotes, state);
+        }
+        BlockKind::Summary(blocks) => {
+            14u8.hash(state);
+            hash_blocks(blocks, footnotes, state);
+        }
     }
 }
 
@@ -255,6 +278,7 @@ fn hash_table(
         row.cells.len().hash(state);
         for cell in &row.cells {
             hash_inlines(&cell.content, footnotes, state);
+            hash_blocks(&cell.blocks, footnotes, state);
         }
     }
 }
@@ -299,6 +323,17 @@ fn hash_inlines(
                 image.destination.hash(state);
                 image.title.hash(state);
                 image.alt.hash(state);
+                for length in [image.width, image.height] {
+                    match length {
+                        None => 0u8.hash(state),
+                        Some(Length::Pixels(pixels)) => {
+                            (1u8, pixels.to_bits()).hash(state)
+                        }
+                        Some(Length::Percent(percent)) => {
+                            (2u8, percent.to_bits()).hash(state)
+                        }
+                    }
+                }
             }
             Inline::FootnoteReference(label) => {
                 7u8.hash(state);
@@ -307,9 +342,10 @@ fn hash_inlines(
             }
             Inline::SoftBreak => 8u8.hash(state),
             Inline::HardBreak => 9u8.hash(state),
-            Inline::Html(html) => {
+            Inline::Styled(style, children) => {
                 10u8.hash(state);
-                html.hash(state);
+                style.hash(state);
+                hash_inlines(children, footnotes, state);
             }
             Inline::Math { display, source } => {
                 11u8.hash(state);
