@@ -916,6 +916,14 @@ pub const ALL: &[Test] = &[
         a_rename_edits_every_file_it_opens_with_tabs_off,
     ),
     Test::headless_only(
+        "a_refactoring_creates_and_renames_files",
+        a_refactoring_creates_and_renames_files,
+    ),
+    Test::headless_only(
+        "a_refactoring_that_cannot_be_done_changes_nothing",
+        a_refactoring_that_cannot_be_done_changes_nothing,
+    ),
+    Test::headless_only(
         "run_and_debug_waits_for_the_text_of_run_toml",
         run_and_debug_waits_for_the_text_of_run_toml,
     ),
@@ -8406,6 +8414,73 @@ fn rename_in_three_files(fixture: Fixture) {
     });
     texts.sort();
     assert_eq!(texts, ["new a\n", "new b\n", "new c\n"]);
+}
+
+/// Applies `changes`, the `documentChanges` of a language server's edit. In it `$` stands for the
+/// workspace.
+fn apply_document_changes(lapce: &mut Lapce, changes: serde_json::Value) {
+    let workspace = url::Url::from_file_path(lapce.fixture.workspace()).unwrap();
+    let changes = changes.to_string().replace('$', workspace.as_str());
+    let changes: serde_json::Value = serde_json::from_str(&changes).unwrap();
+    let edit = json!({ "documentChanges": changes });
+    let edit: lsp_types::WorkspaceEdit = serde_json::from_value(edit).unwrap();
+    with_first_tab(lapce, move |tab| tab.main_split.apply_workspace_edit(&edit));
+    lapce.settle();
+}
+
+/// An edit that puts `text` at the start of `name`.
+fn insert_in(name: &str, text: &str) -> serde_json::Value {
+    let start = json!({ "line": 0, "character": 0 });
+    json!({
+        "textDocument": { "uri": format!("$/{name}"), "version": null },
+        "edits": [{ "range": { "start": start, "end": start }, "newText": text }],
+    })
+}
+
+/// None of the files is open. The edits are made in tabs, and saving them is the user's.
+fn a_refactoring_creates_and_renames_files() {
+    let mut lapce = Lapce::start(two_files());
+    lapce.settle();
+    apply_document_changes(
+        &mut lapce,
+        json!([
+            insert_in("a.txt", "before "),
+            { "kind": "rename", "oldUri": "$/a.txt", "newUri": "$/dir/z.txt" },
+            insert_in("dir/z.txt", "after "),
+            { "kind": "create", "uri": "$/a.txt" },
+            insert_in("a.txt", "new\n"),
+        ]),
+    );
+    lapce.wait_until_app("the last edit", |lapce| {
+        lapce.document_text("a.txt").as_deref() == Some("new\n")
+    });
+    assert_eq!(
+        editors_on(&lapce, "dir/z.txt")[0].text,
+        "after before alpha\n"
+    );
+    assert_eq!(on_disk(&lapce, "dir/z.txt").as_deref(), Some("alpha\n"));
+    assert_eq!(on_disk(&lapce, "a.txt").as_deref(), Some(""));
+    type_and_save(&mut lapce, "a.txt", "x");
+}
+
+fn a_refactoring_that_cannot_be_done_changes_nothing() {
+    let mut lapce = Lapce::start(two_files());
+    lapce.settle();
+    apply_document_changes(
+        &mut lapce,
+        json!([
+            insert_in("a.txt", "before "),
+            { "kind": "create", "uri": "$/new.txt" },
+            { "kind": "rename", "oldUri": "$/a.txt", "newUri": "$/b.txt" },
+        ]),
+    );
+    lapce.wait_for("why", |o| o.contains("Nothing was changed"));
+    let outline = lapce.snapshot();
+    assert!(outline.contains("b.txt already exists"), "{outline}");
+    assert!(editors_on(&lapce, "a.txt").is_empty(), "not edited");
+    assert_eq!(on_disk(&lapce, "a.txt").as_deref(), Some("alpha\n"));
+    assert_eq!(on_disk(&lapce, "b.txt").as_deref(), Some("beta\n"));
+    assert_eq!(on_disk(&lapce, "new.txt"), None);
 }
 
 const RUN_TOML: &str = "[[configs]]\nname = \"git\"\nprogram = \"git\"\n\

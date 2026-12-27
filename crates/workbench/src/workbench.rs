@@ -22,3 +22,4 @@ pub mod source_control;
 pub mod status;
 pub mod title;
 pub mod window_tab;
+mod workspace_edit;
