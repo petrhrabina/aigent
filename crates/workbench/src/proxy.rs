@@ -212,7 +212,11 @@ impl CoreHandler for Proxy {
                 .term_tx
                 .send((*term_id, TermEvent::UpdateContent(content.to_vec(), token)))
             {
-                tracing::error!("{:?}", err);
+                // The window tab has closed and taken the receiver along.
+                tracing::debug!(
+                    "the output of the terminal {term_id:?} is dropped, its window tab \
+                     is gone: {err}"
+                );
             }
             return;
         }
@@ -223,7 +227,10 @@ impl CoreHandler for Proxy {
             )))),
         };
         if let Err(err) = self.tx.send(notice) {
-            tracing::error!("{:?}", err);
+            // The window tab has closed and taken the receiver along.
+            tracing::debug!(
+                "a notification of the proxy is dropped, its window tab is gone: {err}"
+            );
         }
     }
 
