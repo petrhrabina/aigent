@@ -51,6 +51,7 @@ pub struct LapceDb {
 impl LapceDb {
     /// Makes `db` the one [`LapceDb::global`] returns. Only the first call has an effect.
     pub fn set_global(db: Arc<LapceDb>) {
+        // Set already: the first stays, as said above.
         let _ = GLOBAL.set(db);
     }
 
@@ -68,9 +69,7 @@ impl LapceDb {
             .ok_or_else(|| anyhow!("can't get config directory"))?
             .join("db");
         let workspace_folder = folder.join("workspaces");
-        if let Err(err) = std::fs::create_dir_all(&workspace_folder) {
-            tracing::error!("{:?}", err);
-        }
+        make_folder(&workspace_folder);
 
         let (save_tx, save_rx) = unbounded();
 
@@ -85,57 +84,60 @@ impl LapceDb {
             .spawn(move || -> Result<()> {
                 loop {
                     let event = save_rx.recv()?;
-                    match event {
+                    let (what, saved) = match event {
                         SaveEvent::App(info) => {
-                            if let Err(err) = local_db.insert_app_info(info) {
-                                tracing::error!("{:?}", err);
-                            }
+                            ("the open windows", local_db.insert_app_info(info))
                         }
-                        SaveEvent::Workspace(workspace, info) => {
-                            if let Err(err) =
-                                local_db.insert_workspace(&workspace, &info)
-                            {
-                                tracing::error!("{:?}", err);
-                            }
-                        }
-                        SaveEvent::RecentWorkspace(workspace) => {
-                            if let Err(err) =
-                                local_db.insert_recent_workspace(workspace)
-                            {
-                                tracing::error!("{:?}", err);
-                            }
-                        }
-                        SaveEvent::Doc(info) => {
-                            if let Err(err) = local_db.insert_doc(&info) {
-                                tracing::error!("{:?}", err);
-                            }
-                        }
-                        SaveEvent::DisabledVolts(volts) => {
-                            if let Err(err) = local_db.insert_disabled_volts(volts) {
-                                tracing::error!("{:?}", err);
-                            }
-                        }
-                        SaveEvent::WorkspaceDisabledVolts(workspace, volts) => {
-                            if let Err(err) = local_db
-                                .insert_workspace_disabled_volts(workspace, volts)
-                            {
-                                tracing::error!("{:?}", err);
-                            }
-                        }
+                        SaveEvent::Workspace(workspace, info) => (
+                            "the state of a workspace",
+                            local_db.insert_workspace(&workspace, &info),
+                        ),
+                        SaveEvent::RecentWorkspace(workspace) => (
+                            "the recent workspaces",
+                            local_db.insert_recent_workspace(workspace),
+                        ),
+                        SaveEvent::Doc(info) => (
+                            "the place in a file it was left at",
+                            local_db.insert_doc(&info),
+                        ),
+                        SaveEvent::DisabledVolts(volts) => (
+                            "the disabled plugins",
+                            local_db.insert_disabled_volts(volts),
+                        ),
+                        SaveEvent::WorkspaceDisabledVolts(workspace, volts) => (
+                            "the disabled plugins of a workspace",
+                            local_db
+                                .insert_workspace_disabled_volts(workspace, volts),
+                        ),
                         #[cfg(feature = "test-support")]
                         SaveEvent::Written(reply) => {
+                            // The one who asked can have given up waiting.
                             let _ = reply.send(());
+                            continue;
                         }
-                        SaveEvent::PanelOrder(order) => {
-                            if let Err(err) = local_db.insert_panel_orders(&order) {
-                                tracing::error!("{:?}", err);
-                            }
-                        }
+                        SaveEvent::PanelOrder(order) => (
+                            "the order of the panels",
+                            local_db.insert_panel_orders(&order),
+                        ),
+                    };
+                    if let Err(err) = saved {
+                        tracing::warn!("{what} could not be saved: {err:#}");
                     }
                 }
             })
             .unwrap();
         Ok(db)
+    }
+
+    /// Hands `event` to the thread that saves.
+    fn save(&self, event: SaveEvent) {
+        if let Err(err) = self.save_tx.send(event) {
+            // It runs as long as Aigent, so it has panicked.
+            tracing::error!(
+                "nothing is saved for the next session, the thread that does it \
+                 has ended: {err}"
+            );
+        }
     }
 
     pub fn get_disabled_volts(&self) -> Result<Vec<VoltID>> {
@@ -145,9 +147,7 @@ impl LapceDb {
     }
 
     pub fn save_disabled_volts(&self, volts: Vec<VoltID>) {
-        if let Err(err) = self.save_tx.send(SaveEvent::DisabledVolts(volts)) {
-            tracing::error!("{:?}", err);
-        }
+        self.save(SaveEvent::DisabledVolts(volts));
     }
 
     pub fn save_workspace_disabled_volts(
@@ -155,12 +155,7 @@ impl LapceDb {
         workspace: Arc<LapceWorkspace>,
         volts: Vec<VoltID>,
     ) {
-        if let Err(err) = self
-            .save_tx
-            .send(SaveEvent::WorkspaceDisabledVolts(workspace, volts))
-        {
-            tracing::error!("{:?}", err);
-        }
+        self.save(SaveEvent::WorkspaceDisabledVolts(workspace, volts));
     }
 
     pub(crate) fn insert_disabled_volts(&self, volts: Vec<VoltID>) -> Result<()> {
@@ -177,9 +172,7 @@ impl LapceDb {
         let folder = self
             .workspace_folder
             .join(workspace_folder_name(&workspace));
-        if let Err(err) = std::fs::create_dir_all(&folder) {
-            tracing::error!("{:?}", err);
-        }
+        make_folder(&folder);
 
         let volts = serde_json::to_string_pretty(&volts)?;
         std::fs::write(folder.join(DISABLED_VOLTS), volts)?;
@@ -213,7 +206,9 @@ impl LapceDb {
     }
 
     fn insert_recent_workspace(&self, workspace: LapceWorkspace) -> Result<()> {
-        let mut workspaces = self.recent_workspaces().unwrap_or_default();
+        let mut workspaces =
+            stored("the recent workspaces", self.recent_workspaces())
+                .unwrap_or_default();
 
         let mut exits = false;
         for w in workspaces.iter_mut() {
@@ -260,9 +255,7 @@ impl LapceDb {
         info: &WorkspaceInfo,
     ) -> Result<()> {
         let folder = self.workspace_folder.join(workspace_folder_name(workspace));
-        if let Err(err) = std::fs::create_dir_all(&folder) {
-            tracing::error!("{:?}", err);
-        }
+        make_folder(&folder);
         let workspace_info = serde_json::to_string_pretty(info)?;
         std::fs::write(folder.join(WORKSPACE_INFO), workspace_info)?;
         Ok(())
@@ -273,6 +266,7 @@ impl LapceDb {
     pub fn wait_until_written(&self) {
         let (reply, written) = unbounded();
         if self.save_tx.send(SaveEvent::Written(reply)).is_ok() {
+            // An error means that the thread has ended: nothing more is written.
             let _ = written.recv();
         }
     }
@@ -326,9 +320,7 @@ impl LapceDb {
     }
 
     pub fn save_panel_orders(&self, order: PanelOrder) {
-        if let Err(err) = self.save_tx.send(SaveEvent::PanelOrder(order)) {
-            tracing::error!("{:?}", err);
-        }
+        self.save(SaveEvent::PanelOrder(order));
     }
 
     fn insert_panel_orders(&self, order: &PanelOrder) -> Result<()> {
@@ -350,9 +342,7 @@ impl LapceDb {
             scroll_offset: (scroll_offset.x, scroll_offset.y),
             cursor_offset,
         };
-        if let Err(err) = self.save_tx.send(SaveEvent::Doc(info)) {
-            tracing::error!("{:?}", err);
-        }
+        self.save(SaveEvent::Doc(info));
     }
 
     fn insert_doc(&self, info: &DocInfo) -> Result<()> {
@@ -360,9 +350,7 @@ impl LapceDb {
             .workspace_folder
             .join(workspace_folder_name(&info.workspace))
             .join(WORKSPACE_FILES);
-        if let Err(err) = std::fs::create_dir_all(&folder) {
-            tracing::error!("{:?}", err);
-        }
+        make_folder(&folder);
         let contents = serde_json::to_string_pretty(info)?;
         std::fs::write(folder.join(doc_path_name(&info.path)), contents)?;
         Ok(())
@@ -380,6 +368,32 @@ impl LapceDb {
         let info = std::fs::read_to_string(folder.join(doc_path_name(path)))?;
         let info: DocInfo = serde_json::from_str(&info)?;
         Ok(info)
+    }
+}
+
+/// What `read` got of `what` is stored, or `None`, which is logged when it is there and could not
+/// be read.
+pub fn stored<T>(what: &str, read: Result<T>) -> Option<T> {
+    match read {
+        Ok(stored) => Some(stored),
+        // Nothing was stored yet, as before the first save.
+        Err(err)
+            if err
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|err| err.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            None
+        }
+        Err(err) => {
+            tracing::warn!("{what} could not be read and is not used: {err:#}");
+            None
+        }
+    }
+}
+
+fn make_folder(folder: &Path) {
+    if let Err(err) = std::fs::create_dir_all(folder) {
+        tracing::warn!("the folder {folder:?} could not be made: {err}");
     }
 }
 

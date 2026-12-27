@@ -164,6 +164,7 @@ impl KeyMapPress {
 
     /// Whether this press, written as a binding, loads back as itself.
     pub fn reads_back(&self) -> bool {
+        // The answer is no as well for one that does not load at all.
         Self::parse(&self.to_string()).ok().as_deref()
             == Some(std::slice::from_ref(self))
     }
@@ -335,6 +336,7 @@ impl FromStr for KeyMapKey {
                 _ => CODE_NAMES
                     .iter()
                     .find(|code| code.eq_ignore_ascii_case(name))
+                    // A name without a code is unrecognized, as the error below says.
                     .and_then(|code| code.parse().ok())
                     .ok_or_else(|| {
                         anyhow::anyhow!("unrecognized physical key code {name}")
@@ -650,25 +652,17 @@ const CODE_NAMES: [&str; 221] = [
 
 impl Display for KeyMapPress {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.mods.contains(Modifiers::CONTROL)
-            && let Err(err) = f.write_str("Ctrl+")
-        {
-            tracing::error!("{:?}", err);
+        if self.mods.contains(Modifiers::CONTROL) {
+            f.write_str("Ctrl+")?;
         }
-        if self.mods.contains(Modifiers::ALT)
-            && let Err(err) = f.write_str("Alt+")
-        {
-            tracing::error!("{:?}", err);
+        if self.mods.contains(Modifiers::ALT) {
+            f.write_str("Alt+")?;
         }
-        if self.mods.contains(Modifiers::META)
-            && let Err(err) = f.write_str("Meta+")
-        {
-            tracing::error!("{:?}", err);
+        if self.mods.contains(Modifiers::META) {
+            f.write_str("Meta+")?;
         }
-        if self.mods.contains(Modifiers::SHIFT)
-            && let Err(err) = f.write_str("Shift+")
-        {
-            tracing::error!("{:?}", err);
+        if self.mods.contains(Modifiers::SHIFT) {
+            f.write_str("Shift+")?;
         }
         f.write_str(&self.key.to_string())
     }

@@ -431,12 +431,18 @@ impl PluginCatalogRpcHandler {
                 if got_success.load(Ordering::Acquire) {
                     return;
                 }
+                let is_null = matches!(result, Ok(Value::Null));
                 let result = match result {
                     Ok(value) => match serde_json::from_value::<Resp>(value) {
                         Ok(item) => {
                             got_success.store(true, Ordering::Release);
                             Ok(item)
                         }
+                        // As the protocol has it for no hover, no definition and so on.
+                        Err(_) if is_null => Err(RpcError {
+                            code: 0,
+                            message: RpcError::NOTHING.to_string(),
+                        }),
                         Err(err) => Err(RpcError {
                             code: 0,
                             message: format!(

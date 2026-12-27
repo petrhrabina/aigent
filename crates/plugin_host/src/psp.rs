@@ -106,17 +106,6 @@ impl<Resp, Error, F: Send + FnOnce(Result<Resp, Error>)> RpcCallback<Resp, Error
     }
 }
 
-/// The error of a request that nobody is there to answer any more.
-pub(crate) const HAS_STOPPED: &str = "the plugin or language server has stopped";
-
-/// The error of a request made while no plugin is installed.
-pub(crate) const NO_PLUGIN: &str =
-    "no available plugin could make a callback, because the plugins list is empty";
-
-/// The error of a request to a server that has not said it answers that method, or not for
-/// that document.
-pub(crate) const NOT_CAPABLE: &str = "server not capable";
-
 /// The answer to a request of a plugin or server that Lapce has no handler for.
 const REQUEST_NOT_SUPPORTED: &str = "request not supported";
 
@@ -128,8 +117,8 @@ const REQUEST_NOT_SUPPORTED: &str = "request not supported";
 /// reported where it happens: WARN. Everything else is an error.
 pub(crate) fn log_request_error(err: &RpcError) {
     match err.message.as_str() {
-        NO_PLUGIN | NOT_CAPABLE => tracing::debug!("{:?}", err),
-        HAS_STOPPED => tracing::warn!("{:?}", err),
+        RpcError::NO_PLUGIN | RpcError::NOT_CAPABLE => tracing::debug!("{:?}", err),
+        RpcError::HAS_STOPPED => tracing::warn!("{:?}", err),
         _ => tracing::error!("{:?}", err),
     }
 }
@@ -372,7 +361,7 @@ impl PluginServerRpcHandler {
         for handler in pending.into_values() {
             handler.invoke(Err(RpcError {
                 code: 0,
-                message: HAS_STOPPED.to_string(),
+                message: RpcError::HAS_STOPPED.to_string(),
             }));
         }
     }
@@ -572,7 +561,7 @@ impl PluginServerRpcHandler {
                     } else {
                         rh.invoke(Err(RpcError {
                             code: 0,
-                            message: NOT_CAPABLE.to_string(),
+                            message: RpcError::NOT_CAPABLE.to_string(),
                         }));
                     }
                 }

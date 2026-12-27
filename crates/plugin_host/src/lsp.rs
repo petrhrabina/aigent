@@ -26,9 +26,9 @@ use serde_json::Value;
 use super::{
     client_capabilities,
     psp::{
-        HAS_STOPPED, PluginHandlerNotification, PluginHostHandler,
-        PluginServerHandler, PluginServerRpcHandler, ResponseSender, RpcCallback,
-        STOPPED_EARLY, handle_plugin_server_message,
+        PluginHandlerNotification, PluginHostHandler, PluginServerHandler,
+        PluginServerRpcHandler, ResponseSender, RpcCallback, STOPPED_EARLY,
+        handle_plugin_server_message,
     },
 };
 
@@ -446,7 +446,9 @@ impl LspClient {
         let result = match answer {
             Ok(value) => serde_json::from_value::<InitializeResult>(value)
                 .map_err(|err| anyhow!("its first answer is wrong: {err}")),
-            Err(err) if err.message == HAS_STOPPED => Err(anyhow!(STOPPED_EARLY)),
+            Err(err) if err.message == RpcError::HAS_STOPPED => {
+                Err(anyhow!(STOPPED_EARLY))
+            }
             Err(err) => Err(anyhow!(err.message)),
         };
         match result {

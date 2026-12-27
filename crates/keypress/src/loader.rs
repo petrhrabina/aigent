@@ -3,7 +3,10 @@ use indexmap::IndexMap;
 use language::mode::Modes;
 use tracing::{debug, warn};
 
-use super::keymap::{KeyMap, KeyMapPress};
+use super::{
+    condition::unknown_conditions,
+    keymap::{KeyMap, KeyMapPress},
+};
 
 /// The keys the shipped defaults were written with before they were written as typed, and the
 /// key each is written with now. A `-command` entry keyed the old way still removes the default.
@@ -69,6 +72,14 @@ impl KeyMapLoader {
                     continue;
                 }
             };
+
+            for condition in keymap.when.iter().flat_map(|w| unknown_conditions(w)) {
+                self.warn(format!(
+                    "{source}: the condition {condition:?} of the command {:?} is not \
+                     known and never holds",
+                    keymap.command
+                ));
+            }
 
             let (command, bind) = match keymap.command.strip_prefix('-') {
                 Some(cmd) => (cmd.to_string(), false),
@@ -182,6 +193,7 @@ impl KeyMapLoader {
 /// The key a shipped default is written with now, when `key` is how it was written before.
 fn new_spelling(key: &[KeyMapPress]) -> Option<Vec<KeyMapPress>> {
     OLD_SPELLINGS.iter().find_map(|(old, new)| {
+        // Both columns of the table parse.
         (KeyMapPress::parse(old).ok().as_deref() == Some(key))
             .then(|| KeyMapPress::parse(new).ok())
             .flatten()
@@ -452,6 +464,20 @@ command = "line_end"
             assert!(defaults.contains(&new), "{new:?} is not a default");
             assert!(!defaults.contains(&old), "{old:?} is still a default");
         }
+    }
+
+    #[test]
+    fn an_unknown_condition_is_warned_about() {
+        let loader = load(
+            r#"
+[[keymaps]]
+key = "ctrl+k"
+command = "line_end"
+when = "!list_focus && editor_focsu || !search_focus"
+"#,
+        );
+        assert_eq!(loader.warnings().len(), 1, "{:?}", loader.warnings());
+        assert!(loader.warnings()[0].contains("\"editor_focsu\""));
     }
 
     #[test]

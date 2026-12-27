@@ -27,7 +27,11 @@ impl notify::EventHandler for ConfigWatcher {
                     std::thread::spawn(move || {
                         std::thread::sleep(std::time::Duration::from_millis(500));
                         if let Err(err) = tx.send(()) {
-                            tracing::error!("{:?}", err);
+                            // The receiving thread has ended, as it does when Aigent closes.
+                            tracing::debug!(
+                                "a change of the settings files is not told, \
+                                 nothing listens: {err}"
+                            );
                         }
                         config_mutex
                             .store(false, std::sync::atomic::Ordering::Relaxed);
@@ -36,7 +40,10 @@ impl notify::EventHandler for ConfigWatcher {
                 _ => {}
             },
             Err(err) => {
-                tracing::error!("{:?}", err);
+                tracing::warn!(
+                    "watching the settings, themes and plugins failed, a change of \
+                     them may be missed: {err}"
+                );
             }
         }
     }

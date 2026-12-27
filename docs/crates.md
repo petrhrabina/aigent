@@ -16,7 +16,7 @@ A crate may depend on crates of its own layer and of the layers below, never on 
 | `rpc` | 0 backend | The messages between the app, the proxy and the plugins. | `agent` |
 | `language` | 0 backend | Buffers, syntax, directories, build metadata. | `rpc` |
 | `proxy` | 0 backend | The proxy process: files, language servers, plugins, terminals, the agent. | `acp`, `agent`, `language`, `rpc` |
-| `app_types` | 1 foundation | Plain data the UI crates share: ids, panel kinds and positions, split enums, `Focus`, `DragContent`, editor locations, `DocContent`, the stored session types (`*Info`), workspaces, breakpoints, icon names, `HoverData`, `ReleaseInfo`, the `tracing` and `Listener` re-exports. No views. | `language`, `rpc` |
+| `app_types` | 1 foundation | Plain data the UI crates share: ids, panel kinds and positions, split enums, `Focus`, `DragContent`, editor locations, `DocContent`, the stored session types (`*Info`), workspaces, breakpoints, icon names, `HoverData`, `ReleaseInfo`, the `tracing` and `Listener` re-exports, and `answer`, which logs a request to the proxy that got no answer. No views. | `language`, `rpc` |
 | `text_util` | 1 foundation | Fuzzy matching (`fuzzy`) and snippets (`snippet`). No UI. | none |
 | `find` | 1 foundation | The search state of an editor. | `language` |
 | `settings` | 2 base UI | `LapceConfig`, colours, themes, icon themes, SVGs, the settings watcher. Was the `config` module. | `agent`, `app_types`, `language`, `proxy`, `rpc` |

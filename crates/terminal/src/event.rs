@@ -53,7 +53,10 @@ pub fn terminal_update_process(
         if let Err(err) =
             term_notification_tx.send(TermNotification::RequestPaint(tokens))
         {
-            tracing::error!("{:?}", err);
+            // The window is gone, and its terminals with it.
+            tracing::debug!(
+                "a terminal's output is not painted, no window is: {err}"
+            );
         }
     };
     loop {
@@ -67,6 +70,7 @@ pub fn terminal_update_process(
             }
             match receiver.recv() {
                 Ok((term_id, event)) => (term_id, event),
+                // Every window tab that sends has closed.
                 Err(_) => return,
             }
         };
@@ -83,6 +87,7 @@ pub fn terminal_update_process(
                         raw.write().update_content(content);
                     }
                     unpainted.push(token);
+                    // Nothing waits, or nothing comes any more: `recv` above tells.
                     last_event = receiver.try_recv().ok();
                     if last_event.is_none() || last_redraw.elapsed().as_millis() > 10
                     {

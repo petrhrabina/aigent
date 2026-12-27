@@ -1,4 +1,4 @@
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{SendError, Sender};
 
 use alacritty_terminal::{
     Term,
@@ -32,7 +32,7 @@ impl EventListener for EventProxy {
                     .term_notification_tx
                     .send(TermNotification::RequestPaint(Default::default()))
                 {
-                    tracing::error!("{:?}", err);
+                    self.log_window_gone(err);
                 }
             }
             alacritty_terminal::event::Event::Title(s) => {
@@ -42,11 +42,20 @@ impl EventListener for EventProxy {
                         title: s,
                     })
                 {
-                    tracing::error!("{:?}", err);
+                    self.log_window_gone(err);
                 }
             }
             _ => (),
         }
+    }
+}
+
+impl EventProxy {
+    fn log_window_gone(&self, err: SendError<TermNotification>) {
+        tracing::debug!(
+            "an event of the terminal {:?} is dropped, its window tab is gone: {err}",
+            self.term_id
+        );
     }
 }
 
@@ -121,9 +130,6 @@ impl RawTerminal {
                 }
                 rows.push(row_cell);
             }
-        }
-        for line in &lines {
-            tracing::info!("{}", line);
         }
         lines
     }
