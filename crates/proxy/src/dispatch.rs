@@ -2947,7 +2947,7 @@ mod tests {
             event::{CreateKind, RemoveKind},
         };
         let folder = tempfile::tempdir().unwrap();
-        let copy = folder.path().join("a.txt.lapce-copy");
+        let copy = folder.path().join("a.txt.aigent-copy");
         let made = || Event::new(EventKind::Create(CreateKind::File));
         let removed = || Event::new(EventKind::Remove(RemoveKind::File));
         let hears = |events: Vec<Event>| {

@@ -18,7 +18,7 @@ vars:
   # Balíček pro macOS.
   RELEASE_DIR: target/release-lto
   MAC_DIR: '{{.RELEASE_DIR}}/macos'
-  MAC_APP: '{{.MAC_DIR}}/Lapce.app'
+  MAC_APP: '{{.MAC_DIR}}/Aigent.app'
   # Čím se podepisuje. Výchozí "-" je podpis ad hoc bez certifikátu, pro vydání zadej otisk
   # certifikátu Developer ID: task mac:dmg CODESIGN_IDENTITY=otisk
   CODESIGN_IDENTITY: '-'
@@ -29,22 +29,22 @@ tasks:
     cmd: '{{.TASK_EXE}} --list --sort none'
 
   run:
-    desc: 'Přeloží a spustí Lapce: task run -- ~/code/projekt'
+    desc: 'Přeloží a spustí Aigent: task run -- ~/code/projekt'
     summary: |
-      Profil fastdev: knihovny optimalizované, kód Lapce v debug režimu.
+      Profil fastdev: knihovny optimalizované, kód Aigent v debug režimu.
       První překlad trvá několik minut, další jsou rychlé.
-      --wait drží Lapce v popředí (log v terminálu), --new otevře vždy nové okno.
+      --wait drží Aigent v popředí (log v terminálu), --new otevře vždy nové okno.
       Do PATH přidá adaptér claude-agent-acp ze sousedního projektu claude-acp (panel Agent).
     # Task's `env:` cannot change PATH: the shell's own value wins over it.
-    cmd: PATH="{{.HOME}}/code/ade/claude-acp/dist-bin:$PATH" cargo run --profile fastdev --bin lapce -- --wait --new {{.CLI_ARGS}}
+    cmd: PATH="{{.HOME}}/code/ade/claude-acp/dist-bin:$PATH" cargo run --profile fastdev --bin aigent -- --wait --new {{.CLI_ARGS}}
 
   build:
     desc: Přeloží debug build do target/fastdev (bez spuštění)
-    cmd: cargo build --profile fastdev --bin lapce {{.CLI_ARGS}}
+    cmd: cargo build --profile fastdev --bin aigent {{.CLI_ARGS}}
 
   release:
     desc: Přeloží optimalizovaný build do target/release-lto (pomalý překlad)
-    cmd: cargo build --profile release-lto --bin lapce {{.CLI_ARGS}}
+    cmd: cargo build --profile release-lto --bin aigent {{.CLI_ARGS}}
 
   setup:
     desc: Zapne git hooky z .githooks (jednou po naklonování)
@@ -137,7 +137,7 @@ tasks:
       RUSTC_WRAPPER: ''
     cmds:
       - cargo clean --quiet --workspace --profile ci --target-dir {{.TIMINGS_DIR}}
-      - cargo build --quiet --profile ci -p lapce --bin lapce --timings --target-dir {{.TIMINGS_DIR}}
+      - cargo build --quiet --profile ci -p lapce --bin aigent --timings --target-dir {{.TIMINGS_DIR}}
 
   spell:
     desc: Zkontroluje pravopis stejně jako CI
@@ -238,47 +238,47 @@ tasks:
         cmd: cargo build -p lapce -p proxy --profile release-lto --target={{.ITEM}}
         if: '[ "{{.UNIVERSAL}}" = true ]'
       - cmd: >-
-          lipo target/x86_64-apple-darwin/release-lto/lapce
-          target/aarch64-apple-darwin/release-lto/lapce
-          -create -output {{.RELEASE_DIR}}/lapce
+          lipo target/x86_64-apple-darwin/release-lto/aigent
+          target/aarch64-apple-darwin/release-lto/aigent
+          -create -output {{.RELEASE_DIR}}/aigent
         if: '[ "{{.UNIVERSAL}}" = true ]'
       - task: mac:sign
         vars:
-          FILE: '{{.RELEASE_DIR}}/lapce'
+          FILE: '{{.RELEASE_DIR}}/aigent'
           SKIP: '{{if eq .UNIVERSAL "true"}}false{{else}}true{{end}}'
 
   mac:app:
-    desc: 'Sestaví podepsaný Lapce.app do target/release-lto/macos: task mac:app [UNIVERSAL=true]'
+    desc: 'Sestaví podepsaný Aigent.app do target/release-lto/macos: task mac:app [UNIVERSAL=true]'
     platforms: [darwin]
     cmds:
       - task: mac:binary
       - mkdir -p {{.MAC_APP}}/Contents/MacOS {{.MAC_APP}}/Contents/Resources
-      - cp -fRp extra/macos/Lapce.app {{.MAC_DIR}}
-      - cp -fp {{.RELEASE_DIR}}/lapce {{.MAC_APP}}/Contents/MacOS
-      - touch -r {{.RELEASE_DIR}}/lapce {{.MAC_APP}}
+      - cp -fRp extra/macos/Aigent.app {{.MAC_DIR}}
+      - cp -fp {{.RELEASE_DIR}}/aigent {{.MAC_APP}}/Contents/MacOS
+      - touch -r {{.RELEASE_DIR}}/aigent {{.MAC_APP}}
       - xattr -c {{.MAC_APP}}/Contents/Info.plist
-      - xattr -c {{.MAC_APP}}/Contents/Resources/lapce.icns
+      - xattr -c {{.MAC_APP}}/Contents/Resources/aigent.icns
       - task: mac:sign
         vars:
           FILE: '{{.MAC_APP}}'
 
   mac:dmg:
-    desc: 'Zabalí Lapce.app do podepsaného Lapce.dmg: task mac:dmg [UNIVERSAL=true]'
+    desc: 'Zabalí Aigent.app do podepsaného Aigent.dmg: task mac:dmg [UNIVERSAL=true]'
     platforms: [darwin]
     cmds:
       - task: mac:app
       - ln -sf /Applications {{.MAC_DIR}}/Applications
-      - hdiutil create {{.MAC_DIR}}/Lapce.dmg -volname Lapce -fs HFS+ -srcfolder {{.MAC_DIR}} -ov -format UDZO
+      - hdiutil create {{.MAC_DIR}}/Aigent.dmg -volname Aigent -fs HFS+ -srcfolder {{.MAC_DIR}} -ov -format UDZO
       - task: mac:sign
         vars:
-          FILE: '{{.MAC_DIR}}/Lapce.dmg'
+          FILE: '{{.MAC_DIR}}/Aigent.dmg'
 
   mac:install:
-    desc: 'Sestaví Lapce.dmg a otevře ho: task mac:install [UNIVERSAL=true]'
+    desc: 'Sestaví Aigent.dmg a otevře ho: task mac:install [UNIVERSAL=true]'
     platforms: [darwin]
     cmds:
       - task: mac:dmg
-      - open {{.MAC_DIR}}/Lapce.dmg
+      - open {{.MAC_DIR}}/Aigent.dmg
 
   mac:sign:
     internal: true

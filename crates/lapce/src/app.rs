@@ -121,7 +121,7 @@ mod layering;
 pub(crate) mod logging;
 
 #[derive(Parser)]
-#[clap(name = "Lapce")]
+#[clap(name = "Aigent")]
 #[clap(version=meta::VERSION)]
 #[derive(Debug)]
 struct Cli {
@@ -283,7 +283,7 @@ impl AppData {
     fn default_window_config(&self) -> WindowConfig {
         WindowConfig::default()
             .apply_default_theme(false)
-            .title("Lapce")
+            .title("Aigent")
     }
 
     pub fn new_window(&self, folder: Option<PathBuf>) {
@@ -4024,8 +4024,8 @@ fn window(window_data: WindowData) -> impl View {
             .or_else(|| window_tabs.last())
             .and_then(|(_, window_tab)| window_tab.workspace.display());
         match workspace {
-            Some(workspace) => format!("{workspace} - Lapce"),
-            None => "Lapce".to_string(),
+            Some(workspace) => format!("{workspace} - Aigent"),
+            None => "Aigent".to_string(),
         }
     })
     .on_event_stop(listener::ImeEnabled, move |_, _| {
@@ -4123,6 +4123,8 @@ pub fn launch() {
     if let Some(dir) = &cli.profile_dir {
         Directory::set_profile_dir(dir.clone());
     }
+    // Before anything makes Aigent's own folder.
+    let copied = Directory::copy_from_lapce();
     #[cfg(feature = "automation")]
     let notice = !cli.automation;
     #[cfg(not(feature = "automation"))]
@@ -4137,7 +4139,19 @@ pub fn launch() {
     let (wait, new) = (cli.wait, cli.new);
 
     let (reload_handle, _guard) = logging::logging();
-    trace!(TraceLevel::INFO, "Starting up Lapce..");
+    trace!(TraceLevel::INFO, "Starting up Aigent..");
+    match copied {
+        Ok(copied) => {
+            for (from, to) in copied {
+                tracing::info!(
+                    "first start: what Lapce had in {from:?} is copied to {to:?}"
+                );
+            }
+        }
+        Err(err) => tracing::error!(
+            "what Lapce has could not be copied, Aigent starts with its defaults: {err:#}"
+        ),
+    }
 
     register_vendored_fonts();
 
@@ -4187,7 +4201,7 @@ pub fn launch() {
             .env("LAPCE_LOG", "lapce::app=error,off")
             .spawn()
         {
-            eprintln!("Failed to launch lapce: {why}");
+            eprintln!("Failed to launch aigent: {why}");
             std::process::exit(1);
         };
         return;
@@ -4259,7 +4273,7 @@ pub fn launch() {
     #[cfg(feature = "automation")]
     let _automation = cli.automation.then(start_automation);
 
-    let config = floem::AppConfig::default().app_id("dev.lapce.lapce");
+    let config = floem::AppConfig::default().app_id("dev.aigent.aigent");
     #[cfg(feature = "automation")]
     let config = config.activate(!cli.automation);
     let (app_data, app) = AppData::start(
@@ -4355,13 +4369,17 @@ pub fn launch() {
             }
         });
         std::thread::Builder::new()
-            .name("LapceUpdater".to_owned())
+            .name("AigentUpdater".to_owned())
             .spawn(move || {
                 loop {
-                    if let Ok(release) = crate::update::get_latest_release()
-                        && let Err(err) = tx.send(release)
-                    {
-                        tracing::error!("{:?}", err);
+                    match crate::update::get_latest_release() {
+                        Ok(release) => {
+                            if let Err(err) = tx.send(release) {
+                                tracing::error!("{:?}", err);
+                            }
+                        }
+                        // Expected offline, in a debug build and while there is no release.
+                        Err(err) => tracing::debug!("no release is known: {err:#}"),
                     }
                     std::thread::sleep(std::time::Duration::from_secs(60 * 60));
                 }

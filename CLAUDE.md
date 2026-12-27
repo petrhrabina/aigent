@@ -4,6 +4,7 @@
 - Kód je v `crates/`, binárka a UI testy v `crates/lapce`. Mapa crates a pravidla závislostí: [docs/crates.md](docs/crates.md).
 - Výchozí nastavení, klávesy a témata jsou v `defaults/`.
 - Příkazy vypíše `task`, aplikaci spustí `task run`.
+- Uživatel vidí jméno Aigent. V kódu zůstává Lapce: crate `lapce`, typy `Lapce…`, proměnné `LAPCE_*`, klíče barev `lapce.*`, složka `.lapce` v projektu a rozhraní pluginů.
 - Kód a komentáře piš anglicky.
 - UI test selže, když aplikace zaloguje ERROR, který test neočekává. Chyby nezamlčuj, loguj je.
 - `pub` má v knihovně jen to, co čte jiný crate, jinak `pub(crate)`. Moduly netvoří kruhy. Hlídá to `task lint:structure`, starší nálezy v `xtask/baseline.txt` se smí jen ubírat.

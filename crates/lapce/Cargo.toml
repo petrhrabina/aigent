@@ -7,7 +7,7 @@ edition      = { workspace = true }
 rust-version = { workspace = true }
 publish      = { workspace = true }
 homepage     = "https://lapce.dev"
-default-run  = "lapce"
+default-run  = "aigent"
 
 [lib]
 name = "lapce"
@@ -93,8 +93,8 @@ winit            = "=0.31.0-beta.5"
 floem_rope = { workspace = true }
 
 [[bin]]
-name = "lapce"
-path = "src/bin/lapce.rs"
+name = "aigent"
+path = "src/bin/aigent.rs"
 
 # The scriptable fake agent of the `acp` crate as a program of this package, so that
 # `cargo test -p lapce --features test-support --test app` builds it without any other package.

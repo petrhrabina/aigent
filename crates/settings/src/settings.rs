@@ -263,6 +263,7 @@ impl LapceConfig {
 
     fn resolve_theme(&mut self, workspace: &LapceWorkspace) {
         let default_lapce_config = DEFAULT_LAPCE_CONFIG.clone();
+        self.rename_lapce_themes();
 
         let color_theme_config = self
             .available_color_themes
@@ -279,7 +280,7 @@ impl LapceConfig {
         let icon_theme_path = self
             .available_icon_themes
             .get(&self.core.icon_theme.to_lowercase())
-            .map(|(_, _, path)| path);
+            .map(|(_, _, path)| path.clone().unwrap_or_default());
 
         if let Ok(new) = Self::merge_config(
             workspace,
@@ -289,6 +290,7 @@ impl LapceConfig {
         .try_deserialize::<LapceConfig>()
         {
             self.core = new.core;
+            self.rename_lapce_themes();
             self.ui = new.ui;
             self.editor = new.editor;
             self.terminal = new.terminal;
@@ -297,13 +299,33 @@ impl LapceConfig {
 
             self.color_theme = new.color_theme;
             self.icon_theme = new.icon_theme;
-            if let Some(icon_theme_path) = icon_theme_path {
-                self.icon_theme.path = icon_theme_path.clone().unwrap_or_default();
+            if let Some(path) = icon_theme_path {
+                self.icon_theme.path = path;
             }
             self.plugins = new.plugins;
         }
         self.resolve_colors(Some(&default_lapce_config));
         self.update_id();
+    }
+
+    /// Settings written by Lapce name its themes, which have Aigent's name now. A theme of a
+    /// plugin or a person that has the old name keeps it.
+    fn rename_lapce_themes(&mut self) {
+        fn rename(name: &mut String, is_there: impl Fn(&str) -> bool) {
+            let old = name.to_lowercase();
+            if let Some(rest) = old.strip_prefix("lapce ")
+                && !is_there(&old)
+                && is_there(&format!("aigent {rest}"))
+            {
+                *name = format!("Aigent {}", &name["lapce ".len()..]);
+            }
+        }
+        rename(&mut self.core.color_theme, |name| {
+            self.available_color_themes.contains_key(name)
+        });
+        rename(&mut self.core.icon_theme, |name| {
+            self.available_icon_themes.contains_key(name)
+        });
     }
 
     fn load_color_themes(
@@ -1097,6 +1119,43 @@ mod one_dark_tests {
         assert_eq!(
             color(LapceColor::AGENT_USER_MESSAGE_BORDER),
             Some("#33373E")
+        );
+    }
+
+    /// A configuration with these colour themes and `chosen` as the one in the settings.
+    fn chosen(themes: &[&str], chosen: &str) -> String {
+        let mut config = DEFAULT_LAPCE_CONFIG.clone();
+        for text in themes {
+            let (name, theme) =
+                LapceConfig::load_color_theme_from_str(text).unwrap();
+            config
+                .available_color_themes
+                .insert(name.to_lowercase(), (name, theme));
+        }
+        config.core.color_theme = chosen.to_string();
+        config.rename_lapce_themes();
+        config.core.color_theme
+    }
+
+    #[test]
+    fn settings_of_lapce_get_the_new_names_of_its_themes() {
+        let ours = [
+            DEFAULT_DARK_THEME,
+            DEFAULT_LIGHT_THEME,
+            DEFAULT_ONE_DARK_THEME,
+        ];
+        assert_eq!(chosen(&ours, "Lapce Dark"), "Aigent Dark");
+        assert_eq!(chosen(&ours, "Lapce Light"), "Aigent Light");
+        assert_eq!(chosen(&ours, "One Dark"), "One Dark");
+        assert_eq!(chosen(&ours, "Lapce Solarized"), "Lapce Solarized");
+    }
+
+    #[test]
+    fn a_theme_that_has_the_old_name_keeps_it() {
+        let own = DEFAULT_DARK_THEME.replace("Aigent Dark", "Lapce Dark");
+        assert_eq!(
+            chosen(&[DEFAULT_DARK_THEME, &own], "Lapce Dark"),
+            "Lapce Dark"
         );
     }
 }

@@ -91,7 +91,7 @@ pub fn start_remote(
     // ! returned by Config::proxy_directory()
     let remote_proxy_path = match platform {
         Darwin => format!(
-            "~/Library/Application\\ Support/dev.lapce.{}/proxy",
+            "~/Library/Application\\ Support/dev.aigent.{}/proxy",
             meta::NAME
         ),
         _ => {
@@ -99,6 +99,7 @@ pub fn start_remote(
         }
     };
 
+    // The proxy is the one Lapce releases: Aigent has no releases of its own yet.
     let remote_proxy_file = format!("{remote_proxy_path}/lapce");
 
     if !remote

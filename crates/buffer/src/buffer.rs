@@ -880,7 +880,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.txt");
         std::fs::write(&path, "alpha").unwrap();
-        for name in ["a.txt.lapce-copy", "a.txt.lapce-copy2"] {
+        for name in ["a.txt.aigent-copy", "a.txt.aigent-copy2"] {
             std::fs::write(folder.path().join(name), "my own").unwrap();
         }
         let mut buffer = open(&path, "mine, longer");
@@ -889,11 +889,11 @@ mod tests {
         let Saved::Broken(message) = save(&mut buffer, &Overwrite::Nothing) else {
             panic!()
         };
-        assert!(message.contains("a.txt.lapce-copy3"), "{message}");
+        assert!(message.contains("a.txt.aigent-copy3"), "{message}");
         assert_eq!(save(&mut buffer, &Overwrite::Nothing), Saved::Written);
         assert_eq!(
             beside(folder.path()),
-            ["a.txt.lapce-copy", "a.txt.lapce-copy2"]
+            ["a.txt.aigent-copy", "a.txt.aigent-copy2"]
         );
         for name in beside(folder.path()) {
             assert_eq!(
@@ -916,13 +916,13 @@ mod tests {
         else {
             panic!()
         };
-        assert!(message.contains("a.txt.lapce-copy2"), "{message}");
+        assert!(message.contains("a.txt.aigent-copy2"), "{message}");
         let read =
             |name: &str| std::fs::read_to_string(folder.path().join(name)).unwrap();
         assert_eq!(
             (
-                read("a.txt.lapce-copy").as_str(),
-                read("a.txt.lapce-copy2").as_str()
+                read("a.txt.aigent-copy").as_str(),
+                read("a.txt.aigent-copy2").as_str()
             ),
             ("alpha", "theirs")
         );
@@ -944,7 +944,7 @@ mod tests {
             Saved::Broken(_)
         ));
         assert_eq!(
-            std::fs::read_to_string(real.join("b.txt.lapce-copy")).unwrap(),
+            std::fs::read_to_string(real.join("b.txt.aigent-copy")).unwrap(),
             "alpha"
         );
         assert_eq!(save(&mut buffer, &Overwrite::Nothing), Saved::Written);

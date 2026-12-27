@@ -14,7 +14,7 @@ pub(crate) fn logging() -> (Handle<Targets>, Option<WorkerGuard>) {
             tracing_appender::rolling::Builder::new()
                 .max_log_files(10)
                 .rotation(tracing_appender::rolling::Rotation::DAILY)
-                .filename_prefix("lapce")
+                .filename_prefix("aigent")
                 .filename_suffix("log")
                 .build(dir)
                 .ok()
@@ -199,9 +199,9 @@ pub(super) fn error_notification(title: &str, msg: &str) {
     let _ = std::process::Command::new("notify-send")
         .args([
             "-a",
-            "dev.lapce.lapce",
+            "dev.aigent.aigent",
             "-i",
-            "dev.lapce.lapce",
+            "dev.aigent.aigent",
             "-c",
             "error",
             "-u",

@@ -1,6 +1,6 @@
 # The workspace's crates
 
-Lapce's code is a Cargo workspace of the crates in `crates/`. The UI application used to be one
+Aigent's code is a Cargo workspace of the crates in `crates/`. The UI application used to be one
 crate, `lapce`; it is split into layered crates so that a change to one part of the editor
 rebuilds that part and what is above it, not the whole application.
 

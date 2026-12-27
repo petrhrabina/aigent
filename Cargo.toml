@@ -155,7 +155,7 @@ codegen-units = 1
 # See https://doc.rust-lang.org/cargo/reference/profiles.html
 # To use this profile:
 #   cargo build --profile fastdev
-#   cargo run --profile fastdev --bin lapce
+#   cargo run --profile fastdev --bin aigent
 [profile.fastdev.package."*"]
 opt-level = 3
 

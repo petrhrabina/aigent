@@ -15,7 +15,7 @@ pub struct Offline;
 
 impl std::fmt::Display for Offline {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Lapce runs offline and makes no network requests")
+        f.write_str("Aigent runs offline and makes no network requests")
     }
 }
 

@@ -1,7 +1,7 @@
 # Updating versioning for package managers and whatnot
 
-- App metainfo: `extra/linux/dev.lapce.lapce.metainfo.xml`
-- macOS plist (`CFBundleShortVersionString`): `extra/macos/Lapce.app/Contents/Info.plist`
+- App metainfo: `extra/linux/dev.aigent.aigent.metainfo.xml`
+- macOS plist (`CFBundleShortVersionString`): `extra/macos/Aigent.app/Contents/Info.plist`
 - Rust: `Cargo.toml`
 - Obviously changelog: `CHANGELOG.md`
-- RPM spec: `lapce.spec`
+- RPM spec: `aigent.spec`

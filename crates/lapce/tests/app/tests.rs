@@ -2418,7 +2418,7 @@ fn vims_line_commands_before_the_text_is_there_do_nothing() {
     assert_eq!(
         saved.unwrap(),
         "alpha\nxbeta\n",
-        "the disk has what Lapce shows"
+        "the disk has what Aigent shows"
     );
 }
 
@@ -2523,7 +2523,7 @@ fn with_the_flags_lapce_makes_no_connection_to_the_proxy() {
             .env("HTTPS_PROXY", proxy.url()),
     );
     lapce.settle();
-    lapce.never(QUIET, "Lapce connected to the proxy", || {
+    lapce.never(QUIET, "Aigent connected to the proxy", || {
         proxy.connections() > 0
     });
 }
@@ -3407,7 +3407,7 @@ fn a_workspace_without_git_shows_no_branch() {
         .unwrap_or_default();
     assert!(
         !branch.is_empty(),
-        "the tests run inside the Lapce checkout's git repository"
+        "the tests run inside the Aigent checkout's git repository"
     );
     let mut lapce = Lapce::start(Fixture::new().file("a.txt", "alpha\n"));
     lapce.settle();
@@ -3550,8 +3550,8 @@ fn an_automation_lapce_on_a_profile_in_use_opens_its_own_window_and_server() {
     second.wait_for("the second window", |o| {
         has_node(o, "Label value=\"kept.txt\"")
     });
-    assert_eq!(first.windows().len(), 1, "the first Lapce's windows");
-    assert_eq!(second.windows().len(), 1, "the second Lapce's windows");
+    assert_eq!(first.windows().len(), 1, "the first Aigent's windows");
+    assert_eq!(second.windows().len(), 1, "the second Aigent's windows");
 }
 
 fn a_setting_changed_from_the_palette_is_saved_to_the_profile() {
@@ -3600,7 +3600,7 @@ fn a_lapce_on_another_profile_opens_its_own_window() {
     // profile's socket hands its paths over and exits.
     let other = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
-    let mut second = std::process::Command::new(env!("CARGO_BIN_EXE_lapce"))
+    let mut second = std::process::Command::new(env!("CARGO_BIN_EXE_aigent"))
         .args(["--offline", "--disable-plugins", "--wait", "--profile-dir"])
         .arg(other.path())
         .arg(first.fixture.workspace())
@@ -3623,7 +3623,7 @@ fn a_lapce_on_another_profile_opens_its_own_window() {
             running,
             "the second lapce exited, handing its paths to the first"
         );
-        assert_eq!(windows, 1, "the first Lapce's windows");
+        assert_eq!(windows, 1, "the first Aigent's windows");
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
     let _ = second.kill();
@@ -3674,12 +3674,12 @@ fn the_login_shell_runs_without_automation_and_not_with_it() {
     });
     assert!(
         !marker.exists(),
-        "Lapce under --automation ran the login shell"
+        "Aigent under --automation ran the login shell"
     );
 
     let profile = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
-    let mut plain = std::process::Command::new(env!("CARGO_BIN_EXE_lapce"))
+    let mut plain = std::process::Command::new(env!("CARGO_BIN_EXE_aigent"))
         .args(["--offline", "--disable-plugins", "--wait", "--profile-dir"])
         .arg(profile.path())
         .arg(lapce.fixture.workspace())
@@ -3700,7 +3700,7 @@ fn the_login_shell_runs_without_automation_and_not_with_it() {
     let _ = plain.wait();
     assert!(
         marker.exists(),
-        "Lapce without --automation did not run the login shell"
+        "Aigent without --automation did not run the login shell"
     );
 }
 
@@ -3920,8 +3920,8 @@ fn the_focused_node_follows_each_panel_focus_command() {
 fn the_focused_node_follows_the_about_popup() {
     let mut lapce = Lapce::start(Fixture::new().file("a.txt", "alpha\n"));
     editor_on_a_txt(&mut lapce);
-    lapce.run_command("About Lapce");
-    assert_focused(&mut lapce, "Dialog \"About Lapce\"", "opening about");
+    lapce.run_command("About Aigent");
+    assert_focused(&mut lapce, "Dialog \"About Aigent\"", "opening about");
     lapce.press_key("Escape", &[]);
     lapce.settle();
     assert_focused(&mut lapce, "MultilineTextInput", "closing about");
@@ -4111,8 +4111,8 @@ fn a_settings_dropdown_opens_its_list() {
     lapce.settle();
     lapce.click_node(current);
     lapce.settle();
-    lapce.wait_for("the colour theme list shows Lapce Light", |o| {
-        has_node(o, "Label value=\"Lapce Light\"")
+    lapce.wait_for("the colour theme list shows Aigent Light", |o| {
+        has_node(o, "Label value=\"Aigent Light\"")
     });
 }
 
@@ -4193,7 +4193,7 @@ fn a_window_with_nothing_focused_focuses_the_target() {
 /// focus.
 fn focus_nothing(lapce: &mut Lapce) {
     with_first_tab(lapce, |tab| {
-        let target = tab.focus_target().expect("Lapce has a target");
+        let target = tab.focus_target().expect("Aigent has a target");
         let shown = tab.focus_target_view().expect("the target is shown");
         tab.common
             .focus_targets
@@ -4280,10 +4280,10 @@ fn picking_a_settings_dropdown_item_hands_focus_to_the_settings_tab() {
     lapce.settle();
     lapce.click_node(current);
     lapce.settle();
-    lapce.wait_for("the colour theme list shows Lapce Light", |outline| {
-        has_node(outline, "Label value=\"Lapce Light\"")
+    lapce.wait_for("the colour theme list shows Aigent Light", |outline| {
+        has_node(outline, "Label value=\"Aigent Light\"")
     });
-    lapce.click_node("Label value=\"Lapce Light\"");
+    lapce.click_node("Label value=\"Aigent Light\"");
     lapce.settle();
     let outline = lapce.snapshot();
     let in_settings = focused(&outline).is_some_and(|node| {
@@ -4378,11 +4378,11 @@ fn assert_floem_move_sets(
     use std::sync::atomic::Ordering;
     let writes = count_focus_writes(lapce);
     request_focus_on(lapce, target);
-    assert_eq!(lapce_focus(lapce), expected, "Lapce's focus after {what}");
+    assert_eq!(lapce_focus(lapce), expected, "Aigent's focus after {what}");
     let written = writes.load(Ordering::SeqCst);
     assert!(
         written <= 1,
-        "after {what}, Lapce's focus is written at most once, not {written} times"
+        "after {what}, Aigent's focus is written at most once, not {written} times"
     );
     let focused = focused_id(lapce);
     lapce.settle();
@@ -4394,7 +4394,7 @@ fn assert_floem_move_sets(
     assert_eq!(
         writes.load(Ordering::SeqCst),
         written,
-        "after {what}, a further settle leaves Lapce's focus"
+        "after {what}, a further settle leaves Aigent's focus"
     );
 }
 
@@ -4982,7 +4982,7 @@ fn a_floem_focus_move_into_the_problem_panel_leaves_lapces_focus() {
     lapce.focus_editor();
     let editor = focused_id(&mut lapce);
     request_focus_on(&mut lapce, |_| FocusTarget::Panel(PanelKind::Problem));
-    assert_eq!(lapce_focus(&lapce), Focus::Workbench, "Lapce's focus");
+    assert_eq!(lapce_focus(&lapce), Focus::Workbench, "Aigent's focus");
     assert_eq!(
         focused_id(&mut lapce),
         editor,
@@ -5015,7 +5015,7 @@ fn a_floem_focus_move_while_the_alert_shows_leaves_lapces_focus() {
     let alert = "AlertDialog \"Do you want to save the changes you made to a.txt?\"";
     assert_focused(&mut lapce, alert, "closing a changed file");
     request_focus_on(&mut lapce, |_| FocusTarget::Panel(PanelKind::FileExplorer));
-    assert_eq!(lapce_focus(&lapce), Focus::Workbench, "Lapce's focus");
+    assert_eq!(lapce_focus(&lapce), Focus::Workbench, "Aigent's focus");
     assert_focused(&mut lapce, alert, "a move into the explorer");
 }
 
@@ -5050,7 +5050,7 @@ fn a_floem_move_between_settings_inputs_after_an_unfollowed_one_is_followed() {
     assert_eq!(
         lapce_focus(&lapce),
         Focus::Panel(PanelKind::Search),
-        "Lapce's write in the move's update wins"
+        "Aigent's write in the move's update wins"
     );
     assert_eq!(focused_id(&mut lapce), first, "the first input keeps focus");
 
@@ -5060,7 +5060,7 @@ fn a_floem_move_between_settings_inputs_after_an_unfollowed_one_is_followed() {
     assert_eq!(
         lapce_focus(&lapce),
         Focus::Workbench,
-        "Lapce follows the move to the second input"
+        "Aigent follows the move to the second input"
     );
     assert!(
         active_tab_child(&lapce)
@@ -5161,8 +5161,8 @@ fn an_open_settings_list_outside_every_target_keeps_floems_focus() {
     lapce.settle();
     lapce.click_node(current);
     lapce.settle();
-    lapce.wait_for("the colour theme list shows Lapce Light", |outline| {
-        has_node(outline, "Label value=\"Lapce Light\"")
+    lapce.wait_for("the colour theme list shows Aigent Light", |outline| {
+        has_node(outline, "Label value=\"Aigent Light\"")
     });
     let list = focused_id(&mut lapce);
     lapce.settle();
@@ -5176,7 +5176,7 @@ fn an_open_settings_list_outside_every_target_keeps_floems_focus() {
 /// Keeps Lapce from settling until the returned guard drops. Headless only.
 fn keep_busy(lapce: &Lapce) -> floem::settle::PendingGuard {
     lapce.with_app(|_| {
-        floem::settle::PendingWork::current().guard("a test keeping Lapce busy")
+        floem::settle::PendingWork::current().guard("a test keeping Aigent busy")
     })
 }
 
@@ -5234,12 +5234,12 @@ fn a_wait_judges_no_moment_while_lapce_is_busy() {
     assert_eq!(
         judged.load(Ordering::SeqCst),
         0,
-        "no outline is judged while Lapce is busy"
+        "no outline is judged while Aigent is busy"
     );
     let failure = failure.expect("the wait fails at its bound").message;
     assert!(
         failure.contains("did not settle"),
-        "the failure says Lapce did not settle: {failure}"
+        "the failure says Aigent did not settle: {failure}"
     );
 }
 
@@ -5263,7 +5263,7 @@ fn never_judges_only_settled_moments() {
     let wrong = held.clone();
     lapce.never(
         std::time::Duration::from_secs(3),
-        "a moment while Lapce was busy was judged",
+        "a moment while Aigent was busy was judged",
         move || wrong.load(Ordering::SeqCst),
     );
     release.join().unwrap();
@@ -5278,7 +5278,7 @@ fn never_judges_only_settled_moments() {
         .message;
     assert!(
         failure.contains("did not settle"),
-        "the failure says Lapce did not settle: {failure}"
+        "the failure says Aigent did not settle: {failure}"
     );
 }
 
@@ -5314,7 +5314,7 @@ fn an_explorer_rename_from_the_palette_ends_with_focus_in_the_explorer() {
     assert_eq!(
         lapce_focus(&lapce),
         Focus::Workbench,
-        "Lapce's focus while naming: the palette's close wrote it in the update the naming box took focus"
+        "Aigent's focus while naming: the palette's close wrote it in the update the naming box took focus"
     );
     lapce.type_keys("z");
     lapce.press_key("Enter", &[]);
@@ -5323,7 +5323,7 @@ fn an_explorer_rename_from_the_palette_ends_with_focus_in_the_explorer() {
     assert_eq!(
         lapce_focus(&lapce),
         Focus::Panel(PanelKind::FileExplorer),
-        "Lapce's focus after the rename"
+        "Aigent's focus after the rename"
     );
     assert_focused(&mut lapce, "Group \"File Explorer\"", "ending the rename");
     let workspace = lapce.fixture.workspace().to_path_buf();
@@ -5570,14 +5570,14 @@ fn the_about_popup_returns_focus_to_the_terminal_or_leaves_the_workbench() {
     let mut lapce = Lapce::start(Fixture::new().file("a.txt", "alpha\n"));
     editor_on_a_txt(&mut lapce);
     lapce.focus_terminal();
-    lapce.run_command("About Lapce");
-    assert_focused(&mut lapce, "Dialog \"About Lapce\"", "opening about");
+    lapce.run_command("About Aigent");
+    assert_focused(&mut lapce, "Dialog \"About Aigent\"", "opening about");
     lapce.press_key("Escape", &[]);
     lapce.settle();
     assert_focused(&mut lapce, "Terminal \"Terminal\"", "escaping about");
     assert_eq!(lapce_focus(&lapce), Focus::Panel(PanelKind::Terminal));
-    lapce.run_command("About Lapce");
-    assert_focused(&mut lapce, "Dialog \"About Lapce\"", "opening about again");
+    lapce.run_command("About Aigent");
+    assert_focused(&mut lapce, "Dialog \"About Aigent\"", "opening about again");
     lapce.click_at(20.0, 300.0);
     lapce.settle();
     assert_eq!(
@@ -5609,7 +5609,7 @@ fn closing_the_only_editor_from_the_palette_leaves_the_workbench() {
     let mut lapce = Lapce::start(Fixture::new().file("a.txt", "alpha\n"));
     editor_on_a_txt(&mut lapce);
     lapce.run_command("Split Close");
-    assert_eq!(lapce_focus(&lapce), Focus::Workbench, "Lapce's focus");
+    assert_eq!(lapce_focus(&lapce), Focus::Workbench, "Aigent's focus");
     let outline = lapce.snapshot();
     assert!(
         focused(&outline).is_some_and(|node| node.starts_with("GenericContainer")
@@ -5974,15 +5974,9 @@ fn popups_keep_tab_inside() {
     );
     lapce.press_key("Escape", &[]);
     lapce.settle();
-    lapce.run_command("About Lapce");
-    let dialog = "Dialog \"About Lapce\"";
-    let links = [
-        "Website",
-        "GitHub",
-        "Discord",
-        "Matrix",
-        "Codicons (CC-BY-4.0)",
-    ];
+    lapce.run_command("About Aigent");
+    let dialog = "Dialog \"About Aigent\"";
+    let links = ["GitHub", "Lapce (Apache-2.0)", "Codicons (CC-BY-4.0)"];
     let mut reached = Vec::new();
     for _ in 0..2 * links.len() {
         lapce.press_key("Tab", &[]);
@@ -7449,7 +7443,7 @@ fn a_middle_click_on_a_tab_closes_it_and_keeps_the_selected_tab() {
         "after a middle click on the last tab, c.txt, b.txt is the one selected tab; \
          selected: {selected:?}; outline:\n{outline}"
     );
-    assert_eq!(lapce.windows().len(), 1, "Lapce runs on with its window");
+    assert_eq!(lapce.windows().len(), 1, "Aigent runs on with its window");
 }
 
 /// The editors on a.txt, each with its text and its selections, oldest first.
@@ -8699,7 +8693,7 @@ fn a_server_that_asks_for_saves_while_it_runs_is_told_of_them() {
         crate::language_server::Script::new().registers_saves(),
     );
     let fixture = lapce.fixture.clone();
-    lapce.wait_until("Lapce has answered the server", move || {
+    lapce.wait_until("Aigent has answered the server", move || {
         let received = fixture.server_received();
         received
             .iter()
@@ -9186,7 +9180,7 @@ fn a_server_that_exits_early_leaves_lapce_running_and_is_logged() {
     lapce.expect_logged_error("it stopped before it was ready");
     lapce.expect_logged_error("scripted-language-server::stopped");
     let profile = lapce.fixture.profile().to_path_buf();
-    lapce.wait_until("Lapce logs that the server stopped", move || {
+    lapce.wait_until("Aigent logs that the server stopped", move || {
         logged(&profile)
             .lines()
             .any(|line| line.contains("lsp server ") && line.contains(" stopped!"))
@@ -9195,7 +9189,7 @@ fn a_server_that_exits_early_leaves_lapce_running_and_is_logged() {
     let outline = lapce.snapshot();
     assert!(
         has_node(&outline, "Tab \"a.txt\""),
-        "Lapce still opens a file; outline:\n{outline}"
+        "Aigent still opens a file; outline:\n{outline}"
     );
 }
 
@@ -10093,7 +10087,7 @@ fn open_color_theme_list(lapce: &mut Lapce) -> (f64, f64) {
     lapce.click_node("Label value=\"One Dark\"");
     lapce.settle();
     let outline = lapce.snapshot();
-    let (x, _, w, _) = find_node(&outline, "Label value=\"Lapce Light\"")
+    let (x, _, w, _) = find_node(&outline, "Label value=\"Aigent Light\"")
         .and_then(bounds)
         .unwrap_or_else(|| panic!("the open list; outline:\n{outline}"));
     (x - 1.0, x + w + 1.0)
@@ -10476,17 +10470,17 @@ fn scroll_bar_handles_have_round_corners() {
     lapce.settle();
     open_color_theme_list(&mut lapce);
     let outline = lapce.snapshot();
-    let list = scroll_view_of(&outline, "Label value=\"Lapce Light\"");
+    let list = scroll_view_of(&outline, "Label value=\"Aigent Light\"");
     check(&mut lapce, "the settings dropdown", list);
     assert!(square.is_empty(), "{}", square.join("\n"));
 }
 
 fn a_scroll_bar_handle_changes_colour_under_the_pointer_in_a_dark_theme() {
-    a_handle_changes_colour_under_the_pointer("Lapce Dark");
+    a_handle_changes_colour_under_the_pointer("Aigent Dark");
 }
 
 fn a_scroll_bar_handle_changes_colour_under_the_pointer_in_a_light_theme() {
-    a_handle_changes_colour_under_the_pointer("Lapce Light");
+    a_handle_changes_colour_under_the_pointer("Aigent Light");
 }
 
 fn a_handle_changes_colour_under_the_pointer(theme: &str) {
@@ -11401,7 +11395,7 @@ fn autosave_goes_on_after_an_overwrite_that_broke_off() {
     give_answer(&mut lapce, "Overwrite");
     let said = messages(&lapce);
     limit_file_size(None);
-    let copy = "a.txt.lapce-copy";
+    let copy = "a.txt.aigent-copy";
     assert!(
         said.iter()
             .any(|m| m.contains("Can't save") && m.contains(copy)),
@@ -11441,7 +11435,7 @@ fn a_broken_overwrite(lapce: &mut Lapce) -> &'static str {
     limit_file_size(Some(1 << 20));
     give_answer(lapce, "Overwrite");
     limit_file_size(None);
-    let copy = "a.txt.lapce-copy";
+    let copy = "a.txt.aigent-copy";
     assert_eq!(on_disk(lapce, copy).as_deref(), Some("theirs\n"));
     copy
 }
@@ -12221,7 +12215,7 @@ fn uninstall_leaves_a_theme_plugin_outside_the_plugins_folder() {
     };
     uninstall(&mut lapce, &folder);
     lapce.wait_for("the message", |o| {
-        o.contains("Could not uninstall Own Theme: Lapce did not install it")
+        o.contains("Could not uninstall Own Theme: Aigent did not install it")
     });
     assert!(folder.join("volt.toml").exists());
     uninstall(&mut lapce, &installed);
@@ -12368,7 +12362,7 @@ fn a_plugin_that_cannot_be_downloaded_is_told_and_can_be_installed_again() {
             updated_at_ts: 0,
         };
         let id = info.id();
-        let told = format!("Could not install Volt {wasm}: Lapce runs offline");
+        let told = format!("Could not install Volt {wasm}: Aigent runs offline");
         with_first_tab(&mut lapce, move |tab| {
             let listed = lapce::plugin::AvailableVoltData {
                 info: RwSignal::new(info.clone()),
@@ -12410,7 +12404,7 @@ fn a_plugin_that_cannot_be_downloaded_is_told_and_can_be_installed_again() {
         tab.plugin.install_volt(volt.info());
     });
     lapce.wait_for("the message", |o| {
-        o.contains("Could not update Volt: Lapce runs offline")
+        o.contains("Could not update Volt: Aigent runs offline")
     });
     let left = read_first_tab(&lapce, |tab| {
         let installed = tab.plugin.installed.get_untracked();
@@ -15329,7 +15323,7 @@ impl Crashing {
     /// `lapce` with `args`, told to panic as `how` says.
     fn command(&self, how: &str, args: &[&str]) -> std::process::Command {
         use lapce::app::crash::testing::{NOTICE_VAR, PANIC_VAR};
-        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_lapce"));
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_aigent"));
         command
             .args(args)
             .arg("--profile-dir")
@@ -15408,7 +15402,7 @@ fn a_panic_of_a_normally_started_lapce_leaves_its_backtrace() {
     );
     let build = head.next().unwrap();
     let (version, target) = (language::meta::VERSION, language::meta::TARGET);
-    assert_eq!(build, format!("Lapce {version} for {target}"));
+    assert_eq!(build, format!("Aigent {version} for {target}"));
     let file = lapce.files()[0].display().to_string();
     assert!(notice.contains("a test's panic"), "{notice}");
     assert!(notice.contains(&file), "{notice}");
@@ -15421,7 +15415,7 @@ fn a_panic_of_a_normally_started_lapce_leaves_its_backtrace() {
         let logged = std::fs::read_dir(lapce.logs())
             .unwrap()
             .flatten()
-            .filter(|e| e.file_name().to_string_lossy().starts_with("lapce."))
+            .filter(|e| e.file_name().to_string_lossy().starts_with("aigent."))
             .map(|e| std::fs::read_to_string(e.path()).unwrap())
             .collect::<String>();
         let lines = logged
@@ -15478,7 +15472,7 @@ fn a_later_run_names_the_function_at_an_address_in_a_crash_file() {
         .unwrap_or_else(|| panic!("{report}"));
     assert!(!lines[at].contains("+0x"), "{report}");
     let (module, address) = lines[at - 1].rsplit_once('+').expect(&report);
-    assert!(module.contains(": lapce"), "{report}");
+    assert!(module.contains(": aigent"), "{report}");
     let named = lapce
         .command("no panic", &["--wait"])
         .env(lapce::app::crash::testing::NAME_VAR, address)
@@ -15525,7 +15519,7 @@ fn two_panics_share_a_crash_file_which_takes_twenty() {
         assert_eq!(report.matches("\nBacktrace:\n").count(), expected.len());
         let notices = lapce.notices();
         assert_eq!(
-            notices.matches("Lapce hit an error").count(),
+            notices.matches("Aigent hit an error").count(),
             1,
             "{notices}"
         );
@@ -15748,7 +15742,7 @@ fn a_crash_notice_goes_to_notify_send() {
         assert_eq!(ended.status.code(), Some(101), "{ended:?}");
         if path == programs {
             let shown = wait_for_file(&shown);
-            assert!(shown.starts_with("Lapce hit an error\n"), "{shown}");
+            assert!(shown.starts_with("Aigent hit an error\n"), "{shown}");
             assert!(shown.contains("&lt;the panic's payload"), "{shown}");
             let file = lapce.files()[0].display().to_string();
             assert!(shown.contains(&file), "{shown}");

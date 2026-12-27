@@ -423,7 +423,7 @@ fn right(
                                 },
                             )
                             .separator()
-                            .item("About Lapce", |i| {
+                            .item("About Aigent", |i| {
                                 i.action(move || {
                                     workbench_command
                                         .send(LapceWorkbenchCommand::ShowAbout)
@@ -590,9 +590,9 @@ pub fn window_menu(
     workbench_command: Listener<LapceWorkbenchCommand>,
 ) -> Menu {
     Menu::new()
-        .submenu("Lapce", |s| {
+        .submenu("Aigent", |s| {
             let mut menu = s
-                .item("About Lapce", |i| {
+                .item("About Aigent", |i| {
                     i.action(move || {
                         workbench_command.send(LapceWorkbenchCommand::ShowAbout)
                     })
@@ -613,7 +613,7 @@ pub fn window_menu(
                     })
                 })
                 .separator()
-                .item("Quit Lapce", |i| {
+                .item("Quit Aigent", |i| {
                     i.action(move || {
                         workbench_command.send(LapceWorkbenchCommand::Quit);
                     })
@@ -621,7 +621,7 @@ pub fn window_menu(
             if cfg!(target_os = "macos") {
                 menu = menu
                     .separator()
-                    .item("Hide Lapce", |i| i)
+                    .item("Hide Aigent", |i| i)
                     .item("Hide Others", |i| i)
                     .item("Show All", |i| i)
             }

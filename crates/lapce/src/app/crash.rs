@@ -47,7 +47,7 @@ pub fn install(logs: Option<PathBuf>, notice: bool) {
 pub fn go_on_after_a_jobs_panic() {
     let pool = rayon::ThreadPoolBuilder::new().panic_handler(|_| {});
     if let Err(err) = pool.build_global() {
-        trace!(TraceLevel::ERROR, "a job's panic will end Lapce: {err}");
+        trace!(TraceLevel::ERROR, "a job's panic will end Aigent: {err}");
     }
 }
 
@@ -195,7 +195,7 @@ fn show(text: &str, up: NoticeUp) {
     }
 }
 
-const NOTICE_TITLE: &str = "Lapce hit an error";
+const NOTICE_TITLE: &str = "Aigent hit an error";
 
 fn notice(message: &str, file: Option<&Path>) -> String {
     let mut text: String = message.chars().take(NOTICE_CHARS).collect();
@@ -225,7 +225,7 @@ fn report(info: &PanicHookInfo<'_>, message: &str, now: DateTime<Utc>) -> String
     let _ = writeln!(
         report,
         "The message can quote text from an open file: read it before you post it.\n\
-         Lapce {} for {}\nTime: {}\nThread: {}\nMessage: {message}",
+         Aigent {} for {}\nTime: {}\nThread: {}\nMessage: {message}",
         meta::VERSION,
         meta::TARGET,
         now.format("%Y-%m-%d %H:%M:%S%.3f UTC"),
@@ -472,7 +472,7 @@ pub mod testing {
         let offset = usize::from_str_radix(offset.trim_start_matches("0x"), 16)
             .expect("an address");
         let (_, start) = super::module_of(panic_on_request as fn() -> bool as usize)
-            .expect("Lapce's own start");
+            .expect("Aigent's own start");
         let address = start + offset;
         // It takes where a call returns to, and looks before that.
         backtrace::resolve((address + 1) as *mut _, |symbol| {
@@ -512,7 +512,7 @@ mod tests {
             "crash-20261224-113058-1.log.bak",
             "crash-20261224-113058-1-2.log",
             "crash-2026122-1130580-1.log",
-            "lapce.2026-12-24.log",
+            "aigent.2026-12-24.log",
         ] {
             assert!(!is_file_name(name), "{name}");
         }
