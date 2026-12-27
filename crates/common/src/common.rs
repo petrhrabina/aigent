@@ -9,7 +9,7 @@ use ::completion::{CompletionData, inline_completion::InlineCompletionData};
 use app_types::{
     debug::LapceBreakpoint,
     focus::{DragContent, Focus},
-    hover::HoverData,
+    hover::{HoverData, MarkdownContent},
     listener::Listener,
     update::ReleaseInfo,
     workspace::LapceWorkspace,
@@ -42,6 +42,9 @@ pub struct CommonData {
     pub completion: RwSignal<CompletionData>,
     pub inline_completion: RwSignal<InlineCompletionData>,
     pub hover: HoverData,
+    /// What a language server's answer to a hover request shows: the markdown code is above the
+    /// editor, which asks.
+    pub parse_hover: fn(lsp_types::Hover, &LapceConfig) -> Vec<MarkdownContent>,
     pub register: RwSignal<Register>,
     pub find: Find,
     pub workbench_size: RwSignal<Size>,

@@ -11,6 +11,8 @@ pub use ::debugger as debug;
 pub mod diagnostics;
 pub mod doc;
 pub mod editor;
+pub mod editor_container;
+pub mod editor_ext;
 pub mod editor_tab;
 pub mod file_explorer;
 pub use ::find;

@@ -54,6 +54,7 @@ use serde_json::Value;
 use tracing::{Level, debug, error, event};
 
 use crate::editor::completion::CompletionDataExt;
+use crate::editor_ext::EditorDataExt;
 use crate::main_split::SplitInfoExt;
 use crate::{
     about::AboutData,
@@ -347,6 +348,7 @@ impl WindowTabData {
             completion,
             inline_completion,
             hover,
+            parse_hover: crate::hover::parse_hover_resp,
             register,
             find,
             internal_command,

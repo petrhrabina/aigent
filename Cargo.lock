@@ -816,6 +816,7 @@ dependencies = [
  "floem",
  "keypress",
  "language",
+ "lsp-types",
  "rpc",
  "settings",
  "terminal",

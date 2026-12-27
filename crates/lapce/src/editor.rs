@@ -10,7 +10,7 @@ use std::{
 
 use crossbeam_channel::RecvTimeoutError;
 use floem::{
-    Timer, ViewId,
+    Timer,
     kurbo::{Point, Rect, Vec2},
     menu::Menu,
     prelude::SignalTrack,
@@ -56,8 +56,7 @@ use language::{
 };
 use lsp_types::{
     CodeActionResponse, CompletionItem, CompletionTextEdit, GotoDefinitionResponse,
-    HoverContents, InlayHint, InlayHintLabel, InlineCompletionTriggerKind, Location,
-    MarkedString, MarkupKind, Range, TextEdit,
+    InlayHint, InlayHintLabel, InlineCompletionTriggerKind, Location, TextEdit,
 };
 use rpc::{RpcError, disk::Overwrite, plugin::PluginId, proxy::ProxyResponse};
 use view::StickyHeaderInfo;
@@ -87,17 +86,9 @@ use crate::{
     keypress::{KeyPressFocus, condition::Condition},
     lsp::path_from_url,
     main_split::{Editors, SplitDirection, SplitMoveDirection},
-    markdown::{
-        MarkdownContent, from_marked_string, from_plaintext, parse_markdown,
-    },
-    panel::{
-        call_hierarchy_view::CallHierarchyItemData,
-        implementation_view::{init_implementation_root, map_to_location},
-        kind::PanelKind,
-    },
     snippet::Snippet,
     tracing::*,
-    window_tab::{CommonData, Focus, WindowTabData},
+    window_tab::{CommonData, Focus},
 };
 use first_line::FirstLine;
 
@@ -331,30 +322,6 @@ impl EditorData {
 
     pub fn id(&self) -> EditorId {
         self.editor.id()
-    }
-
-    pub fn editor_info(&self, _data: &WindowTabData) -> EditorInfo {
-        let offset = self.cursor().get_untracked().offset();
-        let scroll_offset = self.viewport().get_untracked().origin();
-        let doc = self.doc();
-        let is_pristine = doc.is_pristine();
-        let unsaved = if is_pristine {
-            None
-        } else {
-            Some(doc.buffer.with_untracked(|b| b.to_string()))
-        };
-        EditorInfo {
-            content: self.doc().content.get_untracked(),
-            text_from: unsaved
-                .is_some()
-                .then(|| doc.text_from.borrow().clone())
-                .flatten(),
-            unsaved,
-            was_on_disk: doc.was_on_disk.get(),
-            offset,
-            scroll_offset: (scroll_offset.x, scroll_offset.y),
-            confirmed: Some(self.confirmed.get_untracked()),
-        }
     }
 
     pub fn cursor(&self) -> RwSignal<Cursor> {
@@ -1412,177 +1379,6 @@ impl EditorData {
                     }
                 }
             },
-        );
-    }
-
-    pub fn call_hierarchy(&self, window_tab_data: WindowTabData) {
-        let doc = self.doc();
-        let path = match if doc.loaded() {
-            doc.content.with_untracked(|c| c.path().cloned())
-        } else {
-            None
-        } {
-            Some(path) => path,
-            None => return,
-        };
-
-        let offset = self.cursor().with_untracked(|c| c.offset());
-        let (_start_position, position) = doc.buffer.with_untracked(|buffer| {
-            let start_offset = buffer.prev_code_boundary(offset);
-            let start_position = buffer.offset_to_position(start_offset);
-            let position = buffer.offset_to_position(offset);
-            (start_position, position)
-        });
-        let scope = window_tab_data.scope;
-        let range = Range {
-            start: _start_position,
-            end: position,
-        };
-        self.common.proxy.show_call_hierarchy(
-            path,
-            position,
-            self.scope.create_sender(move |result| {
-                if let Ok(ProxyResponse::ShowCallHierarchyResponse {
-                    items, ..
-                }) = result
-                {
-                    if let Some(item) = items.and_then(|x| x.into_iter().next()) {
-                        let root = scope.create_rw_signal(CallHierarchyItemData {
-                            view_id: ViewId::new(),
-                            item: Rc::new(item),
-                            from_range: range,
-                            init: false,
-                            open: scope.create_rw_signal(true),
-                            children: scope.create_rw_signal(Vec::with_capacity(0)),
-                        });
-                        let item = root;
-                        window_tab_data.call_hierarchy_data.root.update(|x| {
-                            *x = Some(root);
-                        });
-                        window_tab_data.show_panel(PanelKind::CallHierarchy);
-                        window_tab_data.common.internal_command.send(
-                            InternalCommand::CallHierarchyIncoming {
-                                item_id: item.get_untracked().view_id,
-                            },
-                        );
-                    }
-                }
-            }),
-        );
-    }
-
-    pub fn find_reference(&self, window_tab_data: WindowTabData) {
-        let doc = self.doc();
-        let path = match if doc.loaded() {
-            doc.content.with_untracked(|c| c.path().cloned())
-        } else {
-            None
-        } {
-            Some(path) => path,
-            None => return,
-        };
-
-        let offset = self.cursor().with_untracked(|c| c.offset());
-        let (_start_position, position) = doc.buffer.with_untracked(|buffer| {
-            let start_offset = buffer.prev_code_boundary(offset);
-            let start_position = buffer.offset_to_position(start_offset);
-            let position = buffer.offset_to_position(offset);
-            (start_position, position)
-        });
-        let scope = window_tab_data.scope;
-        let update_implementation = self.scope.create_sender({
-            let window_tab_data = window_tab_data.clone();
-            move |result| {
-                if let Ok(ProxyResponse::ReferencesResolveResponse { items }) =
-                    result
-                {
-                    window_tab_data
-                        .main_split
-                        .references
-                        .update(|x| *x = init_implementation_root(items, scope));
-                    window_tab_data.show_panel(PanelKind::References);
-                }
-            }
-        });
-        let proxy = self.common.proxy.clone();
-        self.common.proxy.get_references(
-            path,
-            position,
-            self.scope.create_sender(move |result| {
-                if let Ok(ProxyResponse::GetReferencesResponse { references }) =
-                    result
-                {
-                    {
-                        if !references.is_empty() {
-                            proxy.references_resolve(
-                                references,
-                                update_implementation,
-                            );
-                        } else {
-                            window_tab_data.show_panel(PanelKind::References);
-                        }
-                    }
-                }
-            }),
-        );
-    }
-
-    pub fn go_to_implementation(&self, window_tab_data: WindowTabData) {
-        let doc = self.doc();
-        let path = match if doc.loaded() {
-            doc.content.with_untracked(|c| c.path().cloned())
-        } else {
-            None
-        } {
-            Some(path) => path,
-            None => return,
-        };
-
-        let offset = self.cursor().with_untracked(|c| c.offset());
-        let (_start_position, position) = doc.buffer.with_untracked(|buffer| {
-            let start_offset = buffer.prev_code_boundary(offset);
-            let start_position = buffer.offset_to_position(start_offset);
-            let position = buffer.offset_to_position(offset);
-            (start_position, position)
-        });
-        let scope = window_tab_data.scope;
-        let update_implementation = self.scope.create_sender({
-            let window_tab_data = window_tab_data.clone();
-            move |result| {
-                if let Ok(ProxyResponse::ReferencesResolveResponse { items }) =
-                    result
-                {
-                    window_tab_data
-                        .main_split
-                        .implementations
-                        .update(|x| *x = init_implementation_root(items, scope));
-                    window_tab_data.show_panel(PanelKind::Implementation);
-                }
-            }
-        });
-        let proxy = self.common.proxy.clone();
-        self.common.proxy.go_to_implementation(
-            path,
-            position,
-            self.scope.create_sender({
-                move |result| {
-                    if let Ok(ProxyResponse::GotoImplementationResponse {
-                        resp,
-                        ..
-                    }) = result
-                    {
-                        let locations = map_to_location(resp);
-                        if !locations.is_empty() {
-                            proxy.references_resolve(
-                                locations,
-                                update_implementation,
-                            );
-                        } else {
-                            window_tab_data.show_panel(PanelKind::Implementation);
-                        }
-                    }
-                }
-            }),
         );
     }
 
@@ -3253,11 +3049,12 @@ impl EditorData {
         };
         let config = self.common.config;
         let hover_data = self.common.hover.clone();
+        let parse_hover = self.common.parse_hover;
         let editor_id = self.id();
         let buffer_id = doc.buffer_id;
         let send = self.scope.create_sender(move |resp| {
             if let Ok(ProxyResponse::HoverResponse { hover, .. }) = resp {
-                let content = parse_hover_resp(hover, &config.get_untracked());
+                let content = parse_hover(hover, &config.get_untracked());
                 hover_data.content.set(content);
                 hover_data.offset.set(offset);
                 hover_data.editor_id.set(editor_id);
@@ -4092,36 +3889,6 @@ pub(crate) fn compute_screen_lines(
                 base,
             }
         }
-    }
-}
-
-fn parse_hover_resp(
-    hover: lsp_types::Hover,
-    config: &LapceConfig,
-) -> Vec<MarkdownContent> {
-    match hover.contents {
-        HoverContents::Scalar(text) => match text {
-            MarkedString::String(text) => parse_markdown(&text, 1.8, config),
-            MarkedString::LanguageString(code) => parse_markdown(
-                &format!("```{}\n{}\n```", code.language, code.value),
-                1.8,
-                config,
-            ),
-        },
-        HoverContents::Array(array) => array
-            .into_iter()
-            .map(|t| from_marked_string(t, config))
-            .rev()
-            .reduce(|mut contents, more| {
-                contents.push(MarkdownContent::Separator);
-                contents.extend(more);
-                contents
-            })
-            .unwrap_or_default(),
-        HoverContents::Markup(content) => match content.kind {
-            MarkupKind::PlainText => from_plaintext(&content.value, 1.8, config),
-            MarkupKind::Markdown => parse_markdown(&content.value, 1.8, config),
-        },
     }
 }
 

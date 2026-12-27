@@ -21,6 +21,7 @@ use floem::{
 use floem_rope::Rope;
 use rpc::{buffer::BufferId, plugin::VoltID};
 
+use crate::editor_ext::EditorDataExt;
 use crate::{
     config::{LapceConfig, color::LapceColor, icon::LapceIcons},
     doc::{Doc, DocContent},

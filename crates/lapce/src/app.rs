@@ -70,6 +70,7 @@ pub use ui::widgets::{
     not_clickable_icon, scroll_handle_style, tooltip_label,
 };
 
+use crate::editor_container::editor_container_view;
 use crate::{
     about, alert,
     code_action::CodeActionStatus,
@@ -86,7 +87,6 @@ use crate::{
     editor::{
         diff::diff_show_more_section_view,
         location::{EditorLocation, EditorPosition},
-        view::editor_container_view,
     },
     editor_tab::{EditorTabChild, EditorTabChildExt, EditorTabData},
     focus_target::{FocusTarget, focus_target_view, popup_focus_scope},
