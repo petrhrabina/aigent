@@ -196,7 +196,6 @@ fn remaining() -> Duration {
 }
 
 /// The terminal panel's shell: a fixed command, never the user's shell.
-#[cfg(unix)]
 const SHELL_SETTINGS: &str = r#"
 [terminal.default-profile]
 macos = "test"
@@ -208,15 +207,6 @@ command = "/bin/sh"
 arguments = []
 # An interactive POSIX shell reads the file $ENV names, and no other.
 environment = { ENV = "/dev/null" }
-"#;
-#[cfg(windows)]
-const SHELL_SETTINGS: &str = r#"
-[terminal.default-profile]
-windows = "test"
-
-[terminal.profiles.test]
-command = "cmd"
-arguments = []
 "#;
 
 /// A workspace folder and a profile folder, both fresh, under the OS temp folder, and the start
@@ -316,7 +306,7 @@ impl Fixture {
             assert!(status.success(), "git {args:?} failed");
         };
         git(&["init", "--quiet", "--initial-branch", branch]);
-        // Git for Windows turns it on for all, and Lapce would write "\r\n".
+        // Where it is on for all, Lapce would write "\r\n".
         git(&["config", "core.autocrlf", "false"]);
         git(&["add", "--all"]);
         git(&["commit", "--quiet", "--allow-empty", "--message", "fixture"]);
@@ -347,11 +337,8 @@ impl Fixture {
 
     /// Has the shell of the default profile write `word` as it starts.
     pub fn shell_says(mut self, word: &str) -> Fixture {
-        let arguments = if cfg!(windows) {
-            format!("arguments = [\"/K\", \"echo {word}\"]")
-        } else {
-            format!("arguments = [\"-c\", \"echo {word}; exec /bin/sh\"]")
-        };
+        let arguments =
+            format!("arguments = [\"-c\", \"echo {word}; exec /bin/sh\"]");
         self.settings = self.settings.replace("arguments = []", &arguments);
         self.write_settings();
         self
@@ -359,7 +346,6 @@ impl Fixture {
 
     /// Has the default profile run bash with no startup files, for tests of what a shell
     /// with line editing does with keys: `/bin/sh` has none on every system.
-    #[cfg(unix)]
     pub fn bash(mut self) -> Fixture {
         self.settings = self
             .settings
@@ -595,7 +581,7 @@ impl Lapce {
     }
 
     /// Presses the physical key at `code` (`KeyA`, `Digit7`) with `modifiers` held, as `layout`
-    /// (`us`, `de`, ...) on `os` (`linux`, `macos`, `windows`) reports it.
+    /// (`us`, `de`, ...) on `os` (`linux`, `macos`) reports it.
     pub fn press_physical_key(
         &mut self,
         code: &str,

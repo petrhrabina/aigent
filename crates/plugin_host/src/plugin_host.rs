@@ -1806,8 +1806,8 @@ impl FetchedVolt {
         if is_there {
             try_for_five_seconds(|| fs::rename(&place, &old))?;
         }
-        // Windows refuses it too while a virus scanner reads what has just been written.
         let new = self.new_folder();
+        // What holds a folder for a moment, as a server that is still ending, is waited for.
         if let Err(err) = try_for_five_seconds(|| fs::rename(&new, &place)) {
             if is_there
                 && let Err(back) = try_for_five_seconds(|| fs::rename(&old, &place))
@@ -1961,7 +1961,7 @@ fn remove_installed(installed: &Path) -> std::io::Result<()> {
     })
 }
 
-/// Windows does not let go of the files of a server before its process has ended.
+/// A change of a folder that something holds for a moment, as a server that is still ending.
 fn try_for_five_seconds(
     change: impl Fn() -> std::io::Result<()>,
 ) -> std::io::Result<()> {

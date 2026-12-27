@@ -11,7 +11,7 @@ pub struct CoreConfig {
     #[field_names(desc = "Set the icon theme of Lapce")]
     pub icon_theme: String,
     #[field_names(
-        desc = "Enable customised titlebar and disable OS native one (Linux, BSD, Windows)"
+        desc = "Enable customised titlebar and disable OS native one (Linux, BSD)"
     )]
     pub custom_titlebar: bool,
     #[field_names(

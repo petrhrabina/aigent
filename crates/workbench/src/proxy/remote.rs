@@ -1,5 +1,5 @@
 use std::{
-    io::{BufReader, Write},
+    io::BufReader,
     path::Path,
     process::{Command, Stdio},
 };
@@ -20,14 +20,11 @@ use thiserror::Error;
 use tracing::{debug, error};
 
 const UNIX_PROXY_SCRIPT: &[u8] = include_bytes!("../../../../extra/proxy.sh");
-const WINDOWS_PROXY_SCRIPT: &[u8] = include_bytes!("../../../../extra/proxy.ps1");
 
 #[derive(Clone, Copy, Error, Debug, PartialEq, Eq, strum_macros::Display)]
 #[strum(ascii_case_insensitive)]
 enum HostPlatform {
     UnknownOS,
-    #[strum(serialize = "windows")]
-    Windows,
     #[strum(serialize = "linux")]
     Linux,
     #[strum(serialize = "darwin")]
@@ -78,12 +75,6 @@ pub fn start_remote(
     core_rpc: CoreRpcHandler,
     proxy_rpc: ProxyRpcHandler,
 ) -> Result<()> {
-    // Note about platforms:
-    // Windows can use either cmd.exe, powershell.exe or pwsh.exe as
-    // SSH shell, syntax logic varies significantly that's why we bet on
-    // cmd.exe as it doesn't add unwanted newlines and use powershell only
-    // for proxy install
-    //
     // Unix-like systems due to POSIX, always have /bin/sh which should not
     // be necessary to use explicitly most of the time, as many wide-spread
     // shells retain similar syntax, although shells like Nushell might not
@@ -99,10 +90,6 @@ pub fn start_remote(
     // ! Below paths have to be synced with what is
     // ! returned by Config::proxy_directory()
     let remote_proxy_path = match platform {
-        Windows => format!(
-            "%HOMEDRIVE%%HOMEPATH%\\AppData\\Local\\lapce\\{}\\data\\proxy",
-            meta::NAME
-        ),
         Darwin => format!(
             "~/Library/Application\\ Support/dev.lapce.{}/proxy",
             meta::NAME
@@ -112,10 +99,7 @@ pub fn start_remote(
         }
     };
 
-    let remote_proxy_file = match platform {
-        Windows => format!("{remote_proxy_path}\\lapce.exe"),
-        _ => format!("{remote_proxy_path}/lapce"),
-    };
+    let remote_proxy_file = format!("{remote_proxy_path}/lapce");
 
     if !remote
         .command_builder()
@@ -142,24 +126,13 @@ pub fn start_remote(
 
     debug!("remote proxy path: {remote_proxy_path}");
 
-    let mut child = match platform {
-        // Force cmd.exe usage to resolve %envvar% variables
-        Windows => remote
-            .command_builder()
-            .args(["cmd", "/c"])
-            .arg(&remote_proxy_file)
-            .arg("--proxy")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?,
-        _ => remote
-            .command_builder()
-            .arg(&remote_proxy_file)
-            .arg("--proxy")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?,
-    };
+    let mut child = remote
+        .command_builder()
+        .arg(&remote_proxy_file)
+        .arg("--proxy")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
     let stdin = child
         .stdin
         .take()
@@ -255,82 +228,39 @@ fn download_remote(
 ) -> Result<()> {
     use base64::{Engine as _, engine::general_purpose};
 
-    let script_install = match platform {
-        HostPlatform::Windows => {
-            let local_proxy_script =
-                Directory::proxy_directory().unwrap().join("proxy.ps1");
+    let proxy_script = general_purpose::STANDARD.encode(UNIX_PROXY_SCRIPT);
 
-            let mut proxy_script = std::fs::OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(true)
-                .open(&local_proxy_script)?;
-            proxy_script.write_all(WINDOWS_PROXY_SCRIPT)?;
-
-            let remote_proxy_script = "${env:TEMP}\\lapce-proxy.ps1";
-            remote.upload_file(local_proxy_script, remote_proxy_script)?;
-
-            let cmd = remote
-                .command_builder()
-                .args([
-                    "powershell",
-                    "-c",
-                    remote_proxy_script,
-                    "-version",
-                    meta::VERSION,
-                    "-directory",
-                    remote_proxy_path,
-                ])
-                .output()?;
-            debug!("{}", String::from_utf8_lossy(&cmd.stderr));
-            debug!("{}", String::from_utf8_lossy(&cmd.stdout));
-
-            cmd.status
-        }
-        _ => {
-            let proxy_script = general_purpose::STANDARD.encode(UNIX_PROXY_SCRIPT);
-
-            let version = match meta::RELEASE {
-                ReleaseType::Debug => "nightly".to_string(),
-                ReleaseType::Nightly => "nightly".to_string(),
-                ReleaseType::Stable => format!("v{}", meta::VERSION),
-            };
-            let cmd = remote
-                .command_builder()
-                .args([
-                    "echo",
-                    &proxy_script,
-                    "|",
-                    "base64",
-                    "-d",
-                    "|",
-                    "sh",
-                    "/dev/stdin",
-                    &version,
-                    remote_proxy_path,
-                ])
-                .output()?;
-
-            debug!("{}", String::from_utf8_lossy(&cmd.stderr));
-            debug!("{}", String::from_utf8_lossy(&cmd.stdout));
-
-            cmd.status
-        }
+    let version = match meta::RELEASE {
+        ReleaseType::Debug => "nightly".to_string(),
+        ReleaseType::Nightly => "nightly".to_string(),
+        ReleaseType::Stable => format!("v{}", meta::VERSION),
     };
+    let cmd = remote
+        .command_builder()
+        .args([
+            "echo",
+            &proxy_script,
+            "|",
+            "base64",
+            "-d",
+            "|",
+            "sh",
+            "/dev/stdin",
+            &version,
+            remote_proxy_path,
+        ])
+        .output()?;
 
-    if !script_install.success() {
-        let cmd = match platform {
-            HostPlatform::Windows => remote
-                .command_builder()
-                .args(["dir", remote_proxy_file])
-                .status()?,
-            _ => remote
-                .command_builder()
-                .arg("test")
-                .arg("-e")
-                .arg(remote_proxy_file)
-                .status()?,
-        };
+    debug!("{}", String::from_utf8_lossy(&cmd.stderr));
+    debug!("{}", String::from_utf8_lossy(&cmd.stdout));
+
+    if !cmd.status.success() {
+        let cmd = remote
+            .command_builder()
+            .arg("test")
+            .arg("-e")
+            .arg(remote_proxy_file)
+            .status()?;
         if !cmd.success() {
             let proxy_filename = format!("lapce-proxy-{platform}-{architecture}");
             let local_proxy_file = Directory::proxy_directory()
@@ -360,31 +290,20 @@ fn download_remote(
                 error!("proxy download failed with: {}", resp.status());
             }
 
-            match platform {
-                // Windows creates all dirs in provided path
-                HostPlatform::Windows => remote
-                    .command_builder()
-                    .arg("mkdir")
-                    .arg(remote_proxy_path)
-                    .status()?,
-                // Unix needs -p to do same
-                _ => remote
-                    .command_builder()
-                    .arg("mkdir")
-                    .arg("-p")
-                    .arg(remote_proxy_path)
-                    .status()?,
-            };
+            remote
+                .command_builder()
+                .arg("mkdir")
+                .arg("-p")
+                .arg(remote_proxy_path)
+                .status()?;
 
             remote.upload_file(&local_proxy_file, remote_proxy_file)?;
-            if platform != &HostPlatform::Windows {
-                remote
-                    .command_builder()
-                    .arg("chmod")
-                    .arg("+x")
-                    .arg(remote_proxy_file)
-                    .status()?;
-            }
+            remote
+                .command_builder()
+                .arg("chmod")
+                .arg("+x")
+                .arg(remote_proxy_file)
+                .status()?;
         }
     }
 
@@ -404,64 +323,9 @@ fn host_specification(
             let stdout = String::from_utf8_lossy(&cmd.stdout).to_lowercase();
             let stdout = stdout.trim();
             debug!("{}", &stdout);
-            match stdout {
-                // If empty, then we probably deal with Windows and not Unix
-                // or something went wrong with command output
-                "" => {
-                    // Try cmd explicitly
-                    let cmd = remote
-                        .command_builder()
-                        .args(["cmd", "/c", "echo %OS% %PROCESSOR_ARCHITECTURE%"])
-                        .output();
-                    match cmd {
-                        Ok(cmd) => {
-                            let stdout =
-                                String::from_utf8_lossy(&cmd.stdout).to_lowercase();
-                            let stdout = stdout.trim();
-                            debug!("{}", &stdout);
-                            match stdout.split_once(' ') {
-                                Some((os, arch)) => (parse_os(os), parse_arch(arch)),
-                                None => {
-                                    // PowerShell fallback
-                                    let cmd = remote
-                                            .command_builder()
-                                            .args(["echo", "\"${env:OS} ${env:PROCESSOR_ARCHITECTURE}\""])
-                                            .output();
-                                    match cmd {
-                                        Ok(cmd) => {
-                                            let stdout =
-                                                String::from_utf8_lossy(&cmd.stdout)
-                                                    .to_lowercase();
-                                            let stdout = stdout.trim();
-                                            debug!("{}", &stdout);
-                                            match stdout.split_once(' ') {
-                                                Some((os, arch)) => {
-                                                    (parse_os(os), parse_arch(arch))
-                                                }
-                                                None => (UnknownOS, UnknownArch),
-                                            }
-                                        }
-                                        Err(e) => {
-                                            error!("{e}");
-                                            (UnknownOS, UnknownArch)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            error!("{e}");
-                            (UnknownOS, UnknownArch)
-                        }
-                    }
-                }
-                v => {
-                    if let Some((os, arch)) = v.split_once(' ') {
-                        (parse_os(os), parse_arch(arch))
-                    } else {
-                        (UnknownOS, UnknownArch)
-                    }
-                }
+            match stdout.split_once(' ') {
+                Some((os, arch)) => (parse_os(os), parse_arch(arch)),
+                None => (UnknownOS, UnknownArch),
             }
         }
         Err(e) => {
@@ -490,7 +354,6 @@ fn parse_os(os: &str) -> HostPlatform {
     match os {
         "linux" => Linux,
         "darwin" => Darwin,
-        "windows_nt" => Windows,
         v if v.ends_with("bsd") => Bsd,
         _ => UnknownOS,
     }

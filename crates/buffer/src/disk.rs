@@ -142,7 +142,6 @@ fn remove(path: &Path) {
 fn create_beside(path: &Path) -> io::Result<(PathBuf, File)> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
-    #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut start = path.file_name().unwrap_or_default().to_os_string();
     let mut number = 1;
@@ -205,7 +204,6 @@ mod tests {
     }
 
     /// A folder can be opened and not read, as a file on a failing disk.
-    #[cfg(unix)]
     #[test]
     fn a_copy_that_fails_leaves_nothing() {
         let folder = tempfile::tempdir().unwrap();

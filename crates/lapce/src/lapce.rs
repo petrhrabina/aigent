@@ -55,6 +55,3 @@ pub use ::workbench::title;
 pub mod window;
 pub use ::workbench::window_tab;
 pub mod workspace;
-
-#[cfg(windows)]
-extern crate windows_sys as windows;

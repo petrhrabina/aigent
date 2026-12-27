@@ -341,7 +341,6 @@ fn a_volt_has_its_folder_as_root_and_nothing_above() {
     fs::create_dir(&folder).unwrap();
     fs::write(folder.join("in.txt"), "in it").unwrap();
     fs::write(above.path().join("above.txt"), "above it").unwrap();
-    #[cfg(unix)]
     std::os::unix::fs::symlink("../above.txt", folder.join("link.txt")).unwrap();
     let texts = [
         (5000, "in.txt"),

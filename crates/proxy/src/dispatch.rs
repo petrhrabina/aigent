@@ -209,17 +209,7 @@ impl ProxyHandler for Dispatcher {
                     }
                 };
 
-                #[allow(unused)]
-                let mut child_id = None;
-
-                #[cfg(target_os = "windows")]
-                {
-                    child_id = terminal.pty.child_watcher().pid().map(|x| x.get());
-                }
-                #[cfg(not(target_os = "windows"))]
-                {
-                    child_id = Some(terminal.pty.child().id());
-                }
+                let child_id = Some(terminal.pty.child().id());
 
                 self.core_rpc.terminal_process_id(term_id, child_id);
                 let tx = terminal.tx.clone();
@@ -1426,7 +1416,7 @@ impl Dispatcher {
         };
         let is_file = path.is_file();
         // inotify watches the file and not its name, so a new file of that name is not heard.
-        let by_name = cfg!(any(target_os = "macos", windows));
+        let by_name = cfg!(target_os = "macos");
         if deleted || !is_file || !(by_name || self.in_workspace(&path)) {
             self.watch_open_file(&path);
         }
@@ -1495,24 +1485,11 @@ impl Dispatcher {
             .filter(|path| path.starts_with(from))
             .cloned()
             .collect();
-        // The watch of an open file holds the folder it is in, and Windows renames no folder above
-        // one that is held. The watch's own thread lets go of it a little later.
+        // The watches of the open files name the paths that are about to change.
         for path in &open {
             self.unwatch_open_file(path);
         }
-        let mut result = fs::rename(from, to);
-        let mut tries = if cfg!(windows) && !open.is_empty() {
-            20
-        } else {
-            0
-        };
-        while tries > 0
-            && matches!(&result, Err(e) if e.kind() == io::ErrorKind::PermissionDenied)
-        {
-            thread::sleep(Duration::from_millis(50));
-            result = fs::rename(from, to);
-            tries -= 1;
-        }
+        let result = fs::rename(from, to);
         if result.is_err() {
             for path in open {
                 self.watch_open_file(&path);
@@ -1773,7 +1750,7 @@ impl FileWatchNotifier {
                 }) else {
                     return true;
                 };
-                // Windows tells of a folder too when something in it is new, and that can be late.
+                // A watcher can tell of a folder too when something in it is new, and that can be late.
                 is_news_in_git_folder(inside) && !(is_written && path.is_dir())
             })
     }
@@ -1894,7 +1871,7 @@ fn is_news_in_git_folder(path: &Path) -> bool {
 
 /// The folder of `repo` itself and the one with its branches, which a worktree has elsewhere.
 fn git_folders(repo: &Repository) -> (PathBuf, PathBuf) {
-    // Some volumes on Windows, as RAM disks, know no canonical path: git's own is used.
+    // Where no canonical path is known, git's own is used.
     let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.into());
     (real(repo.path()), real(repo.commondir()))
 }
@@ -1908,7 +1885,7 @@ fn git_folders_outside(workspace: &Path) -> Vec<(PathBuf, bool)> {
     else {
         return Vec::new();
     };
-    // Some volumes on Windows, as RAM disks, know no canonical path.
+    // Without a canonical path the given one is used.
     let workspace = workspace
         .canonicalize()
         .unwrap_or_else(|_| workspace.into());
@@ -1977,8 +1954,7 @@ impl WorkspaceRepository {
         let root = repo
             .workdir()
             .ok_or_else(|| anyhow!("The repository has no working folder"))?;
-        // git follows links on its way to the folder. Some volumes on Windows, as RAM disks, know
-        // no canonical path.
+        // git follows links on its way to the folder.
         let real =
             |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         let real_root = real(root);
@@ -2007,7 +1983,6 @@ impl WorkspaceRepository {
             .as_ref()
             .and_then(|inside| path.strip_prefix(inside).ok())
             .map_or_else(|| self.root.join(path), |path| self.workspace.join(path))
-            // git's own separator is a slash on Windows too.
             .components()
             .collect()
     }
@@ -2199,7 +2174,7 @@ fn git_discard_rename(workspace_path: &Path, old: &Path, new: &Path) -> Result<(
     if index.get_path(&old_in_git, 0).is_none() {
         let head = files.repo.head()?.peel_to_tree()?;
         let entry = head.get_path(&old_in_git)?;
-        // git's paths have slashes on Windows too.
+        // git's index has the names of a path with slashes between them.
         let names: Vec<_> = old_in_git
             .components()
             .map(|name| name.as_os_str().as_encoded_bytes())
@@ -3130,18 +3105,17 @@ mod tests {
 
     #[test]
     fn discarding_a_file_leaves_those_its_name_would_match_as_a_pattern() {
-        let mut names = vec![["[id].txt", "i.txt"], ["[id]/a.txt", "i/a.txt"]];
-        if cfg!(unix) {
-            names.extend([
-                ["*.txt", "a.txt"],
-                ["*/a.txt", "b/a.txt"],
-                ["?.txt", "a.txt"],
-                ["a\\b.txt", "ab.txt"],
-                ["!a.txt", "b.txt"],
-                ["#a.txt", "b.txt"],
-                ["a.txt ", "a.txt"],
-            ]);
-        }
+        let names = [
+            ["[id].txt", "i.txt"],
+            ["[id]/a.txt", "i/a.txt"],
+            ["*.txt", "a.txt"],
+            ["*/a.txt", "b/a.txt"],
+            ["?.txt", "a.txt"],
+            ["a\\b.txt", "ab.txt"],
+            ["!a.txt", "b.txt"],
+            ["#a.txt", "b.txt"],
+            ["a.txt ", "a.txt"],
+        ];
         let mut wrong = Vec::new();
         for [name, other] in names {
             let (folder, _repo) = repository(&[name, other]);
@@ -3207,7 +3181,6 @@ mod tests {
             vec![folder, beside],
         ));
 
-        #[cfg(unix)]
         {
             let (folder, _) = repository(&files);
             let beside = tempfile::tempdir().unwrap();
@@ -3362,10 +3335,7 @@ mod tests {
 
     #[test]
     fn a_discarded_rename_leaves_the_repository_as_committed() {
-        let mut names = vec!["old.txt", "sub/old.txt", "[id].txt"];
-        if cfg!(unix) {
-            names.push("*.txt");
-        }
+        let names = ["old.txt", "sub/old.txt", "[id].txt", "*.txt"];
         for old in names {
             for both in [true, false] {
                 let (folder, repo) = repository(&[old, "i.txt", "d.txt"]);
@@ -3577,7 +3547,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_discarded_rename_gives_the_file_its_mode_back() {
         use std::os::unix::fs::PermissionsExt;
@@ -3635,7 +3604,7 @@ mod tests {
         }
     }
 
-    /// A repository where git ignores case, as on macOS and Windows, with Old.txt now old.txt.
+    /// A repository where git ignores case, as on macOS, with Old.txt now old.txt.
     fn renamed_in_case_only() -> (tempfile::TempDir, git2::Repository) {
         let (folder, repo) = repository(&["Old.txt", "kept.txt"]);
         let mut config = repo.config().unwrap();
@@ -3817,7 +3786,6 @@ mod tests {
         assert_told(&told, "Git Discard failure: a.txt: ", "staged");
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_discard_that_leaves_the_change_is_told() {
         let (folder, _repo) = repository(&["a\\b.txt"]);
@@ -3831,7 +3799,6 @@ mod tests {
         assert_told(&told, "Git Discard failure: a\\b.txt: ", "still changed");
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_discarded_rename_that_does_not_bring_the_file_back_is_told() {
         let (folder, repo) = repository(&["a\\b.txt"]);
@@ -3870,7 +3837,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_discard_writes_nothing_through_a_link_and_brings_a_changed_link_back() {
         use std::os::unix::fs::symlink;

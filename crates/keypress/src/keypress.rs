@@ -1851,7 +1851,7 @@ command = "goto_definition"
         if std::env::var_os("LAPCE_RECORD_KEY_RESOLUTION").is_some() {
             assert!(
                 !cfg!(target_os = "macos"),
-                "record on Linux or Windows, where every row is a press"
+                "record on Linux, where every row is a press"
             );
             std::fs::write(path, &got).unwrap();
         }

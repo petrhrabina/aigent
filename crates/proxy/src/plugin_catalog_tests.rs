@@ -144,7 +144,6 @@ impl Proxy {
         assert_eq!(self.told(), "message 2");
     }
 
-    #[cfg(unix)]
     fn wait_until(&self, what: &str, is_so: impl Fn() -> bool) {
         for _ in 0..200 {
             if is_so() {
@@ -156,13 +155,11 @@ impl Proxy {
     }
 
     /// The names of the servers "one" and "two" whose process runs.
-    #[cfg(unix)]
     fn running(&self) -> Vec<&'static str> {
         let runs = |name: &&str| runs(&self.pid(name));
         ["one", "two"].into_iter().filter(runs).collect()
     }
 
-    #[cfg(unix)]
     fn hover(&self) -> Result<ProxyResponse, rpc::RpcError> {
         let (sender, answers) = std::sync::mpsc::channel();
         let position = lsp_types::Position::new(0, 0);
@@ -174,7 +171,6 @@ impl Proxy {
         answer.expect("the hover is answered")
     }
 
-    #[cfg(unix)]
     fn pid(&self, name: &str) -> String {
         let folder = self.volt.dir.as_ref().unwrap();
         fs::read_to_string(folder.join(name)).unwrap()
@@ -194,7 +190,6 @@ impl Proxy {
     }
 }
 
-#[cfg(unix)]
 fn runs(pid: &str) -> bool {
     let mut kill = std::process::Command::new("kill");
     let output = kill.args(["-0", pid.trim()]).output().unwrap();
@@ -404,7 +399,6 @@ fn an_update_takes_the_place_of_the_old_version() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn an_update_ends_the_servers_of_the_old_version() {
     if !is_alone(
@@ -453,18 +447,6 @@ fn a_plugin_uninstalled_during_its_update_stays_away() {
     }
 }
 
-/// Makes the removal of the folder of a plugin that runs fail, on Windows as long as the file is
-/// held.
-#[cfg(windows)]
-fn keep_from_removal(folder: &Path) -> fs::File {
-    use std::os::windows::fs::OpenOptionsExt;
-    let mut open = fs::OpenOptions::new();
-    // FILE_SHARE_READ | FILE_SHARE_WRITE, without FILE_SHARE_DELETE
-    open.read(true).share_mode(0x1 | 0x2);
-    open.open(folder.join("volt.toml")).unwrap()
-}
-
-#[cfg(not(windows))]
 fn keep_from_removal(folder: &Path) {
     fs::remove_dir_all(folder).unwrap();
     fs::write(folder, "").unwrap();
@@ -511,16 +493,7 @@ fn an_update_that_cannot_take_the_place_leaves_the_old_version_running() {
 fn make_old(folder: &Path, days: u64) {
     let age = Duration::from_secs(days * 25 * 60 * 60);
     let then = std::time::SystemTime::now() - age;
-    #[cfg(unix)]
     fs::File::open(folder).unwrap().set_modified(then).unwrap();
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        // FILE_WRITE_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS
-        let mut open = fs::OpenOptions::new();
-        open.access_mode(0x100).custom_flags(0x0200_0000);
-        open.open(folder).unwrap().set_modified(then).unwrap();
-    }
 }
 
 #[test]
@@ -700,7 +673,6 @@ fn a_plugin_that_has_not_started_can_be_uninstalled() {
 
 /// Has a file by its name for its process, and one more once it is initialized. It answers
 /// `initialize`, and any other request as if it were for a hover.
-#[cfg(unix)]
 const SERVER: &str = r#"#!/bin/sh
 file="$(dirname "$0")/$1"
 echo $$ > "$file"
@@ -737,7 +709,6 @@ done
 
 /// Starts a volt that starts the servers "one" and "two", by a request or in the older way,
 /// by a notification, does what `then` says, and waits for them.
-#[cfg(unix)]
 fn with_two_servers(by_request: bool, then: &str) -> Proxy {
     let proxy = starting_two_servers(by_request, then, |_| {});
     assert_eq!(proxy.told(), "started");
@@ -752,7 +723,6 @@ fn with_two_servers(by_request: bool, then: &str) -> Proxy {
 
 /// The same, where `prepare` is given the folder with the program "server" before the start.
 /// The volt writes what it is answered to "answer-one" and "answer-two".
-#[cfg(unix)]
 fn starting_two_servers(
     by_request: bool,
     then: &str,
@@ -809,7 +779,6 @@ fn starting_two_servers(
     })
 }
 
-#[cfg(unix)]
 fn both_run_until_the_plugin_is_turned_off(by_request: bool) {
     let proxy = with_two_servers(by_request, "");
     thread::sleep(Duration::from_secs(1));
@@ -818,7 +787,6 @@ fn both_run_until_the_plugin_is_turned_off(by_request: bool) {
     proxy.wait_until("both are ended", || proxy.running().is_empty());
 }
 
-#[cfg(unix)]
 #[test]
 fn both_servers_of_a_plugin_run_until_it_is_turned_off() {
     if is_alone(
@@ -828,7 +796,6 @@ fn both_servers_of_a_plugin_run_until_it_is_turned_off() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn so_do_servers_that_were_started_by_a_notification() {
     if is_alone(
@@ -838,7 +805,6 @@ fn so_do_servers_that_were_started_by_a_notification() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn a_language_server_outlives_its_plugin_until_that_is_turned_off() {
     if !is_alone(
@@ -861,7 +827,6 @@ fn a_language_server_outlives_its_plugin_until_that_is_turned_off() {
     proxy.wait_until("both are ended", || proxy.running().is_empty());
 }
 
-#[cfg(unix)]
 #[test]
 fn a_request_is_answered_when_the_servers_die_of_it() {
     if !is_alone(
@@ -877,7 +842,6 @@ fn a_request_is_answered_when_the_servers_die_of_it() {
     assert!(proxy.hover().is_err(), "of servers that are gone");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_server_that_dies_before_it_has_started_is_done_with() {
     if !is_alone(
@@ -899,7 +863,6 @@ fn a_server_that_dies_before_it_has_started_is_done_with() {
 
 /// The person is told once of each server that did not start, and a volt that has asked for
 /// them by a request is answered with the same reason and goes on.
-#[cfg(unix)]
 fn servers_that_do_not_start_are_told(
     by_request: bool,
     why: &str,
@@ -935,15 +898,12 @@ fn servers_that_do_not_start_are_told(
     }
 }
 
-#[cfg(unix)]
 const NO_PROGRAM: &str = "No such file or directory (os error 2)";
 
-#[cfg(unix)]
 fn without_a_program(folder: &Path) {
     fs::remove_file(folder.join("server")).unwrap();
 }
 
-#[cfg(unix)]
 #[test]
 fn a_server_whose_program_is_missing_is_told() {
     if is_alone("plugin_catalog_tests::a_server_whose_program_is_missing_is_told") {
@@ -951,7 +911,6 @@ fn a_server_whose_program_is_missing_is_told() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn so_is_one_that_was_to_start_by_a_notification() {
     if is_alone(
@@ -961,7 +920,6 @@ fn so_is_one_that_was_to_start_by_a_notification() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn so_is_one_that_stops_before_it_is_ready() {
     if is_alone("plugin_catalog_tests::so_is_one_that_stops_before_it_is_ready") {
@@ -973,7 +931,6 @@ fn so_is_one_that_stops_before_it_is_ready() {
 }
 
 /// It stops right after its answer, and that is no reason in place of its own.
-#[cfg(unix)]
 #[test]
 fn a_server_that_refuses_to_start_is_told_in_its_own_words() {
     if is_alone(
@@ -989,7 +946,6 @@ fn a_server_that_refuses_to_start_is_told_in_its_own_words() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn a_plugin_goes_on_when_its_server_stops_as_soon_as_it_is_ready() {
     if !is_alone(
@@ -1010,7 +966,6 @@ fn a_plugin_goes_on_when_its_server_stops_as_soon_as_it_is_ready() {
 
 /// A volt that waits for a server that does not answer `initialize` goes on when `end` ends it,
 /// and the server ends too. Nobody is told of either.
-#[cfg(unix)]
 fn a_volt_that_waits_ends(end: impl FnOnce(&Proxy)) -> Proxy {
     let proxy = starting_two_servers(true, "", |folder| {
         fs::write(folder.join("hangs-at"), "initialize").unwrap();
@@ -1028,7 +983,6 @@ fn a_volt_that_waits_ends(end: impl FnOnce(&Proxy)) -> Proxy {
     proxy
 }
 
-#[cfg(unix)]
 #[test]
 fn a_plugin_that_waits_for_its_server_can_be_turned_off() {
     if !is_alone(
@@ -1043,7 +997,6 @@ fn a_plugin_that_waits_for_its_server_can_be_turned_off() {
     assert_eq!(proxy.told_within(1), None);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_plugin_that_waits_for_its_server_can_be_reloaded() {
     if !is_alone(
@@ -1061,7 +1014,6 @@ fn a_plugin_that_waits_for_its_server_can_be_reloaded() {
     assert_eq!(proxy.running(), ["one", "two"]);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_plugin_that_waits_for_its_server_can_be_updated() {
     if !is_alone(
@@ -1181,16 +1133,8 @@ fn of_a_linked_plugin_only_the_link_is_uninstalled() {
     assert_eq!(load_volt(&own).unwrap().version, "0.1.0");
 }
 
-/// A junction on Windows, which needs no right that a symbolic link needs there.
 fn link(folder: &Path, link: &Path) {
-    #[cfg(unix)]
     std::os::unix::fs::symlink(folder, link).unwrap();
-    #[cfg(windows)]
-    {
-        let mut command = std::process::Command::new("cmd");
-        command.args(["/C", "mklink", "/J"]).arg(link).arg(folder);
-        assert!(command.output().unwrap().status.success());
-    }
 }
 
 /// A catalog that a test gives its notifications itself.
@@ -1368,7 +1312,7 @@ fn an_old_version_that_cannot_be_put_back_is_kept() {
     let kept = Path::new(kept.expect(&told));
     assert_eq!(load_volt(kept).unwrap().version, "0.1.0");
 
-    // Windows has long reasons, and what is told is cut.
+    // Of a long reason, what is told is cut.
     let long = std::io::Error::other("long ".repeat(50));
     let told = reason(&plugin_host::not_put_back(kept, &long));
     assert!(told.contains(&format!("{},", kept.display())), "{told}");

@@ -135,7 +135,6 @@ fn drain_to_disconnect(events: &Receiver<Event>) -> Vec<Event> {
     }
 }
 
-#[cfg(unix)]
 fn process_exists(pid: u32) -> bool {
     std::process::Command::new("kill")
         .args(["-0", &pid.to_string()])
@@ -145,7 +144,6 @@ fn process_exists(pid: u32) -> bool {
         .success()
 }
 
-#[cfg(unix)]
 fn assert_process_gone(pid: u32) {
     let deadline = Instant::now() + TIMEOUT;
     while process_exists(pid) {
@@ -617,10 +615,7 @@ fn requested_shutdown_is_expected_and_leaves_no_process() {
     // The fake agent exits by itself when its stdin closes.
     assert!(status.expect("status").success());
     assert!(client.wait_exited(TIMEOUT));
-    #[cfg(unix)]
     assert_process_gone(pid);
-    #[cfg(not(unix))]
-    let _ = pid;
 
     let result = client.new_session("/tmp").wait_timeout(TIMEOUT);
     assert!(matches!(result, Err(Error::Closed)), "{result:?}");
@@ -683,10 +678,7 @@ fn dropping_the_client_cleans_up() {
     assert_eq!(exits.len(), 1);
     assert!(matches!(exits[0], Event::Exited { expected: true, .. }));
     assert!(matches!(rest.last(), Some(Event::Exited { .. })));
-    #[cfg(unix)]
     assert_process_gone(pid);
-    #[cfg(not(unix))]
-    let _ = pid;
 }
 
 #[test]
@@ -725,16 +717,12 @@ fn hanging_agent_is_killed_after_the_grace_period() {
         unreachable!()
     };
     assert!(expected);
-    #[cfg(unix)]
     {
         assert_eq!(status.expect("status").signal, Some(9));
         assert_process_gone(pid);
     }
-    #[cfg(not(unix))]
-    let _ = (status, pid);
 }
 
-#[cfg(unix)]
 #[test]
 fn grandchildren_die_with_the_agent() {
     let (client, events) = connect();
@@ -754,7 +742,6 @@ fn grandchildren_die_with_the_agent() {
     assert_process_gone(child);
 }
 
-#[cfg(unix)]
 #[test]
 fn grandchildren_die_when_the_agent_crashes() {
     let (client, events) = connect();

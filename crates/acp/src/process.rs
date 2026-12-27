@@ -99,10 +99,7 @@ impl std::fmt::Display for ExitStatus {
 
 impl From<std::process::ExitStatus> for ExitStatus {
     fn from(status: std::process::ExitStatus) -> Self {
-        #[cfg(unix)]
         let signal = std::os::unix::process::ExitStatusExt::signal(&status);
-        #[cfg(not(unix))]
-        let signal = None;
         Self {
             code: status.code(),
             signal,
@@ -143,18 +140,11 @@ impl AgentProcess {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
-        #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
             // Own process group: lets `kill_tree` reach grandchildren and keeps
             // a Ctrl-C in the editor's terminal from hitting the agent.
             cmd.process_group(0);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            // CREATE_NO_WINDOW, as for the language servers in lapce-proxy.
-            cmd.creation_flags(0x08000000);
         }
 
         let mut child = cmd.spawn()?;
@@ -200,7 +190,6 @@ impl AgentProcess {
     /// of its process group. Must be called exactly once, from the thread
     /// that watches the process.
     pub(crate) fn wait(&self) -> Result<ExitStatus, String> {
-        #[cfg(unix)]
         {
             // Wait without reaping: while the zombie exists its pid (and thus
             // the process group id) cannot be reused, so the group kill below
@@ -222,26 +211,6 @@ impl AgentProcess {
             self.exited.notify_all();
             exit
         }
-        #[cfg(not(unix))]
-        {
-            // No blocking wait that can be shared with `kill_tree`, so poll.
-            loop {
-                {
-                    let mut state = self.state.lock();
-                    let exit = match state.child.try_wait() {
-                        Ok(Some(status)) => Some(Ok(ExitStatus::from(status))),
-                        Ok(None) => None,
-                        Err(err) => Some(Err(err.to_string())),
-                    };
-                    if let Some(exit) = exit {
-                        state.exit = Some(exit.clone());
-                        self.exited.notify_all();
-                        return exit;
-                    }
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        }
     }
 
     /// Waits up to `timeout` for the process to be reaped by [`Self::wait`].
@@ -262,23 +231,16 @@ impl AgentProcess {
     pub(crate) fn kill_tree(&self) -> bool {
         // Holding the lock means `wait` cannot reap concurrently, so the pid
         // still belongs to our child.
-        #[cfg_attr(unix, allow(unused_mut))]
-        let mut state = self.state.lock();
+        let state = self.state.lock();
         if state.exit.is_some() {
             return false;
         }
-        #[cfg(unix)]
         kill_group(self.pid);
-        #[cfg(not(unix))]
-        if let Err(err) = state.child.kill() {
-            tracing::warn!("acp: could not kill agent {}: {err}", self.pid);
-        }
         true
     }
 }
 
 /// Blocks until `pid` is a zombie, leaving it for `Child::wait` to reap.
-#[cfg(unix)]
 fn wait_without_reaping(pid: u32) -> io::Result<()> {
     loop {
         // SAFETY: `info` is a valid, writable `siginfo_t`; `waitid` only
@@ -303,7 +265,6 @@ fn wait_without_reaping(pid: u32) -> io::Result<()> {
 }
 
 /// Sends SIGKILL to the process group led by `pid`.
-#[cfg(unix)]
 fn kill_group(pid: u32) {
     // SAFETY: plain syscall without pointers. The caller guarantees that
     // `pid` is our child and has not been reaped, so the group id is ours.

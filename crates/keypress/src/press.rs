@@ -333,14 +333,8 @@ fn typed(c: &str, own: &Key, mods: Modifiers, os: Os) -> KeyMapPress {
     } else {
         (c.to_string(), Modifiers::SHIFT)
     };
-    match os {
-        Os::MacOs if !mods.intersects(Modifiers::CONTROL | Modifiers::META) => {
-            made |= Modifiers::ALT;
-        }
-        Os::Windows if mods.contains(Modifiers::CONTROL | Modifiers::ALT) => {
-            made |= Modifiers::CONTROL | Modifiers::ALT;
-        }
-        _ => {}
+    if os == Os::MacOs && !mods.intersects(Modifiers::CONTROL | Modifiers::META) {
+        made |= Modifiers::ALT;
     }
     KeyMapPress {
         key: character(c),
@@ -504,12 +498,6 @@ mod tests {
                 &["ctrl+alt+{", "ctrl+alt+shift+["],
             ),
             (
-                "German Windows left Ctrl+Alt+8",
-                Os::Windows,
-                press(Code::Digit8, chr("{"), chr("8"), ctrl | alt),
-                &["{", "ctrl+alt+8"],
-            ),
-            (
                 "US macOS Option+Shift+A",
                 Os::MacOs,
                 press(Code::KeyA, chr("Å"), chr("a"), alt | shift),
@@ -532,12 +520,6 @@ mod tests {
                 Os::Linux,
                 press(Code::Digit8, chr("8"), chr("8"), ctrl | alt),
                 &["ctrl+alt+8"],
-            ),
-            (
-                "German Windows Ctrl+Shift+7, Ctrl alone not taken as AltGr",
-                Os::Windows,
-                press(Code::Digit7, chr("/"), chr("7"), ctrl | shift),
-                &["ctrl+/", "ctrl+shift+7"],
             ),
         ] {
             assert_eq!(press.forms_on(os), bindings(forms), "{what}");
@@ -642,7 +624,7 @@ mod tests {
                 KeyMapPress::parse("q").unwrap().remove(0),
             ),
         ] {
-            for os in [Os::Linux, Os::MacOs, Os::Windows] {
+            for os in [Os::Linux, Os::MacOs] {
                 assert_eq!(press.forms_on(os), vec![form.clone()], "{what} {os:?}");
             }
         }

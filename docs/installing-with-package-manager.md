@@ -7,7 +7,6 @@ Lapce is available in below software repositories:
 Lapce is also additionally available via:
 
 - [Flatpak](https://flathub.org/apps/details/dev.lapce.lapce)
-- [Scoop](https://scoop.sh/#/apps?q=lapce)
 
 
 For Fedora Linux, Lapce is (unofficially) available via dnf RPM package manager, using nightly as of 2024.01:

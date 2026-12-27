@@ -650,7 +650,6 @@ mod tests {
     }
 
     // The paths are written as on Unix.
-    #[cfg(not(windows))]
     #[test]
     fn file_links_are_resolved_in_the_folder_of_the_document() {
         assert_eq!(
@@ -680,7 +679,6 @@ mod tests {
     }
 
     // The paths are written as on Unix.
-    #[cfg(not(windows))]
     #[test]
     fn a_fragment_names_a_line_or_a_heading() {
         assert_eq!(
@@ -730,7 +728,6 @@ mod tests {
     }
 
     // The paths are written as on Unix.
-    #[cfg(not(windows))]
     #[test]
     fn paths_are_made_absolute_without_dots() {
         assert_eq!(

@@ -3614,9 +3614,7 @@ dependencies = [
  "ui",
  "update",
  "url",
- "windows-sys 0.61.2",
  "winit",
- "winresource",
  "workbench",
  "zip",
  "zstd",
@@ -7620,8 +7618,6 @@ dependencies = [
  "proxy",
  "serde_json",
  "tar",
- "tracing 0.2.0",
- "zip",
 ]
 
 [[package]]
@@ -9342,16 +9338,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "winresource"
-version = "0.1.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2bc6d36480b829272a5bdabf08e6dca8004761c1da7e35efef800540c66221b"
-dependencies = [
- "toml 1.1.8+spec-1.1.0",
- "version_check",
-]
-
-[[package]]
 name = "winx"
 version = "0.36.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9427,7 +9413,6 @@ dependencies = [
  "anyhow",
  "app_types",
  "base64 0.21.7",
- "bytemuck",
  "chrono",
  "command",
  "common",

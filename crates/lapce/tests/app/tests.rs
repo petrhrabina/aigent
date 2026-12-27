@@ -638,13 +638,10 @@ pub const ALL: &[Test] = &[
         "a_raised_diagnostic_expected_passes",
         a_raised_diagnostic_expected_passes,
     ),
-    // The process-tree check lists processes with ps; on Windows only the test process is killed.
-    #[cfg(unix)]
     Test::headless_only(
         "a_test_that_never_settles_fails_at_its_bound_and_leaves_no_process",
         a_test_that_never_settles_fails_at_its_bound_and_leaves_no_process,
     ),
-    #[cfg(unix)]
     Test::inner(
         "inner_holding_pending_work_forever",
         inner_holding_pending_work_forever,
@@ -667,7 +664,6 @@ pub const ALL: &[Test] = &[
     ),
     Test::inner("inner_modal_on", inner_modal_on),
     Test::inner("inner_modal_off", inner_modal_off),
-    #[cfg(unix)]
     Test::both(
         "a_test_passes_with_home_empty_and_unwritable",
         a_test_passes_with_home_empty_and_unwritable,
@@ -1380,15 +1376,10 @@ pub const ALL: &[Test] = &[
         "an_undo_under_the_mark_can_be_redone_after_the_file_was_gone",
         an_undo_under_the_mark_can_be_redone_after_the_file_was_gone,
     ),
-    #[cfg(unix)]
     Test::headless_only("a_copy_that_stays_is_listed", a_copy_that_stays_is_listed),
-    #[cfg(unix)]
     Test::headless_only("a_copy_that_a_save_removes_is_listed_no_more", a_copy_that_a_save_removes_is_listed_no_more),
-    #[cfg(unix)]
     Test::headless_only("a_copy_that_the_person_removes_is_listed_no_more", a_copy_that_the_person_removes_is_listed_no_more),
-    #[cfg(unix)]
     Test::headless_only("a_copy_open_in_a_tab", a_copy_open_in_a_tab),
-    #[cfg(unix)]
     Test::headless_only(
         "autosave_goes_on_after_an_overwrite_that_broke_off",
         autosave_goes_on_after_an_overwrite_that_broke_off,
@@ -1536,7 +1527,6 @@ pub const ALL: &[Test] = &[
     Test::headless_only("unsaved_text_of_a_file_on_disk_is_restored_unmarked", unsaved_text_of_a_file_on_disk_is_restored_unmarked),
     Test::headless_only("a_new_file_saved_and_deleted_is_marked_after_a_restart", a_new_file_saved_and_deleted_is_marked_after_a_restart),
     Test::headless_only("a_new_file_made_by_another_program_and_deleted_is_marked_after_a_restart", a_new_file_made_by_another_program_and_deleted_is_marked_after_a_restart),
-    #[cfg(not(windows))]
     Test::headless_only("a_folder_moved_away_and_back_marks_and_unmarks_its_file", a_folder_moved_away_and_back_marks_and_unmarks_its_file),
     Test::headless_only("an_autosave_that_fails_again_after_a_save_says_so_again", an_autosave_that_fails_again_after_a_save_says_so_again),
     Test::headless_only(
@@ -1795,12 +1785,10 @@ pub const ALL: &[Test] = &[
         "a_crash_notice_goes_to_notify_send",
         a_crash_notice_goes_to_notify_send,
     ),
-    #[cfg(unix)]
     Test::headless_only(
         "a_file_in_a_linked_workspace_takes_another_programs_text",
         a_file_in_a_linked_workspace_takes_another_programs_text,
     ),
-    #[cfg(unix)]
     Test::headless_only(
         "a_linked_file_takes_the_text_written_to_its_target",
         a_linked_file_takes_the_text_written_to_its_target,
@@ -1853,7 +1841,6 @@ pub const ALL: &[Test] = &[
         "a_rename_that_fails_changes_nothing",
         a_rename_that_fails_changes_nothing,
     ),
-    #[cfg(unix)]
     Test::headless_only(
         "a_file_renamed_in_a_linked_workspace_stays_in_it",
         a_file_renamed_in_a_linked_workspace_stays_in_it,
@@ -2009,7 +1996,6 @@ pub const ALL: &[Test] = &[
         "a_moved_file_keeps_its_unsaved_text",
         a_moved_file_keeps_its_unsaved_text,
     ),
-    #[cfg(unix)]
     Test::headless_only(
         "a_file_renamed_in_a_linked_workspace_keeps_its_unsaved_text",
         a_file_renamed_in_a_linked_workspace_keeps_its_unsaved_text,
@@ -2132,7 +2118,6 @@ pub const ALL: &[Test] = &[
         "changes_just_before_a_folder_is_renamed_are_taken",
         changes_just_before_a_folder_is_renamed_are_taken,
     ),
-    #[cfg(unix)]
     Test::headless_only(
         "a_rename_that_fails_on_the_disk_keeps_the_file_watched",
         a_rename_that_fails_on_the_disk_keeps_the_file_watched,
@@ -2214,7 +2199,6 @@ fn a_file_emptied_and_then_written_by_another_program_is_one_change() {
 }
 
 /// Waits until each of `files`, by the path it was opened under, shows `text`.
-#[cfg(unix)]
 fn wait_for_text(lapce: &mut Lapce, files: &[std::path::PathBuf], text: &str) {
     let shown = |lapce: &Lapce| {
         let files = files.to_vec();
@@ -2242,7 +2226,6 @@ fn wait_for_text(lapce: &mut Lapce, files: &[std::path::PathBuf], text: &str) {
     }
 }
 
-#[cfg(unix)]
 fn a_file_in_a_linked_workspace_takes_another_programs_text() {
     let fixture = Fixture::new().file("a.txt", "alpha\n");
     let linked = fixture.workspace().to_path_buf();
@@ -2257,7 +2240,6 @@ fn a_file_in_a_linked_workspace_takes_another_programs_text() {
     }
 }
 
-#[cfg(unix)]
 fn a_linked_file_takes_the_text_written_to_its_target() {
     let fixture = Fixture::new().file("a.txt", "alpha\n");
     let real = fixture.workspace().join("a.txt");
@@ -3105,10 +3087,8 @@ fn a_diagnostic_lapce_raises_fails_the_test_unless_expected() {
 }
 
 /// Where the inner test writes the pids of the processes it started.
-#[cfg(unix)]
 const PIDS_FILE: &str = "LAPCE_TEST_PIDS_FILE";
 
-#[cfg(unix)]
 fn inner_holding_pending_work_forever() {
     let mut lapce = Lapce::start(Fixture::new().file("a.txt", "alpha\n"));
     let me = std::process::id();
@@ -3133,7 +3113,6 @@ fn inner_holding_pending_work_forever() {
     lapce.settle();
 }
 
-#[cfg(unix)]
 fn a_test_that_never_settles_fails_at_its_bound_and_leaves_no_process() {
     let pids = tempfile::NamedTempFile::new().unwrap();
     let started = std::time::Instant::now();
@@ -3365,7 +3344,6 @@ fn opens_a_file_with_home_at(home: &std::path::Path) -> Result<String, String> {
     )
 }
 
-#[cfg(unix)]
 fn a_test_passes_with_home_empty_and_unwritable() {
     use std::os::unix::fs::PermissionsExt;
     let home = tempfile::tempdir().unwrap();
@@ -10811,10 +10789,7 @@ fn a_deleted_file_outside_the_workspace_is_watched_again_once_saved() {
     // Deleted and put back by another program, with its folder.
     std::fs::remove_file(&path).unwrap();
     wait_deleted(&mut lapce, "out.txt");
-    // Windows tells the watch of a folder nothing of that folder's own deletion.
-    if cfg!(not(windows)) {
-        std::fs::remove_dir(path.parent().unwrap()).unwrap();
-    }
+    std::fs::remove_dir(path.parent().unwrap()).unwrap();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, "back\n").unwrap();
     lapce.wait_for("the text that came back", |o| {
@@ -11388,7 +11363,6 @@ fn an_undo_under_the_mark_can_be_redone_after_the_file_was_gone() {
 }
 
 /// Stands in for a full disk, in this process alone. It holds for root too.
-#[cfg(unix)]
 fn limit_file_size(size: Option<u64>) {
     let mut limit = libc::rlimit {
         rlim_cur: 0,
@@ -11403,7 +11377,6 @@ fn limit_file_size(size: Option<u64>) {
     }
 }
 
-#[cfg(unix)]
 fn autosave_goes_on_after_an_overwrite_that_broke_off() {
     let mut lapce = Lapce::start(autosaving(two_files()));
     open_confirmed(&mut lapce, "a.txt");
@@ -11447,7 +11420,6 @@ fn autosave_goes_on_after_an_overwrite_that_broke_off() {
 }
 
 /// a.txt with a long unsaved text over "theirs\n", whose save has broken off, and the copy's name.
-#[cfg(unix)]
 fn a_broken_overwrite(lapce: &mut Lapce) -> &'static str {
     open_confirmed(lapce, "a.txt");
     let long = "0123456789abcde\n".repeat(3 << 16);
@@ -11484,7 +11456,6 @@ fn a_reread(lapce: &mut Lapce, name: &str) {
     lapce.wait_for("the new file is listed", |o| is_listed(o, name));
 }
 
-#[cfg(unix)]
 fn a_copy_that_stays_is_listed() {
     let mut lapce = Lapce::start(two_files());
     let copy = a_broken_overwrite(&mut lapce);
@@ -11493,7 +11464,6 @@ fn a_copy_that_stays_is_listed() {
     });
 }
 
-#[cfg(unix)]
 fn a_copy_that_a_save_removes_is_listed_no_more() {
     let mut lapce = Lapce::start(two_files());
     let copy = a_broken_overwrite(&mut lapce);
@@ -11509,7 +11479,6 @@ fn a_copy_that_a_save_removes_is_listed_no_more() {
     );
 }
 
-#[cfg(unix)]
 fn a_copy_that_the_person_removes_is_listed_no_more() {
     let mut lapce = Lapce::start(two_files());
     let copy = a_broken_overwrite(&mut lapce);
@@ -11523,7 +11492,6 @@ fn a_copy_that_the_person_removes_is_listed_no_more() {
 }
 
 /// Opened to look at what was there, with a change of its own to it.
-#[cfg(unix)]
 fn a_copy_open_in_a_tab() {
     let mut lapce = Lapce::start(two_files());
     let copy = a_broken_overwrite(&mut lapce);
@@ -12840,7 +12808,6 @@ fn a_renamed_file_goes_by_its_new_name_and_tells_the_old() {
     lapce.open_source_control();
     let row = "ListBoxOption \"new.txt\"";
     let old = std::path::Path::new("dir").join("old.txt");
-    // The outline escapes the backslash of a path on Windows.
     let from = format!("{:?}", format!("renamed from {}", old.display()));
     let outline = lapce.wait_for("Source Control's new.txt", |o| has_node(o, row));
     let node = node_line(&outline, row);
@@ -13581,7 +13548,6 @@ fn a_rename_that_fails_changes_nothing() {
     write_from_outside(&mut lapce, "a.txt", "theirs\n");
 }
 
-#[cfg(unix)]
 fn a_file_renamed_in_a_linked_workspace_stays_in_it() {
     let fixture = two_files();
     let linked = fixture.workspace().to_path_buf();
@@ -14686,7 +14652,6 @@ fn a_moved_file_keeps_its_unsaved_text() {
     keeps_its_unsaved_text(lapce, "two/d.txt", before);
 }
 
-#[cfg(unix)]
 fn a_file_renamed_in_a_linked_workspace_keeps_its_unsaved_text() {
     let fixture = two_files();
     let linked = fixture.workspace().to_path_buf();
@@ -15234,8 +15199,6 @@ fn a_new_file_made_by_another_program_and_deleted_is_marked_after_a_restart() {
     });
 }
 
-/// Windows moves no folder above a file that Lapce watches.
-#[cfg(not(windows))]
 fn a_folder_moved_away_and_back_marks_and_unmarks_its_file() {
     let mut lapce = Lapce::start(two_files().file("d/e/c.txt", "c\n"));
     let workspace = lapce.fixture.workspace().to_path_buf();
@@ -15248,16 +15211,8 @@ fn a_folder_moved_away_and_back_marks_and_unmarks_its_file() {
     lapce.wait_for("no mark", |o| !has_node(o, &gone("c.txt")));
 }
 
-#[cfg(unix)]
 fn let_saves_fail(_: &std::path::Path, fail: bool) {
     limit_file_size(fail.then_some(0));
-}
-
-#[cfg(windows)]
-fn let_saves_fail(file: &std::path::Path, fail: bool) {
-    let mut permissions = std::fs::metadata(file).unwrap().permissions();
-    permissions.set_readonly(fail);
-    std::fs::set_permissions(file, permissions).unwrap();
 }
 
 fn an_autosave_that_fails_again_after_a_save_says_so_again() {
@@ -15336,7 +15291,6 @@ fn changes_just_before_a_folder_is_renamed_are_taken() {
     }
 }
 
-#[cfg(unix)]
 fn a_rename_that_fails_on_the_disk_keeps_the_file_watched() {
     let mut lapce = Lapce::start(two_files());
     open_confirmed(&mut lapce, "a.txt");
@@ -15522,13 +15476,7 @@ fn a_later_run_names_the_function_at_an_address_in_a_crash_file() {
             name.ends_with("::panics_with_a_str")
         })
         .unwrap_or_else(|| panic!("{report}"));
-    // Only Windows says where a symbol starts, and a name with a line needs none.
-    let has_line = lines[at + 1].trim_start().starts_with("at ");
-    assert_eq!(
-        lines[at].contains("+0x"),
-        cfg!(windows) && !has_line,
-        "{report}"
-    );
+    assert!(!lines[at].contains("+0x"), "{report}");
     let (module, address) = lines[at - 1].rsplit_once('+').expect(&report);
     assert!(module.contains(": lapce"), "{report}");
     let named = lapce

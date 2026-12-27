@@ -1,7 +1,6 @@
 //! What a panic leaves behind: a file in the logs directory and a notice.
 
 use std::{
-    ffi::c_void,
     fmt::Write as _,
     io::Write as _,
     panic::PanicHookInfo,
@@ -14,7 +13,7 @@ use std::{
     time::SystemTime,
 };
 
-use backtrace::{Backtrace, SymbolName};
+use backtrace::Backtrace;
 use chrono::{DateTime, Utc};
 use language::meta;
 
@@ -187,19 +186,6 @@ fn show(text: &str, up: NoticeUp) {
         }
         return;
     }
-    #[cfg(windows)]
-    {
-        let text = text.to_string();
-        // A message box runs its thread's window procedures, which on the main thread are
-        // Lapce's own.
-        let _ = std::thread::Builder::new()
-            .name("CrashNotice".to_owned())
-            .spawn(move || {
-                let _up = up;
-                super::logging::error_modal(NOTICE_TITLE, &text)
-            });
-    }
-    #[cfg(unix)]
     {
         #[cfg(target_os = "macos")]
         display_notice(NOTICE_TITLE, text);
@@ -270,9 +256,7 @@ fn write_frames(report: &mut String, backtrace: &Backtrace) {
         for symbol in frame.symbols() {
             let place = symbol.filename().zip(symbol.lineno());
             if let Some(name) = symbol.name() {
-                let start = symbol.addr().filter(|_| place.is_none());
-                let name = named(&name, start, address);
-                let _ = writeln!(report, "      {name}");
+                let _ = writeln!(report, "      {name:#}");
             }
             if let Some((file, line)) = place {
                 let _ = writeln!(report, "          at {}:{line}", file.display());
@@ -281,30 +265,7 @@ fn write_frames(report: &mut String, backtrace: &Backtrace) {
     }
 }
 
-/// `name`, and how far `address` is from `start`, where the symbol of that name starts. Without
-/// debug information Windows names an address by the nearest public symbol before it, which can
-/// be another function's: a long way from its start shows that.
-fn named(
-    name: &SymbolName<'_>,
-    start: Option<*mut c_void>,
-    address: usize,
-) -> String {
-    // Elsewhere what backtrace gives as the start is the address it was asked for.
-    match start.filter(|_| cfg!(windows)) {
-        Some(start) => with_offset(name, start as usize, address),
-        None => format!("{name:#}"),
-    }
-}
-
-fn with_offset(name: &SymbolName<'_>, start: usize, address: usize) -> String {
-    match address.checked_sub(start) {
-        Some(offset) => format!("{name:#}+{offset:#x}"),
-        None => format!("{name:#}"),
-    }
-}
-
 /// The file name of the program or library that has `address`, and where it starts.
-#[cfg(unix)]
 fn module_of(address: usize) -> Option<(String, usize)> {
     let mut info = std::mem::MaybeUninit::<libc::Dl_info>::uninit();
     // SAFETY: dladdr takes any address, and fills `info` in when it returns other than 0.
@@ -324,34 +285,6 @@ fn module_of(address: usize) -> Option<(String, usize)> {
         file_name_of(&name.to_string_lossy()),
         info.dli_fbase as usize,
     ))
-}
-
-/// The file name of the program or library that has `address`, and where it starts.
-#[cfg(windows)]
-fn module_of(address: usize) -> Option<(String, usize)> {
-    use windows::Win32::System::LibraryLoader::{
-        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW,
-        GetModuleHandleExW,
-    };
-    let mut module = std::ptr::null_mut();
-    let mut name = [0u16; 1024];
-    // SAFETY: with FROM_ADDRESS any address is taken, and `module` is written on success. The
-    // name's length is that of the buffer.
-    let len = unsafe {
-        let found = GetModuleHandleExW(
-            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
-                | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-            address as *const u16,
-            &mut module,
-        );
-        if found == 0 {
-            return None;
-        }
-        GetModuleFileNameW(module, name.as_mut_ptr(), name.len() as u32)
-    };
-    let name = String::from_utf16_lossy(name.get(..len as usize)?);
-    Some((file_name_of(&name), module as usize))
 }
 
 fn file_name_of(path: &str) -> String {
@@ -543,15 +476,11 @@ pub mod testing {
         let address = start + offset;
         // It takes where a call returns to, and looks before that.
         backtrace::resolve((address + 1) as *mut _, |symbol| {
-            let place = symbol.filename().zip(symbol.lineno());
-            let start = symbol.addr().filter(|_| place.is_none());
             let name = symbol.name().expect("a name");
-            println!("{}", super::named(&name, start, address));
+            println!("{name:#}");
         });
     }
 
-    // Public, as are the other functions whose names a test looks for: Windows knows no other
-    // names of a build without debug information.
     #[inline(never)]
     pub fn panics_with_a_str() {
         panic!("a test's panic");
@@ -587,14 +516,6 @@ mod tests {
         ] {
             assert!(!is_file_name(name), "{name}");
         }
-    }
-
-    #[test]
-    fn a_name_says_how_far_from_its_start_the_address_is() {
-        let name = SymbolName::new(b"launch");
-        assert_eq!(with_offset(&name, 0x1000, 0x11f3), "launch+0x1f3");
-        assert_eq!(with_offset(&name, 0x1000, 0x1000), "launch+0x0");
-        assert_eq!(with_offset(&name, 0x1001, 0x1000), "launch");
     }
 
     #[test]
