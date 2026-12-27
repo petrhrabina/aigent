@@ -195,7 +195,7 @@ pub struct KeyPressData {
 
 impl KeyPressData {
     pub fn new(cx: Scope, config: &LapceConfig) -> Self {
-        let (keymaps, command_keymaps) = Self::get_keymaps(config);
+        let (keymaps, command_keymaps) = Self::get_keymaps();
         let mut keypress = Self {
             count: cx.create_rw_signal(None),
             pending_keypress: cx.create_rw_signal((Vec::new(), None)),
@@ -213,7 +213,7 @@ impl KeyPressData {
 
     pub fn update_keymaps(&mut self, config: &LapceConfig) {
         self.read_settings(config);
-        let (new_keymaps, new_command_keymaps) = Self::get_keymaps(config);
+        let (new_keymaps, new_command_keymaps) = Self::get_keymaps();
         self.keymaps = Rc::new(new_keymaps);
         self.command_keymaps = Rc::new(new_command_keymaps);
         self.load_commands();
@@ -643,18 +643,12 @@ impl KeyPressData {
     }
 
     /// The defaults with the person's bindings over them. What could not be loaded is logged.
-    fn get_keymaps(
-        config: &LapceConfig,
-    ) -> (KeyMaps, IndexMap<String, Vec<KeyMap>>) {
-        let is_modal = config.core.modal;
-
+    fn get_keymaps() -> (KeyMaps, IndexMap<String, Vec<KeyMap>>) {
         let mut loader = KeyMapLoader::new();
 
-        if let Err(err) = loader.load_from_str(
-            DEFAULT_KEYMAPS_COMMON,
-            is_modal,
-            "defaults/keymaps-common.toml",
-        ) {
+        if let Err(err) = loader
+            .load_from_str(DEFAULT_KEYMAPS_COMMON, "defaults/keymaps-common.toml")
+        {
             trace!(TraceLevel::ERROR, "Failed to load common defaults: {err}");
         }
 
@@ -664,8 +658,7 @@ impl KeyPressData {
             (DEFAULT_KEYMAPS_NONMACOS, "defaults/keymaps-nonmacos.toml")
         };
 
-        if let Err(err) = loader.load_from_str(os_keymaps, is_modal, os_keymaps_name)
-        {
+        if let Err(err) = loader.load_from_str(os_keymaps, os_keymaps_name) {
             trace!(TraceLevel::ERROR, "Failed to load OS defaults: {err}");
         }
 
@@ -674,11 +667,9 @@ impl KeyPressData {
                 // As it is made when it is not there.
                 Ok(content) if content.trim().is_empty() => {}
                 Ok(content) => {
-                    if let Err(err) = loader.load_from_str(
-                        &content,
-                        is_modal,
-                        &path.display().to_string(),
-                    ) {
+                    if let Err(err) =
+                        loader.load_from_str(&content, &path.display().to_string())
+                    {
                         trace!(
                             TraceLevel::WARN,
                             "Failed to load from {path:?}: {}",
@@ -801,7 +792,7 @@ impl KeyPressData {
 }
 
 /// Whether `focus` takes the text a key types: Insert and Terminal modes (text inputs, the palette,
-/// panels), and a focus waiting for a character (vim `f` and `t`, on-screen find).
+/// panels), and a focus waiting for a character (on-screen find).
 fn takes_text<T: KeyPressFocus + ?Sized>(focus: &T) -> bool {
     focus.expect_char() || matches!(focus.get_mode(), Mode::Insert | Mode::Terminal)
 }
@@ -866,7 +857,7 @@ command = "goto_definition"
         /// The count each command ran with.
         counts: RefCell<Vec<Option<usize>>>,
         text: RefCell<String>,
-        /// Waiting for a character, as after vim's `f`.
+        /// Waiting for a character, as the on-screen find does.
         expect_char: std::cell::Cell<bool>,
         /// Commands this focus does not handle.
         declines: RefCell<Vec<&'static str>>,
@@ -1088,7 +1079,7 @@ command = "goto_definition"
             DEFAULT_KEYMAPS_NONMACOS,
             TEST_KEYMAPS,
         ] {
-            loader.load_from_str(keymaps, false, "test").unwrap();
+            loader.load_from_str(keymaps, "test").unwrap();
         }
         let (keymaps, command_keymaps) = loader.finalize();
         let cx = Scope::new();
@@ -1118,14 +1109,51 @@ command = "goto_definition"
         out
     }
 
-    /// The keymaps Lapce loads with modal editing on, the nonmacOS defaults and then `user`.
-    fn modal_data(user: &str) -> KeyPressData {
+    /// Bindings on characters, for a focus that takes no text.
+    const WITHOUT_TEXT: &str = r#"
+[[keymaps]]
+key = "j"
+command = "down"
+mode = "n"
+
+[[keymaps]]
+key = "f"
+command = "inline_find_right"
+mode = "n"
+
+[[keymaps]]
+key = "^"
+command = "line_start_non_blank"
+mode = "n"
+
+[[keymaps]]
+key = "$"
+command = "line_end"
+mode = "n"
+
+[[keymaps]]
+key = ":"
+command = "palette.command"
+mode = "n"
+
+[[keymaps]]
+key = "] )"
+command = "next_unmatched_right_bracket"
+mode = "n"
+"#;
+
+    /// The nonmacOS defaults, [`WITHOUT_TEXT`] and then `user`.
+    fn default_data(user: &str) -> KeyPressData {
         let mut loader = KeyMapLoader::new();
-        for keymaps in [DEFAULT_KEYMAPS_COMMON, DEFAULT_KEYMAPS_NONMACOS] {
-            loader.load_from_str(keymaps, true, "defaults").unwrap();
+        for keymaps in [
+            DEFAULT_KEYMAPS_COMMON,
+            DEFAULT_KEYMAPS_NONMACOS,
+            WITHOUT_TEXT,
+        ] {
+            loader.load_from_str(keymaps, "defaults").unwrap();
         }
         if !user.is_empty() {
-            loader.load_from_str(user, true, "user").unwrap();
+            loader.load_from_str(user, "user").unwrap();
         }
         let (keymaps, command_keymaps) = loader.finalize();
         KeyPressData {
@@ -1188,10 +1216,10 @@ command = "goto_definition"
         )
     }
 
-    /// The keymaps Lapce loads with modal editing on from `user` alone.
+    /// The keymaps Aigent loads from `user` alone.
     fn user_data(user: &str) -> KeyPressData {
         let mut loader = KeyMapLoader::new();
-        loader.load_from_str(user, true, "user").unwrap();
+        loader.load_from_str(user, "user").unwrap();
         let (keymaps, command_keymaps) = loader.finalize();
         KeyPressData {
             count: RwSignal::new(None),
@@ -1246,7 +1274,7 @@ command = "goto_definition"
     #[test]
     fn a_count_is_the_digit_a_press_types() {
         let cx = Scope::new();
-        let data = modal_data("");
+        let data = default_data("");
         let j = || typing("j", Code::KeyJ, "j", Modifiers::empty());
         // French Shift+Digit3 types `3`.
         let french_3 = typing("3", Code::Digit3, "\"", Modifiers::SHIFT);
@@ -1268,7 +1296,7 @@ command = "goto_definition"
         let cx = Scope::new();
         let user =
             "[[keymaps]]\nkey = \"j k\"\ncommand = \"normal_mode\"\nmode = \"i\"\n";
-        let data = modal_data(user);
+        let data = default_data(user);
         let insert = Focus::new(Mode::Insert);
         // Russian KeyJ types `о`, KeyK `л`.
         for press in [
@@ -1363,7 +1391,7 @@ command = "goto_definition"
         let user = "[[keymaps]]\nkey = \"ctrl+[Slash]\"\ncommand = \"toggle_line_comment\"\n";
         let german_ctrl_minus = typing("-", Code::Slash, "-", Modifiers::CONTROL);
         assert_eq!(
-            ran_in_normal(&modal_data(user), vec![german_ctrl_minus]),
+            ran_in_normal(&default_data(user), vec![german_ctrl_minus]),
             ["toggle_line_comment"]
         );
         // French KeyQ types `a`.
@@ -1405,7 +1433,7 @@ command = "goto_definition"
         let none = Modifiers::empty();
         let user = "[[keymaps]]\nkey = \"¨\"\ncommand = \"save\"\nmode = \"n\"\n\n\
                     [[keymaps]]\nkey = \"ctrl+^\"\ncommand = \"down\"\n";
-        let data = modal_data(user);
+        let data = default_data(user);
         for (what, press, ran) in [
             (
                 "de Backquote",
@@ -1463,16 +1491,16 @@ command = "goto_definition"
             )
         };
         for (what, data, presses, clears) in [
-            ("completes ^", modal_data(""), vec![de_dead()], vec![true]),
+            ("completes ^", default_data(""), vec![de_dead()], vec![true]),
             (
                 "starts ^ x",
-                modal_data(&binding("^ x")),
+                default_data(&binding("^ x")),
                 vec![de_dead()],
                 vec![true],
             ),
             (
                 "ends g ^",
-                modal_data(&binding("g ^")),
+                default_data(&binding("g ^")),
                 vec![g(), de_dead()],
                 vec![false, true],
             ),
@@ -1564,7 +1592,7 @@ command = "goto_definition"
     #[test]
     fn by_position_counts_read_the_us_digit_and_text_is_what_is_typed() {
         let cx = Scope::new();
-        let data = by_position(modal_data(""));
+        let data = by_position(default_data(""));
         let normal = Focus::new(Mode::Normal);
         // French plain Digit3 types `"`.
         data.key_press_down(
@@ -1600,7 +1628,7 @@ command = "goto_definition"
                     [[keymaps]]\nkey = \"ctrl+/\"\ncommand = \"toggle_line_comment\"\n\n\
                     [[keymaps]]\nkey = \"alt+y\"\ncommand = \"save\"\n\n\
                     [[keymaps]]\nkey = \"meta+y\"\ncommand = \"line_end\"\n";
-        let data = by_position(modal_data(user));
+        let data = by_position(default_data(user));
         // Russian KeyJ and KeyK type `о` and `л`; Dvorak's type `h` and `t`.
         for (layout, j, k) in [("Russian", "о", "л"), ("Dvorak", "h", "t")] {
             let insert = Focus::new(Mode::Insert);
@@ -1725,7 +1753,7 @@ command = "goto_definition"
     #[test]
     fn a_focus_waiting_for_a_character_takes_it_before_a_physical_binding() {
         let cx = Scope::new();
-        let data = modal_data(
+        let data = default_data(
             "[[keymaps]]\nkey = \"[KeyQ]\"\ncommand = \"down\"\nmode = \"n\"\n\n\
              [[keymaps]]\nkey = \"ctrl+[KeyQ]\"\ncommand = \"save\"\nmode = \"n\"\n\n\
              [[keymaps]]\nkey = \"[F5]\"\ncommand = \"line_end\"\nmode = \"n\"\n\n\
@@ -1778,7 +1806,7 @@ command = "goto_definition"
         let cx = Scope::new();
         let keys = |written: &str| KeyMapPress::parse(written).unwrap();
         let saved_on = |user: &str, key: &str| {
-            modal_data(user).command_keymaps["save"]
+            default_data(user).command_keymaps["save"]
                 .iter()
                 .find(|k| k.key == keys(key))
                 .cloned()
@@ -1816,11 +1844,11 @@ command = "goto_definition"
         let user =
             "[[keymaps]]\nkey = \"shift+.\"\ncommand = \"save\"\nmode = \"n\"\n";
         assert_eq!(
-            ran_in_normal(&modal_data(user), vec![german_colon()]),
+            ran_in_normal(&default_data(user), vec![german_colon()]),
             ["save"]
         );
         assert_eq!(
-            ran_in_normal(&modal_data(""), vec![german_colon()]),
+            ran_in_normal(&default_data(""), vec![german_colon()]),
             ["palette.command"]
         );
         cx.dispose();
@@ -1838,9 +1866,9 @@ command = "goto_definition"
         };
         let user =
             "[[keymaps]]\nkey = \"] shift+0\"\ncommand = \"save\"\nmode = \"n\"\n";
-        assert_eq!(ran_in_normal(&modal_data(user), presses()), ["save"]);
+        assert_eq!(ran_in_normal(&default_data(user), presses()), ["save"]);
         assert_eq!(
-            ran_in_normal(&modal_data(""), presses()),
+            ran_in_normal(&default_data(""), presses()),
             ["next_unmatched_right_bracket"]
         );
         cx.dispose();
@@ -1849,16 +1877,15 @@ command = "goto_definition"
     #[test]
     fn a_default_is_unbound_by_its_old_spelling() {
         let cx = Scope::new();
-        let user = "[[keymaps]]\nkey = \"Shift+4\"\ncommand = \"-line_end\"\nmode = \"nv\"\n";
-        let data = modal_data(user);
-        let us_dollar = typing("$", Code::Digit4, "4", Modifiers::SHIFT);
-        assert_eq!(ran_in_normal(&data, vec![us_dollar]), Vec::<String>::new());
-        let dollar = KeyMapPress::parse("$").unwrap();
-        assert!(
-            data.command_keymaps["line_end"]
-                .iter()
-                .all(|k| k.key != dollar)
-        );
+        let user = "[[keymaps]]\nkey = \"Ctrl+Shift+-\"\ncommand = \"-jump_location_forward\"\nmode = \"i\"\n";
+        // US Ctrl+Shift+Minus types `_`.
+        let mods = Modifiers::CONTROL | Modifiers::SHIFT;
+        let us_underscore = || typing("_", Code::Minus, "-", mods);
+        for (user, ran) in [("", vec!["jump_location_forward"]), (user, vec![])] {
+            let insert = Focus::new(Mode::Insert);
+            default_data(user).key_press_down(us_underscore(), &insert);
+            assert_eq!(insert.ran.take(), ran, "{user}");
+        }
         cx.dispose();
     }
 

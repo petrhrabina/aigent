@@ -67,7 +67,6 @@ impl KeyPressFocus for GlobalSearchData {
             | CommandKind::MultiSelection(_) => {
                 return self.editor.run_command(command, count, mods);
             }
-            CommandKind::MotionMode(_) => {}
         }
         CommandExecuted::No
     }

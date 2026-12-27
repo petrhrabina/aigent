@@ -21,7 +21,6 @@ Aigent is written in pure Rust, with a UI in [Floem](https://github.com/lapce/fl
 ## Features
 
 * Built-in LSP ([Language Server Protocol](https://microsoft.github.io/language-server-protocol/)) support to give you intelligent code features such as: completion, diagnostics and code actions
-* Modal editing support as first class citizen (Vim-like, and toggleable)
 * Plugins can be written in programming languages that can compile to the [WASI](https://wasi.dev/) format (C, Rust, [AssemblyScript](https://www.assemblyscript.org/))
 * Built-in terminal, so you can execute commands in your workspace, without leaving Aigent.
 * Agent panel: a chat with a coding agent that works in the open workspace, over the [Agent Client Protocol](https://agentclientprotocol.com) ([docs/agent-panel.md](docs/agent-panel.md))

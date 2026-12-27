@@ -517,18 +517,6 @@ pub const ALL: &[Test] = &[
         other_edits_before_the_text_is_there_do_nothing,
     ),
     Test::headless_only(
-        "vims_line_commands_before_the_text_is_there_do_nothing",
-        vims_line_commands_before_the_text_is_there_do_nothing,
-    ),
-    Test::headless_only(
-        "vims_line_commands_leave_a_read_only_file_as_it_is",
-        vims_line_commands_leave_a_read_only_file_as_it_is,
-    ),
-    Test::headless_only(
-        "an_indent_in_vim_leaves_the_caret_on_its_letter",
-        an_indent_in_vim_leaves_the_caret_on_its_letter,
-    ),
-    Test::headless_only(
         "an_edit_lapce_makes_itself_waits_for_the_text",
         an_edit_lapce_makes_itself_waits_for_the_text,
     ),
@@ -662,8 +650,8 @@ pub const ALL: &[Test] = &[
         "two_tests_in_parallel_each_see_their_own_settings",
         two_tests_in_parallel_each_see_their_own_settings,
     ),
-    Test::inner("inner_modal_on", inner_modal_on),
-    Test::inner("inner_modal_off", inner_modal_off),
+    Test::inner("inner_open_editors_shown", inner_open_editors_shown),
+    Test::inner("inner_open_editors_hidden", inner_open_editors_hidden),
     Test::both(
         "a_test_passes_with_home_empty_and_unwritable",
         a_test_passes_with_home_empty_and_unwritable,
@@ -942,10 +930,6 @@ pub const ALL: &[Test] = &[
     Test::headless_only(
         "a_request_right_after_the_start_finds_the_workspace",
         a_request_right_after_the_start_finds_the_workspace,
-    ),
-    Test::both(
-        "a_german_dead_circumflex_in_normal_mode_moves_to_the_first_non_blank",
-        a_german_dead_circumflex_in_normal_mode_moves_to_the_first_non_blank,
     ),
     Test::both(
         "the_palette_shows_command_keys_as_this_os_labels_them",
@@ -2377,107 +2361,6 @@ fn other_edits_before_the_text_is_there_do_nothing() {
     });
 }
 
-/// Vim's command for whole lines, which is its letter typed twice.
-fn line_command(
-    editor: &lapce::editor::EditorData,
-    command: language::command::MotionModeCommand,
-) {
-    use lapce::{
-        command::{CommandKind, LapceCommand},
-        keypress::KeyPressFocus,
-    };
-    let command = LapceCommand {
-        kind: CommandKind::MotionMode(command),
-        data: None,
-    };
-    for _ in 0..2 {
-        let modifiers = floem::ui_events::keyboard::Modifiers::empty();
-        editor.run_command(&command, None, modifiers);
-    }
-}
-
-fn vim(fixture: Fixture) -> Fixture {
-    fixture.settings("[core]\nmodal = true\n")
-}
-
-fn vims_line_commands_before_the_text_is_there_do_nothing() {
-    use language::command::MotionModeCommand::*;
-    let fixture = Fixture::new().file("a.txt", "alpha\nbeta\n");
-    let mut lapce = Lapce::start(vim(fixture));
-    before_the_text(&mut lapce, Some(1), |editor| {
-        let commands = [
-            MotionModeIndent,
-            MotionModeOutdent,
-            MotionModeDelete,
-            MotionModeYank,
-        ];
-        for command in commands {
-            line_command(editor, command);
-        }
-    });
-    assert_eq!(active_editor_text(&lapce), "alpha\nbeta\n");
-    lapce.press_key("i", &[]);
-    lapce.type_text("x");
-    lapce.settle();
-    assert_eq!(active_editor_text(&lapce), "alpha\nxbeta\n");
-    lapce.press_command_key("s", &[]);
-    lapce.settle();
-    let saved = std::fs::read_to_string(lapce.fixture.workspace().join("a.txt"));
-    assert_eq!(
-        saved.unwrap(),
-        "alpha\nxbeta\n",
-        "the disk has what Aigent shows"
-    );
-}
-
-fn vims_line_commands_leave_a_read_only_file_as_it_is() {
-    use language::command::MotionModeCommand::*;
-    let mut lapce = Lapce::start(vim(Fixture::new().file("a.txt", "")));
-    lapce.settle();
-    let path = lapce.fixture.workspace().join("a.txt");
-    std::fs::write(&path, [0xff, 0xfe, 0xfd]).unwrap();
-    before_the_text(&mut lapce, None, |_| {});
-    let shown = active_editor_text(&lapce);
-    assert!(!shown.is_empty(), "why the file cannot be read");
-    with_first_tab(&mut lapce, |tab| {
-        use floem::reactive::{SignalGet, SignalWith};
-        let editor = tab.main_split.active_editor.get_untracked().unwrap();
-        assert!(editor.doc().content.with_untracked(|c| c.read_only()));
-        for command in [MotionModeIndent, MotionModeDelete] {
-            line_command(&editor, command);
-        }
-    });
-    assert_eq!(active_editor_text(&lapce), shown);
-}
-
-fn an_indent_in_vim_leaves_the_caret_on_its_letter() {
-    let letters = "\u{4f60}\u{597d}\u{1f600}";
-    let indented = format!("\t{letters}");
-    let fixture = Fixture::new().file("a.txt", &indented);
-    let fixture = fixture.file("b.txt", &indented);
-    let mut lapce = Lapce::start(vim(fixture.file("c.txt", letters)));
-    for (name, keys, after) in [
-        ("a.txt", ["<", "<"], letters),
-        ("b.txt", ["<", "h"], letters),
-        ("c.txt", [">", ">"], &indented),
-    ] {
-        open_confirmed(&mut lapce, name);
-        lapce.press_key("End", &[]);
-        lapce.press_key("h", &[]);
-        for key in keys {
-            lapce.press_key(key, &[]);
-        }
-        lapce.settle();
-        assert_eq!(active_editor_text(&lapce), after, "{keys:?}");
-        lapce.press_key("i", &[]);
-        lapce.type_text("x");
-        lapce.press_key("Escape", &[]);
-        lapce.settle();
-        let typed = after.replace('\u{597d}', "x\u{597d}");
-        assert_eq!(active_editor_text(&lapce), typed, "{keys:?}");
-    }
-}
-
 fn an_edit_lapce_makes_itself_waits_for_the_text() {
     use lsp_types::{Position, Range, TextEdit};
     let mut lapce = Lapce::start(Fixture::new().file("a.txt", "alpha\nbeta\n"));
@@ -3216,40 +3099,33 @@ fn a_plugins_calls_are_not_in_the_log() {
     });
 }
 
-fn inner_modal_on() {
-    let mut lapce = Lapce::start(
-        Fixture::new()
-            .file("a.txt", "alpha\n")
-            .settings("[core]\nmodal = true\n"),
-    );
-    lapce.settle();
-    lapce.wait_for("modal editing from this profile", |o| {
-        has_node(o, "Label value=\"Normal\"")
-    });
+fn inner_open_editors_shown() {
+    open_editors_are_shown(true);
 }
 
-fn inner_modal_off() {
-    let mut lapce = Lapce::start(
-        Fixture::new()
-            .file("a.txt", "alpha\n")
-            .settings("[core]\nmodal = false\n"),
-    );
+fn inner_open_editors_hidden() {
+    open_editors_are_shown(false);
+}
+
+fn open_editors_are_shown(shown: bool) {
+    let settings = format!("[ui]\nopen-editors-visible = {shown}\n");
+    let fixture = Fixture::new().file("a.txt", "alpha\n");
+    let mut lapce = Lapce::start(fixture.settings(&settings));
     lapce.settle();
     let outline = lapce.snapshot();
-    assert!(
-        !has_node(&outline, "Label value=\"Normal\""),
-        "modal editing in a profile without it; outline:\n{outline}"
+    assert_eq!(
+        has_node(&outline, "Label value=\"Open Editors\""),
+        shown,
+        "as this profile says; outline:\n{outline}"
     );
 }
 
 fn two_tests_in_parallel_each_see_their_own_settings() {
-    let on = std::thread::spawn(|| crate::run_in_child("inner_modal_on"));
-    let off = std::thread::spawn(|| crate::run_in_child("inner_modal_off"));
+    let on = std::thread::spawn(|| crate::run_in_child("inner_open_editors_shown"));
+    let off =
+        std::thread::spawn(|| crate::run_in_child("inner_open_editors_hidden"));
     let (on, off) = (on.join().unwrap(), off.join().unwrap());
-    assert!(
-        on.is_ok() && off.is_ok(),
-        "modal on: {on:?}\nmodal off: {off:?}"
-    );
+    assert!(on.is_ok() && off.is_ok(), "shown: {on:?}\nhidden: {off:?}");
 }
 
 fn inner_opens_a_file() {
@@ -3561,31 +3437,31 @@ fn an_automation_lapce_on_a_profile_in_use_opens_its_own_window_and_server() {
     assert_eq!(second.windows().len(), 1, "the second Aigent's windows");
 }
 
-fn a_setting_changed_from_the_palette_is_saved_to_the_profile() {
-    let mut lapce =
-        Lapce::start(repository(false).settings("[core]\nmodal = true\n"));
-    lapce.wait_for("modal editing from the profile's settings", |o| {
-        has_node(o, "Label value=\"Normal\"")
-    });
-    lapce.run_command("Disable Modal Editing");
-    // The headless backend runs no config watcher, so the saved file is what both can see.
+/// Starts with a setting of the profile that shows, and changes another from the palette.
+fn with_a_setting_changed_from_the_palette() -> Lapce {
+    let settings = "[ui]\nopen-editors-visible = false\n";
+    let mut lapce = Lapce::start(repository(false).settings(settings));
+    lapce.settle();
+    let outline = lapce.snapshot();
+    assert!(
+        !has_node(&outline, "Label value=\"Open Editors\""),
+        "hidden by the profile's settings; outline:\n{outline}"
+    );
+    lapce.run_command("Reset Zoom");
     let settings = lapce.fixture.profile().join("config").join("settings.toml");
-    lapce.wait_until("modal = false in the profile's settings.toml", || {
-        std::fs::read_to_string(&settings).is_ok_and(|s| s.contains("modal = false"))
+    lapce.wait_until("the scale in the profile's settings.toml", || {
+        std::fs::read_to_string(&settings).is_ok_and(|s| s.contains("scale = 1.0"))
     });
+    lapce
+}
+
+fn a_setting_changed_from_the_palette_is_saved_to_the_profile() {
+    with_a_setting_changed_from_the_palette();
 }
 
 #[cfg(feature = "automation")]
 fn a_run_writes_only_to_its_profile_folder_and_its_settings_take_effect() {
-    let mut lapce =
-        Lapce::start(repository(false).settings("[core]\nmodal = true\n"));
-    lapce.wait_for("modal editing from the profile's settings", |o| {
-        has_node(o, "Label value=\"Normal\"")
-    });
-    lapce.run_command("Disable Modal Editing");
-    lapce.wait_for("modal editing off", |o| {
-        !has_node(o, "Label value=\"Normal\"")
-    });
+    let mut lapce = with_a_setting_changed_from_the_palette();
     lapce.quit();
     let git = [".git/", "changed.txt", "kept.txt"];
     let workspace = files(lapce.fixture.workspace());
@@ -5115,7 +4991,7 @@ fn the_pockets_are_the_plain_inputs_and_what_lies_in_no_target() {
     let input = a_settings_input(&mut lapce);
     lapce.scroll_into_view("CheckBox");
     lapce.settle();
-    // Twice, so modal editing ends as it started.
+    // Twice, so the setting ends as it started.
     for _ in 0..2 {
         lapce.click_node("CheckBox");
         lapce.settle();
@@ -8267,8 +8143,7 @@ fn the_on_screen_find_goes_to_a_word_after_letters_beyond_ascii() {
         keypress::KeyPressFocus,
     };
     let text = "中文 e\u{301}t é cat, 👨\u{200d}👩\u{200d}👧\n";
-    let fixture = Fixture::new().settings("[core]\nmodal = true\n");
-    let mut lapce = Lapce::start(fixture.file("a.txt", text));
+    let mut lapce = Lapce::start(Fixture::new().file("a.txt", text));
     open_confirmed(&mut lapce, "a.txt");
     lapce.focus_editor();
     with_first_tab(&mut lapce, |tab| {
@@ -8602,26 +8477,6 @@ fn restart_with_a_changed_run_toml(loading: bool) {
     });
     lapce.settle();
     assert_eq!(args(&lapce), [["--version"]]);
-}
-
-fn a_german_dead_circumflex_in_normal_mode_moves_to_the_first_non_blank() {
-    let mut lapce = Lapce::start(
-        Fixture::new()
-            .file("a.txt", "    abc\n")
-            .settings("[core]\nmodal = true\n"),
-    );
-    open_confirmed(&mut lapce, "a.txt");
-    lapce.focus_editor();
-    lapce.press_key("Escape", &[]);
-    lapce.press_key("ArrowUp", &[]);
-    lapce.press_physical_key("Backquote", "de", "linux", &[]);
-    lapce.press_physical_key("KeyX", "de", "linux", &[]);
-    lapce.settle();
-    let outline = lapce.snapshot();
-    assert!(
-        has_node(&outline, "MultilineTextInput value=\"    bc\\n\""),
-        "dead ^ then x deletes the first non-blank character; outline:\n{outline}"
-    );
 }
 
 fn the_palette_shows_command_keys_as_this_os_labels_them() {

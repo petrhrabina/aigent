@@ -7,7 +7,7 @@ use floem::{
     text::{Attrs, AttrsList, FamilyOwned, TextLayout},
 };
 use im::HashMap;
-use language::{buffer::rope_text::RopeText, mode::Mode};
+use language::buffer::rope_text::RopeText;
 use serde::{Deserialize, Serialize};
 
 use super::{EditorData, view::changes_colors_screen};
@@ -132,7 +132,7 @@ impl View for EditorGutterView {
 
         let kind_is_normal =
             self.editor.kind.with_untracked(|kind| kind.is_normal());
-        let (offset, mode) = cursor.with_untracked(|c| (c.offset(), c.get_mode()));
+        let offset = cursor.with_untracked(|c| c.offset());
         let config = config.get_untracked();
         let line_height = config.editor.line_height() as f64;
         let last_line = self.editor.editor.last_line();
@@ -154,10 +154,6 @@ impl View for EditorGutterView {
                 .clone()
                 .color(config.color(LapceColor::EDITOR_ACTIVE_LINE_NUMBER)),
         );
-        let show_relative = config.core.modal
-            && config.editor.modal_mode_relative_line_numbers
-            && mode != Mode::Insert
-            && kind_is_normal;
 
         screen_lines.with_untracked(|screen_lines| {
             for (line, y) in screen_lines.iter_lines_y() {
@@ -166,16 +162,7 @@ impl View for EditorGutterView {
                     break;
                 }
 
-                let text = if show_relative {
-                    if line == current_line {
-                        line + 1
-                    } else {
-                        line.abs_diff(current_line)
-                    }
-                } else {
-                    line + 1
-                }
-                .to_string();
+                let text = (line + 1).to_string();
 
                 let mut text_layout = TextLayout::new();
                 if line == current_line {

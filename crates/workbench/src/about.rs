@@ -78,7 +78,6 @@ impl KeyPressFocus for AboutData {
             | CommandKind::Edit(_)
             | CommandKind::Move(_)
             | CommandKind::Scroll(_)
-            | CommandKind::MotionMode(_)
             | CommandKind::MultiSelection(_) => CommandExecuted::No,
         }
     }

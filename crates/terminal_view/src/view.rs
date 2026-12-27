@@ -24,7 +24,6 @@ use floem::{
         editor::{core::register::Clipboard, text::SystemClipboard},
     },
 };
-use language::mode::Mode;
 use lsp_types::Position;
 use parking_lot::RwLock;
 use regex::Regex;
@@ -68,7 +67,6 @@ pub struct TerminalView {
     id: ViewId,
     term_id: TermId,
     raw: Arc<RwLock<RawTerminal>>,
-    mode: ReadSignal<Mode>,
     size: Size,
     is_focused: bool,
     config: ReadSignal<Arc<LapceConfig>>,
@@ -86,7 +84,6 @@ pub struct TerminalView {
 pub fn terminal_view(
     term_id: TermId,
     raw: ReadSignal<Arc<RwLock<RawTerminal>>>,
-    mode: ReadSignal<Mode>,
     run_config: ReadSignal<Option<RunDebugProcess>>,
     terminal_panel_data: TerminalPanelData,
     launch_error: RwSignal<Option<String>>,
@@ -143,7 +140,6 @@ pub fn terminal_view(
         id,
         term_id,
         raw: raw.get_untracked(),
-        mode,
         config,
         proxy,
         run_config,
@@ -240,9 +236,6 @@ impl TerminalView {
 
     /// Takes the shell's cursor to the column under `pos`, when `pos` is in the cursor's row.
     fn move_shell_cursor(&self, pos: Point) {
-        if self.mode.get_untracked() != Mode::Terminal {
-            return;
-        }
         let point = self.get_terminal_point(pos);
         let keys = {
             let raw = self.raw.read();
@@ -509,17 +502,12 @@ impl TerminalView {
                 Size::new(char_width * c.width().unwrap_or(1) as f64, line_height)
                     .to_rect()
                     .with_origin(Point::new(x, line_content.y));
-            let mode = self.mode.get_untracked();
-            let cursor_color = if mode == Mode::Terminal {
-                if self.run_config.with_untracked(|run_config| {
-                    run_config.as_ref().map(|r| r.stopped).unwrap_or(false)
-                }) {
-                    config.color(LapceColor::LAPCE_ERROR)
-                } else {
-                    config.color(LapceColor::TERMINAL_CURSOR)
-                }
+            let cursor_color = if self.run_config.with_untracked(|run_config| {
+                run_config.as_ref().map(|r| r.stopped).unwrap_or(false)
+            }) {
+                config.color(LapceColor::LAPCE_ERROR)
             } else {
-                config.color(LapceColor::EDITOR_CARET)
+                config.color(LapceColor::TERMINAL_CURSOR)
             };
             if self.is_focused {
                 cx.fill(&rect, cursor_color, 0.0);
@@ -662,7 +650,6 @@ impl View for TerminalView {
 
     fn paint(&mut self, cx: &mut floem::context::PaintCx) {
         let config = self.config.get_untracked();
-        let mode = self.mode.get_untracked();
         let line_height = config.terminal_line_height() as f64;
         let font_family = config.terminal_font_family();
         let font_size = config.terminal_font_size();
@@ -730,15 +717,6 @@ impl View for TerminalView {
                     0.0,
                 );
             }
-        } else if mode != Mode::Terminal {
-            let y = (content.cursor.point.line.0 as f64
-                + content.display_offset as f64)
-                * line_height;
-            cx.fill(
-                &Rect::new(0.0, y, self.size.width, y + line_height),
-                config.color(LapceColor::EDITOR_CURRENT_LINE),
-                0.0,
-            );
         }
 
         self.paint_content(cx, content, line_height, char_size, &config);

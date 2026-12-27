@@ -1191,9 +1191,7 @@ impl MainSplitData {
                             .with_untracked(|content| content.path() == Some(path));
                         if !same_path {
                             editor.update_doc(doc.clone());
-                            editor.cursor().set(Cursor::origin(
-                                self.common.config.with_untracked(|c| c.core.modal),
-                            ));
+                            editor.cursor().set(Cursor::origin(false));
                         }
                     }
 
@@ -1211,9 +1209,8 @@ impl MainSplitData {
                         // cannot apply stale diff ranges to the new buffers.
                         diff_editor.left.kind.set(EditorViewKind::Normal);
                         diff_editor.right.kind.set(EditorViewKind::Normal);
-                        let modal = config.core.modal;
-                        diff_editor.left.cursor().set(Cursor::origin(modal));
-                        diff_editor.right.cursor().set(Cursor::origin(modal));
+                        diff_editor.left.cursor().set(Cursor::origin(false));
+                        diff_editor.right.cursor().set(Cursor::origin(false));
                         let before = [&diff_editor.left, &diff_editor.right]
                             .map(|side| side.doc());
                         diff_editor.left.update_doc(left.clone());

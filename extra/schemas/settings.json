@@ -168,9 +168,6 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "modal": {
-                    "type": "boolean"
-                },
                 "color-theme": {
                     "type": "string"
                 },
@@ -238,9 +235,6 @@
                 },
                 "hover-delay": {
                     "type": "integer"
-                },
-                "modal-mode-relative-line-numbers": {
-                    "type": "boolean"
                 },
                 "format-on-save": {
                     "type": "boolean"

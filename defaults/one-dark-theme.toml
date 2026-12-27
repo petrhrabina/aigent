@@ -183,14 +183,6 @@ dim-text = "#A9AFBC"
 
 "status.background" = "#3B414D"
 "status.foreground" = "$text"
-"status.modal.normal.background" = "#74ADE8"
-"status.modal.normal.foreground" = "$primary-background"
-"status.modal.insert.background" = "#D07277"
-"status.modal.insert.foreground" = "$primary-background"
-"status.modal.visual.background" = "#DEC184"
-"status.modal.visual.foreground" = "$primary-background"
-"status.modal.terminal.background" = "#B477CF"
-"status.modal.terminal.foreground" = "$primary-background"
 
 "markdown.blockquote" = "$dim-text"
 

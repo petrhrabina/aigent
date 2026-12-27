@@ -521,16 +521,9 @@ impl Doc {
 
     /// Create an [`Editor`] instance from this [`Doc`]. Note that this needs to be registered
     /// appropriately to create the [`EditorData`] and such.
-    pub(crate) fn create_editor(
-        self: &Rc<Doc>,
-        cx: Scope,
-        id: EditorId,
-        is_local: bool,
-    ) -> Editor {
+    pub(crate) fn create_editor(self: &Rc<Doc>, cx: Scope, id: EditorId) -> Editor {
         let common = &self.common;
         let config = common.config.get_untracked();
-        let modal = config.core.modal && !is_local;
-
         let register = common.register;
         // TODO: we could have these Rcs created once and stored somewhere, maybe on
         // common, to avoid recreating them everytime.
@@ -541,7 +534,7 @@ impl Doc {
             should_blink: Rc::new(should_blink(common.focus, common.keyboard_focus)),
         };
         let mut editor =
-            Editor::new_direct(cx, id, self.clone(), self.styling(), modal);
+            Editor::new_direct(cx, id, self.clone(), self.styling(), false);
 
         editor.register = register;
         editor.cursor_info = cursor_info;
@@ -810,7 +803,6 @@ impl Doc {
         &self,
         cursor: &mut Cursor,
         cmd: &EditCommand,
-        modal: bool,
         register: &mut Register,
         smart_tab: bool,
     ) -> Vec<(Rope, RopeDelta, InvalLines)> {
@@ -826,7 +818,7 @@ impl Doc {
                     register,
                     EditConf {
                         comment_token: syntax.language.comment_token(),
-                        modal,
+                        modal: false,
                         smart_tab,
                         keep_indent: true,
                         auto_indent: true,
@@ -2277,11 +2269,10 @@ impl Document for Doc {
             return CommandExecuted::No;
         };
 
-        let cmd = CommandKind::from(cmd.clone());
-        let cmd = LapceCommand {
-            kind: cmd,
-            data: None,
+        let Some(kind) = CommandKind::from_library(cmd.clone()) else {
+            return CommandExecuted::No;
         };
+        let cmd = LapceCommand { kind, data: None };
         editor_data.run_command(&cmd, count, modifiers)
     }
 
@@ -2589,11 +2580,11 @@ impl CommonAction for Doc {
         _ed: &Editor,
         cursor: &mut Cursor,
         cmd: &EditCommand,
-        modal: bool,
+        _modal: bool,
         register: &mut Register,
         smart_tab: bool,
     ) -> bool {
-        let deltas = Doc::do_edit(self, cursor, cmd, modal, register, smart_tab);
+        let deltas = Doc::do_edit(self, cursor, cmd, register, smart_tab);
         !deltas.is_empty()
     }
 }

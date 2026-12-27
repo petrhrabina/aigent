@@ -133,7 +133,6 @@ impl KeyPressFocus for PluginData {
                     .query_editor
                     .run_command(command, count, mods);
             }
-            CommandKind::MotionMode(_) => {}
         }
         CommandExecuted::No
     }

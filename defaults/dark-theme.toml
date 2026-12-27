@@ -179,14 +179,6 @@ dim-text = "#5C6370"
 
 "status.background" = "$secondary-background"
 "status.foreground" = "$text"
-"status.modal.normal.background" = "$blue"
-"status.modal.normal.foreground" = "$black"
-"status.modal.insert.background" = "$red"
-"status.modal.insert.foreground" = "$black"
-"status.modal.visual.background" = "$yellow"
-"status.modal.visual.foreground" = "$black"
-"status.modal.terminal.background" = "$purple"
-"status.modal.terminal.foreground" = "$black"
 
 "markdown.blockquote" = "#898989"
 

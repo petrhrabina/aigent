@@ -43,13 +43,10 @@ use language::{
         InvalLines,
         rope_text::{RopeText, RopeTextVal},
     },
-    command::{
-        EditCommand, FocusCommand, MotionModeCommand, MultiSelectionCommand,
-        ScrollCommand,
-    },
+    command::{EditCommand, FocusCommand, MultiSelectionCommand, ScrollCommand},
     cursor::{ColPosition, Cursor, CursorAffinity, CursorMode},
     editor::EditType,
-    mode::{Mode, MotionMode},
+    mode::Mode,
     movement::Movement,
     rope_text_pos::RopeTextPosition,
     selection::{InsertDrift, SelRegion, Selection},
@@ -255,7 +252,7 @@ impl EditorData {
     ) -> Self {
         let cx = cx.create_child();
         let doc = Rc::new(Doc::new_local(cx, editors, common.clone()));
-        let editor = doc.create_editor(cx, editor_id, true);
+        let editor = doc.create_editor(cx, editor_id);
         Self::new(cx, editor, None, None, None, common)
     }
 
@@ -271,7 +268,7 @@ impl EditorData {
         common: Rc<CommonData>,
     ) -> Self {
         let cx = cx.create_child();
-        let editor = doc.create_editor(cx, EditorId::next(), false);
+        let editor = doc.create_editor(cx, EditorId::next());
         Self::new(cx, editor, editor_tab_id, diff_editor_id, confirmed, common)
     }
 
@@ -416,8 +413,6 @@ impl EditorData {
     fn run_edit_command(&self, cmd: &EditCommand) -> CommandExecuted {
         let doc = self.doc();
         let text = self.editor.rope_text();
-        let is_local = doc.content.with_untracked(|content| content.is_local());
-        let modal = self.editor.es.with_untracked(|s| s.modal()) && !is_local;
         let smart_tab = self
             .common
             .config
@@ -426,22 +421,9 @@ impl EditorData {
         let mut cursor = self.editor.cursor.get_untracked();
         let mut register = self.common.register.get_untracked();
 
-        let yank_data =
-            if let language::cursor::CursorMode::Visual { .. } = &cursor.mode {
-                Some(cursor.yank(&text))
-            } else {
-                None
-            };
-
         let deltas = Effect::batch(|| {
-            doc.do_edit(&mut cursor, cmd, modal, &mut register, smart_tab)
+            doc.do_edit(&mut cursor, cmd, &mut register, smart_tab)
         });
-
-        if !deltas.is_empty()
-            && let Some(data) = yank_data
-        {
-            register.add_delete(data);
-        }
 
         self.set_cursor_after_edit(cursor);
         self.editor.register.set(register);
@@ -468,35 +450,6 @@ impl EditorData {
             self.snippet.set(None);
             self.quit_on_screen_find();
         }
-
-        CommandExecuted::Yes
-    }
-
-    fn run_motion_mode_command(
-        &self,
-        cmd: &MotionModeCommand,
-        count: Option<usize>,
-    ) -> CommandExecuted {
-        let count = count.unwrap_or(1);
-        let motion_mode = match cmd {
-            MotionModeCommand::MotionModeDelete => MotionMode::Delete { count },
-            MotionModeCommand::MotionModeIndent => MotionMode::Indent,
-            MotionModeCommand::MotionModeOutdent => MotionMode::Outdent,
-            MotionModeCommand::MotionModeYank => MotionMode::Yank { count },
-        };
-        let mut cursor = self.editor.cursor.get_untracked();
-        let mut register = self.common.register.get_untracked();
-
-        movement::do_motion_mode(
-            &self.editor,
-            &*self.doc(),
-            &mut cursor,
-            motion_mode,
-            &mut register,
-        );
-
-        self.set_cursor_after_edit(cursor);
-        self.common.register.set(register);
 
         CommandExecuted::Yes
     }
@@ -712,9 +665,7 @@ impl EditorData {
         };
         let count = count.unwrap_or(1);
         match self.diff_rows() {
-            Some((rows, side))
-                if is_step(movement) && cursor.motion_mode.is_none() =>
-            {
+            Some((rows, side)) if is_step(movement) => {
                 let rows = rows.get_untracked();
                 for _ in 0..count {
                     self.lay_out_around_carets(&cursor);
@@ -2107,25 +2058,11 @@ impl EditorData {
         let is_wrapped = config.editor.wrap_style != WrapStyle::None;
         self.first_line
             .caret_is_to_be_shown(scroll_offset.is_none() || is_wrapped);
-        self.cursor().set(if config.core.modal {
-            Cursor::new(
-                CursorMode::Normal {
-                    offset,
-                    affinity: CursorAffinity::Backward,
-                },
-                None,
-                None,
-            )
-        } else {
-            Cursor::new(
-                CursorMode::Insert(Selection::caret(
-                    offset,
-                    CursorAffinity::Backward,
-                )),
-                None,
-                None,
-            )
-        });
+        self.cursor().set(Cursor::new(
+            CursorMode::Insert(Selection::caret(offset, CursorAffinity::Backward)),
+            None,
+            None,
+        ));
         if let Some(scroll_offset) = scroll_offset {
             self.first_line.go_to(scroll_offset.y);
             self.editor.scroll_to.set(Some(scroll_offset));
@@ -3537,15 +3474,7 @@ impl KeyPressFocus for EditorData {
                     && self.find_focus.get_untracked()
                     && self.common.find.replace_focus.get_untracked()
             }
-            Condition::SearchActive => {
-                if self.common.config.get_untracked().core.modal
-                    && self.cursor().with_untracked(|c| !c.is_normal())
-                {
-                    false
-                } else {
-                    self.common.find.visual.get_untracked()
-                }
-            }
+            Condition::SearchActive => self.common.find.visual.get_untracked(),
             _ => false,
         }
     }
@@ -3612,9 +3541,6 @@ impl KeyPressFocus for EditorData {
                     return CommandExecuted::No;
                 }
                 self.run_focus_command(cmd, count, mods)
-            }
-            command::CommandKind::MotionMode(cmd) => {
-                self.run_motion_mode_command(cmd, count)
             }
             command::CommandKind::MultiSelection(cmd) => {
                 self.run_multi_selection_command(cmd)

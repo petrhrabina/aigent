@@ -22,10 +22,10 @@ use floem::{
         Decorators, Empty, Label, Stack, Svg,
         editor::{
             CurrentLineColor, CursorSurroundingLines, Editor, EditorStyle,
-            IndentGuideColor, IndentStyleProp, Modal, ModalRelativeLine,
-            PhantomColor, PlaceholderColor, PreeditUnderlineColor,
-            RenderWhitespaceProp, ScrollBeyondLastLine, SelectionColor,
-            ShowIndentGuide, SmartTab, VisibleWhitespaceColor, WrapProp,
+            IndentGuideColor, IndentStyleProp, PhantomColor, PlaceholderColor,
+            PreeditUnderlineColor, RenderWhitespaceProp, ScrollBeyondLastLine,
+            SelectionColor, ShowIndentGuide, SmartTab, VisibleWhitespaceColor,
+            WrapProp,
             text::WrapMethod,
             view::{
                 DiffSectionKind, EditorView as FloemEditorView, EditorViewClass,
@@ -115,11 +115,6 @@ pub fn editor_style(
         config.color(LapceColor::EDITOR_FOREGROUND),
     )
     .set(ShowIndentGuide, config.editor.show_indent_guide)
-    .set(Modal, config.core.modal)
-    .set(
-        ModalRelativeLine,
-        config.editor.modal_mode_relative_line_numbers,
-    )
     .set(SmartTab, config.editor.smart_tab)
     .set(WrapProp, editor_wrap(&config))
     .set(

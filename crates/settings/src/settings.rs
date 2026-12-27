@@ -1149,10 +1149,10 @@ mod file_tests {
     /// A file with a mistake in it was replaced by one that had only the changed setting.
     #[test]
     fn a_settings_file_that_is_not_toml_is_not_overwritten() {
-        let written = "[core]\nmodal = yes\n";
+        let written = "[core]\ncustom-titlebar = yes\n";
         let path = file("broken", written);
         let changed = LapceConfig::edit_settings_file(&path, "core", |table| {
-            table.insert("modal", toml_edit::value(false));
+            table.insert("custom-titlebar", toml_edit::value(false));
         });
         assert_eq!(changed, None);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), written);
@@ -1161,13 +1161,13 @@ mod file_tests {
 
     #[test]
     fn a_setting_is_written_beside_the_others() {
-        let path = file("valid", "[core]\nmodal = true\n");
+        let path = file("valid", "[core]\ncustom-titlebar = true\n");
         let changed = LapceConfig::edit_settings_file(&path, "ui.font", |table| {
             table.insert("size", toml_edit::value(3));
         });
         assert_eq!(changed, Some(()));
         let content = std::fs::read_to_string(&path).unwrap();
-        assert!(content.contains("modal = true"), "{content}");
+        assert!(content.contains("custom-titlebar = true"), "{content}");
         assert!(content.contains("size = 3"), "{content}");
         std::fs::remove_file(path).unwrap();
     }
