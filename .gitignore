@@ -22,3 +22,6 @@ instruction.md
 
 # The build of the project's own checks
 /xtask/target/
+
+# Worktrees of the agents, one per branch
+/.claude/worktrees/

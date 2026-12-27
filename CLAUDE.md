@@ -28,7 +28,7 @@
 
 - Plán uvádí název větve. Když je větví víc, uvádí název a rozsah každé z nich.
 - Když to práci zrychlí a dává to smysl, rozděl ji mezi více agentů na pozadí.
-- Každý agent pracuje ve vlastním worktree na vlastní větvi podle plánu.
+- Každý agent pracuje ve vlastním worktree na vlastní větvi podle plánu. Worktree se zakládá jen v projektu pod `.claude/worktrees/<název>` (`git worktree add .claude/worktrees/<název> -b <větev>`), nikdy mimo projekt.
 
 ### Implementace mimo plan mode
 

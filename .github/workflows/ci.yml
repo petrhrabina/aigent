@@ -47,8 +47,12 @@ jobs:
       - name: Install dependencies
         run: task deps:ubuntu
 
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
+      # From main, see cache.yml. A branch saves none: they would push main's out of the 10 GB.
+      - name: Restore built dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: lint
+          save-if: false
 
       - name: Fetch dependencies
         run: cargo fetch --locked
@@ -83,14 +87,19 @@ jobs:
       - name: Update toolchain
         run: rustup update --no-self-update
 
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
+      # From main, see cache.yml. A branch saves none: they would push main's out of the 10 GB.
+      - name: Restore built dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: linux
+          save-if: false
 
       - name: Fetch dependencies
         run: cargo fetch --locked
 
-      - name: Build
-        run: cargo build -p lapce -p proxy --profile ci --frozen
+      # The tests build with `test-support`; this checks that Lapce compiles without it.
+      - name: Check the build without the test features
+        run: cargo check -p lapce -p proxy --profile ci --frozen
 
       - name: Run tests
         run: cargo test --profile ci --workspace --frozen --features lapce/test-support
@@ -108,8 +117,12 @@ jobs:
       - name: Update toolchain
         run: rustup update --no-self-update
 
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
+      # From main, see cache.yml. A branch saves none: they would push main's out of the 10 GB.
+      - name: Restore built dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: macos
+          save-if: false
 
       - name: Fetch dependencies
         run: cargo fetch --locked
