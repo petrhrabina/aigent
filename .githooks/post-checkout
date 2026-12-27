@@ -14,6 +14,9 @@ note() { echo "post-checkout: $*" >&2; }
 # Copies the build of the `ci` profile from the first worktree into this one, which has none.
 # The copy is a clone: on APFS and on file systems with reflinks it takes seconds and no space
 # until a file changes. Where a clone cannot be made, nothing is copied.
+# Only for a worktree that has just been added: its sources are newer than the build, so cargo
+# builds the workspace's own crates again. In an older one it could take the copies as they are,
+# and those have the paths of the first worktree inside.
 clone_build() {
     here=$(git rev-parse --show-toplevel)
     first=$(git worktree list --porcelain | awk '/^worktree / { print substr($0, 10); exit }')

@@ -1,8 +1,8 @@
 # https://github.com/crate-ci/typos/blob/02ea592e44b3a53c302f697cddca7641cd051c3d/docs/reference.md
 
 [files]
-# Task descriptions and the instructions for Claude Code are in Czech.
-extend-exclude = ["Taskfile.yml", "CLAUDE.md"]
+# These are in Czech.
+extend-exclude = ["Taskfile.yml", "CLAUDE.md", "docs/decisions.md"]
 
 [default]
 extend-ignore-re = [
