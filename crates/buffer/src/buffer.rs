@@ -54,21 +54,36 @@ impl Buffer {
         let read = disk::read(&path);
         let (text_from, mod_time) = match &read {
             Ok(read) => (read.stamp.clone(), read.mod_time),
+            // The error is told below, with the text that stands for it.
             Err(_) => (DiskStamp::NoFile, None),
         };
         let (s, read_only) = match read.map(|read| String::from_utf8(read.bytes)) {
             Ok(Ok(s)) => (s, false),
-            Ok(Err(err)) => (format!("Not supported: {}", err.utf8_error()), true),
-            Err(err) => match err.kind() {
-                ErrorKind::PermissionDenied => {
-                    ("Permission Denied".to_string(), true)
+            Ok(Err(err)) => {
+                tracing::warn!(
+                    "{path:?} is opened as not supported, it is not UTF-8 text: \
+                     {}",
+                    err.utf8_error()
+                );
+                (format!("Not supported: {}", err.utf8_error()), true)
+            }
+            // A file that is not there is a new one.
+            Err(err) if err.kind() == ErrorKind::NotFound => ("".to_string(), false),
+            Err(err) => {
+                tracing::warn!(
+                    "{path:?} could not be read, its buffer tells why in its \
+                     place: {err:#}"
+                );
+                match err.kind() {
+                    ErrorKind::PermissionDenied => {
+                        ("Permission Denied".to_string(), true)
+                    }
+                    ErrorKind::OutOfMemory => {
+                        ("File too big (out of memory)".to_string(), false)
+                    }
+                    _ => (format!("Not supported: {err}"), true),
                 }
-                ErrorKind::NotFound => ("".to_string(), false),
-                ErrorKind::OutOfMemory => {
-                    ("File too big (out of memory)".to_string(), false)
-                }
-                _ => (format!("Not supported: {err}"), true),
-            },
+            }
         };
         let rope = Rope::from(s);
         let rev = u64::from(!rope.is_empty());
@@ -224,10 +239,19 @@ impl Buffer {
                 let copy = copy.path.display();
                 message += &format!(". What was on disk before is kept in {copy}");
             }
-            if let Ok(left) = disk::stamp(&path) {
-                self.kept = copy.map(|copy| (copy, left.clone()));
-                self.text_from = left;
+            match disk::stamp(&path) {
+                Ok(left) => {
+                    self.kept = copy.map(|copy| (copy, left.clone()));
+                    self.text_from = left;
+                }
+                // The copy stays where the message says, and is no longer this buffer's.
+                Err(stamp_err) => tracing::warn!(
+                    "what the broken save of {path:?} has left could not be \
+                     read: {stamp_err:#}"
+                ),
             }
+            // The disk's failure, which the person is told with the message.
+            tracing::warn!("the save of {path:?} broke off: {message}");
             return Ok(Saved::Broken(message));
         }
 
@@ -239,6 +263,13 @@ impl Buffer {
         } else {
             f.metadata()
         };
+        if let Err(err) = &metadata {
+            // The text that was written stands for what is on disk.
+            tracing::warn!(
+                "{path:?} is saved, but could not be examined after it: {err:#}"
+            );
+        }
+        // Not every platform knows when a file was written.
         self.mod_time = metadata.as_ref().ok().and_then(|m| m.modified().ok());
         self.text_from = metadata
             .ok()
@@ -485,10 +516,28 @@ fn write_all<'a>(
 /// Returns the modification timestamp for the file at a given path,
 /// if present.
 pub fn get_mod_time<P: AsRef<Path>>(path: P) -> Option<SystemTime> {
-    File::open(path)
+    let path = path.as_ref();
+    match File::open(path)
         .and_then(|f| f.metadata())
         .and_then(|meta| meta.modified())
-        .ok()
+    {
+        Ok(time) => Some(time),
+        // No file, which is what `None` tells.
+        Err(err)
+            if matches!(
+                err.kind(),
+                ErrorKind::NotFound | ErrorKind::NotADirectory
+            ) =>
+        {
+            None
+        }
+        Err(err) => {
+            tracing::warn!(
+                "when {path:?} was last written could not be read: {err:#}"
+            );
+            None
+        }
+    }
 }
 
 #[cfg(test)]

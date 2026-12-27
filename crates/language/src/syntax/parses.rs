@@ -173,7 +173,7 @@ impl Parse {
             if let Err(err) = &parsed
                 && *err != Error::Cancelled
             {
-                tracing::error!("{:?}", err);
+                tracing::error!("the parse of a text failed: {err:?}");
             }
             // A short text is parsed before the flag is looked at.
             (parsed.is_ok() && !is_cancelled(&syntax.cancel_flag)).then_some(syntax)

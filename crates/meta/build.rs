@@ -59,7 +59,17 @@ fn git_head_file() -> Option<PathBuf> {
     let git_dir = if dot_git.is_dir() {
         dot_git
     } else {
-        let contents = fs::read_to_string(&dot_git).ok()?;
+        let contents = match fs::read_to_string(&dot_git) {
+            Ok(contents) => contents,
+            Err(err) => {
+                println!(
+                    "cargo::warning=Failed to read {}, a new commit does not \
+                     rebuild meta: {err}",
+                    dot_git.display()
+                );
+                return None;
+            }
+        };
         let pointed = contents.lines().next()?.strip_prefix("gitdir:")?.trim();
         // A relative path is relative to the directory holding the `.git` file.
         dir.join(pointed)
@@ -98,6 +108,7 @@ fn get_info() -> Result<ReleaseInfo> {
 fn get_head() -> Option<String> {
     let repo = match git2::Repository::discover(format!(
         "{}/..",
+        // Cargo sets it for every build script.
         env::var("CARGO_MANIFEST_DIR").ok()?
     )) {
         Ok(v) => v,
@@ -120,10 +131,23 @@ fn get_head() -> Option<String> {
 
 #[cfg(target_os = "linux")]
 fn get_head() -> Option<String> {
-    let cmd = std::process::Command::new("git")
+    let cmd = match std::process::Command::new("git")
         .args(["show", "--pretty=format:%h", "--no-patch"])
         .output()
-        .ok()?;
+    {
+        Ok(cmd) => cmd,
+        Err(err) => {
+            println!("cargo::warning=Failed to run git for the commit: {err}");
+            return None;
+        }
+    };
+    if !cmd.status.success() {
+        println!(
+            "cargo::warning=git did not tell the commit ({}): {}",
+            cmd.status,
+            String::from_utf8_lossy(&cmd.stderr).trim()
+        );
+    }
 
     let commit = String::from_utf8_lossy(&cmd.stdout);
     let commit = commit.trim();

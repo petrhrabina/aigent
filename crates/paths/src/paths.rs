@@ -25,7 +25,7 @@ fn profile_dir() -> Option<PathBuf> {
 fn created(dir: PathBuf) -> PathBuf {
     if !dir.exists() {
         if let Err(err) = std::fs::create_dir_all(&dir) {
-            tracing::error!("{:?}", err);
+            tracing::error!("the directory {dir:?} could not be created: {err:?}");
         }
     }
     dir
@@ -38,7 +38,13 @@ impl Directory {
     /// for this process. Call it before any directory is read. Returns false if a profile folder
     /// was already set.
     pub fn set_profile_dir(dir: PathBuf) -> bool {
-        let dir = std::path::absolute(&dir).unwrap_or(dir);
+        let dir = std::path::absolute(&dir).unwrap_or_else(|err| {
+            tracing::warn!(
+                "the profile folder {dir:?} is used as it is given, its full path \
+                 is not known: {err:#}"
+            );
+            dir
+        });
         PROFILE_DIR.set(dir).is_ok()
     }
 
@@ -59,13 +65,24 @@ impl Directory {
     /// Return path adjacent to lapce executable when built as portable
     #[cfg(feature = "portable")]
     fn project_dirs() -> Option<ProjectDirs> {
-        if let Ok(current_exe) = std::env::current_exe() {
-            if let Some(parent) = current_exe.parent() {
-                return ProjectDirs::from_path(parent.join("lapce-data"));
+        match std::env::current_exe() {
+            Ok(current_exe) => {
+                if let Some(parent) = current_exe.parent() {
+                    return ProjectDirs::from_path(parent.join("lapce-data"));
+                }
+                tracing::error!(
+                    "Lapce has no directories: its executable {current_exe:?} is \
+                     in no folder"
+                );
             }
-            unreachable!("Couldn't obtain current process parent path");
+            Err(err) => {
+                tracing::error!(
+                    "Lapce has no directories: the path of its executable is not \
+                     known: {err:#}"
+                );
+            }
         }
-        unreachable!("Couldn't obtain current process path");
+        None
     }
 
     // Get path of local data directory
@@ -86,7 +103,9 @@ impl Directory {
             let dir = dir.join("logs");
             if !dir.exists() {
                 if let Err(err) = std::fs::create_dir_all(&dir) {
-                    tracing::error!("{:?}", err);
+                    tracing::error!(
+                        "the directory {dir:?} could not be created: {err:?}"
+                    );
                 }
             }
             Some(dir)
@@ -101,7 +120,9 @@ impl Directory {
             let dir = dir.join("cache");
             if !dir.exists() {
                 if let Err(err) = std::fs::create_dir_all(&dir) {
-                    tracing::error!("{:?}", err);
+                    tracing::error!(
+                        "the directory {dir:?} could not be created: {err:?}"
+                    );
                 }
             }
             Some(dir)
@@ -118,7 +139,9 @@ impl Directory {
             let dir = dir.join("proxy");
             if !dir.exists() {
                 if let Err(err) = std::fs::create_dir_all(&dir) {
-                    tracing::error!("{:?}", err);
+                    tracing::error!(
+                        "the directory {dir:?} could not be created: {err:?}"
+                    );
                 }
             }
             Some(dir)
@@ -133,7 +156,9 @@ impl Directory {
             let dir = dir.join("themes");
             if !dir.exists() {
                 if let Err(err) = std::fs::create_dir_all(&dir) {
-                    tracing::error!("{:?}", err);
+                    tracing::error!(
+                        "the directory {dir:?} could not be created: {err:?}"
+                    );
                 }
             }
             Some(dir)
@@ -149,7 +174,9 @@ impl Directory {
             let dir = dir.join("plugins");
             if !dir.exists() {
                 if let Err(err) = std::fs::create_dir_all(&dir) {
-                    tracing::error!("{:?}", err);
+                    tracing::error!(
+                        "the directory {dir:?} could not be created: {err:?}"
+                    );
                 }
             }
             Some(dir)
@@ -175,7 +202,9 @@ impl Directory {
             let dir = dir.join("updates");
             if !dir.exists() {
                 if let Err(err) = std::fs::create_dir_all(&dir) {
-                    tracing::error!("{:?}", err);
+                    tracing::error!(
+                        "the directory {dir:?} could not be created: {err:?}"
+                    );
                 }
             }
             Some(dir)
@@ -189,7 +218,9 @@ impl Directory {
             let dir = dir.join("queries");
             if !dir.exists() {
                 if let Err(err) = std::fs::create_dir_all(&dir) {
-                    tracing::error!("{:?}", err);
+                    tracing::error!(
+                        "the directory {dir:?} could not be created: {err:?}"
+                    );
                 }
             }
 
@@ -204,7 +235,9 @@ impl Directory {
             let dir = dir.join("grammars");
             if !dir.exists() {
                 if let Err(err) = std::fs::create_dir_all(&dir) {
-                    tracing::error!("{:?}", err);
+                    tracing::error!(
+                        "the directory {dir:?} could not be created: {err:?}"
+                    );
                 }
             }
 
