@@ -2,7 +2,6 @@
 
 pub mod cli;
 pub mod dispatch;
-pub mod plugin;
 #[cfg(test)]
 mod plugin_catalog_tests;
 mod quiet_paths;
@@ -21,7 +20,8 @@ use dispatch::Dispatcher;
 // Kept for the crates that still name these by their old paths. To be removed once they name
 // the crates themselves.
 pub use http_client::{Offline, get_url, log_network_error, set_offline};
-use language::{directory::Directory, meta};
+use paths::Directory;
+pub use plugin_host as plugin;
 pub use pty as terminal;
 use rpc::{
     RpcMessage,

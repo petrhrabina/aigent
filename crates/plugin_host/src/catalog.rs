@@ -10,7 +10,6 @@ use std::{
 };
 
 use floem_rope::{Rope, RopeDelta};
-use language::directory::Directory;
 use lsp_types::{
     DidCloseTextDocumentParams, DidOpenTextDocumentParams, MessageType,
     SemanticTokens, ShowMessageParams, TextDocumentIdentifier, TextDocumentItem,
@@ -19,6 +18,7 @@ use lsp_types::{
     request::Request,
 };
 use parking_lot::Mutex;
+use paths::Directory;
 use psp_types::Notification;
 use rpc::{
     RpcError,
@@ -36,7 +36,7 @@ use super::{
     volt_icon,
     wasi::{load_all_volts, reason, start_or_tell, tell_not_started},
 };
-use crate::plugin::{
+use crate::{
     CHANGES_PLUGINS, FetchedVolt, installed_folder,
     psp::{PluginHandlerNotification, STOPPED_EARLY},
     remove_volt, tell_not_uninstalled,

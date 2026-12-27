@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Error, Result, anyhow};
-use language::directory::Directory;
+use paths::Directory;
 use rpc::{
     RpcMessage,
     file::{LineCol, PathObject},

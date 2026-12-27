@@ -28,6 +28,7 @@ use lsp_types::{
     notification::{Cancel, Notification},
 };
 use parking_lot::Mutex;
+use plugin_host::{PluginCatalogRpcHandler, catalog::PluginCatalog};
 use pty::{Msg, Terminal, TerminalSender, WindowSize};
 use rpc::{
     RequestId, RpcError,
@@ -46,7 +47,6 @@ use rpc::{
 };
 
 use crate::{
-    plugin::{PluginCatalogRpcHandler, catalog::PluginCatalog},
     quiet_paths::when_quiet,
     watcher::{FileWatcher, Notify, WatchToken},
 };

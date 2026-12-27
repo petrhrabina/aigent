@@ -128,7 +128,7 @@ impl DapClient {
             thread::spawn(move || {
                 let mut reader = Box::new(BufReader::new(stdout));
                 loop {
-                    match crate::plugin::lsp::read_message(&mut reader) {
+                    match crate::lsp::read_message(&mut reader) {
                         Ok(message_str) => {
                             tracing::debug!("read from dap server: {}", message_str);
                             dap_rpc.handle_server_message(&message_str);

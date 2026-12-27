@@ -19,6 +19,7 @@ http_client     = { path = "crates/http_client" }
 language        = { path = "crates/language" }
 meta            = { path = "crates/meta" }
 paths           = { path = "crates/paths" }
+plugin_host     = { path = "crates/plugin_host" }
 proxy           = { path = "crates/proxy" }
 pty             = { path = "crates/pty" }
 release_channel = { path = "crates/release_channel" }

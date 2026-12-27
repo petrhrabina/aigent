@@ -15,7 +15,6 @@ use std::{
 use anyhow::{Result, anyhow};
 use floem_rope::{Rope, RopeDelta};
 use jsonrpc_lite::{Id, Params};
-use language::directory::Directory;
 use lsp_types::{
     DocumentFilter, InitializeParams, InitializedParams, MessageType,
     ShowMessageParams, TextDocumentContentChangeEvent, TextDocumentIdentifier, Url,
@@ -24,6 +23,7 @@ use lsp_types::{
     request::Initialize,
 };
 use parking_lot::Mutex;
+use paths::Directory;
 use psp_types::{Notification, Request};
 use rpc::{
     RpcError,
@@ -43,7 +43,7 @@ use super::{
     },
     volt_icon,
 };
-use crate::plugin::psp::PluginServerRpcHandler;
+use crate::psp::PluginServerRpcHandler;
 
 pub struct Plugin {
     #[allow(dead_code)]
@@ -204,7 +204,7 @@ impl Plugin {
                     }
                 }
                 Err(err) => {
-                    crate::plugin::psp::log_request_error(&err);
+                    crate::psp::log_request_error(&err);
                 }
             },
         );
@@ -329,7 +329,7 @@ fn find_volts(
 /// ```
 /// use std::fs::File;
 /// use std::io::Write;
-/// use proxy::plugin::wasi::load_volt;
+/// use plugin_host::wasi::load_volt;
 /// use rpc::plugin::VoltMetadata;
 ///
 /// let parent_path = std::env::current_dir().unwrap();
@@ -576,7 +576,7 @@ pub fn start_volt(
             }
         }
     })?;
-    let log_target = format!("proxy::plugin::wasi::{}::{}", meta.author, meta.name);
+    let log_target = format!("plugin_host::wasi::{}::{}", meta.author, meta.name);
     let log_stderr = move || {
         let msg = String::from_utf8(stderr.read_all()).unwrap_or_default();
         if !msg.is_empty() {

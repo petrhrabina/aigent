@@ -12,10 +12,10 @@ use std::{
 use anyhow::{Result, anyhow};
 use crossbeam_channel::{Receiver, Sender};
 use dyn_clone::DynClone;
+use encoding::{offset_utf16_to_utf8, rope_text_pos::RopeTextPosition};
 use floem_editor_core::buffer::rope_text::{RopeText, RopeTextRef};
 use floem_rope::{Rope, RopeDelta};
 use jsonrpc_lite::{Id, JsonRpc, Params};
-use language::{encoding::offset_utf16_to_utf8, rope_text_pos::RopeTextPosition};
 use lsp_types::{
     CancelParams, CodeActionProviderCapability, DidChangeTextDocumentParams,
     DidSaveTextDocumentParams, DocumentSelector, FoldingRangeProviderCapability,
@@ -398,7 +398,7 @@ impl PluginServerRpcHandler {
     }
 
     /// What waits for a main loop.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn queued(&self) -> Vec<PluginServerRpc> {
         self.rpc_rx.try_iter().collect()
     }
@@ -1172,7 +1172,7 @@ impl PluginHostHandler {
                         "[{}] Usage of startLspServer as a notification is deprecated.",
                         self.volt_display_name
                     ),
-                    Some(format!("proxy::plugin::psp::{}::{}::StartLspServer", self.volt_id.author, self.volt_id.name)),
+                    Some(format!("plugin_host::psp::{}::{}::StartLspServer", self.volt_id.author, self.volt_id.name)),
                 );
 
                 let params: StartLspServerParams =
@@ -1206,7 +1206,7 @@ impl PluginHostHandler {
                 self.catalog_rpc.core_rpc.log_message(
                     message,
                     format!(
-                        "proxy::plugin::psp::{}::{}::LogMessage",
+                        "plugin_host::psp::{}::{}::LogMessage",
                         self.volt_id.author, self.volt_id.name
                     ),
                 );
@@ -1237,7 +1237,7 @@ impl PluginHostHandler {
                     rpc::core::LogLevel::Warn,
                     format!("host notification {method} not handled"),
                     Some(format!(
-                        "proxy::plugin::psp::{}::{}::{method}",
+                        "plugin_host::psp::{}::{}::{method}",
                         self.volt_id.author, self.volt_id.name
                     )),
                 );
@@ -1569,7 +1569,7 @@ mod tests {
         PluginServerRpcHandler, ResponseSender, RpcCallback, RpcError,
         handle_plugin_server_message,
     };
-    use crate::plugin::PluginCatalogRpcHandler;
+    use crate::PluginCatalogRpcHandler;
 
     /// Keeps each request's answer to itself, as a plugin host does while a language server
     /// starts, and tells `asked` of it.

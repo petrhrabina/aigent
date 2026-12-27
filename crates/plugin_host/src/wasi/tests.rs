@@ -15,7 +15,7 @@ use rpc::{
 use serde_json::{Value, json};
 
 use super::{find_volts, load_volt, start_or_tell, start_volt, unflatten_map};
-use crate::plugin::{
+use crate::{
     PluginCatalogNotification, PluginCatalogRpc, PluginCatalogRpcHandler,
     psp::PluginServerRpcHandler,
     test_support::{READ, is_alone, volt, volt_that},
@@ -44,9 +44,8 @@ fn test_unflatten_map() {
 #[test]
 fn test_load_volt() {
     let proxy_crate_dir = std::env::current_dir()
-        .expect("Can't get the \"proxy\" crate's directory")
+        .expect("Can't get the \"plugin_host\" crate's directory")
         .join("src")
-        .join("plugin")
         .join("wasi")
         .join("plugins");
 
@@ -59,7 +58,7 @@ fn test_load_volt() {
     // This should return Err since the file does not exist
     if let Ok(volt_metadata) = load_volt(&proxy_crate_dir) {
         panic!(
-            "Unexpected result from `proxy::plugin::wasi::load_volt` function: {volt_metadata:?}"
+            "Unexpected result from `plugin_host::wasi::load_volt` function: {volt_metadata:?}"
         );
     }
 
@@ -80,7 +79,7 @@ fn test_load_volt() {
     // This should return Err since the `*.png` file cannot be read as a String
     if let Ok(volt_metadata) = load_volt(&path) {
         panic!(
-            "Unexpected result from `proxy::plugin::wasi::load_volt` function: {volt_metadata:?}",
+            "Unexpected result from `plugin_host::wasi::load_volt` function: {volt_metadata:?}",
         );
     }
 
@@ -101,7 +100,7 @@ fn test_load_volt() {
     // This should return Err since the data in the file cannot be interpreted as VoltMetadata
     if let Ok(volt_metadata) = load_volt(&path) {
         panic!(
-            "Unexpected result from `proxy::plugin::wasi::load_volt` function: {volt_metadata:?}",
+            "Unexpected result from `plugin_host::wasi::load_volt` function: {volt_metadata:?}",
         );
     }
 
@@ -260,9 +259,7 @@ fn test_load_volt() {
 
 #[test]
 fn disabled_plugins_find_no_volt_in_the_plugins_folder_or_the_extra_paths() {
-    let plugins = std::env::current_dir()
-        .unwrap()
-        .join("src/plugin/wasi/plugins");
+    let plugins = std::env::current_dir().unwrap().join("src/wasi/plugins");
     let extra = [plugins.join("some_author.test-plugin-one")];
     let names = |disabled| -> Vec<String> {
         find_volts(disabled, Some(plugins.clone()), &extra)
@@ -534,8 +531,7 @@ fn what_a_volt_writes_as_an_error_is_in_the_log() {
         }
         fn flush(&self) {}
     }
-    if !is_alone("plugin::wasi::tests::what_a_volt_writes_as_an_error_is_in_the_log")
-    {
+    if !is_alone("wasi::tests::what_a_volt_writes_as_an_error_is_in_the_log") {
         return;
     }
     let (sender, heard) = mpsc::channel();
@@ -555,7 +551,7 @@ fn what_a_volt_writes_as_an_error_is_in_the_log() {
     // The last once it is done with the message, though it does not ask for it.
     let next = || heard.recv_timeout(Duration::from_secs(10)).ok();
     let of_volt: Vec<_> = std::iter::from_fn(next)
-        .filter(|(target, _)| target == "proxy::plugin::wasi::test::volt")
+        .filter(|(target, _)| target == "plugin_host::wasi::test::volt")
         .map(|(_, text)| text)
         .take(3)
         .collect();
@@ -565,7 +561,7 @@ fn what_a_volt_writes_as_an_error_is_in_the_log() {
 /// Starts a [`volt`] that does `end` after its first message, beside another, in a process of its
 /// own, as one that ends Lapce would end the other tests too.
 fn ends_alone(test: &str, end: &str, why: &str) {
-    if !is_alone(&format!("plugin::wasi::tests::{test}")) {
+    if !is_alone(&format!("wasi::tests::{test}")) {
         return;
     }
     let (one, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

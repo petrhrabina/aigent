@@ -4422,6 +4422,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "plugin_host"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "buffer",
+ "bytes",
+ "crossbeam-channel",
+ "dyn-clone",
+ "encoding",
+ "flate2",
+ "floem-editor-core",
+ "floem_rope",
+ "globset",
+ "http_client",
+ "jsonrpc-lite",
+ "lsp-types",
+ "meta",
+ "parking_lot",
+ "paths",
+ "psp-types",
+ "rpc",
+ "serde",
+ "serde_json",
+ "tar",
+ "tempfile",
+ "tokio",
+ "toml 0.5.9",
+ "tracing 0.2.0",
+ "tracing-log",
+ "url",
+ "walkdir",
+ "wasi-experimental-http-wasmtime",
+ "wasmtime",
+ "wasmtime-wasi",
+ "zstd",
+]
+
+[[package]]
 name = "png"
 version = "0.17.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4545,16 +4583,12 @@ version = "0.4.6"
 dependencies = [
  "anyhow",
  "buffer",
- "bytes",
  "clap",
  "crossbeam-channel",
  "directories",
- "dyn-clone",
  "flate2",
- "floem-editor-core",
  "floem_rope",
  "git2",
- "globset",
  "grep-matcher",
  "grep-regex",
  "grep-searcher",
@@ -4563,29 +4597,21 @@ dependencies = [
  "indexmap",
  "interprocess",
  "jsonrpc-lite",
- "language",
  "lsp-types",
+ "meta",
  "notify",
  "parking_lot",
- "psp-types",
+ "paths",
+ "plugin_host",
  "pty",
  "regex",
  "rpc",
- "serde",
  "serde_json",
  "tar",
  "tempfile",
- "tokio",
- "toml 1.1.8+spec-1.1.0",
  "tracing 0.2.0",
- "tracing-log",
  "trash",
  "url",
- "walkdir",
- "wasi-experimental-http-wasmtime",
- "wasmtime",
- "wasmtime-wasi",
- "zstd",
 ]
 
 [[package]]

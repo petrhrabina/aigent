@@ -9,8 +9,8 @@ use std::{
 
 use jsonrpc_lite::JsonRpc;
 
-use language::directory::Directory;
 use lsp_types::request::{Request, Shutdown};
+use paths::Directory;
 use rpc::{
     buffer::BufferId,
     core::{CoreNotification, CoreRpc, CoreRpcHandler},
@@ -18,7 +18,7 @@ use rpc::{
     proxy::{ProxyResponse, ProxyRpcHandler},
 };
 
-use crate::plugin::{
+use plugin_host::{
     FetchedVolt, PluginCatalogNotification, PluginCatalogRpcHandler,
     catalog::PluginCatalog,
     install_theme,
@@ -240,7 +240,7 @@ fn serve(answer: Vec<u8>, go_on: impl Fn() + Send + 'static) {
     let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}", server.local_addr().unwrap());
     // SAFETY: the test is alone in its process, and nothing else reads the environment now.
-    unsafe { std::env::set_var(crate::plugin::TEST_REGISTRY, &address) };
+    unsafe { std::env::set_var(plugin_host::TEST_REGISTRY, &address) };
     let at = format!("{address}/archive").into_bytes();
     thread::spawn(move || {
         for client in server.incoming() {
@@ -368,7 +368,7 @@ fn update_and(meanwhile: impl FnOnce(&Proxy)) -> Proxy {
     proxy.proxy.install_volt(proxy.volt.info());
     is_half.recv_timeout(Duration::from_secs(60)).unwrap();
     assert_eq!(proxy.told_within(1), None, "the old one runs");
-    let found = crate::plugin::wasi::find_all_volts(&[]);
+    let found = plugin_host::wasi::find_all_volts(&[]);
     assert_eq!(found.len(), 1, "what is here of the new one is no plugin");
     assert_eq!(installed(&proxy).unwrap().version, "0.1.0");
     meanwhile(&proxy);
@@ -800,7 +800,7 @@ fn starting_two_servers(
             (6600, "answer-one"),
             (6700, "answer-two"),
         ];
-        crate::plugin::test_support::volt_that(
+        plugin_host::test_support::volt_that(
             "wasi_snapshot_preview1",
             1,
             &texts,
@@ -1112,7 +1112,7 @@ fn the_errors_of_a_plugin_go_when_it_stops() {
         );
         let texts = [(5000, errors.as_str())];
         let wasi = "wasi_snapshot_preview1";
-        crate::plugin::test_support::volt_that(wasi, 1, &texts, &then)
+        plugin_host::test_support::volt_that(wasi, 1, &texts, &then)
     });
     let mut left = 0;
     let mut has_stopped = false;
@@ -1371,7 +1371,7 @@ fn an_old_version_that_cannot_be_put_back_is_kept() {
 
     // Windows has long reasons, and what is told is cut.
     let long = std::io::Error::other("long ".repeat(50));
-    let told = reason(&crate::plugin::not_put_back(kept, &long));
+    let told = reason(&plugin_host::not_put_back(kept, &long));
     assert!(told.contains(&format!("{},", kept.display())), "{told}");
 
     // Nor does a later install remove it, as it does with others of that age.

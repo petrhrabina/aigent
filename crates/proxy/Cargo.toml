@@ -12,44 +12,30 @@ name = "proxy"
 path = "src/proxy.rs"
 
 [dependencies]
-anyhow             = { workspace = true }
-clap               = { workspace = true }
-crossbeam-channel  = { workspace = true }
-directories        = { workspace = true }
-flate2             = { workspace = true }
-git2               = { workspace = true }
-globset            = { workspace = true }
-indexmap           = { workspace = true }
-interprocess       = { workspace = true }
-notify             = { workspace = true }
-parking_lot        = { workspace = true }
-regex              = { workspace = true }
-serde              = { workspace = true }
-serde_json         = { workspace = true }
-tar                = { workspace = true }
-tempfile           = { workspace = true }
-toml               = { workspace = true }
-tracing            = { workspace = true }
-tracing-log        = { workspace = true }
-url                = { workspace = true }
-zstd               = { workspace = true }
+anyhow            = { workspace = true }
+clap              = { workspace = true }
+crossbeam-channel = { workspace = true }
+directories       = { workspace = true }
+git2              = { workspace = true }
+indexmap          = { workspace = true }
+interprocess      = { workspace = true }
+notify            = { workspace = true }
+parking_lot       = { workspace = true }
+regex             = { workspace = true }
+tempfile          = { workspace = true }
+tracing           = { workspace = true }
+url               = { workspace = true }
 
 lsp-types = { workspace = true }
-psp-types = { workspace = true }
 
-floem_rope        = { workspace = true }
-buffer            = { workspace = true }
-floem-editor-core = { workspace = true }
-http_client       = { workspace = true }
-language          = { workspace = true }
-pty               = { workspace = true }
-rpc               = { workspace = true }
-
-# proxy specific dependencies
-
-dyn-clone    = "1.0.16"
-walkdir      = "2.4.0"
-jsonrpc-lite = "0.6.0"
+floem_rope  = { workspace = true }
+buffer      = { workspace = true }
+http_client = { workspace = true }
+meta        = { workspace = true }
+paths       = { workspace = true }
+plugin_host = { workspace = true }
+pty         = { workspace = true }
+rpc         = { workspace = true }
 
 # deleting files
 trash = "3.0.6"
@@ -60,26 +46,11 @@ grep-searcher = "0.1"
 grep-matcher  = "0.1"
 grep-regex    = "0.1"
 
-# wasm
-bytes         = "1"
-tokio         = { version = "1", default-features = false }
-wasmtime      = { version = "48", default-features = false, features = [
-    "addr2line",
-    "anyhow",
-    "cranelift",
-    "demangle",
-    "gc",
-    "gc-drc",
-    "parallel-compilation",
-    "runtime",
-    "std",
-    "threads",
-    "wat",
-] }
-wasmtime-wasi = { version = "48", default-features = false, features = ["p0", "p1"] }
+[dev-dependencies]
+# The tests of the catalog run on the dispatcher, so they are here.
+plugin_host = { workspace = true, features = ["test-support"] }
 
-[dependencies.wasi-experimental-http-wasmtime]
-git = "https://github.com/lapce/wasi-experimental-http"
-rev = "167e0f002b4e90656d855ad87eb060344848116c"
-# path = "../../wasi-experimental-http/crates/wasi-experimental-http-wasmtime"
-
+flate2       = { workspace = true }
+jsonrpc-lite = "0.6.0"
+serde_json   = { workspace = true }
+tar          = { workspace = true }

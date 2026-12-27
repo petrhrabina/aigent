@@ -3,7 +3,7 @@ pub mod dap;
 mod given;
 pub mod lsp;
 pub mod psp;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod wasi;
 
@@ -25,7 +25,6 @@ use crossbeam_channel::{Receiver, Sender};
 use dyn_clone::DynClone;
 use flate2::read::GzDecoder;
 use floem_rope::{Rope, RopeDelta};
-use language::directory::Directory;
 use lsp_types::{
     CallHierarchyClientCapabilities, CallHierarchyIncomingCall,
     CallHierarchyIncomingCallsParams, CallHierarchyItem, CallHierarchyPrepareParams,
@@ -69,6 +68,7 @@ use lsp_types::{
     },
 };
 use parking_lot::Mutex;
+use paths::Directory;
 use rpc::{
     RequestId, RpcError,
     core::CoreRpcHandler,
@@ -488,7 +488,7 @@ impl PluginCatalogRpcHandler {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn send_notification<P: Serialize>(
+    pub fn send_notification<P: Serialize>(
         &self,
         plugin_id: Option<PluginId>,
         method: impl Into<Cow<'static, str>>,
@@ -1204,7 +1204,7 @@ impl PluginCatalogRpcHandler {
                     }
                 }
                 Err(err) => {
-                    crate::plugin::psp::log_request_error(&err);
+                    crate::psp::log_request_error(&err);
                 }
             },
         );
@@ -1285,7 +1285,7 @@ impl PluginCatalogRpcHandler {
                     }
                 }
                 Err(err) => {
-                    crate::plugin::psp::log_request_error(&err);
+                    crate::psp::log_request_error(&err);
                 }
             },
         );
@@ -1598,11 +1598,11 @@ pub fn volt_icon(volt: &VoltMetadata) -> Option<Vec<u8>> {
 }
 
 /// The environment variable that names a test's own registry.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub const TEST_REGISTRY: &str = "LAPCE_TEST_REGISTRY";
 
 fn registry() -> String {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Ok(registry) = std::env::var(TEST_REGISTRY) {
         return registry;
     }
