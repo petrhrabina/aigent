@@ -1,0 +1,21 @@
+[package]
+name    = "mermaid"
+version = "0.1.0"
+edition = { workspace = true }
+license = { workspace = true }
+publish = false
+
+[lib]
+path    = "src/mermaid.rs"
+doctest = false
+
+[dependencies]
+# `parity-svg` is the full Mermaid emitter; without it only a restricted
+# subset of each diagram family can be rendered.
+merman      = { version = "0.13.1", features = ["parity-svg"] }
+parking_lot = { workspace = true }
+rustybuzz   = { version = "0.20.1" }
+serde_json  = { workspace = true }
+thiserror   = { workspace = true }
+tracing     = { workspace = true }
+usvg        = { version = "0.46.0" }

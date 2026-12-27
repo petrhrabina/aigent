@@ -1,0 +1,35 @@
+[package]
+name        = "agent_ui"
+description = "Model and floem views of the Agent chat panel"
+version     = "0.1.0"
+edition     = { workspace = true }
+license     = { workspace = true }
+publish     = false
+
+[lib]
+path    = "src/agent_ui.rs"
+doctest = false
+
+[features]
+# Builds the `agent_ui_fake_agent` binary (the scriptable fake agent of the
+# `acp` crate) that this crate's tests talk to. Never enabled in normal builds.
+test-support = ["acp/test-support"]
+
+[dependencies]
+acp               = { path = "../acp" }
+crossbeam-channel = { workspace = true }
+floem             = { workspace = true }
+serde             = { workspace = true, features = ["derive"] }
+serde_json        = { workspace = true }
+tracing           = { workspace = true }
+
+[dev-dependencies]
+# Turns `test-support` on for this crate's own tests and examples, so that a
+# plain `cargo test -p agent_ui` builds the fake agent binary too.
+agent_ui           = { path = ".", features = ["test-support"] }
+tracing-subscriber = { workspace = true }
+
+[[bin]]
+name              = "agent_ui_fake_agent"
+path              = "src/bin/agent_ui_fake_agent.rs"
+required-features = ["test-support"]

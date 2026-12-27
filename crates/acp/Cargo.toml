@@ -1,0 +1,40 @@
+[package]
+name        = "acp"
+description = "Thread-based client for the Agent Client Protocol (ACP)"
+version     = "0.1.0"
+edition     = { workspace = true }
+license     = { workspace = true }
+publish     = false
+
+[lib]
+path    = "src/acp.rs"
+doctest = false
+
+[features]
+# Builds the scriptable fake agent (`acp::fake_agent` and the `fake_acp_agent`
+# binary) that tests use in place of a real agent. Never enabled in normal builds.
+test-support = []
+
+[dependencies]
+crossbeam-channel = { workspace = true }
+parking_lot       = { workspace = true }
+serde             = { workspace = true, features = ["derive"] }
+serde_json        = { workspace = true }
+thiserror         = { workspace = true }
+tracing           = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+# Turns `test-support` on for this crate's own tests and examples, so that a
+# plain `cargo test -p acp` builds and runs the fake agent too.
+acp = { path = ".", features = ["test-support"] }
+# Same revision as the workspace `tracing`; needed for `span::Current` when
+# implementing a collector that records log output in tests.
+tracing-core = { git = "https://github.com/tokio-rs/tracing", rev = "908cc432a5994f6e17c8f36e13c217dc40085704" }
+
+[[bin]]
+name              = "fake_acp_agent"
+path              = "src/bin/fake_acp_agent.rs"
+required-features = ["test-support"]
