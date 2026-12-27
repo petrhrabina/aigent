@@ -1662,7 +1662,7 @@ impl FetchedVolt {
             volt.version
         );
 
-        let resp = crate::get_url(url, None)?;
+        let resp = http_client::get_url(url, None)?;
         if !resp.status().is_success() {
             return Err(anyhow!("can't download plugin"));
         }
@@ -1670,7 +1670,7 @@ impl FetchedVolt {
         // this is the s3 url
         let url = resp.text()?;
 
-        let mut resp = crate::get_url(url, None)?;
+        let mut resp = http_client::get_url(url, None)?;
         if !resp.status().is_success() {
             return Err(anyhow!("can't download plugin"));
         }

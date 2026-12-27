@@ -2515,6 +2515,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "http_client"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "reqwest",
+ "tracing 0.2.0",
+]
+
+[[package]]
 name = "httparse"
 version = "1.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3219,7 +3228,6 @@ dependencies = [
  "hashbrown 0.14.5",
  "itertools 0.12.1",
  "libloading",
- "lsp-types",
  "meta",
  "once_cell",
  "paths",
@@ -4534,6 +4542,7 @@ dependencies = [
  "grep-matcher",
  "grep-regex",
  "grep-searcher",
+ "http_client",
  "ignore",
  "indexmap",
  "interprocess",
@@ -4547,7 +4556,6 @@ dependencies = [
  "polling",
  "psp-types",
  "regex",
- "reqwest",
  "rpc",
  "serde",
  "serde_json",
