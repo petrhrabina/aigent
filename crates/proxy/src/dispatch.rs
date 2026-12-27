@@ -10,8 +10,8 @@ use std::{
     time::Duration,
 };
 
-use alacritty_terminal::{event::WindowSize, event_loop::Msg};
 use anyhow::{Context, Result, anyhow, bail};
+use buffer::{Buffer, Saved, disk, get_mod_time};
 use crossbeam_channel::Sender;
 use floem_rope::{Rope, find::is_multiline_regex};
 use git2::{
@@ -28,6 +28,8 @@ use lsp_types::{
     notification::{Cancel, Notification},
 };
 use parking_lot::Mutex;
+use plugin_host::{PluginCatalogRpcHandler, catalog::PluginCatalog};
+use pty::{Msg, Terminal, TerminalSender, WindowSize};
 use rpc::{
     RequestId, RpcError,
     buffer::BufferId,
@@ -45,11 +47,7 @@ use rpc::{
 };
 
 use crate::{
-    buffer::{Buffer, Saved, get_mod_time},
-    disk,
-    plugin::{PluginCatalogRpcHandler, catalog::PluginCatalog},
     quiet_paths::when_quiet,
-    terminal::{Terminal, TerminalSender},
     watcher::{FileWatcher, Notify, WatchToken},
 };
 

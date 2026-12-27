@@ -11,9 +11,17 @@ use std::collections::BTreeMap;
 /// - 3, domain: one part of the editor each, with its data and its views.
 /// - 4, shell: the window tab, which puts the parts together.
 /// - 5, app: the windows, the start-up and the binary. Only it depends on the shell.
-const LAYERS: [(&str, u8); 20] = [
+const LAYERS: [(&str, u8); 28] = [
+    ("buffer", 0),
+    ("encoding", 0),
+    ("http_client", 0),
     ("language", 0),
+    ("meta", 0),
+    ("paths", 0),
+    ("plugin_host", 0),
     ("proxy", 0),
+    ("pty", 0),
+    ("release_channel", 0),
     ("rpc", 0),
     ("app_types", 1),
     ("find", 1),

@@ -3,6 +3,8 @@ pub mod dap;
 mod given;
 pub mod lsp;
 pub mod psp;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub mod wasi;
 
 use std::{
@@ -23,7 +25,6 @@ use crossbeam_channel::{Receiver, Sender};
 use dyn_clone::DynClone;
 use flate2::read::GzDecoder;
 use floem_rope::{Rope, RopeDelta};
-use language::directory::Directory;
 use lsp_types::{
     CallHierarchyClientCapabilities, CallHierarchyIncomingCall,
     CallHierarchyIncomingCallsParams, CallHierarchyItem, CallHierarchyPrepareParams,
@@ -67,6 +68,7 @@ use lsp_types::{
     },
 };
 use parking_lot::Mutex;
+use paths::Directory;
 use rpc::{
     RequestId, RpcError,
     core::CoreRpcHandler,
@@ -88,7 +90,7 @@ use self::{
     psp::{CloneableCallback, PluginServerRpcHandler, RpcCallback},
     wasi::load_volt,
 };
-use crate::buffer::language_id_from_path;
+use buffer::language_id_from_path;
 
 pub type PluginName = String;
 
@@ -231,7 +233,7 @@ pub enum PluginCatalogNotification {
 
 #[derive(Clone)]
 pub struct PluginCatalogRpcHandler {
-    core_rpc: CoreRpcHandler,
+    pub core_rpc: CoreRpcHandler,
     proxy_rpc: ProxyRpcHandler,
     plugin_tx: Sender<PluginCatalogRpc>,
     plugin_rx: Arc<Mutex<Option<Receiver<PluginCatalogRpc>>>>,
@@ -486,7 +488,7 @@ impl PluginCatalogRpcHandler {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn send_notification<P: Serialize>(
+    pub fn send_notification<P: Serialize>(
         &self,
         plugin_id: Option<PluginId>,
         method: impl Into<Cow<'static, str>>,
@@ -1202,7 +1204,7 @@ impl PluginCatalogRpcHandler {
                     }
                 }
                 Err(err) => {
-                    crate::plugin::psp::log_request_error(&err);
+                    crate::psp::log_request_error(&err);
                 }
             },
         );
@@ -1283,7 +1285,7 @@ impl PluginCatalogRpcHandler {
                     }
                 }
                 Err(err) => {
-                    crate::plugin::psp::log_request_error(&err);
+                    crate::psp::log_request_error(&err);
                 }
             },
         );
@@ -1596,11 +1598,11 @@ pub fn volt_icon(volt: &VoltMetadata) -> Option<Vec<u8>> {
 }
 
 /// The environment variable that names a test's own registry.
-#[cfg(test)]
-const TEST_REGISTRY: &str = "LAPCE_TEST_REGISTRY";
+#[cfg(any(test, feature = "test-support"))]
+pub const TEST_REGISTRY: &str = "LAPCE_TEST_REGISTRY";
 
 fn registry() -> String {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Ok(registry) = std::env::var(TEST_REGISTRY) {
         return registry;
     }
@@ -1646,10 +1648,10 @@ fn say_of_theme(id: &VoltID) -> u64 {
 
 /// A plugin from the registry that is whole, but not in its place yet. Dropped, it is gone.
 pub struct FetchedVolt {
-    id: VoltID,
+    pub id: VoltID,
     /// In the folder of plugins, since a rename stays on one volume. Its name begins with a dot,
     /// which no plugin's does.
-    folder: TempDir,
+    pub folder: TempDir,
 }
 
 impl FetchedVolt {
@@ -1662,7 +1664,7 @@ impl FetchedVolt {
             volt.version
         );
 
-        let resp = crate::get_url(url, None)?;
+        let resp = http_client::get_url(url, None)?;
         if !resp.status().is_success() {
             return Err(anyhow!("can't download plugin"));
         }
@@ -1670,7 +1672,7 @@ impl FetchedVolt {
         // this is the s3 url
         let url = resp.text()?;
 
-        let mut resp = crate::get_url(url, None)?;
+        let mut resp = http_client::get_url(url, None)?;
         if !resp.status().is_success() {
             return Err(anyhow!("can't download plugin"));
         }
@@ -1701,13 +1703,13 @@ impl FetchedVolt {
         Ok(fetched)
     }
 
-    fn new_folder(&self) -> PathBuf {
+    pub fn new_folder(&self) -> PathBuf {
         self.folder.path().join("new")
     }
 
     /// Takes the place of the version that is there, which has been stopped. If it cannot, that
     /// one stays as it is. The caller holds `CHANGES_PLUGINS`.
-    fn put_in_place(self) -> Result<VoltMetadata> {
+    pub fn put_in_place(self) -> Result<VoltMetadata> {
         let place = Directory::plugins_directory()
             .ok_or_else(|| anyhow!("can't get plugin directory"))?
             .join(self.id.to_string());
@@ -1735,7 +1737,7 @@ impl FetchedVolt {
 }
 
 /// The place comes first, as the end of a long message is cut.
-fn not_put_back(kept: &Path, err: &std::io::Error) -> anyhow::Error {
+pub fn not_put_back(kept: &Path, err: &std::io::Error) -> anyhow::Error {
     let kept = kept.display();
     anyhow!("the old version is in {kept}, and cannot be put back: {err}")
 }
@@ -1744,7 +1746,7 @@ const FETCHED: &str = ".install-";
 
 /// Removes what installs have left that a closed Lapce has cut short. One that is younger than a
 /// day can still go on, in another window.
-fn remove_left_installs(plugins: &Path) {
+pub fn remove_left_installs(plugins: &Path) {
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);
     for entry in plugins.read_dir().into_iter().flatten().flatten() {
         let is_old = || {

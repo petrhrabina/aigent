@@ -12,7 +12,6 @@ use anyhow::{Result, anyhow};
 use crossbeam_channel::{Receiver, Sender, select};
 use floem_rope::Rope;
 use jsonrpc_lite::{Id, Params};
-use language::meta;
 use lsp_types::{
     notification::{Initialized, Notification},
     request::{Initialize, Request},
@@ -34,7 +33,9 @@ use super::{
         STOPPED_EARLY, handle_plugin_server_message,
     },
 };
-use crate::{buffer::Buffer, plugin::PluginCatalogRpcHandler};
+use buffer::Buffer;
+
+use crate::PluginCatalogRpcHandler;
 
 const HEADER_CONTENT_LENGTH: &str = "content-length";
 const HEADER_CONTENT_TYPE: &str = "content-type";
@@ -279,7 +280,7 @@ impl LspClient {
                             level,
                             format!("lsp server {server} stopped!"),
                             Some(format!(
-                                "proxy::plugin::lsp::{}::{}::stopped",
+                                "plugin_host::lsp::{}::{}::stopped",
                                 volt_id_closure.author, volt_id_closure.name
                             )),
                         );
@@ -311,7 +312,7 @@ impl LspClient {
                             rpc::core::LogLevel::Trace,
                             line.trim_end().to_string(),
                             Some(format!(
-                                "proxy::plugin::lsp::{}::{}::stderr",
+                                "plugin_host::lsp::{}::{}::stderr",
                                 volt_id_closure.author, volt_id_closure.name
                             )),
                         );

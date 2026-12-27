@@ -2,7 +2,7 @@ use std::{ffi::OsString, path::PathBuf, sync::OnceLock};
 
 use directories::{BaseDirs, ProjectDirs};
 
-use crate::meta::NAME;
+use release_channel::NAME;
 
 /// The environment variable that names a profile folder when `--profile-dir` is not given.
 pub const PROFILE_DIR_VAR: &str = "LAPCE_PROFILE_DIR";
@@ -293,7 +293,7 @@ mod tests {
     #[test]
     fn a_profile_folder_holds_every_lapce_directory() {
         in_child(
-            "directory::tests::every_directory_is_under_the_profile_flag",
+            "tests::every_directory_is_under_the_profile_flag",
             FLAG_TEST_DIR,
         );
     }
@@ -301,7 +301,7 @@ mod tests {
     #[test]
     fn the_profile_variable_holds_every_lapce_directory() {
         in_child(
-            "directory::tests::every_directory_is_under_the_profile_variable",
+            "tests::every_directory_is_under_the_profile_variable",
             PROFILE_DIR_VAR,
         );
     }

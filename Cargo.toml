@@ -13,25 +13,33 @@ publish      = false
 
 [workspace.dependencies]
 # workspace member crates
-app_types     = { path = "crates/app_types" }
-command       = { path = "crates/command" }
-common        = { path = "crates/common" }
-completion    = { path = "crates/completion" }
-db            = { path = "crates/db" }
-debugger      = { path = "crates/debugger" }
-editor        = { path = "crates/editor" }
-find          = { path = "crates/find" }
-keypress      = { path = "crates/keypress" }
-language      = { path = "crates/language" }
-proxy         = { path = "crates/proxy" }
-rpc           = { path = "crates/rpc" }
-settings      = { path = "crates/settings" }
-terminal      = { path = "crates/terminal" }
-terminal_view = { path = "crates/terminal_view" }
-text_util     = { path = "crates/text_util" }
-ui            = { path = "crates/ui" }
-update        = { path = "crates/update" }
-workbench     = { path = "crates/workbench" }
+app_types       = { path = "crates/app_types" }
+buffer          = { path = "crates/buffer" }
+command         = { path = "crates/command" }
+common          = { path = "crates/common" }
+completion      = { path = "crates/completion" }
+db              = { path = "crates/db" }
+debugger        = { path = "crates/debugger" }
+editor          = { path = "crates/editor" }
+encoding        = { path = "crates/encoding" }
+find            = { path = "crates/find" }
+http_client     = { path = "crates/http_client" }
+keypress        = { path = "crates/keypress" }
+language        = { path = "crates/language" }
+meta            = { path = "crates/meta" }
+paths           = { path = "crates/paths" }
+plugin_host     = { path = "crates/plugin_host" }
+proxy           = { path = "crates/proxy" }
+pty             = { path = "crates/pty" }
+release_channel = { path = "crates/release_channel" }
+rpc             = { path = "crates/rpc" }
+settings        = { path = "crates/settings" }
+terminal        = { path = "crates/terminal" }
+terminal_view   = { path = "crates/terminal_view" }
+text_util       = { path = "crates/text_util" }
+ui              = { path = "crates/ui" }
+update          = { path = "crates/update" }
+workbench       = { path = "crates/workbench" }
 
 # external crates
 anyhow            = { version = "1.0" }

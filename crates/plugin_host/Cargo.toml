@@ -1,0 +1,73 @@
+[package]
+name         = "plugin_host"
+description  = "The plugins of Lapce: their catalog, their WASI runtime, and the language servers and debuggers they start"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "plugin_host"
+path = "src/plugin_host.rs"
+
+[dependencies]
+anyhow            = { workspace = true }
+crossbeam-channel = { workspace = true }
+flate2            = { workspace = true }
+globset           = { workspace = true }
+parking_lot       = { workspace = true }
+serde             = { workspace = true }
+serde_json        = { workspace = true }
+tar               = { workspace = true }
+tempfile          = { workspace = true }
+toml              = { workspace = true }
+tracing           = { workspace = true }
+tracing-log       = { workspace = true }
+url               = { workspace = true }
+zstd              = { workspace = true }
+
+lsp-types = { workspace = true }
+psp-types = { workspace = true }
+
+floem_rope        = { workspace = true }
+floem-editor-core = { workspace = true }
+buffer            = { workspace = true }
+encoding          = { workspace = true }
+http_client       = { workspace = true }
+meta              = { workspace = true }
+paths             = { workspace = true }
+rpc               = { workspace = true }
+
+dyn-clone    = "1.0.16"
+walkdir      = "2.4.0"
+jsonrpc-lite = "0.6.0"
+
+# wasm
+bytes         = "1"
+tokio         = { version = "1", default-features = false }
+wasmtime      = { version = "48", default-features = false, features = [
+    "addr2line",
+    "anyhow",
+    "cranelift",
+    "demangle",
+    "gc",
+    "gc-drc",
+    "parallel-compilation",
+    "runtime",
+    "std",
+    "threads",
+    "wat",
+] }
+wasmtime-wasi = { version = "48", default-features = false, features = ["p0", "p1"] }
+
+[dependencies.wasi-experimental-http-wasmtime]
+git = "https://github.com/lapce/wasi-experimental-http"
+rev = "167e0f002b4e90656d855ad87eb060344848116c"
+# path = "../../wasi-experimental-http/crates/wasi-experimental-http-wasmtime"
+
+[features]
+default      = []
+# Lets the tests of `proxy`, which run the catalog on its dispatcher, reach what the tests here do.
+test-support = []

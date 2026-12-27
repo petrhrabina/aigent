@@ -8,11 +8,12 @@ use std::{
     time::Duration,
 };
 
+// What the one that owns a terminal sends it, for it to need no dependency of its own for them.
 use alacritty_terminal::{
-    event::{OnResize, WindowSize},
-    event_loop::Msg,
+    event::OnResize,
     tty::{self, EventedPty, EventedReadWrite, Options, Shell, setup_env},
 };
+pub use alacritty_terminal::{event::WindowSize, event_loop::Msg};
 use anyhow::Result;
 use crossbeam_channel::{Receiver, Sender};
 use directories::BaseDirs;
@@ -59,8 +60,8 @@ impl TerminalSender {
 
 pub struct Terminal {
     term_id: TermId,
-    pub(crate) poller: Arc<polling::Poller>,
-    pub(crate) pty: alacritty_terminal::tty::Pty,
+    pub poller: Arc<polling::Poller>,
+    pub pty: alacritty_terminal::tty::Pty,
     rx: Receiver<Msg>,
     pub tx: Sender<Msg>,
 }

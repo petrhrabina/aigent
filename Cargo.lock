@@ -447,6 +447,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "buffer"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "encoding",
+ "floem-editor-core",
+ "floem_rope",
+ "lsp-types",
+ "rpc",
+ "serde_json",
+ "sha2 0.10.8",
+ "tempfile",
+ "tracing 0.2.0",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1575,6 +1591,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 
 [[package]]
+name = "encoding"
+version = "0.4.6"
+dependencies = [
+ "floem-editor-core",
+ "lsp-types",
+]
+
+[[package]]
 name = "encoding_rs"
 version = "0.8.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2647,6 +2671,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "http_client"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "reqwest",
+ "tracing 0.2.0",
+]
+
+[[package]]
 name = "httparse"
 version = "1.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3363,24 +3396,22 @@ name = "language"
 version = "0.4.6"
 dependencies = [
  "ahash",
- "anyhow",
  "arc-swap",
- "directories",
+ "encoding",
  "floem-editor-core",
  "floem_rope",
- "git2",
  "hashbrown 0.14.5",
  "itertools 0.12.1",
  "libloading",
- "lsp-types",
+ "meta",
  "once_cell",
+ "paths",
  "regex",
  "remain",
  "rpc",
  "slotmap",
  "strum",
  "strum_macros",
- "tempfile",
  "thiserror 1.0.69",
  "tracing 0.2.0",
  "tree-sitter",
@@ -3661,6 +3692,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "meta"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "git2",
+ "release_channel",
 ]
 
 [[package]]
@@ -4407,6 +4447,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8835116a5c179084a830efb3adc117ab007512b535bc1a21c991d3b32a6b44dd"
 
 [[package]]
+name = "paths"
+version = "0.4.6"
+dependencies = [
+ "directories",
+ "release_channel",
+ "tempfile",
+ "tracing 0.2.0",
+]
+
+[[package]]
 name = "peniko"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4519,6 +4569,44 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "38f6d39893cca0701371e3c27294f09797214b86f1fb951b89ade8ec04e2abab"
 dependencies = [
  "plotters-backend",
+]
+
+[[package]]
+name = "plugin_host"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "buffer",
+ "bytes",
+ "crossbeam-channel",
+ "dyn-clone",
+ "encoding",
+ "flate2",
+ "floem-editor-core",
+ "floem_rope",
+ "globset",
+ "http_client",
+ "jsonrpc-lite",
+ "lsp-types",
+ "meta",
+ "parking_lot",
+ "paths",
+ "psp-types",
+ "rpc",
+ "serde",
+ "serde_json",
+ "tar",
+ "tempfile",
+ "tokio",
+ "toml 0.5.9",
+ "tracing 0.2.0",
+ "tracing-log",
+ "url",
+ "walkdir",
+ "wasi-experimental-http-wasmtime",
+ "wasmtime",
+ "wasmtime-wasi",
+ "zstd",
 ]
 
 [[package]]
@@ -4643,52 +4731,37 @@ checksum = "45f10e75d83c7aec79a6aa46f897075890e156b105eebe51cfa0abce51af025f"
 name = "proxy"
 version = "0.4.6"
 dependencies = [
- "alacritty_terminal",
  "anyhow",
- "bytes",
+ "buffer",
  "clap",
  "crossbeam-channel",
  "directories",
- "dyn-clone",
  "flate2",
- "floem-editor-core",
  "floem_rope",
  "git2",
- "globset",
  "grep-matcher",
  "grep-regex",
  "grep-searcher",
+ "http_client",
  "ignore",
  "indexmap",
  "interprocess",
  "jsonrpc-lite",
- "language",
- "libc",
- "locale_config",
  "lsp-types",
+ "meta",
  "notify",
  "parking_lot",
- "polling",
- "psp-types",
+ "paths",
+ "plugin_host",
+ "pty",
  "regex",
- "reqwest",
  "rpc",
- "serde",
  "serde_json",
- "sha2 0.10.8",
  "tar",
  "tempfile",
- "tokio",
- "toml 1.1.8+spec-1.1.0",
  "tracing 0.2.0",
- "tracing-log",
  "trash",
  "url",
- "walkdir",
- "wasi-experimental-http-wasmtime",
- "wasmtime",
- "wasmtime-wasi",
- "zstd",
 ]
 
 [[package]]
@@ -4699,6 +4772,21 @@ dependencies = [
  "lsp-types",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "pty"
+version = "0.4.6"
+dependencies = [
+ "alacritty_terminal",
+ "anyhow",
+ "crossbeam-channel",
+ "directories",
+ "libc",
+ "locale_config",
+ "polling",
+ "rpc",
+ "tracing 0.2.0",
 ]
 
 [[package]]
@@ -5008,6 +5096,13 @@ name = "regex-syntax"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c08c74e62047bb2de4ff487b251e4a92e24f48745648451635cec7d591162d9f"
+
+[[package]]
+name = "release_channel"
+version = "0.4.6"
+dependencies = [
+ "strum_macros",
+]
 
 [[package]]
 name = "remain"

@@ -12,7 +12,6 @@ name = "language"
 path = "src/language.rs"
 
 [dependencies]
-directories  = { workspace = true }
 itertools    = { workspace = true }
 once_cell    = { workspace = true }
 strum        = { workspace = true }
@@ -21,10 +20,12 @@ thiserror    = { workspace = true }
 tracing      = { workspace = true }
 regex        = { workspace = true }
 
-lsp-types         = { workspace = true }
 floem_rope        = { workspace = true }
-rpc         = { workspace = true }
+rpc               = { workspace = true }
 floem-editor-core = { workspace = true }
+encoding          = { workspace = true }
+meta              = { workspace = true }
+paths             = { workspace = true }
 
 libloading  = "0.8.1"
 slotmap     = "1.0"
@@ -36,16 +37,9 @@ hashbrown   = { workspace = true, features = ["raw"] }
 
 
 [dev-dependencies]
-tempfile         = { workspace = true }
 tree-sitter-json = "0.21.0"
 
 [features]
 default      = []
-portable     = []
-distribution = []
-
-[build-dependencies]
-anyhow = { workspace = true }
-
-[target.'cfg(not(target_os = "linux"))'.build-dependencies]
-git2 = { workspace = true }
+portable     = ["paths/portable"]
+distribution = ["meta/distribution"]
