@@ -68,11 +68,23 @@ jobs:
       - name: Check how the code is divided into crates and modules
         run: task lint:xtask lint:structure lint:deps
 
-  linux:
-    name: Build, unit tests and UI tests (Linux)
+  # The UI tests take most of the time, so they are divided among machines. `0/4` runs none of
+  # them, and then the command runs all other tests.
+  linux-tests:
+    name: ${{ matrix.name }} (Linux)
     if: github.event.pull_request.draft != true
+    strategy:
+      # A failure in one part must not hide those in the others.
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Unit tests, shard: 0/4 }
+          - { name: UI tests 1, shard: 1/4, only: --test app }
+          - { name: UI tests 2, shard: 2/4, only: --test app }
+          - { name: UI tests 3, shard: 3/4, only: --test app }
+          - { name: UI tests 4, shard: 4/4, only: --test app }
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -99,10 +111,24 @@ jobs:
 
       # The tests build with `test-support`; this checks that Lapce compiles without it.
       - name: Check the build without the test features
+        if: matrix.shard == '0/4'
         run: cargo check -p lapce -p proxy --profile ci --frozen
 
       - name: Run tests
-        run: cargo test --profile ci --workspace --frozen --features lapce/test-support
+        env:
+          LAPCE_TEST_SHARD: ${{ matrix.shard }}
+        run: cargo test --profile ci --workspace --frozen --features lapce/test-support ${{ matrix.only }}
+
+  # The check that `main` requires: one name, however many machines there are.
+  linux:
+    name: Build, unit tests and UI tests (Linux)
+    needs: linux-tests
+    if: always() && github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: All parts have passed
+        run: test "${{ needs.linux-tests.result }}" = success
 
   macos:
     name: UI tests (macOS)
