@@ -42,16 +42,12 @@ use super::{
     diff_scroll::DiffScroll,
     view::MIN_WRAPPED_WIDTH,
 };
-use crate::{
-    config::{color::LapceColor, icon::LapceIcons},
-    doc::Doc,
-    id::{DiffEditorId, EditorTabId},
-    keyed_stack::keyed_stack,
-    main_split::Editors,
-    wave::wave_box,
-    window_tab::CommonData,
-};
+use crate::{doc::Doc, editors::Editors};
+use app_types::id::{DiffEditorId, EditorTabId};
 pub use app_types::session::DiffEditorInfo;
+use common::CommonData;
+use settings::{color::LapceColor, icon::LapceIcons};
+use ui::{keyed_stack::keyed_stack, wave::wave_box};
 
 /// What an editor knows of the diff it is a side of.
 #[derive(Clone)]
@@ -651,7 +647,7 @@ pub fn diff_show_more_section_view(diff: &DiffEditorData) -> impl View + use<> {
             ))
             .on_event(listener::PointerWheel, {
                 let right_text = right_text.clone();
-                move |cx, _| crate::pointer::wheel_to_text(cx, &right_text)
+                move |cx, _| ui::pointer::wheel_to_text(cx, &right_text)
             })
             .style(move |s| {
                 let line_height = config.get().editor.line_height();

@@ -32,15 +32,13 @@ use language::{
     selection::Selection,
 };
 
-use crate::{
-    config::{LapceConfig, color::LapceColor},
-    doc::Doc,
-    editor::{DocSignal, EditorData, view::editor_style},
+use crate::{DocSignal, EditorData, doc::Doc, editors::Editors, view::editor_style};
+use common::CommonData;
+use keypress::KeyPressFocus;
+use settings::{LapceConfig, color::LapceColor};
+use ui::{
     focus_target::{FocusTarget, navigable},
-    keypress::KeyPressFocus,
-    main_split::Editors,
     measure::set_measure,
-    window_tab::CommonData,
 };
 
 prop_extractor! {

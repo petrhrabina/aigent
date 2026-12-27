@@ -6,7 +6,8 @@ use floem::{
     views::{Decorators, Label, RichText, Scroll, Stack},
 };
 
-use crate::{config::color::LapceColor, editor::EditorData};
+use crate::EditorData;
+use settings::color::LapceColor;
 
 pub fn text_area(
     editor: EditorData,

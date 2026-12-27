@@ -53,7 +53,7 @@ use rpc::{
 use serde_json::Value;
 use tracing::{Level, debug, error, event};
 
-use crate::editor::completion::CompletionDataExt;
+use crate::editor::completion_ext::CompletionDataExt;
 use crate::editor_ext::EditorDataExt;
 use crate::main_split::SplitInfoExt;
 use crate::{

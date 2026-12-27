@@ -19,6 +19,7 @@ common     = { path = "crates/common" }
 completion = { path = "crates/completion" }
 db         = { path = "crates/db" }
 debugger   = { path = "crates/debugger" }
+editor     = { path = "crates/editor" }
 find       = { path = "crates/find" }
 keypress   = { path = "crates/keypress" }
 language   = { path = "crates/language" }

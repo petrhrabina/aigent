@@ -8,11 +8,9 @@ use rpc::disk::DiskStamp;
 use tracing::{Level, event};
 
 use super::EditorData;
-use crate::{
-    doc::Doc,
-    id::{DiffEditorId, EditorTabId},
-    window_tab::CommonData,
-};
+use crate::doc::Doc;
+use app_types::id::{DiffEditorId, EditorTabId};
+use common::CommonData;
 
 /// All the editors in a main split
 #[derive(Clone, Copy)]

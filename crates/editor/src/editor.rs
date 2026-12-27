@@ -61,7 +61,7 @@ use lsp_types::{
 use rpc::{RpcError, disk::Overwrite, plugin::PluginId, proxy::ProxyResponse};
 use view::StickyHeaderInfo;
 
-use self::completion::{
+use self::completion_ext::{
     CompletionDataExt, InlineCompletionDataExt, InlineCompletionItemExt,
 };
 use self::{
@@ -70,39 +70,49 @@ use self::{
     location::{EditorLocation, EditorPosition},
 };
 use crate::{
-    command::{CommandKind, InternalCommand, LapceCommand, LapceWorkbenchCommand},
-    completion::CompletionStatus,
-    config::{LapceConfig, editor::WrapStyle},
-    db::LapceDb,
     doc::{
         AfterSave, Doc, DocContent, DocumentHighlight, SaveBy, hold_within,
         replaces_all,
     },
-    editor_tab::EditorTabChild,
-    find::Find,
-    fuzzy::Letters,
-    id::{DiffEditorId, EditorTabId},
-    inline_completion::{InlineCompletionItem, InlineCompletionStatus},
-    keypress::{KeyPressFocus, condition::Condition},
-    lsp::path_from_url,
-    main_split::{Editors, SplitDirection, SplitMoveDirection},
-    snippet::Snippet,
-    tracing::*,
-    window_tab::{CommonData, Focus},
+    editors::Editors,
 };
+use app_types::{
+    editor_tab::EditorTabChild,
+    focus::Focus,
+    id::{DiffEditorId, EditorTabId},
+    lsp::path_from_url,
+    split::{SplitDirection, SplitMoveDirection},
+    tracing::*,
+};
+use command::{CommandKind, InternalCommand, LapceCommand, LapceWorkbenchCommand};
+use common::CommonData;
+use completion::{
+    CompletionStatus,
+    inline_completion::{InlineCompletionItem, InlineCompletionStatus},
+};
+use db::LapceDb;
+use find::Find;
 use first_line::FirstLine;
+use keypress::{KeyPressFocus, condition::Condition};
+use settings::{LapceConfig, editor::WrapStyle};
+use text_util::{fuzzy::Letters, snippet::Snippet};
 
-pub mod completion;
+pub mod completion_ext;
+pub mod diagnostics;
 pub mod diff;
 pub mod diff_counts;
 pub mod diff_lines;
 pub mod diff_rows;
 pub mod diff_scroll;
+pub mod doc;
 pub mod editors;
 pub mod first_line;
 pub mod gutter;
+pub mod history;
 pub use app_types::{editor_location as location, session::EditorInfo};
 pub mod symbol;
+pub mod text_area;
+pub mod text_input;
 pub mod view;
 
 #[derive(Clone, Debug)]
@@ -3454,7 +3464,7 @@ impl KeyPressFocus for EditorData {
     #[instrument]
     fn run_command(
         &self,
-        command: &crate::command::LapceCommand,
+        command: &command::LapceCommand,
         count: Option<usize>,
         mods: Modifiers,
     ) -> CommandExecuted {
@@ -3488,13 +3498,13 @@ impl KeyPressFocus for EditorData {
         }
 
         match &command.kind {
-            crate::command::CommandKind::Workbench(_) => CommandExecuted::No,
-            crate::command::CommandKind::Edit(cmd) => self.run_edit_command(cmd),
-            crate::command::CommandKind::Move(cmd) => {
+            command::CommandKind::Workbench(_) => CommandExecuted::No,
+            command::CommandKind::Edit(cmd) => self.run_edit_command(cmd),
+            command::CommandKind::Move(cmd) => {
                 let movement = cmd.to_movement(count);
                 self.run_move_command(&movement, count, mods)
             }
-            crate::command::CommandKind::Scroll(cmd) => {
+            command::CommandKind::Scroll(cmd) => {
                 if self
                     .doc()
                     .content
@@ -3504,7 +3514,7 @@ impl KeyPressFocus for EditorData {
                 }
                 self.run_scroll_command(cmd, count, mods)
             }
-            crate::command::CommandKind::Focus(cmd) => {
+            command::CommandKind::Focus(cmd) => {
                 if self
                     .doc()
                     .content
@@ -3514,10 +3524,10 @@ impl KeyPressFocus for EditorData {
                 }
                 self.run_focus_command(cmd, count, mods)
             }
-            crate::command::CommandKind::MotionMode(cmd) => {
+            command::CommandKind::MotionMode(cmd) => {
                 self.run_motion_mode_command(cmd, count)
             }
-            crate::command::CommandKind::MultiSelection(cmd) => {
+            command::CommandKind::MultiSelection(cmd) => {
                 self.run_multi_selection_command(cmd)
             }
         }

@@ -78,24 +78,22 @@ use rpc::{
 };
 use smallvec::SmallVec;
 
-use crate::editor::completion::InlineCompletionDataExt;
+use crate::completion_ext::InlineCompletionDataExt;
 use crate::{
-    alert::AlertButton,
-    command::{CommandKind, InternalCommand, LapceCommand},
-    completion::{CompletionData, CompletionStatus},
-    config::{LapceConfig, color::LapceColor},
+    EditorData, compute_screen_lines,
     diagnostics::{DiagnosticData, Diagnostics, EditorDiagnostic},
-    editor::{EditorData, compute_screen_lines, gutter::FoldingRanges},
-    find::{Find, FindProgress, FindResult},
+    editors::Editors,
+    gutter::FoldingRanges,
     history::DocumentHistory,
-    keypress::KeyPressFocus,
-    main_split::Editors,
-    panel::{
-        document_symbol::{SymbolData, SymbolInformationItemData},
-        kind::PanelKind,
-    },
-    window_tab::{CommonData, Focus},
+    symbol::{SymbolData, SymbolInformationItemData},
 };
+use app_types::{alert::AlertButton, focus::Focus, panel::kind::PanelKind};
+use command::{CommandKind, InternalCommand, LapceCommand};
+use common::CommonData;
+use completion::{CompletionData, CompletionStatus};
+use find::{Find, FindProgress, FindResult};
+use keypress::KeyPressFocus;
+use settings::{LapceConfig, color::LapceColor};
 
 /// The offsets on `line`, to compare the many places of a file with. The end of the text is on the
 /// last one.
@@ -1496,7 +1494,7 @@ impl Doc {
         //                     .unwrap_or_default()
         //                     .into_iter()
         //                     .map(|x| {
-        //                         crate::editor::gutter::FoldingRange::from_lsp(x)
+        //                         crate::gutter::FoldingRange::from_lsp(x)
         //                     })
         //                     .sorted_by(|x, y| x.start.line.cmp(&y.start.line))
         //                     .collect();

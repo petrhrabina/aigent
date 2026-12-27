@@ -135,7 +135,7 @@ impl Index {
         found: &mut Vec<usize>,
     ) {
         #[cfg(feature = "test-support")]
-        crate::test_support::count_a_diagnostic_looked_at();
+        count_a_diagnostic_looked_at();
         if below.start >= started || self.furthest[node] < Some(offset) {
             return;
         }
@@ -147,6 +147,21 @@ impl Index {
         self.find(2 * node, below.start..middle, started, offset, found);
         self.find(2 * node + 1, middle..below.end, started, offset, found);
     }
+}
+
+#[cfg(feature = "test-support")]
+static DIAGNOSTICS_LOOKED_AT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(feature = "test-support")]
+fn count_a_diagnostic_looked_at() {
+    DIAGNOSTICS_LOOKED_AT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// How many diagnostics Lapce has looked at to find those of a line, since it started.
+#[cfg(feature = "test-support")]
+pub fn diagnostics_looked_at() -> usize {
+    DIAGNOSTICS_LOOKED_AT.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 #[cfg(test)]

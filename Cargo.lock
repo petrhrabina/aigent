@@ -1514,6 +1514,37 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "545b22097d44f8a9581187cdf93de7a71e4722bf51200cfaba810865b49a495d"
 
 [[package]]
+name = "editor"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "app_types",
+ "command",
+ "common",
+ "completion",
+ "crossbeam-channel",
+ "db",
+ "find",
+ "floem",
+ "floem_rope",
+ "im",
+ "itertools 0.12.1",
+ "keypress",
+ "language",
+ "lsp-types",
+ "nucleo",
+ "once_cell",
+ "rayon",
+ "rpc",
+ "serde",
+ "settings",
+ "smallvec",
+ "text_util",
+ "tracing 0.2.0",
+ "ui",
+]
+
+[[package]]
 name = "educe"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3379,6 +3410,7 @@ dependencies = [
  "db",
  "debugger",
  "dmg",
+ "editor",
  "find",
  "flate2",
  "floem",

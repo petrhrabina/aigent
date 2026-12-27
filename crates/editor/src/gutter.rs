@@ -11,7 +11,7 @@ use language::{buffer::rope_text::RopeText, mode::Mode};
 use serde::{Deserialize, Serialize};
 
 use super::{EditorData, view::changes_colors_screen};
-use crate::config::{LapceConfig, color::LapceColor};
+use settings::{LapceConfig, color::LapceColor};
 
 pub struct EditorGutterView {
     id: ViewId,
@@ -227,7 +227,7 @@ impl FoldingRanges {
                 continue;
             }
             if item.status.is_folded() {
-                range.push(crate::editor::gutter::FoldedRange {
+                range.push(crate::gutter::FoldedRange {
                     start: item.start,
                     end: item.end,
                 });

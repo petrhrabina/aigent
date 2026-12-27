@@ -1,6 +1,6 @@
-use crate::viewport::OnViewport;
 use floem::style::CustomStylable;
 use std::{cell::Cell, cmp, path::PathBuf, rc::Rc, sync::Arc};
+use ui::viewport::OnViewport;
 
 use floem::{
     ParentView, Renderer, View, ViewId,
@@ -46,16 +46,14 @@ use language::{
 };
 
 use super::{DocSignal, EditorData, first_line::keep_first_line};
-use crate::{
-    app::clickable_icon,
-    command::InternalCommand,
-    config::{LapceConfig, color::LapceColor, editor::WrapStyle, icon::LapceIcons},
-    doc::DocContent,
-    focus_target::FocusTarget,
-    keyed_stack::keyed_stack,
-    text_input::TextInputBuilder,
-    window_tab::Focus,
-    workspace::LapceWorkspace,
+use crate::{doc::DocContent, text_input::TextInputBuilder};
+use app_types::{focus::Focus, workspace::LapceWorkspace};
+use command::InternalCommand;
+use settings::{
+    LapceConfig, color::LapceColor, editor::WrapStyle, icon::LapceIcons,
+};
+use ui::{
+    focus_target::FocusTarget, keyed_stack::keyed_stack, widgets::clickable_icon,
 };
 
 #[derive(Clone, Debug, Default)]
@@ -308,7 +306,7 @@ pub fn editor_view(
                 id.request_layout();
             }
         });
-        crate::measure::set_measure(
+        ui::measure::set_measure(
             id,
             move |known, available| {
                 // The first time it is the view's height, and then, for the content's place in
@@ -1556,7 +1554,7 @@ pub fn editor_content(
 
         editor_content_view
             .on_event_cont(listener::PointerDown, move |cx, event| {
-                crate::pointer::capture_pointer(cx, event);
+                ui::pointer::capture_pointer(cx, event);
                 e_data.get_untracked().pointer_down(event);
             })
             .on_event_stop(listener::PointerMove, move |_, event| {
@@ -2184,7 +2182,7 @@ mod tests {
     };
 
     use super::{cancel_when_inactive, set_sticky_header_height};
-    use crate::listener::Listener;
+    use app_types::listener::Listener;
 
     /// A window whose one view takes its height from `height`, as the sticky header does, with
     /// its first passes settled and counted.

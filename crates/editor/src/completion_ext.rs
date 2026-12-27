@@ -13,7 +13,8 @@ use language::{buffer::rope_text::RopeText, selection::Selection};
 use lsp_types::InsertTextFormat;
 
 use super::EditorData;
-use crate::{config::LapceConfig, doc::Doc};
+use crate::doc::Doc;
+use settings::LapceConfig;
 
 pub trait CompletionDataExt {
     /// Update the completion lens of the document with the active completion item.  

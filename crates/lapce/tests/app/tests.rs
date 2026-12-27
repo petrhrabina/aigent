@@ -9110,14 +9110,14 @@ fn a_server_that_exits_early_leaves_lapce_running_and_is_logged() {
 }
 
 /// Where the editor's sticky-header effect is created, as floem names an effect's site: the
-/// `Effect::new` before the first call of `get_sticky_header_info` in `editor/view.rs`.
+/// `Effect::new` before the first call of `get_sticky_header_info` in the editor crate's `view.rs`.
 fn sticky_header_effect_site() -> String {
-    const SOURCE: &str = include_str!("../../src/editor/view.rs");
+    const SOURCE: &str = include_str!("../../../editor/src/view.rs");
     let lines: Vec<&str> = SOURCE.lines().collect();
     let call = lines
         .iter()
         .position(|line| line.contains("get_sticky_header_info("))
-        .expect("editor/view.rs calls get_sticky_header_info");
+        .expect("the editor crate's view.rs calls get_sticky_header_info");
     let (index, line) = lines[..call]
         .iter()
         .enumerate()
@@ -9125,7 +9125,7 @@ fn sticky_header_effect_site() -> String {
         .find(|(_, line)| line.contains("Effect::new("))
         .expect("the call is inside an effect");
     let column = line.find("Effect::new(").unwrap() + 1;
-    format!("crates/lapce/src/editor/view.rs:{}:{column}", index + 1)
+    format!("crates/editor/src/view.rs:{}:{column}", index + 1)
 }
 
 /// A plain-text file has no sticky lines, so its sticky header height stays 0. Opening the file
