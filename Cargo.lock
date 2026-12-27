@@ -3200,15 +3200,36 @@ dependencies = [
 ]
 
 [[package]]
-name = "lapce"
+name = "language"
 version = "0.4.6"
 dependencies = [
- "lapce-app",
- "winresource",
+ "ahash",
+ "anyhow",
+ "arc-swap",
+ "directories",
+ "floem-editor-core",
+ "floem_rope",
+ "git2",
+ "hashbrown 0.14.5",
+ "itertools 0.12.1",
+ "libloading",
+ "lsp-types",
+ "once_cell",
+ "regex",
+ "remain",
+ "rpc",
+ "slotmap",
+ "strum",
+ "strum_macros",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tracing 0.2.0",
+ "tree-sitter",
+ "tree-sitter-json",
 ]
 
 [[package]]
-name = "lapce-app"
+name = "lapce"
 version = "0.4.6"
 dependencies = [
  "Inflector",
@@ -3235,9 +3256,7 @@ dependencies = [
  "indexmap",
  "interprocess",
  "itertools 0.12.1",
- "lapce-core",
- "lapce-proxy",
- "lapce-rpc",
+ "language",
  "libc",
  "lsp-types",
  "notify",
@@ -3247,10 +3266,12 @@ dependencies = [
  "parking_lot",
  "percent-encoding",
  "png",
+ "proxy",
  "pulldown-cmark",
  "rayon",
  "regex",
  "reqwest",
+ "rpc",
  "semver",
  "serde",
  "serde_json",
@@ -3273,106 +3294,9 @@ dependencies = [
  "url",
  "windows-sys 0.61.2",
  "winit",
+ "winresource",
  "zip",
  "zstd",
-]
-
-[[package]]
-name = "lapce-core"
-version = "0.4.6"
-dependencies = [
- "ahash",
- "anyhow",
- "arc-swap",
- "directories",
- "floem-editor-core",
- "floem_rope",
- "git2",
- "hashbrown 0.14.5",
- "itertools 0.12.1",
- "lapce-rpc",
- "libloading",
- "lsp-types",
- "once_cell",
- "regex",
- "remain",
- "slotmap",
- "strum",
- "strum_macros",
- "tempfile",
- "thiserror 1.0.69",
- "tracing 0.2.0",
- "tree-sitter",
- "tree-sitter-json",
-]
-
-[[package]]
-name = "lapce-proxy"
-version = "0.4.6"
-dependencies = [
- "alacritty_terminal",
- "anyhow",
- "bytes",
- "clap",
- "crossbeam-channel",
- "directories",
- "dyn-clone",
- "flate2",
- "floem-editor-core",
- "floem_rope",
- "git2",
- "globset",
- "grep-matcher",
- "grep-regex",
- "grep-searcher",
- "ignore",
- "indexmap",
- "interprocess",
- "jsonrpc-lite",
- "lapce-core",
- "lapce-rpc",
- "libc",
- "locale_config",
- "lsp-types",
- "notify",
- "parking_lot",
- "polling",
- "psp-types",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.10.8",
- "tar",
- "tempfile",
- "tokio",
- "toml 1.1.8+spec-1.1.0",
- "tracing 0.2.0",
- "tracing-log",
- "trash",
- "url",
- "walkdir",
- "wasi-experimental-http-wasmtime",
- "wasmtime",
- "wasmtime-wasi",
- "zstd",
-]
-
-[[package]]
-name = "lapce-rpc"
-version = "0.4.6"
-dependencies = [
- "anyhow",
- "crossbeam-channel",
- "floem_rope",
- "human-sort",
- "indexmap",
- "lsp-types",
- "parking_lot",
- "serde",
- "serde_json",
- "tracing 0.2.0",
- "url",
 ]
 
 [[package]]
@@ -4566,6 +4490,58 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "45f10e75d83c7aec79a6aa46f897075890e156b105eebe51cfa0abce51af025f"
 
 [[package]]
+name = "proxy"
+version = "0.4.6"
+dependencies = [
+ "alacritty_terminal",
+ "anyhow",
+ "bytes",
+ "clap",
+ "crossbeam-channel",
+ "directories",
+ "dyn-clone",
+ "flate2",
+ "floem-editor-core",
+ "floem_rope",
+ "git2",
+ "globset",
+ "grep-matcher",
+ "grep-regex",
+ "grep-searcher",
+ "ignore",
+ "indexmap",
+ "interprocess",
+ "jsonrpc-lite",
+ "language",
+ "libc",
+ "locale_config",
+ "lsp-types",
+ "notify",
+ "parking_lot",
+ "polling",
+ "psp-types",
+ "regex",
+ "reqwest",
+ "rpc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.8",
+ "tar",
+ "tempfile",
+ "tokio",
+ "toml 1.1.8+spec-1.1.0",
+ "tracing 0.2.0",
+ "tracing-log",
+ "trash",
+ "url",
+ "walkdir",
+ "wasi-experimental-http-wasmtime",
+ "wasmtime",
+ "wasmtime-wasi",
+ "zstd",
+]
+
+[[package]]
 name = "psp-types"
 version = "0.1.0"
 source = "git+https://github.com/lapce/psp-types?rev=f7fea28f59e7b2d6faa1034a21679ad49b3524ad#f7fea28f59e7b2d6faa1034a21679ad49b3524ad"
@@ -5057,6 +5033,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "rpc"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "crossbeam-channel",
+ "floem_rope",
+ "human-sort",
+ "indexmap",
+ "lsp-types",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "tracing 0.2.0",
+ "url",
 ]
 
 [[package]]
