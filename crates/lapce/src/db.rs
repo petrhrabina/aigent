@@ -41,7 +41,7 @@ impl LapceDbExt for LapceDb {
         let windows = data.windows.get_untracked();
         for (_, window) in &windows {
             if let Err(err) = self.save_window(window.clone()) {
-                tracing::error!("{:?}", err);
+                tracing::error!("a window is not saved: {err:#}");
             }
         }
 
@@ -68,7 +68,7 @@ impl LapceDbExt for LapceDb {
         }
         for (_, window) in &windows {
             if let Err(err) = self.insert_window(window.clone()) {
-                tracing::error!("{:?}", err);
+                tracing::warn!("a window could not be saved: {err:#}");
             }
         }
         let info = AppInfo {
@@ -84,7 +84,7 @@ impl LapceDbExt for LapceDb {
     fn save_window(&self, data: WindowData) -> Result<()> {
         for (_, window_tab) in data.window_tabs.get_untracked().into_iter() {
             if let Err(err) = self.save_window_tab(window_tab) {
-                tracing::error!("{:?}", err);
+                tracing::error!("the state of a workspace is not saved: {err:#}");
             }
         }
         Ok(())
@@ -93,7 +93,9 @@ impl LapceDbExt for LapceDb {
     fn insert_window(&self, data: WindowData) -> Result<()> {
         for (_, window_tab) in data.window_tabs.get_untracked().into_iter() {
             if let Err(err) = self.insert_window_tab(window_tab) {
-                tracing::error!("{:?}", err);
+                tracing::warn!(
+                    "the state of a workspace could not be saved: {err:#}"
+                );
             }
         }
         let info = data.info();
