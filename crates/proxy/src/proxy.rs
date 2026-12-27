@@ -3,6 +3,8 @@
 pub mod cli;
 pub mod dispatch;
 pub mod plugin;
+#[cfg(test)]
+mod plugin_catalog_tests;
 mod quiet_paths;
 pub mod watcher;
 
