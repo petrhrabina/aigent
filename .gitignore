@@ -15,3 +15,7 @@ vendor/
 
 # Local instructions for the session that drives the work
 instruction.md
+
+# Task keeps what it has run in here, or where TASK_TEMP_DIR says
+.task/
+/var/task/

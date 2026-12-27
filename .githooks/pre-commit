@@ -1,0 +1,43 @@
+#!/bin/sh
+# Before a commit: formats the code and fixes what Clippy can fix, takes those fixes into the
+# commit, then checks, tests and reruns the tests that failed in CI. See `task pre-commit`.
+#
+# The checks read the working tree, not the index: with part of a file staged, they see all of it.
+set -eu
+
+if ! command -v task >/dev/null 2>&1; then
+    echo "pre-commit: Task is not installed, see https://taskfile.dev/installation" >&2
+    exit 1
+fi
+
+# What is not staged now: a fix on top of it cannot go into the commit without it.
+state=$(mktemp -d)
+trap 'rm -rf "$state"' EXIT
+git diff --name-only >"$state/unstaged"
+git diff >"$state/unstaged.diff"
+
+# The tests make repositories of their own and the checks run git: none of them may be handed
+# the index and the repository of this commit, which git gives a hook in its environment.
+without_git_env() {
+    (
+        # shellcheck disable=SC2046
+        unset $(git rev-parse --local-env-vars)
+        "$@"
+    )
+}
+
+without_git_env task pre-commit:fix
+
+git diff --name-only | grep -vxFf "$state/unstaged" >"$state/fixed" || true
+if [ -s "$state/fixed" ]; then
+    tr '\n' '\0' <"$state/fixed" | xargs -0 git add --
+    echo "pre-commit: the commit takes what was fixed in:" >&2
+    sed 's/^/  /' "$state/fixed" >&2
+fi
+if ! git diff | cmp -s - "$state/unstaged.diff"; then
+    echo "pre-commit: a fix changed a file that has unstaged changes." >&2
+    echo "pre-commit: stage or stash those changes, then commit again." >&2
+    exit 1
+fi
+
+without_git_env task pre-commit:verify
