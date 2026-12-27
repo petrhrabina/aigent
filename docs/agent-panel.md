@@ -159,7 +159,8 @@ prompt and talks to no service.
 - **No restart on a changed setting**, and no way to stop the agent's process from the panel
   other than closing the window tab.
 - **Quitting Lapce does not wait for the agent.** Closing a window tab stops the agent as
-  described above. When the whole application quits, the agent's input closes with the
-  process and a well-behaved agent leaves; one that ignores the end of its input is not
-  killed, because nothing is left to do it.
+  described above. When the whole application quits, which on Linux closing the last window
+  does too, the agent's input is closed the same way and a well-behaved agent leaves; Lapce
+  does not wait for that, and one that ignores the end of its input is not killed, because
+  nothing is left to do it.
 - **Links in a message are not opened**, and images in a message are not loaded.

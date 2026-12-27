@@ -66,6 +66,10 @@ pub const ALL: &[Test] = &[
         agent::closing_the_window_stops_the_agent,
     ),
     Test::headless_only(
+        "agent_panel_quitting_stops_the_agent",
+        agent::quitting_stops_the_agent,
+    ),
+    Test::headless_only(
         "a_terminal_goes_on_where_its_panel_is_moved_to",
         terminal::a_terminal_goes_on_where_its_panel_is_moved_to,
     ),

@@ -419,7 +419,8 @@ pub fn a_file_a_tool_call_names_is_opened_from_its_card() {
     });
 }
 
-pub fn closing_the_window_stops_the_agent() {
+/// Lapce with a running agent, and the file that agent writes when it leaves as asked.
+fn with_an_agent_that_tells_of_its_stop() -> (Lapce, std::path::PathBuf) {
     let fixture = fixture();
     let marker = fixture.profile().join("agent-stopped");
     let fixture = fixture.settings(&format!(
@@ -430,14 +431,17 @@ pub fn closing_the_window_stops_the_agent() {
     let mut lapce = Lapce::start(fixture);
     open_ready(&mut lapce);
     assert!(!marker.exists(), "the agent runs");
+    (lapce, marker)
+}
 
-    lapce.close_the_last_window_by_request();
+/// Waits until the agent has left because its input ended, and Lapce has logged that.
+fn wait_for_the_asked_stop(lapce: &mut Lapce, marker: &std::path::Path) {
     // The agent writes the marker when its input ends, which is how it is asked to stop: an
     // agent that is killed, or left behind, writes none.
-    let stopped = marker.clone();
+    let stopped = marker.to_path_buf();
     lapce.wait_until("the agent leaves as asked", move || stopped.exists());
     assert_eq!(
-        std::fs::read_to_string(&marker).unwrap(),
+        std::fs::read_to_string(marker).unwrap(),
         acp::fake_agent::EXIT_MARKER_TEXT
     );
     let profile = lapce.fixture.profile().to_path_buf();
@@ -446,4 +450,22 @@ pub fn closing_the_window_stops_the_agent() {
         log.contains("stopping the agent, the workspace closes")
             && log.contains("acp: agent stopped (exit code 0)")
     });
+}
+
+pub fn closing_the_window_stops_the_agent() {
+    let (mut lapce, marker) = with_an_agent_that_tells_of_its_stop();
+    lapce.close_the_last_window_by_request();
+    wait_for_the_asked_stop(&mut lapce, &marker);
+}
+
+/// A quit keeps the windows for the next start and closes none of them as a close does. Where
+/// Lapce ends with its last window, as on Linux, closing that window is a quit too.
+pub fn quitting_stops_the_agent() {
+    let (mut lapce, marker) = with_an_agent_that_tells_of_its_stop();
+    lapce.press_command_key("p", &["shift"]);
+    lapce.settle();
+    lapce.type_keys("Quit Editor");
+    lapce.settle();
+    lapce.press_key_closing_window("Enter", &[]);
+    wait_for_the_asked_stop(&mut lapce, &marker);
 }
