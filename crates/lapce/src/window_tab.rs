@@ -349,6 +349,7 @@ impl WindowTabData {
             inline_completion,
             hover,
             parse_hover: crate::hover::parse_hover_resp,
+            parse_markdown: crate::markdown::parse_markdown,
             register,
             find,
             internal_command,

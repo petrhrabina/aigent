@@ -51,7 +51,6 @@ use floem::{
     window::{ResizeDirection, Window, WindowConfig, WindowId},
 };
 use language::{
-    command::{EditCommand, FocusCommand},
     directory::Directory,
     meta,
     syntax::{Syntax, highlight::reset_highlight_configs},
@@ -71,6 +70,7 @@ pub use ui::widgets::{
 };
 
 use crate::editor_container::editor_container_view;
+pub use crate::title::window_menu;
 use crate::{
     about, alert,
     code_action::CodeActionStatus,
@@ -4549,145 +4549,6 @@ fn listen_local_socket(tx: SyncSender<CoreNotification>) -> Result<()> {
     Ok(())
 }
 
-pub fn window_menu(
-    lapce_command: Listener<LapceCommand>,
-    workbench_command: Listener<LapceWorkbenchCommand>,
-) -> Menu {
-    Menu::new()
-        .submenu("Lapce", |s| {
-            let mut menu = s
-                .item("About Lapce", |i| {
-                    i.action(move || {
-                        workbench_command.send(LapceWorkbenchCommand::ShowAbout)
-                    })
-                })
-                .separator()
-                .submenu("Settings...", |s| {
-                    s.item("Open Settings", |i| {
-                        i.action(move || {
-                            workbench_command
-                                .send(LapceWorkbenchCommand::OpenSettings);
-                        })
-                    })
-                    .item("Open Keyboard Shortcuts", |i| {
-                        i.action(move || {
-                            workbench_command
-                                .send(LapceWorkbenchCommand::OpenKeyboardShortcuts);
-                        })
-                    })
-                })
-                .separator()
-                .item("Quit Lapce", |i| {
-                    i.action(move || {
-                        workbench_command.send(LapceWorkbenchCommand::Quit);
-                    })
-                });
-            if cfg!(target_os = "macos") {
-                menu = menu
-                    .separator()
-                    .item("Hide Lapce", |i| i)
-                    .item("Hide Others", |i| i)
-                    .item("Show All", |i| i)
-            }
-            menu
-        })
-        .separator()
-        .submenu("File", |s| {
-            s.item("New File", |i| {
-                i.action(move || {
-                    workbench_command.send(LapceWorkbenchCommand::NewFile);
-                })
-            })
-            .separator()
-            .item("Open", |i| {
-                i.action(move || {
-                    workbench_command.send(LapceWorkbenchCommand::OpenFile);
-                })
-            })
-            .item("Open Folder", |i| {
-                i.action(move || {
-                    workbench_command.send(LapceWorkbenchCommand::OpenFolder);
-                })
-            })
-            .separator()
-            .item("Save", |i| {
-                i.action(move || {
-                    lapce_command.send(LapceCommand {
-                        kind: CommandKind::Focus(FocusCommand::Save),
-                        data: None,
-                    });
-                })
-            })
-            .item("Save All", |i| {
-                i.action(move || {
-                    workbench_command.send(LapceWorkbenchCommand::SaveAll);
-                })
-            })
-            .separator()
-            .item("Close Folder", |i| {
-                i.action(move || {
-                    workbench_command.send(LapceWorkbenchCommand::CloseFolder);
-                })
-            })
-            .item("Close Window", |i| {
-                i.action(move || {
-                    workbench_command.send(LapceWorkbenchCommand::CloseWindow);
-                })
-            })
-        })
-        .submenu("Edit", |s| {
-            s.item("Cut", |i| {
-                i.action(move || {
-                    lapce_command.send(LapceCommand {
-                        kind: CommandKind::Edit(EditCommand::ClipboardCut),
-                        data: None,
-                    });
-                })
-            })
-            .item("Copy", |i| {
-                i.action(move || {
-                    lapce_command.send(LapceCommand {
-                        kind: CommandKind::Edit(EditCommand::ClipboardCopy),
-                        data: None,
-                    });
-                })
-            })
-            .item("Paste", |i| {
-                i.action(move || {
-                    lapce_command.send(LapceCommand {
-                        kind: CommandKind::Edit(EditCommand::ClipboardPaste),
-                        data: None,
-                    });
-                })
-            })
-            .separator()
-            .item("Undo", |i| {
-                i.action(move || {
-                    lapce_command.send(LapceCommand {
-                        kind: CommandKind::Edit(EditCommand::Undo),
-                        data: None,
-                    });
-                })
-            })
-            .item("Redo", |i| {
-                i.action(move || {
-                    lapce_command.send(LapceCommand {
-                        kind: CommandKind::Edit(EditCommand::Redo),
-                        data: None,
-                    });
-                })
-            })
-            .separator()
-            .item("Find", |i| {
-                i.action(move || {
-                    lapce_command.send(LapceCommand {
-                        kind: CommandKind::Focus(FocusCommand::Search),
-                        data: None,
-                    });
-                })
-            })
-        })
-}
 fn tab_secondary_click(
     internal_command: Listener<InternalCommand>,
     editor_tab_id: EditorTabId,

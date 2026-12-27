@@ -34,7 +34,7 @@ use crate::{
     keyed_stack::keyed_stack,
     keypress::{KeyPressFocus, condition::Condition},
     main_split::Editors,
-    markdown::{MarkdownContent, parse_markdown},
+    markdown::MarkdownContent,
     panel::plugin_view::VOLT_DEFAULT_PNG,
     web_link::web_link,
     window_tab::CommonData,
@@ -459,6 +459,7 @@ impl PluginData {
     fn download_readme(
         volt: &VoltInfo,
         config: &LapceConfig,
+        parse_markdown: fn(&str, f64, &LapceConfig) -> Vec<MarkdownContent>,
     ) -> Result<Vec<MarkdownContent>> {
         let url = format!(
             "https://plugins.lapce.dev/api/v1/plugins/{}/{}/{}/readme",
@@ -748,6 +749,7 @@ impl PluginData {
 
 pub fn plugin_info_view(plugin: PluginData, volt: VoltID) -> impl View {
     let config = plugin.common.config;
+    let parse_markdown = plugin.common.parse_markdown;
     let header_rect = RwSignal::new(Rect::ZERO);
     let scroll_width: RwSignal<f64> = RwSignal::new(0.0);
     let internal_command = plugin.common.internal_command;
@@ -1030,7 +1032,9 @@ pub fn plugin_info_view(plugin: PluginData, volt: VoltID) -> impl View {
                                         });
                                         std::thread::spawn(move || {
                                             let result = PluginData::download_readme(
-                                                &info, &config,
+                                                &info,
+                                                &config,
+                                                parse_markdown,
                                             );
                                             send(result);
                                         });

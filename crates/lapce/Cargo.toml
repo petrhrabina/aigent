@@ -39,6 +39,7 @@ keypress           = { workspace = true }
 language           = { workspace = true }
 text_util          = { workspace = true }
 ui                 = { workspace = true }
+update             = { workspace = true }
 proxy              = { workspace = true }
 rpc                = { workspace = true }
 floem_rope         = { workspace = true }
@@ -102,7 +103,7 @@ winresource = "0.1.34"
 
 [features]
 default        = ["updater", "vendored-fonts"]
-portable       = ["language/portable"]
+portable       = ["language/portable", "update/portable"]
 # floem's MCP automation server, started by `--automation`.
 automation     = ["dep:floem_mcp"]
 updater        = []

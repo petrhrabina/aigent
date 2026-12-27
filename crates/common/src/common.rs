@@ -45,6 +45,9 @@ pub struct CommonData {
     /// What a language server's answer to a hover request shows: the markdown code is above the
     /// editor, which asks.
     pub parse_hover: fn(lsp_types::Hover, &LapceConfig) -> Vec<MarkdownContent>,
+    /// What a markdown text shows, with lines of the given height: the markdown code is above
+    /// the crates that ask.
+    pub parse_markdown: fn(&str, f64, &LapceConfig) -> Vec<MarkdownContent>,
     pub register: RwSignal<Register>,
     pub find: Find,
     pub workbench_size: RwSignal<Size>,

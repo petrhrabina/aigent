@@ -3464,6 +3464,7 @@ dependencies = [
  "tree-sitter-json",
  "ui",
  "unicode-width 0.1.13",
+ "update",
  "url",
  "windows-sys 0.61.2",
  "winit",
@@ -6748,6 +6749,23 @@ name = "unicode-width"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+
+[[package]]
+name = "update"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "app_types",
+ "dmg",
+ "flate2",
+ "fs_extra",
+ "language",
+ "proxy",
+ "serde_json",
+ "tar",
+ "tracing 0.2.0",
+ "zip",
+]
 
 [[package]]
 name = "url"
