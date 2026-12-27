@@ -13,10 +13,11 @@ doctest = false
 [features]
 # Builds the `agent_ui_fake_agent` binary (the scriptable fake agent of the
 # `acp` crate) that this crate's tests talk to. Never enabled in normal builds.
-test-support = ["acp/test-support"]
+test-support = ["acp/test-support", "agent/test-support"]
 
 [dependencies]
-acp               = { path = "../acp" }
+acp               = { workspace = true }
+agent             = { workspace = true }
 crossbeam-channel = { workspace = true }
 floem             = { workspace = true }
 serde             = { workspace = true, features = ["derive"] }

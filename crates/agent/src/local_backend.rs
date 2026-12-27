@@ -4,24 +4,18 @@
 //! everything, in one total order, through the `emit` closure it was given.
 //! It never waits for the agent, so `Stop` and `Cancel` always get through.
 //!
-//! The editor's backend process can use this type as it is: give it an `emit`
-//! that sends each [`AgentEvent`] over the editor's RPC and call
+//! The editor's backend process uses this type as it is: it gives it an
+//! `emit` that sends each [`AgentEvent`] over the editor's RPC and calls
 //! [`AgentBackend::send`] with each [`AgentRequest`] the UI sends. Nothing in
-//! this module touches the UI toolkit.
+//! this crate touches a UI toolkit.
 
-use std::{
-    collections::VecDeque,
-    path::PathBuf,
-    sync::{Arc, Mutex},
-    thread,
-};
+use std::{path::PathBuf, thread};
 
 use acp::{
     AgentCommand, Client, Connection, ConnectionOptions, Event, Implementation,
     InitializeRequest, InitializeResponse, NewSessionResponse, RpcError,
 };
 use crossbeam_channel::{Receiver, Sender, never, select, unbounded};
-use floem::reactive::{ExtSendTrigger, register_ext_trigger};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -42,7 +36,7 @@ impl Default for LocalBackendOptions {
     fn default() -> Self {
         Self {
             connection: ConnectionOptions::default(),
-            client_info: Implementation::new("agent_ui", env!("CARGO_PKG_VERSION")),
+            client_info: Implementation::new("agent", env!("CARGO_PKG_VERSION")),
         }
     }
 }
@@ -60,7 +54,9 @@ impl LocalBackend {
     /// Starts the backend thread for `command` with default options.
     ///
     /// The agent itself is only started by [`AgentRequest::Start`]. `emit`
-    /// is called on the backend thread with every event, in order.
+    /// is called on the backend thread with every event, in order. A
+    /// command that comes with the start request replaces `command` for
+    /// that start.
     pub fn spawn(
         command: AgentCommand,
         emit: impl Fn(AgentEvent) + Send + 'static,
@@ -74,6 +70,26 @@ impl LocalBackend {
         options: LocalBackendOptions,
         emit: impl Fn(AgentEvent) + Send + 'static,
     ) -> std::io::Result<Self> {
+        Self::spawn_actor(Some(command), options, emit)
+    }
+
+    /// Starts the backend thread without a command of its own: every
+    /// [`AgentRequest::Start`] has to bring one
+    /// ([`AgentStart::command`](crate::AgentStart)), or the start fails.
+    /// This is what the editor's backend process uses, as the command is a
+    /// setting of the UI.
+    pub fn spawn_without_command(
+        options: LocalBackendOptions,
+        emit: impl Fn(AgentEvent) + Send + 'static,
+    ) -> std::io::Result<Self> {
+        Self::spawn_actor(None, options, emit)
+    }
+
+    fn spawn_actor(
+        command: Option<AgentCommand>,
+        options: LocalBackendOptions,
+        emit: impl Fn(AgentEvent) + Send + 'static,
+    ) -> std::io::Result<Self> {
         let (requests, incoming) = unbounded();
         let actor = Actor {
             command,
@@ -82,7 +98,7 @@ impl LocalBackend {
             conn: None,
         };
         thread::Builder::new()
-            .name("agent-ui-backend".to_string())
+            .name("agent-backend".to_string())
             .spawn(move || actor.run(incoming))?;
         Ok(Self { requests })
     }
@@ -93,7 +109,7 @@ impl AgentBackend for LocalBackend {
         if let Err(err) = self.requests.send(request) {
             // Only possible when the backend thread panicked.
             tracing::error!(
-                "agent_ui: backend thread is gone, dropping {:?}",
+                "agent: backend thread is gone, dropping {:?}",
                 err.into_inner()
             );
         }
@@ -118,7 +134,8 @@ struct Conn {
 }
 
 struct Actor {
-    command: AgentCommand,
+    /// The command of the backend, or of the latest start that brought one.
+    command: Option<AgentCommand>,
     options: LocalBackendOptions,
     emit: Box<dyn Fn(AgentEvent) + Send>,
     conn: Option<Conn>,
@@ -162,13 +179,13 @@ impl Actor {
                         self.forward(event);
                     }
                     Err(_) => {
-                        tracing::debug!("agent_ui: agent event stream ended");
+                        tracing::debug!("agent: agent event stream ended");
                         self.conn = None;
                     }
                 },
             }
         }
-        tracing::debug!("agent_ui: backend thread finished");
+        tracing::debug!("agent: backend thread finished");
     }
 
     fn emit(&self, event: AgentEvent) {
@@ -246,7 +263,7 @@ impl Actor {
                 Some(conn) => conn.client.shutdown(),
                 None => {
                     // Keep the promise that `Stop` is answered by `Exited`.
-                    tracing::debug!("agent_ui: stop without a running agent");
+                    tracing::debug!("agent: stop without a running agent");
                     self.emit(AgentEvent::Acp(Event::Exited {
                         status: None,
                         expected: true,
@@ -257,16 +274,24 @@ impl Actor {
     }
 
     fn fail(&self, request: FailedRequest, message: String) {
-        tracing::warn!("agent_ui: {request:?} failed: {message}");
+        tracing::warn!("agent: {request:?} failed: {message}");
         self.emit(AgentEvent::RequestFailed { request, message });
     }
 
     fn start(&mut self, start: AgentStart) {
         if let Some(old) = self.conn.take() {
-            tracing::info!("agent_ui: restarting the agent");
+            tracing::info!("agent: restarting the agent");
             old.client.shutdown();
         }
-        let mut command = self.command.clone();
+        if let Some(command) = start.command {
+            self.command = Some(command);
+        }
+        let Some(mut command) = self.command.clone() else {
+            let message = "no agent command is configured".to_string();
+            tracing::warn!("agent: {message}");
+            self.emit(AgentEvent::StartFailed { message });
+            return;
+        };
         if command.cwd.is_none() {
             command.cwd = Some(start.cwd.clone());
         }
@@ -288,10 +313,14 @@ impl Actor {
                 });
             }
             Err(err) => {
-                tracing::error!("agent_ui: {err}");
-                self.emit(AgentEvent::StartFailed {
-                    message: err.to_string(),
-                });
+                // A program that is not installed is the user's to fix, not
+                // a fault of the application.
+                let message = format!(
+                    "could not start `{}`: {err}",
+                    command_name(&self.command)
+                );
+                tracing::warn!("agent: {message}");
+                self.emit(AgentEvent::StartFailed { message });
             }
         }
     }
@@ -327,8 +356,8 @@ impl Actor {
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| {
                 self.command
-                    .program
-                    .file_name()
+                    .as_ref()
+                    .and_then(|command| command.program.file_name())
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_else(|| "Agent".to_string())
             });
@@ -343,7 +372,7 @@ impl Actor {
             None => NOT_RUNNING,
             Some(conn) if !conn.initialized => "the agent is still starting",
             Some(conn) if conn.session.is_some() => {
-                tracing::debug!("agent_ui: a session is already being created");
+                tracing::debug!("agent: a session is already being created");
                 return;
             }
             Some(conn) => {
@@ -380,7 +409,7 @@ impl Actor {
     /// Reports a failed start and stops the agent. The connection is kept
     /// until its `Exited` event has been forwarded.
     fn start_failed(&mut self, message: String) {
-        tracing::error!("agent_ui: {message}");
+        tracing::warn!("agent: {message}");
         if let Some(conn) = &mut self.conn {
             conn.starting = false;
             conn.client.shutdown();
@@ -390,6 +419,14 @@ impl Actor {
 }
 
 const NOT_RUNNING: &str = "the agent is not running";
+
+/// The program of `command` as the user wrote it, for messages.
+fn command_name(command: &Option<AgentCommand>) -> String {
+    command
+        .as_ref()
+        .map(|command| command.program.display().to_string())
+        .unwrap_or_default()
+}
 
 /// A response channel that ended without a value means the connection state
 /// was torn down.
@@ -402,63 +439,4 @@ fn flatten(
             "connection to the agent is closed",
         ))
     })
-}
-
-/// Hands [`AgentEvent`]s from any thread to a handler on the UI thread.
-///
-/// Made by [`ui_event_sender`]. Cheap to clone.
-#[derive(Clone)]
-pub struct UiEventSender {
-    queue: Arc<Mutex<VecDeque<AgentEvent>>>,
-    trigger: ExtSendTrigger,
-}
-
-impl std::fmt::Debug for UiEventSender {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("UiEventSender").finish_non_exhaustive()
-    }
-}
-
-impl UiEventSender {
-    /// Queues `event` for the UI thread and wakes it.
-    pub fn send(&self, event: AgentEvent) {
-        lock(&self.queue).push_back(event);
-        register_ext_trigger(self.trigger);
-    }
-}
-
-fn lock(
-    queue: &Mutex<VecDeque<AgentEvent>>,
-) -> std::sync::MutexGuard<'_, VecDeque<AgentEvent>> {
-    // The queue is only pushed to and drained; a panic cannot leave it in a
-    // state that is unsafe to read.
-    queue
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-/// Makes a sender whose events are given to `handler` on this (the UI)
-/// thread, in order, until the current reactive scope is disposed.
-///
-/// Typical use: `let sender = ui_event_sender(move |event|
-/// data.handle_event(event));` and then
-/// `LocalBackend::spawn(command, move |event| sender.send(event))`.
-/// Everything that is queued when the UI thread wakes up is handled in one
-/// delivery, so a burst of streamed chunks causes one round of UI updates.
-pub fn ui_event_sender(handler: impl Fn(AgentEvent) + 'static) -> UiEventSender {
-    let queue = Arc::new(Mutex::new(VecDeque::new()));
-    let trigger = ExtSendTrigger::new();
-    let pending = queue.clone();
-    trigger.on_delivery(move || {
-        loop {
-            let batch = std::mem::take(&mut *lock(&pending));
-            if batch.is_empty() {
-                break;
-            }
-            for event in batch {
-                handler(event);
-            }
-        }
-    });
-    UiEventSender { queue, trigger }
 }

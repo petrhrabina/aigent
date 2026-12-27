@@ -1,0 +1,36 @@
+[package]
+name         = "agent"
+description  = "The coding agent of the editor without its UI: the requests and events between the panel and the owner of the agent connection, and the backend that runs the agent"
+version      = { workspace = true }
+edition      = { workspace = true }
+license      = { workspace = true }
+authors      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+path    = "src/agent.rs"
+doctest = false
+
+[features]
+# Builds the `agent_fake_agent` binary (the scriptable fake agent of the `acp`
+# crate) that this crate's tests talk to. Never enabled in normal builds.
+test-support = ["acp/test-support"]
+
+[dependencies]
+acp               = { workspace = true }
+crossbeam-channel = { workspace = true }
+serde             = { workspace = true, features = ["derive"] }
+serde_json        = { workspace = true }
+tracing           = { workspace = true }
+
+[dev-dependencies]
+# Turns `test-support` on for this crate's own tests, so that a plain
+# `cargo test -p agent` builds the fake agent binary too.
+agent    = { path = ".", features = ["test-support"] }
+tempfile = { workspace = true }
+
+[[bin]]
+name              = "agent_fake_agent"
+path              = "src/bin/agent_fake_agent.rs"
+required-features = ["test-support"]

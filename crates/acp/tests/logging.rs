@@ -1,5 +1,6 @@
 //! Checks what the client logs: agent noise is WARN, a requested shutdown is
-//! silent above INFO, and only an unexpected exit is an ERROR.
+//! silent above INFO, and an unexpected exit is one WARN: nothing the agent
+//! does is an ERROR, which is for faults of the application.
 //!
 //! The collector is global, so the tests of this file take turns.
 
@@ -193,7 +194,7 @@ fn agent_noise_is_warn_never_error() {
 }
 
 #[test]
-fn unexpected_exit_is_one_error() {
+fn unexpected_exit_is_one_warning_and_no_error() {
     let _turn = recording();
     let (client, events, session) = connect(ConnectionOptions::default());
     client
@@ -202,10 +203,11 @@ fn unexpected_exit_is_one_error() {
     assert!(client.wait_exited(TIMEOUT));
     finish(client, &events);
 
-    let errors = records(Level::ERROR);
-    assert_eq!(errors.len(), 1, "{errors:?}");
-    assert!(errors[0].contains("exited unexpectedly"), "{errors:?}");
-    assert!(errors[0].contains("exit code 9"), "{errors:?}");
+    assert_eq!(records(Level::ERROR), Vec::<String>::new());
+    let warnings = records(Level::WARN);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("exited unexpectedly"), "{warnings:?}");
+    assert!(warnings[0].contains("exit code 9"), "{warnings:?}");
 }
 
 #[test]

@@ -3,7 +3,7 @@
 //! The panel never spawns a process and never holds an `acp::Client`. It
 //! sends [`AgentRequest`]s through an [`AgentBackend`] and is told what
 //! happened with [`AgentEvent`]s given to
-//! [`AgentPanelData::handle_event`](crate::AgentPanelData::handle_event).
+//! `agent_ui::AgentPanelData::handle_event`.
 //!
 //! Both enums are `Clone + Serialize + Deserialize`, so an editor can carry
 //! them over its own RPC unchanged: the UI process forwards every
@@ -14,7 +14,7 @@
 use std::path::PathBuf;
 
 use acp::{
-    ContentBlock, PermissionOutcome, PermissionRequestId, SessionId,
+    AgentCommand, ContentBlock, PermissionOutcome, PermissionRequestId, SessionId,
     SessionModeState,
 };
 use serde::{Deserialize, Serialize};
@@ -25,12 +25,27 @@ use serde_json::Value;
 pub struct AgentStart {
     /// Working directory of the sessions; must be absolute.
     pub cwd: PathBuf,
+    /// The program to run as the agent, with its arguments and environment.
+    /// `None` runs the command the owner of the connection was made with.
+    /// A command without a working directory runs in `cwd`.
+    #[serde(default)]
+    pub command: Option<AgentCommand>,
 }
 
 impl AgentStart {
-    /// Start parameters for sessions that work in `cwd`.
+    /// Start parameters for sessions that work in `cwd`, with the command
+    /// of the owner of the connection.
     pub fn new(cwd: impl Into<PathBuf>) -> Self {
-        Self { cwd: cwd.into() }
+        Self {
+            cwd: cwd.into(),
+            command: None,
+        }
+    }
+
+    /// The same parameters with `command` as the program to run.
+    pub fn with_command(mut self, command: AgentCommand) -> Self {
+        self.command = Some(command);
+        self
     }
 }
 
