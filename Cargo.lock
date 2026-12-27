@@ -4527,7 +4527,6 @@ checksum = "45f10e75d83c7aec79a6aa46f897075890e156b105eebe51cfa0abce51af025f"
 name = "proxy"
 version = "0.4.6"
 dependencies = [
- "alacritty_terminal",
  "anyhow",
  "bytes",
  "clap",
@@ -4548,13 +4547,11 @@ dependencies = [
  "interprocess",
  "jsonrpc-lite",
  "language",
- "libc",
- "locale_config",
  "lsp-types",
  "notify",
  "parking_lot",
- "polling",
  "psp-types",
+ "pty",
  "regex",
  "rpc",
  "serde",
@@ -4583,6 +4580,21 @@ dependencies = [
  "lsp-types",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "pty"
+version = "0.4.6"
+dependencies = [
+ "alacritty_terminal",
+ "anyhow",
+ "crossbeam-channel",
+ "directories",
+ "libc",
+ "locale_config",
+ "polling",
+ "rpc",
+ "tracing 0.2.0",
 ]
 
 [[package]]

@@ -6,7 +6,6 @@ pub mod disk;
 pub mod dispatch;
 pub mod plugin;
 mod quiet_paths;
-pub mod terminal;
 pub mod watcher;
 
 use std::{
@@ -23,6 +22,7 @@ use dispatch::Dispatcher;
 // the crates themselves.
 pub use http_client::{Offline, get_url, log_network_error, set_offline};
 use language::{directory::Directory, meta};
+pub use pty as terminal;
 use rpc::{
     RpcMessage,
     core::{CoreRpc, CoreRpcHandler},

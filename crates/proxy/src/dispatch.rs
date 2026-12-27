@@ -10,7 +10,6 @@ use std::{
     time::Duration,
 };
 
-use alacritty_terminal::{event::WindowSize, event_loop::Msg};
 use anyhow::{Context, Result, anyhow, bail};
 use crossbeam_channel::Sender;
 use floem_rope::{Rope, find::is_multiline_regex};
@@ -28,6 +27,7 @@ use lsp_types::{
     notification::{Cancel, Notification},
 };
 use parking_lot::Mutex;
+use pty::{Msg, Terminal, TerminalSender, WindowSize};
 use rpc::{
     RequestId, RpcError,
     buffer::BufferId,
@@ -49,7 +49,6 @@ use crate::{
     disk,
     plugin::{PluginCatalogRpcHandler, catalog::PluginCatalog},
     quiet_paths::when_quiet,
-    terminal::{Terminal, TerminalSender},
     watcher::{FileWatcher, Notify, WatchToken},
 };
 
