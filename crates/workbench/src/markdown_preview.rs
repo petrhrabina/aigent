@@ -103,6 +103,7 @@ impl MainSplitData {
             );
             return;
         };
+        self.previews.wanted(&source);
         if let Some(existing) = self.markdown_preview_of(&source) {
             self.focus_child(&existing);
             return;
@@ -120,7 +121,7 @@ impl MainSplitData {
     }
 
     /// The open preview of `source`, if there is one.
-    pub(crate) fn markdown_preview_of(
+    fn markdown_preview_of(
         &self,
         source: &MarkdownPreviewSource,
     ) -> Option<EditorTabChild> {
@@ -143,7 +144,7 @@ impl MainSplitData {
 
     /// Shows `preview` in the tab group after `source_tab_id` in layout order, or in a new one
     /// beside it when it is the last. The focus stays in the source's group.
-    fn add_markdown_preview_to_the_side(
+    pub(crate) fn add_markdown_preview_to_the_side(
         &self,
         source_tab_id: EditorTabId,
         preview: EditorTabChild,

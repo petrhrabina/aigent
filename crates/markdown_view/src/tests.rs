@@ -26,6 +26,7 @@ use crate::{
 const SANS: &[u8] = include_bytes!("../../../extra/fonts/DejaVu/DejaVuSans.ttf");
 const MONO: &[u8] = include_bytes!("../../../extra/fonts/DejaVu/DejaVuSansMono.ttf");
 const SHOWCASE: &str = include_str!("../examples/showcase.md");
+const EXAMPLE: &str = include_str!("../../../extra/markdown-example.md");
 
 // ---------------------------------------------------------------------------
 // Pure parts
@@ -396,6 +397,24 @@ fn images_split_inline_content_into_segments() {
     assert_eq!(after.text.trim(), "text after");
     assert_eq!(after.links.len(), 1, "the link continues after the image");
     assert_eq!(after.link_text(0).trim(), "text");
+}
+
+#[test]
+fn a_line_break_after_images_ends_their_row() {
+    let document = markdown::parse(
+        "![a](a.png) ![b](b.png)<br>![c](c.png)<br>\ntext<br>more\n",
+    );
+    let BlockKind::Paragraph(inlines) = &document.blocks[0].kind else {
+        panic!("{:?}", document.blocks);
+    };
+    let shown: Vec<String> = flatten(inlines, &FootnoteNumbers::default())
+        .into_iter()
+        .map(|segment| match segment {
+            Segment::Text(text) => text.text,
+            Segment::Images(images) => format!("{} images", images.len()),
+        })
+        .collect();
+    assert_eq!(shown, ["2 images", "1 images", "text\nmore"]);
 }
 
 #[test]
@@ -931,6 +950,33 @@ fn every_kind_of_block_is_built_and_painted() {
             rect.width()
         );
     }
+}
+
+/// The example in `extra` is there to see by eye what the preview renders: every kind of block
+/// and formatting has to be in it.
+#[test]
+fn the_example_document_has_everything_and_is_painted() {
+    let document = markdown::parse(EXAMPLE);
+    let kinds: std::collections::HashSet<_> = document
+        .walk()
+        .map(|entry| std::mem::discriminant(&entry.block.kind))
+        .collect();
+    assert_eq!(kinds.len(), 15, "a kind of block is missing");
+    for anchor in [
+        "2-blocks",
+        "own-id",
+        "html-anchor",
+        "6-what-is-not-rendered",
+    ] {
+        assert!(document.resolve_anchor(anchor).is_some(), "{anchor}");
+    }
+    let mut fixture = Fixture::new(EXAMPLE, 900.0, 700.0);
+    fixture.harness.paint();
+    assert_eq!(fixture.named("MarkdownAlert").len(), 5);
+    assert_eq!(fixture.named("MarkdownDetails ").len(), 3);
+    assert_eq!(fixture.named("MermaidDiagram").len(), 4);
+    assert_eq!(fixture.named("MermaidError").len(), 1);
+    assert_eq!(fixture.overflow().0, 0.0, "nothing is wider than the view");
 }
 
 #[test]

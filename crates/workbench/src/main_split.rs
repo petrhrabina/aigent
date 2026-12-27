@@ -42,6 +42,7 @@ use crate::{
     code_lens::CodeLensData,
     editor_tab::{EditorTabChildSource, EditorTabData},
     panel::implementation_view::ReferencesRoot,
+    preview_state::PreviewState,
     window_tab::WindowTabData,
     workspace_edit::{self, Checked, OnDisk, Step},
 };
@@ -238,6 +239,7 @@ pub struct MainSplitData {
     pub current_location: RwSignal<usize>,
     pub width: RwSignal<f64>,
     pub code_lens: RwSignal<CodeLensData>,
+    pub(crate) previews: PreviewState,
     pub common: Rc<CommonData>,
 }
 
@@ -358,7 +360,7 @@ impl MainSplitData {
             });
         }
 
-        Self {
+        let main_split = Self {
             scope: cx,
             root_split: SplitId::next(),
             splits,
@@ -379,7 +381,10 @@ impl MainSplitData {
             common,
             references,
             implementations,
-        }
+            previews: PreviewState::new(cx),
+        };
+        main_split.follow_with_preview();
+        main_split
     }
 
     pub fn key_down<'a>(
@@ -2224,7 +2229,9 @@ impl MainSplitData {
             EditorTabChild::ThemeColorSettings(_) => {}
             EditorTabChild::Keymap(_) => {}
             EditorTabChild::Volt(_, _) => {}
-            EditorTabChild::MarkdownPreview(_, _) => {}
+            EditorTabChild::MarkdownPreview(_, source) => {
+                self.preview_closed(source);
+            }
         }
 
         if editor_tab_children_len == 0 {

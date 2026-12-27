@@ -19,7 +19,7 @@ pub use app_types::window::{AppCommand, AppInfo};
 use clap::Parser;
 use floem::{
     IntoView, ParentView, View,
-    accesskit::Role,
+    accesskit::{Role, Toggled},
     event::{EventPropagation, listener},
     menu::Menu,
     peniko::kurbo::{Point, Rect, Size},
@@ -1254,6 +1254,33 @@ fn editor_tab_header(
             })
     };
 
+    let preview_shown = {
+        let main_split = window_tab_data.main_split.clone();
+        Memo::new(move |_| main_split.markdown_preview_shown(editor_tab_id))
+    };
+    let preview_button = {
+        let main_split = window_tab_data.main_split.clone();
+        clickable_icon_with_state(
+            || LapceIcons::OPEN_PREVIEW,
+            move || main_split.toggle_markdown_preview(editor_tab_id),
+            move || preview_shown.get() == Some(true),
+            || false,
+            || "Toggle Markdown Preview",
+            move |node| {
+                node.set_toggled(if preview_shown.get() == Some(true) {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                });
+            },
+            config,
+        )
+        .style(move |s| {
+            s.margin_left(6.0)
+                .apply_if(preview_shown.get().is_none(), |s| s.hide())
+        })
+    };
+
     let content_size = RwSignal::new(Size::ZERO);
     let scroll_offset = RwSignal::new(Rect::ZERO);
     Stack::new()
@@ -1407,6 +1434,7 @@ fn editor_tab_header(
                             }),
                         Stack::new()
                             .children((
+                                preview_button,
                                 clickable_icon(
                                     || LapceIcons::SPLIT_HORIZONTAL,
                                     move || {

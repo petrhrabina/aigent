@@ -343,6 +343,10 @@ impl Builder<'_> {
             // Text frames only ever receive text events; anything else would
             // be a parser bug. Keep what can be kept.
             if let Inline::Text(text) = inline {
+                // The indentation of a line of an HTML block comes as text.
+                if matches!(frame.kind, FrameKind::HtmlBlock) {
+                    frame.pieces.push((frame.text.len(), range.clone()));
+                }
                 frame.text.push_str(&text);
             }
             return;
@@ -688,6 +692,7 @@ impl Builder<'_> {
                 let cell = TableCell {
                     content: frame.inlines,
                     blocks: Vec::new(),
+                    alignment: Alignment::None,
                     span: self.span(&range),
                 };
                 self.top().cells.push(cell);
@@ -809,33 +814,25 @@ impl Builder<'_> {
                 }
             }
             FrameKind::HtmlCell { header, align } => {
-                let span = self.span(&range);
-                let mut cell = TableCell {
-                    span,
-                    ..TableCell::default()
-                };
                 let mut blocks = frame.blocks;
-                match (align, blocks.as_mut_slice()) {
-                    (_, []) => {}
-                    (
-                        Alignment::None,
-                        [
-                            Block {
-                                kind: BlockKind::Paragraph(inlines),
-                                ..
-                            },
-                        ],
-                    ) if !has_image(inlines) => {
-                        cell.content = std::mem::take(inlines);
-                    }
-                    (Alignment::None, _) => cell.blocks = blocks,
-                    (alignment, _) => {
-                        cell.blocks = vec![Block {
-                            kind: BlockKind::Aligned(Aligned { alignment, blocks }),
-                            span,
-                        }];
-                    }
+                let content = match blocks.as_mut_slice() {
+                    [
+                        Block {
+                            kind: BlockKind::Paragraph(inlines),
+                            ..
+                        },
+                    ] if !has_image(inlines) => std::mem::take(inlines),
+                    _ => Vec::new(),
+                };
+                if !content.is_empty() {
+                    blocks.clear();
                 }
+                let cell = TableCell {
+                    content,
+                    blocks,
+                    alignment: align,
+                    span: self.span(&range),
+                };
                 let row = self.top();
                 if header && let FrameKind::HtmlRow { headers, .. } = &mut row.kind {
                     *headers += 1;
@@ -1328,19 +1325,44 @@ impl Builder<'_> {
             _ => {}
         }
         let is_target = |frame: &Frame| frame.element.as_deref() == Some(name);
-        // A tag does not close elements around the block or the cell it is in.
+        // A tag does not close elements around the text or the cell it is in. A block element
+        // is closed also from inside a Markdown list or quote in it, as in browsers.
         let is_barrier = |frame: &Frame| {
             if element.is_inline() {
-                !frame.kind.is_inline()
+                frame.element.is_none() || !frame.kind.is_inline()
+            } else if frame.element.is_none() {
+                !matches!(
+                    frame.kind,
+                    FrameKind::List { .. }
+                        | FrameKind::Item { .. }
+                        | FrameKind::BlockQuote(_)
+                )
             } else {
                 matches!(frame.kind, FrameKind::HtmlCell { .. })
                     && !element.is_table_part()
             }
         };
-        let found = self.find_element(|frame| is_target(frame) || is_barrier(frame));
+        let found = self
+            .stack
+            .iter()
+            .rposition(|frame| is_target(frame) || is_barrier(frame));
         if let Some(index) = found
             && is_target(&self.stack[index])
         {
+            // The parser still ends the Markdown that is closed early.
+            let early = self.stack[index..]
+                .iter()
+                .filter(|frame| frame.element.is_none())
+                .count();
+            for opened in self
+                .opened
+                .iter_mut()
+                .rev()
+                .filter(|opened| **opened)
+                .take(early)
+            {
+                *opened = false;
+            }
             self.close_inside(index);
             self.close_top();
         } else if !element.is_inline() && self.in_text() {

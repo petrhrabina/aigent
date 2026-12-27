@@ -221,6 +221,9 @@
                 "cursor-surrounding-lines": {
                     "type": "integer"
                 },
+                "show-markdown-preview": {
+                    "type": "boolean"
+                },
                 "sticky-header": {
                     "type": "boolean"
                 },

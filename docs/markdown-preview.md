@@ -9,11 +9,30 @@ The same views render the hover popup and the README of a plugin page.
 | --- | --- | --- |
 | Open Markdown Preview | `open_markdown_preview` | Opens the preview as a tab of the active editor's group, in front. |
 | Open Markdown Preview to the Side | `open_markdown_preview_to_the_side` | Opens the preview in the group after the active one, or in a new split to the right; the focus stays in the source. |
+| Toggle Markdown Preview | `toggle_markdown_preview` | Does what the button described below does. |
 
-Neither has a default key binding. They act on the active editor when it shows a Markdown
+None has a default key binding. They act on the active editor when it shows a Markdown
 document: a file whose extension is `md`, `markdown` or `mdx`, or any file or untitled document
 whose language is Markdown. For another document they do nothing and log one line at DEBUG. A
 document has one preview: asking again brings the one it has to the front and focuses it.
+
+`extra/markdown-example.md` has all of CommonMark, the extensions and the HTML the preview knows, to
+see by eye how it renders them.
+
+## The button and the setting
+
+A tab group with a Markdown document or a preview in front has a button for the preview in its
+header, next to those that split and close the group. In a document it shows the preview beside it,
+or closes the one that shows. In a preview it closes it and goes back to the document, which is
+opened if it has no editor.
+
+With `show-markdown-preview = true` in `[editor]` (off by default) the preview shows on its own:
+
+- One preview goes from document to document with the active editor. Previews opened with the
+  commands stay as they are.
+- It closes when its document has no editor any more.
+- A preview the user closes does not come back on its own until the document is closed and opened
+  again, or its preview is asked for with the button or a command.
 
 ## How it is wired
 
@@ -25,6 +44,9 @@ document has one preview: asking again brings the one it has to the front and fo
   - `MainSplitData::open_markdown_preview(to_the_side)` is what the commands run. It adds the
     tab itself and does not go through `get_editor_tab_child`, so a preview never takes the
     place of an unconfirmed tab.
+  - `workbench::preview_toggle` (with its signals in `preview_state`) has the button's and the setting's part: `toggle_markdown_preview`,
+    and `follow_with_preview`, an effect on the active editor that changes the tabs from a timer,
+    after what changed the active editor is done.
   - `markdown_preview_view` builds the tab's view. It takes the document from the main split
     (`get_doc` for a file, which reads it if no editor has it; `scratch_docs` for an untitled
     one) and keeps it, so the preview goes on when the source's editors close.

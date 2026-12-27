@@ -702,7 +702,12 @@ fn outline_of(blocks: &[Block]) -> String {
                             .cells
                             .iter()
                             .map(|cell| {
-                                text(&cell.content) + &outline_of(&cell.blocks)
+                                let shown =
+                                    text(&cell.content) + &outline_of(&cell.blocks);
+                                match cell.alignment {
+                                    Alignment::None => shown,
+                                    alignment => format!("{alignment:?}({shown})"),
+                                }
                             })
                             .collect();
                         cells.join("|")
@@ -837,7 +842,29 @@ fn html_tables() {
         "<table><tr>\n<td>\n\n**md**\n\n- a\n\n</td>\n<td align=center><img src=x.png></td>\n</tr></table>\n",
         "table( / p(*md*) ul(li(p(a)))|Center(p(!(x.png))))",
     );
+    assert_html(
+        "<table><tr><th align=right>a</th></tr></table>\n",
+        "table(Right(a) / )",
+    );
     assert_html("<table></table>\n\n<td>x</td>\n", "p(x)");
+}
+
+#[test]
+fn html_closes_from_inside_a_markdown_list() {
+    // The indented closing tag belongs to the last item of the list.
+    assert_html(
+        "<table><tr>\n<td>\n\n- one\n- two\n\n    </td>\n    <td>b</td>\n    </tr>\n</table>\n\nafter\n",
+        "table( / ul(li(p(one)) li(p(two)))|b) p(after)",
+    );
+    assert_html(
+        "<details>\n\n> - a\n>\n>   </details>\n>\n> - b\n\nc\n",
+        "details(quote(ul(li(p(a))))) p(b) p(c)",
+    );
+    // Not from a line of text.
+    assert_html(
+        "<div align=center>\n\na </div> b\n\nc\n",
+        "Center(p(a  b) p(c))",
+    );
 }
 
 #[test]
@@ -1268,6 +1295,9 @@ fn arbitrary_input_never_panics() {
         "<h1>",
         "</h1>",
         "<svg>",
+        "      </td>",
+        "  </div>",
+        "- ",
         "<thead>",
         "<img src=x>",
         "<br>",

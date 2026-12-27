@@ -2014,6 +2014,18 @@ pub const ALL: &[Test] = &[
     Test::headless_only("an_untitled_file_saved_once_and_deleted_is_marked_after_a_restart", an_untitled_file_saved_once_and_deleted_is_marked_after_a_restart),
     Test::headless_only("a_server_is_told_the_language_of_the_new_name", a_server_is_told_the_language_of_the_new_name),
     Test::headless_only(
+        "the_button_shows_and_hides_the_markdown_preview",
+        crate::markdown_preview::the_button_shows_and_hides_the_markdown_preview,
+    ),
+    Test::headless_only(
+        "the_button_of_a_markdown_preview_goes_back_to_its_source",
+        crate::markdown_preview::the_button_of_a_markdown_preview_goes_back_to_its_source,
+    ),
+    Test::headless_only(
+        "a_setting_shows_the_preview_of_the_active_markdown_file",
+        crate::markdown_preview::a_setting_shows_the_preview_of_the_active_markdown_file,
+    ),
+    Test::headless_only(
         "a_markdown_preview_shows_the_document",
         crate::markdown_preview::a_markdown_preview_shows_the_document,
     ),

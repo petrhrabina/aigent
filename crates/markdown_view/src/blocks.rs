@@ -1080,10 +1080,11 @@ fn table_view(ctx: &Ctx, env: &Env, table: &Table) -> AnyView {
         .chain(grid.rows.iter().map(|row| (row, false)));
     for (row, header) in rows {
         for (column, cell) in row.iter().enumerate() {
-            let align = grid
-                .alignments
-                .get(column)
-                .and_then(|alignment| text_alignment(*alignment));
+            let align = cell
+                .map(|cell| cell.alignment)
+                .filter(|alignment| *alignment != markdown::Alignment::None)
+                .or_else(|| grid.alignments.get(column).copied())
+                .and_then(text_alignment);
             let kind = if header {
                 TextKind::TableHeader
             } else {
@@ -1092,7 +1093,7 @@ fn table_view(ctx: &Ctx, env: &Env, table: &Table) -> AnyView {
             let content = match cell {
                 Some(cell) if !cell.blocks.is_empty() => {
                     let env = Env {
-                        align: None,
+                        align,
                         ..env.clone()
                     };
                     blocks_column(ctx, &env, &cell.blocks, Spacing::Loose).into_any()

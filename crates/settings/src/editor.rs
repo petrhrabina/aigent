@@ -80,6 +80,10 @@ pub struct EditorConfig {
     pub show_tab: bool,
     #[field_names(desc = "If navigation breadcrumbs are shown for the file")]
     pub show_bread_crumbs: bool,
+    #[field_names(
+        desc = "If the preview of a Markdown file is shown beside it when it is opened"
+    )]
+    pub show_markdown_preview: bool,
     #[field_names(desc = "If the editor can scroll beyond the last line")]
     pub scroll_beyond_last_line: bool,
     #[field_names(

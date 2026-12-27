@@ -291,6 +291,10 @@ pub enum LapceWorkbenchCommand {
     #[strum(message = "Open Markdown Preview to the Side")]
     OpenMarkdownPreviewToTheSide,
 
+    #[strum(serialize = "toggle_markdown_preview")]
+    #[strum(message = "Toggle Markdown Preview")]
+    ToggleMarkdownPreview,
+
     #[strum(serialize = "open_log_file")]
     #[strum(message = "Open Log File")]
     OpenLogFile,

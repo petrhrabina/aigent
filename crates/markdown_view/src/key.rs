@@ -279,6 +279,7 @@ fn hash_table(
         for cell in &row.cells {
             hash_inlines(&cell.content, footnotes, state);
             hash_blocks(&cell.blocks, footnotes, state);
+            cell.alignment.hash(state);
         }
     }
 }
