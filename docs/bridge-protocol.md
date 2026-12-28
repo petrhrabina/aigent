@@ -254,3 +254,10 @@ The tests never start the real bridge. They run a fake one (`bridge::fake_bridge
 `fake_bridge` and `lapce_fake_bridge` by the feature `test-support`) that answers with the examples.
 With `--agent FILE` it has threads that can be talked to and are kept in the file; a prompt says what
 the agent does (`+permission +chunks:3`), see `bridge::fake_bridge::script`.
+
+The types can be checked against the real bridge and what it has. The check only reads and starts no
+agent:
+
+```sh
+AIGENT_BRIDGE=~/code/ade/builders cargo test -p bridge --test real -- --ignored --nocapture
+```

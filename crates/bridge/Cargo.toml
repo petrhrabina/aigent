@@ -31,6 +31,7 @@ tracing           = { workspace = true }
 # `cargo test -p bridge` builds the fake bridge too.
 bridge   = { path = ".", features = ["test-support"] }
 tempfile = { workspace = true }
+tracing-subscriber = { workspace = true }
 
 [[bin]]
 name              = "fake_bridge"
