@@ -90,6 +90,12 @@ A preview tab works as one of a browser.
   `#L10`, `#L10-L20` and `#L10C4` go to the line, another fragment to the heading with that anchor.
   In the hover popup and the plugin page a link to a Markdown file opens its source. Links to anchors of the same document are followed by the
   view. Other schemes are not opened.
+- Bare addresses (`https://…`, `http://…`, `www.…`, `me@example.com`) are links by the rules of the
+  autolink extension of GFM, in documents, pages, hovers and the messages of the agent. `autolink` in
+  `markdown` makes them of the text after parsing, so code, links and math have none. Punctuation at
+  the end and a bracket without its other half are not part of the address. Unlike in GFM, closing
+  typographic quotes are left out too, `www.rs`, `icon@2x.png` and `git@host.example:project` are no
+  addresses, and neither are `ftp://` and `xmpp:`, which the preview does not open.
 - Images: a path is resolved in the folder of the document. An `http` or `https` image is
   downloaded on a thread of its own through `proxy::get_url`, the application's HTTP client, and
   shown when it has arrived; a failure is logged by `log_network_error` (DEBUG when Aigent runs

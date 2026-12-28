@@ -250,6 +250,10 @@ The definitions above this line are not shown.
 
 <https://example.com/path?query=1#fragment> and <mail@example.com>
 
+Bare addresses are links as well: https://example.com/path?query=1#fragment, www.example.com and
+mail@example.com. The punctuation around one is not (see https://example.com/a_(b)). Not links are
+`https://example.com` in code, README.md, icon@2x.png and package@1.2.3.
+
 ## 4. GitHub extensions
 
 ### Tables
@@ -481,7 +485,6 @@ This paragraph has an anchor in front of it: [a link to it](#html-anchor).
 
 ## 6. What is not rendered
 
-- Bare addresses are not links: https://example.com
 - Emoji by name stay as they are: :smile: (the character works: 😄)
 - `sub` and `sup` are only smaller
 - `style` and `class` are ignored: <span style="color: red">not red</span>
