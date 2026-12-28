@@ -2,6 +2,7 @@
 //! the editor of the message, the Markdown of the messages, and what its buttons open and copy.
 
 use std::{
+    collections::HashSet,
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
@@ -9,8 +10,8 @@ use std::{
 };
 
 use agent_ui::{
-    AgentPanelConfig, AgentTheme, FileEdit, InputHandle, MarkdownArgs,
-    MarkdownRenderer, MessageKind, ThemeFn,
+    AgentPanelConfig, AgentPanelData, AgentTheme, FileEdit, InputHandle,
+    MarkdownArgs, MarkdownRenderer, MessageKind, ThemeFn,
 };
 use app_types::{
     editor_location::{EditorLocation, EditorPosition},
@@ -30,7 +31,8 @@ use floem::{
     peniko::Color,
     prelude::SignalTrack,
     reactive::{
-        Effect, Memo, ReadSignal, RwSignal, SignalGet, SignalUpdate, SignalWith,
+        Effect, Memo, ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate,
+        SignalWith,
     },
     style::{CursorStyle, Style},
     views::{
@@ -41,10 +43,8 @@ use floem::{
         },
     },
 };
-use floem_rope::Rope;
 use language::{
     buffer::rope_text::RopeText, language::LapceLanguage, register::Clipboard,
-    syntax::Syntax,
 };
 use markdown_view::{MarkdownCallbacks, MarkdownTheme, markdown_snippet};
 use settings::{LapceConfig, color::LapceColor};
@@ -59,6 +59,9 @@ use crate::{
     agent::{AgentData, replace_text, set_text, text_of},
     agent_input::file_with_line,
     main_split::MainSplitData,
+    markdown_host::{
+        RemoteImages, highlight, highlight_code, is_remote_image, local_image,
+    },
     window_tab::WindowTabData,
 };
 
@@ -217,6 +220,7 @@ fn agent_panel(window_tab_data: &WindowTabData) -> impl View + use<> {
         render_markdown: markdown_renderer(
             config,
             window_tab_data.main_split.clone(),
+            agent.panel.clone(),
         ),
         open_path: Rc::new(open),
         open_diff: Rc::new(move |edit| {
@@ -229,7 +233,7 @@ fn agent_panel(window_tab_data: &WindowTabData) -> impl View + use<> {
         highlight: Rc::new(move |path, code| {
             let language = LapceLanguage::from_path(path);
             app_config
-                .with(|config| highlight_code(config, language, code))
+                .with(|config| highlight(config, language, code))
                 .unwrap_or_default()
         }),
         copy: Rc::new(|text| {
@@ -392,47 +396,54 @@ fn markdown_theme(config: &LapceConfig, text: Color) -> MarkdownTheme {
     }
 }
 
-/// The colours of `code` in `language`, from the app's syntax
-/// highlighting: byte ranges with the colour of each. `None` for a language Lapce does not
-/// know or has no grammar for.
-fn highlight_code(
-    config: &LapceConfig,
-    language: LapceLanguage,
-    code: &str,
-) -> Option<Vec<(Range<usize>, Color)>> {
-    let mut syntax = Syntax::from_language(language);
-    if let Err(err) = syntax.parse(0, Rope::from(code), None) {
-        tracing::debug!("no highlighting of code of the agent: {err:?}");
-        return None;
-    }
-    let styles = syntax.styles?;
-    Some(
-        styles
-            .iter()
-            .filter_map(|(range, style)| {
-                let color = config.style_color(style.fg_color.as_ref()?)?;
-                Some((range.start..range.end, color))
-            })
-            .collect(),
-    )
-}
-
 /// Renders the messages with `markdown_view`, in the app's colours.
 fn markdown_renderer(
     config: ReadSignal<Arc<LapceConfig>>,
     main_split: MainSplitData,
+    panel: AgentPanelData,
 ) -> MarkdownRenderer {
+    // The address of a picture can carry out what the agent has read, and an answer can be made
+    // to have such a one. So nothing is fetched before the user says so.
+    let wanted = RwSignal::new(HashSet::<String>::new());
+    let remote = RemoteImages::new(Scope::current());
     Rc::new(move |args: MarkdownArgs| {
         let MarkdownArgs { text, kind, .. } = args;
         let main_split = main_split.clone();
+        let panel = panel.clone();
         let callbacks = MarkdownCallbacks::new()
             .on_link(move |target, link| {
                 let target = file_with_line(&target, &link.destination);
                 main_split.follow_message_link(&target);
             })
             .highlight_code(move |language, code| {
-                let language = LapceLanguage::from_name(language)?;
-                highlight_code(&config.get(), language, code)
+                config.with(|config| highlight_code(config, language, code))
+            })
+            .load_image({
+                let (panel, remote) = (panel.clone(), remote.clone());
+                move |destination| {
+                    if is_remote_image(destination) {
+                        let is_wanted =
+                            wanted.with(|wanted| wanted.contains(destination));
+                        return is_wanted.then(|| remote.load(destination))?;
+                    }
+                    let thread = panel.active.get_untracked();
+                    local_image(destination, |path| {
+                        thread.file_named(Path::new(path))
+                    })
+                }
+            })
+            .offer_image(move |destination| {
+                let is_wanted =
+                    || wanted.with(|wanted| wanted.contains(destination));
+                if !is_remote_image(destination) || is_wanted() {
+                    return None;
+                }
+                let url = destination.to_string();
+                Some(Rc::new(move || {
+                    wanted.update(|wanted| {
+                        wanted.insert(url.clone());
+                    });
+                }))
             })
             .copy_text(|text| {
                 let mut clipboard = SystemClipboard::new();

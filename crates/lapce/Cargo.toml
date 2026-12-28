@@ -75,7 +75,7 @@ automation     = ["dep:floem_mcp"]
 # Builds Lapce's app headless, for its integration tests.
 # It also builds `lapce_fake_agent`, the agent the tests of the Agent panel run, and
 # `lapce_fake_bridge`.
-test-support   = ["db/test-support", "editor/test-support", "dep:acp", "acp/test-support", "dep:bridge", "bridge/test-support"]
+test-support   = ["db/test-support", "editor/test-support", "dep:acp", "acp/test-support", "dep:bridge", "bridge/test-support", "language/test-support"]
 vendored-fonts = []
 
 [dev-dependencies]

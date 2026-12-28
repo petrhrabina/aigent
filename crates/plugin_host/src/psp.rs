@@ -1259,7 +1259,11 @@ impl PluginHostHandler {
                     self.core_rpc.show_message(
                         from,
                         ShowMessageParams {
-                            typ: MessageType::ERROR,
+                            typ: if param.is_warning() {
+                                MessageType::WARNING
+                            } else {
+                                MessageType::ERROR
+                            },
                             message: msg.clone(),
                         },
                     );

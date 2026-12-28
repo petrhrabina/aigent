@@ -298,6 +298,30 @@ impl ThreadData {
         self.asked.with(|asked| asked.first().cloned())
     }
 
+    /// The file a message names by `path`: in the folder of the project, or beside a file a tool
+    /// has worked on, the last one first. A document the agent has read names its files so.
+    pub fn file_named(&self, path: &Path) -> Option<PathBuf> {
+        let folders = self.log.entries.with_untracked(|entries| {
+            let tools = entries.iter().rev().filter_map(|entry| match &entry.kind {
+                EntryKind::ToolCall(tool) => Some(tool),
+                _ => None,
+            });
+            let folders = tools.flat_map(|tool| {
+                tool.call.with_untracked(|call| {
+                    let files =
+                        call.locations.iter().map(|at| self.cwd.join(&at.path));
+                    files
+                        .filter_map(|file| Some(file.parent()?.to_path_buf()))
+                        .collect::<Vec<_>>()
+                })
+            });
+            folders.collect::<Vec<_>>()
+        });
+        let mut folders = std::iter::once(self.cwd.to_path_buf()).chain(folders);
+        folders
+            .find_map(|folder| Some(folder.join(path)).filter(|file| file.is_file()))
+    }
+
     /// A plain copy of the transcript. Text that is still being coalesced is included.
     pub fn snapshot(&self) -> Vec<EntrySnapshot> {
         self.log.snapshot()

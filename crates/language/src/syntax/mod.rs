@@ -524,9 +524,7 @@ impl SyntaxLayers {
 
         let injection_callback = |language: &InjectionLanguageMarker| {
             let language = match language {
-                InjectionLanguageMarker::Name(name) => {
-                    LapceLanguage::from_name(name)
-                }
+                InjectionLanguageMarker::Name(name) => LapceLanguage::from_tag(name),
                 InjectionLanguageMarker::Filename(path) => {
                     LapceLanguage::from_path_raw(path)
                 }
@@ -1340,6 +1338,21 @@ mod tests {
         let mut next = syntax.clone();
         next.parse(3, Rope::from(&text), Some(&[edit])).unwrap();
         assert_eq!(coloured(&next, "string"), coloured(&json(&text), "string"));
+    }
+
+    /// A block of code in Markdown names its language in short, as `ts` or `rs`.
+    #[test]
+    fn an_embedded_language_is_found_by_its_short_name() {
+        let embedded = r#"
+            ((string_content) @injection.content (#set! injection.language "har"))
+        "#;
+        let grammar = tree_sitter_json::language();
+        let config = HighlightConfiguration::new(grammar, QUERY, embedded, "");
+        let config = Arc::new(config.unwrap());
+        highlight::set_highlight_config(LapceLanguage::Json, config);
+        let mut syntax = Syntax::from_language(LapceLanguage::Json);
+        syntax.parse(1, Rope::from("[\"[12]\"]"), None).unwrap();
+        assert_eq!(coloured(&syntax, "constant"), "12");
     }
 
     /// Its tree is only gone on with if the place of its text is found again.

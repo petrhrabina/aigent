@@ -378,5 +378,7 @@ The tests never start the real bridge or a real agent.
   does too, their input is closed the same way and a well-behaved one leaves; Aigent
   does not wait for that, and one that ignores the end of its input is not killed, because
   nothing is left to do it.
-- **Images in an answer are not loaded**; those of the user's messages are drawn.
+- **A picture from the web is loaded by a click on its place.** Its address can carry out what the agent
+  has read. A picture that is a file is drawn at once: from the folder of the project, or beside a file
+  the thread has worked on.
 - **Queued messages cannot be reordered from the keyboard**, only with the buttons.

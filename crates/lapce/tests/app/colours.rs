@@ -11,7 +11,7 @@ use crate::{
     threads::{fixture, open_ready},
 };
 
-type Rect = (f64, f64, f64, f64);
+pub type Rect = (f64, f64, f64, f64);
 
 fn with_theme(fixture: Fixture, theme: &str) -> Fixture {
     fixture.settings(&format!("[core]\ncolor-theme = \"{theme}\"\n"))
@@ -23,7 +23,7 @@ fn colour(lapce: &Lapce, name: &'static str) -> [u8; 3] {
 }
 
 /// How many pixels in `place` have `colour`, more or less by `by` in each channel.
-fn count(image: &Screenshot, place: Rect, colour: [u8; 3], by: u8) -> usize {
+pub fn count(image: &Screenshot, place: Rect, colour: [u8; 3], by: u8) -> usize {
     let (x, y, width, height) = place;
     let rows = 0..height as usize;
     let points = rows.flat_map(|row| {
@@ -36,7 +36,7 @@ fn count(image: &Screenshot, place: Rect, colour: [u8; 3], by: u8) -> usize {
 }
 
 /// Where the first node with this start is.
-fn place(outline: &str, node: &str) -> Rect {
+pub fn place(outline: &str, node: &str) -> Rect {
     find_node(outline, node)
         .and_then(bounds)
         .unwrap_or_else(|| panic!("no {node}:\n{outline}"))

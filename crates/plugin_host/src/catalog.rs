@@ -1,7 +1,7 @@
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -63,6 +63,16 @@ pub struct PluginCatalog {
     pub ended: HashSet<PluginId>,
     pub open_files: HashMap<PathBuf, String>,
     pub extra_plugin_paths: Vec<PathBuf>,
+}
+
+/// The files of the workspace that are its own: what Git ignores, such as the packages it depends
+/// on, says nothing about it.
+fn files_of(workspace: &Path) -> ignore::Walk {
+    ignore::WalkBuilder::new(workspace)
+        .hidden(false)
+        .require_git(false)
+        .filter_entry(|entry| entry.file_name() != ".git")
+        .build()
 }
 
 impl PluginCatalog {
@@ -315,7 +325,7 @@ impl PluginCatalog {
                     match builder.build() {
                         Ok(matcher) => {
                             if !matcher.is_empty() {
-                                for entry in walkdir::WalkDir::new(workspace) {
+                                for entry in files_of(workspace) {
                                     let entry = match entry {
                                         Ok(entry) => entry,
                                         Err(err) => {

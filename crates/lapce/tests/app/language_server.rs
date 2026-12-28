@@ -28,6 +28,8 @@ pub struct Script {
     exit_on: Option<String>,
     save: Option<Value>,
     registers_saves: bool,
+    states: Vec<(String, String)>,
+    highlights: bool,
 }
 
 impl Script {
@@ -112,6 +114,18 @@ impl Script {
         self
     }
 
+    /// Tells its state once it runs, as rust-analyzer does: its health and a message.
+    pub fn state(mut self, health: &str, message: &str) -> Script {
+        self.states.push((health.to_string(), message.to_string()));
+        self
+    }
+
+    /// Finds the other places of what is at the caret.
+    pub fn highlights(mut self) -> Script {
+        self.highlights = true;
+        self
+    }
+
     /// Exits as soon as it receives `method`, answering nothing.
     pub fn exit_on(mut self, method: &str) -> Script {
         self.exit_on = Some(method.to_string());
@@ -178,6 +192,8 @@ impl Fixture {
                 "exit_on": script.exit_on,
                 "save": script.save,
                 "registers_saves": script.registers_saves,
+                "states": script.states,
+                "highlights": script.highlights,
                 "on_signal": script
                     .on_signal
                     .iter()
@@ -354,6 +370,7 @@ pub fn serve(script: &Path) -> ! {
                         "documentFormattingProvider": true,
                         "hoverProvider": true,
                         "workspaceSymbolProvider": true,
+                        "documentHighlightProvider": script["highlights"],
                     },
                 });
                 if script["marks"].is_string() {
@@ -381,6 +398,16 @@ pub fn serve(script: &Path) -> ! {
                 && let Some(result) = mark(method, &script["marks"]) =>
             {
                 send(json!({ "id": message["id"], "result": result }));
+            }
+            "initialized" if script["states"] != json!([]) => {
+                for state in script["states"].as_array().unwrap() {
+                    send(json!({
+                        "method": "experimental/serverStatus",
+                        "params": {
+                            "health": state[0], "quiescent": true, "message": state[1],
+                        },
+                    }));
+                }
             }
             "initialized" if script["registers_saves"] == true => {
                 send(json!({

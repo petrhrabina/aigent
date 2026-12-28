@@ -311,6 +311,38 @@ pub const ALL: &[Test] = &[
         crate::tips::a_disabled_button_says_what_it_would_do,
     ),
     Test::headless_only(
+        "pictures_a_picture_of_the_project_is_drawn",
+        crate::pictures::a_picture_of_the_project_is_drawn,
+    ),
+    Test::headless_only(
+        "pictures_a_picture_beside_a_file_of_the_thread_is_drawn",
+        crate::pictures::a_picture_beside_a_file_of_the_thread_is_drawn,
+    ),
+    Test::headless_only(
+        "pictures_a_picture_that_is_not_there_is_told_by_its_name",
+        crate::pictures::a_picture_that_is_not_there_is_told_by_its_name,
+    ),
+    Test::headless_only(
+        "pictures_a_picture_from_the_web_is_loaded_when_it_is_asked_for",
+        crate::pictures::a_picture_from_the_web_is_loaded_when_it_is_asked_for,
+    ),
+    Test::headless_only(
+        "pictures_code_is_coloured_by_the_short_name_of_its_language",
+        crate::pictures::code_is_coloured_by_the_short_name_of_its_language,
+    ),
+    Test::headless_only(
+        "servers_a_server_is_not_asked_about_a_file_of_another_language",
+        crate::servers::a_server_is_not_asked_about_a_file_of_another_language,
+    ),
+    Test::headless_only(
+        "servers_a_state_that_goes_on_is_one_message",
+        crate::servers::a_state_that_goes_on_is_one_message,
+    ),
+    Test::headless_only(
+        "servers_a_state_that_is_a_warning_is_no_error",
+        crate::servers::a_state_that_is_a_warning_is_no_error,
+    ),
+    Test::headless_only(
         "layout_the_agent_is_hidden_by_what_shows_it",
         crate::toggles::the_agent_is_hidden_by_what_shows_it,
     ),
@@ -12505,7 +12537,7 @@ fn a_double_click_on_a_messages_text_closes_that_one() {
     assert_eq!(messages(&lapce), ["one", "three"]);
 }
 
-fn messages(lapce: &Lapce) -> Vec<String> {
+pub fn messages(lapce: &Lapce) -> Vec<String> {
     read_first_tab(lapce, |tab| {
         use floem::reactive::SignalGet;
         let messages = tab.messages.get_untracked();

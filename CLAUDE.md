@@ -6,6 +6,7 @@
 - Příkazy vypíše `task`, aplikaci spustí `task run`.
 - Uživatel vidí jméno Aigent. V kódu zůstává Lapce: crate `lapce`, typy `Lapce…`, proměnné `LAPCE_*`, klíče barev `lapce.*`, složka `.lapce` v projektu a rozhraní pluginů.
 - Kód a komentáře piš anglicky.
+- Chybu nejdřív potvrď testem, který kvůli ní padá, a teprve pak oprav kód. V PR napiš, který test to je.
 - UI test selže, když aplikace zaloguje ERROR, který test neočekává. Chyby nezamlčuj, loguj je.
 - Každé tlačítko má tooltip, který řekne, co udělá: `.does(…)`. Hlídá to `task lint:structure`.
 - `pub` má v knihovně jen to, co čte jiný crate, jinak `pub(crate)`. Moduly netvoří kruhy. Hlídá to `task lint:structure`, starší nálezy v `xtask/baseline.txt` se smí jen ubírat.

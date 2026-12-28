@@ -3362,6 +3362,11 @@ impl WindowTabData {
 
     fn show_message(&self, title: &str, message: &ShowMessageParams) {
         self.messages.update(|messages| {
+            // What says the same again, or goes on with it, takes the place of what was there.
+            messages.retain(|old| {
+                old.title != title
+                    || !message.message.starts_with(&old.message.message)
+            });
             messages.push(WindowMessage {
                 id: WindowMessageId::next(),
                 title: title.to_string(),
