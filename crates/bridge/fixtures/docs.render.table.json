@@ -1,0 +1,78 @@
+{
+  "method": "docs/render",
+  "kind": "request",
+  "from": "aigent",
+  "params": {
+    "route": "/server/storage",
+    "audience": "humans"
+  },
+  "result": {
+    "page": {
+      "route": "/server/storage",
+      "title": "Storage",
+      "source": "/Users/me/code/shop/assets/docs/server/storage.mdx",
+      "frontmatter": {
+        "title": "Storage",
+        "icon": "database",
+        "order": 2
+      },
+      "blocks": [
+        {
+          "type": "table",
+          "columns": [
+            {
+              "align": "left"
+            },
+            {
+              "align": "right"
+            },
+            {}
+          ],
+          "header": [
+            {
+              "text": "Name"
+            },
+            {
+              "text": "Size"
+            },
+            {
+              "text": "Note"
+            }
+          ],
+          "rows": [
+            [
+              {
+                "text": "`cache`"
+              },
+              {
+                "text": "12 MB",
+                "align": "center"
+              },
+              {
+                "text": "May be deleted"
+              }
+            ],
+            [
+              {
+                "text": "**Without a limit**",
+                "colSpan": 3
+              }
+            ]
+          ],
+          "footer": [
+            {
+              "text": "Total"
+            },
+            {
+              "text": "12 MB"
+            },
+            {
+              "text": ""
+            }
+          ]
+        }
+      ],
+      "problems": []
+    }
+  }
+}

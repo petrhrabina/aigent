@@ -1,0 +1,50 @@
+{
+  "method": "docs/render",
+  "kind": "request",
+  "from": "aigent",
+  "params": {
+    "route": "/server/storage",
+    "audience": "humans"
+  },
+  "result": {
+    "page": {
+      "route": "/server/storage",
+      "title": "Storage",
+      "source": "/Users/me/code/shop/assets/docs/server/storage.mdx",
+      "frontmatter": {
+        "title": "Storage",
+        "icon": "database",
+        "order": 2
+      },
+      "blocks": [
+        {
+          "type": "chart",
+          "kind": "bar",
+          "title": "Cost of runs",
+          "unit": "USD",
+          "labels": [
+            "June",
+            "July"
+          ],
+          "series": [
+            {
+              "name": "plan",
+              "values": [
+                1.5,
+                2.25
+              ]
+            },
+            {
+              "name": "review",
+              "values": [
+                0.5,
+                0.75
+              ]
+            }
+          ]
+        }
+      ],
+      "problems": []
+    }
+  }
+}

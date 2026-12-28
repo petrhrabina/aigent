@@ -87,7 +87,7 @@ impl AgentHost {
 }
 
 /// The home directory of the user the proxy runs as.
-fn home_dir() -> Option<PathBuf> {
+pub(crate) fn home_dir() -> Option<PathBuf> {
     directories::UserDirs::new().map(|dirs| dirs.home_dir().to_path_buf())
 }
 
@@ -111,7 +111,7 @@ fn start_here(
 
 /// `~` and `~/rest` as the home directory and a path in it. Any other path stays as it is: a
 /// bare name is looked up in `PATH` when the program is started.
-fn expand_home(program: &Path, home: Option<&Path>) -> PathBuf {
+pub(crate) fn expand_home(program: &Path, home: Option<&Path>) -> PathBuf {
     let Some(home) = home else {
         return program.to_path_buf();
     };

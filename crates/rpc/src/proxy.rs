@@ -8,6 +8,7 @@ use std::{
 };
 
 use agent::AgentRequest;
+use bridge::{Command, Request};
 use crossbeam_channel::{Receiver, Sender};
 use floem_rope::RopeDelta;
 use indexmap::IndexMap;
@@ -352,6 +353,14 @@ pub enum ProxyNotification {
     /// [`CoreNotification::AgentEvent`]: crate::core::CoreNotification::AgentEvent
     AgentRequest {
         request: AgentRequest,
+    },
+    /// A request for the bridge of the workspace, whose process the proxy owns. `command` starts
+    /// it when it does not run. The answer comes back as [`CoreNotification::BridgeEvent`].
+    ///
+    /// [`CoreNotification::BridgeEvent`]: crate::core::CoreNotification::BridgeEvent
+    BridgeRequest {
+        command: Command,
+        request: Request,
     },
     DapStart {
         config: RunDebugConfig,
@@ -805,6 +814,12 @@ impl ProxyRpcHandler {
     /// Sends a request of the Agent panel to the agent of the workspace.
     pub fn agent_request(&self, request: AgentRequest) {
         self.notification(ProxyNotification::AgentRequest { request });
+    }
+
+    /// Sends a request to the bridge of the workspace, which `command` starts when it does not
+    /// run.
+    pub fn bridge_request(&self, command: Command, request: Request) {
+        self.notification(ProxyNotification::BridgeRequest { command, request });
     }
 
     pub fn terminal_close(&self, term_id: TermId) {

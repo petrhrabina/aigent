@@ -1,0 +1,21 @@
+{
+  "method": "workflow/start",
+  "kind": "request",
+  "from": "aigent",
+  "params": {
+    "workflow": "review",
+    "task": "SHOP-12",
+    "model": "opus",
+    "effort": "high"
+  },
+  "result": {
+    "run": {
+      "id": "run-7",
+      "workflow": "review",
+      "task": "SHOP-12",
+      "state": "running",
+      "startedAt": "2026-07-01T09:00:00.000Z",
+      "route": "/tasks/SHOP-12"
+    }
+  }
+}

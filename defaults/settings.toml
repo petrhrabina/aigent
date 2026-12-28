@@ -91,6 +91,13 @@ args = []
 # [agent.env]
 # KEY = "VALUE"
 
+[bridge]
+command = "" # Empty means that the bridge of Builders is not set up, else a program such as "bun"
+args = []    # Such as ["~/builders/packages/bridge/src/main.ts"]
+
+# [bridge.env]
+# KEY = "VALUE"
+
 [ui]
 scale = +1.0
 font-family = ""

@@ -4,7 +4,7 @@ use rpc::terminal::TermId;
 use serde_json::json;
 
 use crate::{
-    Test, agent, caret, diff,
+    Test, agent, bridge, caret, diff,
     driver::{
         CountingListener, Fixture, Lapce, bounds, count_nodes, find_node, has_node,
         logged, node_id, nodes, subtree,
@@ -68,6 +68,14 @@ pub const ALL: &[Test] = &[
     Test::headless_only(
         "agent_panel_quitting_stops_the_agent",
         agent::quitting_stops_the_agent,
+    ),
+    Test::headless_only(
+        "bridge_its_status_starts_the_bridge_which_stops_with_the_window",
+        bridge::its_status_starts_the_bridge_which_stops_with_the_window,
+    ),
+    Test::headless_only(
+        "bridge_a_bridge_that_is_not_set_up_is_told",
+        bridge::a_bridge_that_is_not_set_up_is_told,
     ),
     Test::headless_only(
         "a_terminal_goes_on_where_its_panel_is_moved_to",

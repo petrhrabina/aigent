@@ -15,6 +15,7 @@ path = "src/rpc.rs"
 [dependencies]
 agent             = { workspace = true }
 anyhow            = { workspace = true }
+bridge            = { workspace = true }
 crossbeam-channel = { workspace = true }
 indexmap          = { workspace = true }
 parking_lot       = { workspace = true }

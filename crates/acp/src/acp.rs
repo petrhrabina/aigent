@@ -56,6 +56,8 @@
 //! }
 //! ```
 //!
+//! The process, its pipes and JSON-RPC itself are the crate `jsonrpc`'s.
+//!
 //! # Scope
 //!
 //! Implemented: `initialize`, `authenticate`, `session/new`,
@@ -72,15 +74,15 @@
 //! agent, see [`fake_agent`].
 
 mod client;
-mod process;
 mod rpc;
-mod transport;
 mod types;
 
 #[cfg(feature = "test-support")]
 pub mod fake_agent;
 
-pub use client::{Client, Connection, ConnectionOptions, Event, PendingResponse};
-pub use process::{AgentCommand, ExitStatus};
-pub use rpc::{Error, RpcError};
+pub use client::{Client, Connection, Event, PendingResponse};
+pub use jsonrpc::{
+    Command as AgentCommand, ConnectionOptions, ExitStatus, RpcError,
+};
+pub use rpc::Error;
 pub use types::*;

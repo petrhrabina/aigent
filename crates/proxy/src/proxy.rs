@@ -1,6 +1,7 @@
 #![allow(clippy::manual_clamp)]
 
 pub mod agent;
+mod bridge;
 pub mod cli;
 pub mod dispatch;
 #[cfg(test)]

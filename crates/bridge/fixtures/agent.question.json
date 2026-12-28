@@ -1,0 +1,46 @@
+{
+  "method": "agent/question",
+  "kind": "request",
+  "from": "bridge",
+  "params": {
+    "thread": "0b7f6c1e-5a43-4e0e-9f0b-2f6a1f6f2a10",
+    "questions": [
+      {
+        "question": "Which currency?",
+        "header": "Currency",
+        "multiSelect": false,
+        "options": [
+          {
+            "label": "CZK",
+            "description": "Czech koruna"
+          },
+          {
+            "label": "EUR",
+            "description": "Euro"
+          }
+        ]
+      },
+      {
+        "question": "Which shops?",
+        "header": "Shops",
+        "multiSelect": true,
+        "options": [
+          {
+            "label": "Praha",
+            "description": "The main one"
+          },
+          {
+            "label": "Brno",
+            "description": "The new one"
+          }
+        ]
+      }
+    ]
+  },
+  "result": {
+    "answers": {
+      "Which currency?": "CZK",
+      "Which shops?": "Praha, Brno"
+    }
+  }
+}

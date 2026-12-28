@@ -1,6 +1,7 @@
 pub mod about;
 pub mod agent;
 pub mod alert;
+pub mod bridge;
 pub mod code_action;
 pub mod code_lens;
 pub mod editor_container;

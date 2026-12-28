@@ -1,0 +1,22 @@
+{
+  "method": "agent/usage",
+  "kind": "request",
+  "from": "aigent",
+  "params": {
+    "profile": "work"
+  },
+  "result": {
+    "windows": [
+      {
+        "kind": "five_hour",
+        "usedPercent": 12.5,
+        "resetsAt": "2026-07-01T12:00:00.000Z"
+      },
+      {
+        "kind": "seven_day",
+        "usedPercent": 64,
+        "resetsAt": "2026-07-05T00:00:00.000Z"
+      }
+    ]
+  }
+}

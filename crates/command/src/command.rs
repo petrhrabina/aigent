@@ -547,6 +547,11 @@ pub enum LapceWorkbenchCommand {
     #[strum(serialize = "agent_stop")]
     AgentStop,
 
+    /// Shows what the bridge is and offers. It is started when it does not run.
+    #[strum(message = "Show Bridge Status")]
+    #[strum(serialize = "show_bridge_status")]
+    ShowBridgeStatus,
+
     #[strum(serialize = "export_current_theme_settings")]
     #[strum(message = "Export current settings to a theme file")]
     ExportCurrentThemeSettings,

@@ -1,23 +1,24 @@
-//! Spawning, watching and killing the agent process.
+//! Spawning, watching and killing the process of the peer.
 //!
-//! On Unix the child is the leader of its own process group, so that killing
-//! the group also ends whatever the agent started (the `claude-agent-acp`
-//! adapter runs the `claude` CLI as a child). The group is killed whenever the
-//! agent exits, for whatever reason, so no grandchild outlives it.
+//! The child is the leader of its own process group, so that killing the group
+//! also ends whatever it started. The group is killed whenever the process
+//! exits, for whatever reason, so no grandchild outlives it.
 
 use std::{
     io,
     path::PathBuf,
-    process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio},
+    process::{self, Child, ChildStderr, ChildStdin, ChildStdout, Stdio},
     time::{Duration, Instant},
 };
 
 use parking_lot::{Condvar, Mutex};
 use serde::{Deserialize, Serialize};
 
-/// The program to run as the agent.
+use crate::Peer;
+
+/// The program to run.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct AgentCommand {
+pub struct Command {
     /// Executable to start; looked up in `PATH` when it is not a path.
     pub program: PathBuf,
     /// Arguments.
@@ -31,7 +32,7 @@ pub struct AgentCommand {
     pub cwd: Option<PathBuf>,
 }
 
-impl AgentCommand {
+impl Command {
     /// A command without arguments, extra environment or working directory.
     pub fn new(program: impl Into<PathBuf>) -> Self {
         Self {
@@ -71,7 +72,7 @@ impl AgentCommand {
     }
 }
 
-/// How the agent process ended.
+/// How the process ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExitStatus {
     /// Exit code, when the process exited by itself.
@@ -107,8 +108,8 @@ impl From<std::process::ExitStatus> for ExitStatus {
     }
 }
 
-/// The standard streams of a freshly spawned agent.
-pub(crate) struct AgentPipes {
+/// The standard streams of a freshly spawned process.
+pub(crate) struct Pipes {
     pub(crate) stdin: ChildStdin,
     pub(crate) stdout: ChildStdout,
     pub(crate) stderr: ChildStderr,
@@ -120,17 +121,18 @@ struct ProcessState {
     exit: Option<Result<ExitStatus, String>>,
 }
 
-/// A running (or finished) agent process.
-pub(crate) struct AgentProcess {
+/// A running (or finished) process.
+pub(crate) struct PeerProcess {
+    peer: Peer,
     pid: u32,
     state: Mutex<ProcessState>,
     exited: Condvar,
 }
 
-impl AgentProcess {
-    /// Starts the agent with piped standard streams.
-    pub(crate) fn spawn(command: &AgentCommand) -> io::Result<(Self, AgentPipes)> {
-        let mut cmd = Command::new(&command.program);
+impl PeerProcess {
+    /// Starts the program with piped standard streams.
+    pub(crate) fn spawn(command: &Command, peer: Peer) -> io::Result<(Self, Pipes)> {
+        let mut cmd = process::Command::new(&command.program);
         cmd.args(&command.args);
         cmd.envs(command.env.iter().map(|(k, v)| (k, v)));
         if let Some(cwd) = &command.cwd {
@@ -143,14 +145,14 @@ impl AgentProcess {
         {
             use std::os::unix::process::CommandExt;
             // Own process group: lets `kill_tree` reach grandchildren and keeps
-            // a Ctrl-C in the editor's terminal from hitting the agent.
+            // a Ctrl-C in the editor's terminal from hitting the process.
             cmd.process_group(0);
         }
 
         let mut child = cmd.spawn()?;
         let pipes =
             match (child.stdin.take(), child.stdout.take(), child.stderr.take()) {
-                (Some(stdin), Some(stdout), Some(stderr)) => AgentPipes {
+                (Some(stdin), Some(stdout), Some(stderr)) => Pipes {
                     stdin,
                     stdout,
                     stderr,
@@ -160,20 +162,19 @@ impl AgentProcess {
                     // process behind if it does.
                     if let Err(err) = child.kill() {
                         tracing::warn!(
-                            "acp: could not kill agent without pipes: {err}"
+                            "{peer}: could not kill a process without pipes: {err}"
                         );
                     }
                     if let Err(err) = child.wait() {
                         tracing::warn!(
-                            "acp: could not reap agent without pipes: {err}"
+                            "{peer}: could not reap a process without pipes: {err}"
                         );
                     }
-                    return Err(io::Error::other(
-                        "agent process has no piped stdio",
-                    ));
+                    return Err(io::Error::other("the process has no piped stdio"));
                 }
             };
         let process = Self {
+            peer,
             pid: child.id(),
             state: Mutex::new(ProcessState { child, exit: None }),
             exited: Condvar::new(),
@@ -181,7 +182,7 @@ impl AgentProcess {
         Ok((process, pipes))
     }
 
-    /// Operating system id of the agent process.
+    /// Operating system id of the process.
     pub(crate) fn pid(&self) -> u32 {
         self.pid
     }
@@ -196,12 +197,13 @@ impl AgentProcess {
             // can never hit an unrelated process.
             if let Err(err) = wait_without_reaping(self.pid) {
                 tracing::warn!(
-                    "acp: waitid on agent {} failed ({err}), falling back to wait",
+                    "{}: waitid on {} failed ({err}), falling back to wait",
+                    self.peer,
                     self.pid
                 );
             }
             let mut state = self.state.lock();
-            kill_group(self.pid);
+            kill_group(self.pid, self.peer);
             let exit = state
                 .child
                 .wait()
@@ -235,7 +237,7 @@ impl AgentProcess {
         if state.exit.is_some() {
             return false;
         }
-        kill_group(self.pid);
+        kill_group(self.pid, self.peer);
         true
     }
 }
@@ -265,7 +267,7 @@ fn wait_without_reaping(pid: u32) -> io::Result<()> {
 }
 
 /// Sends SIGKILL to the process group led by `pid`.
-fn kill_group(pid: u32) {
+fn kill_group(pid: u32, peer: Peer) {
     // SAFETY: plain syscall without pointers. The caller guarantees that
     // `pid` is our child and has not been reaped, so the group id is ours.
     let result = unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
@@ -275,7 +277,7 @@ fn kill_group(pid: u32) {
         // only member left is the zombie leader. Both mean nothing to kill.
         match err.raw_os_error() {
             Some(libc::ESRCH) | Some(libc::EPERM) => {}
-            _ => tracing::warn!("acp: could not kill process group {pid}: {err}"),
+            _ => tracing::warn!("{peer}: could not kill process group {pid}: {err}"),
         }
     }
 }

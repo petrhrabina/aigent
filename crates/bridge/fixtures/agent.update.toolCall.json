@@ -1,0 +1,32 @@
+{
+  "method": "agent/update",
+  "kind": "notification",
+  "from": "bridge",
+  "params": {
+    "thread": "0b7f6c1e-5a43-4e0e-9f0b-2f6a1f6f2a10",
+    "update": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "toolu_02",
+      "title": "Edit cart.ts",
+      "kind": "edit",
+      "status": "in_progress",
+      "content": [
+        {
+          "type": "diff",
+          "path": "/Users/me/code/shop/src/cart.ts",
+          "oldText": "total - discount - discount",
+          "newText": "total - discount"
+        }
+      ],
+      "locations": [
+        {
+          "path": "/Users/me/code/shop/src/cart.ts",
+          "line": 12
+        }
+      ],
+      "rawInput": {
+        "file_path": "/Users/me/code/shop/src/cart.ts"
+      }
+    }
+  }
+}

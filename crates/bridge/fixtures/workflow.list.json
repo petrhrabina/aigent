@@ -1,0 +1,15 @@
+{
+  "method": "workflow/list",
+  "kind": "request",
+  "from": "aigent",
+  "params": {},
+  "result": {
+    "workflows": [
+      {
+        "id": "review",
+        "name": "Review",
+        "needsPreparation": true
+      }
+    ]
+  }
+}

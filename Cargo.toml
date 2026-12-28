@@ -21,6 +21,7 @@ acp             = { path = "crates/acp" }
 agent           = { path = "crates/agent" }
 agent_ui        = { path = "crates/agent_ui" }
 app_types       = { path = "crates/app_types" }
+bridge          = { path = "crates/bridge" }
 buffer          = { path = "crates/buffer" }
 command         = { path = "crates/command" }
 common          = { path = "crates/common" }
@@ -31,6 +32,7 @@ editor          = { path = "crates/editor" }
 encoding        = { path = "crates/encoding" }
 find            = { path = "crates/find" }
 http_client     = { path = "crates/http_client" }
+jsonrpc         = { path = "crates/jsonrpc" }
 keypress        = { path = "crates/keypress" }
 language        = { path = "crates/language" }
 markdown        = { path = "crates/markdown" }

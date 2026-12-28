@@ -1,0 +1,138 @@
+//! The bridge of a window tab: requests of the app to the process that does what Aigent cannot
+//! do in Rust, and what that process tells. The proxy owns it, see `docs/bridge-protocol.md`.
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    fmt,
+    path::PathBuf,
+    rc::Rc,
+};
+
+use bridge::{
+    Event, Initialize, Initialized, Method, PROTOCOL_VERSION, Program, Request,
+    RpcError,
+};
+use common::CommonData;
+use floem::reactive::SignalGet;
+use language::meta::VERSION;
+use serde::Deserialize;
+use serde_json::Value;
+
+/// The title of the messages about the bridge.
+pub(crate) const TITLE: &str = "Bridge";
+
+/// Takes the answer to a request.
+type Done = Box<dyn FnOnce(Result<Value, RpcError>)>;
+
+/// Sends requests to the bridge and hands out what comes back.
+#[derive(Clone)]
+pub struct BridgeData {
+    common: Rc<CommonData>,
+    last_id: Rc<Cell<u64>>,
+    waiting: Rc<RefCell<HashMap<u64, Done>>>,
+}
+
+impl fmt::Debug for BridgeData {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BridgeData")
+            .field("waiting", &self.waiting.borrow().len())
+            .finish()
+    }
+}
+
+impl BridgeData {
+    /// The bridge of a window tab. It is started by the first request.
+    pub(crate) fn new(common: Rc<CommonData>) -> Self {
+        Self {
+            common,
+            last_id: Rc::default(),
+            waiting: Rc::default(),
+        }
+    }
+
+    /// Sends a request and calls `done` with the answer. What the bridge told before it
+    /// answered has been handled by then. The error is for the user: the bridge refused, is not
+    /// set up, could not be started or has ended.
+    pub(crate) fn request<M: Method>(
+        &self,
+        params: &M,
+        done: impl FnOnce(Result<M::Result, RpcError>) + 'static,
+    ) {
+        // The command is a setting, so it is read here: the proxy, which may run on another
+        // machine, has no settings.
+        let command = self.common.config.get_untracked().bridge.bridge_command();
+        let Some(command) = command else {
+            return done(Err(RpcError::new(
+                RpcError::CONNECTION_CLOSED,
+                "the bridge is not set up, see bridge.command in the settings",
+            )));
+        };
+        let id = self.last_id.get() + 1;
+        self.last_id.set(id);
+        let request = match Request::new(id, params) {
+            Ok(request) => request,
+            Err(err) => {
+                tracing::error!("bridge: `{}` cannot be sent: {err}", M::NAME);
+                return done(Err(RpcError::new(
+                    RpcError::INVALID_MESSAGE,
+                    err.to_string(),
+                )));
+            }
+        };
+        let done = move |result: Result<Value, RpcError>| {
+            done(result.and_then(|value| {
+                M::Result::deserialize(&value).map_err(|err| {
+                    tracing::warn!("bridge: the answer to `{}`: {err}", M::NAME);
+                    RpcError::new(
+                        RpcError::INVALID_MESSAGE,
+                        format!("unexpected answer to `{}`: {err}", M::NAME),
+                    )
+                })
+            }))
+        };
+        self.waiting.borrow_mut().insert(id, Box::new(done));
+        self.common.proxy.bridge_request(command, request);
+    }
+
+    /// Asks the bridge what it is, which starts it when it does not run.
+    pub(crate) fn introduce(
+        &self,
+        done: impl FnOnce(Result<Initialized, RpcError>) + 'static,
+    ) {
+        // The proxy knows the folder it has open and introduces Aigent itself.
+        let hello = Initialize {
+            protocol_version: PROTOCOL_VERSION,
+            client: Program {
+                name: "Aigent".to_string(),
+                version: VERSION.to_string(),
+            },
+            workspace: self
+                .common
+                .workspace
+                .path
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("/")),
+        };
+        self.request(&hello, done);
+    }
+
+    /// Takes what came from the bridge, as the proxy tells it.
+    pub(crate) fn handle_event(&self, event: Event) {
+        match event {
+            Event::Response { id, result } => {
+                // Taken out first: `done` may send another request.
+                let done = self.waiting.borrow_mut().remove(&id);
+                match done {
+                    Some(done) => done(result),
+                    None => tracing::warn!("bridge: nobody asked {id}"),
+                }
+            }
+            // A feature that shows what a notification tells takes it here.
+            Event::Notification(notification) => {
+                tracing::debug!("bridge: nobody takes {notification:?}");
+            }
+            Event::Exited { message } => self.common.show_error(TITLE, message),
+        }
+    }
+}

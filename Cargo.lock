@@ -53,7 +53,7 @@ version = "0.1.0"
 dependencies = [
  "acp",
  "crossbeam-channel",
- "libc",
+ "jsonrpc",
  "parking_lot",
  "serde",
  "serde_json",
@@ -475,6 +475,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2506947f73ad44e344215ccd6403ac2ae18cd8e046e581a441bf8d199f257f03"
 dependencies = [
  "cfg_aliases",
+]
+
+[[package]]
+name = "bridge"
+version = "0.4.6"
+dependencies = [
+ "acp",
+ "bridge",
+ "crossbeam-channel",
+ "jsonrpc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing 0.2.0",
 ]
 
 [[package]]
@@ -3413,6 +3427,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "jsonrpc"
+version = "0.4.6"
+dependencies = [
+ "crossbeam-channel",
+ "libc",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tracing 0.2.0",
+]
+
+[[package]]
 name = "jsonrpc-lite"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3550,6 +3577,7 @@ dependencies = [
  "app_types",
  "backtrace",
  "base64 0.21.7",
+ "bridge",
  "chrono",
  "clap",
  "command",
@@ -5436,6 +5464,7 @@ dependencies = [
  "acp",
  "agent",
  "anyhow",
+ "bridge",
  "buffer",
  "crossbeam-channel",
  "directories",
@@ -6101,6 +6130,7 @@ dependencies = [
  "acp",
  "agent",
  "anyhow",
+ "bridge",
  "crossbeam-channel",
  "floem_rope",
  "human-sort",
@@ -6465,6 +6495,7 @@ dependencies = [
  "agent",
  "alacritty_terminal",
  "app_types",
+ "bridge",
  "config",
  "floem",
  "im",
@@ -9505,6 +9536,7 @@ dependencies = [
  "alacritty_terminal",
  "anyhow",
  "app_types",
+ "bridge",
  "chrono",
  "command",
  "common",

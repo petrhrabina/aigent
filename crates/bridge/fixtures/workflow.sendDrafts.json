@@ -1,0 +1,11 @@
+{
+  "method": "workflow/sendDrafts",
+  "kind": "request",
+  "from": "aigent",
+  "params": {
+    "run": "run-6"
+  },
+  "result": {
+    "sent": 1
+  }
+}

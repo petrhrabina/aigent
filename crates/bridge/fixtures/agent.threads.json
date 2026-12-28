@@ -1,0 +1,29 @@
+{
+  "method": "agent/threads",
+  "kind": "request",
+  "from": "aigent",
+  "params": {
+    "cwd": "/Users/me/code/shop",
+    "limit": 50,
+    "cursor": "50"
+  },
+  "result": {
+    "threads": [
+      {
+        "id": "0b7f6c1e-5a43-4e0e-9f0b-2f6a1f6f2a10",
+        "title": "Fix the cart total",
+        "cwd": "/Users/me/code/shop",
+        "updatedAt": "2026-07-01T09:30:00.000Z",
+        "status": "idle"
+      },
+      {
+        "id": "5a0c9d8e-7a51-4a52-8a5e-61f1f0f0c002",
+        "title": "Add a filter",
+        "cwd": "/Users/me/code/shop",
+        "updatedAt": "2026-06-30T16:05:00.000Z",
+        "status": "waiting"
+      }
+    ],
+    "nextCursor": "100"
+  }
+}

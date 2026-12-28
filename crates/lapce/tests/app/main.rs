@@ -8,6 +8,7 @@
 //! drive the Lapce binary in a real window instead; that needs a display.
 
 mod agent;
+mod bridge;
 mod caret;
 mod diff;
 mod driver;

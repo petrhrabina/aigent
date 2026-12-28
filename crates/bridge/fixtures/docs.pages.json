@@ -1,0 +1,23 @@
+{
+  "method": "docs/pages",
+  "kind": "request",
+  "from": "aigent",
+  "params": {},
+  "result": {
+    "pages": [
+      {
+        "route": "/server/storage",
+        "title": "Storage",
+        "description": "Where the data is",
+        "icon": "database",
+        "source": "/Users/me/code/shop/assets/docs/server/storage.mdx"
+      },
+      {
+        "route": "/tasks/SHOP-12",
+        "title": "SHOP-12",
+        "source": "/Users/me/code/shop/assets/docs/tasks/[key].mdx",
+        "template": "/tasks/[key]"
+      }
+    ]
+  }
+}

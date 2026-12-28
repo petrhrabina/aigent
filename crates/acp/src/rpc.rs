@@ -1,74 +1,8 @@
-//! JSON-RPC 2.0 error object and the error type of this crate.
+//! The error type of this crate.
 
-use std::fmt;
-
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use jsonrpc::RpcError;
 
 use crate::types::PermissionRequestId;
-
-/// A JSON-RPC error, either sent by the agent or synthesised locally when a
-/// request could not be completed (see [`RpcError::CONNECTION_CLOSED`]).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RpcError {
-    /// Error code. Negative codes from -32768 to -32000 are JSON-RPC's.
-    #[serde(default)]
-    pub code: i64,
-    /// Short description.
-    #[serde(default)]
-    pub message: String,
-    /// Additional data from the agent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub data: Option<Value>,
-}
-
-impl RpcError {
-    /// JSON-RPC: the method does not exist.
-    pub const METHOD_NOT_FOUND: i64 = -32601;
-    /// JSON-RPC: invalid method parameters.
-    pub const INVALID_PARAMS: i64 = -32602;
-    /// JSON-RPC: internal error.
-    pub const INTERNAL_ERROR: i64 = -32603;
-    /// ACP: the agent wants `authenticate` first.
-    pub const AUTH_REQUIRED: i64 = -32000;
-    /// Local, never on the wire: the connection ended (agent exited, pipe
-    /// broke or the client shut down) before the response arrived.
-    pub const CONNECTION_CLOSED: i64 = -1;
-    /// Local, never on the wire: the agent's response did not have the
-    /// expected shape, or the request could not be serialised.
-    pub(crate) const INVALID_MESSAGE: i64 = -2;
-
-    /// Creates an error without data.
-    pub fn new(code: i64, message: impl Into<String>) -> Self {
-        Self {
-            code,
-            message: message.into(),
-            data: None,
-        }
-    }
-
-    pub(crate) fn connection_closed() -> Self {
-        Self::new(Self::CONNECTION_CLOSED, "connection to the agent is closed")
-    }
-
-    /// Whether this error was synthesised because the connection ended.
-    pub fn is_connection_closed(&self) -> bool {
-        self.code == Self::CONNECTION_CLOSED
-    }
-
-    /// Whether the agent asks for authentication.
-    pub fn is_auth_required(&self) -> bool {
-        self.code == Self::AUTH_REQUIRED
-    }
-}
-
-impl fmt::Display for RpcError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} (code {})", self.message, self.code)
-    }
-}
-
-impl std::error::Error for RpcError {}
 
 /// Everything that can go wrong when talking to an agent.
 #[derive(Debug, thiserror::Error)]
@@ -123,12 +57,22 @@ pub enum Error {
     UnknownPermissionRequest(PermissionRequestId),
 }
 
-impl From<RpcError> for Error {
-    fn from(error: RpcError) -> Self {
-        if error.is_connection_closed() {
-            Self::Closed
-        } else {
-            Self::Rpc(error)
+impl From<jsonrpc::Error> for Error {
+    fn from(error: jsonrpc::Error) -> Self {
+        match error {
+            jsonrpc::Error::Spawn { program, source } => {
+                Self::Spawn { program, source }
+            }
+            jsonrpc::Error::Thread(source) => Self::Thread(source),
+            jsonrpc::Error::Closed => Self::Closed,
+            jsonrpc::Error::Rpc(error) => Self::Rpc(error),
+            jsonrpc::Error::InvalidResponse { method, source } => {
+                Self::InvalidResponse { method, source }
+            }
+            jsonrpc::Error::Serialize { method, source } => {
+                Self::Serialize { method, source }
+            }
+            jsonrpc::Error::Timeout { method } => Self::Timeout { method },
         }
     }
 }

@@ -1,0 +1,12 @@
+{
+  "method": "agent/rewind",
+  "kind": "request",
+  "from": "aigent",
+  "params": {
+    "thread": "0b7f6c1e-5a43-4e0e-9f0b-2f6a1f6f2a10",
+    "message": "8f1d2c3b-0000-4000-8000-000000000001"
+  },
+  "result": {
+    "thread": "c4a1b2d3-1111-4222-8333-444455556666"
+  }
+}
