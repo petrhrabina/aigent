@@ -7,6 +7,8 @@ use floem::reactive::{Effect, SignalGet, SignalUpdate, SignalWith};
 use super::{AgentPanelData, NOT_OPEN};
 use crate::{
     backend::request,
+    mention,
+    message::Message,
     thread::{Editing, ThreadData, ThreadPhase},
     transcript::{EntryId, EntryKind, UserEntry},
 };
@@ -25,7 +27,12 @@ impl AgentPanelData {
         let Some(input) = self.input() else {
             return;
         };
-        let written = || Effect::untrack(|| (input.text)());
+        // One of the queue that is being written goes back first.
+        self.end_queued_edit(None);
+        let written = || Message {
+            text: Effect::untrack(|| (input.text)()),
+            images: thread.unsent.images.get_untracked(),
+        };
         let before = thread.editing.get_untracked();
         if before.as_ref().is_some_and(|editing| editing.is_sent) {
             return;
@@ -38,7 +45,8 @@ impl AgentPanelData {
             is_sent: false,
             problem: None,
         }));
-        (input.set)(&user.content.text.get_untracked());
+        thread.unsent.images.set(user.images.get_untracked());
+        (input.set)(&mention::as_written(&user.content.text.get_untracked()));
         (input.focus)();
         // The bridge goes back only in a thread it has open.
         self.ensure_open(&thread);
@@ -71,18 +79,20 @@ impl AgentPanelData {
     /// Gives the input what was in it before the edit.
     fn end_edit(&self, thread: &ThreadData, editing: &Editing) {
         thread.editing.set(None);
+        let Message { text, images } = editing.draft.clone();
+        thread.unsent.images.set(images);
         if self.thread().key != thread.key {
-            thread.draft.set(editing.draft.clone());
+            thread.unsent.draft.set(text);
         } else if let Some(input) = self.input() {
-            (input.set)(&editing.draft);
+            (input.set)(&text);
             (input.focus)();
         }
     }
 
-    /// Sends `text` in place of the message that is edited: the agent goes back first.
-    pub(super) fn send_edit(&self, editing: Editing, text: &str) {
+    /// Sends `message` in place of the message that is edited: the agent goes back first.
+    pub(super) fn send_edit(&self, editing: Editing, message: Message) {
         let thread = self.thread();
-        if text.trim().is_empty() || editing.is_sent {
+        if message.is_empty() || editing.is_sent {
             return;
         }
         let id = thread.id.get_untracked();
@@ -105,7 +115,7 @@ impl AgentPanelData {
             ..editing.clone()
         }));
         let this = self.clone();
-        let text = text.to_string();
+
         request(&*self.backend, &rewind, move |rewound| {
             if !this.all().iter().any(|open| open.key == thread.key) {
                 return;
@@ -113,10 +123,13 @@ impl AgentPanelData {
             match rewound {
                 Ok(rewound) => {
                     let is_new = !thread.is(&rewound.thread);
+                    if is_new {
+                        thread.agent_is_new();
+                    }
                     thread.id.set(Some(rewound.thread));
                     thread.forget_from(editing.entry);
                     this.end_edit(&thread, &editing);
-                    this.send_to(&thread, &text);
+                    this.send_message(&thread, message);
                     if is_new {
                         // The one it was is not in the list any more.
                         this.list_threads(&thread.cwd, false);
@@ -130,7 +143,7 @@ impl AgentPanelData {
     fn rewind_refused(&self, thread: &ThreadData, err: &RpcError) {
         if err.code == NOT_OPEN {
             // The bridge was started again since.
-            thread.phase.set(ThreadPhase::Stored);
+            thread.reopens();
             self.ensure_open(thread);
             return thread
                 .edit_failed("The thread had to be opened. Send it again.");

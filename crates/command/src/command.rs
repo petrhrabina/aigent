@@ -602,6 +602,21 @@ pub enum LapceWorkbenchCommand {
     #[strum(serialize = "refresh_projects")]
     RefreshProjects,
 
+    /// Names the active file, with the lines of the selection, in the message to the agent.
+    #[strum(message = "Agent: Add File or Selection")]
+    #[strum(serialize = "agent_add_selection")]
+    AgentAddSelection,
+
+    /// Stops the turn that runs and sends the first message that waits for its end.
+    #[strum(message = "Agent: Send Queued Message Now")]
+    #[strum(serialize = "agent_send_queued_now")]
+    AgentSendQueuedNow,
+
+    /// Takes the last message that waits back to be written again.
+    #[strum(message = "Agent: Edit Queued Message")]
+    #[strum(serialize = "agent_edit_queued")]
+    AgentEditQueued,
+
     /// Asks the agent to stop the turn that runs.
     #[strum(message = "Agent: Stop")]
     #[strum(serialize = "agent_stop")]

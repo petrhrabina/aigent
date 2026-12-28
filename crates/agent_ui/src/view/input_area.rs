@@ -3,18 +3,24 @@
 use floem::{
     IntoView, ParentView,
     event::listener,
-    reactive::SignalGet,
+    reactive::{SignalGet, SignalWith},
+    taffy::FlexWrap,
     views::{Decorators, Stack},
 };
 
 use super::{
     context::Cx,
     context_bar::context_bar,
+    images::attached,
     parts::{ButtonKind, text_button, wrap},
+    queue::queue,
     quota::quota,
     toolbar::toolbar,
 };
-use crate::input::InputHandle;
+use crate::{
+    input::InputHandle,
+    thread::{Asked, TurnState},
+};
 
 pub(crate) fn input_area(cx: &Cx, input: InputHandle) -> impl IntoView + use<> {
     let theme = cx.theme.clone();
@@ -30,12 +36,20 @@ pub(crate) fn input_area(cx: &Cx, input: InputHandle) -> impl IntoView + use<> {
     });
     let row = Stack::horizontal()
         .children((toolbar(cx), quota(cx), send_and_stop(cx, input)))
-        .style(|s| s.flex_row().items_center().width_full().gap(8.0));
+        .style(|s| {
+            // In a narrow panel the buttons go under what the thread runs with.
+            s.flex_row()
+                .flex_wrap(FlexWrap::Wrap)
+                .items_center()
+                .justify_end()
+                .width_full()
+                .gap(8.0)
+        });
     let data = cx.data.clone();
     let input_view = input_view
         .on_event_cont(listener::PointerDown, move |_, _| data.close_picker());
     Stack::vertical()
-        .children((context_bar(cx), input_view, row))
+        .children((queue(cx), context_bar(cx), attached(cx), input_view, row))
         .style(move |s| {
             let theme = theme();
             s.flex_col()
@@ -51,28 +65,34 @@ fn send_and_stop(cx: &Cx, input: InputHandle) -> impl IntoView + use<> {
     let theme = cx.theme.clone();
     let active = cx.data.active;
     let is_working = move || active.get().is_working();
-    // While the agent asks, a message is the answer.
-    let is_waiting = move || active.get().is_waiting();
-
-    let send = {
-        let enabled = cx.data.clone();
-        let action = cx.data.clone();
-        let text = input.text.clone();
-        text_button(
-            "Send",
-            &theme,
-            ButtonKind::Primary,
-            move || {
-                let can_send = enabled.can_send() || is_waiting();
-                !can_send || text().trim().is_empty()
-            },
-            move || {
-                action.submit();
-            },
-        )
+    // While the agent has a question, a message is the answer.
+    let has_question = move || {
+        let asked = active.get().first_asked();
+        matches!(asked, Some((_, Asked::Question(_))))
     };
+    let queues =
+        move || active.get().turn.get() == TurnState::Running && !has_question();
+    let is_empty = {
+        let text = input.text.clone();
+        move || {
+            let thread = active.get();
+            text().trim().is_empty() && thread.unsent.images.with(Vec::is_empty)
+        }
+    };
+
+    let button = |name, disabled: Box<dyn Fn() -> bool>| {
+        let action = cx.data.clone();
+        text_button(name, &theme, ButtonKind::Primary, disabled, move || {
+            action.submit();
+        })
+    };
+    let send = button("Send", Box::new(is_empty.clone()));
     let send = wrap(send)
-        .style(move |s| s.apply_if(is_working() && !is_waiting(), |s| s.hide()));
+        .style(move |s| s.apply_if(is_working() && !has_question(), |s| s.hide()));
+    // It is there only with a message to add.
+    let queue = button("Queue", Box::new(|| false));
+    let queue = wrap(queue)
+        .style(move |s| s.apply_if(!queues() || is_empty(), |s| s.hide()));
 
     let stop = {
         let action = cx.data.clone();
@@ -87,6 +107,6 @@ fn send_and_stop(cx: &Cx, input: InputHandle) -> impl IntoView + use<> {
     let stop = wrap(stop).style(move |s| s.apply_if(!is_working(), |s| s.hide()));
 
     Stack::horizontal()
-        .children((send, stop))
+        .children((queue, send, stop))
         .style(|s| s.flex_row().gap(8.0).flex_shrink(0.0))
 }

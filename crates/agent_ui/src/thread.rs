@@ -4,6 +4,7 @@
 //! [`AgentPanelData`](crate::AgentPanelData) does.
 
 use std::{
+    borrow::Cow,
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -26,6 +27,9 @@ use floem::reactive::{
 
 use crate::{
     changes::{EditState, FileEdit, hunks_of},
+    compose::Unsent,
+    mention,
+    message::{Message, PromptImage},
     question::{QuestionData, QuestionState},
     setup::Chosen,
     tool::started_by,
@@ -106,7 +110,7 @@ pub(crate) struct Editing {
     /// What the bridge calls it.
     pub(crate) message: String,
     /// The message that was being written before.
-    pub(crate) draft: String,
+    pub(crate) draft: Message,
     /// The agent is going back.
     pub(crate) is_sent: bool,
     /// Why it could not be sent.
@@ -174,8 +178,8 @@ pub struct ThreadData {
     pub(crate) wants_options: RwSignal<bool>,
     /// What waits for the user, the oldest first, by what it is answered by.
     pub(crate) asked: RwSignal<Vec<(u64, Asked)>>,
-    /// The message that is being written, while another thread is shown.
-    pub(crate) draft: RwSignal<String>,
+    /// What is written in it and was not sent.
+    pub(crate) unsent: Unsent,
     pub(crate) place: RwSignal<ScrollPlace>,
     pub(crate) resize: Rc<Cell<Option<Resize>>>,
     /// The rows the user has opened.
@@ -238,7 +242,7 @@ impl ThreadData {
             chosen: scope.create_rw_signal(Chosen::default()),
             wants_options: scope.create_rw_signal(false),
             asked: scope.create_rw_signal(Vec::new()),
-            draft: scope.create_rw_signal(String::new()),
+            unsent: Unsent::new(scope),
             place: scope.create_rw_signal(ScrollPlace::End),
             resize: Rc::default(),
             open_rows: scope.create_rw_signal(HashSet::new()),
@@ -339,6 +343,7 @@ impl ThreadData {
                     )));
                 }
                 self.end_turn();
+                self.unsent.held.set(true);
                 self.phase.set(ThreadPhase::Failed {
                     message: reason(&err),
                 });
@@ -352,6 +357,7 @@ impl ThreadData {
         self.close_streams();
         self.withdraw_all();
         self.end_turn();
+        self.unsent.held.set(true);
         self.tasks.set(Vec::new());
         if self.phase.get_untracked() == ThreadPhase::Open {
             self.status.set(ThreadStatus::Failed);
@@ -369,6 +375,12 @@ impl ThreadData {
         self.runs.set(false);
         self.options.set(None);
         self.phase.set(ThreadPhase::Stored);
+    }
+
+    /// It goes on with another agent, which does not run yet.
+    pub(crate) fn agent_is_new(&self) {
+        self.wants_again();
+        self.runs.set(false);
     }
 
     /// The next agent has to be told what the user chose for this one.
@@ -400,14 +412,13 @@ impl ThreadData {
     // -- turns ---------------------------------------------------------------
 
     /// Shows the message `content`, which is being sent.
-    pub(crate) fn sent(&self, content: &[ContentBlock]) {
+    pub(crate) fn sent(&self, content: &[ContentBlock], images: Vec<PromptImage>) {
         self.close_streams();
-        let text = content
-            .iter()
-            .filter_map(ContentBlock::as_text)
-            .collect::<Vec<_>>()
-            .join("\n");
-        let user = self.log.push_sent(text);
+        let text = content.iter().filter_map(|block| match block {
+            ContentBlock::ResourceLink(file) => mention::linked(file),
+            block => block.as_text().map(str::to_string),
+        });
+        let user = self.log.push_sent(text.collect(), images);
         self.state.borrow_mut().not_echoed.push(user);
         self.forget_plan();
         self.notice.set(None);
@@ -635,7 +646,14 @@ impl ThreadData {
             Some(sent) => sent.message_id.set(id),
             None => {
                 self.forget_plan();
-                log.append(Speaker::User, id, &chunk.content);
+                let mut content = chunk.content;
+                if let ContentBlock::Text(text) = &mut content
+                    && let Cow::Owned(linked) =
+                        mention::from_history(&text.text, &self.cwd)
+                {
+                    text.text = linked;
+                }
+                log.append(Speaker::User, id, &content);
             }
         }
     }

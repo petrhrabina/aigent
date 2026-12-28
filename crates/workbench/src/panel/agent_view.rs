@@ -14,9 +14,10 @@ use agent_ui::{
 };
 use app_types::{
     editor_location::{EditorLocation, EditorPosition},
-    focus::Focus,
+    focus::{DragContent, Focus},
 };
 use command::InternalCommand;
+
 use editor::{
     EditorData, first_line::keep_first_line, text_input::TextInputBuilder,
     view::editor_view,
@@ -24,7 +25,7 @@ use editor::{
 use floem::{
     IntoView, ParentView, View,
     accesskit::Role,
-    event::listener,
+    event::{EventPropagation, listener},
     kurbo::{Rect, Vec2},
     peniko::Color,
     prelude::SignalTrack,
@@ -55,7 +56,9 @@ use ui::{
 
 use super::{columns::AgentPlace, data::PanelData};
 use crate::{
-    agent::{AgentData, set_text, text_of},
+    agent::{AgentData, replace_text, set_text, text_of},
+    agent_input::file_with_line,
+    main_split::MainSplitData,
     window_tab::WindowTabData,
 };
 
@@ -209,7 +212,10 @@ fn agent_panel(window_tab_data: &WindowTabData) -> impl View + use<> {
         theme,
         input: Some(input(&agent, &agent.editor, message_editor)),
         title_input: Some(input(&agent, &agent.title_editor, title_editor)),
-        render_markdown: markdown_renderer(config),
+        render_markdown: markdown_renderer(
+            config,
+            window_tab_data.main_split.clone(),
+        ),
         open_path: Rc::new(open),
         open_diff: Rc::new(move |edit| {
             let path = in_workspace(folder.as_deref(), &edit.path);
@@ -230,6 +236,16 @@ fn agent_panel(window_tab_data: &WindowTabData) -> impl View + use<> {
         }),
     };
 
+    agent.mark_mentions();
+    let app_config = common.config;
+    let is_dropping = RwSignal::new(false);
+    let dragging = common.dragging;
+    let dragged = move || match dragging.get_untracked() {
+        Some(DragContent::Path(path)) => Some(path),
+        _ => None,
+    };
+    let dropped = agent.clone();
+    let dropped_path = agent.clone();
     // In a box of its own: the panel's place takes the name of the box, and the panel's views
     // keep theirs.
     Stack::new()
@@ -239,7 +255,38 @@ fn agent_panel(window_tab_data: &WindowTabData) -> impl View + use<> {
                 focus.set(Focus::Agent);
             }
         })
-        .style(|s| s.size_full())
+        .on_event_cont(listener::FileDragEnter, move |_, _| is_dropping.set(true))
+        .on_event_cont(listener::FileDragLeave, move |_, _| is_dropping.set(false))
+        .on_event_stop(listener::FileDragDrop, move |_, files| {
+            is_dropping.set(false);
+            dropped.add_files(&files.paths);
+        })
+        .on_event_cont(listener::DragTargetEnter, move |_, _| {
+            is_dropping.set(dragged().is_some())
+        })
+        .on_event_cont(listener::DragTargetLeave, move |_, _| {
+            is_dropping.set(false)
+        })
+        .on_event(listener::DragTargetDrop, move |_, _| {
+            is_dropping.set(false);
+            match dragged() {
+                Some(path) => {
+                    dropped_path.add_files(&[path]);
+                    EventPropagation::Stop
+                }
+                None => EventPropagation::Continue,
+            }
+        })
+        .style(move |s| {
+            let config = app_config.get();
+            // The border is there always, so that nothing moves when it shows.
+            let edge = if is_dropping.get() {
+                config.color(LapceColor::EDITOR_CARET)
+            } else {
+                Color::TRANSPARENT
+            };
+            s.size_full().border(1.0).border_color(edge)
+        })
         .debug_name("Agent Panel")
 }
 
@@ -369,10 +416,18 @@ fn highlight_code(
 }
 
 /// Renders the messages with `markdown_view`, in the app's colours.
-fn markdown_renderer(config: ReadSignal<Arc<LapceConfig>>) -> MarkdownRenderer {
+fn markdown_renderer(
+    config: ReadSignal<Arc<LapceConfig>>,
+    main_split: MainSplitData,
+) -> MarkdownRenderer {
     Rc::new(move |args: MarkdownArgs| {
         let MarkdownArgs { text, kind, .. } = args;
+        let main_split = main_split.clone();
         let callbacks = MarkdownCallbacks::new()
+            .on_link(move |target, link| {
+                let target = file_with_line(&target, &link.destination);
+                main_split.follow_message_link(&target);
+            })
             .highlight_code(move |language, code| {
                 let language = LapceLanguage::from_name(language)?;
                 highlight_code(&config.get(), language, code)
@@ -417,12 +472,24 @@ fn input<V: View + 'static>(
         let editor = editor.clone();
         Rc::new(move |text: &str| set_text(&editor, text))
     };
+    let caret = {
+        let editor = editor.clone();
+        Rc::new(move || editor.cursor().with(|cursor| cursor.offset()))
+    };
+    let replace = {
+        let editor = editor.clone();
+        Rc::new(move |range: Range<usize>, text: &str| {
+            replace_text(&editor, range, text)
+        })
+    };
     let focus = agent.common.focus;
     let agent = agent.clone();
     InputHandle {
         view: Rc::new(move || build(&agent).into_any()),
         text,
         set,
+        caret,
+        replace,
         focus: Rc::new(move || {
             if focus.get_untracked() != Focus::Agent {
                 focus.set(Focus::Agent);

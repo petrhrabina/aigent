@@ -1,7 +1,7 @@
 //! Finding the way in previews and pages: opening a page, following a link, back and forward, and
 //! the source of what shows.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use app_types::{
     editor_location::{EditorLocation, EditorPosition},
@@ -16,7 +16,7 @@ use markdown::LinkTarget;
 use crate::{
     main_split::MainSplitData,
     markdown_preview::add_tab_child,
-    pages::link::{Goal, Links},
+    pages::link::{Goal, Links, source_of_route},
     preview_history::Visit,
     preview_state::PreviewTab,
 };
@@ -117,6 +117,66 @@ impl MainSplitData {
                     tab.go(visit);
                 }
             }
+            other => self.leave_preview(other, target),
+        }
+    }
+
+    /// Does what a click on a link in a message of the agent does. Paths are those of the
+    /// project, as in a page: a page and a Markdown file show in the tab they have, in the one in
+    /// front when both are pages, or in a new one.
+    pub(crate) fn follow_message_link(&self, target: &LinkTarget) {
+        let workspace = self.pages.workspace();
+        let is_page = |route: &str| {
+            let has_source = |workspace| source_of_route(workspace, route).is_file();
+            self.pages.info(route).is_some() || workspace.is_some_and(has_source)
+        };
+        if let LinkTarget::File { path, .. } = target
+            && path.starts_with('/')
+            && !is_page(path.trim_end_matches('/'))
+            && !Path::new(path).is_file()
+        {
+            tracing::debug!("the link {target:?} in a message leads nowhere");
+            return;
+        }
+        let goal = Links {
+            from: &MarkdownPreviewSource::Page("/".to_string()),
+            base_dir: workspace,
+            workspace,
+            is_page: &is_page,
+            is_file: &|path| path.is_file(),
+        };
+        let goal = match target {
+            // It is of the message, which has no headings to go to.
+            LinkTarget::Anchor { .. } => Goal::Nothing,
+            _ => Effect::untrack(|| goal.resolve(target)),
+        };
+        let Goal::Preview { source, place } = goal else {
+            return self.leave_preview(goal, target);
+        };
+        if let MarkdownPreviewSource::Page(route) = &source
+            && place.is_none()
+        {
+            return self.open_page(route, false);
+        }
+        self.previews.wanted(&source);
+        let source = Effect::untrack(|| self.pages.preview_of(source));
+        let open = Effect::untrack(|| self.preview_tab(&source));
+        let visit = Visit { source, place };
+        match open {
+            Some(open) => {
+                self.focus_child(&open.child);
+                if let Some(tab) = Effect::untrack(|| self.active_preview()) {
+                    tab.go(visit);
+                }
+            }
+            None => self.open_preview(visit),
+        }
+    }
+
+    /// Goes to what is no preview.
+    fn leave_preview(&self, goal: Goal, target: &LinkTarget) {
+        match goal {
+            Goal::Preview { .. } => {}
             Goal::File { path, line } => {
                 self.common
                     .internal_command
@@ -129,7 +189,7 @@ impl MainSplitData {
                 .internal_command
                 .send(InternalCommand::OpenWebUri { uri }),
             Goal::Nothing => {
-                tracing::debug!("the link {target:?} in a preview leads nowhere")
+                tracing::debug!("the link {target:?} leads nowhere")
             }
         }
     }

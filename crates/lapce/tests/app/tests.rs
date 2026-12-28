@@ -9,8 +9,8 @@ use crate::{
         AGENT_WIDTH, CountingListener, Fixture, Lapce, WINDOW, bounds, count_nodes,
         find_node, has_node, logged, node_id, nodes, subtree,
     },
-    first_line, layout, line_errors, projects, terminal, threads, workflows,
-    wrapped,
+    first_line, layout, line_errors, projects, terminal, threads, threads_input,
+    workflows, wrapped,
 };
 
 pub const ALL: &[Test] = &[
@@ -257,6 +257,38 @@ pub const ALL: &[Test] = &[
     Test::headless_only(
         "threads_a_new_thread_has_the_account_of_the_last_one",
         threads::a_new_thread_has_the_account_of_the_last_one,
+    ),
+    Test::headless_only(
+        "threads_a_file_is_completed_and_goes_as_a_link",
+        threads_input::a_file_is_completed_and_goes_as_a_link,
+    ),
+    Test::headless_only(
+        "threads_a_command_is_completed",
+        threads_input::a_command_is_completed,
+    ),
+    Test::headless_only(
+        "threads_messages_wait_in_the_queue",
+        threads_input::messages_wait_in_the_queue,
+    ),
+    Test::headless_only(
+        "threads_a_queued_message_is_sent_now",
+        threads_input::a_queued_message_is_sent_now,
+    ),
+    Test::headless_only(
+        "threads_files_are_dropped_on_the_message",
+        threads_input::files_are_dropped_on_the_message,
+    ),
+    Test::headless_only(
+        "threads_the_selection_is_added_to_the_message",
+        threads_input::the_selection_is_added_to_the_message,
+    ),
+    Test::headless_only(
+        "threads_a_draft_is_there_after_a_restart",
+        threads_input::a_draft_is_there_after_a_restart,
+    ),
+    Test::headless_only(
+        "threads_a_link_of_a_message_opens_its_file",
+        threads_input::a_link_of_a_message_opens_its_file,
     ),
     Test::headless_only(
         "a_terminal_goes_on_where_its_panel_is_moved_to",

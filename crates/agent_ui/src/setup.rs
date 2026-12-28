@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::compose::Draft;
 use acp::SessionId;
 use bridge::agent::{Choice, Configure, Options, ProfileList, UsageWindow};
 use floem::reactive::{RwSignal, Scope, SignalGet, SignalWith};
@@ -219,4 +220,8 @@ pub trait AgentStore: std::fmt::Debug {
     fn profile(&self) -> Option<String>;
     /// Saves the account of new threads.
     fn save_profile(&self, id: &str);
+    /// What was written in a thread of the project, or in a new one for `None`.
+    fn draft(&self, thread: Option<&str>) -> Draft;
+    /// Saves it. An empty one is forgotten. Called often, also with what is saved already.
+    fn save_draft(&self, thread: Option<&str>, draft: Draft);
 }

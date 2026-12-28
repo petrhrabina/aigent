@@ -1199,6 +1199,17 @@ impl Doc {
         self.sticky_headers.borrow_mut().clear();
     }
 
+    /// Colours parts of a document that is no file: those of a file come from its language.
+    pub fn set_styles(&self, styles: Vec<LineStyle>) {
+        let len = self.buffer.with_untracked(|buffer| buffer.len());
+        let mut spans = SpansBuilder::new(len);
+        for LineStyle { start, end, style } in styles {
+            spans.add_span(Interval::new(start, end), style);
+        }
+        self.semantic_styles.set(Some(spans.build()));
+        self.clear_style_cache();
+    }
+
     /// Get the active style information, either the semantic styles or the
     /// tree-sitter syntax styles.
     fn styles(&self) -> Option<Spans<Style>> {

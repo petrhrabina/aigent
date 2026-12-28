@@ -2,13 +2,14 @@
 
 use std::{
     cell::{Cell, RefCell},
+    ops::Range,
     rc::Rc,
 };
 
 use floem::{
     IntoView, View,
     event::{EventPropagation, listener},
-    reactive::{RwSignal, SignalGet, SignalUpdate},
+    reactive::{RwSignal, SignalGet, SignalUpdate, SignalWith},
     ui_events::keyboard::{Key, Modifiers, NamedKey},
     views::{
         Decorators, TextEditor, TextInput,
@@ -66,6 +67,11 @@ pub(crate) fn default_input(data: &AgentPanelData, theme: ThemeFn) -> InputHandl
                         Key::Named(NamedKey::ArrowDown) if keys.on_move(true) => {
                             CommandExecuted::Yes
                         }
+                        Key::Named(NamedKey::Tab)
+                            if keypress.modifiers.is_empty() && keys.on_tab() =>
+                        {
+                            CommandExecuted::Yes
+                        }
                         Key::Named(NamedKey::Escape) if keys.on_escape() => {
                             CommandExecuted::Yes
                         }
@@ -118,6 +124,37 @@ pub(crate) fn default_input(data: &AgentPanelData, theme: ThemeFn) -> InputHandl
         })
     };
 
+    let caret = {
+        let parts = parts.clone();
+        // The caret of a view that was not built yet is after the text that will be in it.
+        Rc::new(move || {
+            let editor = parts.borrow().as_ref().map(|(_, editor)| editor.clone());
+            let len = text.with(String::len);
+            editor.map_or(len, |editor| {
+                editor.cursor.with(|cursor| cursor.offset()).min(len)
+            })
+        })
+    };
+    let replace = {
+        let parts = parts.clone();
+        Rc::new(move |range: Range<usize>, new: &str| {
+            let editor = parts.borrow().as_ref().map(|(_, editor)| editor.clone());
+            let Some(editor) = editor else {
+                return text.update(|text| text.replace_range(range, new));
+            };
+            let end = range.start + new.len();
+            editor.doc().edit_single(
+                Selection::region(range.start, range.end, CursorAffinity::Backward),
+                new,
+                EditType::Other,
+            );
+            text.set(editor.doc().text().to_string());
+            editor.cursor.update(|cursor| {
+                cursor.set_insert(Selection::caret(end, CursorAffinity::Backward));
+            });
+        })
+    };
+
     let focus = Rc::new(move || {
         let view = parts
             .borrow()
@@ -132,6 +169,8 @@ pub(crate) fn default_input(data: &AgentPanelData, theme: ThemeFn) -> InputHandl
         view,
         text: Rc::new(move || text.get()),
         set,
+        caret,
+        replace,
         focus,
     }
 }
@@ -172,6 +211,10 @@ pub(crate) fn default_title_input(
         }),
         text: Rc::new(move || text.get()),
         set: Rc::new(move |new| text.set(new.to_string())),
+        caret: Rc::new(move || text.with(String::len)),
+        replace: Rc::new(move |range, new| {
+            text.update(|text| text.replace_range(range, new))
+        }),
         focus: Rc::new(move || {
             if let Some(view) = view_id.get() {
                 floem::ViewId::request_focus(&view);

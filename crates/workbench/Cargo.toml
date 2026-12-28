@@ -54,6 +54,7 @@ tracing-log        = { workspace = true }
 ui                 = { workspace = true }
 workflow_ui        = { workspace = true }
 
+arboard   = { version = "3.6", default-features = false, features = ["image-data"] }
 Inflector = { version = "0.11.4" }
 nucleo    = { version = "0.5.0" }
 open      = { version = "5.1.4" }

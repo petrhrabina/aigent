@@ -14,7 +14,8 @@ use app_types::{
     doc::DocInfo,
     panel::{PanelOrder, StoredPanelOrder, kind::PanelKind},
     session::{
-        AgentInfo, AgentThreads, AgentThreadsChange, ProjectsInfo, WorkspaceInfo,
+        AgentDrafts, AgentInfo, AgentThreads, AgentThreadsChange, ProjectsInfo,
+        WorkspaceInfo,
     },
     window::{AppInfo, WindowInfo},
     workspace::LapceWorkspace,
@@ -29,6 +30,7 @@ const AGENT_THREADS: &str = "agent_threads";
 const PROJECTS: &str = "projects";
 const DISABLED_VOLTS: &str = "disabled_volts";
 const AGENT: &str = "agent";
+const AGENT_DRAFTS: &str = "agent_drafts";
 const RECENT_WORKSPACES: &str = "recent_workspaces";
 
 pub enum SaveEvent {
@@ -42,6 +44,7 @@ pub enum SaveEvent {
     AgentThreads(AgentThreadsChange),
     Agent(AgentInfo),
     Projects(ProjectsInfo),
+    AgentDrafts(Arc<LapceWorkspace>, AgentDrafts),
     /// Answered once every event sent before it is written.
     #[cfg(feature = "test-support")]
     Written(Sender<()>),
@@ -133,6 +136,10 @@ impl LapceDb {
                         SaveEvent::Projects(projects) => {
                             ("the projects", local_db.insert_projects(&projects))
                         }
+                        SaveEvent::AgentDrafts(workspace, drafts) => (
+                            "the drafts of the agent",
+                            local_db.insert_agent_drafts(&workspace, &drafts),
+                        ),
                         SaveEvent::PanelOrder(order) => (
                             "the order of the panels",
                             local_db.insert_panel_orders(&order),
@@ -335,6 +342,33 @@ impl LapceDb {
     fn insert_agent(&self, info: &AgentInfo) -> Result<()> {
         let info = serde_json::to_string_pretty(info)?;
         std::fs::write(self.folder.join(AGENT), info)?;
+        Ok(())
+    }
+
+    /// What was written in the Agent panel of the workspace and was not sent.
+    pub fn agent_drafts(&self, workspace: &LapceWorkspace) -> Result<AgentDrafts> {
+        let folder = self.workspace_folder.join(workspace_folder_name(workspace));
+        let drafts = std::fs::read_to_string(folder.join(AGENT_DRAFTS))?;
+        Ok(serde_json::from_str(&drafts)?)
+    }
+
+    pub fn save_agent_drafts(
+        &self,
+        workspace: Arc<LapceWorkspace>,
+        drafts: AgentDrafts,
+    ) {
+        self.save(SaveEvent::AgentDrafts(workspace, drafts));
+    }
+
+    fn insert_agent_drafts(
+        &self,
+        workspace: &LapceWorkspace,
+        drafts: &AgentDrafts,
+    ) -> Result<()> {
+        let folder = self.workspace_folder.join(workspace_folder_name(workspace));
+        make_folder(&folder);
+        let drafts = serde_json::to_string_pretty(drafts)?;
+        std::fs::write(folder.join(AGENT_DRAFTS), drafts)?;
         Ok(())
     }
 

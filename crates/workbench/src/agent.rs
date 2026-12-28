@@ -5,14 +5,14 @@
 //! whose processes are the proxy's, and the proxy's notifications feed the model; the message is written in one of the app's editors, whose
 //! keys take the app's way through [`KeyPressFocus`].
 
-use std::{cell::Cell, path::PathBuf, rc::Rc};
+use std::{cell::Cell, ops::Range, path::PathBuf, rc::Rc};
 
 use agent_ui::{
     AcpBackend, AgentBackend, AgentEvent, AgentPanelData, AgentPanelOptions,
-    AgentRequest, AgentStore, ThreadBackend, Threads,
+    AgentRequest, ThreadBackend, Threads,
 };
 use app_types::{
-    session::{AgentInfo, AgentThreadsChange, LastThread},
+    session::{AgentThreadsChange, LastThread},
     workspace::project_folder,
 };
 use bridge::Event;
@@ -23,33 +23,21 @@ use editor::{EditorData, editors::Editors};
 use floem::{
     reactive::{Scope, SignalGet, SignalUpdate, SignalWith},
     ui_events::keyboard::Modifiers,
+    views::editor::core::cursor::CursorAffinity,
 };
 use floem_rope::Rope;
 use keypress::{KeyPressFocus, condition::Condition};
 use language::{
     command::{EditCommand, MoveCommand},
+    editor::EditType,
     mode::Mode,
     selection::Selection,
 };
 
-use crate::bridge::BridgeData;
-
-/// Keeps what the user chose in the panel in the app's database.
-#[derive(Debug)]
-struct Store;
-
-impl AgentStore for Store {
-    fn profile(&self) -> Option<String> {
-        let info = LapceDb::global().agent_info();
-        db::stored("the state of the agent", info)?.profile
-    }
-
-    fn save_profile(&self, id: &str) {
-        LapceDb::global().save_agent_info(AgentInfo {
-            profile: Some(id.to_string()),
-        });
-    }
-}
+use crate::{
+    agent_store::{Store, list_files},
+    bridge::BridgeData,
+};
 
 /// The Agent panel's state: the conversation and the editor the message is written in.
 #[derive(Clone, Debug)]
@@ -63,6 +51,8 @@ pub struct AgentData {
     /// The agent, when it is one that speaks the Agent Client Protocol.
     acp: Option<AcpBackend>,
     bridge: BridgeData,
+    /// The folder of the project.
+    pub(crate) folder: PathBuf,
     /// What the parts of the window tab share.
     pub common: Rc<CommonData>,
 }
@@ -112,17 +102,19 @@ impl AgentData {
             None => Rc::new(bridge.clone()),
         };
         let options = AgentPanelOptions {
-            store: Some(Rc::new(Store)),
             threads: Some(threads),
+            store: Some(Rc::new(Store::new(common.workspace.clone()))),
             ..AgentPanelOptions::new(&folder)
         };
         let panel = AgentPanelData::new(cx, backend, options);
         // The sessions of an ACP agent end with it.
         if uses_bridge {
-            keep_between_sessions(cx, &panel, folder);
+            keep_between_sessions(cx, &panel, folder.clone());
         }
+        panel.set_files(list_files(&common));
         Self {
             panel,
+            folder,
             editor,
             title_editor,
             acp,
@@ -207,6 +199,19 @@ pub(crate) fn text_of(editor: &EditorData) -> String {
     doc.buffer.with(|buffer| buffer.to_string())
 }
 
+/// Replaces a part of the text and puts the caret behind it.
+pub(crate) fn replace_text(editor: &EditorData, range: Range<usize>, text: &str) {
+    let end = range.start + text.len();
+    let selection =
+        Selection::region(range.start, range.end, CursorAffinity::Backward);
+    editor
+        .doc()
+        .do_raw_edit(&[(selection, text)], EditType::Other);
+    editor.cursor().update(|cursor| {
+        cursor.set_insert(Selection::caret(end, cursor.affinity()))
+    });
+}
+
 /// Replaces the text and puts the caret at its end.
 pub(crate) fn set_text(editor: &EditorData, text: &str) {
     editor.doc().reload(Rope::from(text), true);
@@ -239,6 +244,15 @@ impl KeyPressFocus for AgentData {
             }
             // Escape stops the turn that runs; with none it is the editor's, as elsewhere.
             CommandKind::Edit(EditCommand::NormalMode) if self.panel.on_escape() => {
+                CommandExecuted::Yes
+            }
+            CommandKind::Edit(EditCommand::InsertTab) if self.panel.on_tab() => {
+                CommandExecuted::Yes
+            }
+            CommandKind::Edit(EditCommand::ClipboardPaste)
+                if self.panel.renaming.with_untracked(Option::is_none)
+                    && self.paste_image() =>
+            {
                 CommandExecuted::Yes
             }
             // The choices that are shown take the arrows.

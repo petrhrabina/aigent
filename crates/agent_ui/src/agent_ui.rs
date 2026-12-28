@@ -22,7 +22,10 @@
 mod acp_backend;
 mod backend;
 mod changes;
+mod compose;
 mod input;
+mod mention;
+mod message;
 mod panel;
 mod question;
 mod setup;
@@ -42,7 +45,10 @@ pub use agent::{
 };
 pub use backend::{Answered, ThreadBackend};
 pub use changes::{EditState, FileEdit, Hunk};
+pub use compose::{Draft, ListFiles};
 pub use input::InputHandle;
+pub use mention::mentioned;
+pub use message::{PreparedImage, PromptImage, prepare_image, prepare_pixels};
 pub use panel::{AgentPanelData, AgentPanelOptions};
 pub use question::QuestionState;
 pub use setup::{AgentStore, Picker, Setting};

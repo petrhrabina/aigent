@@ -11,9 +11,11 @@ use floem::{
 use super::{
     context::{Cx, MessageKind},
     icons,
+    images::sent_images,
     parts::{ButtonKind, button_style, card_style, chevron, icon_button, wrap},
 };
 use crate::{
+    mention,
     theme::ThemeFn,
     transcript::{EntryId, StreamedText, ThoughtEntry, UserEntry},
 };
@@ -38,13 +40,25 @@ pub(crate) fn user_message(
     });
     let copy = cx.copy.clone();
     let copy = icon_button(icons::COPY, "Copy Your Message", &theme, move || {
-        text.with_untracked(|text| copy(text))
+        text.with_untracked(|text| copy(&mention::as_written(text)))
     });
     let buttons = Stack::horizontal()
         .children((edit, copy))
         .style(|s| s.flex_row().flex_shrink(0.0));
-    let body = wrap(cx.markdown(text, MessageKind::User))
-        .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_width(0.0));
+    let words = wrap(cx.markdown(text, MessageKind::User)).style(move |s| {
+        s.width_full()
+            .min_width(0.0)
+            .apply_if(text.with(String::is_empty), |s| s.hide())
+    });
+    let body = Stack::vertical()
+        .children((sent_images(user.images), words))
+        .style(|s| {
+            s.flex_col()
+                .flex_grow(1.0)
+                .flex_basis(0.0)
+                .min_width(0.0)
+                .gap(6.0)
+        });
     Stack::horizontal()
         .children((body, buttons))
         .accessible_role(Role::Group)
