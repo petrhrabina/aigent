@@ -22,8 +22,11 @@ pub struct InlineStyle {
     pub strikethrough: bool,
     /// An inline code span.
     pub code: bool,
-    /// Inline math, shown as its source in monospace.
+    /// Inline math. The run is the source of one formula, which is shown in
+    /// monospace when it cannot be typeset.
     pub math: bool,
+    /// Whether the math is of the larger, display kind (`$$...$$`).
+    pub display: bool,
     /// Inside `<u>` or `<ins>`.
     pub underline: bool,
     /// Inside `<mark>`.
@@ -122,7 +125,9 @@ impl InlineText {
         self.text.push_str(text);
         let end = self.text.len();
         match self.runs.last_mut() {
-            Some(last) if last.style == style && last.range.end == start => {
+            Some(last)
+                if last.style == style && !style.math && last.range.end == start =>
+            {
                 last.range.end = end;
             }
             _ => self.runs.push(StyledRun {
@@ -279,10 +284,11 @@ impl Flattener<'_> {
                         ..style
                     },
                 ),
-                Inline::Math { source, .. } => self.current.push(
+                Inline::Math { source, display } => self.current.push(
                     source,
                     InlineStyle {
                         math: true,
+                        display: *display,
                         ..style
                     },
                 ),

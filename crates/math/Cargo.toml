@@ -1,0 +1,19 @@
+[package]
+name    = "math"
+version = "0.1.0"
+edition = { workspace = true }
+license = { workspace = true }
+publish = false
+
+[lib]
+path    = "src/math.rs"
+doctest = false
+
+[dependencies]
+# Without `mhchem`, chemistry formulas, which would bring two regular expression engines.
+ratex-layout = { version = "0.1.16", default-features = false }
+ratex-parser = { version = "0.1.16", default-features = false }
+ratex-svg    = { version = "0.1.16", default-features = false, features = ["embed-fonts"] }
+ratex-types  = { version = "0.1.16" }
+thiserror    = { workspace = true }
+tracing      = { workspace = true }

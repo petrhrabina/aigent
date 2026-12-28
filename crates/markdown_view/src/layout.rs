@@ -1,7 +1,9 @@
 //! Pure layout decisions: list markers, table shape, image formats and the
 //! mapping between source lines and vertical offsets.
 
-use markdown::{Alignment, BlockKind, List, Table, TableCell};
+use std::ops::{Range, RangeInclusive};
+
+use markdown::{Alignment, BlockKind, List, Table, TableCell, place_cells};
 
 /// What is shown in front of a list item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,16 +60,25 @@ pub(crate) fn list_markers(list: &List, depth: usize) -> Vec<ListMarker> {
         .collect()
 }
 
+/// A cell of a table at its place in the grid.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct GridCell<'a> {
+    pub row: usize,
+    pub column: usize,
+    pub row_span: usize,
+    pub col_span: usize,
+    pub header: bool,
+    /// `None` for a place no cell of the table takes.
+    pub cell: Option<&'a TableCell>,
+}
+
 /// The shape of a table as it is laid out in a grid.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TableGrid<'a> {
     /// Alignment of each column; its length is the column count.
     pub alignments: Vec<Alignment>,
-    /// The header cells, one per column; `None` for a missing cell. Empty for
-    /// a table without a header.
-    pub header: Vec<Option<&'a TableCell>>,
-    /// The body rows, each with one entry per column.
-    pub rows: Vec<Vec<Option<&'a TableCell>>>,
+    /// The cells row by row. Together they cover the whole grid.
+    pub cells: Vec<GridCell<'a>>,
 }
 
 impl TableGrid<'_> {
@@ -90,22 +101,64 @@ pub(crate) fn table_grid(table: &Table) -> TableGrid<'_> {
     };
     let mut alignments = table.alignments.clone();
     alignments.resize(columns, Alignment::None);
-    fn normalize(cells: &[TableCell], columns: usize) -> Vec<Option<&TableCell>> {
-        (0..columns).map(|column| cells.get(column)).collect()
+    let header_rows = usize::from(!table.header.cells.is_empty());
+    let shown = || {
+        let header = Some(&table.header).filter(|header| !header.cells.is_empty());
+        header.into_iter().chain(&table.rows)
+    };
+    let rows = shown().count();
+
+    let mut placed = place_cells(shown()).into_iter().peekable();
+    let mut cells = Vec::with_capacity(rows * columns);
+    // For every column, the row at which it is free again.
+    let mut free_from = vec![0; columns];
+    for row in 0..rows {
+        for column in 0..columns {
+            if free_from[column] > row {
+                continue;
+            }
+            // Those before it are past the last column.
+            while placed.next_if(|cell| cell.row < row).is_some() {}
+            let here =
+                placed.next_if(|cell| cell.row == row && cell.column == column);
+            let cell = here.map(|here| here.cell);
+            let col_span =
+                here.map_or(1, |here| here.col_span.min(columns - column));
+            let row_span = cell.map_or(1, |cell| cell.row_span.clamp(1, rows - row));
+            free_from[column..column + col_span].fill(row + row_span);
+            cells.push(GridCell {
+                row,
+                column,
+                row_span,
+                col_span,
+                header: row < header_rows || cell.is_some_and(|cell| cell.header),
+                cell,
+            });
+        }
     }
-    TableGrid {
-        alignments,
-        header: if table.header.cells.is_empty() {
-            Vec::new()
-        } else {
-            normalize(&table.header.cells, columns)
-        },
-        rows: table
-            .rows
-            .iter()
-            .map(|row| normalize(&row.cells, columns))
-            .collect(),
+    TableGrid { alignments, cells }
+}
+
+/// The byte ranges of the lines of `code` that `highlighted` names, counted
+/// from 1, each once and without its line ending.
+pub(crate) fn lines_of(
+    code: &str,
+    highlighted: &[RangeInclusive<usize>],
+) -> Vec<Range<usize>> {
+    if highlighted.is_empty() {
+        return Vec::new();
     }
+    let mut start = 0;
+    code.split('\n')
+        .enumerate()
+        .filter_map(|(index, line)| {
+            let range = start..start + line.len();
+            start = range.end + 1;
+            let is_named =
+                |lines: &RangeInclusive<usize>| lines.contains(&(index + 1));
+            highlighted.iter().any(is_named).then_some(range)
+        })
+        .collect()
 }
 
 /// The format of image data, as far as the views care.

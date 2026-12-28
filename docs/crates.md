@@ -32,7 +32,7 @@ A crate may depend on crates of its own layer and of the layers below, never on 
 | `debugger` | 3 domain | Run and debug processes, DAP data. Was the `debug` module. | `app_types`, `command`, `common`, `rpc` |
 | `editor` | 3 domain | `Doc`, `EditorData`, `Editors`, the editor views, diffs, diagnostics, text inputs. | `app_types`, `command`, `common`, `completion`, `db`, `find`, `keypress`, `language`, `rpc`, `settings`, `text_util`, `ui` |
 | `agent_ui` | 3 domain | The Agent panel's model and views, written without the app. | `acp`, `agent` |
-| `markdown_view` | 3 domain | Markdown as floem views. | `markdown`, `mermaid` |
+| `markdown_view` | 3 domain | Markdown as floem views. | `markdown`, `math`, `mermaid` |
 | `terminal_view` | 3 domain | The terminals of a window tab, their data and views. | `app_types`, `command`, `common`, `debugger`, `editor`, `keypress`, `language`, `rpc`, `settings`, `terminal`, `ui` |
 | `workbench` | 4 shell | The window tab: main split, editor tabs, panels, palette, file explorer, source control, plugins, settings and keymap views, status and title bars, the Agent panel, the requests to the bridge, the proxy glue. | `agent_ui`, `app_types`, `bridge`, `command`, `common`, `completion`, `db`, `debugger`, `editor`, `find`, `keypress`, `language`, `markdown`, `markdown_view`, `proxy`, `rpc`, `settings`, `terminal`, `terminal_view`, `text_util`, `ui` |
 | `lapce` | 5 app | `app.rs` (start-up, windows, the top-level views), `window.rs`, the app-level database methods, `test_support.rs`, the binary and the UI tests. | `workbench` and every crate `workbench` depends on |
@@ -175,7 +175,7 @@ the split views, the palette, the completion, hover, code action and rename popu
 ## Markdown
 
 Markdown is rendered by `markdown_view` (layer 3) from the block model of `markdown` (layer 1),
-with diagrams by `mermaid` (layer 1). `workbench::markdown_host` gives the views what they need
+with diagrams by `mermaid` and formulas by `math` (both layer 1). `workbench::markdown_host` gives the views what they need
 from the application; `workbench::markdown_preview` is the preview tab. The hover popup and the
 plugin page render through the same views. See [markdown-preview.md](markdown-preview.md).
 

@@ -226,13 +226,13 @@ fn hash_block(
             6u8.hash(state);
             code.fenced.hash(state);
             code.language.hash(state);
-            code.attributes.hash(state);
+            code.file_name.hash(state);
+            code.highlighted.hash(state);
             code.text.hash(state);
         }
         BlockKind::Mermaid(diagram) => {
             7u8.hash(state);
             diagram.source.hash(state);
-            diagram.attributes.hash(state);
         }
         BlockKind::ThematicBreak => 8u8.hash(state),
         BlockKind::Aligned(aligned) => {
@@ -280,6 +280,7 @@ fn hash_table(
             hash_inlines(&cell.content, footnotes, state);
             hash_blocks(&cell.blocks, footnotes, state);
             cell.alignment.hash(state);
+            (cell.header, cell.col_span, cell.row_span).hash(state);
         }
     }
 }

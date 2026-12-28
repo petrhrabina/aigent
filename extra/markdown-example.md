@@ -1,6 +1,10 @@
 ---
 title: Markdown example
-description: Front matter is shown dim, as it is written
+description: Front matter is shown as a table of its keys and values
+tags: [markdown, preview]
+related:
+  - a value with a structure of its own
+  - is shown as its source
 ---
 
 # Markdown example
@@ -99,6 +103,24 @@ A fence inside a longer fence
 
 ```
 No language
+```
+
+### File names and highlighted lines
+
+The name of the file is in brackets after the language, the lines to highlight in braces.
+
+```ts [src/main.ts] {2,4-5}
+const width = 1;
+const height = 2;
+
+const area = width * height;
+console.log(area);
+```
+
+A backslash escapes a bracket, and without a language the file gives it:
+
+```{1} [tasks/[key\].rs]
+let the_line_goes_on_to_the_edge_also_when_the_code_is_wider_than_the_block_and_has_to_be_scrolled = "to its end";
 ```
 
 ### Paragraphs and line breaks
@@ -288,11 +310,17 @@ A footnote[^1], one with a name[^name] and the first again[^1].
 
 ### Math
 
-Shown as its source: inline $e^{i\pi} + 1 = 0$ and as a block:
+In a line of text, $e^{i\pi} + 1 = 0$ or $\sum_{i=1}^n i = \frac{n(n+1)}{2}$, and as a block:
 
 $$
 \int_0^1 x^2 \, dx = \frac{1}{3}
 $$
+
+$$
+f(x) = \begin{cases} 1 & x > 0 \\ 0 & \text{otherwise} \end{cases}
+$$
+
+What is not TeX is shown as its source: $\nosuchcommand{x}$
 
 ### Mermaid diagrams
 
@@ -430,6 +458,11 @@ fn cell() {}
   </tbody>
 </table>
 
+<table>
+  <tr><th rowspan="2">Two rows</th><th colspan="2">Two columns</th></tr>
+  <tr><td>one</td><td>two</td></tr>
+</table>
+
 ### What is left out
 
 <!-- A comment -->
@@ -450,12 +483,5 @@ This paragraph has an anchor in front of it: [a link to it](#html-anchor).
 
 - Bare addresses are not links: https://example.com
 - Emoji by name stay as they are: :smile: (the character works: 😄)
-- `sub` and `sup` are only smaller, and math is shown as its source
-- `colspan` and `rowspan` are ignored:
-
-<table>
-  <tr><td colspan="2">Two columns wide</td></tr>
-  <tr><td>one</td><td>two</td></tr>
-</table>
-
+- `sub` and `sup` are only smaller
 - `style` and `class` are ignored: <span style="color: red">not red</span>

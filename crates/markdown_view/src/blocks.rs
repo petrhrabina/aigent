@@ -1,513 +1,39 @@
 //! Turning blocks of a Markdown document into floem views.
 
 use std::{
-    cell::RefCell,
-    collections::{HashMap, hash_map::DefaultHasher},
+    collections::hash_map::DefaultHasher,
     hash::{Hash, Hasher},
-    ops::Range,
-    rc::Rc,
-    sync::Arc,
 };
 
 use floem::{
     AnyView, IntoView, ParentView, accesskit,
-    event::listener,
-    peniko::Color,
-    reactive::{Memo, RwSignal, SignalGet, SignalUpdate, SignalWith},
+    reactive::{RwSignal, SignalGet, SignalUpdate},
     style::{CursorStyle, Style},
-    taffy::{AlignItems, Overflow, prelude::auto},
-    text::{
-        Alignment, Attrs, AttrsList, FamilyOwned, FontStyle, FontWeight,
-        LineHeightValue,
-    },
+    text::Alignment,
     unit::UnitExt,
-    views::{Decorators, Empty, Img, Label, Scroll, Stack, Svg},
+    views::{Decorators, Empty, Img, Stack, Svg},
 };
 use markdown::{
-    AlertKind, Aligned, Block, BlockKind, BlockQuote, Details, FootnoteDefinition,
-    Heading, Inline, Length, LinkTarget, List, Table, classify_link,
+    Aligned, Block, BlockKind, BlockQuote, Details, FootnoteDefinition, Heading,
+    Inline, Length, List, Metadata, Table,
 };
-use mermaid::{DiagramCache, RenderOptions};
 
 use crate::{
-    callbacks::{ImageSource, MarkdownCallbacks},
-    diagram::{diagram_view, shared_cache},
-    inline::{InlineImage, InlineText, LinkAction, Segment, flatten, flatten_text},
-    key::{FootnoteNumbers, block_keys},
-    layout::{
-        ImageFormat, ListMarker, list_markers, sniff_image_format, table_grid,
+    callbacks::ImageSource,
+    code::{code_view, source_view},
+    ctx::{Ctx, Env, Tone},
+    diagram::diagram_view,
+    formula::formula_view,
+    front_matter::front_matter_table,
+    inline::{InlineImage, InlineText, LinkAction, Segment, flatten},
+    key::block_keys,
+    layout::{ImageFormat, ListMarker, list_markers, sniff_image_format},
+    styled::{
+        TextKind, boxed, plain_text_view, shown_scaled, text_alignment, text_view,
     },
-    scroll::MarkdownScroll,
-    text::{LinkRects, MdText, Strike, TextRole, TextSpec, Wrap},
+    table::table_view,
     theme::MarkdownTheme,
 };
-
-/// Line height of code blocks as a multiple of the font size.
-const CODE_LINE_HEIGHT: f32 = 1.45;
-
-/// Width at which the text of a table cell wraps.
-const TABLE_CELL_MAX_WIDTH: f32 = 480.0;
-
-/// Opacity of the background of `<mark>`.
-const HIGHLIGHT_ALPHA: f32 = 0.3;
-
-/// A theme with its font family lists parsed.
-#[derive(Debug, PartialEq)]
-pub(crate) struct Resolved {
-    pub theme: MarkdownTheme,
-    pub prose: Vec<FamilyOwned>,
-    pub mono: Vec<FamilyOwned>,
-}
-
-impl Resolved {
-    pub(crate) fn new(theme: MarkdownTheme) -> Self {
-        let prose = FamilyOwned::parse_list(&theme.prose_font_family).collect();
-        let mono = FamilyOwned::parse_list(&theme.monospace_font_family).collect();
-        Self { theme, prose, mono }
-    }
-}
-
-/// What every view of one Markdown view shares.
-#[derive(Clone)]
-pub(crate) struct Ctx {
-    pub theme: Memo<Rc<Resolved>>,
-    pub callbacks: Rc<MarkdownCallbacks>,
-    pub scroll: MarkdownScroll,
-    pub mermaid_options: Memo<RenderOptions>,
-    pub cache: Arc<DiagramCache>,
-    /// Which `<details>` the user folded or unfolded, by their summary: an
-    /// edit of the content builds the view anew.
-    unfolded: Rc<RefCell<HashMap<u64, bool>>>,
-}
-
-impl Ctx {
-    pub(crate) fn new(
-        theme: impl Fn() -> MarkdownTheme + 'static,
-        callbacks: MarkdownCallbacks,
-        scroll: MarkdownScroll,
-    ) -> Self {
-        let theme = Memo::new(move |_| Rc::new(Resolved::new(theme())));
-        // A memo of its own: diagrams are only rendered again when a colour
-        // they use changes, not on every change of the theme.
-        let mermaid_options =
-            Memo::new(move |_| theme.get().theme.mermaid_options());
-        let cache = callbacks.diagram_cache.clone().unwrap_or_else(shared_cache);
-        Self {
-            theme,
-            callbacks: Rc::new(callbacks),
-            scroll,
-            mermaid_options,
-            cache,
-            unfolded: Rc::default(),
-        }
-    }
-
-    /// Does what a click on a link does.
-    pub(crate) fn activate(&self, action: &LinkAction) {
-        match action {
-            LinkAction::Link(link) => {
-                let target = classify_link(&link.destination);
-                if let LinkTarget::Anchor { fragment } = &target
-                    && !self.scroll.scroll_to_anchor(fragment)
-                {
-                    tracing::debug!(
-                        fragment,
-                        "link to an anchor that does not exist"
-                    );
-                }
-                match &self.callbacks.on_link {
-                    Some(on_link) => on_link(target, link),
-                    None => tracing::debug!(
-                        destination = link.destination,
-                        "link clicked but no link handler is set"
-                    ),
-                }
-            }
-            LinkAction::Footnote(label) => {
-                if !self.scroll.scroll_to_footnote(label) {
-                    tracing::debug!(label, "footnote definition is not shown");
-                }
-            }
-        }
-    }
-}
-
-/// Whether text is shown in the colour of body text or of a block quote.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Tone {
-    Body,
-    Quote,
-}
-
-/// Where in the document a block is rendered.
-#[derive(Clone)]
-pub(crate) struct Env {
-    pub footnotes: Rc<FootnoteNumbers>,
-    /// Number of lists around the block.
-    pub list_depth: usize,
-    pub tone: Tone,
-    /// Whether the block is the first of a nested column, where a heading
-    /// gets no extra space above it. The top-level column handles its first
-    /// heading itself, because its blocks move while their views are kept.
-    pub at_top: bool,
-    /// The alignment given by an HTML element around the block.
-    pub align: Option<Alignment>,
-}
-
-impl Env {
-    pub(crate) fn new(footnotes: Rc<FootnoteNumbers>) -> Self {
-        Self {
-            footnotes,
-            list_depth: 0,
-            tone: Tone::Body,
-            at_top: false,
-            align: None,
-        }
-    }
-}
-
-/// The role a piece of text plays, which decides its base style.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TextKind {
-    Body(Tone),
-    Heading(u8),
-    TableCell(Tone),
-    TableHeader,
-    /// Placeholder of an image that is not available.
-    Placeholder,
-    /// List bullets and numbers.
-    Marker,
-    AlertTitle(AlertKind),
-    ErrorTitle,
-    Error,
-    /// A code block: monospace, one line per source line.
-    Code,
-    /// Code that wraps (the source of a failed diagram).
-    CodeWrapped,
-    /// A metadata block: dim code.
-    DimCode,
-    /// Small dim text (the language of a code block).
-    Caption,
-}
-
-struct Base {
-    size: f32,
-    color: Color,
-    bold: bool,
-    italic: bool,
-    mono: bool,
-    wrap: Wrap,
-    line_height: f32,
-}
-
-fn base(theme: &MarkdownTheme, kind: TextKind) -> Base {
-    let body = Base {
-        size: theme.font_size,
-        color: theme.text,
-        bold: false,
-        italic: false,
-        mono: false,
-        wrap: Wrap::Anywhere,
-        line_height: theme.line_height,
-    };
-    let code = Base {
-        size: theme.code_font_size(theme.font_size),
-        color: theme.code_text,
-        mono: true,
-        wrap: Wrap::None,
-        line_height: CODE_LINE_HEIGHT,
-        ..body
-    };
-    match kind {
-        TextKind::Body(Tone::Body) => body,
-        TextKind::Body(Tone::Quote) => Base {
-            color: theme.blockquote_text,
-            ..body
-        },
-        TextKind::Heading(level) => Base {
-            size: theme.heading_font_size(level),
-            color: theme.heading,
-            bold: true,
-            line_height: 1.25,
-            ..body
-        },
-        TextKind::TableCell(tone) => Base {
-            color: match tone {
-                Tone::Body => theme.text,
-                Tone::Quote => theme.blockquote_text,
-            },
-            wrap: Wrap::Words,
-            ..body
-        },
-        TextKind::TableHeader => Base {
-            bold: true,
-            wrap: Wrap::Words,
-            ..body
-        },
-        TextKind::Placeholder => Base {
-            color: theme.dim_text,
-            italic: true,
-            ..body
-        },
-        TextKind::Marker => Base {
-            color: theme.dim_text,
-            wrap: Wrap::None,
-            ..body
-        },
-        TextKind::AlertTitle(kind) => Base {
-            color: theme.alerts.color(kind),
-            bold: true,
-            ..body
-        },
-        TextKind::ErrorTitle => Base {
-            color: theme.error,
-            bold: true,
-            ..body
-        },
-        TextKind::Error => Base {
-            color: theme.error,
-            ..body
-        },
-        TextKind::Code => code,
-        TextKind::CodeWrapped => Base {
-            wrap: Wrap::Anywhere,
-            ..code
-        },
-        TextKind::DimCode => Base {
-            color: theme.dim_text,
-            ..code
-        },
-        TextKind::Caption => Base {
-            size: theme.font_size * 0.8,
-            color: theme.dim_text,
-            wrap: Wrap::None,
-            ..body
-        },
-    }
-}
-
-/// Builds what the text view shows for `inline` under `theme`.
-///
-/// `highlight` are colours for byte ranges of the text (syntax highlighting);
-/// ranges that do not fit the text are ignored.
-pub(crate) fn build_spec(
-    theme: &Resolved,
-    inline: &InlineText,
-    kind: TextKind,
-    align: Option<Alignment>,
-    highlight: &[(Range<usize>, Color)],
-) -> TextSpec {
-    let colors = &theme.theme;
-    let base = base(colors, kind);
-    let families = |mono: bool| if mono { &theme.mono } else { &theme.prose };
-    let attrs_for =
-        |mono: bool, size: f32, color: Color, bold: bool, italic: bool| {
-            let mut attrs = Attrs::new()
-                .color(color)
-                .font_size(size)
-                .line_height(LineHeightValue::Normal(base.line_height));
-            let family = families(mono);
-            if !family.is_empty() {
-                attrs = attrs.family(family);
-            }
-            if bold {
-                attrs = attrs.weight(FontWeight::BOLD);
-            }
-            if italic {
-                attrs = attrs.font_style(FontStyle::Italic);
-            }
-            attrs
-        };
-
-    let mut attrs = AttrsList::new(attrs_for(
-        base.mono,
-        base.size,
-        base.color,
-        base.bold,
-        base.italic,
-    ));
-    let mut backgrounds = Vec::new();
-    let mut strikes = Vec::new();
-    for run in &inline.runs {
-        let style = run.style;
-        let monospace = style.code || style.math;
-        let mut size = base.size;
-        let mut color = base.color;
-        if monospace && !base.mono {
-            size = colors.code_font_size(size);
-        }
-        if style.code || style.math {
-            color = colors.code_text;
-        }
-        if style.link.is_some() {
-            color = colors.link;
-        }
-        if style.footnote || style.small {
-            size *= 0.75;
-        }
-        attrs.add_span(
-            run.range.clone(),
-            attrs_for(
-                base.mono || monospace,
-                size,
-                color,
-                base.bold || style.bold,
-                base.italic || style.italic,
-            ),
-        );
-        if style.code {
-            backgrounds.push((run.range.clone(), colors.inline_code_background));
-        }
-        if style.highlight {
-            let color = colors.alerts.warning.multiply_alpha(HIGHLIGHT_ALPHA);
-            backgrounds.push((run.range.clone(), color));
-        }
-        for (wanted, height) in [
-            (style.strikethrough, Strike::THROUGH),
-            (style.underline, Strike::UNDER),
-        ] {
-            if wanted {
-                strikes.push(Strike {
-                    range: run.range.clone(),
-                    color,
-                    width: f64::from((size / 14.0).max(1.0)),
-                    height,
-                });
-            }
-        }
-    }
-    for (range, color) in highlight {
-        let valid = range.start < range.end
-            && inline.text.is_char_boundary(range.start)
-            && inline.text.is_char_boundary(range.end)
-            && range.end <= inline.text.len();
-        if !valid {
-            tracing::debug!(?range, "ignoring a highlight range outside the code");
-            continue;
-        }
-        attrs.add_span(
-            range.clone(),
-            attrs_for(base.mono, base.size, *color, base.bold, base.italic),
-        );
-    }
-
-    TextSpec {
-        text: inline.text.clone(),
-        attrs,
-        backgrounds,
-        strikes,
-        links: inline.links.iter().map(|link| link.range.clone()).collect(),
-        selection: colors.selection,
-        wrap: base.wrap,
-        align,
-    }
-}
-
-/// A text view for `inline` in the base style of `kind`.
-pub(crate) fn plain_text_view(
-    ctx: &Ctx,
-    inline: InlineText,
-    kind: TextKind,
-) -> AnyView {
-    text_view(ctx, inline, kind, None, true)
-}
-
-/// A text view for `inline`. With `fill` it takes the width of its parent,
-/// which wrapped paragraphs need; without it is as wide as its text.
-fn text_view(
-    ctx: &Ctx,
-    inline: InlineText,
-    kind: TextKind,
-    align: Option<Alignment>,
-    fill: bool,
-) -> AnyView {
-    let inline = Rc::new(inline);
-    let theme = ctx.theme;
-    let role = match kind {
-        TextKind::Heading(level) => TextRole::Heading(level),
-        TextKind::Code | TextKind::CodeWrapped | TextKind::DimCode => TextRole::Code,
-        _ => TextRole::Text,
-    };
-    let callbacks = ctx.callbacks.clone();
-    let text = MdText::new({
-        let inline = inline.clone();
-        move || build_spec(&theme.get(), &inline, kind, align, &[])
-    })
-    .role(role)
-    .on_copy(Rc::new(move |text| callbacks.copy(text)));
-
-    if inline.links.is_empty() {
-        return text
-            .style(move |s| s.min_width(0.0).apply_if(fill, |s| s.width_full()))
-            .into_any();
-    }
-
-    let rects: RwSignal<LinkRects> = RwSignal::new(Vec::new());
-    let text = {
-        let ctx = ctx.clone();
-        let inline = inline.clone();
-        text.link_rects(rects)
-            .on_link(Rc::new(move |index| {
-                if let Some(link) = inline.links.get(index) {
-                    ctx.activate(&link.action);
-                }
-            }))
-            .style(move |s| s.min_width(0.0).apply_if(fill, |s| s.width_full()))
-            .into_any()
-    };
-
-    // One node per link over the first line of the link, so that links are
-    // in the accessibility tree with their text and position. Pointer input
-    // goes through them to the text, which hit-tests every line of a link.
-    let mut children = vec![text];
-    for (index, link) in inline.links.iter().enumerate() {
-        let name = inline.link_text(index).to_string();
-        let url = match &link.action {
-            LinkAction::Link(link) => Some(link.destination.clone()),
-            LinkAction::Footnote(_) => None,
-        };
-        let action = link.action.clone();
-        let ctx = ctx.clone();
-        children.push(
-            Empty::new()
-                .style(move |s| {
-                    let rect =
-                        rects.with(|rects| rects.get(index).copied().flatten());
-                    let s = s.absolute().pointer_events_none();
-                    match rect {
-                        Some(rect) => s
-                            .inset_left(rect.x0)
-                            .inset_top(rect.y0)
-                            .width(rect.width())
-                            .height(rect.height()),
-                        None => {
-                            s.inset_left(0.0).inset_top(0.0).width(0.0).height(0.0)
-                        }
-                    }
-                })
-                .semantics(move |node| {
-                    node.set_role(accesskit::Role::Link);
-                    node.set_label(name.clone());
-                    if let Some(url) = &url {
-                        node.set_url(url.clone());
-                    }
-                    node.add_action(accesskit::Action::Click);
-                })
-                .on_click(move |_| ctx.activate(&action))
-                .debug_name("MarkdownLink")
-                .into_any(),
-        );
-    }
-    Stack::new()
-        .children(children)
-        .style(move |s| s.min_width(0.0).apply_if(fill, |s| s.width_full()))
-        .into_any()
-}
-
-/// A box around one child, to style.
-fn boxed(child: impl IntoView + 'static) -> Stack {
-    Stack::new().children(child)
-}
 
 /// Space between the blocks of a column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -564,11 +90,9 @@ pub(crate) fn block_view(ctx: &Ctx, env: &Env, block: &Block) -> AnyView {
         BlockKind::ListItem(item) => {
             blocks_column(ctx, env, &item.blocks, Spacing::Loose).into_any()
         }
-        BlockKind::Table(table) => table_view(ctx, env, table),
+        BlockKind::Table(table) => block_table_view(ctx, env, table),
         BlockKind::BlockQuote(quote) => quote_view(ctx, env, quote),
-        BlockKind::CodeBlock(code) => {
-            code_view(ctx, code.language.as_deref(), &code.text, CodeVariant::Code)
-        }
+        BlockKind::CodeBlock(code) => code_view(ctx, code),
         BlockKind::Mermaid(diagram) => diagram_view(ctx, &diagram.source),
         BlockKind::ThematicBreak => rule_view(ctx),
         BlockKind::Aligned(aligned) => aligned_view(ctx, env, aligned),
@@ -579,12 +103,27 @@ pub(crate) fn block_view(ctx: &Ctx, env: &Env, block: &Block) -> AnyView {
         BlockKind::FootnoteDefinition(definition) => {
             footnote_view(ctx, env, definition)
         }
-        BlockKind::Math(source) => {
-            code_view(ctx, None, source.trim(), CodeVariant::Math)
-        }
-        BlockKind::Metadata(metadata) => {
-            code_view(ctx, None, &metadata.text, CodeVariant::Metadata)
-        }
+        BlockKind::Math(source) => formula_view(ctx, source),
+        BlockKind::Metadata(metadata) => metadata_view(ctx, env, metadata),
+    }
+}
+
+fn block_table_view(ctx: &Ctx, env: &Env, table: &Table) -> AnyView {
+    table_view(ctx, env, table, |env, blocks| {
+        blocks_column(ctx, env, blocks, Spacing::Loose).into_any()
+    })
+}
+
+/// Front matter: its keys and values, or its source when they are not known.
+fn metadata_view(ctx: &Ctx, env: &Env, metadata: &Metadata) -> AnyView {
+    match front_matter_table(metadata) {
+        Some(table) => boxed(block_table_view(ctx, env, &table))
+            .style(|s| s.width_full().min_width(0.0))
+            .debug_name("MarkdownMetadata")
+            .into_any(),
+        None => source_view(ctx, &metadata.text, TextKind::DimCode)
+            .debug_name("MarkdownMetadata")
+            .into_any(),
     }
 }
 
@@ -671,15 +210,6 @@ fn justified(s: Style, align: Option<Alignment>) -> Style {
         Some(Alignment::Center) => s.justify_center(),
         Some(Alignment::End) => s.justify_end(),
         _ => s,
-    }
-}
-
-fn text_alignment(alignment: markdown::Alignment) -> Option<Alignment> {
-    match alignment {
-        markdown::Alignment::Left => Some(Alignment::Start),
-        markdown::Alignment::Center => Some(Alignment::Center),
-        markdown::Alignment::Right => Some(Alignment::End),
-        markdown::Alignment::None => None,
     }
 }
 
@@ -1070,108 +600,6 @@ fn marker_view(ctx: &Ctx, marker: ListMarker) -> AnyView {
         .into_any()
 }
 
-fn table_view(ctx: &Ctx, env: &Env, table: &Table) -> AnyView {
-    let theme = ctx.theme;
-    let grid = table_grid(table);
-    let columns = grid.columns();
-    let mut cells: Vec<AnyView> =
-        Vec::with_capacity(columns * (grid.rows.len() + 1));
-    let rows = std::iter::once((&grid.header, true))
-        .chain(grid.rows.iter().map(|row| (row, false)));
-    for (row, header) in rows {
-        for (column, cell) in row.iter().enumerate() {
-            let align = cell
-                .map(|cell| cell.alignment)
-                .filter(|alignment| *alignment != markdown::Alignment::None)
-                .or_else(|| grid.alignments.get(column).copied())
-                .and_then(text_alignment);
-            let kind = if header {
-                TextKind::TableHeader
-            } else {
-                TextKind::TableCell(env.tone)
-            };
-            let content = match cell {
-                Some(cell) if !cell.blocks.is_empty() => {
-                    let env = Env {
-                        align,
-                        ..env.clone()
-                    };
-                    blocks_column(ctx, &env, &cell.blocks, Spacing::Loose).into_any()
-                }
-                Some(cell) => text_view(
-                    ctx,
-                    flatten_text(&cell.content, &env.footnotes),
-                    kind,
-                    align,
-                    true,
-                ),
-                None => Empty::new().into_any(),
-            };
-            cells.push(
-                boxed(content)
-                    .style(move |s| {
-                        let theme = theme.get();
-                        let theme = &theme.theme;
-                        s.padding_horiz(theme.box_padding)
-                            .padding_vert((theme.box_padding * 0.5).round())
-                            .max_width(TABLE_CELL_MAX_WIDTH)
-                            .border_right(1.0)
-                            .border_bottom(1.0)
-                            .border_color(theme.table_border)
-                            .apply_if(header, |s| {
-                                s.background(theme.table_header_background)
-                            })
-                    })
-                    .accessible_role(if header {
-                        accesskit::Role::ColumnHeader
-                    } else {
-                        accesskit::Role::Cell
-                    })
-                    .debug_name("MarkdownTableCell")
-                    .into_any(),
-            );
-        }
-    }
-    let grid_view = Stack::new()
-        .children(cells)
-        .style(move |s| {
-            let theme = theme.get();
-            s.grid()
-                .grid_template_columns(
-                    (0..columns).map(|_| auto()).collect::<Vec<_>>(),
-                )
-                .border_left(1.0)
-                .border_top(1.0)
-                .border_color(theme.theme.table_border)
-        })
-        .accessible_role(accesskit::Role::Table)
-        .debug_name("MarkdownTable");
-    let align = env.align;
-    // Wider than the view: the table scrolls horizontally on its own.
-    Scroll::new(grid_view)
-        .scroll_style(|s| s.propagate_pointer_wheel(true))
-        .style(move |s| {
-            let s = s.max_width_full().min_width(0.0);
-            match align {
-                Some(Alignment::Center) => s.align_self(AlignItems::CENTER),
-                Some(Alignment::End) => s.align_self(AlignItems::FLEX_END),
-                _ => s,
-            }
-        })
-        .debug_name("MarkdownTableScroll")
-        .into_any()
-}
-
-/// The style of a picture that is scaled down when the view is narrower.
-///
-/// Without the clip the layout counts the natural size of a scaled down picture as overflow, and
-/// the document scrolls further than what it shows.
-pub(crate) fn shown_scaled(s: Style) -> Style {
-    s.max_width_full()
-        .overflow_x(Overflow::Clip)
-        .overflow_y(Overflow::Clip)
-}
-
 fn quote_view(ctx: &Ctx, env: &Env, quote: &BlockQuote) -> AnyView {
     let theme = ctx.theme;
     let alert = quote.alert;
@@ -1221,140 +649,6 @@ fn quote_view(ctx: &Ctx, env: &Env, quote: &BlockQuote) -> AnyView {
             "MarkdownBlockQuote"
         })
         .into_any()
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CodeVariant {
-    /// A code block with its language label and copy button.
-    Code,
-    /// Display math, shown as its source.
-    Math,
-    /// Front matter, shown dim.
-    Metadata,
-}
-
-fn code_view(
-    ctx: &Ctx,
-    language: Option<&str>,
-    text: &str,
-    variant: CodeVariant,
-) -> AnyView {
-    let theme = ctx.theme;
-    // The final line ending of a block is not a line of its own.
-    let code = text.strip_suffix('\n').unwrap_or(text);
-    let code = code.strip_suffix('\r').unwrap_or(code).to_string();
-    let inline = Rc::new(InlineText::plain(code.clone()));
-    let kind = match variant {
-        CodeVariant::Code | CodeVariant::Math => TextKind::Code,
-        CodeVariant::Metadata => TextKind::DimCode,
-    };
-    let highlighter = match variant {
-        CodeVariant::Code => ctx.callbacks.highlight_code.clone(),
-        CodeVariant::Math | CodeVariant::Metadata => None,
-    };
-    let language_tag = language.map(str::to_string);
-    let callbacks = ctx.callbacks.clone();
-    let body = MdText::new({
-        let inline = inline.clone();
-        let language_tag = language_tag.clone();
-        move || {
-            let highlight = match (&highlighter, &language_tag) {
-                (Some(highlight), Some(language)) => {
-                    highlight(language, &inline.text).unwrap_or_default()
-                }
-                _ => Vec::new(),
-            };
-            build_spec(&theme.get(), &inline, kind, None, &highlight)
-        }
-    })
-    .role(TextRole::Code)
-    .on_copy(Rc::new(move |text| callbacks.copy(text)));
-    let body = Scroll::new(body)
-        .scroll_style(|s| s.propagate_pointer_wheel(true))
-        .style(|s| s.width_full().min_width(0.0))
-        .debug_name("MarkdownCodeScroll");
-
-    let outer_style = move |s: floem::style::Style| {
-        let theme = theme.get();
-        let theme = &theme.theme;
-        s.flex_col()
-            .width_full()
-            .min_width(0.0)
-            .padding(theme.box_padding)
-            .gap(4.0)
-            .border_radius(6.0)
-            .background(theme.code_block_background)
-    };
-    if variant != CodeVariant::Code {
-        return Stack::vertical()
-            .children((body,))
-            .style(outer_style)
-            .debug_name(match variant {
-                CodeVariant::Math => "MarkdownMath",
-                _ => "MarkdownMetadata",
-            })
-            .into_any();
-    }
-
-    let header = Stack::horizontal()
-        .children((
-            plain_text_label(ctx, language_tag.unwrap_or_default()),
-            Empty::new().style(|s| s.flex_grow(1.0)),
-            copy_button(ctx, code),
-        ))
-        .style(|s| s.flex_row().items_center().width_full());
-    Stack::vertical()
-        .children((header, body))
-        .style(outer_style)
-        .debug_name("MarkdownCodeBlock")
-        .into_any()
-}
-
-/// A small dim caption that is not selectable text.
-fn plain_text_label(ctx: &Ctx, text: String) -> AnyView {
-    text_view(ctx, InlineText::plain(text), TextKind::Caption, None, false)
-}
-
-/// The button that copies a code block.
-fn copy_button(ctx: &Ctx, code: String) -> AnyView {
-    let theme = ctx.theme;
-    let callbacks = ctx.callbacks.clone();
-    let copied = RwSignal::new(false);
-    Label::new(move || {
-        if copied.get() {
-            "Copied".to_string()
-        } else {
-            "Copy".to_string()
-        }
-    })
-    .style(move |s| {
-        let theme = theme.get();
-        let theme = &theme.theme;
-        let hover = theme.inline_code_background;
-        s.font_size(theme.font_size * 0.8)
-            .color(theme.dim_text)
-            .padding_horiz(6.0)
-            .padding_vert(1.0)
-            .border_radius(4.0)
-            .selectable(false)
-            .cursor(CursorStyle::Pointer)
-            .hover(move |s| s.background(hover))
-    })
-    .on_click(move |_| {
-        callbacks.copy(code.clone());
-        copied.set(true);
-    })
-    .on_event_cont(listener::PointerLeave, move |_, _| {
-        if copied.get_untracked() {
-            copied.set(false);
-        }
-    })
-    .semantics(|node| {
-        node.set_role(accesskit::Role::Button);
-        node.set_label("Copy code");
-    })
-    .debug_name("MarkdownCopyButton")
-    .into_any()
 }
 
 fn rule_view(ctx: &Ctx) -> AnyView {
