@@ -27,13 +27,17 @@ use floem::reactive::{
 
 use crate::{
     backend::{ThreadBackend, answer, request},
+    compose::{Compose, ListFiles},
     input::InputHandle,
+    message::Message,
     question::QuestionData,
     setup::{AgentStore, AskedOnce, Chosen, Setup},
-    thread::{Asked, ThreadData, ThreadKey, ThreadPhase, TurnState},
+    thread::{Asked, ThreadData, ThreadKey, ThreadPhase},
     threads::{PanelKey, ThreadInfo, Threads},
 };
 
+mod compose;
+mod queue;
 mod setup;
 
 /// Default for [`AgentPanelOptions::coalesce`].
@@ -95,6 +99,13 @@ struct Inner {
     asked: AskedOnce,
     /// New threads that are opened once the accounts are known.
     need_profiles: Vec<ThreadData>,
+    list_files: Option<ListFiles>,
+    /// The files are being listed.
+    is_listing: bool,
+    /// What is written will be kept in a moment.
+    keeps_soon: bool,
+    /// The last id given to a queued message.
+    last_queued: u64,
 }
 
 /// The model of the agent panel. Cheap to clone; all clones share the state.
@@ -115,6 +126,7 @@ pub struct AgentPanelData {
     pub(crate) threads: Threads,
     pub(crate) setup: Setup,
     key: PanelKey,
+    pub(crate) compose: Compose,
     scope: Scope,
     options: Rc<AgentPanelOptions>,
     backend: Rc<dyn ThreadBackend>,
@@ -154,6 +166,7 @@ impl AgentPanelData {
             setup: Setup::new(cx, preferred.clone()),
             threads,
             key: threads.panel(),
+            compose: Compose::new(cx),
             scope: cx,
             options: Rc::new(options),
             backend,
@@ -166,9 +179,14 @@ impl AgentPanelData {
                 title_input: None,
                 asked: AskedOnce::default(),
                 need_profiles: Vec::new(),
+                list_files: None,
+                is_listing: false,
+                keeps_soon: false,
+                last_queued: 0,
             })),
         };
         this.thread().profile.set(preferred);
+        this.restore_draft(&this.thread());
         let seen = this.clone();
         let (active, last) = (this.active, this.last);
         cx.enter(|| {
@@ -233,7 +251,16 @@ impl AgentPanelData {
         if self.thread().is_blank() && *self.thread().cwd == *self.options.cwd {
             return;
         }
-        let thread = self.add(self.options.cwd.clone(), None);
+        // One that was left with something written in it goes on.
+        let account = Effect::untrack(|| self.setup.next_account());
+        let left = self.all().into_iter().find(|thread| {
+            thread.is_blank()
+                && !Self::is_unused(thread)
+                && *thread.cwd == *self.options.cwd
+                && thread.profile.get_untracked() == account
+        });
+        let thread =
+            left.unwrap_or_else(|| self.add(self.options.cwd.clone(), None));
         self.show(thread);
     }
 
@@ -282,6 +309,10 @@ impl AgentPanelData {
         );
         inner.open.push(thread.clone());
         thread.profile.set(account);
+        drop(inner);
+        if thread.id.with_untracked(Option::is_some) {
+            self.restore_draft(&thread);
+        }
         thread
     }
 
@@ -293,11 +324,14 @@ impl AgentPanelData {
         self.close_picker();
         let input = self.input();
         if let Some(input) = &input {
-            before.draft.set(Effect::untrack(|| (input.text)()));
+            before.unsent.draft.set(Effect::untrack(|| (input.text)()));
         }
+        self.keep(&before);
+        self.compose.recalled.set(None);
+        self.compose.problem.set(None);
         self.active.set(thread.clone());
         if let Some(input) = input {
-            (input.set)(&thread.draft.get_untracked());
+            (input.set)(&thread.unsent.draft.get_untracked());
         }
         // One that is being opened is closed once it is.
         if Self::is_unused(&before)
@@ -308,7 +342,10 @@ impl AgentPanelData {
     }
 
     fn is_unused(thread: &ThreadData) -> bool {
-        thread.is_blank() && thread.draft.with_untracked(String::is_empty)
+        let unsent = thread.unsent;
+        thread.is_blank()
+            && unsent.draft.with_untracked(String::is_empty)
+            && unsent.images.with_untracked(Vec::is_empty)
     }
 
     /// Forgets the thread, which is not shown, and ends its agent.
@@ -558,6 +595,9 @@ impl AgentPanelData {
         let is_open = options.is_ok();
         let waiting = thread.opened(options);
         self.want_account(thread);
+        if is_open && !thread.is_blank() {
+            self.keep(thread);
+        }
         let wants_options = thread.wants_options.get_untracked() && known.is_none();
         thread.wants_options.set(false);
         if let Some(options) = known {
@@ -585,29 +625,14 @@ impl AgentPanelData {
         }
     }
 
-    /// Whether a message can be sent now. It is not while a turn runs: there is no queue.
-    /// Reactive.
-    pub(crate) fn can_send(&self) -> bool {
-        self.active.get().turn.get() == TurnState::Idle
-    }
-
     /// Sends `text` as the next message of the shown thread, which is opened for it if it is
     /// not open. Returns `false`, doing nothing, when the text is blank or a turn runs.
     pub fn send(&self, text: &str) -> bool {
-        let text = text.trim();
-        let thread = self.thread();
-        if text.is_empty() || thread.turn.get_untracked() != TurnState::Idle {
-            return false;
-        }
-        let content = vec![ContentBlock::text(text)];
-        thread.sent(&content);
-        if thread.phase.get_untracked() == ThreadPhase::Open {
-            self.prompt(&thread, content);
-        } else {
-            thread.wait_for_open(content);
-            self.ensure_open(&thread);
-        }
-        true
+        let message = Message {
+            text: text.to_string(),
+            images: Vec::new(),
+        };
+        self.send_message(&self.thread(), message)
     }
 
     fn prompt(&self, thread: &ThreadData, content: Vec<ContentBlock>) {
@@ -639,8 +664,7 @@ impl AgentPanelData {
                 this.ensure_open(&thread);
                 return;
             }
-            thread.turn_ended(result);
-            this.quota_used(&thread);
+            this.turn_ended(&thread, result);
         });
     }
 
@@ -674,6 +698,7 @@ impl AgentPanelData {
     /// panel view does this with the input it shows.
     pub fn set_input(&self, input: InputHandle) {
         self.inner.borrow_mut().input = Some(input);
+        self.follow_input();
     }
 
     pub(crate) fn set_title_input(&self, input: InputHandle) {
@@ -682,28 +707,6 @@ impl AgentPanelData {
 
     fn input(&self) -> Option<InputHandle> {
         self.inner.borrow().input.clone()
-    }
-
-    /// Sends the text of the input and clears it. While the agent asks, the text is the answer.
-    /// Returns whether something was sent.
-    pub(crate) fn submit(&self) -> bool {
-        let Some(input) = self.input() else {
-            tracing::debug!("agent_ui: submit without an input");
-            return false;
-        };
-        let text = Effect::untrack(|| (input.text)());
-        let asked = Effect::untrack(|| self.thread().first_asked());
-        let sent = match asked {
-            Some((_, Asked::Question(question))) => {
-                self.answer_in_words(&question, &text)
-            }
-            _ => self.send(&text),
-        };
-        if sent {
-            (input.set)("");
-            (input.focus)();
-        }
-        sent
     }
 
     /// Key handling for Enter in the input. Returns `true` when the key was
@@ -718,7 +721,7 @@ impl AgentPanelData {
         if shift {
             return false;
         }
-        if self.pick_current() {
+        if self.pick_current() || self.accept_other() {
             return true;
         }
         self.submit();
@@ -736,8 +739,14 @@ impl AgentPanelData {
             self.close_picker();
             return true;
         }
+        if self.dismiss_suggestions() {
+            return true;
+        }
         if self.menu_open.get_untracked() {
             self.menu_open.set(false);
+            return true;
+        }
+        if self.end_edit(None) {
             return true;
         }
         if !Effect::untrack(|| self.thread().is_working()) {

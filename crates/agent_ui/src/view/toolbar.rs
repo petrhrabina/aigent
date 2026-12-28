@@ -25,7 +25,7 @@ pub(crate) fn toolbar(cx: &Cx) -> impl IntoView + use<> {
             s.flex_row()
                 .items_center()
                 .flex_grow(1.0)
-                .flex_basis(0.0)
+                .flex_basis(220.0)
                 .min_width(0.0)
         })
 }

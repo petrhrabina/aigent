@@ -38,14 +38,17 @@ mod context;
 mod context_bar;
 mod default_input;
 mod header;
+mod images;
 mod input_area;
 mod messages;
 mod parts;
 mod permission;
 mod picker;
 mod question;
+mod queue;
 mod quota;
 mod rows;
+mod suggestions;
 mod thread_menu;
 mod tool_call;
 mod toolbar;
@@ -72,6 +75,7 @@ use self::{
     header::header,
     input_area::input_area,
     picker::picker,
+    suggestions::suggestions,
     thread_menu::thread_menu,
     transcript::{entry_view, transcript},
 };
@@ -108,7 +112,12 @@ pub fn agent_panel(data: AgentPanelData, config: AgentPanelConfig) -> impl IntoV
     };
 
     let content = Stack::new()
-        .children((transcript(&cx), thread_menu(&cx, title_input), picker(&cx)))
+        .children((
+            transcript(&cx),
+            thread_menu(&cx, title_input),
+            suggestions(&cx),
+            picker(&cx),
+        ))
         .style(|s| {
             s.flex_col()
                 .width_full()

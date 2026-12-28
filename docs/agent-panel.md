@@ -105,6 +105,37 @@ and these commands are in the palette:
   message is an answer in your own words. Enter goes to the next question, and sends the answers when
   there are all of them.
 
+## Writing a message
+
+- **Files:** `@` lists the files and folders of the project. The arrows move, Tab or Enter takes one,
+  Escape hides the list for that word. `@src/main.rs#L10-20` names lines and `@"with a space.txt"` a
+  path with spaces. A name of something that is there is coloured, and goes to the agent as a
+  `resource_link`; any other word with `@` stays a text. The transcript shows them as links.
+- **Dropping a file or a folder** on the panel, from the file explorer or another application, names it
+  at the caret. "Agent: Add File or Selection", also in the context menu of an editor, does it with the
+  active file and the selected lines.
+- **Images** are pasted or dropped (PNG, JPEG, GIF, WebP) and shown above the message, 20 at most. One
+  over 3.75 MB or 8000 points a side is made smaller.
+- **Commands:** `/` at the start lists the commands of the thread, with what they do and their
+  arguments. They are known once an agent of the account has run; until then the list says so.
+- **The queue:** a message sent while a turn runs waits above the message and is sent when the turn
+  ends. It can be edited, moved, removed, or sent now, which cancels the turn. Each thread has its own,
+  which goes on also when another thread is shown. After an error, a cancel or another end than a
+  finished answer the queue waits for the user: "Send Queue" or the next message goes on with it.
+- **The arrow up** in an empty message takes back the last message of the queue, or brings back the
+  messages sent before.
+- **Drafts:** what is written stays with its thread, also after a restart, and so does the queue, which
+  then waits for the user. Images are not kept. They are in the file `agent_drafts` of the workspace in
+  the database.
+- **Links in messages** open: a file at its line (`src/main.rs:10`, `#L10`) in the editor, `http` in the
+  browser, a page of the documentation (`/server/storage`) and a Markdown file in a tab of the pages.
+
+| Command | What it does |
+| --- | --- |
+| Agent: Add File or Selection | Names the active file and the selected lines in the message. |
+| Agent: Edit Queued Message | Takes the last message of the queue back, as the arrow up does. |
+| Agent: Send Queued Message Now | Cancels the turn and sends the first message of the queue. |
+
 ## What a thread runs with
 
 Under the message are the mode on the left, and the model, the effort, the use of the account and
@@ -118,8 +149,7 @@ Send on the right. A model without efforts has no button for them.
   message, which is not sent when the agent refuses. What can be chosen is taken from a thread of the
   same account; when there was none, opening the choices starts the agent.
 - **A new agent of a thread** is told what was chosen for the one before.
-- **Accounts** are the profiles of the bridge (`agent/profiles`). With more than one, the arrow next to
-  New Thread lists them and the header names the one of the thread. The account chosen last is the one
+- **Accounts** are the profiles of the bridge (`agent/profiles`). With more than one, the arrow next to the button `+` lists them and the header names the one of the thread. The account chosen last is the one
   of new threads, also after a restart (`AgentInfo` in the database).
 - **What a new thread starts with** is set for each account in its profile, or in the settings of Claude
   Code. The panel does not remember the model, effort and mode of the last thread.
@@ -209,6 +239,9 @@ views do not know each other, so the parts of the panel can be changed side by s
 | `thread` | `ThreadData`: one thread as signals. Applies what its agent tells and asks: `update`, `status_changed`, `permission_asked`, `question_asked`. |
 | `threads` | The lists of the threads of the projects, by the folder of any project, with unread ones. |
 | `transcript` | The entries (`EntryKind`) and `Log`, which makes them grow. A subagent has a `Log` of its own in its tool call. |
+| `compose`, `panel/compose` | What is being written: completion, sent messages brought back, drafts. |
+| `panel/queue` | Sending, and the messages that wait. |
+| `mention`, `message` | Files named in a text; a text with images. |
 | `setup`, `panel/setup` | What a thread runs with: the choices, what waits for the agent, the accounts and their use. |
 | `question` | What the user picked for the questions of the agent. |
 | `backend`, `acp_backend` | The seam to the bridge, and the ACP agent behind it. |
@@ -222,6 +255,8 @@ views do not know each other, so the parts of the panel can be changed side by s
 | `input_area` | The message with Send and Stop. |
 | `toolbar`, `quota` | The row under the message: what the thread runs with, and the use of the account. |
 | `picker` | The choices of one of them, over the transcript. |
+| `suggestions` | The completion of the word at the caret, over the transcript. |
+| `queue`, `images` | The messages that wait; the images of a message. |
 | `context_bar` | The used part of the context window. |
 | `column`, `rows` | The virtualized column of the transcript. |
 | `default_input` | The inputs for a host that gives none, such as the example. |
@@ -229,8 +264,6 @@ views do not know each other, so the parts of the panel can be changed side by s
 
 Where the next features go:
 
-- **What is written** (mentions, commands, a queue, images): `view/input_area.rs`, `input.rs` and
-  `AgentPanelData::submit` and `send`. The commands are in `ThreadData::options`.
 - **How a run is shown** (folded turns, one-line commands, the bar of background tasks, diffs, going
   back to a message): `view/transcript.rs`, `view/tool_call.rs`, `view/messages.rs` and
   `transcript.rs`. A background task is a tool call with `_meta.background`, the id for `agent/rewind`
@@ -255,7 +288,7 @@ to lay out:
 
 ## Tests
 
-- `cargo test -p agent_ui`: the model (`tests/setup.rs` for what a thread runs with) and the views without Aigent. The bridge is a recorder
+- `cargo test -p agent_ui`: the model (`tests/setup.rs` for what a thread runs with, `tests/compose.rs` for writing) and the views without Aigent. The bridge is a recorder
   (`tests/common`): the test takes the requests and answers them. `tests/acp_backend.rs` runs the fake
   ACP agent.
 - `cargo test -p acp -p agent -p bridge`: the clients.
@@ -270,8 +303,6 @@ The tests never start the real bridge or a real agent.
 
 ## What it does not do yet
 
-- **No slash commands, mentions or attachments.** The model has what the bridge says about them.
-- **No queue.** A message cannot be sent while a turn runs.
 - **No diff view for the agent's edits.** "Open diff" on a tool call opens the file.
 - **The agent reads and writes files itself.** It does not see unsaved changes of an open file.
 - **No authentication flow.** An agent that needs a login has to be logged in outside Aigent.
@@ -280,4 +311,5 @@ The tests never start the real bridge or a real agent.
   does too, their input is closed the same way and a well-behaved one leaves; Aigent
   does not wait for that, and one that ignores the end of its input is not killed, because
   nothing is left to do it.
-- **Links in a message are not opened**, and images in a message are not loaded.
+- **Images in an answer are not loaded**; those of the user's messages are drawn.
+- **Queued messages cannot be reordered from the keyboard**, only with the buttons.

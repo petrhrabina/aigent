@@ -394,13 +394,14 @@ fn enter_submits_the_input_and_escape_cancels() {
 
     fixture.input.set("another".into());
     assert!(fixture.data.on_enter(false), "the key is used all the same");
-    assert_eq!(fixture.input.get(), "another", "it could not be sent");
+    assert_eq!(fixture.input.get(), "", "it waits in the queue");
     assert!(fixture.data.on_escape());
     assert!(fixture.thread().cancelling.get());
     let cancel = fixture.backend.reply::<agent::Cancel>(Ok(Done {}));
     assert_eq!(cancel.thread, THREAD.into());
     fixture.finish("cancelled");
     assert!(!fixture.thread().cancelling.get());
+    assert!(fixture.backend.waiting().is_empty(), "nor is it sent now");
 }
 
 // -- questions ---------------------------------------------------------------

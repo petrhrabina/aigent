@@ -29,6 +29,11 @@ Co bylo při přestavbě Lapce na Aigent rozhodnuto bez uživatele, a proč. Co 
 - **Poslední vlákno se po startu jen nabídne**, načte se po kliknutí do zprávy nebo tlačítkem. Bridge, který `start: false` nezná, by jinak pustil Clauda v každém okně.
 - **Volby modelu, effortu a režimu se mezi vlákny nepamatují.** Výchozí hodnoty má každý účet ve svém profilu, jako ve forku Zedu. Pamatuje se jen účet zvolený naposled.
 - **Zprávu Agent neodešle, když se před ní nepodaří nastavit zvolený režim nebo model.** Jinak by běžela s jinými právy, než uživatel chtěl.
+- **Zmínka `@soubor` je obyčejný text zprávy.** Na odkaz pro agenta se změní až při odeslání, a jen když soubor existuje. `@types/node` tak zůstane textem a koncept jde uložit bez dalších dat.
+- **Fronta zpráv po chybě nebo zrušení čeká na uživatele.** Další zpráva by jinak navázala na něco, co se nestalo. Po restartu čeká taky.
+- **Obrázky v konceptu se neukládají**, jen text a fronta.
+- **Velký obrázek se zmenší místo odmítnutí.** Model ho stejně vidí zmenšený.
+- **Obrázek ze schránky čte `arboard`**, protože schránka ve Floemu umí jen text.
 - **Kvóta se nezjišťuje, dokud neběží agent**, protože by ho dotaz spustil.
 - **Nepoužité nové vlákno se při přepnutí zavře**, aby po něm nezůstal běžet proces.
 - **Panel Workflows je v přepínači, dokud bridge neřekne, že workflow nenabízí.** Zjistit to předem by znamenalo spustit bridge v každém okně. Spustí ho až první zobrazení panelu.

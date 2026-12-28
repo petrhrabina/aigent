@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::{cell::RefCell, path::Path, rc::Rc};
+use std::{path::Path, rc::Rc};
 
 use agent_ui::{
     AgentPanelData, AgentPanelOptions, AgentStore, EntrySnapshot, InputHandle,
@@ -12,19 +12,6 @@ use bridge::{Done, Event, RpcError, agent};
 use common::*;
 use floem::reactive::{RwSignal, Scope, SignalGet, SignalUpdate};
 use serde_json::json;
-
-#[derive(Debug, Default)]
-struct Store(RefCell<Option<String>>);
-
-impl AgentStore for Store {
-    fn profile(&self) -> Option<String> {
-        self.0.borrow().clone()
-    }
-
-    fn save_profile(&self, id: &str) {
-        *self.0.borrow_mut() = Some(id.to_string());
-    }
-}
 
 struct Fixture {
     data: AgentPanelData,
@@ -39,7 +26,8 @@ impl Fixture {
         let scope = Scope::new();
         let backend = recorder();
         *backend.profiles.borrow_mut() = profiles.to_vec();
-        let store = Rc::new(Store(RefCell::new(stored.map(str::to_string))));
+        let store = Rc::new(Store::default());
+        *store.profile.borrow_mut() = stored.map(str::to_string);
         let options = AgentPanelOptions {
             store: Some(store.clone()),
             ..AgentPanelOptions::new(CWD).immediate()

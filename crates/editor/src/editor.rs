@@ -2835,6 +2835,9 @@ impl EditorData {
                 )),
                 Some(CommandKind::Focus(FocusCommand::Rename)),
                 Some(CommandKind::Workbench(LapceWorkbenchCommand::RunInTerminal)),
+                Some(CommandKind::Workbench(
+                    LapceWorkbenchCommand::AgentAddSelection,
+                )),
                 None,
                 Some(CommandKind::Workbench(LapceWorkbenchCommand::RevealInPanel)),
                 Some(CommandKind::Workbench(

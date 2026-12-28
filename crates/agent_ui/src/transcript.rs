@@ -15,7 +15,11 @@ use floem::{
     reactive::{RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
 };
 
-use crate::question::{QuestionData, QuestionState};
+use crate::{
+    mention,
+    message::PromptImage,
+    question::{QuestionData, QuestionState},
+};
 
 /// Stable identifier of an entry, unique within a thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -35,6 +39,8 @@ pub struct StreamedText {
 pub struct UserEntry {
     /// What was sent.
     pub content: StreamedText,
+    /// The images that were sent with it.
+    pub(crate) images: RwSignal<Vec<PromptImage>>,
     /// What the bridge calls the message, known once it has got it.
     pub message_id: RwSignal<Option<String>>,
 }
@@ -251,6 +257,8 @@ struct Streaming {
     message_id: Option<String>,
     content: StreamedText,
     collapsed: Option<RwSignal<bool>>,
+    /// Those of a message of the user.
+    images: RwSignal<Vec<PromptImage>>,
     /// Text that has arrived but is not in the signal yet.
     pending: String,
 }
@@ -353,12 +361,17 @@ impl Log {
     }
 
     /// Adds what the user has just sent, also while the history before it is read.
-    pub(crate) fn push_sent(&self, text: String) -> UserEntry {
+    pub(crate) fn push_sent(
+        &self,
+        text: String,
+        images: Vec<PromptImage>,
+    ) -> UserEntry {
         if self.state.borrow().history.is_none() {
             self.close_stream();
         }
         let user = UserEntry {
             content: self.streamed(text, false),
+            images: self.scope.create_rw_signal(images),
             message_id: self.scope.create_rw_signal(None),
         };
         let entry = self.entry(EntryKind::User(user));
@@ -395,7 +408,19 @@ impl Log {
         message_id: Option<String>,
         content: &ContentBlock,
     ) {
-        let text = chunk_text(content);
+        let image = match content {
+            ContentBlock::Image(image) if speaker == Speaker::User => {
+                PromptImage::received(image)
+            }
+            _ => None,
+        };
+        let text = match (speaker, content) {
+            (Speaker::User, ContentBlock::ResourceLink(file)) => {
+                mention::linked(file).unwrap_or_else(|| chunk_text(content))
+            }
+            _ if image.is_some() => String::new(),
+            _ => chunk_text(content),
+        };
         let continues = self.state.borrow().streaming.as_ref().is_some_and(|s| {
             s.speaker == speaker
                 && (s.message_id.is_none()
@@ -406,6 +431,7 @@ impl Log {
             self.close_stream();
             let content = self.streamed(String::new(), true);
             let mut collapsed = None;
+            let images = self.scope.create_rw_signal(Vec::new());
             self.add(match speaker {
                 Speaker::Thought => {
                     let signal = self.scope.create_rw_signal(false);
@@ -417,6 +443,7 @@ impl Log {
                 }
                 Speaker::User => EntryKind::User(UserEntry {
                     content,
+                    images,
                     message_id: self.scope.create_rw_signal(message_id.clone()),
                 }),
                 Speaker::Assistant => EntryKind::Assistant(content),
@@ -426,6 +453,7 @@ impl Log {
                 message_id: message_id.clone(),
                 content,
                 collapsed,
+                images,
                 pending: String::new(),
             });
         }
@@ -434,6 +462,9 @@ impl Log {
                 streaming.message_id = message_id;
             }
             streaming.pending.push_str(&text);
+            if let Some(image) = image {
+                streaming.images.update(|images| images.push(image));
+            }
         }
         self.schedule_flush();
     }

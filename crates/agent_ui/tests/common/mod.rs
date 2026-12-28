@@ -2,9 +2,9 @@
 
 #![allow(dead_code)]
 
-use std::{cell::RefCell, path::PathBuf, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
 
-use agent_ui::{Answered, ThreadBackend};
+use agent_ui::{AgentStore, Answered, Draft, ThreadBackend};
 use bridge::{Event, Method, Notification, RpcError, agent};
 use serde_json::{Value, json};
 
@@ -87,6 +87,34 @@ impl Recorder {
     /// The answers to what was asked since the last call.
     pub fn answers(&self) -> Vec<(u64, Value)> {
         std::mem::take(&mut self.answers.borrow_mut())
+    }
+}
+
+/// Keeps what the panel gives it.
+#[derive(Debug, Default)]
+pub struct Store {
+    pub profile: RefCell<Option<String>>,
+    pub drafts: RefCell<HashMap<Option<String>, Draft>>,
+}
+
+impl AgentStore for Store {
+    fn profile(&self) -> Option<String> {
+        self.profile.borrow().clone()
+    }
+
+    fn save_profile(&self, id: &str) {
+        *self.profile.borrow_mut() = Some(id.to_string());
+    }
+
+    fn draft(&self, thread: Option<&str>) -> Draft {
+        let drafts = self.drafts.borrow();
+        let draft = drafts.get(&thread.map(str::to_string));
+        draft.cloned().unwrap_or_default()
+    }
+
+    fn save_draft(&self, thread: Option<&str>, draft: Draft) {
+        let thread = thread.map(str::to_string);
+        self.drafts.borrow_mut().insert(thread, draft);
     }
 }
 

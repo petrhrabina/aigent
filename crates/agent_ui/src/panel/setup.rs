@@ -162,11 +162,12 @@ impl AgentPanelData {
         (!choices.is_empty()).then(|| at.min(choices.len() - 1))
     }
 
-    /// Key handling for the arrows up and down in the input: they move in the choices that are
-    /// shown. Returns `true` when they did.
+    /// Key handling for the arrows up and down in the input: they move in the choices and
+    /// suggestions that are shown. In an empty message, up takes back the last message that waits,
+    /// or brings back the ones sent before. Returns `true` when the key was used.
     pub fn on_move(&self, down: bool) -> bool {
         let Some(picking) = self.setup.picking.get_untracked() else {
-            return false;
+            return self.move_in_suggestions(down) || self.recall_or_edit(down);
         };
         let choices = Effect::untrack(|| self.choices(picking.what));
         let count = choices.map_or(0, |(choices, _)| choices.len());
@@ -293,17 +294,26 @@ impl AgentPanelData {
         let of = thread.clone();
         self.configure(thread, move |done| match done {
             _ if of.cancelling.get_untracked() => {
-                of.turn_ended(Ok(PromptResponse {
-                    stop_reason: StopReason::Cancelled,
-                    usage: None,
-                    meta: None,
-                }));
+                this.turn_ended(
+                    &of,
+                    Ok(PromptResponse {
+                        stop_reason: StopReason::Cancelled,
+                        usage: None,
+                        meta: None,
+                    }),
+                );
             }
             Err(err) if err.code != NOT_OPEN => {
-                of.turn_ended(Err(RpcError {
-                    message: format!("The message was not sent: {}", err.message),
-                    ..err
-                }));
+                this.turn_ended(
+                    &of,
+                    Err(RpcError {
+                        message: format!(
+                            "The message was not sent: {}",
+                            err.message
+                        ),
+                        ..err
+                    }),
+                );
             }
             // A thread that is not open is opened by the message.
             _ => send(&this),
@@ -405,7 +415,10 @@ impl AgentPanelData {
         }
         let thread = self.add(self.options.cwd.clone(), None);
         if let Some(input) = self.input() {
-            thread.draft.set(Effect::untrack(|| (input.text)()));
+            thread.unsent.draft.set(Effect::untrack(|| (input.text)()));
+            let images = before.unsent.images;
+            thread.unsent.images.set(images.get_untracked());
+            images.set(Vec::new());
             (input.set)("");
         }
         self.show(thread);

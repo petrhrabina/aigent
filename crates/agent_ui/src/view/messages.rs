@@ -10,22 +10,32 @@ use floem::{
 
 use super::{
     context::{Cx, MessageKind},
+    images::sent_images,
     parts::{ButtonKind, button_style, card_style, text_button, wrap},
 };
 use crate::{
     theme::ThemeFn,
-    transcript::{StreamedText, ThoughtEntry},
+    transcript::{StreamedText, ThoughtEntry, UserEntry},
 };
 
-pub(crate) fn user_message(content: StreamedText, cx: &Cx) -> impl IntoView + use<> {
+pub(crate) fn user_message(user: UserEntry, cx: &Cx) -> impl IntoView + use<> {
     let theme = cx.theme.clone();
-    wrap(cx.markdown(content.text, MessageKind::User))
+    let text = user.content.text;
+    let words = wrap(cx.markdown(text, MessageKind::User)).style(move |s| {
+        s.width_full()
+            .min_width(0.0)
+            .apply_if(text.with(String::is_empty), |s| s.hide())
+    });
+    Stack::vertical()
+        .children((sent_images(user.images), words))
         .accessible_role(Role::Group)
         .accessible_label("User message")
         .style(move |s| {
             let theme = theme();
-            s.width_full()
+            s.flex_col()
+                .width_full()
                 .min_width(0.0)
+                .gap(6.0)
                 .padding(8.0)
                 .border(1.0)
                 .border_radius(6.0)

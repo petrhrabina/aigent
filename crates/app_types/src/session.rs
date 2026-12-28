@@ -2,7 +2,7 @@
 //! editors. The code that makes the live data from them is where that data is defined.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
 };
 
@@ -134,6 +134,21 @@ pub struct ProjectInfo {
     /// Whether its threads are hidden.
     #[serde(default)]
     pub folded: bool,
+}
+
+/// What was written in a conversation with the agent and was not sent.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentDraft {
+    pub text: String,
+    /// The messages that waited for the end of a turn.
+    pub queue: Vec<String>,
+}
+
+/// The drafts of a workspace by the ids of the conversations; a new one has an empty id.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AgentDrafts {
+    pub threads: BTreeMap<String, AgentDraft>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

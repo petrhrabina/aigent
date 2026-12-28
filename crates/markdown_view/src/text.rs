@@ -635,8 +635,15 @@ impl View for MdText {
                 }
             }
             Event::Pointer(PointerEvent::Up(PointerButtonEvent {
-                state, ..
+                state,
+                pointer,
+                ..
             })) => {
+                // The capture is taken after the events of now: that of a fast click after its
+                // end, and then the next click anywhere would come here.
+                if let Some(pointer_id) = pointer.pointer_id {
+                    self.id.release_pointer_capture(pointer_id);
+                }
                 let clicked = match self.press {
                     Press::Ready { .. } => self.link_at(state.logical_point()),
                     Press::None | Press::Selecting(_) | Press::Selected(_) => None,

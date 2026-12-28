@@ -88,7 +88,7 @@ fn thread_view(thread: &ThreadData, cx: &Cx) -> AnyView {
 /// The view of an entry of any kind.
 pub(crate) fn entry_view(entry: Entry, cx: &Cx) -> AnyView {
     match entry.kind {
-        EntryKind::User(user) => user_message(user.content, cx).into_any(),
+        EntryKind::User(user) => user_message(user, cx).into_any(),
         EntryKind::Assistant(content) => assistant_message(content, cx).into_any(),
         EntryKind::Thought(thought) => thought_view(thought, cx).into_any(),
         EntryKind::ToolCall(tool) | EntryKind::Asking(tool) => {

@@ -103,12 +103,13 @@ pub(crate) fn header(cx: &Cx) -> impl IntoView + use<> {
     let new_thread = {
         let data = cx.data.clone();
         text_button(
-            "New Thread",
+            "+",
             &theme,
             ButtonKind::Plain,
             || false,
             move || data.new_thread(),
         )
+        .accessible_label("New Thread")
         .style(|s| s.flex_shrink(0.0))
     };
     let new_thread_of = {

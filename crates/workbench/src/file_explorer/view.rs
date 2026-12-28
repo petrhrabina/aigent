@@ -29,7 +29,7 @@ use crate::{
     window_tab::WindowTabData,
 };
 use app_types::{
-    focus::Focus,
+    focus::{DragContent, Focus},
     panel::{PanelSection, kind::PanelKind, position::PanelPosition},
 };
 use editor::text_input::TextInputBuilder;
@@ -634,33 +634,45 @@ fn file_explorer_view(
                     let double_click_path = path.clone();
                     let secondary_click_path = path.clone();
                     let aux_click_path = path.clone();
-                    view.on_event_stop(listener::Click, {
-                        let kind = kind.clone();
-                        move |_, _| {
-                            click_data.click(&click_path, config);
-                            select.update(|x| *x = Some(kind.clone()));
-                            focus.set(Focus::Panel(PanelKind::FileExplorer));
-                        }
-                    })
-                    .on_event(listener::DoubleClick, {
-                        move |_, _| {
-                            double_click_data
-                                .double_click(&double_click_path, config)
-                        }
-                    })
-                    .on_event_stop(listener::SecondaryClick, move |_, _| {
-                        secondary_click_data.secondary_click(&secondary_click_path);
-                    })
-                    .on_event_stop(
-                        listener::PointerDown,
-                        move |_, event| {
+                    let dragged_path = path.clone();
+                    let dragging = click_data.common.dragging;
+                    // It can be dropped in the message to the agent.
+                    view.draggable()
+                        .on_event_stop(listener::DragStart, move |_, _| {
+                            let path = dragged_path.clone();
+                            dragging.set(Some(DragContent::Path(path)));
+                        })
+                        .on_event_stop(listener::DragEnd, move |_, _| {
+                            dragging.set(None);
+                        })
+                        .on_event_stop(listener::DragCancel, move |_, _| {
+                            dragging.set(None);
+                        })
+                        .on_event_stop(listener::Click, {
+                            let kind = kind.clone();
+                            move |_, _| {
+                                click_data.click(&click_path, config);
+                                select.update(|x| *x = Some(kind.clone()));
+                                focus.set(Focus::Panel(PanelKind::FileExplorer));
+                            }
+                        })
+                        .on_event(listener::DoubleClick, {
+                            move |_, _| {
+                                double_click_data
+                                    .double_click(&double_click_path, config)
+                            }
+                        })
+                        .on_event_stop(listener::SecondaryClick, move |_, _| {
+                            secondary_click_data
+                                .secondary_click(&secondary_click_path);
+                        })
+                        .on_event_stop(listener::PointerDown, move |_, event| {
                             let pointer_event = event;
                             if pointer_event.button == Some(PointerButton::Auxiliary)
                             {
                                 aux_click_data.middle_click(&aux_click_path);
                             }
-                        },
-                    )
+                        })
                 } else {
                     view
                 }

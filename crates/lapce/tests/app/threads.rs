@@ -28,7 +28,7 @@ pub fn stored(lapce: &Lapce) -> Stored {
     Stored::read(&lapce.fixture.profile().join("threads.json"))
 }
 
-fn open_ready(lapce: &mut Lapce) {
+pub fn open_ready(lapce: &mut Lapce) {
     lapce.settle();
     lapce.run_command("Toggle Agent Focus");
     lapce.wait_for("the thread is ready", |o| {
@@ -36,7 +36,7 @@ fn open_ready(lapce: &mut Lapce) {
     });
 }
 
-fn start_ready() -> Lapce {
+pub fn start_ready() -> Lapce {
     let mut lapce = Lapce::start(fixture(|_| Stored::default()));
     open_ready(&mut lapce);
     lapce

@@ -21,7 +21,10 @@
 
 mod acp_backend;
 mod backend;
+mod compose;
 mod input;
+mod mention;
+mod message;
 mod panel;
 mod question;
 mod setup;
@@ -38,7 +41,10 @@ pub use agent::{
     LocalBackendOptions,
 };
 pub use backend::{Answered, ThreadBackend};
+pub use compose::{Draft, ListFiles};
 pub use input::InputHandle;
+pub use mention::mentioned;
+pub use message::{PreparedImage, PromptImage, prepare_image, prepare_pixels};
 pub use panel::{AgentPanelData, AgentPanelOptions};
 pub use question::QuestionState;
 pub use setup::{AgentStore, Picker, Setting};

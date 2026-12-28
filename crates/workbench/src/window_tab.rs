@@ -1346,6 +1346,16 @@ impl WindowTabData {
             RefreshProjects => {
                 self.projects.data.refresh(self.window_tab_id);
             }
+            AgentAddSelection => {
+                self.add_selection_to_agent();
+            }
+            AgentSendQueuedNow => {
+                self.agent.panel.send_first_queued_now();
+            }
+            AgentEditQueued => {
+                self.focus_agent();
+                self.agent.panel.edit_last_queued();
+            }
             AgentStop => {
                 self.agent.stop_turn();
             }
@@ -2950,6 +2960,35 @@ impl WindowTabData {
     fn focus_agent(&self) {
         self.panel.show_agent();
         self.common.focus.set(Focus::Agent);
+    }
+
+    /// Names the active file in the message to the agent, with the lines of the selection.
+    fn add_selection_to_agent(&self) {
+        let Some(editor) = self.main_split.active_editor.get_untracked() else {
+            return;
+        };
+        let doc = editor.doc();
+        let path = doc
+            .content
+            .with_untracked(|content| content.path().cloned());
+        let Some(path) = path else {
+            return;
+        };
+        let selection = editor.cursor().with_untracked(|c| c.get_selection());
+        let lines =
+            selection
+                .filter(|(start, end)| start != end)
+                .map(|(start, end)| {
+                    doc.buffer.with_untracked(|buffer| {
+                        let (start, end) = (start.min(end), start.max(end));
+                        // A selection that ends at the start of a line has nothing of it.
+                        let last = buffer.line_of_offset(end - 1);
+                        let line = |line: usize| line as u32 + 1;
+                        (line(buffer.line_of_offset(start)), line(last))
+                    })
+                });
+        self.focus_agent();
+        self.agent.panel.mention(&path, false, lines);
     }
 
     fn hide_agent(&self) {
