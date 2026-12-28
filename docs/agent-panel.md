@@ -93,14 +93,19 @@ and these commands are in the palette:
 | Agent: Change Mode, Agent: Change Model, Agent: Change Effort | Lists the choices, as the buttons under the message do. |
 | Agent: Show Threads | Lists the threads of the project, as a click on the title does. |
 | Agent: Stop | Stops what the shown thread does. |
+| Agent: Edit Last Message | Lets you write your last message anew, as the pencil on each message does. |
+| Agent: Toggle Steps | Opens or closes the steps of the turn that is looked at, which is the last one at the end. |
+| Agent: Toggle Background Tasks | Lists the subagents and commands that run, or closes the list. |
 
 - In the message: Enter sends it, Shift+Enter breaks the line, Escape stops the turn that runs.
   Shift+Enter is the keymap `insert_new_line` with `when = "agent_focus"`; the condition
   `agent_focus` can be used for your own keymaps.
 - Each thread has its own message, place in the transcript and state. The list says which ones work,
   wait for the user, have failed or ended unseen, and has the buttons to rename and archive one.
-- When the agent asks for a permission, the buttons or the digits before their names decide. A plan
-  is shown in full and approved the same way.
+- When the agent asks for a permission, the buttons or the digits before their names decide. The
+  whole command is shown, and a plan is shown in full and approved the same way. Cancel and Escape
+  end the turn. Enter with an empty message decides nothing: what is asked may come just when
+  something is sent.
 - A question of the agent is a card. A digit or a click picks an answer, and what is written as the
   message is an answer in your own words. Enter goes to the next question, and sends the answers when
   there are all of them.
@@ -132,6 +137,51 @@ Send on the right. A model without efforts has no button for them.
   most) and every five minutes, and never when it would start an agent.
 
 An ACP agent has only its modes there, and they cannot be changed.
+
+## Going back to a message
+
+The pencil on a message puts its text into the input. Enter sends it in place of the old one: the agent
+goes back to before that message (`agent/rewind`) and forgets all that came after it. **The files stay as
+they are**, what the agent has changed is not taken back. Escape leaves everything as it was, and the
+message that was being written comes back.
+
+- It is offered while the agent does nothing, for messages whose id the bridge has told.
+- What ran in the background ends, because the process of the thread is started again.
+- When the bridge refuses, for example because the conversation was shortened since, it says why over
+  the input and nothing is lost.
+- Going back before the first message makes a new thread; the old one leaves the list.
+- Only the text is sent again.
+
+The two sheets on a message copy it as Markdown, those on the row of the steps copy all the agent has
+said in the turn. A block of code has a button of its own.
+
+## How a run is shown
+
+- **A finished turn is folded** to the message of the user, a row such as `› 6 steps` and the last
+  answer. A step is a tool call, a question or a message of the agent. The turn that runs is open, and
+  so is one that did not end with an answer or has no steps. A click or Enter on the row opens and
+  closes the steps; each thread remembers which are open.
+- **What shows stays where it is.** Opening something at the end of the transcript stops following
+  it. A turn whose steps are read when it ends stays open.
+- **A tool call is one line** with an icon and a chevron: for a command it is what the agent says it
+  is for, or the command. While it runs there is a spinner, after 10 seconds with the time, and a
+  failed one has a red mark. A click shows the whole command and its output: the last 500 lines in a
+  box that scrolls, with the colours of the terminal.
+- **Reads, searches and fetched pages** that follow each other are one line, `3 files read, 1 search`.
+- **An edit** has the counts of its lines and, when it is short, the changed lines with the colours of
+  their syntax; a long one is closed, and opened it shows 200 lines. A finished turn ends with the
+  files it has changed, subagents included.
+- **"Open diff"**, and a click on a changed file, shows the file before and after in the diff editor.
+  The agent tells only the changed parts, so the text before is made from the text now, by taking back
+  that edit and all the agent has made since (`changes.rs`). The right side is the file itself when
+  nothing came after. When somebody else has changed the same lines, only the parts are compared.
+  These texts are not stored: after a restart the open diff compares the file with the last commit.
+- **A subagent** has all it said and did inside of its tool call, folded when it is done, so its
+  report is there once. Its prompt is closed.
+- **The bars over the message** list what runs in the background, subagents first, and the plan of the
+  turn that runs, whose bar names the entry it is at. One list is open at a time. A click on a
+  background task shows it in the transcript, the square stops it alone. What the bridge refuses is
+  told in a bar of its own. A command that is not in the background is stopped with the turn.
 
 ## The column
 
@@ -205,9 +255,12 @@ views do not know each other, so the parts of the panel can be changed side by s
 
 | Model | What it has |
 | --- | --- |
-| `panel` | `AgentPanelData`: which threads are open and which is shown, the requests to the bridge, the keys. The only one that sends. |
+| `panel` | `AgentPanelData`: which threads are open and which is shown, the requests to the bridge, the keys. The only one that sends. `panel::edit` goes back to a message. |
 | `thread` | `ThreadData`: one thread as signals. Applies what its agent tells and asks: `update`, `status_changed`, `permission_asked`, `question_asked`. |
 | `threads` | The lists of the threads of the projects, by the folder of any project, with unread ones. |
+| `turns` | The rows the transcript shows of its entries: folded turns, groups of reads. |
+| `changes` | What the edits have changed: the lines, and a file before and after. |
+| `tool` | What a tool call is: its class, command and output. |
 | `transcript` | The entries (`EntryKind`) and `Log`, which makes them grow. A subagent has a `Log` of its own in its tool call. |
 | `setup`, `panel/setup` | What a thread runs with: the choices, what waits for the agent, the accounts and their use. |
 | `question` | What the user picked for the questions of the agent. |
@@ -217,8 +270,11 @@ views do not know each other, so the parts of the panel can be changed side by s
 | --- | --- |
 | `header`, `thread_menu` | The title, account and state; the list of threads. |
 | `banner` | Why the thread cannot be talked to as it is. |
-| `transcript` | The scrolled entries; `entry_view` picks the view of an entry. |
+| `transcript` | The scrolled rows; `item_view` picks the view of a row. |
 | `messages`, `tool_call`, `permission`, `question` | The kinds of entries. |
+| `steps`, `changes` | The rows that stand for more entries: steps, reads, changed files. |
+| `subagent`, `output`, `diff` | The inside of a tool call. |
+| `bars` | Background tasks, the plan of the turn, and why something was not done. |
 | `input_area` | The message with Send and Stop. |
 | `toolbar`, `quota` | The row under the message: what the thread runs with, and the use of the account. |
 | `picker` | The choices of one of them, over the transcript. |
@@ -231,17 +287,16 @@ Where the next features go:
 
 - **What is written** (mentions, commands, a queue, images): `view/input_area.rs`, `input.rs` and
   `AgentPanelData::submit` and `send`. The commands are in `ThreadData::options`.
-- **How a run is shown** (folded turns, one-line commands, the bar of background tasks, diffs, going
-  back to a message): `view/transcript.rs`, `view/tool_call.rs`, `view/messages.rs` and
-  `transcript.rs`. A background task is a tool call with `_meta.background`, the id for `agent/rewind`
-  is `UserEntry::message_id`.
+- **What opens or closes in the transcript** calls `ThreadData::resizes` before, so that what shows
+  does not move.
 - **Threads outside of the panel** are in the [Projects panel](projects.md). `AgentPanelData` has
   `list_threads`, `threads_of`, `open_thread`, `new_thread`, `rename_thread` and `archive_thread`. All
   but `new_thread` take the folder of any project. The panels of all window tabs share one `Threads`.
 
 ## Long threads
 
-Only the entries near the viewport have views (`view/column.rs`). The height of an entry is known
+`turns.rs` makes the rows of the entries, and remembers the turns that are over. Only the rows near
+the viewport have views (`view/column.rs`). The height of a row is known
 once it was laid out, until then it is taken to be 80. `view/rows.rs` keeps the heights and says what
 to lay out:
 
@@ -272,7 +327,8 @@ The tests never start the real bridge or a real agent.
 
 - **No slash commands, mentions or attachments.** The model has what the bridge says about them.
 - **No queue.** A message cannot be sent while a turn runs.
-- **No diff view for the agent's edits.** "Open diff" on a tool call opens the file.
+- **A file that was overwritten looks like a new one** in a thread that was loaded: the history does not
+  say what was there.
 - **The agent reads and writes files itself.** It does not see unsaved changes of an open file.
 - **No authentication flow.** An agent that needs a login has to be logged in outside Aigent.
 - **Quitting Aigent does not wait for the agent.** Closing a window tab stops the processes as

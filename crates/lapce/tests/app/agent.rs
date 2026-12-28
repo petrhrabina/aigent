@@ -206,9 +206,12 @@ pub fn a_permission_the_agent_asks_for_is_given_by_its_button() {
 
     lapce.scroll_into_view("Button \"Allow\"");
     lapce.click_node("Button \"Allow\"");
-    let outline = lapce.wait_for("the request is answered and the turn ends", |o| {
+    lapce.wait_for("the request is answered and the turn ends", |o| {
+        has_node(o, "Button \"1 step\"") && has_node(o, "Label value=\"Ready\"")
+    });
+    lapce.click_node("Button \"1 step\"");
+    let outline = lapce.wait_for("the tool call among the steps", |o| {
         has_node(o, "Label value=\"Allowed: Allow\"")
-            && has_node(o, "Label value=\"Ready\"")
     });
     assert!(!has_node(&outline, "Button \"Allow\""), "{outline}");
     assert!(

@@ -122,11 +122,12 @@ fn app_view(args: Args) -> impl IntoView {
         open_path: Rc::new(|path, line| {
             tracing::info!("open {} at line {line:?}", path.display());
         }),
-        open_diff: Rc::new(|path, old, new| {
+        open_diff: Rc::new(|edit| {
+            let [old, new] = edit.parts();
             tracing::info!(
                 "open diff of {}: {} -> {} bytes",
-                path.display(),
-                old.map_or(0, str::len),
+                edit.path.display(),
+                old.len(),
                 new.len()
             );
         }),

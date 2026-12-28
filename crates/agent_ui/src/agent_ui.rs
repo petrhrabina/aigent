@@ -21,6 +21,7 @@
 
 mod acp_backend;
 mod backend;
+mod changes;
 mod input;
 mod panel;
 mod question;
@@ -28,7 +29,9 @@ mod setup;
 mod theme;
 mod thread;
 mod threads;
+mod tool;
 mod transcript;
+mod turns;
 mod ui_events;
 mod view;
 
@@ -38,6 +41,7 @@ pub use agent::{
     LocalBackendOptions,
 };
 pub use backend::{Answered, ThreadBackend};
+pub use changes::{EditState, FileEdit, Hunk};
 pub use input::InputHandle;
 pub use panel::{AgentPanelData, AgentPanelOptions};
 pub use question::QuestionState;
@@ -48,6 +52,6 @@ pub use threads::{ProjectThreads, ThreadInfo, ThreadState, Threads};
 pub use transcript::{EntrySnapshot, PermissionRequest, PermissionState};
 pub use ui_events::{UiEventSender, ui_event_sender};
 pub use view::{
-    AgentPanelConfig, CopyText, MarkdownArgs, MarkdownRenderer, MessageKind,
-    OpenDiff, OpenPath, agent_panel, thread_age,
+    AgentPanelConfig, CopyText, HighlightCode, MarkdownArgs, MarkdownRenderer,
+    MessageKind, OpenDiff, OpenPath, agent_panel, thread_age,
 };

@@ -246,6 +246,12 @@ impl DiffEditorInfoExt for DiffEditorInfo {
                 DocContent::Local => {
                     Rc::new(Doc::new_local(cx, data.editors, common.clone()))
                 }
+                // The texts of an agent's edit are not stored. The file is compared with the head.
+                DocContent::History(history)
+                    if history.version.starts_with("after") =>
+                {
+                    data.get_doc(history.path.clone(), None).0
+                }
                 DocContent::History(history) => Doc::of_the_head(
                     cx,
                     history.path.clone(),
@@ -446,6 +452,14 @@ impl EditorTabChildExt for EditorTabChild {
                     .with(|diff_editors| diff_editors.get(&diff_editor_id).cloned());
                 let confirmed = diff_editor_data.as_ref().map(|d| d.confirmed);
 
+                // When neither side is a file, both are of one that has changed since.
+                let history =
+                    diff_editor_data.as_ref().and_then(|diff| {
+                        match diff.left.doc_signal().with(|doc| doc.content.get()) {
+                            DocContent::History(history) => Some(history.path),
+                            _ => None,
+                        }
+                    });
                 let info = diff_editor_data
                     .map(|diff_editor_data| {
                         [diff_editor_data.left, diff_editor_data.right].map(|data| {
@@ -470,6 +484,10 @@ impl EditorTabChildExt for EditorTabChild {
                         })
                     })
                     .unwrap_or([None, None]);
+                let info = match info {
+                    [None, None] => [history.map(|path| (path, true, "")), None],
+                    info => info,
+                };
 
                 let (icon, color, path, is_pristine) = match info {
                     [Some((path, is_pristine, mark)), None]

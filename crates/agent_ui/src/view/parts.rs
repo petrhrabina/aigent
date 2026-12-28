@@ -1,11 +1,18 @@
 //! What the parts of the panel are made of: buttons, labels, cards.
 
+use std::time::{Duration, Instant};
+
 use floem::{
-    IntoView, ParentView,
+    AnyView, IntoView, ParentView,
+    peniko::Color,
+    prelude::Timer,
+    reactive::{Effect, RwSignal, SignalGet, SignalTrack, SignalUpdate},
     style::{CursorStyle, Style},
-    views::{Button, Decorators, Label, Stack},
+    unit::Angle,
+    views::{Button, Decorators, Label, Scroll, Stack, Svg},
 };
 
+use super::icons;
 use crate::theme::{AgentTheme, ThemeFn};
 
 /// A box around one child, for padding, borders and visibility.
@@ -192,4 +199,121 @@ pub(crate) fn tip(text: String, theme: &ThemeFn) -> Label {
             .selectable(false)
             .apply_opt(theme.font_family.clone(), |s, family| s.font_family(family))
     })
+}
+
+/// A drawing as high as the text, in a colour of the theme.
+pub(crate) fn icon(
+    svg: impl Fn() -> &'static str + 'static,
+    theme: &ThemeFn,
+    color: impl Fn(&AgentTheme) -> Color + 'static,
+) -> Svg {
+    let theme = theme.clone();
+    Svg::new(svg).style(move |s| {
+        let theme = theme();
+        s.size(theme.font_size, theme.font_size)
+            .flex_shrink(0.0)
+            .color(color(&theme))
+    })
+}
+
+/// The arrow of what opens and closes.
+pub(crate) fn chevron(is_open: impl Fn() -> bool + 'static, theme: &ThemeFn) -> Svg {
+    let drawing = move || {
+        if is_open() {
+            icons::OPEN
+        } else {
+            icons::CLOSED
+        }
+    };
+    icon(drawing, theme, |theme| theme.dim_text)
+}
+
+/// A button that is only a drawing.
+pub(crate) fn icon_button(
+    svg: &'static str,
+    name: impl Into<String>,
+    theme: &ThemeFn,
+    action: impl Fn() + 'static,
+) -> Button {
+    let style_theme = theme.clone();
+    Button::new()
+        .children(icon(move || svg, theme, |theme| theme.dim_text))
+        .accessible_label(name.into())
+        .on_click(move |_| action())
+        .style(move |s| {
+            button_style(s, &style_theme(), ButtonKind::Ghost, false)
+                .padding(3.0)
+                .flex_shrink(0.0)
+        })
+}
+
+const SPINNER: &str = r#"<svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 2a6 6 0 1 1-6 6"/></svg>"#;
+
+/// How often the spinner turns, and by what part of the circle.
+const TURN: (Duration, f64) = (Duration::from_millis(100), 30.0);
+
+/// Shorter work does not tell its time.
+const SHORT: Duration = Duration::from_secs(10);
+
+/// What turns while something runs, with the time since `since` once it takes long.
+pub(crate) fn spinner(since: Instant, theme: &ThemeFn) -> impl IntoView + use<> {
+    let turned = RwSignal::new(0.0);
+    let elapsed = RwSignal::new(elapsed_text(since.elapsed()));
+    Effect::new(move |_| {
+        turned.track();
+        Timer::after(TURN.0, move || {
+            let text = elapsed_text(since.elapsed());
+            // The view may be gone.
+            elapsed.try_update(|shown| *shown = text);
+            turned.try_update(|turned| *turned = (*turned + TURN.1) % 360.0);
+        });
+    });
+    let time_theme = theme.clone();
+    let time = Label::new(move || elapsed.get()).style(move |s| {
+        let theme = time_theme();
+        s.color(theme.dim_text)
+            .font_size(theme.small_font_size)
+            .flex_shrink(0.0)
+            .apply_if(elapsed.get().is_empty(), |s| s.hide())
+    });
+    let arc = icon(|| SPINNER, theme, |theme| theme.accent)
+        .style(move |s| s.rotate(Angle::Deg(turned.get())));
+    Stack::horizontal()
+        .children((time, arc))
+        .style(|s| s.flex_row().items_center().gap(6.0).flex_shrink(0.0))
+}
+
+fn elapsed_text(elapsed: Duration) -> String {
+    if elapsed < SHORT {
+        return String::new();
+    }
+    let seconds = elapsed.as_secs();
+    let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
+    match (hours, minutes) {
+        (0, 0) => format!("{seconds}s"),
+        (0, _) => format!("{minutes}m {:02}s", seconds % 60),
+        _ => format!("{hours}h {minutes:02}m"),
+    }
+}
+
+/// `child` in a box that scrolls when it is higher than `height`.
+pub(crate) fn low_scroll(child: AnyView, height: f64) -> Scroll {
+    Scroll::new(child)
+        .style(move |s| s.width_full().min_width(0.0).max_height(height))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::elapsed_text;
+
+    #[test]
+    fn the_time_is_told_when_it_is_long() {
+        let text = |seconds| elapsed_text(Duration::from_secs(seconds));
+        assert_eq!(text(9), "");
+        assert_eq!(text(10), "10s");
+        assert_eq!(text(65), "1m 05s");
+        assert_eq!(text(3720), "1h 02m");
+    }
 }

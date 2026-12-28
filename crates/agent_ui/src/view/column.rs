@@ -4,13 +4,19 @@
 //! an entry was laid out, see [`Rows`]. A view that leaves the neighbourhood of the viewport is
 //! kept for a while, hidden, and with it what is selected in it.
 
-use std::{any::Any, cell::RefCell, rc::Rc};
+use std::{
+    any::Any,
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use floem::{
     AnyView, IntoView, ParentView, View, ViewId,
     context::UpdateCx,
     event::listener,
     kurbo::{Point, Rect},
+    prelude::Timer,
     reactive::{Effect, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
     style::Style,
     views::{Decorators, Empty, Scroll, Stack},
@@ -18,8 +24,8 @@ use floem::{
 
 use super::rows::{Plan, Rows};
 use crate::{
-    thread::ScrollPlace,
-    transcript::{Entry, EntryId},
+    thread::Resize,
+    turns::{Item, Row, RowId, ScrollPlace},
 };
 
 /// How many views that left the neighbourhood of the viewport are kept.
@@ -28,37 +34,73 @@ const KEPT: usize = 20;
 /// How near the end counts as the end.
 const NEAR_END: f64 = 4.0;
 
-/// The entries of `entries` in a scroll view, which shows `place` and tells it. `build` makes
-/// the view of an entry, `gap` is the space around each.
-pub(crate) fn entry_scroll(
-    entries: RwSignal<Vec<Entry>>,
-    place: RwSignal<ScrollPlace>,
+type ItemOf = Rc<dyn Fn(&Row) -> Option<Item>>;
+
+/// What a column shows.
+pub(crate) struct Source {
+    pub(crate) rows: RwSignal<Rc<Vec<Row>>>,
+    /// Where it is scrolled to, which the column tells too.
+    pub(crate) place: RwSignal<ScrollPlace>,
+    /// Whether the end shows, which the column tells.
+    pub(crate) at_end: RwSignal<bool>,
+    /// What the next change of the heights is for.
+    pub(crate) resize: Rc<Cell<Option<Resize>>>,
+    /// What a row shows, when it is still there.
+    pub(crate) item: ItemOf,
+}
+
+/// The rows of `source` in a scroll view, which shows its place and tells it. `build` makes the
+/// view of a row, `gap` is the space around each.
+pub(crate) fn row_scroll(
+    source: Source,
     gap: f64,
-    build: impl Fn(Entry) -> AnyView + 'static,
+    build: impl Fn(RwSignal<Item>) -> AnyView + 'static,
 ) -> Scroll {
+    let Source {
+        rows: shown,
+        place,
+        at_end,
+        resize,
+        item,
+    } = source;
     let rows: Rc<RefCell<Rows>> = Rc::default();
     let viewport = RwSignal::new(Rect::ZERO);
     let heights = RwSignal::new(());
     let scroll_to = RwSignal::new(None);
+    // The scroll that is on its way is to a row that was revealed.
+    let reveals = Rc::new(Cell::new(false));
 
     let id = ViewId::new();
     let spaces = (RwSignal::new(0.0), RwSignal::new(0.0));
     {
         let rows = rows.clone();
-        Effect::new(move |before: Option<(Plan, Vec<EntryId>)>| {
+        let reveals = reveals.clone();
+        Effect::new(move |before: Option<(Plan, Vec<Row>)>| {
             heights.get();
             let viewport = viewport.get();
-            let place = place.get();
-            let (plan, near) = entries.with(|entries| {
+            let mut to = place.get();
+            let resize = resize.take();
+            if resize == Some(Resize::Open) && to == ScrollPlace::End {
+                to = rows.borrow_mut().scrolled(viewport.y0, false);
+                place.set(to);
+            }
+            let (plan, near) = shown.with(|shown| {
                 let mut rows = rows.borrow_mut();
-                rows.set(entries.iter().map(|entry| entry.id));
-                let plan = rows.plan(place, viewport.y0, viewport.height());
-                let near = entries[plan.range.clone()].to_vec();
+                rows.set(shown.iter().map(|row| row.id));
+                let plan = rows.plan(to, viewport.y0, viewport.height());
+                let near = shown[plan.range.clone()].to_vec();
                 (plan, near)
             });
-            let ids: Vec<_> = near.iter().map(|entry| entry.id).collect();
-            if before.as_ref().is_none_or(|(_, before)| *before != ids) {
-                id.update_state(Near(near));
+            if resize == Some(Resize::Close) && plan.is_end && to != ScrollPlace::End
+            {
+                place.set(ScrollPlace::End);
+            }
+            if at_end.get_untracked() != plan.is_end {
+                at_end.set(plan.is_end);
+            }
+            if before.as_ref().is_none_or(|(_, before)| *before != near) {
+                let items = near.iter().filter_map(|row| Some((row.id, item(row)?)));
+                id.update_state(Near(items.collect()));
             }
             for (space, height) in [(spaces.0, plan.before), (spaces.1, plan.after)]
             {
@@ -67,39 +109,40 @@ pub(crate) fn entry_scroll(
                 }
             }
             if let Some(y) = plan.scroll {
+                reveals.set(resize == Some(Resize::Reveal) && plan.is_end);
                 scroll_to.set(Some(Point::new(0.0, y.min(1.0e9))));
             }
-            (plan, ids)
+            (plan, near)
         });
     }
 
     let column = {
         let rows = rows.clone();
-        let build = move |entry: Entry, shown: RwSignal<bool>| {
-            let rows = rows.clone();
-            let entry_id = entry.id;
-            Stack::new()
-                .children(build(entry))
-                .on_event_cont(listener::LayoutChanged, move |_, change| {
-                    let height = change.new_box.height();
-                    // A hidden one keeps the height it had.
-                    let changed = shown.get_untracked()
-                        && rows.borrow_mut().measured(entry_id, height);
-                    if changed {
-                        heights.set(());
-                    }
-                })
-                .style(move |s| {
-                    s.flex_col()
-                        .width_full()
-                        .min_width(0.0)
-                        .flex_shrink(0.0)
-                        .padding_top(gap)
-                        .padding_horiz(gap)
-                        .apply_if(!shown.get(), |s| s.hide())
-                })
-                .into_any()
-        };
+        let build =
+            move |row: RowId, item: RwSignal<Item>, shown: RwSignal<bool>| {
+                let rows = rows.clone();
+                Stack::new()
+                    .children(build(item))
+                    .on_event_cont(listener::LayoutChanged, move |_, change| {
+                        let height = change.new_box.height();
+                        // A hidden one keeps the height it had.
+                        let changed = shown.get_untracked()
+                            && rows.borrow_mut().measured(row, height);
+                        if changed {
+                            heights.set(());
+                        }
+                    })
+                    .style(move |s| {
+                        s.flex_col()
+                            .width_full()
+                            .min_width(0.0)
+                            .flex_shrink(0.0)
+                            .padding_top(gap)
+                            .padding_horiz(gap)
+                            .apply_if(!shown.get(), |s| s.hide())
+                    })
+                    .into_any()
+            };
         Column::new(id, spaces, gap, build)
     };
 
@@ -110,6 +153,11 @@ pub(crate) fn entry_scroll(
             if moved {
                 let end = id.layout_rect_in_parent().height();
                 let is_end = shown.y1 >= end - NEAR_END;
+                if reveals.take() && is_end {
+                    // The row shows, but there is less after it than a viewport.
+                    viewport.set(shown);
+                    return;
+                }
                 let now = rows.borrow_mut().scrolled(shown.y0, is_end);
                 if place.get_untracked() != now {
                     place.set(now);
@@ -120,28 +168,31 @@ pub(crate) fn entry_scroll(
         .scroll_to(move || scroll_to.get())
 }
 
-/// Message of the column to itself: the entries that need a view now.
-struct Near(Vec<Entry>);
+/// Message of the column to itself: the rows that need a view now.
+struct Near(Vec<(RowId, Item)>);
 
 struct Child {
-    entry: EntryId,
+    row: RowId,
+    item: RwSignal<Item>,
     view: ViewId,
     scope: Scope,
     shown: RwSignal<bool>,
 }
 
+type BuildRow = dyn Fn(RowId, RwSignal<Item>, RwSignal<bool>) -> AnyView;
+
 struct Column {
     id: ViewId,
     scope: Scope,
-    /// The spaces for the entries before and after.
+    /// The spaces for the rows before and after.
     spaces: (ViewId, ViewId),
-    /// The space under the last entry.
+    /// The space under the last row.
     gap: f64,
     /// In their order.
     children: Vec<Child>,
     /// The hidden ones, the one that was hidden last at the end.
     kept: Vec<Child>,
-    build: Box<dyn Fn(Entry, RwSignal<bool>) -> AnyView>,
+    build: Box<BuildRow>,
 }
 
 impl Column {
@@ -149,7 +200,7 @@ impl Column {
         id: ViewId,
         spaces: (RwSignal<f64>, RwSignal<f64>),
         gap: f64,
-        build: impl Fn(Entry, RwSignal<bool>) -> AnyView + 'static,
+        build: impl Fn(RowId, RwSignal<Item>, RwSignal<bool>) -> AnyView + 'static,
     ) -> Self {
         let space = |height: RwSignal<f64>| {
             let view = Empty::new()
@@ -170,35 +221,45 @@ impl Column {
         }
     }
 
-    fn child(&self, entry: Entry) -> Child {
+    fn child(&self, row: RowId, item: Item) -> Child {
         let scope = self.scope.create_child();
         let shown = scope.create_rw_signal(true);
-        let id = entry.id;
-        let view = scope.enter(|| Effect::untrack(|| (self.build)(entry, shown)));
+        let item = scope.create_rw_signal(item);
+        let view =
+            scope.enter(|| Effect::untrack(|| (self.build)(row, item, shown)));
         let view_id = view.id();
         view_id.set_parent(self.id);
         view_id.set_view(view);
         Child {
-            entry: id,
+            row,
+            item,
             view: view_id,
             scope,
             shown,
         }
     }
 
-    fn apply(&mut self, near: Vec<Entry>) {
+    fn apply(&mut self, near: Vec<(RowId, Item)>) {
         let mut old = std::mem::take(&mut self.children);
-        let take = |list: &mut Vec<Child>, id: EntryId| {
-            let at = list.iter().position(|child| child.entry == id)?;
+        let take = |list: &mut Vec<Child>, id: RowId| {
+            let at = list.iter().position(|child| child.row == id)?;
             Some(list.remove(at))
         };
-        for entry in near {
-            let child = take(&mut old, entry.id).or_else(|| {
-                let child = take(&mut self.kept, entry.id)?;
+        for (row, item) in near {
+            let child = take(&mut old, row).or_else(|| {
+                let child = take(&mut self.kept, row)?;
                 child.shown.set(true);
                 Some(child)
             });
-            let child = child.unwrap_or_else(|| self.child(entry));
+            let child = match child {
+                Some(child) => {
+                    if !child.item.with_untracked(|now| now.is_same(&item)) {
+                        child.item.set(item);
+                    }
+                    child
+                }
+                None => self.child(row, item),
+            };
             self.children.push(child);
         }
         for child in &old {
@@ -206,14 +267,18 @@ impl Column {
         }
         self.kept.append(&mut old);
         let too_many = self.kept.len().saturating_sub(KEPT);
-        let removed: Vec<ViewId> = self
-            .kept
-            .drain(..too_many)
-            .map(|child| {
-                child.scope.dispose();
-                child.view
-            })
-            .collect();
+        let removed: Vec<Child> = self.kept.drain(..too_many).collect();
+        let (removed, scopes): (Vec<_>, Vec<_>) = removed
+            .into_iter()
+            .map(|child| (child.view, child.scope))
+            .unzip();
+        if !scopes.is_empty() {
+            // A view that was built in this update has yet to set up its children, which read
+            // signals of its scope.
+            Timer::after(Duration::ZERO, move || {
+                scopes.into_iter().for_each(|scope| scope.dispose());
+            });
+        }
 
         let of = |children: &[Child]| {
             children.iter().map(|child| child.view).collect::<Vec<_>>()
