@@ -27,6 +27,13 @@
 //! | `+until:FILE` | works until the file is in the folder of the thread, or it is cancelled |
 //! | `+fail` | the turn fails and the thread with it |
 //! | `+exit:CODE` | the whole bridge exits |
+//! | `+exit_when:FILE` | goes on, and the whole bridge exits once the file is there |
+//! | `+exit_on:METHOD` | the whole bridge exits at the next request of `agent/METHOD` |
+//! | `+refuse:METHOD` | the next request of `agent/METHOD` is refused |
+//! | `+renew` | the next `agent/rewind` makes a new thread of this one |
+//! | `+output:N` | a command that has written N lines, the last of them red |
+//! | `+rewrite:FILE` | puts [`REWRITTEN`] other lines in place of the text of the file |
+//! | `+cost:N` | the thread has cost N cents |
 
 use std::{
     collections::HashMap,
@@ -48,11 +55,17 @@ use super::output::write;
 /// How often a turn that waits looks whether it may go on.
 const LOOK: Duration = Duration::from_millis(10);
 
+/// How many lines `+rewrite` writes.
+pub const REWRITTEN: usize = 300;
+
 /// What is in the file.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Stored {
     /// The oldest first.
     pub threads: Vec<StoredThread>,
+    /// The methods, without `agent/`, whose next request the whole bridge exits at.
+    #[serde(default)]
+    pub exit_on: Vec<String>,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -122,6 +135,10 @@ struct State {
     stored: Stored,
     live: HashMap<String, Live>,
     waiting: HashMap<String, Sender<Value>>,
+    /// The methods whose next request is refused.
+    refused: Vec<String>,
+    /// The next rewind makes a new thread.
+    renews: bool,
 }
 
 /// The service `agent`.
@@ -138,8 +155,11 @@ impl Agent {
     pub(super) fn new(file: &Path) -> Arc<Self> {
         let file = (!file.as_os_str().is_empty()).then(|| file.to_path_buf());
         let stored = file.as_deref().map(Stored::read).unwrap_or_default();
+        // Above every id the bridge before gave: each update used at most two.
+        let updates = stored.threads.iter().map(|thread| thread.history.len());
+        let used = stored.threads.len() + 2 * updates.sum::<usize>();
         Arc::new(Self {
-            last_id: AtomicU64::new(stored.threads.len() as u64),
+            last_id: AtomicU64::new(used as u64),
             state: Mutex::new(State {
                 stored,
                 ..State::default()
@@ -163,6 +183,12 @@ impl Agent {
             return false;
         };
         let params = &message["params"];
+        self.exit_on(method);
+        if take_out(&mut self.lock().refused, method) {
+            let why = format!("Claude refuses {method}");
+            respond(id, Err((-32002, why)));
+            return true;
+        }
         if method == "prompt" {
             self.prompt(id.clone(), params.clone());
             return true;
@@ -196,14 +222,17 @@ impl Agent {
                 "profiles": [
                     {"id": "claude", "name": "Claude"},
                     {"id": "work", "name": "Claude Work"},
+                    {"id": "key", "name": "API Key"},
                 ],
                 "default": "claude",
             })),
             // The second account is limited by what it spends.
             "usage" if params["profile"] == "work" => Ok(json!({"windows": [
                 {"kind": "monthly_cap", "usedPercent": 50, "used": 1246.86,
-                 "limit": 2500, "currency": "USD"},
+                 "limit": 2500, "currency": "USD", "resetsAt": "2126-01-01T00:00:00.000Z"},
             ]})),
+            // The third one pays for what it uses.
+            "usage" if params["profile"] == "key" => Ok(json!({"windows": []})),
             "usage" => Ok(json!({"windows": [
                 {"kind": "five_hour", "usedPercent": 12, "resetsAt": NOW},
                 {"kind": "seven_day", "usedPercent": 64, "resetsAt": NOW},
@@ -212,6 +241,15 @@ impl Agent {
         };
         respond(id, answer);
         true
+    }
+
+    /// Exits when that was asked for at `method`. The next bridge does not.
+    fn exit_on(&self, method: &str) {
+        let mut state = self.lock();
+        if take_out(&mut state.stored.exit_on, method) {
+            self.save(&state);
+            std::process::exit(3);
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -364,7 +402,25 @@ impl Agent {
         if !found {
             return Err((-32002, "This message cannot be edited".to_string()));
         }
-        Ok(json!({"thread": id}))
+        let mut state = self.lock();
+        if !std::mem::take(&mut state.renews) {
+            return Ok(json!({"thread": id}));
+        }
+        let id = id.as_str().unwrap_or_default();
+        let new = format!("thread-{}", self.next_id());
+        let mut thread = find(&mut state, id).ok_or_else(missing)?.clone();
+        thread.id = new.clone();
+        for update in &mut thread.history {
+            update["thread"] = json!(new);
+        }
+        if let Some(old) = find(&mut state, id) {
+            old.archived = true;
+        }
+        state.stored.threads.push(thread);
+        let live = state.live.remove(id).unwrap_or_default();
+        state.live.insert(new.clone(), live);
+        self.save(&state);
+        Ok(json!({"thread": new}))
     }
 
     fn stop_task(&self, params: &Value) -> Answer {
@@ -450,6 +506,12 @@ const NOW: &str = "2026-07-01T09:30:00.000Z";
 fn find<'a>(state: &'a mut State, id: &str) -> Option<&'a mut StoredThread> {
     let mut threads = state.stored.threads.iter_mut();
     threads.find(|thread| thread.id == id)
+}
+
+/// Takes `what` out of `list`. Returns whether it was there.
+fn take_out(list: &mut Vec<String>, what: &str) -> bool {
+    let at = list.iter().position(|of| of == what);
+    at.map(|at| list.remove(at)).is_some()
 }
 
 fn missing() -> (i64, String) {
@@ -660,6 +722,28 @@ impl Turn<'_> {
             }
             "fail" => return Err((-32000, "Claude is overloaded".to_string())),
             "exit" => std::process::exit(value.parse().expect("a code")),
+            "exit_when" => {
+                let file = self.file(value);
+                thread::spawn(move || {
+                    while !file.exists() {
+                        thread::sleep(LOOK);
+                    }
+                    std::process::exit(3);
+                });
+            }
+            "exit_on" => {
+                let mut state = self.agent.lock();
+                state.stored.exit_on.push(value.to_string());
+                self.agent.save(&state);
+            }
+            "refuse" => self.agent.lock().refused.push(value.to_string()),
+            "renew" => self.agent.lock().renews = true,
+            "output" => self.output(count()),
+            "rewrite" => self.rewrite(&self.file(value)),
+            "cost" => self.tell(json!({
+                "sessionUpdate": "usage_update", "used": 2000, "size": 200_000,
+                "cost": {"amount": count() as f64 / 100.0, "currency": "USD"},
+            })),
             other => self.tell(text(&format!("unknown word +{other}"))),
         }
         Ok(())
@@ -689,6 +773,33 @@ impl Turn<'_> {
         self.tell(json!({
             "sessionUpdate": "tool_call_update", "toolCallId": id,
             "status": "completed", "locations": [{"path": file, "line": 1}],
+        }));
+    }
+
+    fn rewrite(&self, file: &Path) {
+        let id = self.call_id();
+        let old = std::fs::read_to_string(file).expect("a file to rewrite");
+        let new: String = (1..=REWRITTEN).map(|n| format!("new {n}\n")).collect();
+        std::fs::write(file, &new).expect("the new text");
+        self.tell(json!({
+            "sessionUpdate": "tool_call", "toolCallId": id,
+            "title": format!("Rewrite {}", file.display()), "kind": "edit",
+            "status": "completed", "_meta": {"toolName": "Write"},
+            "locations": [{"path": file}], "content": [
+                {"type": "diff", "path": file, "oldText": old, "newText": new},
+            ],
+        }));
+    }
+
+    fn output(&self, lines: usize) {
+        let id = self.open_tool("seq", None);
+        let mut said: String = (1..lines).map(|n| format!("line {n}\n")).collect();
+        said.push_str(&format!("\u{1b}[31mline {lines}\u{1b}[0m"));
+        self.tell(json!({
+            "sessionUpdate": "tool_call_update", "toolCallId": id,
+            "status": "completed", "content": [
+                {"type": "content", "content": {"type": "text", "text": said}},
+            ],
         }));
     }
 

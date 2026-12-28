@@ -208,11 +208,14 @@ impl AgentPanelData {
 
     /// The user has chosen `id` of `what`.
     pub(crate) fn pick(&self, what: Picker, id: &str) {
-        self.close_picker();
-        match what {
-            Picker::Setting(setting) => self.choose(setting, id),
-            Picker::Profile => self.new_thread_of(id),
-        }
+        // At once: the thread that is left must not be started because the choices have closed.
+        Effect::batch(|| {
+            self.close_picker();
+            match what {
+                Picker::Setting(setting) => self.choose(setting, id),
+                Picker::Profile => self.new_thread_of(id),
+            }
+        });
         if let Some(input) = self.input() {
             (input.focus)();
         }

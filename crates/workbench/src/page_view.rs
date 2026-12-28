@@ -260,7 +260,12 @@ fn notice_of(shown: Shown, pages: &PagesData) -> Notice {
     let has_page = shown.page.with(|page| page.is_some());
     match shown.load.get() {
         Load::Failed(trouble) => Notice::Trouble(trouble),
-        Load::Loading if !has_page => Notice::Loading,
+        // Also when the page that shows is of a bridge that has ended: this starts the next one.
+        Load::Loading
+            if !has_page || pages.bridge_ended() != shown.bridge_ended.get() =>
+        {
+            Notice::Loading
+        }
         _ => {
             let problems = shown.problems.get();
             if !problems.is_empty() {

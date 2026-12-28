@@ -1313,16 +1313,17 @@ impl WindowTabData {
                 self.toggle_agent_maximized();
             }
             AgentNewThread => {
-                self.focus_agent();
+                // The focus starts what is shown then.
                 self.agent.new_thread();
+                self.focus_agent();
             }
             AgentShowThreads => {
-                self.focus_agent();
                 self.agent.panel.toggle_menu();
+                self.focus_agent();
             }
             AgentNewThreadWithAccount => {
-                self.focus_agent();
                 self.agent.panel.toggle_picker(Picker::Profile);
+                self.focus_agent();
             }
             AgentChangeMode => {
                 self.focus_agent();
