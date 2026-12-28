@@ -987,12 +987,7 @@ impl Lapce {
             .unwrap_or_else(|| {
                 panic!("no {panel} switcher button; outline:\n{outline}")
             });
-        // The window's messages are over the buttons of the right panels.
-        let node = button(&outline).as_deref().and_then(node_id);
-        match node {
-            Some(node) if has_node(&outline, RIGHT_PANELS) => self.click(node),
-            _ => self.click_at(x + w / 2.0, y + h / 2.0),
-        }
+        self.click_at(x + w / 2.0, y + h / 2.0);
     }
 
     /// The Lapce binary's process. Window backend only.

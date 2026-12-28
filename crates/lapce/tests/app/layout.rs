@@ -12,7 +12,8 @@ use crate::{
     agent::{connection, fixture, prompt},
     driver::{AGENT_WIDTH, Fixture, Lapce, WINDOW, bounds, find_node, has_node},
     tests::{
-        drag, open_confirmed, read_first_tab, resized_window_layout, with_first_tab,
+        drag, open_confirmed, read_first_tab, resized_window_layout, show_messages,
+        with_first_tab,
     },
 };
 
@@ -102,6 +103,29 @@ pub fn the_window_starts_with_the_files_the_agent_and_the_editors_over_a_termina
             .unwrap_or_else(|| panic!("no {shown}:\n{outline}"));
         assert!(x > 900.0 && x + width <= WINDOW.0, "{shown}:\n{outline}");
     }
+}
+
+pub fn messages_leave_the_buttons_of_the_right_panels_free() {
+    let mut lapce = started();
+    lapce.toggle_right_panels();
+    show_messages(&mut lapce, &["one"]);
+    let outline = lapce.snapshot();
+    let at = |node: &str| {
+        find_node(&outline, node)
+            .and_then(bounds)
+            .unwrap_or_else(|| panic!("no {node}:\n{outline}"))
+    };
+    let (close, _, width, _) = at("Button \"Close\"");
+    let (panel, _, _, _) = at("Button \"Document Symbol\"");
+    assert!(close + width <= panel, "{outline}");
+
+    // They go back to the window's edge with the panels.
+    lapce.toggle_right_panels();
+    let outline = lapce.snapshot();
+    let (x, _, _, _) = find_node(&outline, "Label value=\"Said\"")
+        .and_then(bounds)
+        .unwrap_or_else(|| panic!("no message:\n{outline}"));
+    assert!(x > WINDOW.0 - 360.0, "{outline}");
 }
 
 pub fn the_agents_column_is_resized_by_its_edge_between_its_bounds() {
