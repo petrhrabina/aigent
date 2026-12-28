@@ -89,6 +89,7 @@ pub use key::FootnoteNumbers;
 pub(crate) use key::block_keys;
 pub use layout::{BlockExtent, offset_of_line};
 pub use scroll::{MarkdownScroll, ScrollPlace};
+pub use text::keeps_focus;
 pub use theme::{AlertColors, MarkdownTheme};
 
 /// Renders a whole document in a vertical scroll view.

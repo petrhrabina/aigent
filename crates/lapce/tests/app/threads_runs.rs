@@ -5,10 +5,10 @@ use floem::reactive::SignalGet;
 use serde_json::Value;
 
 use crate::{
-    agent::{prompt, says},
+    agent::{message, prompt, says},
     driver::{Lapce, bounds, count_nodes, find_node, has_node, nodes, subtree},
     layout::restarted,
-    tests::{open_confirmed, read_first_tab, turn_wheel},
+    tests::{drag, open_confirmed, read_first_tab, turn_wheel},
     threads::{asked, diffs, fixture, open_ready, start_ready},
 };
 
@@ -432,4 +432,46 @@ pub fn an_edited_file_that_is_open_and_changed_is_not_lost() {
     run(&mut lapce, "+edit:a.rs +chunks:1");
     lapce.settle();
     assert_eq!(lapce.document_text("a.rs").unwrap(), mine);
+}
+
+pub fn text_is_selected_in_a_long_thread_and_copied() {
+    let mut lapce = start_ready();
+    run(&mut lapce, "+pairs:100");
+    let (x, y, width, height) = lapce.node_bounds("ScrollView \"Transcript\"");
+    let wheel = |lapce: &mut Lapce, lines: f32| {
+        turn_wheel(lapce, x + width / 2.0, y + height / 2.0, 0.0, lines);
+        lapce.settle();
+    };
+    wheel(&mut lapce, 40.0);
+    let outline = lapce.snapshot();
+    let answer = nodes(&outline)
+        .filter(|node| node.starts_with("Label value=\"Answer "))
+        .find(|node| bounds(node).is_some_and(|(_, top, ..)| top > y + 60.0))
+        .expect("an answer");
+    let text = answer.split('"').nth(1).unwrap().to_string();
+    let (left, top, _, high) = bounds(answer).unwrap();
+    // From before its first letter to after its last one.
+    drag(
+        &mut lapce,
+        (left + 1.0, top, 0.0, high),
+        (left + 150.0, top, 0.0, high),
+        0.0,
+    );
+    lapce.press_command_key("c", &[]);
+    lapce.settle();
+    assert_eq!(copied(&lapce), text);
+
+    // It is still selected after it was scrolled away for a while.
+    read_first_tab(&lapce, |_| {
+        floem::Clipboard::set_contents("before".to_string()).unwrap();
+    });
+    wheel(&mut lapce, 12.0);
+    wheel(&mut lapce, -12.0);
+    lapce.press_command_key("c", &[]);
+    lapce.settle();
+    assert_eq!(copied(&lapce), text);
+    // What is written goes to the message.
+    lapce.type_text("and on");
+    lapce.settle();
+    assert_eq!(message(&lapce), "and on");
 }

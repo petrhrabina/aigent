@@ -113,10 +113,15 @@ fn shells() -> Vec<u32> {
     shells
 }
 
-/// Waits for as many shells as there are terminals.
+/// Waits for as many shells as there are terminals. A shell that starts runs programs of its own,
+/// so what was counted is what is returned.
 fn wait_for_shells(lapce: &mut Lapce, count: usize) -> Vec<u32> {
-    lapce.wait_until(&format!("{count} shells"), || shells().len() == count);
-    shells()
+    let found = std::cell::RefCell::new(Vec::new());
+    lapce.wait_until(&format!("{count} shells"), || {
+        found.replace(shells());
+        found.borrow().len() == count
+    });
+    found.into_inner()
 }
 
 /// Another terminal in the first tab.

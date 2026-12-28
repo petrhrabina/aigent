@@ -228,3 +228,35 @@ pub fn a_thread_is_opened_and_started_with_keys() {
         says(o, "Agent message", "You said: from the keys")
     });
 }
+
+/// Gives the window the focus of the system or takes it.
+fn focus_window(lapce: &mut Lapce, has_focus: bool) {
+    lapce.with_headless(move |lapce| {
+        let window = lapce.app.windows()[0];
+        let event = winit::event::WindowEvent::Focused(has_focus);
+        lapce.app.send_window_event(window, event);
+    });
+    lapce.settle();
+}
+
+pub fn an_agent_that_ends_while_the_window_has_no_focus_is_unread() {
+    let mut lapce = started();
+    lapce.click_node("TreeItem \"a thread here (idle)\"");
+    lapce.wait_for("the thread", |o| {
+        says(o, "User message", "a thread here") && is_ready(o)
+    });
+    prompt(&mut lapce, "+until:go.txt");
+    lapce.wait_for("it works", |o| {
+        has_node(o, "TreeItem \"a thread here (working)\"")
+    });
+    focus_window(&mut lapce, false);
+    std::fs::write(lapce.fixture.workspace().join("go.txt"), "").unwrap();
+    // It is shown, but nobody looks.
+    lapce.wait_for("it is unread", |o| {
+        has_node(o, "TreeItem \"a thread here (unread)\"")
+    });
+    focus_window(&mut lapce, true);
+    lapce.wait_for("it is read", |o| {
+        has_node(o, "TreeItem \"a thread here (idle)\"")
+    });
+}
