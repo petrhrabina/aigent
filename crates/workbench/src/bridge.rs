@@ -9,6 +9,7 @@ use std::{
     rc::Rc,
 };
 
+use agent_ui::{Answered, ThreadBackend};
 use bridge::{
     Event, Initialize, Initialized, Method, Notification, PROTOCOL_VERSION, Program,
     Request, RpcError, docs,
@@ -169,8 +170,9 @@ impl BridgeData {
         });
     }
 
-    /// Takes what came from the bridge, as the proxy tells it.
-    pub(crate) fn handle_event(&self, event: Event) {
+    /// Takes what came from the bridge, as the proxy tells it. What is no answer to a request
+    /// is returned, for the features it is about.
+    pub(crate) fn handle_event(&self, event: Event) -> Option<Event> {
         match event {
             Event::Response { id, result } => {
                 // Taken out first: `done` may send another request.
@@ -179,22 +181,36 @@ impl BridgeData {
                     Some(done) => done(result),
                     None => tracing::warn!("bridge: nobody asked {id}"),
                 }
+                None
             }
-            // A feature that shows what a notification tells takes it here.
+            // The pages are of the whole window tab, no panel of its own takes them.
             Event::Notification(notification) => match *notification {
                 Notification::DocsChanged(changed) => {
                     let handler = self.on_docs_changed.borrow().clone();
                     if let Some(handler) = handler {
                         handler(changed);
                     }
+                    None
                 }
-                other => tracing::debug!("bridge: nobody takes {other:?}"),
+                other => Some(Event::Notification(Box::new(other))),
             },
             Event::Exited { message } => {
                 self.services.set(None);
                 self.ended.update(|ended| *ended += 1);
-                self.common.show_error(TITLE, message);
+                self.common.show_error(TITLE, message.clone());
+                Some(Event::Exited { message })
             }
+            event => Some(event),
         }
+    }
+}
+
+impl ThreadBackend for BridgeData {
+    fn request(&self, method: &'static str, params: Value, done: Answered) {
+        self.request_by_name(method, params, done);
+    }
+
+    fn answer(&self, id: u64, answer: Value) {
+        self.common.proxy.bridge_answer(id, answer);
     }
 }

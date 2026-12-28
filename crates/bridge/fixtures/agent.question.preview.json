@@ -1,0 +1,33 @@
+{
+  "method": "agent/question",
+  "kind": "request",
+  "from": "bridge",
+  "params": {
+    "thread": "0b7f6c1e-5a43-4e0e-9f0b-2f6a1f6f2a10",
+    "questions": [
+      {
+        "question": "Which layout?",
+        "header": "Layout",
+        "multiSelect": false,
+        "options": [
+          {
+            "label": "List",
+            "description": "One below another",
+            "preview": "```\nItem 1\nItem 2\n```"
+          },
+          {
+            "label": "Grid",
+            "description": "",
+            "preview": "```\nItem 1  Item 2\n```"
+          }
+        ]
+      }
+    ],
+    "parent": "toolu_agent"
+  },
+  "result": {
+    "answers": {
+      "Which layout?": "A table with prices"
+    }
+  }
+}

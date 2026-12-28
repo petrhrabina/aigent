@@ -1,6 +1,6 @@
 //! The columns of the window: the left panels, the agent, the centre and the right panels.
 
-use agent_ui::ConnectionState;
+use agent_ui::ThreadPhase;
 use floem::reactive::{SignalGet, SignalUpdate};
 use lapce::{
     panel::{columns::AgentPlace, kind::PanelKind, position::PanelPosition},
@@ -9,7 +9,7 @@ use lapce::{
 use serde_json::{Value, json};
 
 use crate::{
-    agent::{connection, fixture, prompt},
+    agent::{fixture, phase, prompt},
     driver::{AGENT_WIDTH, Fixture, Lapce, WINDOW, bounds, find_node, has_node},
     tests::{
         drag, open_confirmed, read_first_tab, resized_window_layout, show_messages,
@@ -143,7 +143,7 @@ pub fn the_agents_column_is_resized_by_its_edge_between_its_bounds() {
     let widest = WINDOW.0 - LEFT - CENTRE_LEAST;
     assert_eq!(column(&mut lapce), Some((LEFT, widest)));
     assert_eq!(centre(&lapce), CENTRE_LEAST);
-    assert_eq!(connection(&lapce), ConnectionState::Idle);
+    assert_eq!(phase(&lapce), ThreadPhase::New);
 }
 
 pub fn the_agents_column_is_toggled_by_its_button_and_commands() {
@@ -164,8 +164,8 @@ pub fn the_agents_column_is_toggled_by_its_button_and_commands() {
         }
     }
     assert_eq!(
-        connection(&lapce),
-        ConnectionState::Idle,
+        phase(&lapce),
+        ThreadPhase::New,
         "showing the column starts no agent"
     );
 
@@ -191,7 +191,7 @@ pub fn only_the_focus_of_the_message_starts_the_agent() {
     lapce.run_command("Toggle Agent Visual");
     lapce.run_command("Toggle Agent Visual");
     lapce.focus_editor();
-    assert_eq!(connection(&lapce), ConnectionState::Idle);
+    assert_eq!(phase(&lapce), ThreadPhase::New);
     let outline = lapce.snapshot();
     assert!(
         has_node(&outline, "Label value=\"Not started\""),
@@ -288,7 +288,7 @@ pub fn a_popup_over_a_maximized_agent_leaves_it_maximized() {
 }
 
 /// Closes the window, does `between` and starts Lapce on the same profile.
-fn restarted(mut lapce: Lapce, between: impl FnOnce(&Fixture)) -> Lapce {
+pub fn restarted(mut lapce: Lapce, between: impl FnOnce(&Fixture)) -> Lapce {
     let fixture = lapce.fixture.clone();
     lapce.close_the_last_window_by_request();
     drop(lapce);
@@ -308,8 +308,8 @@ pub fn the_agents_column_is_there_again_after_a_restart() {
     let mut lapce = restarted(lapce, |_| {});
     assert_eq!(column(&mut lapce), Some(resized));
     assert_eq!(
-        connection(&lapce),
-        ConnectionState::Idle,
+        phase(&lapce),
+        ThreadPhase::New,
         "a restored column starts no agent"
     );
 
@@ -406,7 +406,7 @@ pub fn the_agent_gives_way_in_a_narrow_window() {
     resized_window_layout(&mut lapce, 700, 600);
     assert_eq!(column(&mut lapce), None);
     assert_eq!(centre(&lapce), 700.0 - LEFT);
-    assert_eq!(connection(&lapce), ConnectionState::Idle);
+    assert_eq!(phase(&lapce), ThreadPhase::New);
 
     // Asked for, it is in the place of the centre while it has the focus.
     lapce.click_node(TOGGLE);

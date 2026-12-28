@@ -1,0 +1,47 @@
+{
+  "method": "agent/permission",
+  "kind": "request",
+  "from": "bridge",
+  "params": {
+    "thread": "0b7f6c1e-5a43-4e0e-9f0b-2f6a1f6f2a10",
+    "toolCall": {
+      "toolCallId": "toolu_05",
+      "title": "Plan",
+      "kind": "switch_mode",
+      "status": "pending",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "# Fix the total\n\n1. Count the discount once.\n2. Add a test."
+          }
+        }
+      ],
+      "rawInput": {
+        "plan": "# Fix the total\n\n1. Count the discount once.\n2. Add a test."
+      }
+    },
+    "options": [
+      {
+        "optionId": "auto",
+        "name": "Yes",
+        "kind": "allow_once"
+      },
+      {
+        "optionId": "default",
+        "name": "Yes, ask before edits",
+        "kind": "allow_once"
+      },
+      {
+        "optionId": "reject",
+        "name": "No",
+        "kind": "reject_once"
+      }
+    ]
+  },
+  "result": {
+    "outcome": "selected",
+    "optionId": "auto"
+  }
+}

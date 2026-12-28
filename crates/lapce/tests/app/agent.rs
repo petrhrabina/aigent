@@ -3,7 +3,7 @@
 //!
 //! The panel's parts are found by the accessible names `agent_ui`'s views give them.
 
-use agent_ui::{ConnectionState, EntrySnapshot};
+use agent_ui::{EntrySnapshot, ThreadPhase};
 use floem::reactive::SignalGet;
 
 use crate::{
@@ -50,16 +50,21 @@ pub fn prompt(lapce: &mut Lapce, text: &str) {
     lapce.press_key("Enter", &[]);
 }
 
-pub fn connection(lapce: &Lapce) -> ConnectionState {
-    read_first_tab(lapce, |tab| tab.agent.panel.connection.get_untracked())
+pub fn phase(lapce: &Lapce) -> ThreadPhase {
+    read_first_tab(lapce, |tab| {
+        let thread = tab.agent.panel.active.get_untracked();
+        thread.phase.get_untracked()
+    })
 }
 
-fn transcript(lapce: &Lapce) -> Vec<EntrySnapshot> {
-    read_first_tab(lapce, |tab| tab.agent.panel.snapshot())
+pub fn transcript(lapce: &Lapce) -> Vec<EntrySnapshot> {
+    read_first_tab(lapce, |tab| {
+        tab.agent.panel.active.get_untracked().snapshot()
+    })
 }
 
 /// The message as written in the panel's input.
-fn message(lapce: &Lapce) -> String {
+pub fn message(lapce: &Lapce) -> String {
     read_first_tab(lapce, |tab| {
         let doc = tab.agent.editor.doc();
         floem::reactive::SignalWith::with_untracked(&doc.buffer, |buffer| {
@@ -69,7 +74,7 @@ fn message(lapce: &Lapce) -> String {
 }
 
 /// Whether an entry named `group` has a text of `value` in it.
-fn says(outline: &str, group: &str, value: &str) -> bool {
+pub fn says(outline: &str, group: &str, value: &str) -> bool {
     let group = format!("Group \"{group}\"");
     let label = format!("Label value=\"{value}\"");
     let depth = |line: &str| line.len() - line.trim_start().len();
@@ -87,8 +92,8 @@ pub fn the_agent_starts_when_its_message_is_focused_first() {
     let mut lapce = Lapce::start(fixture());
     lapce.settle();
     assert_eq!(
-        connection(&lapce),
-        ConnectionState::Idle,
+        phase(&lapce),
+        ThreadPhase::New,
         "no agent runs before the user turns to it"
     );
     let outline = lapce.snapshot();
@@ -110,11 +115,7 @@ pub fn the_agent_starts_when_its_message_is_focused_first() {
     );
     assert!(has_node(&outline, "Button \"Send\""), "{outline}");
     assert!(has_node(&outline, "ScrollView \"Transcript\""), "{outline}");
-    assert_eq!(connection(&lapce), ConnectionState::Ready);
-    assert_eq!(
-        read_first_tab(&lapce, |tab| tab.agent.panel.agent_name.get_untracked()),
-        Some("Fake ACP Agent".to_string())
-    );
+    assert_eq!(phase(&lapce), ThreadPhase::Open);
 }
 
 pub fn a_prompt_sent_with_enter_is_answered_in_the_transcript() {
@@ -198,7 +199,10 @@ pub fn a_permission_the_agent_asks_for_is_given_by_its_button() {
     });
     assert!(has_node(&outline, "Button \"Always allow\""), "{outline}");
     assert!(has_node(&outline, "Button \"Never allow\""), "{outline}");
-    assert!(has_node(&outline, "Label value=\"Working…\""), "{outline}");
+    assert!(
+        has_node(&outline, "Label value=\"Waiting for you\""),
+        "{outline}"
+    );
 
     lapce.scroll_into_view("Button \"Allow\"");
     lapce.click_node("Button \"Allow\"");
@@ -269,7 +273,7 @@ pub fn escape_and_the_stop_command_cancel_the_turn_that_runs() {
     lapce.run_command("Agent: Stop");
     lapce.press_key("Escape", &[]);
     lapce.settle();
-    assert_eq!(connection(&lapce), ConnectionState::Ready);
+    assert_eq!(phase(&lapce), ThreadPhase::Open);
 }
 
 pub fn a_new_thread_empties_the_transcript() {
@@ -279,24 +283,23 @@ pub fn a_new_thread_empties_the_transcript() {
         says(o, "Agent message", "You said: first thread")
             && has_node(o, "Label value=\"Ready\"")
     });
-    let first =
-        read_first_tab(&lapce, |tab| tab.agent.panel.session.get_untracked());
+    let id = |lapce: &Lapce| {
+        read_first_tab(lapce, |tab| {
+            tab.agent.panel.active.get_untracked().id.get_untracked()
+        })
+    };
+    let first = id(&lapce);
 
     lapce.run_command("Agent: New Thread");
-    let outline = lapce.wait_for("an empty transcript and a new session", |o| {
+    let outline = lapce.wait_for("an empty transcript", |o| {
         !has_node(o, "Group \"User message\"")
             && !has_node(o, "Group \"Agent message\"")
             && has_node(o, "Label value=\"Ready\"")
     });
     assert!(has_node(&outline, "Group \"Agent Panel\""), "{outline}");
-    lapce.wait_until_app("the new thread has a session of its own", move |lapce| {
-        let session =
-            read_first_tab(lapce, |tab| tab.agent.panel.session.get_untracked());
-        session.is_some() && session != first
-    });
+    assert!(id(&lapce).is_some() && id(&lapce) != first);
     assert!(transcript(&lapce).is_empty());
 
-    // From the palette the panel does not have the focus, so only the visual toggle hides it.
     lapce.run_command("Toggle Agent Visual");
     lapce.wait_for("the panel is hidden by its command", |o| {
         !has_node(o, "Group \"Agent Panel\"")
@@ -311,31 +314,26 @@ pub fn a_new_thread_empties_the_transcript() {
     });
 }
 
-pub fn an_agent_that_crashes_is_told_and_can_be_restarted() {
+pub fn an_agent_that_crashes_is_told_and_a_new_thread_starts_it_again() {
     let mut lapce = start_ready();
     prompt(&mut lapce, "+chunks:1 +crash");
     let outline = lapce.wait_for("the crash is shown", |o| {
-        has_node(o, "Label value=\"Exited\"") && has_node(o, "Button \"Restart\"")
+        has_node(o, "Label value=\"Stopped\"") && has_node(o, "Group \"Error\"")
     });
     assert!(!has_node(&outline, "Button \"Stop\""), "{outline}");
+    assert!(outline.contains("Send a message to go on."), "{outline}");
     assert!(
-        matches!(
-            connection(&lapce),
-            ConnectionState::Exited {
-                expected: false,
-                ..
-            }
-        ),
+        matches!(phase(&lapce), ThreadPhase::Lost { .. }),
         "{:?}",
-        connection(&lapce)
+        phase(&lapce)
     );
 
-    lapce.click_node("Button \"Restart\"");
+    lapce.click_node("Button \"New Thread\"");
     lapce.wait_for("the agent runs again", |o| {
-        has_node(o, "Label value=\"Ready\"") && !has_node(o, "Button \"Restart\"")
+        has_node(o, "Label value=\"Ready\"")
     });
     prompt(&mut lapce, "back again");
-    lapce.wait_for("the restarted agent answers", |o| {
+    lapce.wait_for("the agent answers", |o| {
         says(o, "Agent message", "You said: back again")
     });
 }
@@ -350,8 +348,8 @@ pub fn an_agent_that_is_not_installed_is_told_in_the_panel() {
         has_node(o, "Label value=\"Failed\"") && has_node(o, "Button \"Retry\"")
     });
     assert!(outline.contains("no-such-agent-program-xyz"), "{outline}");
-    let ConnectionState::Failed { message } = connection(&lapce) else {
-        panic!("{:?}", connection(&lapce));
+    let ThreadPhase::Failed { message } = phase(&lapce) else {
+        panic!("{:?}", phase(&lapce));
     };
     assert!(
         message.starts_with("could not start `no-such-agent-program-xyz`"),

@@ -1,28 +1,32 @@
 //! The panel views on floem's headless harness: what the accessibility tree
 //! contains in each state, and what clicks and keys do.
 
-use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Once, time::Duration};
+mod common;
 
-use acp::{
-    Event, PermissionOutcome, PermissionRequestId, PromptResponse, SessionUpdate,
-    StopReason,
+use std::{
+    cell::{Cell, RefCell},
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Once,
+    time::Duration,
 };
+
 use agent_ui::{
-    AgentEvent, AgentPanelConfig, AgentPanelData, AgentPanelOptions, AgentRequest,
-    AgentStart, ConnectionState, EntryKind, InputHandle, TurnState, agent_panel,
+    AcpBackend, AgentPanelConfig, AgentPanelData, AgentPanelOptions, EntrySnapshot,
+    InputHandle, MarkdownArgs, TurnState, agent_panel,
 };
+use bridge::{Done, Event, RpcError, agent};
+use common::*;
 use floem::{
-    ViewId,
+    IntoView, ViewId,
     accessibility::tree_update,
     accesskit::{Node, NodeId, Role},
     headless::HeadlessHarness,
-    reactive::{Effect, RwSignal, Scope, SignalGet, SignalTrack, SignalUpdate},
+    reactive::{RwSignal, Scope, SignalGet, SignalUpdate},
     ui_events::keyboard::{Code, Key, Modifiers, NamedKey},
+    views::{Decorators, Label},
 };
 use serde_json::{Value, json};
-
-const CWD: &str = "/work/project";
-const SESSION: &str = "s1";
 
 fn register_fonts() {
     static FONTS: Once = Once::new();
@@ -43,7 +47,8 @@ fn register_fonts() {
 
 #[derive(Default)]
 struct Calls {
-    requests: RefCell<Vec<AgentRequest>>,
+    /// How often the text of a message was rendered.
+    rendered: Cell<usize>,
     opened: RefCell<Vec<(PathBuf, Option<u32>)>>,
     diffs: RefCell<Vec<(PathBuf, Option<String>, String)>>,
     copied: RefCell<Vec<String>>,
@@ -57,6 +62,7 @@ struct Panel {
     harness: HeadlessHarness,
     data: AgentPanelData,
     calls: Rc<Calls>,
+    backend: Rc<Recorder>,
     /// Text of the scripted input; unused with the default input.
     input: RwSignal<String>,
 }
@@ -73,20 +79,28 @@ impl Panel {
         let built: Built = Rc::default();
         let slot = built.clone();
         let recorder = calls.clone();
+        let backend = common::recorder();
+        let requests = backend.clone();
         let harness = HeadlessHarness::open(
             move |_| {
-                let backend = recorder.clone();
                 let data = AgentPanelData::new(
                     Scope::current(),
-                    Rc::new(move |request| {
-                        backend.requests.borrow_mut().push(request)
-                    }),
+                    requests.clone(),
                     AgentPanelOptions::new(CWD),
                 );
                 let input = RwSignal::new(String::new());
                 let (opened, diffs, copied) =
                     (recorder.clone(), recorder.clone(), recorder.clone());
+                let rendered = recorder.clone();
                 let config = AgentPanelConfig {
+                    render_markdown: Rc::new(
+                        move |MarkdownArgs { text, .. }| {
+                            rendered.rendered.set(rendered.rendered.get() + 1);
+                            Label::new(move || text.get())
+                                .style(|s| s.text_wrap().min_width(0.0))
+                                .into_any()
+                        },
+                    ),
                     input: scripted_input.then(|| InputHandle::from_signal(input)),
                     open_path: Rc::new(move |path, line| {
                         opened.opened.borrow_mut().push((path.to_path_buf(), line))
@@ -113,13 +127,14 @@ impl Panel {
             harness,
             data,
             calls,
+            backend,
             input,
         };
         panel.settle();
         panel
     }
 
-    /// The panel with a started agent and the session [`SESSION`].
+    /// The panel whose new thread is open as [`THREAD`].
     fn ready() -> Self {
         let mut panel = Self::new();
         panel.make_ready();
@@ -128,18 +143,7 @@ impl Panel {
 
     fn make_ready(&mut self) {
         self.data.start();
-        self.data.handle_events([
-            AgentEvent::Started {
-                agent_name: "Fake Agent".into(),
-                protocol: 1,
-            },
-            AgentEvent::SessionCreated {
-                session: SESSION.into(),
-                modes: None,
-                config_options: Vec::new(),
-            },
-        ]);
-        self.take_requests();
+        self.backend.reply::<agent::New>(Ok(opened(THREAD)));
         self.settle();
     }
 
@@ -147,7 +151,6 @@ impl Panel {
     fn running() -> Self {
         let mut panel = Self::ready();
         assert!(panel.data.send("hello"));
-        panel.take_requests();
         panel.settle();
         panel
     }
@@ -159,29 +162,17 @@ impl Panel {
         self.harness.settle().expect("the window settles");
     }
 
-    fn take_requests(&self) -> Vec<AgentRequest> {
-        std::mem::take(&mut self.calls.requests.borrow_mut())
-    }
-
-    fn update(&mut self, update: Value) {
-        self.data
-            .handle_event(AgentEvent::Acp(Event::SessionUpdate {
-                session: SESSION.into(),
-                update: SessionUpdate::from_value(update),
-                meta: None,
-            }));
+    fn update(&mut self, value: Value) {
+        self.data.handle_event(update(THREAD, value));
     }
 
     fn finish(&mut self, reason: &str) {
-        self.data
-            .handle_event(AgentEvent::Acp(Event::PromptFinished {
-                session: SESSION.into(),
-                result: Ok(PromptResponse {
-                    stop_reason: StopReason::from(reason),
-                    usage: None,
-                    meta: None,
-                }),
-            }));
+        self.backend.reply::<agent::Prompt>(Ok(finished(reason)));
+        self.settle();
+    }
+
+    fn press(&mut self, key: NamedKey, code: Code, modifiers: Modifiers) {
+        self.harness.key_press(Key::Named(key), code, modifiers);
         self.settle();
     }
 
@@ -244,10 +235,6 @@ impl Panel {
     }
 }
 
-fn message(text: &str) -> Value {
-    json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
-}
-
 fn tool_call() -> Value {
     json!({
         "sessionUpdate": "tool_call",
@@ -259,180 +246,83 @@ fn tool_call() -> Value {
     })
 }
 
-fn permission_request(request: u64) -> AgentEvent {
-    AgentEvent::Acp(Event::PermissionRequest {
-        request_id: PermissionRequestId(request),
-        session: SESSION.into(),
-        tool_call: serde_json::from_value(json!({"toolCallId": "t1"})).unwrap(),
-        options: serde_json::from_value(json!([
-            {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
-            {"optionId": "always", "name": "Always allow", "kind": "allow_always"},
-            {"optionId": "reject", "name": "Reject", "kind": "reject_once"},
-        ]))
-        .unwrap(),
-        meta: None,
-    })
-}
-
 #[test]
-fn idle_panel_offers_to_start_the_agent() {
+fn a_new_thread_waits_for_the_first_message() {
     let mut panel = Panel::new();
     assert!(panel.has(Role::Group, "Agent Panel"));
     assert!(panel.has(Role::Label, "Not started"));
-    assert!(panel.has(Role::Label, "Agent"));
-    assert!(panel.is_disabled(Role::Button, "Send"));
-    assert!(panel.is_disabled(Role::Button, "New Thread"));
-    assert!(!panel.has(Role::Button, "Stop"));
-
-    panel.click(Role::Button, "Start");
-    assert_eq!(
-        panel.take_requests(),
-        [AgentRequest::Start(AgentStart::new(CWD))]
-    );
-    assert!(panel.has(Role::Label, "Starting…"));
-    assert!(panel.has(Role::Label, "Starting the agent…"));
-    assert!(!panel.has(Role::Button, "Start"));
-    assert!(panel.is_disabled(Role::Button, "Send"));
-}
-
-#[test]
-fn send_is_enabled_by_text_and_sends_the_prompt() {
-    let mut panel = Panel::ready();
-    assert!(panel.has(Role::Label, "Fake Agent"));
-    assert!(panel.has(Role::Label, "Ready"));
+    assert!(panel.has(Role::Label, "New Thread"));
     assert!(panel.has(Role::Label, "Ask the agent something to begin."));
-    assert!(!panel.is_disabled(Role::Button, "New Thread"));
-    assert!(
-        panel.is_disabled(Role::Button, "Send"),
-        "nothing to send yet"
-    );
-
-    // A click on the disabled button does nothing.
-    panel.click(Role::Button, "Send");
-    assert!(panel.take_requests().is_empty());
+    assert!(panel.is_disabled(Role::Button, "Send"));
+    assert!(!panel.has(Role::Button, "Stop"));
+    assert!(panel.backend.waiting().is_empty());
 
     panel.input.set("  ".into());
     panel.settle();
     assert!(panel.is_disabled(Role::Button, "Send"), "blank text");
-
     panel.input.set("explain this".into());
     panel.settle();
-    assert!(!panel.is_disabled(Role::Button, "Send"));
-
     panel.click(Role::Button, "Send");
-    assert_eq!(
-        panel.take_requests(),
-        [AgentRequest::Prompt {
-            session: SESSION.into(),
-            content: vec!["explain this".into()],
-        }]
-    );
     assert_eq!(panel.input.get(), "", "the input is cleared");
-    assert!(panel.has(Role::Group, "User message"));
+    assert!(panel.has(Role::Label, "Starting…"));
+    assert!(panel.has(Role::Label, "Starting the agent…"));
     assert!(panel.has(Role::Label, "explain this"));
-    assert!(panel.has(Role::Label, "Working…"));
     assert!(!panel.has(Role::Label, "Ask the agent something to begin."));
 
+    panel.backend.reply::<agent::New>(Ok(opened(THREAD)));
+    panel.settle();
+    let (prompt, _) = panel.backend.take::<agent::Prompt>();
+    assert_eq!(prompt.content, ["explain this".into()]);
+    assert!(panel.has(Role::Label, "Working…"));
+    assert!(panel.has(Role::Label, "Ask · Opus · High"));
     // While the turn runs Stop replaces Send.
     assert!(!panel.has(Role::Button, "Send"));
     assert!(!panel.is_disabled(Role::Button, "Stop"));
 }
 
 #[test]
-fn stop_cancels_the_turn() {
+fn stop_and_escape_cancel_the_turn() {
     let mut panel = Panel::running();
-    panel.update(message("working on it"));
-    panel.settle();
-
     panel.click(Role::Button, "Stop");
-    assert_eq!(
-        panel.take_requests(),
-        [AgentRequest::Cancel {
-            session: SESSION.into()
-        }]
-    );
+    panel.backend.reply::<agent::Cancel>(Ok(Done {}));
     assert!(panel.has(Role::Label, "Stopping…"));
     assert!(panel.is_disabled(Role::Button, "Stop"));
-
     panel.finish("cancelled");
     assert!(panel.has(Role::Group, "Turn ended: cancelled"));
     assert!(panel.has(Role::Label, "Ready"));
     assert!(!panel.has(Role::Button, "Stop"));
     assert!(panel.has(Role::Button, "Send"));
-}
 
-#[test]
-fn escape_in_the_panel_cancels_the_turn() {
-    let mut panel = Panel::running();
-    let stop = panel.view_of(Role::Button, "Stop");
-    stop.request_focus();
+    assert!(panel.data.send("again"));
     panel.settle();
-    panel.harness.key_press(
-        Key::Named(NamedKey::Escape),
-        Code::Escape,
-        Modifiers::empty(),
-    );
+    panel.view_of(Role::Button, "Stop").request_focus();
     panel.settle();
-    assert_eq!(
-        panel.take_requests(),
-        [AgentRequest::Cancel {
-            session: SESSION.into()
-        }]
-    );
+    panel.press(NamedKey::Escape, Code::Escape, Modifiers::empty());
+    panel.backend.reply::<agent::Cancel>(Ok(Done {}));
 }
 
 #[test]
 fn streamed_text_is_written_once_per_interval() {
     let mut panel = Panel::running();
-    panel.update(message("Hello"));
-    let EntryKind::Assistant(content) =
-        panel.data.entries.get_untracked()[1].kind.clone()
-    else {
-        panic!("not an agent message");
-    };
-    let writes = RwSignal::new(0u32);
-    let text = content.text;
-    Effect::new(move |_| {
-        text.track();
-        writes.update(|writes| *writes += 1);
-    });
-    assert_eq!(writes.get_untracked(), 1, "the effect's first run");
-
-    for chunk in [" wo", "r", "ld"] {
+    for chunk in ["Hello", " wo", "r", "ld"] {
         panel.update(message(chunk));
     }
     panel.harness.settle().unwrap();
-    assert_eq!(
-        text.get_untracked(),
-        "",
-        "nothing is written before the interval"
-    );
     assert!(
         panel.has(Role::Group, "Agent message"),
         "the entry exists at once"
     );
-    assert!(!panel.has(Role::Label, "Hello world"));
-
+    assert!(!panel.has(Role::Label, "Hello world"), "its text waits");
     panel.settle();
-    assert_eq!(text.get_untracked(), "Hello world");
-    assert_eq!(writes.get_untracked(), 2, "four chunks, one write");
     assert!(panel.has(Role::Label, "Hello world"));
 
     // The end of the turn does not wait for the timer.
     panel.update(message("!"));
     panel
-        .data
-        .handle_event(AgentEvent::Acp(Event::PromptFinished {
-            session: SESSION.into(),
-            result: Ok(PromptResponse {
-                stop_reason: StopReason::EndTurn,
-                usage: None,
-                meta: None,
-            }),
-        }));
-    assert_eq!(text.get_untracked(), "Hello world!");
-    panel.settle();
-    assert_eq!(writes.get_untracked(), 3);
+        .backend
+        .reply::<agent::Prompt>(Ok(finished("end_turn")));
+    panel.harness.settle().unwrap();
+    assert!(panel.has(Role::Label, "Hello world!"));
 }
 
 #[test]
@@ -540,51 +430,138 @@ fn failed_tool_card_says_so() {
 fn clicking_a_permission_option_answers_the_request() {
     let mut panel = Panel::running();
     panel.update(tool_call());
-    panel.data.handle_event(permission_request(5));
+    panel.data.handle_event(permission(5, THREAD, "t1", None));
     panel.settle();
     assert!(panel.has(Role::Label, "Permission required"));
-    for name in ["Allow", "Always allow", "Reject"] {
+    assert!(panel.has(Role::Label, "Waiting for you"));
+    for name in ["Yes", "Always", "No"] {
         assert!(!panel.is_disabled(Role::Button, name));
     }
-
-    panel.click(Role::Button, "Always allow");
-    assert_eq!(
-        panel.take_requests(),
-        [AgentRequest::RespondPermission {
-            request_id: PermissionRequestId(5),
-            outcome: PermissionOutcome::selected("always"),
-        }]
-    );
-    assert!(panel.has(Role::Label, "Allowed: Always allow"));
-    for name in ["Allow", "Always allow", "Reject"] {
+    panel.click(Role::Button, "Always");
+    let outcome = json!({"outcome": "selected", "optionId": "allow_always"});
+    assert_eq!(panel.backend.answers(), [(5, outcome)]);
+    assert!(panel.has(Role::Label, "Allowed: Always"));
+    for name in ["Yes", "Always", "No"] {
         assert!(!panel.has(Role::Button, name), "{name} is gone");
     }
-    assert!(!panel.has(Role::Label, "Permission required"));
+
+    // A second request on the same card, dismissed by Stop.
+    panel.data.handle_event(permission(6, THREAD, "t1", None));
+    panel.settle();
+    panel.click(Role::Button, "Stop");
+    assert!(panel.has(Role::Label, "Permission request cancelled"));
+    assert!(!panel.has(Role::Button, "Yes"));
+    assert!(panel.backend.answers().is_empty());
 }
 
 #[test]
-fn a_rejected_and_a_cancelled_permission_show_their_outcome() {
+fn a_plan_is_open_to_be_read_and_approved() {
     let mut panel = Panel::running();
-    panel.update(tool_call());
-    panel.data.handle_event(permission_request(1));
+    panel.data.handle_event(asked(
+        1,
+        "agent/permission",
+        json!({
+            "thread": THREAD,
+            "toolCall": {
+                "toolCallId": "p", "title": "Plan", "kind": "switch_mode",
+                "content": [{"type": "content", "content": {
+                    "type": "text", "text": "Count it once",
+                }}],
+            },
+            "options": [
+                {"optionId": "auto", "name": "Yes", "kind": "allow_once"},
+                {"optionId": "default", "name": "Yes, ask before edits", "kind": "allow_once"},
+                {"optionId": "reject", "name": "No", "kind": "reject_once"},
+            ],
+        }),
+    ));
     panel.settle();
-    panel.click(Role::Button, "Reject");
-    assert!(panel.has(Role::Label, "Rejected: Reject"));
-    panel.take_requests();
+    assert!(panel.has(Role::Label, "Count it once"));
+    panel.click(Role::Button, "Yes, ask before edits");
+    let outcome = json!({"outcome": "selected", "optionId": "default"});
+    assert_eq!(panel.backend.answers(), [(1, outcome)]);
+}
 
-    // A second request on the same card, dismissed by Stop.
-    panel.data.handle_event(permission_request(2));
+#[test]
+fn what_a_subagent_asks_has_its_buttons_once() {
+    let mut panel = Panel::running();
+    let mut agent = tool_call();
+    agent["toolCallId"] = json!("agent");
+    agent["title"] = json!("Look around");
+    panel.update(agent);
+    let inner = tool_call();
+    panel.data.handle_event(update_in(THREAD, "agent", inner));
+    panel
+        .data
+        .handle_event(permission(5, THREAD, "t1", Some("agent")));
     panel.settle();
-    assert!(panel.has(Role::Button, "Allow"));
-    panel.click(Role::Button, "Stop");
-    assert!(panel.has(Role::Label, "Permission request cancelled"));
-    assert!(!panel.has(Role::Button, "Allow"));
+    panel.one(Role::Button, "Yes");
+    panel.click(Role::Button, "Look around");
     assert_eq!(
-        panel.take_requests(),
-        [AgentRequest::Cancel {
-            session: SESSION.into()
-        }]
+        panel.find(Role::Group, "Run rm (pending)").len(),
+        2,
+        "in the card of the subagent too: {:#?}",
+        panel.names()
     );
+    panel.click(Role::Button, "Yes");
+    assert_eq!(panel.backend.answers().len(), 1);
+    panel.one(Role::Group, "Run rm (pending)");
+}
+
+#[test]
+fn questions_are_answered_with_the_pointer_and_in_words() {
+    let mut panel = Panel::running();
+    panel.data.handle_event(questions(3, THREAD));
+    panel.settle();
+    assert!(panel.has(Role::Group, "Question"));
+    assert!(panel.has(Role::Label, "Which currency?"));
+    assert!(panel.is_disabled(Role::Button, "Submit"));
+    assert!(!panel.has(Role::Label, "Which shops?"));
+    panel.click(Role::Button, "EUR");
+    assert!(panel.has(Role::Label, "Which shops?"), "the next one");
+    panel.click(Role::Button, "Brno");
+    panel.click(Role::Button, "Currency");
+    assert!(panel.has(Role::Label, "Which currency?"), "back again");
+
+    // The message is the answer while the agent asks.
+    panel.input.set("Bitcoin".into());
+    panel.settle();
+    panel.click(Role::Button, "Send");
+    assert!(panel.has(Role::Label, "Your answer: Bitcoin"));
+    panel.click(Role::Button, "Submit");
+    let answers = json!({"answers": {
+        "Which currency?": "Bitcoin", "Which shops?": "Brno",
+    }});
+    assert_eq!(panel.backend.answers(), [(3, answers)]);
+    assert!(!panel.has(Role::Button, "Submit"));
+    assert!(panel.has(Role::Label, "Bitcoin"));
+
+    panel.data.handle_event(questions(4, THREAD));
+    panel.settle();
+    panel.click(Role::Button, "Cancel");
+    let cancelled = json!({"outcome": "cancelled"});
+    assert_eq!(panel.backend.answers(), [(4, cancelled)]);
+    assert!(panel.has(Role::Label, "Not answered"));
+}
+
+#[test]
+fn the_example_of_an_answer_is_shown() {
+    let mut panel = Panel::running();
+    panel.data.handle_event(asked(
+        3,
+        "agent/question",
+        json!({"thread": THREAD, "questions": [{
+            "question": "Which layout?", "options": [
+                {"label": "List", "preview": "one below another"},
+                {"label": "Grid", "preview": "side by side"},
+            ],
+        }]}),
+    ));
+    panel.settle();
+    assert!(panel.has(Role::Label, "one below another"));
+    panel.click(Role::Button, "Grid");
+    assert!(panel.has(Role::Label, "side by side"));
+    assert!(!panel.has(Role::Label, "one below another"));
 }
 
 #[test]
@@ -631,9 +608,9 @@ fn plan_usage_and_turn_end_are_shown() {
     );
     panel.settle();
     assert!(panel.has(Role::Group, "Plan"));
-    assert!(panel.has(Role::Label, "☑ Read the code (high)"));
-    assert!(panel.has(Role::Label, "◐ Fix the bug"));
-    assert!(panel.has(Role::Label, "☐ Write tests (low)"));
+    assert!(panel.has(Role::Label, "✓ Read the code (high)"));
+    assert!(panel.has(Role::Label, "● Fix the bug"));
+    assert!(panel.has(Role::Label, "○ Write tests (low)"));
     assert!(panel.has(Role::Label, "170k / 200k (85%)"));
 
     panel.update(json!({
@@ -642,7 +619,7 @@ fn plan_usage_and_turn_end_are_shown() {
     }));
     panel.finish("max_tokens");
     assert_eq!(panel.find(Role::Group, "Plan").len(), 1);
-    assert!(!panel.has(Role::Label, "◐ Fix the bug"));
+    assert!(!panel.has(Role::Label, "● Fix the bug"));
     assert!(panel.has(Role::Group, "Turn ended: the token limit was reached"));
 }
 
@@ -650,196 +627,314 @@ fn plan_usage_and_turn_end_are_shown() {
 fn a_failed_start_offers_retry() {
     let mut panel = Panel::new();
     panel.data.start();
-    panel.take_requests();
-    panel.data.handle_event(AgentEvent::StartFailed {
-        message: "could not start agent `claude-agent-acp`: not found".into(),
-    });
+    let err = RpcError::new(-32000, "could not start `bun`: not found");
+    panel.backend.reply::<agent::New>(Err(err));
     panel.settle();
     assert!(panel.has(Role::Label, "Failed"));
-    assert!(panel.has(
-        Role::Label,
-        "The agent could not be started: could not start agent `claude-agent-acp`: not found"
-    ));
-    assert!(panel.is_disabled(Role::Button, "Send"));
-
+    let why = "The agent could not be started: could not start `bun`: not found";
+    assert!(panel.has(Role::Label, why));
     panel.click(Role::Button, "Retry");
-    assert_eq!(
-        panel.take_requests(),
-        [AgentRequest::Start(AgentStart::new(CWD))]
-    );
-    assert!(panel.has(Role::Label, "Starting…"));
+    assert_eq!(panel.backend.waiting(), ["agent/new"]);
     assert!(!panel.has(Role::Button, "Retry"));
 }
 
 #[test]
-fn an_unexpected_exit_shows_an_error_and_offers_restart() {
+fn the_end_of_the_bridge_is_told_and_a_message_goes_on() {
     let mut panel = Panel::running();
     panel.update(message("half"));
-    panel.data.handle_events([
-        AgentEvent::Acp(Event::PromptFinished {
-            session: SESSION.into(),
-            result: Err(acp::RpcError::new(
-                acp::RpcError::CONNECTION_CLOSED,
-                "connection to the agent is closed",
-            )),
-        }),
-        AgentEvent::Acp(Event::Exited {
-            status: Some(acp::ExitStatus {
-                code: Some(3),
-                signal: None,
-            }),
-            expected: false,
-        }),
-    ]);
+    panel
+        .backend
+        .reply::<agent::Prompt>(Err(connection_closed()));
+    panel.data.handle_event(Event::Exited {
+        message: "The bridge ended unexpectedly".to_string(),
+    });
     panel.settle();
-    assert!(panel.has(Role::Label, "Exited"));
+    assert!(panel.has(Role::Label, "Stopped"));
     assert!(panel.has(Role::Group, "Error"));
     assert!(panel.has(Role::Label, "half"), "the transcript stays");
-    assert!(!panel.has(Role::Button, "Stop"));
-    assert!(panel.is_disabled(Role::Button, "Send"));
-    assert!(panel.is_disabled(Role::Button, "New Thread"));
+    let told = "The bridge ended unexpectedly. Send a message to go on.";
+    assert!(panel.has(Role::Label, told));
 
-    panel.click(Role::Button, "Restart");
-    assert_eq!(
-        panel.take_requests(),
-        [AgentRequest::Start(AgentStart::new(CWD))]
-    );
-    assert_eq!(panel.data.connection.get(), ConnectionState::Starting);
+    panel.input.set("go on".into());
+    panel.settle();
+    panel.click(Role::Button, "Send");
+    panel.backend.reply::<agent::Load>(Ok(opened(THREAD)));
+    panel.settle();
+    assert!(!panel.has(Role::Label, told));
+    assert!(panel.has(Role::Label, "Working…"));
+    assert!(panel.has(Role::Label, "half"));
+}
+
+#[test]
+fn threads_are_opened_renamed_and_archived_in_the_list() {
+    let mut panel = Panel::running();
+    panel.update(message("the first answer"));
+    panel
+        .data
+        .handle_event(status(THREAD, "working", Some("first")));
+    panel.settle();
+    panel.click(Role::Button, "New Thread");
+    assert!(!panel.has(Role::Label, "the first answer"));
+
+    panel.click(Role::Button, "Show Threads");
+    let page = agent::ThreadList {
+        threads: vec![
+            listed(THREAD, "first", "2026-07-02T00:00:00.000Z"),
+            listed("old", "second", "2026-07-01T00:00:00.000Z"),
+        ],
+        next_cursor: None,
+    };
+    panel.backend.reply::<agent::Threads>(Ok(page));
+    panel.data.handle_event(status(THREAD, "waiting", None));
+    panel.settle();
+    assert!(panel.has(Role::Group, "first (waiting)"));
+    assert!(panel.has(Role::Group, "second (idle)"));
+    panel.data.handle_event(status(THREAD, "idle", None));
+    panel.settle();
+    assert!(panel.has(Role::Group, "first (unread)"));
+
+    panel.click(Role::Button, "Rename second");
+    panel.harness.type_text("!");
+    panel.press(NamedKey::Enter, Code::Enter, Modifiers::empty());
+    let rename = panel.backend.reply::<agent::Rename>(Ok(Done {}));
     assert!(
-        !panel.has(Role::Label, "half"),
-        "a restart begins a new thread"
+        rename.title.contains("second") && rename.title.contains('!'),
+        "{}",
+        rename.title
+    );
+    panel.settle();
+    panel.click(Role::Button, &format!("Archive {}", rename.title));
+    panel.backend.reply::<agent::Archive>(Ok(Done {}));
+    panel.settle();
+    assert!(!panel.has(Role::Button, &rename.title));
+
+    panel.click(Role::Button, "first");
+    assert!(!panel.has(Role::ScrollView, "Threads"), "the list closes");
+    assert!(panel.has(Role::Label, "the first answer"));
+}
+
+/// Loads the stored thread `id` with `pairs` of a question and an answer.
+fn load(panel: &mut Panel, id: &str, pairs: usize) {
+    panel.data.open_thread(Path::new(CWD), &id.into());
+    for pair in 0..pairs {
+        let question = format!("question {pair} of {id}");
+        let asked = said_by_user(&format!("m{pair}"), &question);
+        let lines = "\nline".repeat(pair % 7);
+        let answer = message(&format!("answer {pair} of {id}{lines}"));
+        panel.data.handle_event(update(id, asked));
+        panel.data.handle_event(update(id, answer));
+    }
+    panel.backend.reply::<agent::Load>(Ok(opened(id)));
+    panel.settle();
+}
+
+impl Panel {
+    /// Whether the label with `text` is laid out and in the viewport.
+    fn shows(&self, text: &str) -> bool {
+        let transcript = self.view_of(Role::ScrollView, "Transcript");
+        let labels = self.find(Role::Label, text);
+        labels.iter().any(|(id, _)| {
+            let view = ViewId::from_accesskit_id(*id).expect("a view");
+            transcript
+                .visual_rect()
+                .contains(view.visual_rect_no_clip().center())
+        })
+    }
+
+    fn scroll_up(&mut self, by: f64) {
+        let transcript = self.view_of(Role::ScrollView, "Transcript");
+        let center = transcript.visual_rect().center();
+        self.harness.scroll_up(center.x, center.y, by);
+        self.settle();
+    }
+}
+
+/// The work for a long thread is that for what is near the viewport.
+#[test]
+fn a_thread_of_thousands_of_entries_builds_only_what_is_near() {
+    const PAIRS: usize = 3000;
+    let mut panel = Panel::new();
+    load(&mut panel, "long", PAIRS);
+    let built = panel.calls.rendered.get();
+    assert!(built < 80, "{built} of {} entries are built", 2 * PAIRS);
+    let nodes = panel.nodes().len();
+    assert!(nodes < 500, "{nodes} nodes");
+    assert!(panel.shows(&format!("question {} of long", PAIRS - 1)));
+
+    // A message costs its own view, and its answer another.
+    assert!(panel.data.send("one more"));
+    panel.settle();
+    panel
+        .data
+        .handle_event(update("long", message("the last answer")));
+    panel.settle();
+    assert_eq!(panel.calls.rendered.get(), built + 2);
+    assert!(panel.shows("the last answer"));
+
+    // A page up builds about a page.
+    panel.scroll_up(600.0);
+    let paged = panel.calls.rendered.get();
+    assert!(paged < built + 40, "{} were built", paged - built);
+
+    // Another thread and back.
+    let place: Vec<_> = (0..PAIRS)
+        .rev()
+        .map(|pair| format!("question {pair} of long"))
+        .filter(|question| panel.shows(question))
+        .collect();
+    assert!(!place.is_empty());
+    load(&mut panel, "other", 5);
+    assert!(panel.shows("question 4 of other"));
+    let before = panel.calls.rendered.get();
+    panel.data.open_thread(Path::new(CWD), &"long".into());
+    panel.settle();
+    let switched = panel.calls.rendered.get() - before;
+    assert!(switched < 80, "{switched} were built");
+    for question in &place {
+        assert!(panel.shows(question), "{question} is where it was");
+    }
+    assert!(panel.has(Role::Button, "Jump to Latest"));
+}
+
+#[test]
+fn an_entry_that_was_scrolled_away_keeps_its_view_for_a_while() {
+    let mut panel = Panel::new();
+    load(&mut panel, "long", 100);
+    let last = "question 99 of long";
+    let view = panel.view_of(Role::Label, last);
+    for _ in 0..4 {
+        panel.scroll_up(400.0);
+    }
+    assert!(!panel.has(Role::Label, last), "it is not laid out");
+    panel.click(Role::Button, "Jump to Latest");
+    assert_eq!(
+        panel.view_of(Role::Label, last),
+        view,
+        "what is selected in it is still selected"
     );
 }
 
 #[test]
-fn new_thread_clears_the_transcript() {
-    let mut panel = Panel::running();
-    panel.update(message("old answer"));
-    panel.finish("end_turn");
-    assert!(panel.has(Role::Label, "old answer"));
-
-    panel.click(Role::Button, "New Thread");
-    assert_eq!(panel.take_requests(), [AgentRequest::NewSession]);
-    assert!(!panel.has(Role::Label, "old answer"));
-    assert!(!panel.has(Role::Group, "User message"));
-    panel.input.set("too early".into());
-    panel.settle();
+fn a_long_thread_can_be_scrolled_to_its_start() {
+    let mut panel = Panel::new();
+    load(&mut panel, "long", 100);
+    let mut steps = 0;
+    while !panel.shows("question 0 of long") {
+        steps += 1;
+        assert!(steps < 200, "the start is not reached");
+        panel.scroll_up(200.0);
+    }
+    // Nothing is left above it.
+    panel.scroll_up(200.0);
+    let first = panel
+        .view_of(Role::Label, "question 0 of long")
+        .visual_rect();
+    let transcript = panel.view_of(Role::ScrollView, "Transcript").visual_rect();
     assert!(
-        panel.is_disabled(Role::Button, "Send"),
-        "the new session does not exist yet"
+        first.y0 - transcript.y0 < 30.0,
+        "{first:?} in {transcript:?}"
     );
+}
 
-    panel.data.handle_event(AgentEvent::SessionCreated {
-        session: "s2".into(),
-        modes: None,
-        config_options: Vec::new(),
-    });
-    panel.settle();
-    assert!(!panel.is_disabled(Role::Button, "Send"));
+#[test]
+fn what_grows_above_the_viewport_moves_nothing_that_shows() {
+    let mut panel = Panel::new();
+    load(&mut panel, "long", 100);
+    for _ in 0..5 {
+        panel.scroll_up(400.0);
+        let shown = (0..100)
+            .map(|pair| format!("question {pair} of long"))
+            .find(|question| panel.shows(question))
+            .expect("a question");
+        let top =
+            |panel: &Panel| panel.view_of(Role::Label, &shown).visual_rect().y0;
+        let before = top(&panel);
+        // What is measured by now is measured; a tool call that ends far above or below
+        // changes nothing here.
+        panel.data.handle_event(update("long", message("more")));
+        panel.settle();
+        assert_eq!(top(&panel), before, "{shown}");
+        panel.scroll_up(50.0);
+        assert!((top(&panel) - before - 50.0).abs() < 1.0, "{shown}");
+    }
 }
 
 #[test]
 fn transcript_follows_the_end_until_the_user_scrolls_up() {
     let mut panel = Panel::ready();
-    for turn in 0..12 {
+    let turn = |panel: &mut Panel, turn: usize| {
         assert!(panel.data.send(&format!("question {turn}")));
-        panel.update(message(&format!(
-            "answer {turn}\nwith\nseveral\nlines\nof\ntext"
-        )));
+        let answer = format!("answer {turn}\nwith\nseveral\nlines\nof\ntext");
+        panel.update(message(&answer));
         panel.finish("end_turn");
+    };
+    for number in 0..12 {
+        turn(&mut panel, number);
     }
-    panel.take_requests();
-    let transcript = panel.view_of(Role::ScrollView, "Transcript");
-    let viewport = transcript.visual_rect();
-    let last = panel.view_of(Role::Label, "question 11");
-    assert!(
-        viewport.contains(last.visual_rect().center()),
-        "the last message is in view: {:?} in {viewport:?}",
-        last.visual_rect()
-    );
+    assert!(panel.shows("question 11"), "the last message is in view");
     assert!(!panel.has(Role::Button, "Jump to Latest"));
 
-    let center = viewport.center();
-    panel.harness.scroll_up(center.x, center.y, 300.0);
-    panel.settle();
-    assert!(
-        !viewport.contains(last.visual_rect().center()),
-        "scrolled away from the end"
-    );
+    panel.scroll_up(300.0);
+    assert!(!panel.shows("question 11"), "scrolled away from the end");
     assert!(panel.has(Role::Button, "Jump to Latest"));
-
     // New content does not pull the view back.
-    assert!(panel.data.send("question 12"));
-    panel.update(message("answer 12"));
-    panel.finish("end_turn");
+    panel.update(message("something from the background"));
+    panel.settle();
     assert!(panel.has(Role::Button, "Jump to Latest"));
-    let newest = panel.view_of(Role::Label, "answer 12");
-    assert!(!viewport.contains(newest.visual_rect().center()));
+    assert!(!panel.shows("something from the background"));
 
     panel.click(Role::Button, "Jump to Latest");
-    assert!(viewport.contains(newest.visual_rect().center()));
+    assert!(panel.shows("something from the background"));
     assert!(!panel.has(Role::Button, "Jump to Latest"));
-
     // Following again: the next message stays in view.
-    assert!(panel.data.send("question 13"));
-    panel.update(message("answer 13"));
-    panel.finish("end_turn");
-    let newest = panel.view_of(Role::Label, "answer 13");
-    assert!(viewport.contains(newest.visual_rect().center()));
+    turn(&mut panel, 12);
+    assert!(panel.shows("question 12"));
+
+    // What the user sends is shown from wherever they are.
+    panel.scroll_up(300.0);
+    turn(&mut panel, 13);
+    assert!(panel.shows("question 13"));
 }
 
 #[test]
 fn default_input_sends_on_enter_and_breaks_the_line_on_shift_enter() {
     let mut panel = Panel::build(false);
     panel.make_ready();
-    let input = panel.data.input().expect("the default input is installed");
-    (input.focus)();
+    let input = panel
+        .nodes()
+        .into_iter()
+        .find(|(_, node)| node.role() == Role::MultilineTextInput);
+    let (input, _) = input.unwrap_or_else(|| panic!("{:#?}", panel.names()));
+    ViewId::from_accesskit_id(input).unwrap().request_focus();
     panel.settle();
 
     panel.harness.type_text("one");
-    panel.harness.key_press(
-        Key::Named(NamedKey::Enter),
-        Code::Enter,
-        Modifiers::SHIFT,
-    );
+    panel.press(NamedKey::Enter, Code::Enter, Modifiers::SHIFT);
     panel.harness.type_text("two");
     panel.settle();
-    assert_eq!((input.text)(), "one\ntwo");
-    assert!(panel.take_requests().is_empty());
+    assert!(panel.backend.waiting().is_empty());
     assert!(!panel.is_disabled(Role::Button, "Send"));
 
-    panel.harness.key_press(
-        Key::Named(NamedKey::Enter),
-        Code::Enter,
-        Modifiers::empty(),
-    );
-    panel.settle();
-    assert_eq!(
-        panel.take_requests(),
-        [AgentRequest::Prompt {
-            session: SESSION.into(),
-            content: vec!["one\ntwo".into()],
-        }]
-    );
-    assert_eq!((input.text)(), "", "the input is cleared");
-    assert_eq!(panel.data.turn.get(), TurnState::Running);
+    panel.press(NamedKey::Enter, Code::Enter, Modifiers::empty());
+    let thread = panel.data.active.get();
+    let sent = EntrySnapshot::User("one\ntwo".into());
+    assert_eq!(thread.snapshot(), [sent]);
+    assert_eq!(thread.turn.get(), TurnState::Running);
 
-    // Escape in the input cancels the turn.
-    panel.harness.key_press(
-        Key::Named(NamedKey::Escape),
-        Code::Escape,
-        Modifiers::empty(),
-    );
+    // A digit decides, and Escape cancels the turn.
+    panel.data.handle_event(permission(1, THREAD, "t1", None));
     panel.settle();
-    assert_eq!(
-        panel.take_requests(),
-        [AgentRequest::Cancel {
-            session: SESSION.into()
-        }]
-    );
+    let digit = Key::Character("1".into());
+    panel
+        .harness
+        .key_press(digit, Code::Digit1, Modifiers::empty());
+    panel.settle();
+    assert_eq!(panel.backend.answers().len(), 1);
+    panel.press(NamedKey::Escape, Code::Escape, Modifiers::empty());
+    panel.backend.reply::<agent::Cancel>(Ok(Done {}));
 }
 
-/// The whole stack: views, model, [`agent_ui::LocalBackend`] on its own
+/// The whole stack of an ACP agent: views, model, [`agent_ui::LocalBackend`] on its own
 /// thread and the fake agent process, with events crossing into the UI
 /// thread the way they do in an application.
 #[test]
@@ -853,17 +948,22 @@ fn end_to_end_with_the_local_backend_and_the_fake_agent() {
         move |_| {
             let backend_slot: Rc<RefCell<Option<LocalBackend>>> = Rc::default();
             let requests = backend_slot.clone();
-            let data = AgentPanelData::new(
-                Scope::current(),
+            let threads = AcpBackend::new(
                 Rc::new(move |request| {
                     if let Some(backend) = requests.borrow().as_ref() {
                         backend.send(request);
                     }
                 }),
+                std::env::temp_dir(),
+            );
+            let data = AgentPanelData::new(
+                Scope::current(),
+                Rc::new(threads.clone()),
                 AgentPanelOptions::new(std::env::temp_dir()),
             );
             let events = data.clone();
-            let sender = ui_event_sender(move |event| events.handle_event(event));
+            let sender =
+                ui_event_sender(move |event| threads.handle_event(event, &events));
             let command =
                 acp::AgentCommand::new(env!("CARGO_BIN_EXE_agent_ui_fake_agent"));
             *backend_slot.borrow_mut() = Some(
@@ -885,6 +985,7 @@ fn end_to_end_with_the_local_backend_and_the_fake_agent() {
         harness,
         data,
         calls: Rc::default(),
+        backend: Rc::default(),
         input,
     };
 
@@ -905,11 +1006,10 @@ fn end_to_end_with_the_local_backend_and_the_fake_agent() {
         }
     }
 
-    panel.click(Role::Button, "Start");
+    panel.data.focused();
     until(&mut panel, "the agent is ready", |panel| {
         panel.has(Role::Label, "Ready")
     });
-    assert!(panel.has(Role::Label, "Fake ACP Agent"));
 
     panel
         .input
@@ -919,7 +1019,7 @@ fn end_to_end_with_the_local_backend_and_the_fake_agent() {
     until(&mut panel, "permission is asked for", |panel| {
         panel.has(Role::Button, "Allow")
     });
-    assert!(panel.has(Role::Label, "Working…"));
+    assert!(panel.has(Role::Label, "Waiting for you"));
     assert!(panel.has(Role::Button, "Stop"));
     assert!(panel.has(Role::Group, "Edit /tmp/demo.txt (completed)"));
     assert!(panel.has(Role::Group, "Run `rm -rf build` (pending)"));
@@ -934,11 +1034,4 @@ fn end_to_end_with_the_local_backend_and_the_fake_agent() {
     assert!(panel.has(Role::Label, "pending 0pending 1pending 2permission:allow"));
     assert!(panel.has(Role::Group, "Plan"));
     assert!(panel.has(Role::Button, "Send"));
-
-    // Stop the agent before the window goes away.
-    panel.data.stop();
-    until(&mut panel, "the agent has stopped", |panel| {
-        panel.has(Role::Label, "Stopped")
-    });
-    assert!(panel.has(Role::Button, "Restart"));
 }

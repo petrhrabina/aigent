@@ -24,6 +24,10 @@ example of the same method adds a word (`agent.update.plan.json`).
   notification, and one with other fields than here, is logged and dropped.
 - Names of fields are camelCase. A time is a string in ISO 8601 in UTC. A path is absolute.
 - A request may take as long as it needs, the side that answers keeps reading meanwhile.
+- The notification `$/cancelRequest` `{ id }` takes back a request of the side that sends it. The
+  other side need not answer it any more, and an answer that comes is ignored. The bridge takes
+  back what it asked when nobody needs it, for example when the turn was cancelled. Aigent sends
+  none.
 
 ## Start
 
@@ -50,7 +54,7 @@ response.
 | `-32602` | Invalid parameters |
 | `-32000` | The operation failed, `message` says why |
 | `-32001` | The thread, page or run does not exist |
-| `-32002` | The state does not allow it, for example a second run of a workflow |
+| `-32002` | The state does not allow it, for example a second run of a workflow, or a prompt while a turn of the thread runs |
 | `-32003` | The user is not signed in |
 
 ## Service `agent`
@@ -64,7 +68,7 @@ Requests from Aigent:
 | --- | --- | --- |
 | `agent/threads` | `{ cwd, limit?, cursor? }` | `{ threads: Thread[], nextCursor? }`, newest first |
 | `agent/new` | `{ cwd, profile?, model?, effort?, mode? }` | `{ thread, options: Options }` |
-| `agent/load` | `{ cwd, thread }` | `{ thread, options: Options }`; the history arrives as `agent/update` before the response |
+| `agent/load` | `{ cwd, thread, start? }` | `{ thread, options?: Options }`; the history arrives as `agent/update` before the response |
 | `agent/prompt` | `{ thread, content: ContentBlock[] }` | `{ stopReason, usage? }` when the turn ends |
 | `agent/cancel` | `{ thread }` | `{}`; the turn then ends with `stopReason: "cancelled"` |
 | `agent/configure` | `{ thread, model?, effort?, mode? }` | `{ options: Options }` |
@@ -74,14 +78,14 @@ Requests from Aigent:
 | `agent/rename` | `{ cwd, thread, title }` | `{}` |
 | `agent/archive` | `{ cwd, thread }` | `{}`; the thread leaves the list, its history stays |
 | `agent/profiles` | `{}` | `{ profiles: [{ id, name }], default }` |
-| `agent/usage` | `{ profile? }` | `{ windows: [{ kind, usedPercent, resetsAt }] }`, empty for an API key |
+| `agent/usage` | `{ profile? }` | `{ windows: [{ kind, usedPercent, resetsAt?, used?, limit?, currency? }] }`, empty for an API key |
 
 Requests from the bridge:
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `agent/permission` | `{ thread, toolCall, options }` | `{ outcome: "selected", optionId }` or `{ outcome: "cancelled" }` |
-| `agent/question` | `{ thread, questions }` | `{ answers }` or `{ outcome: "cancelled" }` |
+| `agent/permission` | `{ thread, toolCall, options, parent? }` | `{ outcome: "selected", optionId }` or `{ outcome: "cancelled" }` |
+| `agent/question` | `{ thread, questions, parent? }` | `{ answers }` or `{ outcome: "cancelled" }` |
 
 Notifications from the bridge:
 
@@ -92,7 +96,7 @@ Notifications from the bridge:
 | `agent/options` | `{ thread, options: Options }` |
 
 - `thread` in parameters and results is the id of a thread, a string.
-- `Thread` is `{ id, title, cwd, updatedAt, status }`. `status` is `idle`, `working`, `waiting` (for the
+- `Thread` is `{ id, title, cwd, updatedAt, status, profile? }`. `status` is `idle`, `working`, `waiting` (for the
   user) or `failed`. Whether a finished thread was read is known only by Aigent.
 - `Options` is `{ models, model, efforts, effort, modes, mode, commands }`. A model, effort and mode is
   `{ id, name, description? }`, a command `{ name, description, argumentHint? }`. A model without
@@ -101,6 +105,22 @@ Notifications from the bridge:
   Client Protocol, version 1, `session/update` included (`sessionUpdate` names the kind). The panel
   already draws them. A user message carries its id in `_meta.messageId`, it is the `message` of
   `agent/rewind`. A background task is a tool call with `_meta.background: true`.
+- `agent/load` with `start: false` only reads the history. The agent of the thread is started by the
+  first `agent/prompt` or `agent/configure`, and its options, which are not known before, come as
+  `agent/options`. A bridge that does not know the parameter starts the agent and has `options` in
+  the answer; Aigent takes both.
+- An `agent/prompt` is echoed: each of its blocks comes back as a `user_message_chunk` with the
+  `_meta.messageId` of the message, before anything else of the turn.
+- `_meta` of a tool call has `toolName`, the name the agent knows the tool by (`Bash`, `Edit`). That
+  of a background task has `background: true` and `toolCall`, the tool call that started it.
+- `parent` of a question is the tool call of the subagent that asks.
+- The ids of the `options` of a permission say what happens: `allow`, `allow_always` (only where the
+  agent can remember it) and `reject`. For a plan, a tool call of the kind `switch_mode`, they are
+  `auto` and `default`, the mode to go on with, and `reject`, which goes on planning. `auto` is
+  offered only when the model has it.
+- The `kind` of a window of `agent/usage` is `five_hour`, `seven_day` or another one of the account.
+  `monthly_cap` limits what is spent: it has `used`, `limit` and `currency`, and may have no
+  `resetsAt`.
 - `questions` has the shape of the input of the tool `AskUserQuestion`. `answers` is an object: the key
   is the text of the question, the value the label of the answer; more labels are joined by `, `.
 
@@ -197,15 +217,19 @@ Notifications from the bridge:
 | The messages | `crates/bridge`: `agent`, `docs`, `workflow`, `Initialize`, `Notification` | A request is a struct of its parameters. It implements `Method`, which has the name and the type of the result. |
 | The process | `bridge::Client` | Starts the bridge for the first request, introduces Aigent, checks the version, and starts it again for the first request after it ended. |
 | Its owner | `proxy` (`bridge.rs`) | One client per window tab, closed with it. It decides the folder and what `~` means. |
-| The transport | `rpc` | `ProxyNotification::BridgeRequest` and `CoreNotification::BridgeEvent`. Answers and notifications take one way, so they come in the order the bridge sent them. |
-| The app's end | `workbench` (`bridge.rs`) | `BridgeData::request` sends a request and calls a function with the answer, `BridgeData::handle_event` gets the notifications. |
+| The transport | `rpc` | `ProxyNotification::BridgeRequest` and `BridgeAnswer` go there, `CoreNotification::BridgeEvent` comes back. Answers, notifications and questions take one way, so they come in the order the bridge sent them. |
+| The app's end | `workbench` (`bridge.rs`) | `BridgeData::request` sends a request and calls a function with the answer, `BridgeData::handle_event` gets the rest and hands it to the feature it is about. |
+| The threads | `agent_ui` | The Agent panel, see [agent-panel.md](agent-panel.md). It answers what the bridge asks. |
 
 The service `docs` is shown as [pages](pages.md). `BridgeData` keeps the services the bridge said it
 offers until it ends.
 
-The command "Show Bridge Status" starts the bridge and shows its name, version and services. Aigent
-does not answer requests of the bridge yet and refuses them with `-32601`. When the bridge ends
-unexpectedly, the requests on their way fail and Aigent shows a message.
+A request of the bridge gets an id of Aigent's own (`Event::Asked`), which is never used twice, also
+not after the bridge was started again; so a late answer reaches nobody it is not for. What the
+bridge takes back is an `Event::Withdrawn`. When the bridge ends, what it asked is forgotten.
+
+The command "Show Bridge Status" starts the bridge and shows its name, version and services. When the
+bridge ends unexpectedly, the requests on their way fail and Aigent shows a message.
 
 ```toml
 [bridge]
@@ -226,3 +250,5 @@ has a short `PATH`: give `command` the full path of the program there.
 The tests never start the real bridge. They run a fake one (`bridge::fake_bridge`, built as
 `fake_bridge` and `lapce_fake_bridge` by the feature `test-support`) that answers with the examples,
 or for `docs` from a file of the test (`--docs`).
+With `--agent FILE` it has threads that can be talked to and are kept in the file; a prompt says what
+the agent does (`+permission +chunks:3`), see `bridge::fake_bridge::script`.

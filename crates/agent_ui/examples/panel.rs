@@ -19,8 +19,8 @@ use std::{cell::RefCell, path::PathBuf, process::ExitCode, rc::Rc};
 
 use acp::AgentCommand;
 use agent_ui::{
-    AgentBackend, AgentPanelConfig, AgentPanelData, AgentPanelOptions, AgentTheme,
-    LocalBackend, agent_panel, ui_event_sender,
+    AcpBackend, AgentBackend, AgentPanelConfig, AgentPanelData, AgentPanelOptions,
+    AgentTheme, LocalBackend, agent_panel, ui_event_sender,
 };
 use floem::{
     Application, IntoView,
@@ -83,21 +83,25 @@ fn init_logging() {
 }
 
 fn app_view(args: Args) -> impl IntoView {
-    // The model needs its backend at construction and the backend needs the
-    // model to deliver events to, so the backend goes through a slot.
+    // The backend that runs the agent needs the model to deliver events to, so it goes through a
+    // slot.
     let slot: Rc<RefCell<Option<LocalBackend>>> = Rc::default();
     let requests = slot.clone();
-    let data = AgentPanelData::new(
-        Scope::current(),
+    let threads = AcpBackend::new(
         Rc::new(move |request| match requests.borrow().as_ref() {
             Some(backend) => backend.send(request),
             None => tracing::error!("no backend for {request:?}"),
         }),
+        args.cwd.clone(),
+    );
+    let data = AgentPanelData::new(
+        Scope::current(),
+        Rc::new(threads.clone()),
         AgentPanelOptions::new(args.cwd),
     );
 
     let events = data.clone();
-    let sender = ui_event_sender(move |event| events.handle_event(event));
+    let sender = ui_event_sender(move |event| threads.handle_event(event, &events));
     match LocalBackend::spawn(args.command, move |event| sender.send(event)) {
         Ok(backend) => *slot.borrow_mut() = Some(backend),
         Err(err) => {
