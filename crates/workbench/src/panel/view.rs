@@ -30,6 +30,7 @@ use crate::{
         references_view::references_panel,
     },
     window_tab::WindowTabData,
+    workflows::may_be_offered,
 };
 use app_types::focus::DragContent;
 use settings::{LapceConfig, color::LapceColor, icon::LapceIcons};
@@ -532,7 +533,7 @@ fn panel_picker(
             let tooltip = p.title();
             let icon = p.svg_name();
             let pages = window_tab_data.main_split.pages.clone();
-            let workflows = window_tab_data.workflows.workflows.clone();
+            let bridge = window_tab_data.bridge.clone();
             let is_active = {
                 let window_tab_data = window_tab_data.clone();
                 move || {
@@ -626,7 +627,7 @@ fn panel_picker(
                     s.padding(6.0).apply_if(
                         (p == PanelKind::Pages && !pages.may_have_pages())
                             || (p == PanelKind::Workflows
-                                && !workflows.may_be_offered()),
+                                && !may_be_offered(&bridge)),
                         |s| s.hide(),
                     )
                 })

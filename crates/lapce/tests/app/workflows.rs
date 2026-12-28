@@ -25,10 +25,16 @@ struct Bench {
 impl Bench {
     /// The tasks are shown.
     fn start() -> Self {
+        Self::with_services("agent,docs,workflow")
+    }
+
+    fn with_services(services: &str) -> Self {
         let fixture = Fixture::new();
         let folder = fixture.profile().join("workflow-world");
         std::fs::create_dir(&folder).unwrap();
         let fixture = fixture.settings(&settings(&[
+            "--services",
+            services,
             "--workflow",
             folder.to_str().expect("a path in UTF-8"),
         ]));
@@ -288,6 +294,15 @@ pub fn a_task_opens_its_page() {
             && has_node(o, "Label value=\"/tasks/SHOP-12\"")
             && has_node(o, "Heading \"Ports\"")
     });
+}
+
+pub fn a_page_of_a_project_without_pages_is_explained() {
+    let mut bench = Bench::with_services("agent,workflow");
+    bench.click("Button \"Open SHOP-12\"");
+    let outline = bench.lapce.wait_for("why, at the task", |o| {
+        in_group(o, "Task SHOP-12", "Label value=\"This project has no pages")
+    });
+    assert!(!has_node(&outline, "Tab \"/tasks/SHOP-12\""), "{outline}");
 }
 
 pub fn a_project_without_workflows_has_no_panel() {

@@ -231,6 +231,10 @@ pub const ALL: &[Test] = &[
         workflows::a_task_opens_its_page,
     ),
     Test::headless_only(
+        "workflows_a_page_of_a_project_without_pages_is_explained",
+        workflows::a_page_of_a_project_without_pages_is_explained,
+    ),
+    Test::headless_only(
         "workflows_a_project_without_workflows_has_no_panel",
         workflows::a_project_without_workflows_has_no_panel,
     ),
