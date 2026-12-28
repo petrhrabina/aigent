@@ -292,11 +292,6 @@ impl Workflows {
         }
     }
 
-    /// Whether there can be workflows here, as far as is known. Tracked.
-    pub fn may_be_offered(&self) -> bool {
-        self.host.is_set_up() && self.service.get() != Service::NotOffered
-    }
-
     /// Asks the bridge again after it has failed.
     pub(crate) fn retry(&self) {
         self.connect(self.host.is_set_up());

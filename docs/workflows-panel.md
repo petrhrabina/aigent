@@ -40,7 +40,9 @@ that repository only when the server runs at the time the bridge starts.
   error change as the bridge tells them. The time is counted each second while the panel is shown.
 - The filter takes tasks with all the words in the key, title or state. In the history it takes the
   key, the workflow and the title, among the runs that have been read.
-- A click on the name of a task or of a run opens its page.
+- A click on the name of a task or of a run opens its page in the centre, see [pages.md](pages.md). A
+  project without pages of its own, such as the repository the workflows work on, cannot show it: the
+  click says so at the task or run.
 
 ## What it does
 
