@@ -6,6 +6,7 @@ use floem::{
     accesskit::Role,
     peniko::Color,
     reactive::{SignalGet, SignalUpdate, SignalWith},
+    taffy::FlexWrap,
     views::{Decorators, Label, Scroll, Stack},
 };
 
@@ -18,6 +19,9 @@ use crate::{
     theme::AgentTheme,
     threads::{ThreadInfo, ThreadState},
 };
+
+/// The width a title has at least before the rest of its row goes under it.
+const TITLE: f32 = 130.0;
 
 pub(crate) fn thread_menu(
     cx: &Cx,
@@ -156,8 +160,9 @@ fn row(info: ThreadInfo, cx: &Cx) -> AnyView {
             },
         )
         .style(move |s| {
+            // In a narrow column what is after it goes under it.
             s.flex_grow(1.0)
-                .flex_basis(0.0)
+                .flex_basis(TITLE)
                 .min_width(0.0)
                 .justify_start()
                 .text_ellipsis()
@@ -187,10 +192,13 @@ fn row(info: ThreadInfo, cx: &Cx) -> AnyView {
         let data = data.clone();
         small("Archive", Box::new(move || data.archive_thread(&cwd, &id)))
     };
+    let about = Stack::horizontal()
+        .children((time, rename, archive))
+        .style(|s| s.flex_row().items_center().flex_shrink(0.0).gap(4.0));
     let active = data.active;
     let row_theme = theme.clone();
     Stack::horizontal()
-        .children((sign, open, time, rename, archive))
+        .children((sign, open, about))
         .accessible_role(Role::Group)
         .accessible_label(format!("{title} ({word})"))
         .style(move |s| {
@@ -198,6 +206,7 @@ fn row(info: ThreadInfo, cx: &Cx) -> AnyView {
             let is_active =
                 active.get().id.with(|id| *id == Some(thread.id.clone()));
             s.flex_row()
+                .flex_wrap(FlexWrap::Wrap)
                 .items_center()
                 .width_full()
                 .min_width(0.0)

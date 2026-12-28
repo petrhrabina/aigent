@@ -39,6 +39,9 @@ struct Control {
     bottom: f64,
     /// The whole of it.
     width: f64,
+    /// It is in a row that scrolls sideways when there is no room: the tabs of the editors, and a
+    /// tree, whose rows are as wide as the widest one.
+    scrolls: bool,
 }
 
 fn role_of(node: &str) -> &str {
@@ -51,9 +54,15 @@ fn controls(outline: &str) -> Vec<Control> {
     let depth = |line: &str| line.len() - line.trim_start().len();
     let mut around: Vec<(usize, [f64; 4])> = Vec::new();
     let mut found = Vec::new();
+    // The depth of the row of tabs or the tree the line is in.
+    let mut sideways: Option<usize> = None;
     for (at, line) in lines.iter().enumerate() {
         let node = line.trim_start();
         around.retain(|(of, _)| *of < depth(line));
+        sideways = sideways.filter(|of| *of < depth(line));
+        if matches!(role_of(node), "TabList" | "Tree") {
+            sideways = sideways.or(Some(depth(line)));
+        }
         let Some((x, y, width, height)) = bounds(node) else {
             continue;
         };
@@ -82,10 +91,25 @@ fn controls(outline: &str) -> Vec<Control> {
                 right: shown[2],
                 bottom: shown[3],
                 width,
+                scrolls: sideways.is_some(),
             });
         }
     }
     found
+}
+
+/// The buttons of the agent's column whose text has no room to be read.
+fn squeezed(outline: &str) -> Vec<String> {
+    let nodes = subtree(outline, "Group \"Agent\"").unwrap_or_default();
+    let is_text = |node: &str| {
+        node.starts_with("Label value=\"") && !node.starts_with("Label value=\"\"")
+    };
+    let pairs = nodes.windows(2);
+    pairs
+        .filter(|pair| role_of(pair[0]) == "Button" && is_text(pair[1]))
+        .filter(|pair| bounds(pair[1]).is_some_and(|(_, _, width, _)| width < 5.0))
+        .map(|pair| format!("no room: {}", pair[0]))
+        .collect()
 }
 
 /// What is wrong with how the controls of `outline` lie.
@@ -93,11 +117,9 @@ fn faults(outline: &str) -> Vec<String> {
     let mut controls = controls(outline);
     // It floats over the end of the transcript.
     controls.retain(|of| of.name != "Button \"Jump to Latest\"");
-    let mut faults = Vec::new();
+    let mut faults: Vec<String> = squeezed(outline);
     for (at, one) in controls.iter().enumerate() {
-        // Rows of a tree are as wide as the widest one and scroll.
-        let scrolls = one.name.starts_with("TreeItem");
-        if !scrolls && one.right - one.left < one.width - 1.0 {
+        if !one.scrolls && one.right - one.left < one.width - 1.0 {
             faults.push(format!("cut: {}", one.name));
         }
         for other in &controls[at + 1..] {
@@ -205,7 +227,7 @@ pub fn nothing_is_cut_or_covered_at_any_width() {
 
 pub fn nothing_is_cut_or_covered_in_a_light_theme_with_larger_text() {
     lies_well(
-        "[core]\ncolor-theme = \"Lapce Light\"\n[ui]\nfont-size = 17\n",
+        "[core]\ncolor-theme = \"Lapce Light\"\n[ui]\nfont-size = 20\n",
         1.3,
     );
 }
