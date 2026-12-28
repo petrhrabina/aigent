@@ -14,7 +14,7 @@ output. Any ACP agent works; the default is `claude-agent-acp`, the ACP adapter 
 | The messages | `agent` | `AgentRequest` (panel to agent) and `AgentEvent` (agent to panel): plain serializable data. |
 | The transport | `rpc` | `ProxyNotification::AgentRequest` and `CoreNotification::AgentEvent` carry them between the app and the proxy. |
 | The owner of the agent | `proxy` (`agent.rs`) | `AgentHost`: one `agent::LocalBackend` per workspace. It starts the agent's process and forwards its events. |
-| The protocol | `acp` | The ACP client: process, pipes, JSON-RPC. |
+| The protocol | `acp` | The ACP client: sessions, turns, permissions. The process, its pipes and JSON-RPC are the crate `jsonrpc`'s. |
 
 The agent's process belongs to the proxy, like a terminal's shell.
 

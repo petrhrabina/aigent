@@ -1,6 +1,6 @@
 [package]
 name         = "bridge"
-description  = "The protocol between Aigent and the bridge, the process that runs what Rust cannot"
+description  = "The protocol between Aigent and the bridge, the process that runs what Rust cannot, and the client that runs it"
 version      = { workspace = true }
 edition      = { workspace = true }
 license      = { workspace = true }
@@ -12,5 +12,26 @@ publish      = { workspace = true }
 path    = "src/bridge.rs"
 doctest = false
 
+[features]
+# Builds the fake bridge (`bridge::fake_bridge` and the `fake_bridge` binary) that tests use
+# in place of the real one. Never enabled in normal builds.
+test-support = []
+
+[dependencies]
+acp               = { workspace = true }
+crossbeam-channel = { workspace = true }
+jsonrpc           = { workspace = true }
+serde             = { workspace = true, features = ["derive"] }
+serde_json        = { workspace = true }
+tracing           = { workspace = true }
+
 [dev-dependencies]
-serde_json = { workspace = true }
+# Turns `test-support` on for this crate's own tests, so that a plain
+# `cargo test -p bridge` builds the fake bridge too.
+bridge   = { path = ".", features = ["test-support"] }
+tempfile = { workspace = true }
+
+[[bin]]
+name              = "fake_bridge"
+path              = "src/bin/fake_bridge.rs"
+required-features = ["test-support"]

@@ -57,6 +57,7 @@ use crate::{
     about::AboutData,
     agent::AgentData,
     alert::AlertBoxData,
+    bridge::{BridgeData, TITLE as BRIDGE},
     code_action::{CodeActionData, CodeActionStatus},
     file_explorer::data::FileExplorerData,
     global_search::GlobalSearchData,
@@ -156,6 +157,8 @@ pub struct WindowTabData {
     pub source_control: SourceControlData,
     /// The Agent panel: the chat with the coding agent of the workspace.
     pub agent: AgentData,
+    /// The process that does what Aigent cannot do in Rust.
+    pub(crate) bridge: BridgeData,
     pub rename: RenameData,
     pub global_search: GlobalSearchData,
     pub call_hierarchy_data: CallHierarchyData,
@@ -407,6 +410,7 @@ impl WindowTabData {
         let source_control =
             SourceControlData::new(cx, main_split.editors, common.clone());
         let agent = AgentData::new(cx, main_split.editors, common.clone());
+        let bridge = BridgeData::new(common.clone());
         let file_explorer =
             FileExplorerData::new(cx, main_split.editors, common.clone());
 
@@ -568,6 +572,7 @@ impl WindowTabData {
             code_lens: cx.create_rw_signal(None),
             source_control,
             agent,
+            bridge,
             plugin,
             rename,
             global_search,
@@ -1279,6 +1284,9 @@ impl WindowTabData {
             }
             AgentStop => {
                 self.agent.stop_turn();
+            }
+            ShowBridgeStatus => {
+                self.show_bridge_status();
             }
             ToggleTerminalVisual => {
                 self.toggle_panel_visual(PanelKind::Terminal);
@@ -2095,6 +2103,9 @@ impl WindowTabData {
             }
             CoreNotification::AgentEvent { event } => {
                 self.agent.handle_event(event.clone());
+            }
+            CoreNotification::BridgeEvent { event } => {
+                self.bridge.handle_event(event.clone());
             }
             CoreNotification::TerminalLaunchFailed { term_id, error } => {
                 self.terminal.launch_failed(term_id, error);
@@ -3069,6 +3080,26 @@ impl WindowTabData {
                 action: Rc::new(discard),
             }],
         );
+    }
+
+    /// Shows what the bridge is and offers. It is started when it does not run.
+    fn show_bridge_status(&self) {
+        let tab = self.clone();
+        self.bridge.introduce(move |info| match info {
+            Ok(info) => tab.show_message(
+                BRIDGE,
+                &ShowMessageParams {
+                    typ: lsp_types::MessageType::INFO,
+                    message: format!(
+                        "{} {} runs and offers: {}",
+                        info.server.name,
+                        info.server.version,
+                        info.services.join(", ")
+                    ),
+                },
+            ),
+            Err(err) => tab.common.show_error(BRIDGE, err.message),
+        });
     }
 
     fn show_message(&self, title: &str, message: &ShowMessageParams) {

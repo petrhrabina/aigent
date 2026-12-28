@@ -33,8 +33,8 @@ use common::CommonData;
 use editor::{editors::Editors, text_input::TextInputBuilder};
 use keypress::KeyPressFocus;
 use settings::{
-    DropdownInfo, LapceConfig, agent::AgentConfig, color::LapceColor,
-    core::CoreConfig, editor::EditorConfig, icon::LapceIcons,
+    DropdownInfo, LapceConfig, agent::AgentConfig, bridge::BridgeConfig,
+    color::LapceColor, core::CoreConfig, editor::EditorConfig, icon::LapceIcons,
     terminal::TerminalConfig, ui::UIConfig,
 };
 use ui::{
@@ -184,6 +184,12 @@ impl SettingsData {
                     &AgentConfig::FIELDS[..],
                     &AgentConfig::DESCS[..],
                     into_settings_map(&config.agent),
+                ),
+                (
+                    "Bridge",
+                    &BridgeConfig::FIELDS[..],
+                    &BridgeConfig::DESCS[..],
+                    into_settings_map(&config.bridge),
                 ),
             ] {
                 let pos = cx.create_rw_signal(Point::new(0.0, item_height_accum));

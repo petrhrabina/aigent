@@ -8,6 +8,7 @@ use std::{
 };
 
 use agent::AgentEvent;
+use bridge::Event as BridgeEvent;
 use crossbeam_channel::{Receiver, Sender};
 use lsp_types::{
     CancelParams, CompletionResponse, LogMessageParams, MessageType, ProgressParams,
@@ -127,6 +128,11 @@ pub enum CoreNotification {
     /// order they happened.
     AgentEvent {
         event: AgentEvent,
+    },
+    /// Something came from the bridge of the workspace: an answer, a notification or its end.
+    /// The events come in the order they happened.
+    BridgeEvent {
+        event: BridgeEvent,
     },
     RunInTerminal {
         config: RunDebugConfig,
@@ -381,6 +387,11 @@ impl CoreRpcHandler {
     /// Tells the Agent panel what the agent of the workspace did.
     pub fn agent_event(&self, event: AgentEvent) {
         self.notification(CoreNotification::AgentEvent { event });
+    }
+
+    /// Tells the app what came from the bridge of the workspace.
+    pub fn bridge_event(&self, event: BridgeEvent) {
+        self.notification(CoreNotification::BridgeEvent { event });
     }
 
     pub fn terminal_launch_failed(&self, term_id: TermId, error: String) {

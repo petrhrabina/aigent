@@ -16,6 +16,7 @@ path = "src/lapce.rs"
 [dependencies]
 # The fake agent of the UI tests: only with `test-support`.
 acp                = { workspace = true, optional = true }
+bridge             = { workspace = true, optional = true }
 anyhow             = { workspace = true }
 backtrace          = { workspace = true }
 chrono             = { workspace = true }
@@ -70,8 +71,9 @@ portable       = ["language/portable"]
 # floem's MCP automation server, started by `--automation`.
 automation     = ["dep:floem_mcp"]
 # Builds Lapce's app headless, for its integration tests.
-# It also builds `lapce_fake_agent`, the agent the tests of the Agent panel run.
-test-support   = ["db/test-support", "editor/test-support", "dep:acp", "acp/test-support"]
+# It also builds `lapce_fake_agent`, the agent the tests of the Agent panel run, and
+# `lapce_fake_bridge`.
+test-support   = ["db/test-support", "editor/test-support", "dep:acp", "acp/test-support", "dep:bridge", "bridge/test-support"]
 vendored-fonts = []
 
 [dev-dependencies]
@@ -100,6 +102,12 @@ path = "src/bin/aigent.rs"
 [[bin]]
 name              = "lapce_fake_agent"
 path              = "src/bin/lapce_fake_agent.rs"
+required-features = ["test-support"]
+
+# The same for the fake bridge of the `bridge` crate.
+[[bin]]
+name              = "lapce_fake_bridge"
+path              = "src/bin/lapce_fake_bridge.rs"
 required-features = ["test-support"]
 
 [[test]]

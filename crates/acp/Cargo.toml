@@ -17,12 +17,12 @@ test-support = []
 
 [dependencies]
 crossbeam-channel = { workspace = true }
+jsonrpc           = { workspace = true }
 parking_lot       = { workspace = true }
 serde             = { workspace = true, features = ["derive"] }
 serde_json        = { workspace = true }
 thiserror         = { workspace = true }
 tracing           = { workspace = true }
-libc              = "0.2"
 
 [dev-dependencies]
 # Turns `test-support` on for this crate's own tests and examples, so that a

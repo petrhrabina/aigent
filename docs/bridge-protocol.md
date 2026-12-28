@@ -21,7 +21,7 @@ example of the same method adds a word (`agent.update.plan.json`).
 - Only protocol messages go to stdout. The log goes to stderr, Aigent logs each line as WARN.
 - The process ends when its stdin closes. After a grace period it is killed with its process group.
 - Unknown fields are ignored. An unknown method is answered with error `-32601`, an unknown
-  notification is logged and dropped.
+  notification, and one with other fields than here, is logged and dropped.
 - Names of fields are camelCase. A time is a string in ISO 8601 in UTC. A path is absolute.
 - A request may take as long as it needs, the side that answers keeps reading meanwhile.
 
@@ -37,7 +37,8 @@ example of the same method adds a word (`agent.update.plan.json`).
 
 The response is `{ protocolVersion, server: { name, version }, services }`. `services` is a list of
 the names below that the process offers for this workspace. Aigent hides what is not offered. When
-the versions differ, Aigent stops the process and tells the user.
+the versions differ, Aigent stops the process and tells the user. No other request is sent before the
+response.
 
 ## Errors
 
@@ -168,3 +169,36 @@ A run lives in the server of Builders and outlives the window. The bridge connec
   `running`, `done`, `failed`, `cancelled` or `interrupted`.
 - `Step` is `{ id, name, state, startedAt?, finishedAt?, costUsd?, error? }`, `state` is also `waiting`.
 - `Draft` is `{ id, title, message, approved, sentAt? }`.
+
+## In Aigent
+
+| Piece | Where | Job |
+| --- | --- | --- |
+| The messages | `crates/bridge`: `agent`, `docs`, `workflow`, `Initialize`, `Notification` | A request is a struct of its parameters. It implements `Method`, which has the name and the type of the result. |
+| The process | `bridge::Client` | Starts the bridge for the first request, introduces Aigent, checks the version, and starts it again for the first request after it ended. |
+| Its owner | `proxy` (`bridge.rs`) | One client per window tab, closed with it. It decides the folder and what `~` means. |
+| The transport | `rpc` | `ProxyNotification::BridgeRequest` and `CoreNotification::BridgeEvent`. Answers and notifications take one way, so they come in the order the bridge sent them. |
+| The app's end | `workbench` (`bridge.rs`) | `BridgeData::request` sends a request and calls a function with the answer, `BridgeData::handle_event` gets the notifications. |
+
+The command "Show Bridge Status" starts the bridge and shows its name, version and services. Aigent
+does not answer requests of the bridge yet and refuses them with `-32601`. When the bridge ends
+unexpectedly, the requests on their way fail and Aigent shows a message.
+
+```toml
+[bridge]
+# The program to start. A name is looked up in PATH; a path may start with ~. Empty, which is the
+# default, means that the bridge is not set up.
+command = "bun"
+# Its arguments; one may start with ~.
+args = ["~/code/ade/builders/packages/bridge/src/main.ts"]
+
+# Environment variables added to those Aigent has.
+[bridge.env]
+# KEY = "VALUE"
+```
+
+A change takes effect the next time the bridge is started. An application started from the macOS Dock
+has a short `PATH`: give `command` the full path of the program there.
+
+The tests never start the real bridge. They run a fake one (`bridge::fake_bridge`, built as
+`fake_bridge` and `lapce_fake_bridge` by the feature `test-support`) that answers with the examples.
