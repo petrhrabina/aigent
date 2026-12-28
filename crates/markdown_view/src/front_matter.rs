@@ -57,5 +57,6 @@ pub(crate) fn front_matter_table(metadata: &Metadata) -> Option<Table> {
         alignments: vec![Alignment::None; 2],
         header: TableRow::default(),
         rows,
+        footer: Vec::new(),
     })
 }

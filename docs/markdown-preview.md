@@ -129,6 +129,35 @@ it looks the same and Markdown between the tags is rendered:
 A tag that HTML does not have (`Vec<String>`) stays as text. An `id` or `name` can be the target of a
 link. An element without a closing tag ends with the Markdown block it is in.
 
+## Pages made of components
+
+A page can also be given as a tree of blocks with Markdown in their texts, the blocks of
+`docs/render` in the bridge protocol. `markdown::page(&[PageBlock])` makes the same `Document` of
+it as `markdown::parse` does of source, so `markdown_view_with_scroll` shows it, and headings,
+anchors and links work across its blocks. No part of the application does this yet;
+`cargo run -p markdown_view --example preview -- --page` shows one.
+
+| `PageBlock` | Shown as |
+| --- | --- |
+| `Markdown` | What the Markdown says. |
+| `Table` | A table with a header and a footer; a cell can span columns and have an alignment of its own. |
+| `List` | A list whose items can have blocks under their text. |
+| `Tree` | Folders and files, with the notes in a column of their own. |
+| `Details` | A section that folds, as `<details>`. |
+| `Chart` | Bars or lines with an axis, labels and a legend. Pointing at a label writes its values out above the plot. |
+| `Action` | A button. |
+| `Unknown` | A note with the name of the block. |
+
+- A cell, a summary, a note and the text of an item are a line: `# 1` in one is no heading.
+- A value of a chart that is not finite is missing. Bars start at zero. Lines do too, unless the
+  values are far from it and close to each other.
+- `MarkdownTheme::series` has the colours of eight series, chosen for light and dark surfaces so that
+  neighbours differ also for the colour blind. Further series are grey.
+- A click on an action calls `MarkdownCallbacks::on_action` with the `Action` and an `ActionReply`.
+  The button is busy until the host calls `ActionReply::finish`, whose error is shown under it, or
+  drops the reply, as when the user says no to `Action::confirm`. The host asks that question.
+- The state of an action outlives a change of the page around it.
+
 ## What is not supported
 
 - `style` and `class` attributes, and links inside a `summary`: a click on

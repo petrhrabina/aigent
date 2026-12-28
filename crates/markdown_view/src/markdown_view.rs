@@ -22,6 +22,9 @@
 //! [`BlockKey`]), so typing in the source rebuilds only the edited block and
 //! does not render diagrams again.
 //!
+//! A document made of components ([`markdown::page`]) is shown by the same
+//! views. Its actions are buttons that call [`MarkdownCallbacks::on_action`].
+//!
 //! # Selection and copying
 //!
 //! Text can be selected by dragging inside one text view, that is inside one
@@ -32,8 +35,12 @@
 //! copy button for their whole content. Copied text is the text as shown,
 //! without Markdown syntax.
 
+mod action;
+mod action_state;
 mod blocks;
 mod callbacks;
+mod chart;
+mod chart_scale;
 mod code;
 mod column;
 mod ctx;
@@ -49,6 +56,7 @@ mod styled;
 mod table;
 mod text;
 mod theme;
+mod tree;
 
 #[cfg(test)]
 mod tests;
@@ -66,9 +74,10 @@ use blocks::block_view;
 use column::{BlockColumn, BlockItem};
 use ctx::{Ctx, Env};
 
+pub use action_state::ActionReply;
 pub use callbacks::{
-    CodeHighlighter, CopyHandler, ImageLoader, ImageSource, LinkHandler,
-    MarkdownCallbacks,
+    ActionHandler, CodeHighlighter, CopyHandler, ImageLoader, ImageSource,
+    LinkHandler, MarkdownCallbacks,
 };
 pub use inline::{
     InlineImage, InlineStyle, InlineText, LinkAction, LinkSpan, Segment, StyledRun,

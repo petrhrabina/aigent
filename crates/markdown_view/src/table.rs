@@ -43,7 +43,8 @@ pub(crate) fn table_view(
                 .or_else(|| grid.alignments.get(placed.column).copied())
                 .and_then(text_alignment);
             let header = placed.header;
-            let kind = if header {
+            let is_strong = header || placed.footer;
+            let kind = if is_strong {
                 TextKind::TableHeader
             } else {
                 TextKind::TableCell(env.tone)
@@ -79,7 +80,7 @@ pub(crate) fn table_view(
                         .border_right(1.0)
                         .border_bottom(1.0)
                         .border_color(theme.table_border)
-                        .apply_if(header, |s| {
+                        .apply_if(is_strong, |s| {
                             s.background(theme.table_header_background)
                         })
                 })

@@ -49,6 +49,10 @@ pub(crate) enum TextKind {
     DimCode,
     /// Small dim text (the language of a code block).
     Caption,
+    /// The title of a chart.
+    ChartTitle,
+    /// A note next to a file in a tree.
+    Note,
     /// The name of a file above its code.
     FileName,
 }
@@ -144,6 +148,12 @@ fn base(theme: &MarkdownTheme, kind: TextKind) -> Base {
             size: theme.font_size * 0.8,
             color: theme.dim_text,
             wrap: Wrap::None,
+            ..body
+        },
+        TextKind::ChartTitle => Base { bold: true, ..body },
+        TextKind::Note => Base {
+            color: theme.dim_text,
+            wrap: Wrap::Words,
             ..body
         },
         TextKind::FileName => Base {
