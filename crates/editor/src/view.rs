@@ -341,7 +341,12 @@ pub fn editor_view(
     }
     .on_cleanup(move || focus_targets.unregister(&target, id))
     .class(EditorViewClass)
-    .style(move |s| editor_style(config, doc, s).focusable())
+    // After Tab has moved the focus, floem gives it only to what Tab can reach.
+    .style(move |s| {
+        editor_style(config, doc, s)
+            .focusable()
+            .apply_if(is_active.get(), |s| s.keyboard_navigable())
+    })
 }
 
 impl EditorView {

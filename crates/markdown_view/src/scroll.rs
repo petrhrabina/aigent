@@ -53,6 +53,9 @@ struct Registry {
     last_offset: f64,
     /// Where to stay until the user scrolls.
     held: Option<ScrollPlace>,
+    /// The block at the top of the view when the document was replaced, and how much of it was
+    /// above the view: it stays there until the user scrolls.
+    kept: Option<(BlockKey, f64)>,
 }
 
 struct Inner {
@@ -114,7 +117,7 @@ impl MarkdownScroll {
     /// the view. Returns `false` when the line cannot be located (the
     /// document is empty or not laid out yet).
     pub fn scroll_to_line(&self, line: usize) -> bool {
-        self.inner.registry.borrow_mut().held = None;
+        self.inner.registry.borrow_mut().let_go();
         let Some(offset) = self.offset_of_line(line) else {
             tracing::debug!(line, "markdown scroll: line has no position yet");
             return false;
@@ -159,7 +162,7 @@ impl MarkdownScroll {
     pub(crate) fn keep_place(&self) {
         let held = self.inner.registry.borrow().held.clone();
         let offset = match held {
-            None => return,
+            None => self.inner.registry.borrow().offset_of_kept(),
             Some(ScrollPlace::Offset(offset)) => Some(offset),
             Some(ScrollPlace::Line(line)) => self.offset_of_line(line),
             Some(ScrollPlace::Anchor(fragment)) => self
@@ -317,6 +320,10 @@ impl MarkdownScroll {
     /// Records the document that is shown and the keys of its blocks.
     pub(crate) fn set_document(&self, document: Rc<Document>, keys: Vec<BlockKey>) {
         let mut registry = self.inner.registry.borrow_mut();
+        let kept = registry.at_top(&keys);
+        if kept.is_some() {
+            registry.kept = kept;
+        }
         registry.document = Some(document);
         registry.keys = keys;
     }
@@ -367,7 +374,7 @@ impl MarkdownScroll {
             self.inner.first_visible_line.set(line);
         }
         if !programmatic {
-            self.inner.registry.borrow_mut().held = None;
+            self.inner.registry.borrow_mut().let_go();
         }
         if !programmatic
             && self.inner.user_scrolled_line.get_untracked() != Some(line)
@@ -378,6 +385,32 @@ impl MarkdownScroll {
 }
 
 impl Registry {
+    /// The first block that shows and is among `keys` too, with how much of it is above the
+    /// view. None at the start of the document, where what is new is to be seen.
+    fn at_top(&self, keys: &[BlockKey]) -> Option<(BlockKey, f64)> {
+        if !self.owns_scroll || self.last_offset <= 0.5 {
+            return None;
+        }
+        self.keys.iter().find_map(|key| {
+            let rect = rect_in(*self.views.get(key)?, self.content)?;
+            let shows = rect.y1 > self.last_offset && keys.contains(key);
+            shows.then_some((*key, self.last_offset - rect.y0))
+        })
+    }
+
+    /// Where the view has to be scrolled to for the block that is kept in its place.
+    fn offset_of_kept(&self) -> Option<f64> {
+        let (key, above) = self.kept?;
+        let rect = rect_in(*self.views.get(&key)?, self.content)?;
+        Some((rect.y0 + above).max(0.0))
+    }
+
+    /// No place is held any more.
+    fn let_go(&mut self) {
+        self.held = None;
+        self.kept = None;
+    }
+
     /// Whether a scroll event now is the result of a scroll request.
     fn take_programmatic(&mut self) -> bool {
         {

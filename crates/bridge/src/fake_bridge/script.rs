@@ -263,7 +263,20 @@ impl Agent {
     }
 
     fn threads(&self, params: &Value) -> Value {
-        let state = self.lock();
+        let mut state = self.lock();
+        // One that was started elsewhere since is in the file only.
+        for thread in self
+            .file
+            .as_deref()
+            .map(Stored::read)
+            .unwrap_or_default()
+            .threads
+        {
+            if find(&mut state, &thread.id).is_none() {
+                state.stored.threads.push(thread);
+            }
+        }
+        let state = &*state;
         let threads: Vec<Value> = state
             .stored
             .threads

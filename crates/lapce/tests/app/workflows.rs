@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use bridge::fake_workflow::{ASKED, TELL};
+use bridge::fake_workflow::{ANSWERS, ASKED, TELL};
 use serde_json::{Value, json};
 
 use crate::driver::{Fixture, Lapce, find_node, has_node, subtree, test_bound};
@@ -17,21 +17,31 @@ use crate::driver::{Fixture, Lapce, find_node, has_node, subtree, test_bound};
 const FAKE_BRIDGE: &str = env!("CARGO_BIN_EXE_lapce_fake_bridge");
 
 /// Aigent with the panel shown, and the folder the test shares with the fake bridge.
-struct Bench {
-    lapce: Lapce,
-    folder: PathBuf,
+pub struct Bench {
+    pub lapce: Lapce,
+    pub folder: PathBuf,
 }
 
 impl Bench {
     /// The tasks are shown.
-    fn start() -> Self {
+    pub fn start() -> Self {
         Self::with_services("agent,docs,workflow")
     }
 
-    fn with_services(services: &str) -> Self {
+    pub fn with_services(services: &str) -> Self {
+        let mut bench = Self::before_the_tasks(services, &json!({}));
+        bench
+            .lapce
+            .wait_for("the tasks", |o| has_node(o, "Group \"Task SHOP-13\""));
+        bench
+    }
+
+    /// The panel is shown and has asked for the tasks. `answers` are what the bridge answers.
+    pub fn before_the_tasks(services: &str, answers: &Value) -> Self {
         let fixture = Fixture::new();
         let folder = fixture.profile().join("workflow-world");
         std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join(ANSWERS), answers.to_string()).unwrap();
         let fixture = fixture.settings(&settings(&[
             "--services",
             services,
@@ -41,12 +51,16 @@ impl Bench {
         let mut lapce = Lapce::start(fixture);
         lapce.settle();
         lapce.run_command("Toggle Workflows Focus");
-        lapce.wait_for("the tasks", |o| has_node(o, "Group \"Task SHOP-13\""));
         Self { lapce, folder }
     }
 
+    /// What the bridge answers from now on, by the method.
+    pub fn answer(&self, answers: &Value) {
+        std::fs::write(self.folder.join(ANSWERS), answers.to_string()).unwrap();
+    }
+
     /// Makes the bridge send a notification.
-    fn tell(&self, method: &str, params: Value) {
+    pub fn tell(&self, method: &str, params: Value) {
         let mut file = OpenOptions::new()
             .create(true)
             .append(true)
@@ -57,7 +71,7 @@ impl Bench {
     }
 
     /// The parameters of the requests of `method`.
-    fn asked(&self, method: &str) -> Vec<Value> {
+    pub fn asked(&self, method: &str) -> Vec<Value> {
         let text = std::fs::read_to_string(self.folder.join(ASKED)).unwrap();
         text.lines()
             .map(|line| serde_json::from_str::<Value>(line).unwrap())
@@ -66,15 +80,28 @@ impl Bench {
             .collect()
     }
 
-    fn click(&mut self, node: &str) {
+    pub fn wait_until_asked(&mut self, method: &str) {
+        let (asked, name) = (self.folder.join(ASKED), format!("\"{method}\""));
+        self.lapce.wait_until(method, move || {
+            let text = std::fs::read_to_string(&asked).unwrap_or_default();
+            text.contains(&name)
+        });
+    }
+
+    pub fn click(&mut self, node: &str) {
         self.lapce.scroll_into_view(node);
         self.lapce.click_node(node);
         self.lapce.settle();
     }
 
     /// Starts Review for SHOP-12 through its form and the question.
-    fn start_a_run(&mut self) {
+    pub fn start_a_run(&mut self) {
         self.click("Button \"Runs of SHOP-12\"");
+        self.start_a_run_of_an_open_task();
+    }
+
+    /// The same when the runs of the task are shown already.
+    pub fn start_a_run_of_an_open_task(&mut self) {
         self.click("Button \"Start a workflow for SHOP-12\"");
         self.click("Button \"Model Opus\"");
         self.click("Button \"Effort High\"");
@@ -96,14 +123,14 @@ fn settings(args: &[&str]) -> String {
 }
 
 /// Whether `node` is in the group named `group`.
-fn in_group(outline: &str, group: &str, node: &str) -> bool {
+pub fn in_group(outline: &str, group: &str, node: &str) -> bool {
     subtree(outline, &format!("Group \"{group}\"")).is_some_and(|nodes| {
         nodes.iter().any(|line| line.trim_start().starts_with(node))
     })
 }
 
 /// The run the fake bridge starts.
-fn run(state: &str) -> Value {
+pub fn run(state: &str) -> Value {
     json!({
         "id": "run-9", "workflow": "review", "task": "SHOP-12", "state": state,
         "startedAt": "2026-07-01T10:00:00.000Z", "route": "/tasks/SHOP-12/runs/9",

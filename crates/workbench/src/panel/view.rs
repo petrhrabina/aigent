@@ -35,7 +35,7 @@ use crate::{
 use app_types::focus::DragContent;
 use settings::{LapceConfig, color::LapceColor, icon::LapceIcons};
 use ui::{
-    focus_target::{FocusTarget, focus_target_view},
+    focus_target::{FocusTarget, focus_target_view, page_focus_scope},
     keyed_stack::keyed_stack,
     widgets::{clickable_icon_base, clickable_icon_with_state},
 };
@@ -499,7 +499,14 @@ fn panel_view(
                 Role::Group,
                 move || kind.title().to_string(),
             )
-            .style(|s| s.size_full())
+            .style(move |s| {
+                let s = s.size_full();
+                if kind == PanelKind::Workflows {
+                    page_focus_scope(s)
+                } else {
+                    s
+                }
+            })
         },
     )
     .style(move |s| {

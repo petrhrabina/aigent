@@ -2501,7 +2501,7 @@ impl WindowTabData {
     }
 
     /// Whether every key goes to Lapce while floem's focus is in `target`: an editor view or a
-    /// terminal, not a single-line input.
+    /// terminal, not an input, which Tab leaves.
     pub fn takes_every_key(&self, target: &FocusTarget) -> bool {
         match target {
             FocusTarget::Editor(id) => ![
@@ -2510,6 +2510,8 @@ impl WindowTabData {
                 self.global_search.editor.id(),
                 self.plugin.available.query_editor.id(),
                 self.workflows.filter.id(),
+                self.agent.editor.id(),
+                self.agent.title_editor.id(),
             ]
             .contains(id),
             FocusTarget::Terminal(_) => true,

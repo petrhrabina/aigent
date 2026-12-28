@@ -330,8 +330,11 @@ impl WindowData {
             return end();
         };
         let agents = match working {
-            1 => "An agent still works or waits for you".to_string(),
-            many => format!("{many} agents still work or wait for you"),
+            1 => "An agent still works or waits for you. It would be stopped."
+                .to_string(),
+            many => format!(
+                "{many} agents still work or wait for you. They would be stopped."
+            ),
         };
         let asked = tab.alert_data.active;
         let agree = AlertButton {
@@ -341,8 +344,7 @@ impl WindowData {
                 end();
             }),
         };
-        let message = format!("{agents}. They would be stopped.");
-        tab.show_alert(question.to_string(), message, vec![agree]);
+        tab.show_alert(question.to_string(), agents, vec![agree]);
     }
 
     /// Closes the window tabs of the project at `path`, in whichever window, and takes it off the

@@ -249,6 +249,10 @@ impl KeyPressFocus for AgentData {
             CommandKind::Edit(EditCommand::InsertTab) if self.panel.on_tab() => {
                 CommandExecuted::Yes
             }
+            // Else it goes to the next control, as in a form: a message has no use for a tab.
+            CommandKind::Edit(EditCommand::InsertTab | EditCommand::OutdentLine) => {
+                CommandExecuted::No
+            }
             CommandKind::Edit(EditCommand::ClipboardPaste)
                 if self.panel.renaming.with_untracked(Option::is_none)
                     && self.paste_image() =>

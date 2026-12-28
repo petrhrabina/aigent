@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// The folder of another project of the fixture.
-fn folder(fixture: &Fixture, name: &str) -> PathBuf {
+pub fn folder(fixture: &Fixture, name: &str) -> PathBuf {
     fixture.profile().join("projects").join(name)
 }
 
@@ -25,7 +25,7 @@ fn store(fixture: &Fixture) -> PathBuf {
 
 /// Stores the projects as a session before did: the workspace, `one`, `two` and `gone`, whose
 /// folder is not there.
-fn with_projects(fixture: Fixture) -> Fixture {
+pub fn with_projects(fixture: Fixture) -> Fixture {
     let mut projects = vec![json!({ "path": fixture.workspace() })];
     for name in ["one", "two", "gone"] {
         let path = folder(&fixture, name);
@@ -46,7 +46,7 @@ fn stored_projects(fixture: &Fixture) -> Value {
 }
 
 /// The app with those projects and a thread in each but the last.
-fn started() -> Lapce {
+pub fn started() -> Lapce {
     let fixture = threads::fixture(|fixture| {
         Stored::default()
             .thread(fixture.workspace(), "here", "a thread here")
@@ -63,7 +63,7 @@ fn started() -> Lapce {
 }
 
 /// How many bridges and how many window tabs, each with a proxy, there are.
-fn running(lapce: &Lapce) -> (usize, usize) {
+pub fn running(lapce: &Lapce) -> (usize, usize) {
     let bridges = logged(lapce.fixture.profile())
         .matches("bridge: started")
         .count();
@@ -79,7 +79,7 @@ fn running(lapce: &Lapce) -> (usize, usize) {
 }
 
 /// The names of the rows from the top, without what is in the parentheses.
-fn listed(lapce: &mut Lapce) -> Vec<String> {
+pub fn listed(lapce: &mut Lapce) -> Vec<String> {
     let outline = lapce.snapshot();
     let rows = nodes(&outline).filter_map(|node| {
         let name = node.strip_prefix("TreeItem \"")?.split('"').next()?;
@@ -88,7 +88,7 @@ fn listed(lapce: &mut Lapce) -> Vec<String> {
     rows.collect()
 }
 
-fn workspace_name(lapce: &Lapce) -> String {
+pub fn workspace_name(lapce: &Lapce) -> String {
     let name = lapce.fixture.workspace().file_name().unwrap();
     name.to_string_lossy().into_owned()
 }

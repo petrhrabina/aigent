@@ -49,7 +49,7 @@ use language::{
 use markdown_view::{MarkdownCallbacks, MarkdownTheme, markdown_snippet};
 use settings::{LapceConfig, color::LapceColor};
 use ui::{
-    focus_target::{FocusTarget, focus_target_view},
+    focus_target::{FocusTarget, focus_target_view, page_focus_scope},
     pointer::{capture_pointer, offset_state},
     viewport::OnViewport,
 };
@@ -80,7 +80,8 @@ pub fn agent_column(window_tab_data: Rc<WindowTabData>) -> impl View {
         Role::Group,
         || "Agent".to_string(),
     )
-    .style(|s| s.size_full());
+    // Tab goes through the column and not on to what is beside it.
+    .style(|s| page_focus_scope(s.size_full()));
     Stack::new()
         .children((content, resize_handle(panel.clone(), current_width, config)))
         .on_event_stop(listener::LayoutChanged, move |_, e| {
@@ -539,7 +540,7 @@ fn message_editor(agent: &AgentData) -> impl View + use<> {
     let scroll = Scroll::new({
         let message =
             editor_view(editor.get_untracked(), debug_breakline, is_active)
-                .style(|s| s.flex_grow(1.0))
+                .style(|s| s.flex_grow(1.0).keyboard_navigable())
                 .semantics(|node| node.set_label("Message the agent"));
         editor
             .get_untracked()

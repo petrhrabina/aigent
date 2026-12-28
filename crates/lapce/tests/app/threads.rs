@@ -23,9 +23,11 @@ pub fn fixture(stored: impl FnOnce(&Fixture) -> Stored) -> Fixture {
     let file = fixture.profile().join("threads.json");
     stored(&fixture).write(&file);
     let settings = format!(
-        "[bridge]\ncommand = '{FAKE_BRIDGE}'\nargs = ['--agent', '{}', '--log', '{}']\n",
+        "[bridge]\ncommand = '{FAKE_BRIDGE}'\n\
+         args = ['--agent', '{}', '--log', '{}', '--workflow', '{}']\n",
         file.display(),
         log(&fixture).display(),
+        fixture.profile().display(),
     );
     fixture.settings(&settings)
 }

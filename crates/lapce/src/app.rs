@@ -1,6 +1,9 @@
 use crate::viewport::OnViewport;
 use floem::style::CustomStylable;
-use floem::ui_events::pointer::PointerButton;
+use floem::ui_events::{
+    keyboard::{Key, KeyboardEvent, Modifiers, NamedKey},
+    pointer::PointerButton,
+};
 use std::{
     cell::Cell,
     io::{BufReader, IsTerminal, Read, Write},
@@ -20,7 +23,7 @@ use clap::Parser;
 use floem::{
     IntoView, ParentView, View,
     accesskit::{Role, Toggled},
-    event::{EventPropagation, listener},
+    event::{EventCallbackConfig, EventPropagation, Phases, listener},
     menu::Menu,
     peniko::kurbo::{Point, Rect, Size},
     prelude::SignalTrack,
@@ -201,6 +204,18 @@ pub struct AppData {
     pub plugin_paths: Arc<Vec<PathBuf>>,
     /// The projects, which all windows show.
     pub projects: ProjectsData,
+}
+
+fn is_tab(event: &KeyboardEvent) -> bool {
+    event.key == Key::Named(NamedKey::Tab)
+        && (event.modifiers - Modifiers::SHIFT).is_empty()
+}
+
+/// Whether floem clicks what has the focus with this key.
+fn clicks(event: &KeyboardEvent) -> bool {
+    let is_space = matches!(&event.key, Key::Character(text) if text == " ");
+    event.modifiers.is_empty()
+        && (is_space || event.key == Key::Named(NamedKey::Enter))
 }
 
 impl AppData {
@@ -730,6 +745,15 @@ impl AppData {
             });
         }
         let pocket_before = Cell::new(false);
+        // Tab has moved floem's focus last, and the user has written nothing since.
+        let tabbed = Rc::new(Cell::new(false));
+        let (tabbed_before, tabbed_pointer) = (tabbed.clone(), tabbed.clone());
+        // It has gone to a control beside the input of a panel.
+        let at_control = Rc::new(Cell::new(false));
+        let at_control_key = at_control.clone();
+        let before = EventCallbackConfig {
+            phases: Phases::CAPTURE,
+        };
         let requested = Cell::new(None::<floem::ViewId>);
         let last_target = Cell::new(None::<floem::ViewId>);
         let last_focused = Cell::new(None::<floem::ViewId>);
@@ -738,6 +762,10 @@ impl AppData {
         view.window_scale(move || window_scale.get())
             .style(|s| s.focusable())
             .on_event_stop(listener::KeyDown, move |cx, key_event| {
+                // The keys of a control Tab went to are not for the input beside it.
+                if at_control_key.get() && (clicks(key_event) || is_tab(key_event)) {
+                    return;
+                }
                 // floem's default for a key (Tab and Alt+arrow focus moves, Enter and Space
                 // clicks) acts only where Lapce neither handles the key nor routes every key.
                 let handled = key_down_window_data.key_down(key_event);
@@ -755,6 +783,17 @@ impl AppData {
                 if handled || keys_to_lapce {
                     cx.prevent_default();
                 }
+            })
+            // Before what has the focus gets them: an input keeps its Tab for itself.
+            .on_event_with_config(listener::KeyDown, before, move |_, key_event| {
+                if !clicks(key_event) {
+                    tabbed_before.set(is_tab(key_event));
+                }
+                EventPropagation::Continue
+            })
+            .on_event_with_config(listener::PointerDown, before, move |_, _| {
+                tabbed_pointer.set(false);
+                EventPropagation::Continue
             })
             // Checked once each update has finished, so an input that asks for focus in the same
             // update as a change of target, before Lapce's focus has settled, keeps it.
@@ -787,6 +826,7 @@ impl AppData {
                     requested.set(None);
                 }
                 let previous = last_target.replace(Some(target));
+                at_control.set(false);
                 if window_state.is_focus_within(target.element_id()) {
                     requested.set(None);
                     pocket_before.set(false);
@@ -806,9 +846,18 @@ impl AppData {
                 let outside_targets =
                     focused != Some(view_id) && tab.is_some() && holder.is_none();
                 let nothing_focused = focused.is_none();
-                let pocket =
-                    !on_previous && !nothing_focused && (input || outside_targets);
-                let keep = pocket && !(changed && pocket_before.get());
+                // A control beside the input of a panel. After a click the keys go to the input
+                // again, but Tab has to get further than to the first one.
+                let on_control = tabbed.get()
+                    && holder.as_ref().is_some_and(|(held, view)| {
+                        matches!(held, FocusTarget::Panel(_) | FocusTarget::Agent)
+                            && focused != Some(*view)
+                    });
+                at_control.set(on_control);
+                let pocket = !nothing_focused
+                    && (on_control || !on_previous && (input || outside_targets));
+                let keep =
+                    pocket && (on_control || !(changed && pocket_before.get()));
                 pocket_before.set(keep);
                 if !keep && requested.get() != Some(target) {
                     requested.set(Some(target));

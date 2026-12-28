@@ -16,7 +16,7 @@ use floem::{
         kurbo::{Point, Rect, Size},
     },
     prelude::SignalTrack,
-    reactive::{Effect, ReadSignal, RwSignal, SignalGet, SignalWith},
+    reactive::{Effect, ReadSignal, RwSignal, SignalGet, SignalUpdate, SignalWith},
     text::{Attrs, AttrsList, FamilyOwned, FontWeight, TextLayout},
     ui_events::pointer::{PointerButton, PointerButtonEvent, PointerEvent},
     views::{
@@ -112,6 +112,7 @@ pub fn terminal_view(
 
     let proxy = terminal_panel_data.common.proxy.clone();
 
+    let has_focus = RwSignal::new(false);
     Effect::new(move |last| {
         let focus = terminal_panel_data.common.focus.get();
 
@@ -126,6 +127,7 @@ pub fn terminal_view(
 
         if last != Some(is_focused) {
             id.update_state(TerminalViewState::Focus(is_focused));
+            has_focus.set(is_focused);
         }
 
         is_focused
@@ -153,7 +155,11 @@ pub fn terminal_view(
         current_mouse_action: Default::default(),
     }
     .on_cleanup(move || focus_targets.unregister(&target, id))
-    .style(|s| s.focusable())
+    // After Tab has moved the focus, floem gives it only to what Tab can reach.
+    .style(move |s| {
+        s.focusable()
+            .apply_if(has_focus.get(), |s| s.keyboard_navigable())
+    })
 }
 
 impl TerminalView {

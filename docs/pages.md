@@ -29,10 +29,12 @@ project, also from its root. A route that does not exist is asked for, and the t
 ## In the tab
 
 - The bar has back, forward, the title and the route, the switch between what people read and what
-  agents get, a button to load the page again, and one that opens the source in an editor beside it.
+  agents get (the tab keeps it for the pages its links lead to), a button to load the page again, and one that opens the source in an editor beside it.
 - The page starts with its title and description. The rest of the front matter is a table folded
   under "Metadata"; for agents all of it is a table above the title, as in the file made for them.
-- When the page changes, only the blocks that differ are built again and the place stays.
+- When the page changes, only the blocks that differ are built again and the place stays: the block at
+  the top of the view is still there when what is above it has another height. At its start the page
+  stays at the start.
 - A page with problems lists them. A click on one opens the source at its line. When the page could not
   be built at all, the last version that could stays under them.
 - When the bridge cannot be started, refuses or has ended, the tab says why and what to do.

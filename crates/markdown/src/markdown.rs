@@ -26,13 +26,12 @@ mod tests;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 pub use link::{LinkTarget, classify_link};
-pub(crate) use model::plain_text;
 pub use model::{
     Action, AlertKind, Aligned, Alignment, Block, BlockKind, BlockQuote, Chart,
     ChartKind, ChartSeries, CodeBlock, Details, FootnoteDefinition, Heading, Image,
     Inline, Length, Link, List, ListItem, MermaidDiagram, Metadata, MetadataEntry,
     MetadataKind, MetadataValue, PlacedCell, SourceSpan, Table, TableCell, TableRow,
-    TextStyle, Tree, TreeNode, place_cells,
+    TextStyle, Tree, TreeNode, place_cells, plain_text,
 };
 
 pub use page::{PageBlock, PageCell, PageItem, PageNode, PageTable, page};

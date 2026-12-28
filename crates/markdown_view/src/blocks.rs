@@ -15,7 +15,7 @@ use floem::{
 };
 use markdown::{
     Aligned, Block, BlockKind, BlockQuote, Details, FootnoteDefinition, Heading,
-    Inline, Length, List, Metadata, Table,
+    Inline, Length, List, Metadata, Table, plain_text,
 };
 
 use crate::{
@@ -289,6 +289,10 @@ fn details_view(ctx: &Ctx, env: &Env, details: &Details) -> AnyView {
         at_top: true,
         ..env.clone()
     };
+    let name = match summary.first().map(|block| &block.kind) {
+        Some(BlockKind::Paragraph(text)) => plain_text(text),
+        _ => "Details".to_string(),
+    };
     let summary = if summary.is_empty() {
         // What browsers show for one without a summary.
         plain_text_view(ctx, InlineText::plain("Details"), TextKind::Body(env.tone))
@@ -320,6 +324,7 @@ fn details_view(ctx: &Ctx, env: &Env, details: &Details) -> AnyView {
         })
         .semantics(move |node| {
             node.set_role(accesskit::Role::DisclosureTriangle);
+            node.set_label(name.as_str());
             node.set_expanded(open.get());
         })
         .debug_name("MarkdownSummary");

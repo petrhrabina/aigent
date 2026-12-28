@@ -128,14 +128,17 @@ pub(super) fn more_button(
     config: Config,
     on_click: impl Fn() + 'static,
 ) -> Stack {
+    let text = Rc::new(text);
+    let name = text.clone();
     let button = text_button(
-        text,
-        "Show more",
+        move || text(),
+        "",
         Emphasis::Plain,
         is_busy,
         config,
         on_click,
-    );
+    )
+    .semantics(move |node| node.set_label(name()));
     Stack::new()
         .children(button)
         .style(move |s| s.padding(10.0).apply_if(!is_shown(), |s| s.hide()))
