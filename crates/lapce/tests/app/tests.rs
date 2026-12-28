@@ -2246,6 +2246,10 @@ pub const ALL: &[Test] = &[
         "pages_an_action_of_a_page_asks_first_and_tells_what_went_wrong",
         crate::pages::an_action_of_a_page_asks_first_and_tells_what_went_wrong,
     ),
+    Test::headless_only(
+        "pages_a_page_saves_a_comment_as_an_example",
+        crate::pages::a_page_saves_a_comment_as_an_example,
+    ),
     Test::both(
         "pages_the_pages_panel_is_a_tree_of_routes",
         crate::pages::the_pages_panel_is_a_tree_of_routes,
