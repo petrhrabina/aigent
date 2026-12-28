@@ -19,8 +19,6 @@ pub enum PanelKind {
     DocumentSymbol,
     References,
     Implementation,
-    /// The chat with a coding agent.
-    Agent,
 }
 
 impl PanelKind {
@@ -38,7 +36,6 @@ impl PanelKind {
             PanelKind::DocumentSymbol => "Document Symbol",
             PanelKind::References => "References",
             PanelKind::Implementation => "Implementation",
-            PanelKind::Agent => "Agent",
         }
     }
 
@@ -55,7 +52,6 @@ impl PanelKind {
             PanelKind::DocumentSymbol => LapceIcons::DOCUMENT_SYMBOL,
             PanelKind::References => LapceIcons::REFERENCES,
             PanelKind::Implementation => LapceIcons::IMPLEMENTATION,
-            PanelKind::Agent => LapceIcons::LIGHTBULB,
         }
     }
 
@@ -69,20 +65,21 @@ impl PanelKind {
         None
     }
 
+    /// Where the panel is until the user moves it: the files on the left, the terminal under the
+    /// centre and the rest on the right.
     pub fn default_position(&self) -> PanelPosition {
         match self {
-            PanelKind::Terminal => PanelPosition::BottomLeft,
             PanelKind::FileExplorer => PanelPosition::LeftTop,
-            PanelKind::SourceControl => PanelPosition::LeftTop,
-            PanelKind::Plugin => PanelPosition::LeftTop,
-            PanelKind::Search => PanelPosition::BottomLeft,
-            PanelKind::Problem => PanelPosition::BottomLeft,
-            PanelKind::Debug => PanelPosition::LeftTop,
-            PanelKind::CallHierarchy => PanelPosition::BottomLeft,
-            PanelKind::DocumentSymbol => PanelPosition::RightTop,
-            PanelKind::References => PanelPosition::BottomLeft,
-            PanelKind::Implementation => PanelPosition::BottomLeft,
-            PanelKind::Agent => PanelPosition::RightTop,
+            PanelKind::Terminal => PanelPosition::BottomLeft,
+            PanelKind::SourceControl
+            | PanelKind::Plugin
+            | PanelKind::Search
+            | PanelKind::Problem
+            | PanelKind::Debug
+            | PanelKind::CallHierarchy
+            | PanelKind::DocumentSymbol
+            | PanelKind::References
+            | PanelKind::Implementation => PanelPosition::RightTop,
         }
     }
 }

@@ -100,7 +100,10 @@ use crate::{
         PaletteStatus,
         item::{PaletteItem, PaletteItemContent},
     },
-    panel::{position::PanelContainerPosition, view::panel_container_view},
+    panel::{
+        agent_view::agent_column, columns::AgentPlace,
+        position::PanelContainerPosition, view::panel_container_view,
+    },
     plugin::{PluginData, plugin_info_view},
     settings::{settings_view, theme_color_settings_view},
     status::status,
@@ -111,6 +114,10 @@ use crate::{
     window_tab::{Focus, WindowMessage, WindowTabData},
     workspace::LapceWorkspace,
 };
+
+/// The size of a window until one is stored: the left panels, the agent's column and an editor
+/// have the widths they are given by default.
+const DEFAULT_WINDOW_SIZE: Size = Size::new(1280.0, 800.0);
 
 pub mod crash;
 mod grammars;
@@ -301,7 +308,7 @@ impl AppData {
                 })
             })
             .unwrap_or_else(|| {
-                self.default_window_config().size(Size::new(800.0, 600.0))
+                self.default_window_config().size(DEFAULT_WINDOW_SIZE)
             });
         let config = if cfg!(target_os = "macos")
             || self.config.get_untracked().core.custom_titlebar
@@ -399,7 +406,7 @@ impl AppData {
             // Use the last opened window's size and position as the default
             let (size, mut pos) = stored_window(&db)
                 .map(|i| (i.size, i.pos))
-                .unwrap_or_else(|| (Size::new(800.0, 600.0), Point::new(0.0, 0.0)));
+                .unwrap_or_else(|| (DEFAULT_WINDOW_SIZE, Point::new(0.0, 0.0)));
 
             for dir in dirs {
                 let info = WindowInfo {
@@ -465,7 +472,7 @@ impl AppData {
 
         if initial_windows == 0 {
             let mut info = stored_window(&db).unwrap_or_else(|| WindowInfo {
-                size: Size::new(800.0, 600.0),
+                size: DEFAULT_WINDOW_SIZE,
                 pos: Point::ZERO,
                 maximised: false,
                 tabs: TabsInfo {
@@ -2391,12 +2398,14 @@ fn main_split(window_tab_data: Rc<WindowTabData>) -> impl View {
 fn workbench(window_tab_data: Rc<WindowTabData>) -> impl View {
     let workbench_size = window_tab_data.common.workbench_size;
     let main_split_width = window_tab_data.main_split.width;
+    let columns = window_tab_data.panel.columns;
     Stack::new()
         .children((
             panel_container_view(
                 window_tab_data.clone(),
                 PanelContainerPosition::Left,
             ),
+            agent_column(window_tab_data.clone()),
             {
                 let window_tab_data = window_tab_data.clone();
                 Stack::new()
@@ -2417,7 +2426,15 @@ fn workbench(window_tab_data: Rc<WindowTabData>) -> impl View {
                             }
                         },
                     )
-                    .style(|s| s.flex_col().flex_grow(1.0f32))
+                    .style(move |s| {
+                        // The agent can have the place of the centre.
+                        let covered = columns.get().agent == AgentPlace::Centre;
+                        s.flex_col()
+                            .flex_grow(1.0f32)
+                            .flex_basis(0.0)
+                            .min_width(0.0)
+                            .apply_if(covered, |s| s.hide())
+                    })
             },
             panel_container_view(
                 window_tab_data.clone(),

@@ -9,8 +9,8 @@ use language::{buffer::rope_text::RopeText, cursor::CursorAffinity};
 use lapce::{editor::EditorData, window_tab::WindowTabData};
 
 use crate::{
-    driver::{Fixture, Lapce, bounds, nodes},
-    tests::{open_confirmed, read_first_tab, resized_window_layout, turn_wheel},
+    driver::{AGENT_WIDTH, Fixture, Lapce, bounds, nodes},
+    tests::{open_confirmed, read_first_tab, resize_beside_agent, turn_wheel},
 };
 
 const WRAPPED: &str = "[editor]\nwrap-style = \"editor-width\"\n";
@@ -32,7 +32,7 @@ pub fn wrapped_text_does_not_scroll_sideways() {
     open_confirmed(&mut lapce, "a.txt");
     let left = |lapce: &Lapce| in_editor(lapce, |e| e.viewport().get_untracked().x0);
     for width in (900..960).step_by(7).chain([700, 1200]) {
-        resized_window_layout(&mut lapce, width, 700);
+        resize_beside_agent(&mut lapce, width, 700);
         let before = left(&lapce);
         in_editor(&lapce, |editor| {
             editor.scroll_to().set(Some(Vec2::new(1000.0, 0.0)));
@@ -83,7 +83,7 @@ pub fn a_wrapped_commit_message_stays_in_its_box() {
     lapce.settle();
     let the_box = |lapce: &mut Lapce| {
         let outline = lapce.snapshot();
-        let of_message = |node: &&str| node.starts_with("MultilineTextInput");
+        let of_message = |node: &&str| node.starts_with("MultilineTextInput value=");
         nodes(&outline).find(of_message).and_then(bounds).unwrap()
     };
     let (x, y, w, h) = the_box(&mut lapce);
@@ -133,7 +133,7 @@ pub fn a_commit_message_higher_than_its_box_shows_its_caret() {
     lapce.open_source_control();
     lapce.settle();
     let outline = lapce.snapshot();
-    let of_message = |node: &&str| node.starts_with("MultilineTextInput");
+    let of_message = |node: &&str| node.starts_with("MultilineTextInput value=");
     let (x, y, w, h) = nodes(&outline).find(of_message).and_then(bounds).unwrap();
     lapce.click_at(x + w / 2.0, y + h / 2.0);
     lapce.settle();
@@ -159,7 +159,7 @@ pub fn a_letter_in_a_long_commit_message_lays_out_what_is_near_it() {
     lapce.open_source_control();
     lapce.settle();
     let outline = lapce.snapshot();
-    let of_message = |node: &&str| node.starts_with("MultilineTextInput");
+    let of_message = |node: &&str| node.starts_with("MultilineTextInput value=");
     let (x, y, w, h) = nodes(&outline).find(of_message).and_then(bounds).unwrap();
     lapce.click_at(x + w / 2.0, y + h / 2.0);
     lapce.settle();
@@ -202,7 +202,7 @@ pub fn a_letter_in_a_scrolled_commit_message_leaves_its_place() {
     lapce.open_source_control();
     lapce.settle();
     let outline = lapce.snapshot();
-    let of_message = |node: &&str| node.starts_with("MultilineTextInput");
+    let of_message = |node: &&str| node.starts_with("MultilineTextInput value=");
     let (x, y, w, h) = nodes(&outline).find(of_message).and_then(bounds).unwrap();
     let (x, y) = (x + w / 2.0, y + h / 2.0);
     lapce.click_at(x, y);
@@ -253,7 +253,7 @@ fn long_wrapped() -> Lapce {
         format!("{WRAPPED}scroll-beyond-last-line = false\nsticky-header = false\n");
     let mut lapce =
         Lapce::start(Fixture::new().file("a.txt", &text).settings(&settings));
-    resized_window_layout(&mut lapce, 1300, 800);
+    resize_beside_agent(&mut lapce, 1300, 800);
     open_confirmed(&mut lapce, "a.txt");
     lapce.settle();
     lapce
@@ -267,7 +267,7 @@ pub fn wrapped_text_is_as_high_as_the_rows_that_are_known() {
     };
     check(&lapce, "opened");
     for turn in 0..5 {
-        turn_wheel(&lapce, 600.0, 180.0, 0.0, -9.0);
+        turn_wheel(&lapce, 600.0 + AGENT_WIDTH, 180.0, 0.0, -9.0);
         lapce.settle();
         check(&lapce, &format!("wheel {turn}"));
     }
@@ -286,7 +286,7 @@ pub fn wrapped_text_is_as_high_as_the_rows_that_are_known() {
         check(&lapce, &format!("a letter on {line}"));
     }
     for (width, height) in [(900, 800), (1500, 600), (1500, 1100)] {
-        resized_window_layout(&mut lapce, width, height);
+        resize_beside_agent(&mut lapce, width, height);
         lapce.settle();
         check(&lapce, &format!("{width} by {height}"));
     }
@@ -296,7 +296,7 @@ pub fn a_scroll_through_rows_that_are_known_lays_nothing_out() {
     let mut lapce = long_wrapped();
     let mut layouts = |down: f32| {
         lapce.counts();
-        turn_wheel(&lapce, 600.0, 180.0, 0.0, down);
+        turn_wheel(&lapce, 600.0 + AGENT_WIDTH, 180.0, 0.0, down);
         lapce.settle();
         lapce.counts()["layouts"].as_u64().unwrap()
     };
@@ -373,7 +373,7 @@ fn type_in_prose(wrap_style: &str) {
         std::fs::write(&file, base.replacen("[editor]\n", &set, 1)).unwrap();
         read_first_tab(&lapce, |tab| tab.reload_config());
         for (width, height) in [(1300, 1600), (1300, 800), (340, 700)] {
-            resized_window_layout(&mut lapce, width, height);
+            resize_beside_agent(&mut lapce, width, height);
             for place in ["end", "middle"] {
                 in_editor(&lapce, move |editor| {
                     let doc = editor.doc();

@@ -12,7 +12,9 @@ pub use app_types::{
 use floem::{
     file::{FileDialog, FileInfo},
     peniko::kurbo::{Point, Rect, Vec2},
-    reactive::{Effect, Memo, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
+    reactive::{
+        Effect, Memo, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith, Trigger,
+    },
     ui_events::keyboard::Modifiers,
     views::editor::id::EditorId,
 };
@@ -238,6 +240,8 @@ pub struct MainSplitData {
     pub locations: RwSignal<im::Vector<EditorLocation>>,
     pub current_location: RwSignal<usize>,
     pub width: RwSignal<f64>,
+    /// Notified when a tab is opened, or shown because it is open already.
+    pub(crate) tab_opened: Trigger,
     pub code_lens: RwSignal<CodeLensData>,
     pub(crate) previews: PreviewState,
     pub common: Rc<CommonData>,
@@ -377,6 +381,7 @@ impl MainSplitData {
             locations,
             current_location,
             width: cx.create_rw_signal(0.0),
+            tab_opened: cx.create_trigger(),
             code_lens: cx.create_rw_signal(CodeLensData::new(common.clone())),
             common,
             references,
@@ -812,6 +817,7 @@ impl MainSplitData {
         ignore_unconfirmed: bool,
         same_editor_tab: bool,
     ) -> EditorTabChild {
+        self.tab_opened.notify();
         let config = self.common.config.get_untracked();
 
         let active_editor_tab_id = self.active_editor_tab.get_untracked();

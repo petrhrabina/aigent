@@ -19,10 +19,10 @@ use lapce::{
 };
 
 use crate::{
-    driver::{Fixture, Lapce, bounds, find_node},
+    driver::{AGENT_WIDTH, Fixture, Lapce, bounds, find_node},
     tests::{
-        drag, open_confirmed, read_first_tab, resized_window_layout, save,
-        turn_wheel, with_first_tab, write_from_outside,
+        drag, open_confirmed, read_first_tab, resize_beside_agent, save, turn_wheel,
+        with_first_tab, write_from_outside,
     },
 };
 
@@ -40,7 +40,7 @@ fn start(wrapped: bool) -> Lapce {
     let settings = format!("[editor]\nwrap-style = \"{style}\"\n");
     let fixture = Fixture::new().file("a.txt", &text()).settings(&settings);
     let mut lapce = Lapce::start(fixture.file("b.txt", &text()));
-    resized_window_layout(&mut lapce, 1300, 800);
+    resize_beside_agent(&mut lapce, 1300, 800);
     open_confirmed(&mut lapce, "a.txt");
     lapce.settle();
     lapce
@@ -175,7 +175,7 @@ fn over_each_change(wrapped: bool) {
     lapce.settle();
     wrong.check(&lapce, &before, 1, "another program's lines above");
     for width in [1000, 1130, 900, 1300] {
-        resized_window_layout(&mut lapce, width, 800);
+        resize_beside_agent(&mut lapce, width, 800);
         wrong.check_line(&lapce, &before, 1, &format!("{width} wide"));
     }
     wrong.check(&lapce, &before, 1, "as wide as before");
@@ -224,7 +224,7 @@ fn over_new_views(wrapped: bool) {
     }
     scroll_down(&mut lapce);
     let before = top(&lapce);
-    let text = lapce.node_bounds("MultilineTextInput");
+    let text = lapce.node_bounds("MultilineTextInput value=");
     for part in [0.95, 0.05] {
         let tab = lapce.node_bounds("Tab \"a.txt\"");
         drag(&mut lapce, tab, text, part);
@@ -376,7 +376,7 @@ fn with_prose(wrap_style: &str) -> Lapce {
     let settings = format!("[editor]\nwrap-style = \"{wrap_style}\"\n");
     let fixture = Fixture::new().file("a.txt", &prose()).settings(&settings);
     let mut lapce = Lapce::start(fixture);
-    resized_window_layout(&mut lapce, 1300, 800);
+    resize_beside_agent(&mut lapce, 1300, 800);
     lapce
 }
 
@@ -434,7 +434,7 @@ pub fn a_file_shown_beside_and_opened_at_a_line_shows_it() {
         .file("b.txt", "beside\n")
         .settings(settings);
     let mut lapce = Lapce::start(fixture);
-    resized_window_layout(&mut lapce, 1500, 800);
+    resize_beside_agent(&mut lapce, 1500, 800);
     for name in ["a.txt", "b.txt"] {
         open_confirmed(&mut lapce, name);
         lapce.settle();
@@ -469,7 +469,7 @@ fn out_after(
     let settings = "[editor]\nwrap-style = \"editor-width\"\n";
     let fixture = Fixture::new().file("a.txt", text).settings(settings);
     let mut lapce = Lapce::start(fixture);
-    resized_window_layout(&mut lapce, width, height);
+    resize_beside_agent(&mut lapce, width, height);
     open_confirmed(&mut lapce, "a.txt");
     lapce.focus_editor();
     lapce.settle();
@@ -520,7 +520,7 @@ fn jump_about(width: u32, height: u32) {
     let settings = "[editor]\nwrap-style = \"editor-width\"\n";
     let fixture = Fixture::new().file("a.txt", &prose()).settings(settings);
     let mut lapce = Lapce::start(fixture);
-    resized_window_layout(&mut lapce, width, height);
+    resize_beside_agent(&mut lapce, width, height);
     open_confirmed(&mut lapce, "a.txt");
     lapce.settle();
     let mut wrong = Vec::new();
@@ -573,7 +573,7 @@ pub fn the_first_line_stays_over_each_letter_above_it_at_many_places() {
         "[editor]\nwrap-style = \"editor-width\"\nsticky-header = false\n";
     let fixture = Fixture::new().file("a.txt", &text).settings(settings);
     let mut lapce = Lapce::start(fixture);
-    resized_window_layout(&mut lapce, 1300, 800);
+    resize_beside_agent(&mut lapce, 1300, 800);
     open_confirmed(&mut lapce, "a.txt");
     lapce.settle();
     let origin = read_first_tab(&lapce, |tab| {
@@ -604,7 +604,7 @@ pub fn the_first_line_stays_when_all_lines_are_laid_out_anew_twice() {
         "[editor]\nwrap-style = \"editor-width\"\nsticky-header = false\n";
     let fixture = Fixture::new().file("a.txt", &text).settings(settings);
     let mut lapce = Lapce::start(fixture);
-    resized_window_layout(&mut lapce, 1300, 800);
+    resize_beside_agent(&mut lapce, 1300, 800);
     open_confirmed(&mut lapce, "a.txt");
     lapce.settle();
     let origin = read_first_tab(&lapce, |tab| {
@@ -689,7 +689,7 @@ pub fn the_first_line_stays_when_a_line_right_above_it_is_laid_out() {
         "[editor]\nwrap-style = \"editor-width\"\nsticky-header = false\n";
     let fixture = Fixture::new().file("a.txt", &text).settings(settings);
     let mut lapce = Lapce::start(fixture);
-    resized_window_layout(&mut lapce, 1300, 800);
+    resize_beside_agent(&mut lapce, 1300, 800);
     open_confirmed(&mut lapce, "a.txt");
     lapce.settle();
     let mut wrong = Wrong::default();
@@ -721,7 +721,7 @@ pub fn another_file_in_an_editor_holds_its_own_first_line() {
         .file("a.txt", &text("a"))
         .file("b.txt", &text("b"));
     let mut lapce = Lapce::start(fixture);
-    resized_window_layout(&mut lapce, 1300, 800);
+    resize_beside_agent(&mut lapce, 1300, 800);
     let active = |lapce: &Lapce| {
         read_first_tab(lapce, |tab| {
             let editor = tab.main_split.active_editor.get_untracked().unwrap();
@@ -768,7 +768,7 @@ pub fn a_view_at_the_top_stays_there_when_it_is_split() {
     assert_eq!(first.line, "line 0 and");
     let mut wrong = Wrong::default();
     for height in [800, 700, 600, 500] {
-        resized_window_layout(&mut lapce, 1300, height);
+        resize_beside_agent(&mut lapce, 1300, height);
         wrong.check(&lapce, &first, 1, &format!("{height} high"));
         for direction in ["Horizontal", "Vertical"] {
             lapce.run_command(&format!("Split {direction}"));
@@ -792,7 +792,7 @@ pub fn letters_go_in_at_the_end_of_a_text_whose_lines_wrap() {
     let fixture = Fixture::new().file("a.txt", &text).settings(settings);
     let mut lapce = Lapce::start(fixture);
     for (width, height) in [(1300, 800), (900, 700), (1100, 700)] {
-        resized_window_layout(&mut lapce, width, height);
+        resize_beside_agent(&mut lapce, width, height);
         open_confirmed(&mut lapce, "a.txt");
         read_first_tab(&lapce, |tab| {
             let editor = &editors(tab)[0];
@@ -816,7 +816,7 @@ pub fn letters_go_in_at_the_end_of_a_text_whose_lines_wrap() {
 /// their rows then change what is in view.
 pub fn a_view_at_the_end_of_wrapped_text_is_split() {
     let mut lapce = start(true);
-    turn_wheel(&lapce, 600.0, 180.0, 0.0, -400.0);
+    turn_wheel(&lapce, 600.0 + AGENT_WIDTH, 180.0, 0.0, -400.0);
     lapce.settle();
     for panes in 2..6 {
         lapce.press_command_key("\\", &[]);

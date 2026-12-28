@@ -17,7 +17,12 @@ Co bylo při přestavbě Lapce na Aigent rozhodnuto bez uživatele, a proč. Co 
 
 ## Vzhled a chování
 
-- **Panel Agent je vpravo nahoře**, stejně jako v Zedu. Jde přesunout jako ostatní panely.
+- **Agent má vlastní sloupec** mezi levými panely a středem, na celou výšku. Terminál je jen pod středem. Agent proto není mezi panely (`PanelKind`), nejde přesunout, a má vlastní `Focus::Agent`.
+- **Agent se spustí, až uživatel klikne do zprávy**, ne když je sloupec vidět. Jinak by běžel v každém otevřeném okně. Zobrazení sloupce tlačítkem ho nespustí, maximalizace ano, protože zprávu zaměří.
+- **V úzkém okně ustupuje Agent.** Střed má nejméně 300, Agent 280, boční panely 150. Nejdřív se zužuje Agent, pak pravé a levé panely. Když to nestačí, Agent se skryje a po zaměření zprávy zakryje střed.
+- **Maximalizace Agenta končí, jakmile uživatel použije střed**, a neukládá se. Jinak by se soubor otevřel pod Agentem a psalo by se do neviditelného editoru.
+- **Starší uložené rozložení se jednou nahradí výchozím.** Pozná se podle čísla verze (`LAYOUT_VERSION`). Otevřené soubory, breakpointy a sbalené sekce zůstanou.
+- **Nové okno má 1280×800** místo 800×600, aby se do něj výchozí sloupce vešly. Uložená velikost okna platí dál.
 - **Agent se při ukončení aplikace jen požádá o konec.** Aplikace na něj nečeká.
 - **`.app` se podepisuje ad hoc**, tedy bez certifikátu. Pro vydání se zadá `CODESIGN_IDENTITY`.
 

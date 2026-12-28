@@ -32,6 +32,8 @@ pub enum FocusTarget {
     CodeAction,
     About,
     Alert,
+    /// The agent's column.
+    Agent,
     Panel(PanelKind),
     Terminal(TermId),
 }

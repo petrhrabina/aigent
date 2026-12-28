@@ -208,6 +208,16 @@ arguments = []
 environment = { ENV = "/dev/null" }
 "#;
 
+/// The width of the agent's column by default.
+pub const AGENT_WIDTH: f64 = 480.0;
+
+/// A button the right panels have by default, there while they are shown.
+const RIGHT_PANELS: &str = "Button \"Document Symbol\"";
+
+/// The window the profile has stored: beside the left panels, 250 wide, and the agent's column
+/// the editors have 550.
+pub const WINDOW: (f64, f64) = (800.0 + AGENT_WIDTH, 600.0);
+
 /// A workspace folder and a profile folder, both fresh, under the OS temp folder, and the start
 /// flags: `--offline` and `--disable-plugins` unless the test turns them off.
 #[derive(Clone)]
@@ -231,6 +241,7 @@ impl Fixture {
             opens: std::path::PathBuf::new(),
         };
         fixture.write_settings();
+        fixture.write_window();
         fixture
     }
 
@@ -269,6 +280,19 @@ impl Fixture {
     pub fn with_plugins(mut self) -> Fixture {
         self.flags.disable_plugins = false;
         self
+    }
+
+    /// Stores a window of [`WINDOW`]'s size as the last one.
+    fn write_window(&self) {
+        let db = self.profile.path().join("config/db");
+        std::fs::create_dir_all(&db).unwrap();
+        let window = json!({
+            "size": { "width": WINDOW.0, "height": WINDOW.1 },
+            "pos": { "x": 0.0, "y": 0.0 },
+            "maximised": false,
+            "tabs": { "active_tab": 0, "workspaces": [] },
+        });
+        std::fs::write(db.join("window"), window.to_string()).unwrap();
     }
 
     fn write_settings(&self) {
@@ -391,6 +415,8 @@ impl Lapce {
         let mut window = None;
         let (url, token) = match backend {
             Backend::Headless => {
+                // A headless window is not told its size, so the one before stored none.
+                fixture.write_window();
                 let (profile, workspace, flags, env) = (
                     fixture.profile().to_path_buf(),
                     fixture.workspace().join(&fixture.opens),
@@ -763,17 +789,35 @@ impl Lapce {
         self.mcp.call("type_text", json!({ "text": text })).unwrap();
     }
 
-    /// Clicks into the terminal panel: at the fixed 800x600 the bottom panel spans x 290 to
-    /// 800 and y 320 to 570.
+    /// Clicks into the terminal panel: in a window of [`WINDOW`] the bottom panel spans x 770 to
+    /// 1280 and y 320 to 570.
     pub fn focus_terminal(&mut self) {
-        self.click_at(550.0, 450.0);
+        let x = self.x_in_the_centre();
+        self.click_at(x, 450.0);
         self.settle();
     }
 
-    /// Clicks into the editor: at the fixed 800x600 it spans x 330 to 800 and y 90 to 275,
+    /// Clicks into the editor: in a window of [`WINDOW`] it spans x 810 to 1280 and y 90 to 275,
     /// above the bottom panel.
     pub fn focus_editor(&mut self) {
-        self.click_at(550.0, 180.0);
+        let x = self.x_in_the_centre();
+        self.click_at(x, 180.0);
+        self.settle();
+    }
+
+    /// Right of the editor's line numbers. It is
+    /// farther left while the right panels are shown.
+    fn x_in_the_centre(&mut self) -> f64 {
+        if has_node(&self.snapshot(), RIGHT_PANELS) {
+            850.0
+        } else {
+            550.0 + AGENT_WIDTH
+        }
+    }
+
+    /// Shows or hides the right panels by the status bar's button.
+    pub fn toggle_right_panels(&mut self) {
+        self.click_node("Button \"Toggle Right Panel\"");
         self.settle();
     }
 
@@ -901,37 +945,47 @@ impl Lapce {
         (&self.mcp.url, &self.mcp.token)
     }
 
-    /// Opens Source Control from the left panel's buttons.
+    /// Opens Source Control from the right panels' buttons.
     pub fn open_source_control(&mut self) {
         self.click_panel_switcher("Source Control");
-        self.wait_for("the explorer gives way to Source Control", |o| {
-            !has_node(o, "Label value=\"File Explorer\"")
-        });
-    }
-
-    /// Opens the File Explorer from the left panel's buttons.
-    pub fn open_file_explorer(&mut self) {
-        self.click_panel_switcher("File Explorer");
-        self.wait_for("the File Explorer shows", |o| {
-            has_node(o, "Label value=\"File Explorer\"")
+        self.wait_for("Source Control shows", |o| {
+            has_node(o, "Label value=\"Commit Message\"")
         });
     }
 
     /// Clicks the panel switcher's button for `panel` with the pointer. The status bar's
-    /// "Source Control" button is told apart by its value, the branch.
+    /// "Source Control" button is told apart by its value, the branch. The right panels are shown
+    /// first when it is one of them; the click is left out when that has shown `panel` itself.
     #[track_caller]
     pub fn click_panel_switcher(&mut self, panel: &str) {
-        let outline = self.snapshot();
-        let (x, y, w, h) = nodes(&outline)
-            .find(|n| {
-                n.starts_with(&format!("Button \"{panel}\""))
-                    && !n.contains(" value=")
-            })
+        let button = |outline: &str| {
+            nodes(outline)
+                .find(|n| {
+                    n.starts_with(&format!("Button \"{panel}\""))
+                        && !n.contains(" value=")
+                })
+                .map(str::to_string)
+        };
+        let mut outline = self.snapshot();
+        if button(&outline).is_none() {
+            self.toggle_right_panels();
+            outline = self.snapshot();
+            if button(&outline).is_some_and(|button| button.contains(" selected ")) {
+                return;
+            }
+        }
+        let (x, y, w, h) = button(&outline)
+            .as_deref()
             .and_then(bounds)
             .unwrap_or_else(|| {
                 panic!("no {panel} switcher button; outline:\n{outline}")
             });
-        self.click_at(x + w / 2.0, y + h / 2.0);
+        // The window's messages are over the buttons of the right panels.
+        let node = button(&outline).as_deref().and_then(node_id);
+        match node {
+            Some(node) if has_node(&outline, RIGHT_PANELS) => self.click(node),
+            _ => self.click_at(x + w / 2.0, y + h / 2.0),
+        }
     }
 
     /// The Lapce binary's process. Window backend only.

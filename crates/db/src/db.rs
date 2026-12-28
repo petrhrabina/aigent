@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 
 use app_types::{
     doc::DocInfo,
-    panel::{PanelOrder, kind::PanelKind},
+    panel::{PanelOrder, StoredPanelOrder, kind::PanelKind},
     session::WorkspaceInfo,
     window::{AppInfo, WindowInfo},
     workspace::LapceWorkspace,
@@ -245,7 +245,8 @@ impl LapceDb {
                 .join(workspace_folder_name(workspace))
                 .join(WORKSPACE_INFO),
         )?;
-        let info: WorkspaceInfo = serde_json::from_str(&info)?;
+        let mut info: WorkspaceInfo = serde_json::from_str(&info)?;
+        info.panel = info.panel.migrated();
         Ok(info)
     }
 
@@ -305,7 +306,8 @@ impl LapceDb {
 
     pub fn get_panel_orders(&self) -> Result<PanelOrder> {
         let panel_orders = std::fs::read_to_string(self.folder.join(PANEL_ORDERS))?;
-        let mut panel_orders: PanelOrder = serde_json::from_str(&panel_orders)?;
+        let stored: StoredPanelOrder = serde_json::from_str(&panel_orders)?;
+        let mut panel_orders = stored.into_order();
 
         use strum::IntoEnumIterator;
         for kind in PanelKind::iter() {
@@ -324,7 +326,8 @@ impl LapceDb {
     }
 
     fn insert_panel_orders(&self, order: &PanelOrder) -> Result<()> {
-        let info = serde_json::to_string_pretty(order)?;
+        let stored = StoredPanelOrder::new(order.clone());
+        let info = serde_json::to_string_pretty(&stored)?;
         std::fs::write(self.folder.join(PANEL_ORDERS), info)?;
         Ok(())
     }
@@ -411,12 +414,19 @@ fn doc_path_name(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use app_types::panel::{
-        default_panel_order, kind::PanelKind, position::PanelPosition,
+    use app_types::{
+        panel::{
+            AgentColumn, LAYOUT_VERSION, PanelInfo, PanelSection, PanelSize,
+            StoredPanelOrder, default_panel_order, kind::PanelKind,
+            position::PanelPosition,
+        },
+        workspace::LapceWorkspace,
     };
     use crossbeam_channel::unbounded;
 
-    use super::{LapceDb, PANEL_ORDERS};
+    use super::{
+        LapceDb, PANEL_ORDERS, WORKSPACE_INFO, stored, workspace_folder_name,
+    };
 
     /// A database in `folder` that saves nothing.
     fn db_in(folder: &std::path::Path) -> LapceDb {
@@ -431,31 +441,28 @@ mod tests {
     #[test]
     fn a_stored_panel_order_without_a_new_panel_gets_it_where_it_is_by_default() {
         let folder = tempfile::tempdir().unwrap();
-        // As a Lapce from before the Agent panel stored it, with a panel the user moved.
+        // As a version without the Problem panel stored it, with a panel the user moved.
         let mut stored = default_panel_order();
         for (_, panels) in stored.iter_mut() {
             panels.retain(|kind| {
-                !matches!(kind, PanelKind::Agent | PanelKind::Search)
+                !matches!(kind, PanelKind::Problem | PanelKind::FileExplorer)
             });
         }
         stored
             .entry(PanelPosition::RightTop)
             .or_default()
-            .push_front(PanelKind::Search);
-        let json = serde_json::to_string(&stored).unwrap();
-        assert!(!json.contains("Agent"), "{json}");
+            .push_front(PanelKind::FileExplorer);
+        let json = serde_json::to_string(&StoredPanelOrder::new(stored)).unwrap();
+        assert!(!json.contains("Problem"), "{json}");
         std::fs::write(folder.path().join(PANEL_ORDERS), json).unwrap();
 
         let order = db_in(folder.path()).get_panel_orders().unwrap();
         let right: Vec<PanelKind> =
             order[&PanelPosition::RightTop].iter().copied().collect();
+        assert_eq!(right.first(), Some(&PanelKind::FileExplorer));
         assert_eq!(
-            right,
-            [
-                PanelKind::Search,
-                PanelKind::DocumentSymbol,
-                PanelKind::Agent
-            ],
+            right.last(),
+            Some(&PanelKind::Problem),
             "the new panel comes last, after what was stored"
         );
         let all: usize = order.values().map(|panels| panels.len()).sum();
@@ -464,6 +471,108 @@ mod tests {
             .map(|panels| panels.len())
             .sum();
         assert_eq!(all, by_default, "each panel is there once");
+    }
+
+    /// The order of the panels as it was stored before the layout had a version: with the Agent
+    /// panel, which is no panel any more.
+    const ORDER_WITHOUT_VERSION: &str = r#"{
+        "RightTop": ["DocumentSymbol", "Agent"],
+        "BottomLeft": ["Terminal", "Search", "Problem"],
+        "LeftTop": ["Debug", "FileExplorer"]
+    }"#;
+
+    #[test]
+    fn a_panel_order_without_a_version_is_replaced_and_a_later_one_is_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let db = db_in(folder.path());
+        std::fs::write(folder.path().join(PANEL_ORDERS), ORDER_WITHOUT_VERSION)
+            .unwrap();
+        assert_eq!(db.get_panel_orders().unwrap(), default_panel_order());
+
+        let mut moved = default_panel_order();
+        moved[&PanelPosition::RightTop].retain(|kind| *kind != PanelKind::Search);
+        moved
+            .entry(PanelPosition::LeftBottom)
+            .or_default()
+            .push_back(PanelKind::Search);
+        db.insert_panel_orders(&moved).unwrap();
+        assert_eq!(db.get_panel_orders().unwrap(), moved);
+    }
+
+    /// What a version before the agent's column stored for a workspace.
+    fn workspace_without_a_layout_version() -> String {
+        format!(
+            r#"{{
+                "split": {{ "direction": "Vertical", "children": [] }},
+                "panel": {{
+                    "panels": {ORDER_WITHOUT_VERSION},
+                    "styles": {{
+                        "LeftTop": {{ "active": 1, "shown": false, "maximized": false }},
+                        "BottomLeft": {{ "active": 2, "shown": true, "maximized": true }},
+                        "RightTop": {{ "active": 1, "shown": true, "maximized": false }}
+                    }},
+                    "size": {{
+                        "left": 111.0, "left_split": 0.5,
+                        "bottom": 222.0, "bottom_split": 0.5,
+                        "right": 333.0, "right_split": 0.5
+                    }},
+                    "sections": {{ "FileExplorer": false }}
+                }},
+                "breakpoints": {{
+                    "/w/a.rs": []
+                }}
+            }}"#
+        )
+    }
+
+    #[test]
+    fn a_workspace_without_a_layout_version_loses_its_layout_only() {
+        let folder = tempfile::tempdir().unwrap();
+        let db = db_in(folder.path());
+        let workspace = LapceWorkspace::default();
+        let place = db.workspace_folder.join(workspace_folder_name(&workspace));
+        std::fs::create_dir_all(&place).unwrap();
+        std::fs::write(
+            place.join(WORKSPACE_INFO),
+            workspace_without_a_layout_version(),
+        )
+        .unwrap();
+
+        let mut info = db.get_workspace_info(&workspace).unwrap();
+        let default = PanelInfo::default();
+        assert_eq!(info.panel.version, LAYOUT_VERSION);
+        assert_eq!(info.panel.styles, default.styles);
+        assert_eq!(info.panel.size, default.size);
+        assert_eq!(info.panel.agent, default.agent);
+        assert_eq!(
+            info.panel.sections.get(&PanelSection::FileExplorer),
+            Some(&false),
+            "the folded sections stay"
+        );
+        assert_eq!(info.breakpoints.len(), 1, "and so does the rest");
+
+        // What the user sets after that stays.
+        info.panel.size = PanelSize {
+            left: 199.0,
+            ..PanelSize::default()
+        };
+        info.panel.agent = AgentColumn {
+            width: 612.0,
+            shown: false,
+        };
+        db.insert_workspace(&workspace, &info).unwrap();
+        let again = db.get_workspace_info(&workspace).unwrap();
+        assert_eq!(again.panel.size, info.panel.size);
+        assert_eq!(again.panel.agent, info.panel.agent);
+    }
+
+    #[test]
+    fn a_panel_order_that_cannot_be_read_is_not_used() {
+        let folder = tempfile::tempdir().unwrap();
+        let unknown = r#"{ "version": 1, "panels": { "LeftTop": ["Unknown"] } }"#;
+        std::fs::write(folder.path().join(PANEL_ORDERS), unknown).unwrap();
+        let order = db_in(folder.path()).get_panel_orders();
+        assert!(stored("the order of the panels", order).is_none());
     }
 
     #[test]

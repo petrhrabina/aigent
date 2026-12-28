@@ -7,6 +7,8 @@ pub enum Focus {
     CodeAction,
     Rename,
     AboutPopup,
+    /// The message in the agent's column.
+    Agent,
     Panel(PanelKind),
 }
 

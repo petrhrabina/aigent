@@ -48,7 +48,7 @@ use crate::{
     first_line::{Top, Wrong, top_of},
     tests::{
         drag, move_pointer, open_a_diff_editor, open_confirmed, read_first_tab,
-        resized_window_layout, turn_wheel, with_first_tab,
+        resize_beside_agent, turn_wheel, with_first_tab,
     },
 };
 
@@ -208,7 +208,7 @@ fn wrapped_diff() -> Fixture {
 
 fn open(fixture: Fixture, width: u32, height: u32) -> Lapce {
     let mut lapce = Lapce::start(fixture);
-    resized_window_layout(&mut lapce, width, height);
+    resize_beside_agent(&mut lapce, width, height);
     open_a_diff_editor(&mut lapce);
     lapce.wait_until_app("the changes come", |lapce| {
         diff_editor(lapce, |diff| !diff.right.kind.get_untracked().is_normal())
@@ -220,7 +220,7 @@ fn open(fixture: Fixture, width: u32, height: u32) -> Lapce {
 pub fn a_diffs_sides_stand_level_where_lines_wrap() {
     let mut lapce = open(wrapped_diff(), 1500, 1800);
     for width in [1500, 1100, 900] {
-        resized_window_layout(&mut lapce, width, 1800);
+        resize_beside_agent(&mut lapce, width, 1800);
         assert_level(&sides(&lapce), &format!("{width} wide"));
     }
 }
@@ -432,7 +432,7 @@ pub fn a_jump_above_the_first_line_in_view_leaves_the_sides_level() {
 
 pub fn a_jump_into_hidden_lines_out_of_view_goes_there() {
     let mut lapce = open_with_bars();
-    resized_window_layout(&mut lapce, 1500, 700);
+    resize_beside_agent(&mut lapce, 1500, 700);
     for line in [3, 57, 20] {
         put_caret(&mut lapce, line, 2);
         let sides = sides(&lapce);
@@ -684,7 +684,7 @@ fn stays_level_over_any_change(seed: u64) {
         let what = match random.below(8) {
             0 => {
                 let width = [1500, 1100, 900][random.below(3)];
-                resized_window_layout(&mut lapce, width, 700);
+                resize_beside_agent(&mut lapce, width, 700);
                 format!("{width} wide")
             }
             1 => {
@@ -955,7 +955,7 @@ pub fn a_diff_without_wrapped_lines_has_a_row_for_each() {
 
 pub fn a_find_in_hidden_lines_shows_them() {
     let mut lapce = open_with_bars();
-    resized_window_layout(&mut lapce, 1500, 700);
+    resize_beside_agent(&mut lapce, 1500, 700);
     put_caret(&mut lapce, 10, 0);
     diff_editor(&lapce, |diff| diff.right.common.find.set_find("line 20"));
     run(&mut lapce, CommandKind::Focus(FocusCommand::SearchForward));
@@ -1041,9 +1041,12 @@ fn assert_b_has_just_opened(lapce: &mut Lapce) {
 
 pub fn a_second_file_in_a_diffs_tab_opens_as_the_first_did() {
     let mut lapce = Lapce::start(two_changed_files());
-    resized_window_layout(&mut lapce, 1500, 1800);
-    let name = |name: &str| format!("Label value=\"{name}\"");
-    lapce.wait_for("the explorer lists a.txt", |o| has_node(o, &name("a.txt")));
+    // 350 of it are for Source Control.
+    resize_beside_agent(&mut lapce, 1850, 1800);
+    let name = |name: &str| format!("ListBoxOption \"{name}\"");
+    lapce.wait_for("the explorer lists a.txt", |o| {
+        has_node(o, "Label value=\"a.txt\"")
+    });
     lapce.open_source_control();
     lapce.wait_for("Source Control lists b.txt", |o| {
         has_node(o, &name("b.txt"))
@@ -1067,7 +1070,7 @@ pub fn a_second_file_in_a_diffs_tab_opens_as_the_first_did() {
 /// b.txt open in an editor, with its text there.
 pub fn b_is_open() -> Lapce {
     let mut lapce = Lapce::start(two_changed_files());
-    resized_window_layout(&mut lapce, 1500, 1800);
+    resize_beside_agent(&mut lapce, 1500, 1800);
     let label = "Label value=\"b.txt\"";
     lapce.wait_for("the explorer lists b.txt", |o| has_node(o, label));
     lapce.click_node(label);
@@ -1138,7 +1141,7 @@ fn changed_added_and_gone() -> Fixture {
 /// Opens the changes of `file`, by themselves or in the tab of those of a.txt.
 fn open_after_a(file: &str, after_a: bool) -> Lapce {
     let mut lapce = Lapce::start(changed_added_and_gone());
-    resized_window_layout(&mut lapce, 1100, 1100);
+    resize_beside_agent(&mut lapce, 1100, 1100);
     std::fs::remove_file(lapce.fixture.workspace().join("gone.txt")).unwrap();
     let label = "Label value=\"a.txt\"";
     lapce.wait_for("the explorer lists a.txt", |o| has_node(o, label));
@@ -1172,7 +1175,7 @@ fn assert_keeps_its_first_line(after_a: bool) {
     let first = first_lines_in_view(&lapce)[0].clone();
     assert!(first.is_some() && sides(&lapce).view[1].y0 > 0.0);
     for width in [1000, 900, 1100] {
-        resized_window_layout(&mut lapce, width, 1100);
+        resize_beside_agent(&mut lapce, width, 1100);
         assert_eq!(first_lines_in_view(&lapce)[0], first, "{width} wide");
     }
     edit_lines(&mut lapce, true, 2..2, "put in\n".repeat(8));
@@ -1208,7 +1211,7 @@ pub fn a_file_that_the_head_does_not_have_keeps_it_when_that_is_told_late() {
     lapce.settle();
     let first = first_lines_in_view(&lapce)[0].clone();
     assert!(first.is_some() && sides(&lapce).view[1].y0 > 0.0);
-    resized_window_layout(&mut lapce, 900, 1100);
+    resize_beside_agent(&mut lapce, 900, 1100);
     assert_eq!(first_lines_in_view(&lapce)[0], first);
 }
 
@@ -1253,7 +1256,7 @@ pub fn a_deleted_file_opens_at_the_top_after_another() {
 pub fn the_last_rows_are_reached_after_a_change_of_the_windows_height() {
     let text: String = (0..100).map(|n| format!("line {n}\n")).collect();
     let mut lapce = Lapce::start(Fixture::new().file("b.txt", &text));
-    resized_window_layout(&mut lapce, 1100, 1100);
+    resize_beside_agent(&mut lapce, 1100, 1100);
     let label = "Label value=\"b.txt\"";
     lapce.wait_for("the explorer lists b.txt", |o| has_node(o, label));
     lapce.click_node(label);
@@ -1262,7 +1265,7 @@ pub fn the_last_rows_are_reached_after_a_change_of_the_windows_height() {
     });
     lapce.settle();
     for height in [700, 1500, 1100, 600] {
-        resized_window_layout(&mut lapce, 1100, height);
+        resize_beside_agent(&mut lapce, 1100, height);
         let read = |lapce: &Lapce| {
             read_first_tab(lapce, |tab| {
                 let editor = tab.main_split.active_editor.get_untracked().unwrap();
@@ -1291,7 +1294,7 @@ pub fn the_last_rows_are_reached_after_a_change_of_the_windows_height() {
 pub fn a_higher_window_keeps_an_editors_first_line() {
     let text: String = (0..100).map(|n| format!("line {n}\n")).collect();
     let mut lapce = Lapce::start(Fixture::new().file("b.txt", &text));
-    resized_window_layout(&mut lapce, 1100, 700);
+    resize_beside_agent(&mut lapce, 1100, 700);
     open_confirmed(&mut lapce, "b.txt");
     lapce.wait_until_app("b.txt has its text", |lapce| {
         lapce.document_text("b.txt").is_some_and(|t| !t.is_empty())
@@ -1314,7 +1317,7 @@ pub fn a_higher_window_keeps_an_editors_first_line() {
     lapce.settle();
     assert_eq!(top(&lapce), 90.0);
     for (width, height) in [(1100, 1500), (1500, 700), (1100, 900), (1500, 1500)] {
-        resized_window_layout(&mut lapce, width, height);
+        resize_beside_agent(&mut lapce, width, height);
         assert_eq!(top(&lapce), 90.0, "{width} x {height}");
     }
 }
@@ -1324,7 +1327,7 @@ pub fn a_higher_window_keeps_an_editors_first_line() {
 pub fn an_editor_scrolls_to_its_end_after_the_bottom_panel_goes() {
     let text: String = (0..15).map(|n| format!("line {n}\n")).collect();
     let mut lapce = Lapce::start(Fixture::new().file("b.txt", &text));
-    resized_window_layout(&mut lapce, 1100, 800);
+    resize_beside_agent(&mut lapce, 1100, 800);
     open_confirmed(&mut lapce, "b.txt");
     lapce.wait_until_app("b.txt has its text", |lapce| {
         lapce.document_text("b.txt").is_some_and(|t| !t.is_empty())
@@ -1338,7 +1341,7 @@ pub fn an_editor_scrolls_to_its_end_after_the_bottom_panel_goes() {
         })
     };
     for height in [700, 800, 910, 1000] {
-        resized_window_layout(&mut lapce, 1100, height);
+        resize_beside_agent(&mut lapce, 1100, height);
         let low = view(&lapce).0.height();
         lapce.run_command("Toggle Bottom Panel");
         lapce.settle();
@@ -1359,7 +1362,7 @@ pub fn a_higher_window_keeps_the_first_line_of_a_diff_that_wraps_at_a_width() {
     let mut lapce = open_two_files_with(settings, &left, &right, 1100, 700);
     put_at_top(&mut lapce, 147, 0);
     assert_eq!(into_line(&lapce, 147, 0), 0.0);
-    resized_window_layout(&mut lapce, 1500, 1500);
+    resize_beside_agent(&mut lapce, 1500, 1500);
     assert_eq!(into_line(&lapce, 147, 0), 0.0);
     assert_scrolled_as_told(&mut lapce, "in a higher window");
 }
@@ -1430,7 +1433,7 @@ fn open_two_files_with(
     let fixture = Fixture::new().file("a.txt", left).file("b.txt", right);
     let fixture = fixture.settings(settings);
     let mut lapce = Lapce::start(fixture);
-    resized_window_layout(&mut lapce, width, height);
+    resize_beside_agent(&mut lapce, width, height);
     let label = "Label value=\"b.txt\"";
     lapce.wait_for("the explorer lists b.txt", |o| has_node(o, label));
     let root = lapce.fixture.workspace();
@@ -1494,7 +1497,7 @@ fn assert_scrolled_as_told(lapce: &mut Lapce, when: &str) {
     let outline = lapce.snapshot();
     let texts = outline
         .lines()
-        .filter(|line| line.contains("MultilineTextInput"));
+        .filter(|line| line.contains("MultilineTextInput value="));
     // The commit message is one too, to the left of both.
     let tops: Vec<f64> = texts
         .filter_map(bounds)
@@ -1854,7 +1857,7 @@ pub fn a_letter_in_a_diff_lays_out_no_line_far_away() {
     lapce.type_text("a");
     lapce.settle();
     assert!(!far_is_laid_out(&lapce)[1], "after a letter");
-    resized_window_layout(&mut lapce, 1000, 700);
+    resize_beside_agent(&mut lapce, 1000, 700);
     assert_eq!(far_is_laid_out(&lapce), [false; 2], "at another width");
     assert_level(&sides(&lapce), "at another width");
 }
@@ -2144,7 +2147,7 @@ pub fn a_zoomed_diff_keeps_its_first_line_at_another_width() {
         let before = into_line(&lapce, line, 0);
         assert!(before.abs() <= 0.5, "line {line} is at the top, {before}");
         for width in [1000, 1300] {
-            resized_window_layout(&mut lapce, width, 1100);
+            resize_beside_agent(&mut lapce, width, 1100);
             let off = into_line(&lapce, line, 0);
             assert!(off.abs() < 1.0, "line {line}, {width} wide: {off} px off");
         }
@@ -2154,12 +2157,12 @@ pub fn a_zoomed_diff_keeps_its_first_line_at_another_width() {
 pub fn a_zoomed_diff_does_not_drift_over_many_widths() {
     let mut lapce = zoomed();
     for (line, index) in [(61, 0), (74, 0), (88, 0), (74, 2)] {
-        resized_window_layout(&mut lapce, 1300, 1100);
+        resize_beside_agent(&mut lapce, 1300, 1100);
         put_at_top(&mut lapce, line, index);
         let there_and_back = (0..10).chain((0..10).rev());
         for step in there_and_back.cycle().take(40) {
             let width = 1300 - 31 * step;
-            resized_window_layout(&mut lapce, width, 1100);
+            resize_beside_agent(&mut lapce, width, 1100);
             // A line has as many rows or more in a narrower window.
             let off = into_line(&lapce, line, index);
             assert!(off.abs() < 1.0, "line {line}, {width} wide: {off} px off");
@@ -2174,10 +2177,10 @@ pub fn a_diff_goes_back_to_the_row_it_was_at_within_a_line() {
     let mut lapce = open_two_files(&left, &right, 900, 1100);
     put_at_top(&mut lapce, 74, 4);
     assert_eq!(into_line(&lapce, 74, 4), 0.0);
-    resized_window_layout(&mut lapce, 1500, 1100);
+    resize_beside_agent(&mut lapce, 1500, 1100);
     let first = first_lines_in_view(&lapce)[0].clone();
     assert!(first.is_some_and(|line| line.starts_with("line 74 ")));
-    resized_window_layout(&mut lapce, 900, 1100);
+    resize_beside_agent(&mut lapce, 900, 1100);
     assert_eq!(into_line(&lapce, 74, 4), 0.0);
 }
 
@@ -2197,7 +2200,7 @@ fn held_short_by_the_end() -> (Lapce, String) {
     let mut lapce = open_two_files_with(NO_ROOM_BELOW, &left, &right, 900, 1100);
     turn_the_wheel(&mut lapce, -1000.0);
     let narrow = first_line(&lapce);
-    resized_window_layout(&mut lapce, 1500, 1100);
+    resize_beside_agent(&mut lapce, 1500, 1100);
     assert_ne!(first_line(&lapce), narrow, "the end holds it short");
     (lapce, narrow)
 }
@@ -2266,14 +2269,14 @@ pub fn a_view_back_at_the_end_keeps_the_line_it_got() {
     assert_ne!(first_line(&lapce), first);
     turn_the_wheel(&mut lapce, -1000.0);
     assert_eq!(first_line(&lapce), first, "at the end again");
-    resized_window_layout(&mut lapce, 900, 1100);
+    resize_beside_agent(&mut lapce, 900, 1100);
     assert_eq!(first_line(&lapce), first, "narrow again");
 }
 
 /// As a panel that opens and closes makes it.
 pub fn a_view_held_short_goes_back_with_the_width() {
     let (mut lapce, narrow) = held_short_by_the_end();
-    resized_window_layout(&mut lapce, 900, 1100);
+    resize_beside_agent(&mut lapce, 900, 1100);
     assert_eq!(first_line(&lapce), narrow);
 }
 
@@ -2286,7 +2289,7 @@ pub fn a_view_held_short_stays_as_a_bar_opens() {
     let mut lapce = open_two_files_with(NO_ROOM_BELOW, &left, &right, 900, 1100);
     turn_the_wheel(&mut lapce, -1000.0);
     let narrow = first_line(&lapce);
-    resized_window_layout(&mut lapce, 1500, 1100);
+    resize_beside_agent(&mut lapce, 1500, 1100);
     let (first, top) = (first_line(&lapce), sides(&lapce).view[1].y0);
     assert_ne!(first, narrow, "the end holds it short");
     let bars = hidden_lines(&lapce).len();
@@ -2313,7 +2316,7 @@ pub fn a_view_within_a_row_stays_within_it() {
     assert_eq!(into_line(&lapce, 74, 0), 7.0);
     edit_lines(&mut lapce, true, 20..20, "put in\n".repeat(3));
     assert_eq!(into_line(&lapce, 77, 0), 7.0);
-    resized_window_layout(&mut lapce, 900, 1100);
+    resize_beside_agent(&mut lapce, 900, 1100);
     assert_eq!(into_line(&lapce, 77, 0), 7.0);
 }
 
@@ -2443,7 +2446,7 @@ fn assert_opens_at_the_difference(when_open: fn(&EditorData)) {
     let fixture = Fixture::new().file("a.txt", "was\n").file("b.txt", "now\n");
     let fixture = fixture.file("c.txt", &left).file("d.txt", &right);
     let mut lapce = Lapce::start(fixture);
-    resized_window_layout(&mut lapce, 1100, 700);
+    resize_beside_agent(&mut lapce, 1100, 700);
     open_loaded_files(&mut lapce, ["a.txt", "b.txt"], |_| {});
     open_loaded_files(&mut lapce, ["c.txt", "d.txt"], when_open);
     assert_three_rows_above_the_first_difference(&lapce);
@@ -2470,7 +2473,7 @@ pub fn a_diff_after_another_one_opens_at_the_difference() {
     let [c, d] = first_difference_under_digits(1500);
     let fixture = Fixture::new().file("a.txt", &a).file("b.txt", &b);
     let mut lapce = Lapce::start(fixture.file("c.txt", &c).file("d.txt", &d));
-    resized_window_layout(&mut lapce, 1100, 700);
+    resize_beside_agent(&mut lapce, 1100, 700);
     open_loaded_files(&mut lapce, ["a.txt", "b.txt"], |_| {});
     assert_three_rows_above_the_first_difference(&lapce);
     open_loaded_files(&mut lapce, ["c.txt", "d.txt"], |_| {});
@@ -2483,7 +2486,7 @@ pub fn a_caret_put_before_the_changes_come_is_in_view_after_them() {
     let fixture = Fixture::new().file("a.txt", "was\n").file("b.txt", "now\n");
     let fixture = fixture.file("c.txt", &left).file("d.txt", &right);
     let mut lapce = Lapce::start(fixture);
-    resized_window_layout(&mut lapce, 1100, 700);
+    resize_beside_agent(&mut lapce, 1100, 700);
     open_loaded_files(&mut lapce, ["a.txt", "b.txt"], |_| {});
     open_loaded_files(&mut lapce, ["c.txt", "d.txt"], |editor| {
         let offset = editor.editor.offset_of_line(50);
@@ -2501,7 +2504,7 @@ pub fn a_diff_first_seen_after_its_changes_came_opens_at_the_difference() {
     let [left, right] = first_difference_far_down();
     let fixture = Fixture::new().file("a.txt", &left).file("b.txt", &right);
     let mut lapce = Lapce::start(fixture.file("c.txt", "in front\n"));
-    resized_window_layout(&mut lapce, 1100, 700);
+    resize_beside_agent(&mut lapce, 1100, 700);
     open_confirmed(&mut lapce, "c.txt");
     lapce.settle();
     let root = lapce.fixture.workspace();
@@ -2663,7 +2666,7 @@ pub fn a_split_diff_keeps_the_head_until_both_are_closed() {
     close_a_diff(&mut lapce);
     assert_eq!(heads_alive(&lapce), [true]);
     assert_eq!(texts(&lapce), two[1..], "one is left");
-    resized_window_layout(&mut lapce, 1200, 1800);
+    resize_beside_agent(&mut lapce, 1200, 1800);
     assert_level(&sides(&lapce), "the one that is left");
     close_a_diff(&mut lapce);
     assert_eq!(heads_alive(&lapce), [false]);
@@ -2717,7 +2720,7 @@ pub fn a_diff_moved_to_another_group_stays_whole() {
     let shown_before = shown(&lapce, true);
     edit_lines(&mut lapce, true, 30..30, "one more\n".to_string());
     assert_eq!(shown(&lapce, true).len(), shown_before.len() + 1);
-    resized_window_layout(&mut lapce, 1200, 1800);
+    resize_beside_agent(&mut lapce, 1200, 1800);
     assert_level(&sides(&lapce), "in its new group");
     close_a_diff(&mut lapce);
     assert_eq!(heads_alive(&lapce), [false]);
@@ -2730,7 +2733,7 @@ fn assert_a_works_and_closes(lapce: &mut Lapce, when: &str) {
     let before = shown(lapce, true).len();
     edit_lines(lapce, true, 30..30, "one more\n".to_string());
     assert_eq!(shown(lapce, true).len(), before + 1, "{when}: a line more");
-    resized_window_layout(lapce, 1200, 1800);
+    resize_beside_agent(lapce, 1200, 1800);
     level_lines(&sides(lapce), when);
     close_a_diff(lapce);
     assert_eq!(heads_alive(lapce), [false], "{when}: closed");
@@ -2739,7 +2742,7 @@ fn assert_a_works_and_closes(lapce: &mut Lapce, when: &str) {
 /// b.txt and beside its tab that of a.txt's changes, which are noted.
 fn a_beside_b() -> Lapce {
     let mut lapce = Lapce::start(two_changed_files());
-    resized_window_layout(&mut lapce, 1500, 1800);
+    resize_beside_agent(&mut lapce, 1500, 1800);
     open_confirmed(&mut lapce, "b.txt");
     lapce.settle();
     open_changes(&mut lapce, "a.txt");
@@ -2813,7 +2816,7 @@ pub fn a_diff_whose_split_goes_moves_up_with_its_group() {
 /// The other tabs that are no editors: each is moved to a group of its own and drawn there.
 pub fn a_tab_of_another_kind_moves_to_a_new_group() {
     let mut lapce = Lapce::start(two_changed_files());
-    resized_window_layout(&mut lapce, 1500, 1800);
+    resize_beside_agent(&mut lapce, 1500, 1800);
     open_confirmed(&mut lapce, "b.txt");
     for (command, name) in [
         ("Open Settings", "Settings"),
@@ -2826,8 +2829,8 @@ pub fn a_tab_of_another_kind_moves_to_a_new_group() {
         drag_tab(&mut lapce, name, (x, y + 100.0, width, 200.0), 0.95);
         assert_eq!(groups(&lapce), 2, "{name}");
         lapce.node_bounds(&format!("Group {name:?}"));
-        resized_window_layout(&mut lapce, 1400, 1700);
-        resized_window_layout(&mut lapce, 1500, 1800);
+        resize_beside_agent(&mut lapce, 1400, 1700);
+        resize_beside_agent(&mut lapce, 1500, 1800);
         with_first_tab(&mut lapce, |tab| {
             tab.main_split.editor_tab_child_close_active();
         });
@@ -2841,7 +2844,7 @@ pub fn a_plugins_page_moves_to_a_new_group() {
     let fixture =
         two_changed_files().plugin("test.volt", &[("volt.toml", volt.as_bytes())]);
     let mut lapce = Lapce::start(fixture.with_plugins());
-    resized_window_layout(&mut lapce, 1500, 1800);
+    resize_beside_agent(&mut lapce, 1500, 1800);
     open_confirmed(&mut lapce, "b.txt");
     lapce.settle();
     read_first_tab(&lapce, |tab| {
@@ -2862,7 +2865,7 @@ pub fn a_plugins_page_moves_to_a_new_group() {
     drag(&mut lapce, from, (x, y + 100.0, width, 200.0), 0.95);
     assert_eq!(groups(&lapce), 2);
     lapce.node_bounds("Group \"volt\"");
-    resized_window_layout(&mut lapce, 1400, 1700);
+    resize_beside_agent(&mut lapce, 1400, 1700);
 }
 
 /// Settings that change the height of a row and leave each line the rows it had.
@@ -2951,7 +2954,7 @@ pub fn a_diff_that_wraps_at_a_fixed_width_stands_level() {
     let rows = rows_drawn(&before, line);
     lapce.type_text("a");
     lapce.settle();
-    resized_window_layout(&mut lapce, 900, 1800);
+    resize_beside_agent(&mut lapce, 900, 1800);
     let after = sides(&lapce);
     assert_level(&after, "900 wide");
     assert_eq!(rows_drawn(&after, line), rows, "the width is the setting's");
