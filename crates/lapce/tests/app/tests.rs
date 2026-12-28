@@ -295,6 +295,102 @@ pub const ALL: &[Test] = &[
         threads_input::a_link_of_a_message_opens_its_file,
     ),
     Test::headless_only(
+        "markdown_text_is_selected_and_copied_as_it_is_read",
+        crate::markdown_more::text_is_selected_and_copied_as_it_is_read,
+    ),
+    Test::headless_only(
+        "layout_the_agent_is_hidden_by_what_shows_it",
+        crate::toggles::the_agent_is_hidden_by_what_shows_it,
+    ),
+    Test::headless_only(
+        "layout_the_projects_are_hidden_with_their_panel",
+        crate::toggles::the_projects_are_hidden_with_their_panel,
+    ),
+    Test::headless_only(
+        "layout_the_workflows_are_hidden_by_what_shows_them",
+        crate::toggles::the_workflows_are_hidden_by_what_shows_them,
+    ),
+    Test::headless_only(
+        "layout_the_search_is_hidden_by_what_shows_it",
+        crate::toggles::the_search_is_hidden_by_what_shows_it,
+    ),
+    Test::headless_only(
+        "colours_the_use_of_the_context_and_the_account_warns_in_a_dark_theme",
+        crate::colours::the_use_of_the_context_and_the_account_warns_in_a_dark_theme,
+    ),
+    Test::headless_only(
+        "colours_the_use_of_the_context_and_the_account_warns_in_a_light_theme",
+        crate::colours::the_use_of_the_context_and_the_account_warns_in_a_light_theme,
+    ),
+    Test::headless_only(
+        "colours_a_window_tab_has_the_colour_of_its_state_in_a_dark_theme",
+        crate::colours::a_window_tab_has_the_colour_of_its_state_in_a_dark_theme,
+    ),
+    Test::headless_only(
+        "colours_a_window_tab_has_the_colour_of_its_state_in_a_light_theme",
+        crate::colours::a_window_tab_has_the_colour_of_its_state_in_a_light_theme,
+    ),
+    Test::headless_only(
+        "colours_changed_lines_and_output_are_coloured_in_a_dark_theme",
+        crate::colours::changed_lines_and_output_are_coloured_in_a_dark_theme,
+    ),
+    Test::headless_only(
+        "colours_changed_lines_and_output_are_coloured_in_a_light_theme",
+        crate::colours::changed_lines_and_output_are_coloured_in_a_light_theme,
+    ),
+    Test::headless_only(
+        "colours_the_chosen_lines_of_code_are_marked_in_a_dark_theme",
+        crate::colours::the_chosen_lines_of_code_are_marked_in_a_dark_theme,
+    ),
+    Test::headless_only(
+        "colours_the_chosen_lines_of_code_are_marked_in_a_light_theme",
+        crate::colours::the_chosen_lines_of_code_are_marked_in_a_light_theme,
+    ),
+    Test::headless_only(
+        "markdown_code_has_the_name_of_its_file_and_is_copied_alone",
+        crate::markdown_more::code_has_the_name_of_its_file_and_is_copied_alone,
+    ),
+    Test::headless_only(
+        "markdown_a_diagram_is_switched_to_its_source_and_copied",
+        crate::markdown_more::a_diagram_is_switched_to_its_source_and_copied,
+    ),
+    Test::headless_only(
+        "markdown_front_matter_is_a_table_or_its_source",
+        crate::markdown_more::front_matter_is_a_table_or_its_source,
+    ),
+    Test::headless_only(
+        "markdown_front_matter_that_cannot_be_read_is_its_source",
+        crate::markdown_more::front_matter_that_cannot_be_read_is_its_source,
+    ),
+    Test::headless_only(
+        "markdown_formulas_are_typeset_and_wrong_ones_are_their_source",
+        crate::markdown_more::formulas_are_typeset_and_wrong_ones_are_their_source,
+    ),
+    Test::headless_only(
+        "markdown_html_is_shown_as_what_it_means",
+        crate::markdown_more::html_is_shown_as_what_it_means,
+    ),
+    Test::headless_only(
+        "markdown_a_footnote_is_numbered_and_led_to",
+        crate::markdown_more::a_footnote_is_numbered_and_led_to,
+    ),
+    Test::headless_only(
+        "markdown_bare_addresses_are_links_and_tasks_are_ticked",
+        crate::markdown_more::bare_addresses_are_links_and_tasks_are_ticked,
+    ),
+    Test::headless_only(
+        "markdown_a_missing_picture_is_its_text_and_a_link_with_a_line_goes_there",
+        crate::markdown_more::a_missing_picture_is_its_text_and_a_link_with_a_line_goes_there,
+    ),
+    Test::headless_only(
+        "threads_text_is_selected_in_a_long_thread_and_copied",
+        crate::threads_runs::text_is_selected_in_a_long_thread_and_copied,
+    ),
+    Test::headless_only(
+        "projects_an_agent_that_ends_while_the_window_has_no_focus_is_unread",
+        crate::projects_more::an_agent_that_ends_while_the_window_has_no_focus_is_unread,
+    ),
+    Test::headless_only(
         "layout_tab_reaches_every_button_of_the_agent_and_of_the_workflows",
         crate::reach::tab_reaches_every_button_of_the_agent_and_of_the_workflows,
     ),
@@ -6068,7 +6164,7 @@ fn node_by_id(outline: &str, id: u64) -> String {
 }
 
 /// The window's pixels. Headless only.
-struct Screenshot {
+pub struct Screenshot {
     width: usize,
     height: usize,
     channels: usize,
@@ -6076,7 +6172,7 @@ struct Screenshot {
 }
 
 impl Screenshot {
-    fn take(lapce: &mut Lapce) -> Screenshot {
+    pub fn take(lapce: &mut Lapce) -> Screenshot {
         let path = lapce.fixture.profile().join("screenshot.png");
         lapce.save_screenshot(&path);
         let decoder = png::Decoder::new(std::fs::File::open(&path).unwrap());
@@ -6092,7 +6188,7 @@ impl Screenshot {
     }
 
     /// The pixel at `x`, `y`, rounded, or `None` outside the window.
-    fn at(&self, x: f64, y: f64) -> Option<[u8; 3]> {
+    pub fn at(&self, x: f64, y: f64) -> Option<[u8; 3]> {
         let (x, y) = (x.round() as usize, y.round() as usize);
         if x >= self.width || y >= self.height {
             return None;
@@ -10651,12 +10747,12 @@ fn an_open_settings_dropdown_list_is_as_wide_as_its_box() {
 }
 
 /// Whether no channel of `a` and `b` is more than 3 apart.
-fn close(a: [u8; 3], b: [u8; 3]) -> bool {
+pub fn close(a: [u8; 3], b: [u8; 3]) -> bool {
     a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 3)
 }
 
 /// The theme's colour `name`, its alpha times `strength`, over `under`.
-fn theme_colour_over(
+pub fn theme_colour_over(
     lapce: &Lapce,
     name: &'static str,
     strength: f32,

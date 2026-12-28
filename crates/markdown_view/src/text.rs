@@ -14,7 +14,12 @@
 //!   paragraph is clickable on its own,
 //! - selection by dragging and copying the selection.
 
-use std::{any::Any, cell::RefCell, ops::Range, rc::Rc};
+use std::{
+    any::Any,
+    cell::{Cell, RefCell},
+    ops::Range,
+    rc::Rc,
+};
 
 use floem::{
     View, ViewId, accesskit,
@@ -146,6 +151,17 @@ enum Press {
     },
     Selecting(TextSelection),
     Selected(TextSelection),
+}
+
+thread_local! {
+    /// The view whose text is pressed or selected.
+    static SELECTED: Cell<Option<ViewId>> = const { Cell::new(None) };
+}
+
+/// Whether `view` is a text that is pressed or has a selection. It needs the focus then, for the
+/// shortcut that copies the selection, and loses the selection with it.
+pub fn keeps_focus(view: ViewId) -> bool {
+    SELECTED.get() == Some(view)
 }
 
 /// Where the first line of each link is, in the coordinates of the view.
@@ -399,6 +415,15 @@ impl MdText {
         Some(self.spec.source_of(range))
     }
 
+    /// Tells [`keeps_focus`] what is so.
+    fn tell_selection(&self) {
+        if !matches!(self.press, Press::None) {
+            SELECTED.set(Some(self.id));
+        } else if keeps_focus(self.id) {
+            SELECTED.set(None);
+        }
+    }
+
     fn drag_to(&mut self, point: Point) {
         let Some(focus) = self.hit(point) else {
             return;
@@ -438,6 +463,107 @@ impl MdText {
         }
         drop(data);
         self.id.request_paint();
+    }
+
+    /// Does what the event asks for.
+    fn handle(&mut self, cx: &mut EventCx) -> EventPropagation {
+        if listener::LayoutChanged::extract(&cx.event).is_some() {
+            let origin = self.text_origin();
+            self.publish_link_rects(origin);
+            return EventPropagation::Continue;
+        }
+        match &cx.event {
+            Event::Focus(FocusEvent::Lost) => {
+                self.press = Press::None;
+                self.id.request_paint();
+            }
+            Event::Pointer(PointerEvent::Down(PointerButtonEvent {
+                state,
+                pointer,
+                button,
+            })) if *button == Some(PointerButton::Primary) => {
+                let point = state.logical_point();
+                let selection = self.hit(point).and_then(|cursor| {
+                    self.layout_data
+                        .borrow()
+                        .get_effective_text_layout()
+                        .map(|layout| layout.collapsed_selection(cursor))
+                });
+                self.press = match selection {
+                    Some(selection) => Press::Ready {
+                        origin: point,
+                        selection,
+                    },
+                    None => Press::None,
+                };
+                if let Some(pointer_id) = pointer.pointer_id {
+                    self.id.set_pointer_capture(pointer_id);
+                }
+                self.id.request_paint();
+            }
+            Event::Pointer(PointerEvent::Move(update)) => {
+                let point = update.current.logical_point();
+                match self.press {
+                    Press::Ready { origin, .. } => {
+                        // Small moves while clicking do not start a selection.
+                        if origin.distance(point) > 2.0 {
+                            self.drag_to(point);
+                            self.id.request_focus();
+                            self.id.request_paint();
+                        }
+                    }
+                    Press::Selecting(_) => {
+                        self.drag_to(point);
+                        self.id.request_paint();
+                    }
+                    Press::None | Press::Selected(_) => self.update_cursor(point),
+                }
+            }
+            Event::Pointer(PointerEvent::Up(PointerButtonEvent {
+                state,
+                pointer,
+                ..
+            })) => {
+                // The capture is taken after the events of now: that of a fast click after its
+                // end, and then the next click anywhere would come here.
+                if let Some(pointer_id) = pointer.pointer_id {
+                    self.id.release_pointer_capture(pointer_id);
+                }
+                let clicked = match self.press {
+                    Press::Ready { .. } => self.link_at(state.logical_point()),
+                    Press::None | Press::Selecting(_) | Press::Selected(_) => None,
+                };
+                self.end_press();
+                if let (Some(link), Some(on_link)) = (clicked, self.on_link.clone())
+                {
+                    on_link(link, has_shortcut_key(state.modifiers));
+                    return EventPropagation::Stop;
+                }
+            }
+            Event::PointerCapture(floem::event::PointerCaptureEvent::Lost(_))
+                if !matches!(self.press, Press::Selected(_)) =>
+            {
+                self.end_press();
+            }
+            Event::Key(KeyEvent {
+                event:
+                    key @ KeyboardEvent {
+                        state: KeyState::Down,
+                        ..
+                    },
+                ..
+            }) if cx.phase == Phase::Target => {
+                if is_shortcut(key, Code::KeyC) && self.copy_selection() {
+                    return EventPropagation::Stop;
+                }
+                if is_shortcut(key, Code::KeyA) {
+                    self.select_all();
+                    return EventPropagation::Stop;
+                }
+            }
+            _ => {}
+        }
+        EventPropagation::Continue
     }
 
     fn copy_selection(&self) -> bool {
@@ -582,103 +708,9 @@ impl View for MdText {
     }
 
     fn event(&mut self, cx: &mut EventCx) -> EventPropagation {
-        if listener::LayoutChanged::extract(&cx.event).is_some() {
-            let origin = self.text_origin();
-            self.publish_link_rects(origin);
-            return EventPropagation::Continue;
-        }
-        match &cx.event {
-            Event::Focus(FocusEvent::Lost) => {
-                self.press = Press::None;
-                self.id.request_paint();
-            }
-            Event::Pointer(PointerEvent::Down(PointerButtonEvent {
-                state,
-                pointer,
-                button,
-            })) if *button == Some(PointerButton::Primary) => {
-                let point = state.logical_point();
-                let selection = self.hit(point).and_then(|cursor| {
-                    self.layout_data
-                        .borrow()
-                        .get_effective_text_layout()
-                        .map(|layout| layout.collapsed_selection(cursor))
-                });
-                self.press = match selection {
-                    Some(selection) => Press::Ready {
-                        origin: point,
-                        selection,
-                    },
-                    None => Press::None,
-                };
-                if let Some(pointer_id) = pointer.pointer_id {
-                    self.id.set_pointer_capture(pointer_id);
-                }
-                self.id.request_paint();
-            }
-            Event::Pointer(PointerEvent::Move(update)) => {
-                let point = update.current.logical_point();
-                match self.press {
-                    Press::Ready { origin, .. } => {
-                        // Small moves while clicking do not start a selection.
-                        if origin.distance(point) > 2.0 {
-                            self.drag_to(point);
-                            self.id.request_focus();
-                            self.id.request_paint();
-                        }
-                    }
-                    Press::Selecting(_) => {
-                        self.drag_to(point);
-                        self.id.request_paint();
-                    }
-                    Press::None | Press::Selected(_) => self.update_cursor(point),
-                }
-            }
-            Event::Pointer(PointerEvent::Up(PointerButtonEvent {
-                state,
-                pointer,
-                ..
-            })) => {
-                // The capture is taken after the events of now: that of a fast click after its
-                // end, and then the next click anywhere would come here.
-                if let Some(pointer_id) = pointer.pointer_id {
-                    self.id.release_pointer_capture(pointer_id);
-                }
-                let clicked = match self.press {
-                    Press::Ready { .. } => self.link_at(state.logical_point()),
-                    Press::None | Press::Selecting(_) | Press::Selected(_) => None,
-                };
-                self.end_press();
-                if let (Some(link), Some(on_link)) = (clicked, self.on_link.clone())
-                {
-                    on_link(link, has_shortcut_key(state.modifiers));
-                    return EventPropagation::Stop;
-                }
-            }
-            Event::PointerCapture(floem::event::PointerCaptureEvent::Lost(_))
-                if !matches!(self.press, Press::Selected(_)) =>
-            {
-                self.end_press();
-            }
-            Event::Key(KeyEvent {
-                event:
-                    key @ KeyboardEvent {
-                        state: KeyState::Down,
-                        ..
-                    },
-                ..
-            }) if cx.phase == Phase::Target => {
-                if is_shortcut(key, Code::KeyC) && self.copy_selection() {
-                    return EventPropagation::Stop;
-                }
-                if is_shortcut(key, Code::KeyA) {
-                    self.select_all();
-                    return EventPropagation::Stop;
-                }
-            }
-            _ => {}
-        }
-        EventPropagation::Continue
+        let propagation = self.handle(cx);
+        self.tell_selection();
+        propagation
     }
 
     fn paint(&mut self, cx: &mut PaintCx) {

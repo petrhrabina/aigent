@@ -229,7 +229,7 @@ pub fn nothing_is_cut_or_covered_at_any_width() {
 
 pub fn nothing_is_cut_or_covered_in_a_light_theme_with_larger_text() {
     lies_well(
-        "[core]\ncolor-theme = \"Lapce Light\"\n[ui]\nfont-size = 20\n",
+        "[core]\ncolor-theme = \"Aigent Light\"\n[ui]\nfont-size = 20\n",
         1.3,
     );
 }

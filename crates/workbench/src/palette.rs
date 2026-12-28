@@ -280,8 +280,8 @@ pub struct PaletteData {
     pub source_control: SourceControlData,
     pub common: Rc<CommonData>,
     left_diff_path: RwSignal<Option<PathBuf>>,
-    /// The message to the agent had the focus when the palette was opened, and gets it back.
-    from_agent: Rc<Cell<bool>>,
+    /// What had the focus when the palette was opened.
+    before: Rc<RefCell<Focus>>,
 }
 
 /// Whether the command says nothing of the focus, so what had it before the palette goes on.
@@ -301,6 +301,35 @@ fn leaves_workbench_focus(cmd: &LapceWorkbenchCommand) -> bool {
     matches!(
         cmd,
         AgentSendQueuedNow | AgentStop | RefreshProjects | ShowBridgeStatus
+    )
+}
+
+/// Whether the command looks at what has the focus: it hides what it has shown, if that is it.
+fn toggles_focus(content: &PaletteItemContent) -> bool {
+    use LapceWorkbenchCommand::*;
+    let (PaletteItemContent::Command {
+        cmd:
+            LapceCommand {
+                kind: CommandKind::Workbench(cmd),
+                ..
+            },
+    }
+    | PaletteItemContent::PaletteHelp { cmd }) = content
+    else {
+        return false;
+    };
+    matches!(
+        cmd,
+        ToggleAgentFocus
+            | ToggleFileExplorerFocus
+            | TogglePagesFocus
+            | TogglePanelFocus
+            | TogglePluginFocus
+            | ToggleProblemFocus
+            | ToggleSearchFocus
+            | ToggleSourceControlFocus
+            | ToggleTerminalFocus
+            | ToggleWorkflowsFocus
     )
 }
 
@@ -418,7 +447,7 @@ impl PaletteData {
             source_control,
             common,
             left_diff_path,
-            from_agent: Rc::new(Cell::new(false)),
+            before: Rc::new(RefCell::new(Focus::Workbench)),
         };
 
         {
@@ -495,7 +524,7 @@ impl PaletteData {
     pub fn run(&self, kind: PaletteKind) {
         let before = self.common.focus.get_untracked();
         if before != Focus::Palette {
-            self.from_agent.set(before == Focus::Agent);
+            self.before.replace(before);
         }
         self.common.focus.set(Focus::Palette);
         self.runs.start();
@@ -510,10 +539,10 @@ impl PaletteData {
 
     /// What the focus goes back to when the palette is left without a choice.
     pub(crate) fn focus_before(&self) -> Focus {
-        if self.from_agent.get() {
-            Focus::Agent
-        } else {
-            Focus::Workbench
+        match *self.before.borrow() {
+            // The message gets it back.
+            Focus::Agent => Focus::Agent,
+            _ => Focus::Workbench,
         }
     }
 
@@ -1178,6 +1207,12 @@ impl PaletteData {
         let items = self.filtered_items.get_untracked();
         if self.common.focus.get_untracked() == Focus::Palette {
             let focus = match items.get(index) {
+                Some(item) if toggles_focus(&item.content) => {
+                    match self.before.borrow().clone() {
+                        panel @ (Focus::Agent | Focus::Panel(_)) => panel,
+                        _ => Focus::Workbench,
+                    }
+                }
                 Some(item) if !leaves_focus(&item.content) => Focus::Workbench,
                 _ => self.focus_before(),
             };

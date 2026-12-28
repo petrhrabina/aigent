@@ -180,7 +180,8 @@ message that was being written comes back.
 - Only the text is sent again.
 
 The two sheets on a message copy it as Markdown, those on the row of the steps copy all the agent has
-said in the turn. A block of code has a button of its own.
+said in the turn. A block of code has a button of its own. Text is also selected by dragging, within
+one paragraph, and copied with the shortcut; what is written then still goes to the message.
 
 ## How a run is shown
 
