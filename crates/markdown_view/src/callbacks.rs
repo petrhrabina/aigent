@@ -3,8 +3,10 @@
 use std::{ops::Range, path::PathBuf, rc::Rc, sync::Arc};
 
 use floem::peniko::Color;
-use markdown::{Link, LinkTarget};
+use markdown::{Action, Link, LinkTarget};
 use mermaid::DiagramCache;
+
+use crate::action_state::ActionReply;
 
 /// Where the data of an image comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +29,9 @@ pub type CodeHighlighter =
 
 /// Resolves the destination of an image to its data.
 pub type ImageLoader = Rc<dyn Fn(&str) -> Option<ImageSource>>;
+
+/// Does what an [`Action`] says and answers through the [`ActionReply`].
+pub type ActionHandler = Rc<dyn Fn(&Action, ActionReply)>;
 
 /// Receives text the user copied.
 pub type CopyHandler = Rc<dyn Fn(String)>;
@@ -58,6 +63,9 @@ pub struct MarkdownCallbacks {
     /// Receives copied text (a selection, or a code block through its copy
     /// button). Without it the text goes to the system clipboard.
     pub copy_text: Option<CopyHandler>,
+    /// Called when the button of an action is clicked. The host asks the
+    /// question of [`Action::confirm`]. Without it the buttons are disabled.
+    pub on_action: Option<ActionHandler>,
     /// The cache of rendered diagrams. Without it a cache shared by all
     /// Markdown views of the process is used.
     pub diagram_cache: Option<Arc<DiagramCache>>,
@@ -99,6 +107,15 @@ impl MarkdownCallbacks {
         self
     }
 
+    /// Sets the handler of actions.
+    pub fn on_action(
+        mut self,
+        on_action: impl Fn(&Action, ActionReply) + 'static,
+    ) -> Self {
+        self.on_action = Some(Rc::new(on_action));
+        self
+    }
+
     /// Sets the diagram cache.
     pub fn diagram_cache(mut self, cache: Arc<DiagramCache>) -> Self {
         self.diagram_cache = Some(cache);
@@ -122,6 +139,7 @@ impl std::fmt::Debug for MarkdownCallbacks {
             .field("highlight_code", &self.highlight_code.is_some())
             .field("load_image", &self.load_image.is_some())
             .field("copy_text", &self.copy_text.is_some())
+            .field("on_action", &self.on_action.is_some())
             .field("diagram_cache", &self.diagram_cache)
             .finish()
     }

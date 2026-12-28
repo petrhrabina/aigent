@@ -11,7 +11,10 @@ use floem::{
     ui_events::keyboard::{Code, Key, Modifiers},
     views::Decorators,
 };
-use markdown::{Alignment, BlockKind, Document, LinkTarget};
+use markdown::{
+    Action, Alignment, BlockKind, Chart, ChartKind, ChartSeries, Document,
+    LinkTarget, PageBlock, PageCell, PageItem, PageNode, PageTable,
+};
 
 use crate::{
     ctx::{Resolved, Tone},
@@ -2408,4 +2411,466 @@ fn formulas_that_are_no_tex_show_their_source() {
         "in the middle: {picture:?}"
     );
     assert!(fixture.accessibility().contains("Math \"x = 1\""));
+}
+
+// ---------------------------------------------------------------------------
+// Pages made of components
+// ---------------------------------------------------------------------------
+
+fn cell(text: &str) -> PageCell {
+    PageCell {
+        text: text.to_string(),
+        ..PageCell::default()
+    }
+}
+
+fn bars(kind: ChartKind) -> Chart {
+    Chart {
+        kind,
+        title: Some("Cost of runs".into()),
+        unit: Some("USD".into()),
+        labels: vec!["June".into(), "July".into(), "August".into()],
+        series: vec![
+            ChartSeries {
+                name: "plan".into(),
+                values: vec![1.5, 2.25, f64::NAN],
+            },
+            ChartSeries {
+                name: "review".into(),
+                values: vec![0.5, -0.75, 1.0],
+            },
+        ],
+    }
+}
+
+fn start_action() -> Action {
+    Action {
+        label: "Start".into(),
+        method: "workflow/start".into(),
+        params: r#"{"task":"SHOP-12"}"#.into(),
+        confirm: None,
+    }
+}
+
+impl Fixture {
+    fn page(blocks: &[PageBlock], width: f64, height: f64) -> Self {
+        let mut fixture = Self::new("", width, height);
+        fixture.set_page(blocks);
+        fixture
+    }
+
+    fn set_page(&mut self, blocks: &[PageBlock]) {
+        self.document.set(Rc::new(markdown::page(blocks)));
+        self.pump();
+    }
+}
+
+#[test]
+fn a_page_shows_all_its_blocks() {
+    let mut fixture = Fixture::page(
+        &[
+            PageBlock::Markdown("# Storage\n\nSee [ports](/server#ports).".into()),
+            PageBlock::Table(PageTable {
+                alignments: vec![Alignment::Left, Alignment::Right, Alignment::None],
+                header: Some(vec![cell("Name"), cell("Size"), cell("Note")]),
+                rows: vec![
+                    vec![cell("`cache`"), cell("12 MB"), cell("x")],
+                    vec![PageCell {
+                        col_span: 3,
+                        ..cell("**Without a limit**")
+                    }],
+                ],
+                footer: Some(vec![cell("Total"), cell("12 MB in all")]),
+            }),
+            PageBlock::List {
+                start: Some(3),
+                items: vec![PageItem {
+                    text: "Stop *it*".into(),
+                    blocks: vec![PageBlock::Unknown("map".into())],
+                }],
+            },
+            PageBlock::Details {
+                summary: "How".into(),
+                open: true,
+                blocks: vec![PageBlock::Markdown("Copy it.".into())],
+            },
+        ],
+        700.0,
+        600.0,
+    );
+    fixture.harness.paint();
+    for text in ["Storage", "cache", "3.", "Stop it", "How", "Copy it."] {
+        fixture.text(text);
+    }
+    fixture.text("The block \u{201C}map\u{201D} cannot be shown here.");
+    assert_eq!(fixture.named("MarkdownUnknown").len(), 1);
+
+    let cells = fixture.named("MarkdownTableCell");
+    let rects: Vec<_> = cells.iter().map(|id| id.layout_rect_in_parent()).collect();
+    assert_eq!(rects.len(), 10, "{}", fixture.dump());
+    assert_eq!(rects[6].width(), rects[0].x0.mul_add(-1.0, rects[2].x1));
+    let end = |text: &str| fixture.text(text).visual_rect_no_clip().x1;
+    assert_eq!(
+        end("Size"),
+        end("12 MB in all"),
+        "the footer is aligned too"
+    );
+
+    fixture.click(fixture.named("MarkdownLink")[0]);
+    assert_eq!(fixture.clicks.borrow()[0].1, "/server#ports");
+}
+
+#[test]
+fn a_tree_has_its_notes_in_a_column() {
+    let node = |name: &str, note: Option<&str>, children| PageNode {
+        name: name.into(),
+        note: note.map(str::to_string),
+        children,
+    };
+    let fixture = Fixture::page(
+        &[PageBlock::Tree(node(
+            "data",
+            Some("in the *home* folder"),
+            Some(vec![
+                node("cache", None, Some(Vec::new())),
+                node(
+                    "nested",
+                    None,
+                    Some(vec![node("a.txt", Some("deep"), None)]),
+                ),
+                node("shop.sqlite", Some("the database"), None),
+            ]),
+        ))],
+        700.0,
+        400.0,
+    );
+    let rect = |text: &str| fixture.text(text).visual_rect_no_clip();
+    let x = |text: &str| rect(text).x0;
+    let notes = ["in the home folder", "deep", "the database"];
+    assert!(
+        notes.iter().all(|note| x(note) == x(notes[0])),
+        "{}",
+        fixture.dump()
+    );
+    assert!(x("data") < x("cache") && x("cache") < x("a.txt"));
+    assert_eq!(x("cache"), x("shop.sqlite"));
+    let names = ["data", "cache", "nested", "a.txt", "shop.sqlite"];
+    let tops: Vec<f64> = names.iter().map(|name| rect(name).y0).collect();
+    assert!(tops.windows(2).all(|pair| pair[0] < pair[1]), "{tops:?}");
+    assert!(names.iter().all(|name| rect(name).x1 < x(notes[0])));
+    let tree = fixture.accessibility();
+    assert!(tree.contains("TreeItem \"a.txt\" level=3"), "{tree}");
+}
+
+#[test]
+fn a_bar_chart_draws_its_bars_from_zero() {
+    use floem::{paint::PaintEntry, peniko::Brush};
+
+    let mut fixture =
+        Fixture::page(&[PageBlock::Chart(bars(ChartKind::Bar))], 600.0, 400.0);
+    let plot = fixture.named("MarkdownChartPlot")[0];
+    let view = plot.visual_rect_no_clip();
+    let record = fixture.harness.paint_record();
+    let drawn = |color: Color| -> Vec<floem::kurbo::Rect> {
+        record
+            .draws_of(plot)
+            .filter_map(|draw| match draw {
+                PaintEntry::Fill { path, brush, .. }
+                    if *brush == Brush::Solid(color) =>
+                {
+                    Some(painted_rect(path))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let theme = test_theme();
+    let (plan, review) = (drawn(theme.series[0]), drawn(theme.series[1]));
+    assert_eq!(
+        (plan.len(), review.len()),
+        (2, 3),
+        "a missing value has no bar"
+    );
+    let near = |a: f64, b: f64| (a - b).abs() < 0.01;
+    assert!(near(plan[0].height() * 1.5, plan[1].height()), "{plan:?}");
+    assert!(near(plan[0].y1, plan[1].y1) && near(plan[0].y1, review[0].y1));
+    assert!(near(review[1].y0, plan[0].y1), "a negative one goes down");
+    assert!(near(review[0].x0 - plan[0].x1, 2.0));
+    for bar in plan.iter().chain(&review) {
+        assert!(
+            bar.width() <= 24.0 && view.contains(bar.origin()),
+            "{bar:?}"
+        );
+    }
+    let texts = record
+        .draws_of(plot)
+        .filter(|draw| matches!(draw, PaintEntry::Glyphs { .. }))
+        .count();
+    assert!(texts >= 6, "marks and labels are written: {texts}");
+    for text in ["Cost of runs", "plan", "review"] {
+        fixture.text(text);
+    }
+    let tree = fixture.accessibility();
+    assert!(
+        tree.contains(
+            "Figure \"Cost of runs\" = \"June: plan 1.5, review 0.5 USD; "
+        ),
+        "{tree}"
+    );
+
+    // Pointing at a place writes its values out.
+    let values = fixture.named("MarkdownChartValues")[0];
+    assert!(
+        values.debug_name().ends_with("\"USD\""),
+        "{}",
+        values.debug_name()
+    );
+    let height = fixture.named("MarkdownChart ")[0]
+        .layout_rect_in_parent()
+        .height();
+    fixture
+        .harness
+        .pointer_move(plan[1].center().x, view.center().y);
+    fixture.pump();
+    assert!(
+        values
+            .debug_name()
+            .ends_with("\"July: plan 2.25, review -0.75 USD\""),
+        "{}",
+        values.debug_name()
+    );
+    assert_eq!(
+        fixture.named("MarkdownChart ")[0]
+            .layout_rect_in_parent()
+            .height(),
+        height
+    );
+    fixture
+        .harness
+        .pointer_move(view.center().x, view.y1 + 40.0);
+    fixture.pump();
+    assert!(values.debug_name().ends_with("\"USD\""));
+}
+
+#[test]
+fn a_line_chart_follows_the_theme() {
+    use floem::{paint::PaintEntry, peniko::Brush};
+
+    let mut fixture =
+        Fixture::page(&[PageBlock::Chart(bars(ChartKind::Line))], 600.0, 400.0);
+    let plot = fixture.named("MarkdownChartPlot")[0];
+    let lines = |fixture: &mut Fixture, color: Color| {
+        let record = fixture.harness.paint_record();
+        record
+            .draws_of(plot)
+            .filter(|draw| {
+                matches!(draw, PaintEntry::Stroke { brush, width, .. }
+                    if *brush == Brush::Solid(color) && *width == 2.0)
+            })
+            .count()
+    };
+    let dark = test_theme();
+    assert_eq!(lines(&mut fixture, dark.series[0]), 1);
+    assert_eq!(lines(&mut fixture, dark.series[1]), 1);
+    let light = MarkdownTheme {
+        prose_font_family: dark.prose_font_family.clone(),
+        ..MarkdownTheme::light()
+    };
+    fixture.theme.set(light.clone());
+    fixture.pump();
+    assert_eq!(lines(&mut fixture, dark.series[0]), 0);
+    assert_eq!(lines(&mut fixture, light.series[0]), 1, "the same view");
+    assert!(light.series_color(8) == light.dim_text);
+}
+
+#[test]
+fn charts_without_data_and_in_little_space_are_drawn() {
+    let empty = Chart {
+        kind: ChartKind::Line,
+        title: None,
+        unit: None,
+        labels: Vec::new(),
+        series: Vec::new(),
+    };
+    let mut full = bars(ChartKind::Bar);
+    full.labels = (0..500)
+        .map(|index| format!("a long label {index}"))
+        .collect();
+    for series in &mut full.series {
+        series.values = (0..500).map(f64::from).collect();
+    }
+    for width in [160.0, 400.0] {
+        let mut fixture = Fixture::page(
+            &[
+                PageBlock::Chart(empty.clone()),
+                PageBlock::Chart(full.clone()),
+            ],
+            width,
+            600.0,
+        );
+        fixture.harness.paint();
+        assert_eq!(fixture.named("MarkdownChartPlot").len(), 2);
+        assert_eq!(fixture.overflow().0, 0.0);
+    }
+}
+
+#[test]
+fn an_action_is_busy_until_the_host_answers() {
+    let asked: Rc<RefCell<Vec<(Action, ActionReply)>>> = Rc::default();
+    let seen = asked.clone();
+    let mut fixture = Fixture::with("", 500.0, 300.0, move |callbacks| {
+        callbacks.on_action(move |action, reply| {
+            seen.borrow_mut().push((action.clone(), reply));
+        })
+    });
+    let text = |text: &str| PageBlock::Markdown(text.into());
+    let action = PageBlock::Action(start_action());
+    fixture.set_page(&[text("before"), action.clone()]);
+    let button = fixture.named("MarkdownActionButton")[0];
+    let name = |id: ViewId| id.debug_name().to_string();
+    let error = |fixture: &Fixture| {
+        let error = fixture.named("MarkdownActionError")[0];
+        let is_shown = error.layout_rect_in_parent().height() > 0.0;
+        is_shown.then(|| error.debug_name().to_string())
+    };
+    assert_eq!(error(&fixture), None);
+
+    fixture.click(button);
+    fixture.click(button);
+    assert_eq!(
+        asked.borrow().len(),
+        1,
+        "a busy action is not asked for again"
+    );
+    assert_eq!(asked.borrow()[0].0, start_action());
+    assert!(
+        name(button).ends_with("\"Start\u{2026}\""),
+        "{}",
+        name(button)
+    );
+
+    // Another block changes: the button is the same view. The block around it
+    // changes: it is a new one that is still busy.
+    fixture.set_page(&[text("after"), action.clone()]);
+    assert_eq!(fixture.named("MarkdownActionButton"), [button]);
+    let details = |text: PageBlock| PageBlock::Details {
+        summary: "s".into(),
+        open: true,
+        blocks: vec![text, action.clone()],
+    };
+    fixture.set_page(&[details(text("a"))]);
+    let button = fixture.named("MarkdownActionButton")[0];
+    assert!(
+        name(button).ends_with("\"Start\u{2026}\""),
+        "{}",
+        name(button)
+    );
+
+    let (_, reply) = asked.borrow_mut().remove(0);
+    reply.finish(Err("Another run is under way".into()));
+    fixture.pump();
+    let shown = error(&fixture).expect("the error is shown");
+    assert!(shown.contains("Another run is under way"), "{shown}");
+    assert!(name(button).ends_with("\"Start\""));
+
+    // The user takes it back: no error is left.
+    fixture.click(button);
+    assert_eq!(error(&fixture), None);
+    asked.borrow_mut().clear();
+    fixture.pump();
+    assert!(name(button).ends_with("\"Start\""));
+
+    // An answer after the view is gone is nothing to stumble over.
+    fixture.click(button);
+    let (_, reply) = asked.borrow_mut().remove(0);
+    drop(fixture);
+    reply.finish(Err("late".into()));
+}
+
+#[test]
+fn an_action_without_a_host_is_disabled() {
+    let mut fixture =
+        Fixture::page(&[PageBlock::Action(start_action())], 500.0, 300.0);
+    let button = fixture.named("MarkdownActionButton")[0];
+    fixture.click(button);
+    assert!(button.debug_name().ends_with("\"Start\""));
+}
+
+#[test]
+fn a_change_of_one_block_of_a_page_keeps_the_views_of_the_others() {
+    let row = |index: usize| {
+        PageBlock::Table(PageTable {
+            alignments: vec![Alignment::None; 2],
+            header: Some(vec![cell("Name"), cell("Value")]),
+            rows: vec![vec![cell("row"), cell(&index.to_string())]],
+            footer: None,
+        })
+    };
+    let mut blocks: Vec<PageBlock> = Vec::new();
+    for index in 0..60 {
+        blocks.push(PageBlock::Markdown(format!("## Section {index}\n\ntext")));
+        blocks.push(row(index));
+        let mut chart = bars(ChartKind::Bar);
+        chart.series[0].values[0] = index as f64;
+        blocks.push(PageBlock::Chart(chart));
+    }
+    let mut fixture = Fixture::page(&blocks, 800.0, 600.0);
+    let keys = fixture.scroll.keys();
+    let views: Vec<_> = keys
+        .iter()
+        .map(|key| fixture.scroll.view_of(*key))
+        .collect();
+    let _ = fixture.harness.counts();
+    blocks[1] = row(1000);
+    fixture.set_page(&blocks);
+    let restyled = fixture.harness.counts().restyles;
+    assert!(restyled < 200, "{restyled} restyles");
+    let new_keys = fixture.scroll.keys();
+    let diff = diff_keys(&keys, &new_keys);
+    assert_eq!((diff.added.len(), diff.removed.len()), (1, 1));
+    for index in diff.kept {
+        assert_eq!(fixture.scroll.view_of(new_keys[index]), views[index]);
+    }
+    assert!(fixture.scroll.scroll_to_anchor("section-59"));
+    fixture.pump();
+    assert!(fixture.scroll.first_visible_line() > 100);
+}
+
+#[test]
+fn keys_of_components_depend_on_what_they_show() {
+    let hash = |block: PageBlock| {
+        let page = markdown::page(&[block]);
+        content_hash(&page.blocks[0], &FootnoteNumbers::default())
+    };
+    let chart = |change: fn(&mut Chart)| {
+        let mut chart = bars(ChartKind::Bar);
+        change(&mut chart);
+        PageBlock::Chart(chart)
+    };
+    let tree = |note: Option<&str>, children| {
+        PageBlock::Tree(PageNode {
+            name: "a".into(),
+            note: note.map(str::to_string),
+            children,
+        })
+    };
+    let hashes = [
+        hash(chart(|_| {})),
+        hash(chart(|chart| chart.kind = ChartKind::Line)),
+        hash(chart(|chart| chart.series[0].values[0] = 2.0)),
+        hash(chart(|chart| chart.unit = None)),
+        hash(tree(None, None)),
+        hash(tree(Some("n"), None)),
+        hash(tree(None, Some(Vec::new()))),
+        hash(PageBlock::Action(start_action())),
+        hash(PageBlock::Action(Action {
+            params: "{}".into(),
+            ..start_action()
+        })),
+        hash(PageBlock::Unknown("a".into())),
+        hash(PageBlock::Unknown("b".into())),
+    ];
+    let unique: std::collections::HashSet<_> = hashes.iter().collect();
+    assert_eq!(unique.len(), hashes.len());
+    assert_eq!(hashes[0], hash(chart(|_| {})));
 }

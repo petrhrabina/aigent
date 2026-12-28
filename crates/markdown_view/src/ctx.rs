@@ -9,15 +9,15 @@ use std::{
 };
 
 use floem::{
-    reactive::{Memo, SignalGet},
+    reactive::{Memo, RwSignal, Scope, SignalGet},
     text::{Alignment, FamilyOwned},
 };
-use markdown::{LinkTarget, classify_link};
+use markdown::{Action, LinkTarget, classify_link};
 use mermaid::{DiagramCache, RenderOptions};
 
 use crate::{
-    callbacks::MarkdownCallbacks, inline::LinkAction, key::FootnoteNumbers,
-    scroll::MarkdownScroll, theme::MarkdownTheme,
+    action_state::ActionState, callbacks::MarkdownCallbacks, inline::LinkAction,
+    key::FootnoteNumbers, scroll::MarkdownScroll, theme::MarkdownTheme,
 };
 
 /// Number of diagrams kept by the cache shared by all Markdown views.
@@ -58,6 +58,9 @@ pub(crate) struct Ctx {
     /// Which `<details>` the user folded or unfolded, by their summary: an
     /// edit of the content builds the view anew.
     pub unfolded: Rc<RefCell<HashMap<u64, bool>>>,
+    /// How far each action is: an edit around it builds its button anew.
+    actions: Rc<RefCell<HashMap<Action, RwSignal<ActionState>>>>,
+    scope: Scope,
 }
 
 impl Ctx {
@@ -79,7 +82,17 @@ impl Ctx {
             mermaid_options,
             cache,
             unfolded: Rc::default(),
+            actions: Rc::default(),
+            scope: Scope::current(),
         }
+    }
+
+    /// The state of an action, which buttons that do the same share.
+    pub(crate) fn action_state(&self, action: &Action) -> RwSignal<ActionState> {
+        let mut actions = self.actions.borrow_mut();
+        *actions
+            .entry(action.clone())
+            .or_insert_with(|| self.scope.create_rw_signal(ActionState::Idle))
     }
 
     /// Does what a click on a link does.

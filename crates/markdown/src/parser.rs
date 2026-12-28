@@ -15,7 +15,7 @@ use crate::{
         AlertKind, Aligned, Alignment, Block, BlockKind, BlockQuote, CodeBlock,
         Details, FootnoteDefinition, Heading, Image, Inline, Link, List, ListItem,
         MermaidDiagram, Metadata, MetadataKind, SourceSpan, Table, TableCell,
-        TableRow, TextStyle, place_cells, plain_text,
+        TableRow, TextStyle, has_image, place_cells, plain_text,
     },
 };
 
@@ -685,6 +685,7 @@ impl Builder<'_> {
                     alignments,
                     header: frame.header.unwrap_or_default(),
                     rows: frame.rows,
+                    footer: Vec::new(),
                 }),
                 &range,
             ),
@@ -807,6 +808,7 @@ impl Builder<'_> {
                             alignments: vec![Alignment::None; columns],
                             header,
                             rows: frame.rows,
+                            footer: Vec::new(),
                         }),
                         &range,
                     );
@@ -1470,19 +1472,6 @@ fn split_text(blocks: Vec<Block>) -> (Vec<Inline>, Vec<Block>) {
         }
     }
     (text, rest)
-}
-
-fn has_image(inlines: &[Inline]) -> bool {
-    // Recursion depth is bounded by the nesting cap.
-    inlines.iter().any(|inline| match inline {
-        Inline::Image(_) => true,
-        Inline::Emphasis(children)
-        | Inline::Strong(children)
-        | Inline::Strikethrough(children)
-        | Inline::Styled(_, children) => has_image(children),
-        Inline::Link(link) => has_image(&link.content),
-        _ => false,
-    })
 }
 
 /// The language of an HTML `pre` or `code` element: `lang="rust"` or

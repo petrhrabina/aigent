@@ -1,8 +1,11 @@
 //! A small Markdown previewer.
 //!
 //! ```text
-//! cargo run -p markdown_view --example preview [FILE.md]
+//! cargo run -p markdown_view --example preview [FILE.md | --page]
 //! ```
+//!
+//! `--page` shows a page made of components: a table, a folder tree, charts
+//! and actions.
 //!
 //! Without a file it shows a built-in document with every supported kind of
 //! block and three Mermaid diagrams (one of them broken on purpose). The
@@ -13,15 +16,19 @@ use std::{
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
+    time::Duration,
 };
 
 use floem::{
     Application, kurbo::Size, peniko::Color, prelude::*, style::CursorStyle,
     window::WindowConfig,
 };
-use markdown::LinkTarget;
+use markdown::{
+    Action, Alignment, Chart, ChartKind, ChartSeries, Document, LinkTarget,
+    PageBlock, PageCell, PageItem, PageNode, PageTable,
+};
 use markdown_view::{
-    ImageSource, MarkdownCallbacks, MarkdownScroll, MarkdownTheme,
+    ActionReply, ImageSource, MarkdownCallbacks, MarkdownScroll, MarkdownTheme,
     markdown_view_with_scroll,
 };
 
@@ -32,7 +39,11 @@ const BADGE_ONE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="96" h
 const BADGE_TWO: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="72" height="20"><rect width="72" height="20" rx="4" fill="#0969da"/><circle cx="36" cy="10" r="5" fill="#ffffff"/></svg>"##;
 
 fn main() {
-    let path = std::env::args_os().nth(1).map(PathBuf::from);
+    let argument = std::env::args_os().nth(1);
+    let is_page = argument
+        .as_ref()
+        .is_some_and(|argument| argument == "--page");
+    let path = argument.filter(|_| !is_page).map(PathBuf::from);
     let source = match &path {
         Some(path) => match std::fs::read_to_string(path) {
             Ok(source) => source,
@@ -47,6 +58,11 @@ fn main() {
         Some(path) => format!("Markdown preview: {}", path.display()),
         None => "Markdown preview: showcase".to_string(),
     };
+    let document = Rc::new(if is_page {
+        markdown::page(&components())
+    } else {
+        markdown::parse(&source)
+    });
     let base_dir = path
         .as_deref()
         .and_then(Path::parent)
@@ -54,7 +70,7 @@ fn main() {
 
     Application::new()
         .open_window(
-            move |_| app_view(source, base_dir),
+            move |_| app_view(document, base_dir),
             Some(
                 WindowConfig::default()
                     .size(Size::new(900.0, 800.0))
@@ -64,9 +80,8 @@ fn main() {
         .run();
 }
 
-fn app_view(source: String, base_dir: Option<PathBuf>) -> impl IntoView {
+fn app_view(document: Rc<Document>, base_dir: Option<PathBuf>) -> impl IntoView {
     let dark = RwSignal::new(true);
-    let document = Rc::new(markdown::parse(&source));
     let theme = move || {
         if dark.get() {
             MarkdownTheme::dark()
@@ -93,6 +108,16 @@ fn app_view(source: String, base_dir: Option<PathBuf>) -> impl IntoView {
                 let path = base_dir.as_ref()?.join(destination);
                 path.is_file().then_some(ImageSource::Path(path))
             }
+        })
+        .on_action(|action: &Action, reply: ActionReply| {
+            println!("action: {} {}", action.method, action.params);
+            let result = match action.method.as_str() {
+                "fail" => Err("It did not work.".to_string()),
+                _ => Ok(()),
+            };
+            floem::action::exec_after(Duration::from_secs(1), move |_| {
+                reply.finish(result)
+            });
         })
         .highlight_code(move |language, code| highlight(language, code, dark.get()));
 
@@ -218,4 +243,112 @@ fn highlight(
         offset += line.len();
     }
     Some(spans)
+}
+
+/// A page with every kind of component.
+fn components() -> Vec<PageBlock> {
+    let cell = |text: &str| PageCell {
+        text: text.to_string(),
+        ..PageCell::default()
+    };
+    let row = |texts: [&str; 3]| texts.map(cell).to_vec();
+    let node = |name: &str, note: Option<&str>, children| PageNode {
+        name: name.to_string(),
+        note: note.map(str::to_string),
+        children,
+    };
+    let series = |name: &str, values: &[f64]| ChartSeries {
+        name: name.to_string(),
+        values: values.to_vec(),
+    };
+    let months = ["June", "July", "August", "September", "October"];
+    let chart = |kind, title: &str, unit: &str, series| {
+        PageBlock::Chart(Chart {
+            kind,
+            title: Some(title.to_string()),
+            unit: Some(unit.to_string()),
+            labels: months.map(str::to_string).to_vec(),
+            series,
+        })
+    };
+    let action = |label: &str, method: &str| {
+        PageBlock::Action(Action {
+            label: label.to_string(),
+            method: method.to_string(),
+            params: "{}".to_string(),
+            confirm: None,
+        })
+    };
+    vec![
+        PageBlock::Markdown(
+            "# Components\n\nThe text between them is **Markdown**.".to_string(),
+        ),
+        PageBlock::Table(PageTable {
+            alignments: vec![Alignment::Left, Alignment::Right, Alignment::None],
+            header: Some(row(["Name", "Size", "Note"])),
+            rows: vec![
+                row(["`cache`", "12 MB", "May be deleted"]),
+                row(["`shop.sqlite`", "340 MB", "[The database](#charts)"]),
+                vec![PageCell {
+                    col_span: 3,
+                    ..cell("**Without a limit**")
+                }],
+            ],
+            footer: Some(row(["Total", "352 MB", ""])),
+        }),
+        PageBlock::List {
+            start: Some(3),
+            items: vec![
+                PageItem {
+                    text: "Stop the server".to_string(),
+                    blocks: Vec::new(),
+                },
+                PageItem {
+                    text: "Copy the *data*".to_string(),
+                    blocks: vec![PageBlock::Markdown("- all of it".to_string())],
+                },
+            ],
+        },
+        PageBlock::Tree(node(
+            "data",
+            Some("in the *home* folder"),
+            Some(vec![
+                node(
+                    "cache",
+                    None,
+                    Some(vec![node("images", Some("thumbnails"), Some(Vec::new()))]),
+                ),
+                node("shop.sqlite", Some("the database, see `server`"), None),
+            ]),
+        )),
+        PageBlock::Details {
+            summary: "How to **restore** it".to_string(),
+            open: false,
+            blocks: vec![PageBlock::Markdown("Copy the files back.".to_string())],
+        },
+        PageBlock::Markdown("## Charts".to_string()),
+        chart(
+            ChartKind::Bar,
+            "Cost of runs",
+            "USD",
+            vec![
+                series("plan", &[1.5, 2.25, 0.8, 1.1, 3.4]),
+                series("review", &[0.5, 0.75, 1.2, 0.9, 0.4]),
+            ],
+        ),
+        chart(
+            ChartKind::Line,
+            "Duration",
+            "min",
+            vec![
+                series("plan", &[12.0, 15.0, 9.0, 11.0, 18.0]),
+                series("implement", &[41.0, 38.0, f64::NAN, 52.0, 47.0]),
+                series("review", &[7.0, 6.0, 8.0, 5.0, 9.0]),
+            ],
+        ),
+        PageBlock::Markdown("## Actions".to_string()),
+        action("Start the review", "start"),
+        action("Start what fails", "fail"),
+        PageBlock::Unknown("map".to_string()),
+    ]
 }
