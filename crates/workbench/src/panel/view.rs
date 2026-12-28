@@ -486,12 +486,11 @@ fn panel_view(
                 PanelKind::Pages => {
                     let main_split = window_tab_data.main_split.clone();
                     let panel = window_tab_data.panel.clone();
-                    let shown_page = main_split.clone();
                     pages_panel(
                         main_split.pages.clone(),
                         window_tab_data.common.clone(),
                         move || panel.is_panel_shown(&PanelKind::Pages, true),
-                        move || shown_page.active_page(),
+                        main_split.active_page,
                         move |route, apart| main_split.open_page(route, apart),
                     )
                     .into_any()

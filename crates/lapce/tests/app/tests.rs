@@ -2074,6 +2074,10 @@ pub const ALL: &[Test] = &[
         crate::pages::a_page_has_one_tab_and_a_link_can_have_its_own,
     ),
     Test::both(
+        "pages_end_with_their_tab_and_their_window",
+        crate::pages::pages_end_with_their_tab_and_their_window,
+    ),
+    Test::both(
         "pages_an_open_page_follows_its_source",
         crate::pages::an_open_page_follows_its_source,
     ),

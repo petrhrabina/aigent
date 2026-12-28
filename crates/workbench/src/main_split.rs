@@ -6,6 +6,7 @@ use std::{
 };
 
 pub use app_types::{
+    markdown_preview::MarkdownPreviewSource,
     session::{SplitContentInfo, SplitInfo},
     split::{SplitDirection, SplitMoveDirection, TabCloseKind},
 };
@@ -246,6 +247,8 @@ pub struct MainSplitData {
     pub code_lens: RwSignal<CodeLensData>,
     pub(crate) previews: PreviewState,
     pub(crate) pages: PagesData,
+    /// The route of the page in the active tab.
+    pub(crate) active_page: Memo<Option<String>>,
     pub common: Rc<CommonData>,
 }
 
@@ -366,6 +369,24 @@ impl MainSplitData {
             });
         }
 
+        let previews = PreviewState::new(cx);
+        // Here and not in the view that shows it: the tab groups end before the views do.
+        let active_page = cx.create_memo(move |_| {
+            let group = active_editor_tab.get()?;
+            let group = editor_tabs.with(|groups| groups.get(&group).copied())?;
+            let front = group.with(|group| {
+                let (_, _, front) = group.children.get(group.active)?;
+                Some(front.clone())
+            })?;
+            let EditorTabChild::MarkdownPreview(id) = front else {
+                return None;
+            };
+            match previews.source(id)? {
+                MarkdownPreviewSource::Page(route) => Some(route),
+                _ => None,
+            }
+        });
+
         let main_split = Self {
             scope: cx,
             root_split: SplitId::next(),
@@ -388,8 +409,9 @@ impl MainSplitData {
             common,
             references,
             implementations,
-            previews: PreviewState::new(cx),
+            previews,
             pages,
+            active_page,
         };
         main_split.follow_with_preview();
         main_split

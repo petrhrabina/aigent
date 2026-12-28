@@ -31,11 +31,10 @@ pub(crate) fn pages_panel(
     pages: PagesData,
     common: Rc<CommonData>,
     is_shown: impl Fn() -> bool + 'static,
-    current: impl Fn() -> Option<String> + 'static,
+    current: Memo<Option<String>>,
     open: impl Fn(&str, bool) + Clone + 'static,
 ) -> impl View {
     let config = common.config;
-    let current = Memo::new(move |_| current());
     let toggled: RwSignal<HashSet<String>> = RwSignal::new(HashSet::new());
     {
         let pages = pages.clone();

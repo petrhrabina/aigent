@@ -42,14 +42,6 @@ impl MainSplitData {
         }
     }
 
-    /// The route of the page in the active tab. Tracked.
-    pub(crate) fn active_page(&self) -> Option<String> {
-        match self.active_preview()?.source() {
-            MarkdownPreviewSource::Page(route) => Some(route),
-            _ => None,
-        }
-    }
-
     pub(crate) fn is_preview_active(&self) -> bool {
         Effect::untrack(|| self.active_preview()).is_some()
     }

@@ -278,6 +278,34 @@ pub fn a_page_has_one_tab_and_a_link_can_have_its_own() {
     });
 }
 
+pub fn pages_end_with_their_tab_and_their_window() {
+    let project = Project::new();
+    let mut lapce = project.start();
+    lapce.click_panel_switcher("Pages");
+    lapce.wait_for("the pages", |o| has_node(o, "TreeItem \"Server\""));
+    open_page(&mut lapce, "server");
+    lapce.wait_for("the page", |o| has_node(o, "Link \"storage\""));
+    // Nothing that reads their state outlives it; the driver fails the test otherwise.
+    lapce.run_command("Reload Window");
+    lapce.wait_for("the page again", |o| {
+        has_node(o, SERVER_TAB) && has_node(o, "Link \"storage\"")
+    });
+    lapce.click_node("Link \"storage\"");
+    lapce.wait_for("the other page", |o| has_node(o, "Heading \"Storage\""));
+    // The last tab goes with its group.
+    lapce.press_command_key("w", &[]);
+    lapce.wait_for("no page", |o| !has_node(o, STORAGE_TAB));
+
+    open_page(&mut lapce, "server");
+    lapce.wait_for("a page once more", |o| has_node(o, SERVER_TAB));
+    lapce.click_node("Button \"Open Source to the Side\"");
+    lapce.wait_for("the source", |o| has_node(o, "Tab \"server.mdx\""));
+    lapce.click_node("Button \"Toggle Markdown Preview\"");
+    lapce.wait_for("only the source", |o| !has_node(o, SERVER_TAB));
+    lapce.run_command("Reload Window");
+    lapce.wait_for("the source again", |o| has_node(o, "Tab \"server.mdx\""));
+}
+
 pub fn an_open_page_follows_its_source() {
     let project = Project::new();
     let mut lapce = project.start();
