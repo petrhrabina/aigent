@@ -9,7 +9,7 @@
 //! | whole panel | `Group` | `Agent Panel` |
 //! | state of the thread | `Label` (value) | `Not started`, `Not loaded`, `Starting…`, `Ready`, `Working…`, `Waiting for you`, `Stopping…`, `Failed`, `Stopped` |
 //! | context usage | `Label` (value) | for example `12k / 200k (6%)` |
-//! | buttons | `Button` | `New Thread`, `Send`, `Stop`, `Retry`, `Load Thread`, `Jump to Latest`, `Copy Message` |
+//! | buttons | `Button` | `New Thread`, `Send`, `Stop`, `Retry`, `Load Thread`, `Jump to Latest`, `Copy Message`, `Copy Your Message`, `Copy Whole Answer`, `Edit Message` |
 //! | transcript | `ScrollView` | `Transcript` |
 //! | entries | `Group` | `User message`, `Agent message`, `Thought`, `Plan`, `Question`, `Error`, `Turn ended: <reason>` |
 //! | tool call card | `Group` | `<title> (<status>)`, for example `Run tests (completed)` |
@@ -20,6 +20,7 @@
 //! | output of a command | `ScrollView` | `Output` |
 //! | changed lines of an edit | `Group` | `Diff` |
 //! | files a turn has changed | `Group` | `2 files changed`; its buttons are `Changes of <path>` and `Open <path>` |
+//! | an earlier message is edited | `Group` | `Editing a message`, ended by the button `Cancel Edit` |
 //! | background tasks | `Group` | `Background`, opened by the button `Background: 1 subagent, 2 commands` |
 //! | one of them | `Button` | `Show <title>`, `Stop <title>` |
 //! | plan of the running turn | `Group` | `Plan of the turn`, opened by the button `Current: <entry>` |
@@ -45,6 +46,7 @@ mod column;
 mod context;
 mod default_input;
 mod diff;
+mod edit_bar;
 mod header;
 mod icons;
 mod input_area;
@@ -79,6 +81,7 @@ use self::{
     bars::bars,
     context::Cx,
     default_input::{default_input, default_title_input},
+    edit_bar::edit_bar,
     header::header,
     input_area::input_area,
     thread_menu::thread_menu,
@@ -134,6 +137,7 @@ pub fn agent_panel(data: AgentPanelData, config: AgentPanelConfig) -> impl IntoV
             banner(&cx),
             content,
             bars(&cx),
+            edit_bar(&cx),
             input_area(&cx, input),
         ))
         .accessible_role(Role::Group)

@@ -98,6 +98,20 @@ pub(crate) enum Bar {
     Plan,
 }
 
+/// An older message the user writes anew.
+#[derive(Debug, Clone)]
+pub(crate) struct Editing {
+    pub(crate) entry: EntryId,
+    /// What the bridge calls it.
+    pub(crate) message: String,
+    /// The message that was being written before.
+    pub(crate) draft: String,
+    /// The agent is going back.
+    pub(crate) is_sent: bool,
+    /// Why it could not be sent.
+    pub(crate) problem: Option<String>,
+}
+
 /// What waits for the user.
 #[derive(Debug, Clone)]
 pub(crate) enum Asked {
@@ -160,6 +174,7 @@ pub struct ThreadData {
     /// The plan of the turn.
     pub(crate) plan: RwSignal<Option<RwSignal<Vec<PlanEntry>>>>,
     pub(crate) open_bar: RwSignal<Option<Bar>>,
+    pub(crate) editing: RwSignal<Option<Editing>>,
     /// Something the user asked for that was not done, and why.
     pub(crate) notice: RwSignal<Option<String>>,
     scope: Scope,
@@ -214,6 +229,7 @@ impl ThreadData {
             tasks: scope.create_rw_signal(Vec::new()),
             plan: scope.create_rw_signal(None),
             open_bar: scope.create_rw_signal(None),
+            editing: scope.create_rw_signal(None),
             notice: scope.create_rw_signal(None),
             scope,
             state: Rc::new(RefCell::new(ThreadState {
@@ -395,6 +411,48 @@ impl ThreadData {
         if self.plan.with_untracked(Option::is_some) {
             self.plan.set(None);
         }
+    }
+
+    /// The message that is edited was not sent because of `problem`.
+    pub(crate) fn edit_failed(&self, problem: &str) {
+        self.editing.update(|editing| {
+            if let Some(editing) = editing {
+                editing.is_sent = false;
+                editing.problem = Some(problem.to_string());
+            }
+        });
+    }
+
+    /// The agent has gone back to before the entry `from`: it and what came after are gone, and
+    /// what ran has ended.
+    pub(crate) fn forget_from(&self, from: EntryId) {
+        self.close_streams();
+        let removed = self.log.truncate(from);
+        let is_gone = |id: &ToolCallId| {
+            removed.iter().any(|entry| {
+                matches!(&entry.kind, EntryKind::ToolCall(tool)
+                    if tool.tool_call_id == *id)
+            })
+        };
+        {
+            let mut state = self.state.borrow_mut();
+            state.tool_calls.retain(|id, _| !is_gone(id));
+            state.tasks.clear();
+        }
+        self.tasks.set(Vec::new());
+        self.forget_plan();
+    }
+
+    /// All the agent has said in the turn that starts with the entry `turn`, as Markdown.
+    pub(crate) fn answer_of(&self, turn: EntryId) -> String {
+        self.log.entries.with_untracked(|entries| {
+            let turn = turn_of(entries, turn).unwrap_or_default();
+            let texts = entries[turn].iter().filter_map(|entry| match entry.kind {
+                EntryKind::Assistant(content) => Some(content.text.get_untracked()),
+                _ => None,
+            });
+            texts.collect::<Vec<_>>().join("\n\n")
+        })
     }
 
     // -- what the agent does -------------------------------------------------

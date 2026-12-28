@@ -465,6 +465,16 @@ impl Log {
         user
     }
 
+    /// Takes out the entry `from` and those after it, and returns them.
+    pub(crate) fn truncate(&self, from: EntryId) -> Vec<Entry> {
+        let at = self.entries.with_untracked(|entries| {
+            entries.iter().rposition(|entry| entry.id == from)
+        });
+        let removed = at
+            .and_then(|at| self.entries.try_update(|entries| entries.split_off(at)));
+        removed.unwrap_or_default()
+    }
+
     /// Takes entries out.
     pub(crate) fn retain(&self, keep: impl Fn(&EntryKind) -> bool) {
         if let Some(history) = &mut self.state.borrow_mut().history {

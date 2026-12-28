@@ -366,6 +366,73 @@ fn a_permission_shows_all_that_will_run_and_can_be_cancelled() {
     assert!(panel.has(Role::Label, "Permission request cancelled"));
 }
 
+#[test]
+fn an_older_message_is_written_anew() {
+    let mut panel = Panel::ready();
+    for (id, text) in [("m1", "first"), ("m2", "second")] {
+        assert!(panel.data.send(text));
+        panel.update(said_by_user(id, text));
+        panel.settle();
+        assert_eq!(panel.find(Role::Button, "Edit Message").len(), 0);
+        panel.update(command(id, &format!("run {id}")));
+        panel.update(message(&format!("answer to {text}")));
+        panel.finish("end_turn");
+    }
+    panel.input.set("a draft".into());
+    panel.data.edit_last_message();
+    panel.settle();
+    assert_eq!(panel.input.get(), "second");
+    assert!(panel.has(Role::Group, "Editing a message"));
+    assert!(panel.data.on_escape());
+    panel.settle();
+    assert_eq!(panel.input.get(), "a draft", "as it was");
+    assert!(!panel.has(Role::Group, "Editing a message"));
+
+    // What the bridge refuses is told, and nothing is lost.
+    panel.data.edit_last_message();
+    panel.input.set("another".into());
+    panel.settle();
+    panel.click(Role::Button, "Send");
+    let why = "Claude does not remember this message any more, it cannot be edited";
+    let refused = RpcError::new(-32002, why);
+    let rewind = panel.backend.reply::<agent::Rewind>(Err(refused));
+    assert_eq!(rewind.message, "m2");
+    panel.settle();
+    assert!(panel.has(Role::Label, why));
+    assert_eq!(panel.input.get(), "another");
+    assert!(panel.has(Role::Label, "answer to second"));
+
+    // The thread may go on under another name.
+    panel.click(Role::Button, "Send");
+    let gone_back = agent::Rewound {
+        thread: "s2".into(),
+    };
+    panel.backend.reply::<agent::Rewind>(Ok(gone_back));
+    panel.settle();
+    let (prompt, _) = panel.backend.take::<agent::Prompt>();
+    assert_eq!(prompt.thread, "s2".into());
+    assert_eq!(prompt.content, ["another".into()]);
+    assert_eq!(panel.input.get(), "a draft");
+    assert!(panel.has(Role::Label, "answer to first"));
+    assert!(!panel.has(Role::Label, "answer to second"));
+    assert!(panel.has(Role::Label, "another"));
+    assert_eq!(panel.backend.waiting(), ["agent/threads"]);
+}
+
+#[test]
+fn messages_and_the_whole_answer_are_copied() {
+    let mut panel = Panel::running();
+    panel.update(message("I will **look**"));
+    panel.update(command("c", "ls"));
+    panel.update(message("It is `a`"));
+    panel.finish("end_turn");
+    panel.click(Role::Button, "Copy Your Message");
+    panel.click(Role::Button, "Copy Message");
+    panel.click(Role::Button, "Copy Whole Answer");
+    let whole = "I will **look**\n\nIt is `a`";
+    assert_eq!(*panel.calls.copied.borrow(), ["hello", "It is `a`", whole]);
+}
+
 fn edited(id: &str, path: &str, old: &str, new: &str) -> Value {
     json!({
         "sessionUpdate": "tool_call", "toolCallId": id, "title": format!("Edit {path}"),

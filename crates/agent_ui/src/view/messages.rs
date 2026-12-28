@@ -10,26 +10,64 @@ use floem::{
 
 use super::{
     context::{Cx, MessageKind},
-    parts::{ButtonKind, button_style, card_style, chevron, text_button, wrap},
+    icons,
+    parts::{ButtonKind, button_style, card_style, chevron, icon_button, wrap},
 };
 use crate::{
     theme::ThemeFn,
-    transcript::{StreamedText, ThoughtEntry},
+    transcript::{EntryId, StreamedText, ThoughtEntry, UserEntry},
 };
 
-pub(crate) fn user_message(content: StreamedText, cx: &Cx) -> impl IntoView + use<> {
+/// A message of the user, which can be written anew while the agent does nothing.
+pub(crate) fn user_message(
+    id: EntryId,
+    user: UserEntry,
+    cx: &Cx,
+) -> impl IntoView + use<> {
     let theme = cx.theme.clone();
-    wrap(cx.markdown(content.text, MessageKind::User))
+    let thread = cx.data.active.get_untracked();
+    let text = user.content.text;
+    let data = cx.data.clone();
+    let edited = thread.clone();
+    let edit = icon_button(icons::EDIT, "Edit Message", &theme, move || {
+        data.edit_message(id, &user)
+    })
+    .style(move |s| {
+        let can_edit = user.message_id.with(Option::is_some) && !edited.is_working();
+        s.apply_if(!can_edit, |s| s.hide())
+    });
+    let copy = cx.copy.clone();
+    let copy = icon_button(icons::COPY, "Copy Your Message", &theme, move || {
+        text.with_untracked(|text| copy(text))
+    });
+    let buttons = Stack::horizontal()
+        .children((edit, copy))
+        .style(|s| s.flex_row().flex_shrink(0.0));
+    let body = wrap(cx.markdown(text, MessageKind::User))
+        .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_width(0.0));
+    Stack::horizontal()
+        .children((body, buttons))
         .accessible_role(Role::Group)
         .accessible_label("User message")
         .style(move |s| {
             let theme = theme();
-            s.width_full()
+            let is_edited = thread.editing.with(|editing| {
+                editing.as_ref().is_some_and(|editing| editing.entry == id)
+            });
+            let border = if is_edited {
+                theme.accent
+            } else {
+                theme.user_message_border
+            };
+            s.flex_row()
+                .items_start()
+                .width_full()
                 .min_width(0.0)
+                .gap(6.0)
                 .padding(8.0)
                 .border(1.0)
                 .border_radius(6.0)
-                .border_color(theme.user_message_border)
+                .border_color(border)
                 .background(theme.user_message_background)
                 .color(theme.user_message_foreground)
         })
@@ -42,21 +80,12 @@ pub(crate) fn assistant_message(
     let copy = cx.copy.clone();
     let text = content.text;
     let streaming = content.streaming;
-    let copy_button = text_button(
-        "Copy Message",
-        &cx.theme,
-        ButtonKind::Ghost,
-        || false,
-        move || text.with_untracked(|text| copy(text)),
-    );
-    let theme = cx.theme.clone();
-    let copy_row = wrap(copy_button).style(move |s| {
-        let theme = theme();
-        s.font_size(theme.small_font_size)
-            .apply_if(streaming.get(), |s| s.hide())
-    });
+    let copy = icon_button(icons::COPY, "Copy Message", &cx.theme, move || {
+        text.with_untracked(|text| copy(text))
+    })
+    .style(move |s| s.apply_if(streaming.get(), |s| s.hide()));
     Stack::vertical()
-        .children((cx.markdown(text, MessageKind::Assistant), copy_row))
+        .children((cx.markdown(text, MessageKind::Assistant), copy))
         .accessible_role(Role::Group)
         .accessible_label("Agent message")
         .style(|s| {

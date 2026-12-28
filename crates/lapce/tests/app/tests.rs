@@ -138,6 +138,10 @@ pub const ALL: &[Test] = &[
         threads::what_the_agent_has_changed_is_shown_as_a_diff,
     ),
     Test::headless_only(
+        "threads_an_older_message_is_written_anew",
+        threads::an_older_message_is_written_anew,
+    ),
+    Test::headless_only(
         "threads_a_plan_is_approved",
         threads::a_plan_is_approved,
     ),

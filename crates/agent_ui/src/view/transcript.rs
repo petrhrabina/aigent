@@ -171,7 +171,7 @@ pub(crate) fn item_view(item: RwSignal<Item>, cx: &Cx) -> AnyView {
 /// The view of an entry of any kind.
 fn entry_view(entry: Entry, cx: &Cx) -> AnyView {
     match entry.kind {
-        EntryKind::User(user) => user_message(user.content, cx).into_any(),
+        EntryKind::User(user) => user_message(entry.id, user, cx).into_any(),
         EntryKind::Assistant(content) => assistant_message(content, cx).into_any(),
         EntryKind::Thought(thought) => thought_view(thought, cx).into_any(),
         EntryKind::ToolCall(tool) | EntryKind::Asking(tool) => {

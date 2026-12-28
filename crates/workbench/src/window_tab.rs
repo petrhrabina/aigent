@@ -1289,6 +1289,10 @@ impl WindowTabData {
             AgentStop => {
                 self.agent.stop_turn();
             }
+            AgentEditLastMessage => {
+                self.focus_agent();
+                self.agent.panel.edit_last_message();
+            }
             AgentToggleSteps => {
                 self.focus_agent();
                 self.agent.panel.toggle_steps();

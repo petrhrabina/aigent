@@ -91,6 +91,7 @@ and these commands are in the palette:
 | Agent: New Thread | Shows a new thread and focuses its message. The others go on. |
 | Agent: Show Threads | Lists the threads of the project, as a click on the title does. |
 | Agent: Stop | Stops what the shown thread does. |
+| Agent: Edit Last Message | Lets you write your last message anew, as the pencil on each message does. |
 | Agent: Toggle Steps | Opens or closes the steps of the turn that is looked at, which is the last one at the end. |
 | Agent: Toggle Background Tasks | Lists the subagents and commands that run, or closes the list. |
 
@@ -106,6 +107,23 @@ and these commands are in the palette:
 - A question of the agent is a card. A digit or a click picks an answer, and what is written as the
   message is an answer in your own words. Enter goes to the next question, and sends the answers when
   there are all of them.
+
+## Going back to a message
+
+The pencil on a message puts its text into the input. Enter sends it in place of the old one: the agent
+goes back to before that message (`agent/rewind`) and forgets all that came after it. **The files stay as
+they are**, what the agent has changed is not taken back. Escape leaves everything as it was, and the
+message that was being written comes back.
+
+- It is offered while the agent does nothing, for messages whose id the bridge has told.
+- What ran in the background ends, because the process of the thread is started again.
+- When the bridge refuses, for example because the conversation was shortened since, it says why over
+  the input and nothing is lost.
+- Going back before the first message makes a new thread; the old one leaves the list.
+- Only the text is sent again.
+
+The two sheets on a message copy it as Markdown, those on the row of the steps copy all the agent has
+said in the turn. A block of code has a button of its own.
 
 ## How a run is shown
 
@@ -207,7 +225,7 @@ views do not know each other, so the parts of the panel can be changed side by s
 
 | Model | What it has |
 | --- | --- |
-| `panel` | `AgentPanelData`: which threads are open and which is shown, the requests to the bridge, the keys. The only one that sends. |
+| `panel` | `AgentPanelData`: which threads are open and which is shown, the requests to the bridge, the keys. The only one that sends. `panel::edit` goes back to a message. |
 | `thread` | `ThreadData`: one thread as signals. Applies what its agent tells and asks: `update`, `status_changed`, `permission_asked`, `question_asked`. |
 | `threads` | The lists of the threads of the projects, by the folder of any project, with unread ones. |
 | `turns` | The rows the transcript shows of its entries: folded turns, groups of reads. |
@@ -240,8 +258,6 @@ Where the next features go:
   thread goes to `ensure_open`.
 - **What is written** (mentions, commands, a queue, images): `view/input_area.rs`, `input.rs` and
   `AgentPanelData::submit` and `send`. The commands are in `ThreadData::options`.
-- **Going back to a message**: `view/messages.rs`. The id for
-  `agent/rewind` is `UserEntry::message_id`.
 - **What opens or closes in the transcript** calls `ThreadData::resizes` before, so that what shows
   does not move.
 - **Threads outside of the panel** (a Projects panel): `AgentPanelData` has `list_threads`,

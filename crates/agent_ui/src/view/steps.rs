@@ -11,7 +11,7 @@ use floem::{
 use super::{
     context::Cx,
     icons,
-    parts::{ButtonKind, button_style, chevron, icon},
+    parts::{ButtonKind, button_style, chevron, icon, icon_button},
     tool_call::{tool_call_view, tool_mark},
 };
 use crate::{transcript::ToolCallEntry, turns::RowId};
@@ -24,7 +24,7 @@ fn counted(count: usize, one: &str, more: &str) -> String {
     }
 }
 
-/// `› N steps`, which opens and closes them.
+/// `› N steps`, which opens and closes them, and what copies all the agent has said in the turn.
 pub(crate) fn steps_view(
     id: RowId,
     steps: usize,
@@ -35,24 +35,40 @@ pub(crate) fn steps_view(
     let thread = cx.data.active.get_untracked();
     let name = counted(steps, "step", "steps");
     let text = Label::new(name.clone());
-    Button::new()
+    let toggled = thread.clone();
+    let line_theme = theme.clone();
+    let line = Button::new()
         .children((chevron(move || is_open, &theme), text))
         .semantics(move |node| {
             node.set_label(name.clone());
             node.set_expanded(is_open);
         })
-        .on_click(move |_| thread.toggle_row(id))
+        .on_click(move |_| toggled.toggle_row(id))
         .style(move |s| {
-            let theme = theme();
+            let theme = line_theme();
             button_style(s, &theme, ButtonKind::Ghost, false)
                 .flex_row()
                 .items_center()
-                .width_full()
+                .flex_grow(1.0)
                 .gap(6.0)
                 .padding_horiz(0.0)
                 .padding_vert(2.0)
                 .color(theme.dim_text)
-        })
+        });
+    let mut views = vec![line.into_any()];
+    if let RowId::Steps(turn) = id
+        && !cx.is_nested
+    {
+        let copy = cx.copy.clone();
+        let copy =
+            icon_button(icons::COPY, "Copy Whole Answer", &theme, move || {
+                copy(&thread.answer_of(turn))
+            });
+        views.push(copy.into_any());
+    }
+    Stack::horizontal()
+        .children(views)
+        .style(|s| s.flex_row().items_center().width_full().gap(6.0))
 }
 
 /// What a group is called: `Read 2 files, 3 searches`.

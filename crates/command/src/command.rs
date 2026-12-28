@@ -565,6 +565,11 @@ pub enum LapceWorkbenchCommand {
     #[strum(serialize = "agent_stop")]
     AgentStop,
 
+    /// Lets the user write the last message to the agent anew, which goes back for that.
+    #[strum(message = "Agent: Edit Last Message")]
+    #[strum(serialize = "agent_edit_last_message")]
+    AgentEditLastMessage,
+
     /// Opens or closes the steps of the turn that is looked at in the Agent panel.
     #[strum(message = "Agent: Toggle Steps")]
     #[strum(serialize = "agent_toggle_steps")]

@@ -5,6 +5,8 @@
 //! [`bridge::Event`]s with [`AgentPanelData::handle_event`] and read the signals or
 //! [`ThreadData::snapshot`].
 
+mod edit;
+
 use std::{
     cell::RefCell,
     collections::HashSet,
@@ -513,18 +515,21 @@ impl AgentPanelData {
     /// Sends `text` as the next message of the shown thread, which is opened for it if it is
     /// not open. Returns `false`, doing nothing, when the text is blank or a turn runs.
     pub fn send(&self, text: &str) -> bool {
+        self.send_to(&self.thread(), text)
+    }
+
+    fn send_to(&self, thread: &ThreadData, text: &str) -> bool {
         let text = text.trim();
-        let thread = self.thread();
         if text.is_empty() || thread.turn.get_untracked() != TurnState::Idle {
             return false;
         }
         let content = vec![ContentBlock::text(text)];
         thread.sent(&content);
         if thread.phase.get_untracked() == ThreadPhase::Open {
-            self.prompt(&thread, content);
+            self.prompt(thread, content);
         } else {
             thread.wait_for_open(content);
-            self.ensure_open(&thread);
+            self.ensure_open(thread);
         }
         true
     }
@@ -607,6 +612,12 @@ impl AgentPanelData {
         };
         let text = Effect::untrack(|| (input.text)());
         let asked = Effect::untrack(|| self.thread().first_asked());
+        let editing = self.thread().editing.get_untracked();
+        if let Some(editing) = editing {
+            // The input is cleared when the agent has gone back.
+            self.send_edit(editing, &text);
+            return false;
+        }
         let sent = match asked {
             Some((_, Asked::Question(question))) => {
                 self.answer_in_words(&question, &text)
@@ -636,7 +647,8 @@ impl AgentPanelData {
         true
     }
 
-    /// Key handling for Escape in the panel: closes the list, or cancels what the agent does.
+    /// Key handling for Escape in the panel: closes the list, leaves an older message as it is, or
+    /// cancels what the agent does.
     /// Returns `true` when it did something.
     pub fn on_escape(&self) -> bool {
         if self.renaming.get_untracked().is_some() {
@@ -645,6 +657,9 @@ impl AgentPanelData {
         }
         if self.menu_open.get_untracked() {
             self.menu_open.set(false);
+            return true;
+        }
+        if self.cancel_edit() {
             return true;
         }
         if !Effect::untrack(|| self.thread().is_working()) {

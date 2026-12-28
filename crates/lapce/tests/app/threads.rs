@@ -187,6 +187,36 @@ pub fn what_the_agent_has_changed_is_shown_as_a_diff() {
     });
 }
 
+pub fn an_older_message_is_written_anew() {
+    let mut lapce = start_ready();
+    for text in ["first", "second"] {
+        prompt(&mut lapce, text);
+        let answer = format!("You said: {text}");
+        lapce.wait_for("the answer", |o| {
+            says(o, "Agent message", &answer) && has_node(o, "Label value=\"Ready\"")
+        });
+    }
+    lapce.run_command("Agent: Edit Last Message");
+    lapce.wait_for("the edit", |o| has_node(o, "Group \"Editing a message\""));
+    assert_eq!(message(&lapce), "second");
+    lapce.press_key("Escape", &[]);
+    lapce.wait_for("no edit", |o| !has_node(o, "Group \"Editing a message\""));
+    assert_eq!(message(&lapce), "");
+
+    // The first one in the transcript.
+    lapce.click_node("Button \"Edit Message\"");
+    lapce.wait_for("the edit", |o| has_node(o, "Group \"Editing a message\""));
+    lapce.type_text(" again");
+    lapce.press_key("Enter", &[]);
+    let outline = lapce.wait_for("the answer to the new message", |o| {
+        says(o, "Agent message", "You said: first again")
+            && has_node(o, "Label value=\"Ready\"")
+    });
+    assert!(!outline.contains("You said: second"), "{outline}");
+    assert_eq!(transcript(&lapce).len(), 2);
+    assert_eq!(stored(&lapce).threads[0].history.len(), 2);
+}
+
 pub fn a_plan_is_approved() {
     let mut lapce = start_ready();
     prompt(&mut lapce, "+plan");
