@@ -912,7 +912,7 @@ fn editor_tab_header(
         let child_for_drag = child.clone();
         let main_split = main_split.clone();
         let plugin = plugin.clone();
-        let info = child.view_info(editors, diff_editors, plugin, config);
+        let info = child.view_info(&main_split, plugin, config);
         let child_view = {
             let hovered = RwSignal::new(false);
 
@@ -1694,10 +1694,10 @@ fn editor_tab_content(
             EditorTabChild::Volt(_, id) => {
                 plugin_info_view(plugin.clone(), id).into_any()
             }
-            EditorTabChild::MarkdownPreview(_, source) => {
+            EditorTabChild::MarkdownPreview(id) => {
                 workbench::markdown_preview::markdown_preview_view(
                     main_split.clone(),
-                    source,
+                    id,
                 )
                 .into_any()
             }
@@ -1710,7 +1710,19 @@ fn editor_tab_content(
             }
             EditorTabChild::Keymap(_) => Some("Keyboard Shortcuts".to_string()),
             EditorTabChild::Volt(_, id) => Some(id.name.clone()),
-            EditorTabChild::MarkdownPreview(_, source) => Some(source.title()),
+            // Links change it.
+            EditorTabChild::MarkdownPreview(id) => {
+                let id = *id;
+                let main_split = main_split.clone();
+                return focus_target_view(
+                    child,
+                    focus_targets,
+                    FocusTarget::EditorTabChild(target),
+                    Role::Group,
+                    move || main_split.preview_title(id),
+                )
+                .style(|s| s.size_full());
+            }
         };
         let child = match name {
             Some(name) => focus_target_view(
@@ -2472,6 +2484,9 @@ fn palette_item_name(item: &PaletteItem) -> String {
         PaletteItemContent::DocumentSymbol { name, .. }
         | PaletteItemContent::WorkspaceSymbol { name, .. } => name.clone(),
         PaletteItemContent::Task { name, .. } => name.clone(),
+        PaletteItemContent::Page { title, route, .. } => {
+            format!("{title}, {route}")
+        }
         _ => item.filter_text.clone(),
     }
 }
@@ -2648,16 +2663,26 @@ fn palette_item(
                     .style(|s| s.align_items(AlignItems::CENTER).max_width_full()),
             )
         }
-        PaletteItemContent::Task { name, desc } => {
-            let text = name.clone();
-            let hint = desc.clone();
+        PaletteItemContent::Task {
+            name: text,
+            desc: hint,
+        }
+        | PaletteItemContent::Page {
+            title: text, hint, ..
+        } => {
+            let icon = match &item.content {
+                PaletteItemContent::Page { icon, .. } => icon,
+                _ => LapceIcons::START,
+            };
+            let text = text.clone();
+            let hint = hint.clone();
             let (text_indices, hint_indices) = item.marks();
             Stack::new().children(
                 Stack::new()
                     .children((
                         Svg::new(move || {
                             let config = config.get();
-                            config.ui_svg(LapceIcons::START)
+                            config.ui_svg(icon)
                         })
                         .style(move |s| {
                             let config = config.get();

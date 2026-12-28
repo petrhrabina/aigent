@@ -25,6 +25,9 @@ Co bylo při přestavbě Lapce na Aigent rozhodnuto bez uživatele, a proč. Co 
 - **Nové okno má 1280×800** místo 800×600, aby se do něj výchozí sloupce vešly. Uložená velikost okna platí dál.
 - **Agent se při ukončení aplikace jen požádá o konec.** Aplikace na něj nečeká.
 - **`.app` se podepisuje ad hoc**, tedy bez certifikátu. Pro vydání se zadá `CODESIGN_IDENTITY`.
+- **Stránka z palety dostane vlastní záložku, klik v panelu Pages přepíše stránku v té přední.** Panel se prochází jako web, jinak by po chvíli bylo záložek jako stránek.
+- **Akce na stránce smí volat jen `workflow/` a `docs/`.** Stránka je obsah a nesmí se dostat k agentovi.
+- **Ikony stránek se mapují na nejbližší, které Aigent má.** Sada Lucide by se musela přibalit kvůli pár obrázkům.
 
 ## CI a postup
 

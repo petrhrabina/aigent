@@ -17,6 +17,7 @@ mod language_server;
 mod layout;
 mod line_errors;
 mod markdown_preview;
+mod pages;
 mod terminal;
 mod tests;
 mod wrapped;

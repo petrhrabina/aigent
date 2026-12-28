@@ -53,6 +53,10 @@ pub struct MarkdownCallbacks {
     /// Called when a link is clicked. Links to anchors of the same document
     /// are also followed by the view itself.
     pub on_link: Option<LinkHandler>,
+    /// Called instead of [`Self::on_link`] when the link is clicked with the platform's
+    /// shortcut key held, which asks for a place of its own. The view does not follow a link
+    /// to an anchor then. Without it such a click is as any other.
+    pub on_link_apart: Option<LinkHandler>,
     /// Syntax highlighting of code blocks: `(language, code) -> colours`.
     /// The language is the tag of the fenced block (`rust`, `ts`, ...).
     pub highlight_code: Option<CodeHighlighter>,
@@ -80,6 +84,15 @@ impl MarkdownCallbacks {
     /// Sets the link click handler.
     pub fn on_link(mut self, on_link: impl Fn(LinkTarget, &Link) + 'static) -> Self {
         self.on_link = Some(Rc::new(on_link));
+        self
+    }
+
+    /// Sets the handler of clicks on links with the shortcut key held.
+    pub fn on_link_apart(
+        mut self,
+        on_link: impl Fn(LinkTarget, &Link) + 'static,
+    ) -> Self {
+        self.on_link_apart = Some(Rc::new(on_link));
         self
     }
 
@@ -136,6 +149,7 @@ impl std::fmt::Debug for MarkdownCallbacks {
         formatter
             .debug_struct("MarkdownCallbacks")
             .field("on_link", &self.on_link.is_some())
+            .field("on_link_apart", &self.on_link_apart.is_some())
             .field("highlight_code", &self.highlight_code.is_some())
             .field("load_image", &self.load_image.is_some())
             .field("copy_text", &self.copy_text.is_some())

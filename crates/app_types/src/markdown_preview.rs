@@ -16,6 +16,8 @@ pub enum MarkdownPreviewSource {
     File(PathBuf),
     /// An untitled document that is not on disk, by its name.
     Scratch(String),
+    /// A page of the project the bridge makes, by its route: `/server/storage`.
+    Page(String),
 }
 
 impl MarkdownPreviewSource {
@@ -37,19 +39,24 @@ impl MarkdownPreviewSource {
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.to_string_lossy().into_owned()),
             Self::Scratch(name) => name.clone(),
+            Self::Page(route) => route.clone(),
         }
     }
 
-    /// The title of the preview's tab.
+    /// The title of the preview's tab. A page has one of its own, this is the one until it is
+    /// known.
     pub fn title(&self) -> String {
-        format!("Preview {}", self.name())
+        match self {
+            Self::File(_) | Self::Scratch(_) => format!("Preview {}", self.name()),
+            Self::Page(route) => route.clone(),
+        }
     }
 
     /// The folder relative links and images of the document are resolved in.
     pub fn base_dir(&self) -> Option<&Path> {
         match self {
             Self::File(path) => path.parent(),
-            Self::Scratch(_) => None,
+            Self::Scratch(_) | Self::Page(_) => None,
         }
     }
 }
@@ -96,6 +103,9 @@ mod tests {
         let scratch = MarkdownPreviewSource::Scratch("Untitled-1".to_string());
         assert_eq!(scratch.title(), "Preview Untitled-1");
         assert_eq!(scratch.base_dir(), None);
+        let page = MarkdownPreviewSource::Page("/server".to_string());
+        assert_eq!(page.title(), "/server");
+        assert_eq!(page.base_dir(), None);
     }
 
     #[test]

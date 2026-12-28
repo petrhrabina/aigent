@@ -389,6 +389,13 @@ impl Fixture {
         self
     }
 
+    /// Makes `toml` all that the profile's settings.toml has.
+    pub fn only_settings(mut self, toml: &str) -> Fixture {
+        self.settings = toml.to_string();
+        self.write_settings();
+        self
+    }
+
     pub fn workspace(&self) -> &Path {
         self.workspace.path()
     }

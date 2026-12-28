@@ -13,7 +13,9 @@ use std::{
 
 use anyhow::Result;
 use floem::{
-    reactive::{ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
+    reactive::{
+        Effect, ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith,
+    },
     settle::{PendingGuard, PendingWork},
     ui_events::keyboard::Modifiers,
 };
@@ -33,6 +35,7 @@ use self::{
     item::{PaletteItem, PaletteItemContent},
     kind::PaletteKind,
 };
+use crate::pages::icon::page_icon;
 use crate::{
     main_split::MainSplitData,
     source_control::SourceControlData,
@@ -42,6 +45,7 @@ use app_types::{
     answer::log_no_answer, focus::Focus, lsp::path_from_url,
     workspace::LapceWorkspace,
 };
+use bridge::docs::PageInfo;
 use command::{
     CommandExecuted, CommandKind, InternalCommand, LapceCommand, WindowCommand,
 };
@@ -272,6 +276,25 @@ pub struct PaletteData {
     pub source_control: SourceControlData,
     pub common: Rc<CommonData>,
     left_diff_path: RwSignal<Option<PathBuf>>,
+}
+
+/// A page as an item: found by its title, its route and its description.
+fn page_item(page: &PageInfo) -> PaletteItem {
+    let hint = match &page.description {
+        Some(description) => format!("{}  {description}", page.route),
+        None => page.route.clone(),
+    };
+    PaletteItem {
+        filter_text: format!("{} {hint}", page.title),
+        content: PaletteItemContent::Page {
+            title: page.title.clone(),
+            hint,
+            route: page.route.clone(),
+            icon: page_icon(page.icon.as_deref()),
+        },
+        score: 0,
+        indices: Vec::new(),
+    }
 }
 
 impl std::fmt::Debug for PaletteData {
@@ -505,6 +528,7 @@ impl PaletteData {
                 self.get_scm_references();
             }
             PaletteKind::TerminalProfile => self.get_terminal_profiles(),
+            PaletteKind::Page => self.get_pages(run_id),
         }
     }
 
@@ -595,6 +619,29 @@ impl PaletteData {
         });
     }
 
+    /// Fills the palette with the pages of the project. Without them it closes, and a message
+    /// says why.
+    fn get_pages(&self, run_id: u64) {
+        self.items.update(|items| items.clear());
+        let palette = self.clone();
+        self.main_split.pages.load_list(move |pages| {
+            let is_waiting = palette.run_id.get_untracked() == run_id
+                && palette.status.get_untracked() != PaletteStatus::Inactive;
+            if !is_waiting {
+                return;
+            }
+            match pages {
+                Ok(pages) => {
+                    palette.items.set(pages.iter().map(page_item).collect())
+                }
+                Err(trouble) => {
+                    palette.cancel();
+                    palette.common.show_error(trouble.title(), trouble.advice());
+                }
+            }
+        });
+    }
+
     /// Initialize the palette with the files in the current workspace.
     fn get_files(&self) {
         self.get_files_and_prepend(None);
@@ -642,6 +689,12 @@ impl PaletteData {
 
     fn get_commands(&self) {
         const EXCLUDED_ITEMS: &[&str] = &["palette.command"];
+        // Left out where the bridge has no pages. Without a bridge they are there: they say what
+        // is to be done.
+        const PAGE_COMMANDS: &[&str] =
+            &["open_page", "toggle_pages_focus", "toggle_pages_visual"];
+        let without_pages =
+            Effect::untrack(|| self.main_split.pages.are_not_offered());
 
         let items = self.keypress.with_untracked(|keypress| {
             // Get all the commands we've executed, and sort them by how recently they were
@@ -666,7 +719,9 @@ impl PaletteData {
             // Add all the rest of the commands, ignoring palette commands (because we're in it)
             // and commands that are sorted earlier due to being executed.
             items.extend(keypress.commands.iter().filter_map(|(_, c)| {
-                if EXCLUDED_ITEMS.contains(&c.kind.str()) {
+                if EXCLUDED_ITEMS.contains(&c.kind.str())
+                    || (without_pages && PAGE_COMMANDS.contains(&c.kind.str()))
+                {
                     return None;
                 }
 
@@ -1195,6 +1250,9 @@ impl PaletteData {
                         },
                     );
                 }
+                PaletteItemContent::Page { route, .. } => {
+                    self.main_split.open_page(route, true);
+                }
                 PaletteItemContent::ColorTheme { name } => self
                     .common
                     .internal_command
@@ -1300,6 +1358,7 @@ impl PaletteData {
                 PaletteItemContent::Command { .. } => {}
                 PaletteItemContent::Workspace { .. } => {}
                 PaletteItemContent::Task { .. } => {}
+                PaletteItemContent::Page { .. } => {}
                 PaletteItemContent::Language { .. } => {}
                 PaletteItemContent::LineEnding { .. } => {}
                 PaletteItemContent::Reference { location, .. } => {

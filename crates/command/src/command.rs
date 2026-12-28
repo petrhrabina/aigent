@@ -295,6 +295,18 @@ pub enum LapceWorkbenchCommand {
     #[strum(message = "Toggle Markdown Preview")]
     ToggleMarkdownPreview,
 
+    #[strum(serialize = "open_page")]
+    #[strum(message = "Open Page")]
+    OpenPage,
+
+    #[strum(serialize = "toggle_pages_focus")]
+    #[strum(message = "Toggle Pages Focus")]
+    TogglePagesFocus,
+
+    #[strum(serialize = "toggle_pages_visual")]
+    #[strum(message = "Toggle Pages Visual")]
+    TogglePagesVisual,
+
     #[strum(serialize = "open_log_file")]
     #[strum(message = "Open Log File")]
     OpenLogFile,

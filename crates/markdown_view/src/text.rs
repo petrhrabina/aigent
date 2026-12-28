@@ -160,7 +160,7 @@ pub(crate) struct MdText {
     text_node: Option<taffy::NodeId>,
     press: Press,
     role: TextRole,
-    on_link: Option<Rc<dyn Fn(usize)>>,
+    on_link: Option<Rc<dyn Fn(usize, bool)>>,
     copy: Option<Rc<dyn Fn(String)>>,
     link_rects: Option<RwSignal<LinkRects>>,
     known_link_rects: LinkRects,
@@ -198,8 +198,9 @@ impl MdText {
         self
     }
 
-    /// Runs `on_link` with the index of the clicked link range.
-    pub(crate) fn on_link(mut self, on_link: Rc<dyn Fn(usize)>) -> Self {
+    /// Runs `on_link` with the index of the clicked link range, and whether the shortcut key
+    /// was held.
+    pub(crate) fn on_link(mut self, on_link: Rc<dyn Fn(usize, bool)>) -> Self {
         self.on_link = Some(on_link);
         self
     }
@@ -496,6 +497,15 @@ fn text_node_style(align: Option<Alignment>) -> taffy::Style {
 struct PublishLinkRects(RwSignal<LinkRects>, LinkRects);
 
 /// Whether the key event is the platform's shortcut with the given key.
+/// Whether the platform's key for shortcuts is held, Cmd or Ctrl.
+fn has_shortcut_key(modifiers: Modifiers) -> bool {
+    if cfg!(target_os = "macos") {
+        modifiers.meta()
+    } else {
+        modifiers.ctrl()
+    }
+}
+
 fn is_shortcut(event: &KeyboardEvent, code: Code) -> bool {
     let modifier = if cfg!(target_os = "macos") {
         Modifiers::META
@@ -634,7 +644,7 @@ impl View for MdText {
                 self.end_press();
                 if let (Some(link), Some(on_link)) = (clicked, self.on_link.clone())
                 {
-                    on_link(link);
+                    on_link(link, has_shortcut_key(state.modifiers));
                     return EventPropagation::Stop;
                 }
             }

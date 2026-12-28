@@ -1,12 +1,9 @@
 use floem::views::editor::id::EditorId;
 use rpc::plugin::VoltID;
 
-use crate::{
-    id::{
-        DiffEditorId, KeymapId, MarkdownPreviewId, SettingsId, ThemeColorSettingsId,
-        VoltViewId,
-    },
-    markdown_preview::MarkdownPreviewSource,
+use crate::id::{
+    DiffEditorId, KeymapId, MarkdownPreviewId, SettingsId, ThemeColorSettingsId,
+    VoltViewId,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -17,8 +14,8 @@ pub enum EditorTabChild {
     ThemeColorSettings(ThemeColorSettingsId),
     Keymap(KeymapId),
     Volt(VoltViewId, VoltID),
-    /// The rendered preview of a Markdown document.
-    MarkdownPreview(MarkdownPreviewId, MarkdownPreviewSource),
+    /// A rendered Markdown document or page. What it shows changes as links are followed.
+    MarkdownPreview(MarkdownPreviewId),
 }
 
 impl EditorTabChild {
@@ -30,7 +27,7 @@ impl EditorTabChild {
             EditorTabChild::ThemeColorSettings(id) => id.to_raw(),
             EditorTabChild::Keymap(id) => id.to_raw(),
             EditorTabChild::Volt(id, _) => id.to_raw(),
-            EditorTabChild::MarkdownPreview(id, _) => id.to_raw(),
+            EditorTabChild::MarkdownPreview(id) => id.to_raw(),
         }
     }
 }

@@ -524,7 +524,9 @@ fn image_view(ctx: &Ctx, image: InlineImage) -> AnyView {
                 .style(move |s| {
                     s.apply_if(has_link, |s| s.cursor(CursorStyle::Pointer))
                 })
-                .on_click(move |_| ctx.activate(&LinkAction::Link(link.clone())))
+                .on_click(move |_| {
+                    ctx.activate(&LinkAction::Link(link.clone()), false)
+                })
                 .into_any()
         }
         None => inner.into_any(),

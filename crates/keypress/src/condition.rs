@@ -76,6 +76,9 @@ pub enum Condition {
     AgentFocus,
     #[strum(serialize = "file_explorer_focus")]
     FileExplorerFocus,
+    /// A Markdown preview or a page is the active tab.
+    #[strum(serialize = "markdown_preview_focus")]
+    MarkdownPreviewFocus,
     #[strum(serialize = "panel_focus")]
     PanelFocus,
     #[strum(serialize = "rename_focus")]

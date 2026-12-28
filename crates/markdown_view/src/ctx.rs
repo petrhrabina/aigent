@@ -95,8 +95,14 @@ impl Ctx {
             .or_insert_with(|| self.scope.create_rw_signal(ActionState::Idle))
     }
 
-    /// Does what a click on a link does.
-    pub(crate) fn activate(&self, action: &LinkAction) {
+    /// Does what a click on a link does, `apart` one with the shortcut key held.
+    pub(crate) fn activate(&self, action: &LinkAction, apart: bool) {
+        if apart
+            && let LinkAction::Link(link) = action
+            && let Some(on_link_apart) = &self.callbacks.on_link_apart
+        {
+            return on_link_apart(classify_link(&link.destination), link);
+        }
         match action {
             LinkAction::Link(link) => {
                 let target = classify_link(&link.destination);

@@ -379,9 +379,9 @@ pub(crate) fn text_view(
         let ctx = ctx.clone();
         let inline = inline.clone();
         text.link_rects(rects)
-            .on_link(Rc::new(move |index| {
+            .on_link(Rc::new(move |index, apart| {
                 if let Some(link) = inline.links.get(index) {
-                    ctx.activate(&link.action);
+                    ctx.activate(&link.action, apart);
                 }
             }))
             .style(move |s| s.min_width(0.0).apply_if(fill, |s| s.width_full()))
@@ -425,7 +425,7 @@ pub(crate) fn text_view(
                     }
                     node.add_action(accesskit::Action::Click);
                 })
-                .on_click(move |_| ctx.activate(&action))
+                .on_click(move |_| ctx.activate(&action, false))
                 .debug_name("MarkdownLink")
                 .into_any(),
         );

@@ -578,22 +578,22 @@ fn file_explorer_view(
 }
 
 fn open_editors_view(window_tab_data: Rc<WindowTabData>) -> impl View {
-    let diff_editors = window_tab_data.main_split.diff_editors;
-    let editors = window_tab_data.main_split.editors;
     let main_split = window_tab_data.main_split.clone();
+    let tabs = main_split.clone();
     let config = window_tab_data.common.config;
     let internal_command = window_tab_data.common.internal_command;
     let active_editor_tab = window_tab_data.main_split.active_editor_tab;
     let plugin = window_tab_data.plugin.clone();
 
-    let child_view = move |plugin: PluginData,
+    let child_view = move |tabs: &crate::main_split::MainSplitData,
+                           plugin: PluginData,
                            editor_tab: RwSignal<EditorTabData>,
                            child_index: RwSignal<usize>,
                            child: EditorTabChild| {
         let editor_tab_id =
             editor_tab.with_untracked(|editor_tab| editor_tab.editor_tab_id);
         let child_for_close = child.clone();
-        let info = child.view_info(editors, diff_editors, plugin, config);
+        let info = child.view_info(tabs, plugin, config);
         let hovered = RwSignal::new(false);
 
         Stack::new()
@@ -694,6 +694,7 @@ fn open_editors_view(window_tab_data: Rc<WindowTabData>) -> impl View {
             move |(index, (editor_tab_id, _))| (*index, *editor_tab_id),
             move |(index, (_, editor_tab))| {
                 let plugin = plugin.clone();
+                let tabs = tabs.clone();
                 Stack::new()
                     .children((
                         Label::new(move || format!("Group {}", index + 1))
@@ -703,6 +704,7 @@ fn open_editors_view(window_tab_data: Rc<WindowTabData>) -> impl View {
                             move |(_, _, child)| child.id(),
                             move |(child_index, _, child)| {
                                 child_view(
+                                    &tabs,
                                     plugin.clone(),
                                     editor_tab,
                                     child_index,

@@ -180,6 +180,9 @@ A run lives in the server of Builders and outlives the window. The bridge connec
 | The transport | `rpc` | `ProxyNotification::BridgeRequest` and `CoreNotification::BridgeEvent`. Answers and notifications take one way, so they come in the order the bridge sent them. |
 | The app's end | `workbench` (`bridge.rs`) | `BridgeData::request` sends a request and calls a function with the answer, `BridgeData::handle_event` gets the notifications. |
 
+The service `docs` is shown as [pages](pages.md). `BridgeData` keeps the services the bridge said it
+offers until it ends.
+
 The command "Show Bridge Status" starts the bridge and shows its name, version and services. Aigent
 does not answer requests of the bridge yet and refuses them with `-32601`. When the bridge ends
 unexpectedly, the requests on their way fail and Aigent shows a message.
@@ -201,4 +204,5 @@ A change takes effect the next time the bridge is started. An application starte
 has a short `PATH`: give `command` the full path of the program there.
 
 The tests never start the real bridge. They run a fake one (`bridge::fake_bridge`, built as
-`fake_bridge` and `lapce_fake_bridge` by the feature `test-support`) that answers with the examples.
+`fake_bridge` and `lapce_fake_bridge` by the feature `test-support`) that answers with the examples,
+or for `docs` from a file of the test (`--docs`).

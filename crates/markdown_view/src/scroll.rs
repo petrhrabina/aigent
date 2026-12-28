@@ -22,6 +22,17 @@ use crate::{
 /// How long after a scroll request scroll events are attributed to it.
 const PROGRAMMATIC_WINDOW: Duration = Duration::from_millis(150);
 
+/// A place in a document, see [`MarkdownScroll::hold`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum ScrollPlace {
+    /// The source line, 0-based.
+    Line(usize),
+    /// The heading a link `#fragment` points at, without the `#`.
+    Anchor(String),
+    /// The distance from the top in pixels, see [`MarkdownScroll::offset`].
+    Offset(f64),
+}
+
 /// Height of the area brought into view when the host owns the scrolling.
 const REVEAL_HEIGHT: f64 = 48.0;
 
@@ -40,6 +51,8 @@ struct Registry {
     programmatic_until: Option<Instant>,
     /// Vertical offset of the viewport at the last scroll event.
     last_offset: f64,
+    /// Where to stay until the user scrolls.
+    held: Option<ScrollPlace>,
 }
 
 struct Inner {
@@ -101,6 +114,7 @@ impl MarkdownScroll {
     /// the view. Returns `false` when the line cannot be located (the
     /// document is empty or not laid out yet).
     pub fn scroll_to_line(&self, line: usize) -> bool {
+        self.inner.registry.borrow_mut().held = None;
         let Some(offset) = self.offset_of_line(line) else {
             tracing::debug!(line, "markdown scroll: line has no position yet");
             return false;
@@ -127,6 +141,47 @@ impl MarkdownScroll {
         let local = offset - top;
         view.scroll_to(Some(Rect::new(0.0, local, width, local + REVEAL_HEIGHT)));
         true
+    }
+
+    /// Goes to `place` and stays there until the user scrolls: also when the document comes or
+    /// is laid out only later, and when what is above the place changes its height.
+    pub fn hold(&self, place: ScrollPlace) {
+        self.inner.registry.borrow_mut().held = Some(place);
+        self.keep_place();
+    }
+
+    /// The distance of the top of the view from the top of the document, in pixels.
+    pub fn offset(&self) -> f64 {
+        self.inner.registry.borrow().last_offset
+    }
+
+    /// Scrolls to the place that is held, as after the content was laid out.
+    pub(crate) fn keep_place(&self) {
+        let held = self.inner.registry.borrow().held.clone();
+        let offset = match held {
+            None => return,
+            Some(ScrollPlace::Offset(offset)) => Some(offset),
+            Some(ScrollPlace::Line(line)) => self.offset_of_line(line),
+            Some(ScrollPlace::Anchor(fragment)) => self
+                .line_of_anchor(&fragment)
+                .and_then(|line| self.offset_of_line(line)),
+        };
+        // The document has not come yet, or has no such place.
+        let Some(offset) = offset else { return };
+        let mut registry = self.inner.registry.borrow_mut();
+        if registry.owns_scroll && (registry.last_offset - offset).abs() > 0.5 {
+            registry.programmatic_until = Some(Instant::now() + PROGRAMMATIC_WINDOW);
+            drop(registry);
+            self.inner.target.set(Some(Point::new(0.0, offset)));
+        }
+    }
+
+    /// The source line of the block an in-document link `#fragment` points at.
+    fn line_of_anchor(&self, fragment: &str) -> Option<usize> {
+        let registry = self.inner.registry.borrow();
+        let document = registry.document.as_ref()?;
+        let path = document.resolve_anchor(fragment)?;
+        Some(document.block(&path)?.span.start_line)
     }
 
     /// Scrolls to the block at `path` (see [`markdown::BlockPath`]).
@@ -310,6 +365,9 @@ impl MarkdownScroll {
         };
         if self.inner.first_visible_line.get_untracked() != line {
             self.inner.first_visible_line.set(line);
+        }
+        if !programmatic {
+            self.inner.registry.borrow_mut().held = None;
         }
         if !programmatic
             && self.inner.user_scrolled_line.get_untracked() != Some(line)
