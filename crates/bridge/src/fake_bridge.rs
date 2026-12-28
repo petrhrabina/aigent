@@ -12,11 +12,12 @@
 //! | `+exit:CODE` | exits with CODE instead of an answer |
 //!
 //! With the argument `--agent FILE` the service `agent` is not the examples but threads that
-//! can be talked to, see [`script`].
+//! can be talked to, see [`script`]. `--workflow FOLDER` gives the service `workflow` a state,
+//! see [`fake_workflow`](crate::fake_workflow).
 //!
 //! Other arguments: `--protocol N` is the version it says it speaks, `--exit CODE` makes it exit
 //! when it is asked to initialize. The answer to `initialize` has the workspace it was given as
-//! the version of the server.
+//! the version of the server. `--services A,B` are the services it offers instead of all.
 //!
 //! When its input ends it writes [`EXIT_MARKER_TEXT`] to the file named by the environment
 //! variable [`EXIT_MARKER_ENV`], so that a test can tell it was asked to stop and not killed.
@@ -30,9 +31,10 @@ use std::{
 
 use serde_json::{Value, json};
 
-mod output;
+pub(crate) mod output;
 pub mod script;
 
+use crate::fake_workflow::World;
 use output::write;
 
 /// Environment variable with the path of the file written when the input ends.
@@ -65,6 +67,8 @@ struct Fake {
     protocol: u32,
     exit: Option<i32>,
     agent: Option<Arc<script::Agent>>,
+    services: Vec<String>,
+    workflow: Option<World>,
     input: Stdin,
 }
 
@@ -75,6 +79,8 @@ impl Fake {
             protocol: crate::PROTOCOL_VERSION,
             exit: None,
             agent: None,
+            services: ["agent", "docs", "workflow"].map(str::to_string).into(),
+            workflow: None,
             input: stdin(),
         };
         let mut args = args.into_iter();
@@ -85,6 +91,12 @@ impl Fake {
                 "--exit" => fake.exit = Some(value.parse().expect("a code")),
                 "--agent" => {
                     fake.agent = Some(script::Agent::new(Path::new(&value)));
+                }
+                "--services" => {
+                    fake.services = value.split(',').map(str::to_string).collect();
+                }
+                "--workflow" => {
+                    fake.workflow = Some(World::new(value.into(), &fake.examples));
                 }
                 other => panic!("unknown argument {other}"),
             }
@@ -103,6 +115,15 @@ impl Fake {
     fn answer(&self, request: &Value) -> Result<(), i32> {
         let id = &request["id"];
         let method = request["method"].as_str().unwrap_or_default();
+        if let Some(world) = &self.workflow
+            && let Some(answer) = world.answer(method, &request["params"])
+        {
+            write(match answer {
+                Ok(result) => json!({"id": id, "result": result}),
+                Err(error) => json!({"id": id, "error": error}),
+            });
+            return Ok(());
+        }
         let result = match request["params"]["thread"].as_str().unwrap_or_default() {
             _ if method == "initialize" => {
                 if let Some(code) = self.exit {
@@ -114,7 +135,7 @@ impl Fake {
                         "name": "Fake bridge",
                         "version": request["params"]["workspace"],
                     },
-                    "services": ["agent", "docs", "workflow"],
+                    "services": self.services,
                 }))
             }
             "+notify" => {

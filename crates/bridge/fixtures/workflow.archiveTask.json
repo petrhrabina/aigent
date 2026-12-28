@@ -1,0 +1,9 @@
+{
+  "method": "workflow/archiveTask",
+  "kind": "request",
+  "from": "aigent",
+  "params": {
+    "task": "SHOP-12"
+  },
+  "result": {}
+}

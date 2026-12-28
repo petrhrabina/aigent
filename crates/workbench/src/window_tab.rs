@@ -72,6 +72,7 @@ use crate::{
     proxy::{ProxyData, new_proxy},
     rename::RenameData,
     source_control::SourceControlData,
+    workflows::workflows_of_window_tab,
 };
 use app_types::{
     alert::AlertButton,
@@ -112,6 +113,7 @@ use settings::LapceConfig;
 use terminal::event::{TermEvent, TermNotification, terminal_update_process};
 use terminal_view::panel::TerminalPanelData;
 use ui::focus_target::{FocusTarget, FocusTargets};
+use workflow_ui::WorkflowsPanel;
 
 #[derive(Clone)]
 pub struct WorkProgress {
@@ -160,6 +162,7 @@ pub struct WindowTabData {
     pub agent: AgentData,
     /// The process that does what Aigent cannot do in Rust.
     pub(crate) bridge: BridgeData,
+    pub(crate) workflows: WorkflowsPanel,
     pub rename: RenameData,
     pub global_search: GlobalSearchData,
     pub call_hierarchy_data: CallHierarchyData,
@@ -412,6 +415,12 @@ impl WindowTabData {
             SourceControlData::new(cx, main_split.editors, common.clone());
         let bridge = BridgeData::new(common.clone());
         let agent = AgentData::new(cx, main_split.editors, common.clone(), &bridge);
+        let workflows = workflows_of_window_tab(
+            cx,
+            bridge.clone(),
+            main_split.editors,
+            common.clone(),
+        );
         let file_explorer =
             FileExplorerData::new(cx, main_split.editors, common.clone());
 
@@ -554,6 +563,7 @@ impl WindowTabData {
             source_control,
             agent,
             bridge,
+            workflows,
             plugin,
             rename,
             global_search,
@@ -1253,6 +1263,9 @@ impl WindowTabData {
             ToggleProblemFocus => {
                 self.toggle_panel_focus(PanelKind::Problem);
             }
+            ToggleWorkflowsFocus => {
+                self.toggle_panel_focus(PanelKind::Workflows);
+            }
             ToggleSearchFocus => {
                 self.toggle_panel_focus(PanelKind::Search);
             }
@@ -1290,6 +1303,9 @@ impl WindowTabData {
             }
             ToggleFileExplorerVisual => {
                 self.toggle_panel_visual(PanelKind::FileExplorer);
+            }
+            ToggleWorkflowsVisual => {
+                self.toggle_panel_visual(PanelKind::Workflows);
             }
             ToggleProblemVisual => {
                 self.toggle_panel_visual(PanelKind::Problem);
@@ -2096,6 +2112,7 @@ impl WindowTabData {
                 self.agent.acp_event(event.clone());
             }
             CoreNotification::BridgeEvent { event } => {
+                crate::workflows::handle_event(&self.workflows.workflows, event);
                 if let Some(event) = self.bridge.handle_event(event.clone()) {
                     self.agent.bridge_event(event);
                 }
@@ -2277,6 +2294,7 @@ impl WindowTabData {
             Focus::Panel(PanelKind::Search) => send(&self.global_search),
             Focus::Panel(PanelKind::Plugin) => send(&self.plugin),
             Focus::Panel(PanelKind::SourceControl) => send(&self.source_control),
+            Focus::Panel(PanelKind::Workflows) => send(&self.workflows),
             Focus::Agent => send(&self.agent),
             Focus::Panel(PanelKind::FileExplorer) => send(&self.file_explorer),
             _ => {}
@@ -2315,6 +2333,9 @@ impl WindowTabData {
             Focus::Panel(PanelKind::SourceControl) => {
                 FocusTarget::Editor(self.source_control.editor.id())
             }
+            Focus::Panel(PanelKind::Workflows) => {
+                FocusTarget::Editor(self.workflows.active_editor())
+            }
             Focus::Agent => FocusTarget::Editor(self.agent.key_editor().id()),
             Focus::Panel(kind) => FocusTarget::Panel(kind),
         })
@@ -2347,6 +2368,9 @@ impl WindowTabData {
             {
                 Focus::Agent
             }
+            FocusTarget::Editor(id) if self.workflows.follow_focus(*id) => {
+                Focus::Panel(PanelKind::Workflows)
+            }
             FocusTarget::Editor(id) => {
                 if !self.main_split.focus_editor(*id, None) {
                     return;
@@ -2375,6 +2399,7 @@ impl WindowTabData {
                 | PanelKind::Search
                 | PanelKind::Plugin
                 | PanelKind::SourceControl
+                | PanelKind::Workflows
                 | PanelKind::Terminal),
             ) => Focus::Panel(*kind),
             FocusTarget::Panel(_) => return,
@@ -2397,6 +2422,7 @@ impl WindowTabData {
                 self.rename.editor.id(),
                 self.global_search.editor.id(),
                 self.plugin.available.query_editor.id(),
+                self.workflows.filter.id(),
             ]
             .contains(id),
             FocusTarget::Terminal(_) => true,
@@ -2455,6 +2481,9 @@ impl WindowTabData {
             }
             Focus::Panel(PanelKind::SourceControl) => {
                 Some(keypress.key_down(event, &self.source_control))
+            }
+            Focus::Panel(PanelKind::Workflows) => {
+                Some(keypress.key_down(event, &self.workflows))
             }
             Focus::Agent => Some(keypress.key_down(event, &self.agent)),
             _ => None,
@@ -2727,6 +2756,7 @@ impl WindowTabData {
             PanelKind::Terminal
             | PanelKind::SourceControl
             | PanelKind::Search
+            | PanelKind::Workflows
             | PanelKind::FileExplorer => self.is_panel_focused(kind),
         };
         if should_hide {

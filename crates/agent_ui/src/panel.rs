@@ -760,7 +760,10 @@ impl AgentPanelData {
                 Notification::AgentUpdate(update) => &update.thread,
                 Notification::AgentStatus(status) => &status.thread,
                 Notification::AgentOptions(options) => &options.thread,
-                Notification::DocsChanged(_) | Notification::WorkflowChanged(_) => {
+                Notification::DocsChanged(_)
+                | Notification::WorkflowChanged(_)
+                | Notification::WorkflowTaskChanged(_)
+                | Notification::WorkflowConnection(_) => {
                     return;
                 }
             },
@@ -835,7 +838,10 @@ impl AgentPanelData {
                     thread.options.set(Some(changed.options));
                 }
             }
-            Notification::DocsChanged(_) | Notification::WorkflowChanged(_) => {}
+            Notification::DocsChanged(_)
+            | Notification::WorkflowChanged(_)
+            | Notification::WorkflowTaskChanged(_)
+            | Notification::WorkflowConnection(_) => {}
         }
     }
 

@@ -28,6 +28,9 @@ Co bylo při přestavbě Lapce na Aigent rozhodnuto bez uživatele, a proč. Co 
 - **Uložené vlákno se načte bez spuštění Clauda**, ten se pustí až s první zprávou (`agent/load` se `start: false`).
 - **Poslední vlákno se po startu jen nabídne**, načte se po kliknutí do zprávy nebo tlačítkem. Bridge, který `start: false` nezná, by jinak pustil Clauda v každém okně.
 - **Nepoužité nové vlákno se při přepnutí zavře**, aby po něm nezůstal běžet proces.
+- **Panel Workflows je v přepínači, dokud bridge neřekne, že workflow nenabízí.** Zjistit to předem by znamenalo spustit bridge v každém okně. Spustí ho až první zobrazení panelu.
+- **Workflows se ptají jen před tím, co stojí peníze, něco zastaví, zapíše ven nebo nejde vrátit.** Příprava, archivace běhu a synchronizace boardu běží na jeden klik.
+- **Model a úsilí běhu jsou v panelu Workflows napevno.** Protokol je neposílá, jejich hodnoty jsou v `docs/bridge-protocol.md`.
 - **Agent se při ukončení aplikace jen požádá o konec.** Aplikace na něj nečeká.
 - **`.app` se podepisuje ad hoc**, tedy bez certifikátu. Pro vydání se zadá `CODESIGN_IDENTITY`.
 

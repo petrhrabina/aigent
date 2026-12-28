@@ -55,7 +55,7 @@ fn is_of<M: Method>(name: &str, example: &Value) -> bool {
 type Read = fn(&str, &Value) -> bool;
 
 /// All methods, with the side that sends them.
-const METHODS: [(&str, Read); 30] = [
+const METHODS: [(&str, Read); 32] = [
     ("aigent", is_of::<Initialize>),
     ("aigent", is_of::<agent::Threads>),
     ("aigent", is_of::<agent::New>),
@@ -83,6 +83,8 @@ const METHODS: [(&str, Read); 30] = [
     ("aigent", is_of::<workflow::Start>),
     ("aigent", is_of::<workflow::Cancel>),
     ("aigent", is_of::<workflow::Archive>),
+    ("aigent", is_of::<workflow::ArchiveTask>),
+    ("aigent", is_of::<workflow::Board>),
     ("aigent", is_of::<workflow::Drafts>),
     ("aigent", is_of::<workflow::ApproveDraft>),
     ("aigent", is_of::<workflow::SendDrafts>),

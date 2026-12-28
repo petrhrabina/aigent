@@ -2895,6 +2895,7 @@ fn should_blink(
                 | Focus::Panel(PanelKind::Plugin)
                 | Focus::Panel(PanelKind::Search)
                 | Focus::Panel(PanelKind::SourceControl)
+                | Focus::Panel(PanelKind::Workflows)
                 | Focus::Agent
         ) {
             return true;

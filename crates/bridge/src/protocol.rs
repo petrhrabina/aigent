@@ -63,6 +63,10 @@ pub enum Notification {
     DocsChanged(docs::Changed),
     #[serde(rename = "workflow/changed")]
     WorkflowChanged(workflow::Changed),
+    #[serde(rename = "workflow/taskChanged")]
+    WorkflowTaskChanged(workflow::TaskChanged),
+    #[serde(rename = "workflow/connection")]
+    WorkflowConnection(workflow::Connection),
 }
 
 /// What the bridge asks of the user.

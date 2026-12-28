@@ -9577,6 +9577,29 @@ dependencies = [
  "tracing 0.2.0",
  "tracing-log",
  "ui",
+ "workflow_ui",
+]
+
+[[package]]
+name = "workflow_ui"
+version = "0.4.6"
+dependencies = [
+ "app_types",
+ "bridge",
+ "chrono",
+ "command",
+ "common",
+ "editor",
+ "floem",
+ "floem_rope",
+ "im",
+ "keypress",
+ "language",
+ "serde",
+ "serde_json",
+ "settings",
+ "tracing 0.2.0",
+ "ui",
 ]
 
 [[package]]

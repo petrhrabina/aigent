@@ -13,6 +13,8 @@ methods! {
     "workflow/start": Start => Started,
     "workflow/cancel": Cancel => Done,
     "workflow/archive": Archive => Done,
+    "workflow/archiveTask": ArchiveTask => Done,
+    "workflow/board": Board => Done,
     "workflow/drafts": Drafts => DraftList,
     "workflow/approveDraft": ApproveDraft => Approved,
     "workflow/sendDrafts": SendDrafts => Sent,
@@ -38,6 +40,7 @@ pub struct TaskList {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Task {
     pub key: String,
     pub title: String,
@@ -46,6 +49,45 @@ pub struct Task {
     pub url: Option<String>,
     /// Its page.
     pub route: String,
+    pub preparation: Preparation,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge_request: Option<MergeRequest>,
+}
+
+/// Whether the merge request of a task is checked out, which some workflows need.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Preparation {
+    pub state: PreparationState,
+    /// When the running one began, otherwise when the last one ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    /// Why it failed, or why the last one does not count any more.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PreparationState {
+    None,
+    Running,
+    Ready,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MergeRequest {
+    pub url: String,
+    pub state: MergeRequestState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MergeRequestState {
+    Open,
+    Draft,
+    Merged,
+    Closed,
 }
 
 /// Asks for the workflows there are.
@@ -88,6 +130,7 @@ pub struct RunList {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Run {
+    /// Opaque.
     pub id: String,
     pub workflow: String,
     pub task: String,
@@ -95,6 +138,9 @@ pub struct Run {
     pub started_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<String>,
+    /// Set for a run that no longer stands in the way of a new one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<f64>,
     /// Its page.
@@ -144,6 +190,7 @@ pub struct Step {
     pub error: Option<String>,
 }
 
+/// Prepares a task. The answer comes when the preparation has ended.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Prepare {
     pub task: String,
@@ -174,6 +221,25 @@ pub struct Archive {
     pub run: String,
 }
 
+/// Takes a task off the board.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArchiveTask {
+    pub task: String,
+}
+
+/// Does something with the whole board. The answer comes when it is done.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Board {
+    pub action: BoardAction,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BoardAction {
+    /// Reads the tasks and their merge requests anew.
+    Sync,
+}
+
 /// Asks for what a run wrote for the outside world and has not sent.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Drafts {
@@ -191,6 +257,11 @@ pub struct Draft {
     pub id: String,
     pub title: String,
     pub message: String,
+    /// The file the draft is about, from the root of the repository.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
     pub approved: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sent_at: Option<String>,
@@ -201,7 +272,7 @@ pub struct ApproveDraft {
     pub run: String,
     pub draft: String,
     pub approved: bool,
-    /// The text to send instead of the one of the draft.
+    /// The text to send instead of the one of the draft; an empty one brings back the agent's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
@@ -215,6 +286,9 @@ pub struct Approved {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SendDrafts {
     pub run: String,
+    /// How many the user confirmed. Nothing is sent when it is not the number there is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -229,4 +303,19 @@ pub struct Changed {
     pub run: Run,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub step: Option<Step>,
+}
+
+/// A task is different, for example its preparation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TaskChanged {
+    pub task: Task,
+}
+
+/// Whether the bridge is connected to the server of Builders.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Connection {
+    pub connected: bool,
+    /// What is wrong and what to do about it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
