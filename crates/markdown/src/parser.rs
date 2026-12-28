@@ -8,6 +8,7 @@ use pulldown_cmark::{
 };
 
 use crate::{
+    autolink,
     code_info::{CodeInfo, code_info},
     front_matter,
     html::{self, Element, OpenTag, Token},
@@ -277,13 +278,57 @@ pub(crate) fn build(
         anchors: Vec::new(),
     };
     let parser = Parser::new_ext(source, parser_options());
-    for (event, range) in parser.into_offset_iter() {
-        builder.event(event, range);
+    let mut events = parser.into_offset_iter();
+    while let Some((event, range)) = events.next() {
+        if !builder.is_in_address(&event, &range) {
+            builder.event(event, range);
+            continue;
+        }
+        if matches!(event, Event::Start(_)) {
+            let mut open = 1;
+            while open > 0 {
+                match events.next() {
+                    Some((Event::Start(_), _)) => open += 1,
+                    Some((Event::End(_), _)) => open -= 1,
+                    Some(_) => {}
+                    None => break,
+                }
+            }
+        }
+        let written = html::decode(&source[range.clone()]);
+        builder.event(Event::Text(written.into()), range);
     }
     builder.finish()
 }
 
 impl Builder<'_> {
+    /// Whether `event` starts formatting or math that is a part of the bare
+    /// address before it: `https://example.com/_next_/`.
+    fn is_in_address(&self, event: &Event<'_>, range: &Range<usize>) -> bool {
+        if !matches!(
+            event,
+            Event::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough)
+                | Event::InlineMath(_)
+        ) {
+            return false;
+        }
+        let ends_address = |c: char| c.is_whitespace() || c == '<';
+        let Some(Inline::Text(text)) =
+            self.stack.last().and_then(|frame| frame.inlines.last())
+        else {
+            return false;
+        };
+        !self.stack.iter().any(|frame| {
+            matches!(
+                frame.kind,
+                FrameKind::Link { .. }
+                    | FrameKind::Image { .. }
+                    | FrameKind::InlineCode
+            )
+        }) && !self.source[range.clone()].contains(ends_address)
+            && autolink::ends_in_web_address(text)
+    }
+
     fn span(&self, range: &Range<usize>) -> SourceSpan {
         let len = self.source.len();
         let start = range.start.min(len);
