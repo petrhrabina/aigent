@@ -1,47 +1,60 @@
 //! The Agent panel of a window tab: the chat with the coding agent of the workspace.
 //!
 //! The model and the views are the crate `agent_ui`'s. Here they are joined to the app: the
-//! model's requests go to the proxy, which owns the agent's process, and the proxy's
-//! notifications feed the model; the message is written in one of the app's editors, whose
+//! model's requests go to the bridge, or to an agent that speaks the Agent Client Protocol,
+//! whose processes are the proxy's, and the proxy's notifications feed the model; the message is written in one of the app's editors, whose
 //! keys take the app's way through [`KeyPressFocus`].
 
 use std::{path::PathBuf, rc::Rc};
 
 use agent_ui::{
-    AgentBackend, AgentEvent, AgentPanelData, AgentPanelOptions, AgentRequest,
-    ConnectionState,
+    AcpBackend, AgentBackend, AgentEvent, AgentPanelData, AgentPanelOptions,
+    AgentRequest, ThreadBackend,
 };
+use bridge::Event;
 use command::{CommandExecuted, CommandKind, LapceCommand};
 use common::CommonData;
 use editor::{EditorData, editors::Editors};
 use floem::{
-    reactive::{Scope, SignalGet, SignalWith},
+    reactive::{Scope, SignalGet, SignalUpdate, SignalWith},
     ui_events::keyboard::Modifiers,
 };
 use floem_rope::Rope;
 use keypress::{KeyPressFocus, condition::Condition};
-use language::{command::EditCommand, mode::Mode};
+use language::{command::EditCommand, mode::Mode, selection::Selection};
+
+use crate::bridge::BridgeData;
 
 /// The Agent panel's state: the conversation and the editor the message is written in.
 #[derive(Clone, Debug)]
 pub struct AgentData {
-    /// The connection to the agent and the transcript.
+    /// The threads and the one that is shown.
     pub panel: AgentPanelData,
     /// The editor of the message.
     pub editor: EditorData,
+    /// The editor of another title of a thread.
+    pub(crate) title_editor: EditorData,
+    /// The agent, when it is one that speaks the Agent Client Protocol.
+    acp: Option<AcpBackend>,
     /// What the parts of the window tab share.
     pub common: Rc<CommonData>,
 }
 
 impl AgentData {
     /// The Agent panel of a window tab. No agent is started: [`AgentData::focused`] does that.
-    pub fn new(cx: Scope, editors: Editors, common: Rc<CommonData>) -> Self {
+    pub(crate) fn new(
+        cx: Scope,
+        editors: Editors,
+        common: Rc<CommonData>,
+        bridge: &BridgeData,
+    ) -> Self {
         let editor = editors.make_local(cx, common.clone());
+        let title_editor = editors.make_local(cx, common.clone());
         let proxy = common.proxy.clone();
         let config = common.config;
         // The command is a setting, so it is read here and goes with the start: the proxy,
         // which may run on another machine, has no settings.
-        let backend: Rc<dyn AgentBackend> = Rc::new(move |request: AgentRequest| {
+        let agent: Rc<dyn AgentBackend> = Rc::new(move |request: AgentRequest| {
             let request = match request {
                 AgentRequest::Start(start) => {
                     let command = config.get_untracked().agent.agent_command();
@@ -51,36 +64,61 @@ impl AgentData {
             };
             proxy.agent_request(request);
         });
-        // The proxy starts the agent in the folder it has open; this one is for the model.
+        // A thread belongs to the project whose path it has, letter by letter, so it is written
+        // one way: without a slash at the end.
         let folder = common
             .workspace
             .path
             .clone()
             .or_else(std::env::home_dir)
-            .unwrap_or_else(|| PathBuf::from("/"));
+            .unwrap_or_else(|| PathBuf::from("/"))
+            .components()
+            .collect::<PathBuf>();
+        let uses_bridge = {
+            let config = config.get_untracked();
+            let is_set_up = config.bridge.bridge_command().is_some();
+            config.agent.uses_bridge(is_set_up)
+        };
+        let acp = (!uses_bridge).then(|| AcpBackend::new(agent, folder.clone()));
+        let backend: Rc<dyn ThreadBackend> = match &acp {
+            Some(acp) => Rc::new(acp.clone()),
+            None => Rc::new(bridge.clone()),
+        };
         let panel = AgentPanelData::new(cx, backend, AgentPanelOptions::new(folder));
         Self {
             panel,
             editor,
+            title_editor,
+            acp,
             common,
         }
     }
 
-    /// The message has got the focus: starts the agent if it was never started. An agent that
-    /// was stopped, has failed or has exited is started again only by the panel's buttons.
-    pub(crate) fn focused(&self) {
-        if self.panel.connection.get_untracked() == ConnectionState::Idle {
-            self.panel.start();
+    /// The editor the keys go to: of the message, or of a title while one is written. Tracked.
+    pub(crate) fn key_editor(&self) -> &EditorData {
+        if self.panel.renaming.with(Option::is_some) {
+            &self.title_editor
+        } else {
+            &self.editor
         }
     }
 
-    /// Applies what the agent did, as the proxy tells it.
-    pub fn handle_event(&self, event: AgentEvent) {
-        self.panel.handle_event(event);
+    /// Applies what an agent that speaks the Agent Client Protocol did, as the proxy tells it.
+    pub(crate) fn acp_event(&self, event: AgentEvent) {
+        if let Some(acp) = &self.acp {
+            acp.handle_event(event, &self.panel);
+        }
+    }
+
+    /// Applies what the bridge told or asked, as the proxy tells it.
+    pub(crate) fn bridge_event(&self, event: Event) {
+        if self.acp.is_none() {
+            self.panel.handle_event(event);
+        }
     }
 
     /// Starts a new conversation with an empty transcript.
-    pub fn new_thread(&self) {
+    pub(crate) fn new_thread(&self) {
         self.panel.new_thread();
     }
 
@@ -88,17 +126,20 @@ impl AgentData {
     pub(crate) fn stop_turn(&self) {
         self.panel.cancel();
     }
+}
 
-    /// The message as written so far. Tracked.
-    pub fn message(&self) -> String {
-        let doc = self.editor.doc_signal().get();
-        doc.buffer.with(|buffer| buffer.to_string())
-    }
+/// The text as written so far. Tracked.
+pub(crate) fn text_of(editor: &EditorData) -> String {
+    let doc = editor.doc_signal().get();
+    doc.buffer.with(|buffer| buffer.to_string())
+}
 
-    /// Empties the message.
-    pub(crate) fn clear_message(&self) {
-        self.editor.doc().reload(Rope::from(""), true);
-    }
+/// Replaces the text and puts the caret at its end.
+pub(crate) fn set_text(editor: &EditorData, text: &str) {
+    editor.doc().reload(Rope::from(text), true);
+    editor.cursor().update(|cursor| {
+        cursor.set_insert(Selection::caret(text.len(), cursor.affinity()))
+    });
 }
 
 impl KeyPressFocus for AgentData {
@@ -130,21 +171,25 @@ impl KeyPressFocus for AgentData {
             CommandKind::Edit(_)
             | CommandKind::Move(_)
             | CommandKind::MultiSelection(_) => {
-                self.editor.run_command(command, count, mods)
+                self.key_editor().run_command(command, count, mods)
             }
             _ => CommandExecuted::No,
         }
     }
 
     fn receive_char(&self, c: &str) {
-        self.editor.receive_char(c);
+        let is_renaming = self.panel.renaming.with_untracked(Option::is_some);
+        if is_renaming || !self.panel.on_text(c) {
+            self.key_editor().receive_char(c);
+        }
     }
 
     fn ime_preedit(&self, text: &str, cursor: Option<(usize, usize)>) {
-        self.editor.ime_preedit(text, cursor);
+        self.key_editor().ime_preedit(text, cursor);
     }
 
     fn ime_commit(&self, text: &str) {
-        self.editor.ime_commit(text);
+        self.key_editor().editor.clear_preedit();
+        self.receive_char(text);
     }
 }

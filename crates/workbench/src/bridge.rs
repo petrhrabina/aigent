@@ -9,6 +9,7 @@ use std::{
     rc::Rc,
 };
 
+use agent_ui::{Answered, ThreadBackend};
 use bridge::{
     Event, Initialize, Initialized, Method, PROTOCOL_VERSION, Program, Request,
     RpcError,
@@ -51,14 +52,10 @@ impl BridgeData {
         }
     }
 
-    /// Sends a request and calls `done` with the answer. What the bridge told before it
-    /// answered has been handled by then. The error is for the user: the bridge refused, is not
-    /// set up, could not be started or has ended.
-    pub(crate) fn request<M: Method>(
-        &self,
-        params: &M,
-        done: impl FnOnce(Result<M::Result, RpcError>) + 'static,
-    ) {
+    /// Sends the request `method` and calls `done` with the answer. What the bridge told before
+    /// it answered has been handled by then. The error is for the user: the bridge refused, is
+    /// not set up, could not be started or has ended.
+    pub(crate) fn send(&self, method: &str, params: Value, done: Done) {
         // The command is a setting, so it is read here: the proxy, which may run on another
         // machine, has no settings.
         let command = self.common.config.get_untracked().bridge.bridge_command();
@@ -70,8 +67,20 @@ impl BridgeData {
         };
         let id = self.last_id.get() + 1;
         self.last_id.set(id);
-        let request = match Request::new(id, params) {
-            Ok(request) => request,
+        self.waiting.borrow_mut().insert(id, done);
+        let method = method.to_string();
+        let request = Request { id, method, params };
+        self.common.proxy.bridge_request(command, request);
+    }
+
+    /// [`BridgeData::send`] with the types of the protocol.
+    pub(crate) fn request<M: Method>(
+        &self,
+        params: &M,
+        done: impl FnOnce(Result<M::Result, RpcError>) + 'static,
+    ) {
+        let params = match serde_json::to_value(params) {
+            Ok(params) => params,
             Err(err) => {
                 tracing::error!("bridge: `{}` cannot be sent: {err}", M::NAME);
                 return done(Err(RpcError::new(
@@ -91,8 +100,7 @@ impl BridgeData {
                 })
             }))
         };
-        self.waiting.borrow_mut().insert(id, Box::new(done));
-        self.common.proxy.bridge_request(command, request);
+        self.send(M::NAME, params, Box::new(done));
     }
 
     /// Asks the bridge what it is, which starts it when it does not run.
@@ -117,8 +125,9 @@ impl BridgeData {
         self.request(&hello, done);
     }
 
-    /// Takes what came from the bridge, as the proxy tells it.
-    pub(crate) fn handle_event(&self, event: Event) {
+    /// Takes what came from the bridge, as the proxy tells it. What is no answer to a request
+    /// is returned, for the features it is about.
+    pub(crate) fn handle_event(&self, event: Event) -> Option<Event> {
         match event {
             Event::Response { id, result } => {
                 // Taken out first: `done` may send another request.
@@ -127,12 +136,23 @@ impl BridgeData {
                     Some(done) => done(result),
                     None => tracing::warn!("bridge: nobody asked {id}"),
                 }
+                None
             }
-            // A feature that shows what a notification tells takes it here.
-            Event::Notification(notification) => {
-                tracing::debug!("bridge: nobody takes {notification:?}");
+            Event::Exited { message } => {
+                self.common.show_error(TITLE, message.clone());
+                Some(Event::Exited { message })
             }
-            Event::Exited { message } => self.common.show_error(TITLE, message),
+            event => Some(event),
         }
+    }
+}
+
+impl ThreadBackend for BridgeData {
+    fn request(&self, method: &'static str, params: Value, done: Answered) {
+        self.send(method, params, done);
+    }
+
+    fn answer(&self, id: u64, answer: Value) {
+        self.common.proxy.bridge_answer(id, answer);
     }
 }

@@ -1,6 +1,4 @@
 # What `cargo xtask lint` found when a rule was added. Only gets shorter.
-module-cycle agent_ui input
-module-cycle agent_ui model
 module-cycle app_types panel
 module-cycle app_types panel::kind
 module-cycle editor completion_ext

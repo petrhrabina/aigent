@@ -1,0 +1,274 @@
+//! The Agent panel over the bridge, with the fake one of the `bridge` crate in place of the real
+//! one: several threads, what they ask, and what is left after the bridge has ended.
+
+use agent_ui::{EntrySnapshot, ThreadPhase};
+use bridge::fake_bridge::script::Stored;
+
+use crate::{
+    agent::{message, phase, prompt, says, transcript},
+    driver::{Fixture, Lapce, has_node},
+};
+
+const FAKE_BRIDGE: &str = env!("CARGO_BIN_EXE_lapce_fake_bridge");
+
+/// The app with a fake bridge that keeps its threads in the profile and has `stored` ones.
+fn fixture(stored: impl FnOnce(&Fixture) -> Stored) -> Fixture {
+    let fixture = Fixture::new().file("notes.txt", "a note\n");
+    let file = fixture.profile().join("threads.json");
+    stored(&fixture).write(&file);
+    let settings = format!(
+        "[bridge]\ncommand = '{FAKE_BRIDGE}'\nargs = ['--agent', '{}']\n",
+        file.display()
+    );
+    fixture.settings(&settings)
+}
+
+fn stored(lapce: &Lapce) -> Stored {
+    Stored::read(&lapce.fixture.profile().join("threads.json"))
+}
+
+fn open_ready(lapce: &mut Lapce) {
+    lapce.settle();
+    lapce.run_command("Toggle Agent Focus");
+    lapce.wait_for("the thread is ready", |o| {
+        has_node(o, "Label value=\"Ready\"")
+    });
+}
+
+fn start_ready() -> Lapce {
+    let mut lapce = Lapce::start(fixture(|_| Stored::default()));
+    open_ready(&mut lapce);
+    lapce
+}
+
+pub fn a_message_goes_over_the_bridge_and_is_answered() {
+    let mut lapce = start_ready();
+    let outline = lapce.snapshot();
+    assert!(
+        has_node(&outline, "Label value=\"Ask · Opus · Medium\""),
+        "what the thread runs with is under the message:\n{outline}"
+    );
+    prompt(&mut lapce, "hello there");
+    lapce.wait_for("the answer", |o| {
+        says(o, "User message", "hello there")
+            && says(o, "Agent message", "You said: hello there")
+            && has_node(o, "Label value=\"Ready\"")
+    });
+    assert_eq!(transcript(&lapce).len(), 2, "the echo is not shown twice");
+    let title = "Button \"Show Threads\"";
+    assert!(has_node(&lapce.snapshot(), title));
+    lapce.wait_for("the title of the thread", |o| {
+        o.matches("value=\"hello there\"").count() == 2
+    });
+
+    prompt(&mut lapce, "+fail");
+    lapce.wait_for("the failed turn", |o| {
+        has_node(o, "Label value=\"Failed\"")
+            && says(o, "Error", "Claude is overloaded")
+    });
+    prompt(&mut lapce, "again");
+    lapce.wait_for("the thread goes on", |o| {
+        says(o, "Agent message", "You said: again")
+    });
+}
+
+pub fn a_permission_is_given_by_a_button_and_by_a_digit() {
+    let mut lapce = start_ready();
+    prompt(&mut lapce, "+permission");
+    lapce.wait_for("the question", |o| {
+        has_node(o, "Button \"Yes\"")
+            && has_node(o, "Button \"Always\"")
+            && has_node(o, "Button \"No\"")
+            && has_node(o, "Label value=\"Waiting for you\"")
+    });
+    lapce.click_node("Button \"Yes\"");
+    lapce.wait_for("the agent has the answer", |o| {
+        says(o, "Agent message", "answer: allow")
+            && has_node(o, "Group \"npm publish (completed)\"")
+    });
+
+    prompt(&mut lapce, "+permission:subagent");
+    lapce.wait_for("the question of a subagent", |o| {
+        has_node(o, "Button \"No\"") && has_node(o, "Group \"Check the style (")
+    });
+    lapce.type_text("3");
+    lapce.wait_for("the refusal", |o| {
+        says(o, "Agent message", "answer: reject") && !has_node(o, "Button \"No\"")
+    });
+    assert_eq!(message(&lapce), "", "the digit is not written");
+}
+
+pub fn a_plan_is_approved() {
+    let mut lapce = start_ready();
+    prompt(&mut lapce, "+plan");
+    lapce.wait_for("the plan can be read", |o| {
+        o.contains("Count the discount once.")
+            && has_node(o, "Button \"Yes, ask before edits\"")
+    });
+    lapce.scroll_into_view("Button \"Yes\"");
+    lapce.click_node("Button \"Yes\"");
+    lapce.wait_for("the approval", |o| says(o, "Agent message", "answer: auto"));
+}
+
+pub fn questions_are_answered_from_the_keyboard() {
+    let mut lapce = start_ready();
+    prompt(&mut lapce, "+question");
+    lapce.wait_for("the first question", |o| {
+        has_node(o, "Button \"CZK\"") && has_node(o, "Group \"Preview\"")
+    });
+    // It has examples, so it stays until Enter.
+    lapce.type_text("2");
+    lapce.press_key("Enter", &[]);
+    lapce.wait_for("the second question", |o| has_node(o, "Button \"Brno\""));
+    lapce.type_text("1");
+    lapce.type_text("Ostrava");
+    lapce.press_key("Enter", &[]);
+    lapce.wait_for("the answer in words", |o| {
+        has_node(o, "Label value=\"Your answer: Ostrava\"")
+    });
+    lapce.press_key("Enter", &[]);
+    lapce.wait_for("the agent has the answers", |o| {
+        o.contains("answer: ")
+            && !has_node(o, "Button \"Submit\"")
+            && has_node(o, "Label value=\"Ready\"")
+    });
+    let answers = transcript(&lapce)
+        .into_iter()
+        .find_map(|entry| match entry {
+            EntrySnapshot::Question { answers, .. } => answers,
+            _ => None,
+        });
+    let answers = answers.expect("answered questions");
+    assert_eq!(answers[0].1, "EUR");
+    assert_eq!(answers[1].1, "Praha, Ostrava");
+}
+
+pub fn a_question_the_agent_takes_back_closes() {
+    let mut lapce = start_ready();
+    prompt(&mut lapce, "+withdraw");
+    lapce.wait_for("the question is gone", |o| {
+        has_node(o, "Label value=\"Permission request cancelled\"")
+            && !has_node(o, "Button \"Yes\"")
+            && says(o, "Agent message", "never mind")
+    });
+}
+
+pub fn threads_run_at_once_and_are_switched_in_the_list() {
+    let mut lapce = start_ready();
+    prompt(&mut lapce, "+until:go.txt the first is done");
+    lapce.wait_for("the first works", |o| {
+        has_node(o, "Label value=\"Working…\"")
+    });
+    lapce.type_text("a draft");
+
+    lapce.run_command("Agent: New Thread");
+    lapce.wait_for("the second is ready", |o| {
+        has_node(o, "Label value=\"Ready\"")
+    });
+    assert_eq!(message(&lapce), "", "the draft is the first one's");
+    prompt(&mut lapce, "second");
+    lapce.wait_for("the second is answered while the first works", |o| {
+        says(o, "Agent message", "You said: second")
+    });
+
+    lapce.run_command("Agent: Show Threads");
+    lapce.wait_for("both are listed", |o| {
+        has_node(o, "Group \"+until:go.txt the first is done (working)\"")
+            && has_node(o, "Group \"second (idle)\"")
+    });
+    std::fs::write(lapce.fixture.workspace().join("go.txt"), "").unwrap();
+    lapce.wait_for("the first has ended unseen", |o| {
+        has_node(o, "Group \"+until:go.txt the first is done (unread)\"")
+    });
+    lapce.click_node("Button \"+until:go.txt the first is done\"");
+    lapce.wait_for("the first is shown", |o| {
+        !has_node(o, "ScrollView \"Threads\"")
+            && says(o, "User message", "+until:go.txt the first is done")
+            && has_node(o, "Label value=\"Ready\"")
+    });
+    assert_eq!(message(&lapce), "a draft");
+}
+
+pub fn a_stored_thread_is_loaded_and_its_agent_starts_with_a_message() {
+    let mut lapce = Lapce::start(fixture(|fixture| {
+        let stored = Stored::default();
+        let stored = stored.thread(fixture.workspace(), "old", "an old question");
+        stored.thread(fixture.workspace(), "other", "another one")
+    }));
+    lapce.settle();
+    lapce.run_command("Agent: Show Threads");
+    lapce.wait_for("the stored threads", |o| {
+        has_node(o, "Group \"an old question (idle)\"")
+            && has_node(o, "Group \"another one (idle)\"")
+    });
+
+    lapce.click_node("Button \"Rename an old question\"");
+    lapce.settle();
+    lapce.press_command_key("a", &[]);
+    lapce.type_text("a better title");
+    lapce.press_key("Enter", &[]);
+    lapce.wait_for("the new title", |o| {
+        has_node(o, "Group \"a better title (idle)\"")
+    });
+    lapce.click_node("Button \"Archive another one\"");
+    lapce.wait_for("the archived one is gone", |o| {
+        !has_node(o, "Group \"another one")
+    });
+
+    lapce.click_node("Button \"a better title\"");
+    lapce.wait_for("the history", |o| {
+        says(o, "User message", "an old question")
+            && says(o, "Agent message", "You said: an old question")
+            && has_node(o, "Label value=\"Ready\"")
+    });
+    let starts = |lapce: &Lapce| {
+        let mut threads = stored(lapce).threads.into_iter();
+        threads.find(|thread| thread.id == "old").unwrap().starts
+    };
+    assert_eq!(starts(&lapce), 0, "reading starts no agent");
+    prompt(&mut lapce, "go on");
+    lapce.wait_for("the answer", |o| {
+        says(o, "Agent message", "You said: go on")
+            && has_node(o, "Label value=\"Ask · Opus · Medium\"")
+    });
+    assert_eq!(starts(&lapce), 1);
+}
+
+pub fn a_thread_goes_on_after_the_bridge_has_crashed() {
+    let mut lapce = start_ready();
+    prompt(&mut lapce, "before the crash");
+    lapce.wait_for("the answer", |o| {
+        says(o, "Agent message", "You said: before the crash")
+            && has_node(o, "Label value=\"Ready\"")
+    });
+    prompt(&mut lapce, "+exit:3");
+    lapce.wait_for("the crash", |o| {
+        has_node(o, "Label value=\"Stopped\"")
+            && has_node(o, "Group \"Error\"")
+            && o.contains("Send a message to go on.")
+    });
+    assert!(matches!(phase(&lapce), ThreadPhase::Lost { .. }));
+    prompt(&mut lapce, "are you there?");
+    lapce.wait_for("the thread goes on", |o| {
+        says(o, "Agent message", "You said: are you there?")
+            && has_node(o, "Label value=\"Ready\"")
+    });
+    let messages = transcript(&lapce)
+        .into_iter()
+        .filter(|entry| matches!(entry, EntrySnapshot::User(_)))
+        .count();
+    assert_eq!(messages, 3, "nothing is shown twice");
+}
+
+pub fn a_bridge_that_is_not_there_is_told_in_the_panel() {
+    let fixture = Fixture::new()
+        .settings("[agent]\nbackend = 'bridge'\n")
+        .settings("[bridge]\ncommand = 'no-such-bridge-program-xyz'\n");
+    let mut lapce = Lapce::start(fixture);
+    lapce.settle();
+    lapce.run_command("Toggle Agent Focus");
+    let outline = lapce.wait_for("the failed start", |o| {
+        has_node(o, "Label value=\"Failed\"") && has_node(o, "Button \"Retry\"")
+    });
+    assert!(outline.contains("no-such-bridge-program-xyz"), "{outline}");
+}

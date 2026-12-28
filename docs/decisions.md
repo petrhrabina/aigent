@@ -23,6 +23,10 @@ Co bylo při přestavbě Lapce na Aigent rozhodnuto bez uživatele, a proč. Co 
 - **Maximalizace Agenta končí, jakmile uživatel použije střed**, a neukládá se. Jinak by se soubor otevřel pod Agentem a psalo by se do neviditelného editoru.
 - **Starší uložené rozložení se jednou nahradí výchozím.** Pozná se podle čísla verze (`LAYOUT_VERSION`). Otevřené soubory, breakpointy a sbalené sekce zůstanou.
 - **Nové okno má 1280×800** místo 800×600, aby se do něj výchozí sloupce vešly. Uložená velikost okna platí dál.
+- **Panel Agent mluví jen protokolem bridge.** Agent s ACP je schovaný za adaptérem (`agent_ui/src/acp_backend.rs`), takže se smaže bez zásahu do panelu. Kdo agenta spouští, určí `agent.backend`; bez něj bridge, když je nastavený.
+- **Odpověď vlastními slovy se na otázku agenta píše do zprávy**, karta nemá vlastní pole. Zpráva by stejně během otázky odejít nemohla. Povolení i odpovědi jde vybrat číslicí, dokud je zpráva prázdná.
+- **Uložené vlákno se načte bez spuštění Clauda**, ten se pustí až s první zprávou (`agent/load` se `start: false`).
+- **Nepoužité nové vlákno se při přepnutí zavře**, aby po něm nezůstal běžet proces.
 - **Agent se při ukončení aplikace jen požádá o konec.** Aplikace na něj nečeká.
 - **`.app` se podepisuje ad hoc**, tedy bez certifikátu. Pro vydání se zadá `CODESIGN_IDENTITY`.
 
