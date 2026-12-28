@@ -30,8 +30,8 @@ project, also from its root. A route that does not exist is asked for, and the t
 
 - The bar has back, forward, the title and the route, the switch between what people read and what
   agents get, a button to load the page again, and one that opens the source in an editor beside it.
-- The page starts with its title and description. The rest of the front matter is a table; for agents
-  all of it is, above the title, as in the file made for them.
+- The page starts with its title and description. The rest of the front matter is a table folded
+  under "Metadata"; for agents all of it is a table above the title, as in the file made for them.
 - When the page changes, only the blocks that differ are built again and the place stays.
 - A page with problems lists them. A click on one opens the source at its line. When the page could not
   be built at all, the last version that could stays under them.

@@ -26,7 +26,14 @@ pub(crate) fn document(page: &docs::Page, audience: Audience) -> Document {
             if let Some(description) = description.and_then(Value::as_str) {
                 blocks.push(PageBlock::Markdown(escaped(description)));
             }
-            blocks.extend(front_matter(&page.frontmatter, &SHOWN_IN_HEAD));
+            // Folded: a page tells people what matters in its own words, and the values made for
+            // agents can be longer than a screen.
+            let rest = front_matter(&page.frontmatter, &SHOWN_IN_HEAD);
+            blocks.extend(rest.map(|values| PageBlock::Details {
+                summary: "Metadata".to_string(),
+                open: false,
+                blocks: vec![values],
+            }));
         }
     }
     blocks.extend(page.blocks.iter().map(page_block));
@@ -420,7 +427,7 @@ mod tests {
     }
 
     #[test]
-    fn the_title_and_description_are_shown_as_they_are_and_the_front_matter_as_a_table()
+    fn the_title_and_description_are_shown_as_they_are_and_the_front_matter_is_folded()
      {
         let front_matter = json!({
             "title": "One *two*", "description": "Told **so**", "cost": 1.5,
@@ -436,10 +443,14 @@ mod tests {
         let [
             BlockKind::Heading(title),
             BlockKind::Paragraph(description),
-            BlockKind::Metadata(metadata),
+            BlockKind::Details(details),
         ] = &humans[..]
         else {
             panic!("{humans:?}")
+        };
+        assert!(!details.open);
+        let BlockKind::Metadata(metadata) = &details.parts().1[0].kind else {
+            panic!("{details:?}")
         };
         assert_eq!(title.anchor, "one-two");
         assert_eq!(title.content, [markdown::Inline::Text("One *two*".into())]);
