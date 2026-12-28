@@ -1,0 +1,9 @@
+{
+  "method": "workflow/cancel",
+  "kind": "request",
+  "from": "aigent",
+  "params": {
+    "run": "run-7"
+  },
+  "result": {}
+}

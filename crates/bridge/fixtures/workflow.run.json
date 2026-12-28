@@ -1,0 +1,33 @@
+{
+  "method": "workflow/run",
+  "kind": "request",
+  "from": "aigent",
+  "params": {
+    "run": "run-7"
+  },
+  "result": {
+    "run": {
+      "id": "run-7",
+      "workflow": "review",
+      "task": "SHOP-12",
+      "state": "running",
+      "startedAt": "2026-07-01T09:00:00.000Z",
+      "route": "/tasks/SHOP-12"
+    },
+    "steps": [
+      {
+        "id": "step-1",
+        "name": "Read the task",
+        "state": "done",
+        "startedAt": "2026-07-01T09:00:00.000Z",
+        "finishedAt": "2026-07-01T09:01:00.000Z",
+        "costUsd": 0.1
+      },
+      {
+        "id": "step-2",
+        "name": "Review the change",
+        "state": "waiting"
+      }
+    ]
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "method": "docs/changed",
+  "kind": "notification",
+  "from": "bridge",
+  "params": {
+    "routes": [
+      "/server/storage",
+      "/server"
+    ],
+    "pagesChanged": false
+  }
+}

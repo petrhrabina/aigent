@@ -13,6 +13,7 @@ A crate may depend on crates of its own layer and of the layers below, never on 
 | --- | --- | --- | --- |
 | `acp` | 0 backend | The client of the Agent Client Protocol: the agent's process, pipes and JSON-RPC. | none |
 | `agent` | 0 backend | The coding agent without UI: the requests and events between the Agent panel and the owner of the agent (`AgentRequest`, `AgentEvent`), and `LocalBackend`, which runs the agent. See `docs/agent-panel.md`. | `acp` |
+| `bridge` | 0 backend | The protocol between Aigent and the bridge, the process that runs what Rust cannot. See `docs/bridge-protocol.md`. | none |
 | `rpc` | 0 backend | The messages between the app, the proxy and the plugins. | `agent` |
 | `language` | 0 backend | Buffers, syntax, directories, build metadata. | `rpc` |
 | `proxy` | 0 backend | The backend of a window tab, on a thread of its own: files, language servers, plugins, terminals, the agent. | `acp`, `agent`, `language`, `rpc` |

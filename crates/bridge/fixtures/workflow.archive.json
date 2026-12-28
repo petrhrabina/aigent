@@ -1,0 +1,9 @@
+{
+  "method": "workflow/archive",
+  "kind": "request",
+  "from": "aigent",
+  "params": {
+    "run": "run-6"
+  },
+  "result": {}
+}

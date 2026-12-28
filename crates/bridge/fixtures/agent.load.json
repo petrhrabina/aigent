@@ -1,0 +1,50 @@
+{
+  "method": "agent/load",
+  "kind": "request",
+  "from": "aigent",
+  "params": {
+    "cwd": "/Users/me/code/shop",
+    "thread": "0b7f6c1e-5a43-4e0e-9f0b-2f6a1f6f2a10"
+  },
+  "result": {
+    "thread": "0b7f6c1e-5a43-4e0e-9f0b-2f6a1f6f2a10",
+    "options": {
+      "models": [
+        {
+          "id": "opus",
+          "name": "Opus",
+          "description": "The most capable model"
+        },
+        {
+          "id": "haiku",
+          "name": "Haiku"
+        }
+      ],
+      "model": "haiku",
+      "efforts": [],
+      "modes": [
+        {
+          "id": "default",
+          "name": "Ask"
+        },
+        {
+          "id": "plan",
+          "name": "Plan",
+          "description": "Reads, changes nothing"
+        }
+      ],
+      "mode": "default",
+      "commands": [
+        {
+          "name": "compact",
+          "description": "Shorten the conversation",
+          "argumentHint": "[instructions]"
+        },
+        {
+          "name": "context",
+          "description": "Show what fills the context"
+        }
+      ]
+    }
+  }
+}

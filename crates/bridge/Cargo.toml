@@ -1,0 +1,16 @@
+[package]
+name         = "bridge"
+description  = "The protocol between Aigent and the bridge, the process that runs what Rust cannot"
+version      = { workspace = true }
+edition      = { workspace = true }
+license      = { workspace = true }
+authors      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+path    = "src/bridge.rs"
+doctest = false
+
+[dev-dependencies]
+serde_json = { workspace = true }

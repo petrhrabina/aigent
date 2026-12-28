@@ -1,0 +1,25 @@
+{
+  "method": "workflow/drafts",
+  "kind": "request",
+  "from": "aigent",
+  "params": {
+    "run": "run-6"
+  },
+  "result": {
+    "drafts": [
+      {
+        "id": "draft-1",
+        "title": "Comment on the task",
+        "message": "The discount is applied twice.",
+        "approved": false
+      },
+      {
+        "id": "draft-2",
+        "title": "Comment on the task",
+        "message": "The discount is applied twice.",
+        "approved": true,
+        "sentAt": "2026-07-01T08:30:00.000Z"
+      }
+    ]
+  }
+}

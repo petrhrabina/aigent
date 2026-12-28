@@ -1,0 +1,19 @@
+{
+  "method": "agent/profiles",
+  "kind": "request",
+  "from": "aigent",
+  "params": {},
+  "result": {
+    "profiles": [
+      {
+        "id": "personal",
+        "name": "Personal"
+      },
+      {
+        "id": "work",
+        "name": "Work"
+      }
+    ],
+    "default": "personal"
+  }
+}

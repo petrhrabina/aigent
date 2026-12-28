@@ -1,0 +1,25 @@
+{
+  "method": "workflow/tasks",
+  "kind": "request",
+  "from": "aigent",
+  "params": {
+    "view": "current"
+  },
+  "result": {
+    "tasks": [
+      {
+        "key": "SHOP-12",
+        "title": "The total is wrong",
+        "state": "In progress",
+        "url": "https://example.com/SHOP-12",
+        "route": "/tasks/SHOP-12"
+      },
+      {
+        "key": "SHOP-13",
+        "title": "Add a filter",
+        "state": "New",
+        "route": "/tasks/SHOP-13"
+      }
+    ]
+  }
+}

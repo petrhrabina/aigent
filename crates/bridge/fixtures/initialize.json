@@ -1,0 +1,25 @@
+{
+  "method": "initialize",
+  "kind": "request",
+  "from": "aigent",
+  "params": {
+    "protocolVersion": 1,
+    "client": {
+      "name": "Aigent",
+      "version": "0.5.0"
+    },
+    "workspace": "/Users/me/code/shop"
+  },
+  "result": {
+    "protocolVersion": 1,
+    "server": {
+      "name": "builders",
+      "version": "1.0.0"
+    },
+    "services": [
+      "agent",
+      "docs",
+      "workflow"
+    ]
+  }
+}

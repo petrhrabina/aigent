@@ -1,0 +1,41 @@
+{
+  "method": "docs/render",
+  "kind": "request",
+  "from": "aigent",
+  "params": {
+    "route": "/server/storage",
+    "audience": "humans"
+  },
+  "result": {
+    "page": {
+      "route": "/server/storage",
+      "title": "Storage",
+      "source": "/Users/me/code/shop/assets/docs/server/storage.mdx",
+      "frontmatter": {
+        "title": "Storage",
+        "icon": "database",
+        "order": 2
+      },
+      "blocks": [
+        {
+          "type": "tree",
+          "root": {
+            "name": "data",
+            "note": "in the home folder",
+            "children": [
+              {
+                "name": "cache",
+                "children": []
+              },
+              {
+                "name": "shop.sqlite",
+                "note": "the database"
+              }
+            ]
+          }
+        }
+      ],
+      "problems": []
+    }
+  }
+}
