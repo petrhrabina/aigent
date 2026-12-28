@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+# Pracovní kopie a počítač: hooky, nástroje, větve, cache a úklid.
+
+version: '3'
+
+tasks:
+  setup:
+    desc: Zapne git hooky z .githooks (jednou po naklonování)
+    status:
+      - test "$(git config --get core.hooksPath)" = .githooks
+    cmd: git config core.hooksPath .githooks
+
+  setup:tools:
+    desc: Doinstaluje chybějící nástroje, které používají ostatní úlohy
+    summary: |
+      Nástroje v Rustu instaluje cargo-binstall jako hotové programy do ~/.cargo/bin, ostatní Homebrew.
+      Miri je součást nightly překladače {{.MIRI_TOOLCHAIN}}, běžný překlad ho nepoužívá.
+    cmds:
+      - cmd: brew install cargo-binstall
+        if: '! command -v cargo-binstall'
+      - for: [cargo-nextest, cargo-shear, cargo-deny, cargo-mutants, cargo-llvm-cov, cargo-insta, bacon]
+        cmd: cargo binstall --no-confirm {{.ITEM}}
+        if: '! command -v {{.ITEM}}'
+      - for: { matrix: { TOOL: [{ name: sccache, formula: sccache }, { name: typos, formula: typos-cli }] } }
+        cmd: brew install {{.ITEM.TOOL.formula}}
+        if: '! command -v {{.ITEM.TOOL.name}}'
+      - rustup component add rustfmt clippy rust-analyzer llvm-tools
+      - rustup toolchain install {{.MIRI_TOOLCHAIN}} --profile minimal --component miri,rust-src
+
+  deps:ubuntu:
+    desc: Nainstaluje knihovny pro překlad na Ubuntu (přes sudo)
+    platforms: [linux]
+    cmds:
+      - sudo apt-get update -y
+      - >-
+        sudo apt-get install -y clang libfontconfig-dev libxkbcommon-x11-dev pkg-config
+        libvulkan-dev libgtk-3-dev libwayland-dev xorg-dev libxcb-shape0-dev libxcb-xfixes0-dev
+
+  prune:
+    desc: Smaže lokální větve a worktree, jejichž PR je sloučený
+    cmd: sh .github/scripts/prune-merged.sh
+
+  cache:stats:
+    desc: Ukáže, kolik překladu ušetřila sdílená cache (sccache)
+    preconditions:
+      - sh: command -v sccache
+        msg: '{{.MISSING_TOOL}}'
+    cmd: sccache --show-stats
+
+  clean:
+    desc: Smaže target/, další překlad poběží celý znovu
+    prompt: Smazat celou složku target/?
+    cmd: cargo clean

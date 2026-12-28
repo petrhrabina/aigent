@@ -1,0 +1,45 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+# Rozbor rozdělení na crates, viz docs/crates.md.
+
+version: '3'
+
+vars:
+  # Vlastní složka pro měření překladu, aby nemazalo běžný build.
+  TIMINGS_DIR: target/crates-analysis
+
+tasks:
+  analyze:
+    desc: 'Ukáže, které rozdělení crates ušetří nejvíc překladu: task crates:analyze [CRATE=jméno]'
+    summary: |
+      Spojí čas překladu každého crate, historii změn v gitu a vazby mezi moduly.
+      Moduly rozebírá u crate, který stojí nejvíc, nebo u CRATE=jméno.
+      SINCE="3 months ago" změní, jak stará historie se počítá.
+      Po změně zdrojů napřed změří překlad (asi půl minuty, poprvé pár minut a 5 GB v target/).
+    deps: [timings]
+    cmd: >-
+      cargo xtask crates --timings {{.TIMINGS_DIR}}/cargo-timings/cargo-timing.html
+      --crate "{{.CRATE}}" --since "{{.SINCE | default "12 months ago"}}"
+
+  exports:
+    desc: 'Ukáže exporty, které patří do jiného crate: task crates:exports [CRATE=jméno]'
+    cmd: cargo xtask exports {{.CRATE}}
+
+  timings:
+    internal: true
+    # Stejný seznam jako u check v checks.yml.
+    sources:
+      - crates/**/*
+      - defaults/**/*
+      - extra/**/*
+      - icons/**/*
+      - Cargo.toml
+      - Cargo.lock
+      - .cargo/config.toml
+    generates:
+      - '{{.TIMINGS_DIR}}/cargo-timings/cargo-timing.html'
+    env:
+      # Se sccache by se měřilo čtení cache, ne překlad.
+      RUSTC_WRAPPER: ''
+    cmds:
+      - cargo clean --quiet --workspace --profile ci --target-dir {{.TIMINGS_DIR}}
+      - cargo build --quiet --profile ci -p lapce --bin aigent --timings --target-dir {{.TIMINGS_DIR}}

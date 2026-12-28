@@ -3,7 +3,7 @@
 - Editor kódu s terminálem v Rustu, fork [lapce/lapce](https://github.com/lapce/lapce) (Apache 2.0). UI staví na [Floem](https://github.com/lapce/floem).
 - Kód je v `crates/`, binárka a UI testy v `crates/lapce`. Mapa crates a pravidla závislostí: [docs/crates.md](docs/crates.md).
 - Výchozí nastavení, klávesy a témata jsou v `defaults/`.
-- Příkazy vypíše `task`, aplikaci spustí `task run`.
+- Příkazy vypíše `task`, aplikaci spustí `task run`. `Taskfile.yml` má jen úlohy aplikace a sdílené proměnné, ostatní úlohy jsou podle tématu v `taskfiles/`.
 - Uživatel vidí jméno Aigent. V kódu zůstává Lapce: crate `lapce`, typy `Lapce…`, proměnné `LAPCE_*`, klíče barev `lapce.*`, složka `.lapce` v projektu a rozhraní pluginů.
 - Aigent je aplikace jen pro macOS. Na Linuxu se překládá kvůli levnějším testům v CI a chová se tam stejně jako na macOS (klávesy, popisky, okna). Větev podle systému smí být jen tam, kde bez ní nejde překlad nebo test. Hlídá to `task lint:structure`.
 - Kód a komentáře piš anglicky.
@@ -24,7 +24,7 @@
 - Po naklonování spusť `task setup`. Zapne git hooky z `.githooks`, které hlídají pravidla níže.
 - Větev stačí vytvořit. Hook `post-checkout` stáhne `origin`, posune lokální `main`, posadí novou větev na `origin/main` a smaže větve a worktree sloučených PR.
 - Před commitem pustí hook `pre-commit` formát, clippy s opravami, pravopis, strukturu crates, závislosti, `cargo check`, testy bez UI testů a testy, které na větvi selhaly v CI. Opravy přidá do commitu sám. Necommituj s `--no-verify`.
-- Nový worktree dostane od hooku klon `target/ci` z hlavní složky, takže překládá jen náš kód. Úlohy v Taskfile překládají přes `sccache`, když je nainstalovaný (`brew install sccache`).
+- Nový worktree dostane od hooku klon `target/ci` z hlavní složky, takže překládá jen náš kód. Úlohy Tasku překládají přes `sccache`, když je nainstalovaný (`brew install sccache`).
 - První commit v novém worktree i tak trvá pár minut, pusť ho na pozadí.
 - UI testy běží v GitHub Actions, na Linuxu rozdělené na čtyři stroje (`LAPCE_TEST_SHARD=2/4`). Lokálně se pouští jen ty, které v CI selhaly: `task test:ci-failed`.
 - Draft PR má v CI schválně jednu červenou kontrolu, testy se pustí až po označení „ready“.

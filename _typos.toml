@@ -2,7 +2,7 @@
 
 [files]
 # These are in Czech.
-extend-exclude = ["Taskfile.yml", "CLAUDE.md", "docs/decisions.md"]
+extend-exclude = ["Taskfile.yml", "taskfiles", "CLAUDE.md", "docs/decisions.md"]
 
 [default]
 extend-ignore-re = [
