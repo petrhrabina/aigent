@@ -7,14 +7,16 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use jsonrpc::{
     Command, ConnectionOptions, ExitStatus, Handler, Peer, Responder, RpcError,
 };
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
+    agent,
     method::Method,
     protocol::{
-        Event, Initialize, Initialized, Notification, PROTOCOL_VERSION, Program,
-        Request,
+        Ask, Event, Initialize, Initialized, Notification, PROTOCOL_VERSION,
+        Program, Request,
     },
 };
 
@@ -23,6 +25,12 @@ const BRIDGE: Peer = Peer {
     log: "bridge",
     noun: "bridge",
 };
+
+/// The requests of the bridge.
+const ASKS: [&str; 2] = [agent::Permission::NAME, agent::Question::NAME];
+
+/// The notification by which either side takes a request back.
+const CANCEL_REQUEST: &str = "$/cancelRequest";
 
 /// How the bridge is started when it does not run.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,7 +49,24 @@ type Emit = Arc<dyn Fn(Event) + Send + Sync>;
 #[derive(Debug)]
 pub struct Client {
     messages: Sender<Message>,
+    asked: Arc<Mutex<Asked>>,
 }
+
+/// What the bridge asked and was not answered yet.
+#[derive(Debug, Default)]
+struct Asked {
+    last_id: u64,
+    open: Vec<(u64, Responder)>,
+}
+
+impl Asked {
+    fn take(&mut self, is: impl Fn(u64, &Responder) -> bool) -> Option<Asking> {
+        let at = self.open.iter().position(|(id, of)| is(*id, of))?;
+        Some(self.open.remove(at))
+    }
+}
+
+type Asking = (u64, Responder);
 
 impl Client {
     /// The client introduces itself as `program`. Nothing is started yet. `emit` gets what
@@ -52,22 +77,34 @@ impl Client {
         emit: impl Fn(Event) + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let (messages, incoming) = unbounded();
+        let asked = Arc::default();
         let owner = Owner {
             program,
             emit: Arc::new(emit),
             messages: messages.clone(),
+            asked: Arc::clone(&asked),
             running: None,
         };
         thread::Builder::new()
             .name("bridge".to_string())
             .spawn(move || owner.run(incoming))?;
-        Ok(Self { messages })
+        Ok(Self { messages, asked })
     }
 
     /// Sends `request`, and starts the bridge by `launch` before it when it does not run. The
     /// answer is an [`Event::Response`].
     pub fn send(&self, launch: Launch, request: Request) {
         self.tell(Message::Send(launch, request));
+    }
+
+    /// Answers what the bridge asked with [`Event::Asked`]. Nothing happens when it was
+    /// answered or taken back meanwhile.
+    pub fn answer(&self, id: u64, result: Result<Value, RpcError>) {
+        let asking = self.asked.lock().take(|of, _| of == id);
+        match asking {
+            Some((_, responder)) => responder.respond(result),
+            None => tracing::debug!("bridge: nobody waits for the answer to {id}"),
+        }
     }
 
     fn tell(&self, message: Message) {
@@ -117,6 +154,7 @@ struct Owner {
     emit: Emit,
     /// For what the threads of the connection have to tell.
     messages: Sender<Message>,
+    asked: Arc<Mutex<Asked>>,
     running: Option<Running>,
 }
 
@@ -167,6 +205,7 @@ impl Owner {
         let handler = Incoming {
             emit: self.emit.clone(),
             messages: self.messages.clone(),
+            asked: self.asked.clone(),
         };
         let program = launch.command.program.display().to_string();
         let rpc = match jsonrpc::Client::spawn(
@@ -326,15 +365,53 @@ fn tell(messages: &Sender<Message>, message: Message) {
 struct Incoming {
     emit: Emit,
     messages: Sender<Message>,
+    asked: Arc<Mutex<Asked>>,
+}
+
+impl Incoming {
+    /// The bridge does not need the answer to its request `params.id` any more.
+    fn withdraw(&self, params: &Value) {
+        let asking = self.asked.lock().take(|_, of| *of.id() == params["id"]);
+        // It may have been answered just now. The bridge does not wait for the answer the
+        // responder gives as it is dropped, JSON-RPC wants one.
+        if let Some((id, _responder)) = asking {
+            (self.emit)(Event::Withdrawn { id });
+        }
+    }
 }
 
 impl Handler for Incoming {
-    fn request(&self, method: &str, _params: Value, responder: Responder) {
-        tracing::warn!("bridge: the request `{method}` is not supported");
-        responder.method_not_found(method);
+    fn request(&self, method: &str, params: Value, responder: Responder) {
+        let unknown = !ASKS.contains(&method);
+        if unknown {
+            tracing::warn!("bridge: the request `{method}` is not supported");
+            return responder.method_not_found(method);
+        }
+        match Ask::deserialize(json!({"method": method, "params": params})) {
+            Ok(question) => {
+                let id = {
+                    let mut asked = self.asked.lock();
+                    asked.last_id += 1;
+                    let id = asked.last_id;
+                    asked.open.push((id, responder));
+                    id
+                };
+                (self.emit)(Event::Asked { id, question });
+            }
+            Err(err) => {
+                tracing::warn!("bridge: refusing the request `{method}`: {err}");
+                responder.respond(Err(RpcError::new(
+                    RpcError::INVALID_PARAMS,
+                    err.to_string(),
+                )));
+            }
+        }
     }
 
     fn notification(&self, method: String, params: Value) {
+        if method == CANCEL_REQUEST {
+            return self.withdraw(&params);
+        }
         let message = json!({"method": method, "params": params});
         match Notification::deserialize(message) {
             Ok(notification) => {
@@ -347,6 +424,8 @@ impl Handler for Incoming {
     }
 
     fn exited(&self, status: Option<ExitStatus>, expected: bool) {
+        // Nobody waits for the answers any more.
+        self.asked.lock().open.clear();
         tell(&self.messages, Message::Exited { status, expected });
     }
 }

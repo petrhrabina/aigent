@@ -413,8 +413,8 @@ impl WindowTabData {
             cx.create_rw_signal(CodeActionData::new(cx, common.clone()));
         let source_control =
             SourceControlData::new(cx, main_split.editors, common.clone());
-        let agent = AgentData::new(cx, main_split.editors, common.clone());
         let bridge = BridgeData::new(common.clone());
+        let agent = AgentData::new(cx, main_split.editors, common.clone(), &bridge);
         let workflows = workflows_of_window_tab(
             cx,
             bridge.clone(),
@@ -1279,7 +1279,12 @@ impl WindowTabData {
                 self.toggle_agent_maximized();
             }
             AgentNewThread => {
+                self.focus_agent();
                 self.agent.new_thread();
+            }
+            AgentShowThreads => {
+                self.focus_agent();
+                self.agent.panel.toggle_menu();
             }
             AgentStop => {
                 self.agent.stop_turn();
@@ -2104,11 +2109,13 @@ impl WindowTabData {
                 }
             }
             CoreNotification::AgentEvent { event } => {
-                self.agent.handle_event(event.clone());
+                self.agent.acp_event(event.clone());
             }
             CoreNotification::BridgeEvent { event } => {
                 crate::workflows::handle_event(&self.workflows.workflows, event);
-                self.bridge.handle_event(event.clone());
+                if let Some(event) = self.bridge.handle_event(event.clone()) {
+                    self.agent.bridge_event(event);
+                }
             }
             CoreNotification::TerminalLaunchFailed { term_id, error } => {
                 self.terminal.launch_failed(term_id, error);
@@ -2329,7 +2336,7 @@ impl WindowTabData {
             Focus::Panel(PanelKind::Workflows) => {
                 FocusTarget::Editor(self.workflows.active_editor())
             }
-            Focus::Agent => FocusTarget::Editor(self.agent.editor.id()),
+            Focus::Agent => FocusTarget::Editor(self.agent.key_editor().id()),
             Focus::Panel(kind) => FocusTarget::Panel(kind),
         })
     }
@@ -2355,7 +2362,12 @@ impl WindowTabData {
             FocusTarget::Editor(id) if *id == self.source_control.editor.id() => {
                 Focus::Panel(PanelKind::SourceControl)
             }
-            FocusTarget::Editor(id) if *id == self.agent.editor.id() => Focus::Agent,
+            FocusTarget::Editor(id)
+                if *id == self.agent.editor.id()
+                    || *id == self.agent.title_editor.id() =>
+            {
+                Focus::Agent
+            }
             FocusTarget::Editor(id) if self.workflows.follow_focus(*id) => {
                 Focus::Panel(PanelKind::Workflows)
             }

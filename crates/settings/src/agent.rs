@@ -12,6 +12,11 @@ pub(crate) const DEFAULT_AGENT_COMMAND: &str = "claude-agent-acp";
 #[serde(rename_all = "kebab-case")]
 pub struct AgentConfig {
     #[field_names(
+        desc = "What runs the agent of the Agent panel: \"bridge\" is the bridge of Builders (bridge.command), \"acp\" the program of agent.command. Empty takes the bridge when it is set up. A change takes effect in a new window."
+    )]
+    #[serde(default)]
+    pub backend: String,
+    #[field_names(
         desc = "The program the Agent panel starts: an ACP agent, such as the claude-agent-acp adapter. A name is looked up in PATH, a path may start with ~. Its arguments and environment are agent.args and agent.env in the settings file. A change takes effect when the agent is started again."
     )]
     pub command: String,
@@ -26,6 +31,20 @@ pub struct AgentConfig {
 }
 
 impl AgentConfig {
+    /// Whether the bridge runs the agent; `is_set_up` says that there is one.
+    pub fn uses_bridge(&self, is_set_up: bool) -> bool {
+        match self.backend.trim() {
+            "bridge" => true,
+            "acp" => false,
+            other => {
+                if !other.is_empty() {
+                    tracing::warn!("agent.backend `{other}` is not known");
+                }
+                is_set_up
+            }
+        }
+    }
+
     /// The command to start the agent with. An empty `command` is the default program. A `~`
     /// in the program stays: the proxy expands it.
     pub fn agent_command(&self) -> AgentCommand {
@@ -116,9 +135,22 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_tab_lists_the_command_with_a_description() {
-        assert_eq!(AgentConfig::FIELDS, ["command"]);
-        assert_eq!(AgentConfig::DESCS.len(), 1);
-        assert!(AgentConfig::DESCS[0].contains("ACP"));
+    fn the_bridge_runs_the_agent_when_it_is_set_up_or_chosen() {
+        let uses_bridge = |backend: &str, is_set_up: bool| {
+            config_with(&format!("[agent]\nbackend = \"{backend}\""))
+                .uses_bridge(is_set_up)
+        };
+        assert!(!config_with("").uses_bridge(false));
+        assert!(config_with("").uses_bridge(true));
+        assert!(uses_bridge("bridge", false));
+        assert!(!uses_bridge("acp", true));
+        assert!(uses_bridge("nonsense", true));
+    }
+
+    #[test]
+    fn the_settings_tab_lists_the_fields_with_descriptions() {
+        assert_eq!(AgentConfig::FIELDS, ["backend", "command"]);
+        assert_eq!(AgentConfig::DESCS.len(), 2);
+        assert!(AgentConfig::DESCS[1].contains("ACP"));
     }
 }

@@ -21,6 +21,7 @@ test-support = []
 acp               = { workspace = true }
 crossbeam-channel = { workspace = true }
 jsonrpc           = { workspace = true }
+parking_lot       = { workspace = true }
 serde             = { workspace = true, features = ["derive"] }
 serde_json        = { workspace = true }
 tracing           = { workspace = true }

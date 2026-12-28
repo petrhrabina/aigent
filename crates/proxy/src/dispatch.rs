@@ -245,6 +245,7 @@ impl ProxyHandler for Dispatcher {
                 self.bridge
                     .send(command, request, self.workspace.as_deref());
             }
+            BridgeAnswer { id, answer } => self.bridge.answer(id, answer),
             AgentRequest { request } => {
                 self.agent.handle(request, self.workspace.as_deref());
             }

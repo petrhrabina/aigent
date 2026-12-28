@@ -1,28 +1,24 @@
-//! Tests of the panel model alone: scripted events in, transcript state out.
-//! No views, no application, no agent process.
+//! Tests of the panel model alone: what the bridge says in, the state of the threads out.
+//! No views, no application, no process.
 
-use std::{cell::RefCell, rc::Rc};
+mod common;
 
-use acp::{
-    ContentBlock, Event, ExitStatus, PermissionOptionId, PermissionOutcome,
-    PermissionRequestId, PlanEntryStatus, PromptResponse, RpcError, SessionId,
-    SessionUpdate, StopReason, ToolCallContent, ToolCallStatus, ToolKind,
-};
+use std::{path::Path, rc::Rc};
+
+use acp::{PlanEntryStatus, StopReason, ToolCallContent, ToolCallStatus, ToolKind};
 use agent_ui::{
-    AgentEvent, AgentPanelData, AgentPanelOptions, AgentRequest, AgentStart,
-    ConnectionState, EntrySnapshot, FailedRequest, InputHandle, PermissionState,
-    TurnState,
+    AgentPanelData, AgentPanelOptions, EntrySnapshot, InputHandle, PermissionState,
+    ThreadData, ThreadPhase, TurnState,
 };
+use bridge::{Done, Event, RpcError, agent};
+use common::*;
 use floem::reactive::{RwSignal, Scope, SignalGet, SignalUpdate};
 use serde_json::{Value, json};
 
-const CWD: &str = "/work/project";
-const SESSION: &str = "s1";
-
-/// A model whose backend records every request.
 struct Fixture {
     data: AgentPanelData,
-    requests: Rc<RefCell<Vec<AgentRequest>>>,
+    backend: Rc<Recorder>,
+    input: RwSignal<String>,
     scope: Scope,
 }
 
@@ -35,124 +31,65 @@ impl Drop for Fixture {
 impl Fixture {
     fn new() -> Self {
         let scope = Scope::new();
-        let requests: Rc<RefCell<Vec<AgentRequest>>> = Rc::default();
-        let sink = requests.clone();
-        let data = AgentPanelData::new(
-            scope,
-            Rc::new(move |request| sink.borrow_mut().push(request)),
-            AgentPanelOptions::new(CWD).immediate(),
-        );
+        let backend = recorder();
+        let options = AgentPanelOptions::new(CWD).immediate();
+        let data = AgentPanelData::new(scope, backend.clone(), options);
+        let input = scope.create_rw_signal(String::new());
+        data.set_input(InputHandle::from_signal(input));
         Self {
             data,
-            requests,
+            backend,
+            input,
             scope,
         }
     }
 
-    /// A model with a started agent and the session [`SESSION`].
+    /// The new thread is open as [`THREAD`].
     fn ready() -> Self {
         let fixture = Self::new();
-        fixture.data.start();
-        fixture.data.handle_events([
-            AgentEvent::Started {
-                agent_name: "Fake Agent".into(),
-                protocol: 1,
-            },
-            session_created(SESSION),
-        ]);
-        fixture.take_requests();
+        fixture.open_new(THREAD);
         fixture
     }
 
-    /// A ready model with a running turn.
+    /// An open thread with a running turn.
     fn running() -> Self {
         let fixture = Self::ready();
         assert!(fixture.data.send("hello"));
-        fixture.take_requests();
         fixture
     }
 
-    fn take_requests(&self) -> Vec<AgentRequest> {
-        std::mem::take(&mut self.requests.borrow_mut())
+    fn open_new(&self, id: &str) {
+        self.data.start();
+        self.backend.reply::<agent::New>(Ok(opened(id)));
     }
 
-    fn update(&self, update: Value) {
-        self.data.handle_event(session_update(SESSION, update));
+    fn thread(&self) -> ThreadData {
+        self.data.active.get()
+    }
+
+    fn event(&self, event: Event) {
+        self.data.handle_event(event);
+    }
+
+    fn update(&self, value: Value) {
+        self.event(update(THREAD, value));
     }
 
     fn finish(&self, reason: &str) {
-        self.data.handle_event(finished(SESSION, reason));
+        self.backend.reply::<agent::Prompt>(Ok(finished(reason)));
     }
 
     fn snapshot(&self) -> Vec<EntrySnapshot> {
-        self.data.snapshot()
+        self.thread().snapshot()
     }
-}
 
-fn session_created(session: &str) -> AgentEvent {
-    AgentEvent::SessionCreated {
-        session: session.into(),
-        modes: None,
-        config_options: Vec::new(),
+    fn permission_state(&self) -> PermissionState {
+        let state = self.snapshot().into_iter().find_map(|entry| match entry {
+            EntrySnapshot::ToolCall { permission, .. } => Some(permission?.state),
+            _ => None,
+        });
+        state.expect("a permission")
     }
-}
-
-fn session_update(session: &str, update: Value) -> AgentEvent {
-    AgentEvent::Acp(Event::SessionUpdate {
-        session: session.into(),
-        update: SessionUpdate::from_value(update),
-        meta: None,
-    })
-}
-
-fn message(text: &str) -> Value {
-    json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
-}
-
-fn thought(text: &str) -> Value {
-    json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": text}})
-}
-
-fn finished(session: &str, reason: &str) -> AgentEvent {
-    AgentEvent::Acp(Event::PromptFinished {
-        session: session.into(),
-        result: Ok(PromptResponse {
-            stop_reason: StopReason::from(reason),
-            usage: None,
-            meta: None,
-        }),
-    })
-}
-
-fn failed(session: &str, error: RpcError) -> AgentEvent {
-    AgentEvent::Acp(Event::PromptFinished {
-        session: session.into(),
-        result: Err(error),
-    })
-}
-
-fn connection_closed() -> RpcError {
-    RpcError::new(
-        RpcError::CONNECTION_CLOSED,
-        "connection to the agent is closed",
-    )
-}
-
-fn permission(request: u64, session: &str, tool_call: &str) -> AgentEvent {
-    let options = json!([
-        {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
-        {"optionId": "reject", "name": "Reject", "kind": "reject_once"},
-    ]);
-    AgentEvent::Acp(Event::PermissionRequest {
-        request_id: PermissionRequestId(request),
-        session: session.into(),
-        tool_call: serde_json::from_value(
-            json!({"toolCallId": tool_call, "title": "Run rm"}),
-        )
-        .unwrap(),
-        options: serde_json::from_value(options).unwrap(),
-        meta: None,
-    })
 }
 
 fn user(text: &str) -> EntrySnapshot {
@@ -166,88 +103,96 @@ fn assistant(text: &str, streaming: bool) -> EntrySnapshot {
     }
 }
 
+fn tool(id: &str, title: &str) -> Value {
+    json!({
+        "sessionUpdate": "tool_call", "toolCallId": id, "title": title,
+        "kind": "execute", "status": "in_progress",
+    })
+}
+
+// -- a thread and its turns --------------------------------------------------
+
 #[test]
-fn start_goes_through_starting_to_ready() {
+fn a_new_thread_is_made_when_it_is_used() {
     let fixture = Fixture::new();
-    let data = &fixture.data;
-    assert_eq!(data.connection.get(), ConnectionState::Idle);
-    assert!(!data.can_send());
+    assert_eq!(fixture.thread().phase.get(), ThreadPhase::New);
+    assert!(fixture.backend.waiting().is_empty());
 
-    data.start();
-    assert_eq!(data.connection.get(), ConnectionState::Starting);
-    assert_eq!(
-        fixture.take_requests(),
-        [AgentRequest::Start(AgentStart::new(CWD))]
-    );
-    // A second start while starting does nothing.
-    data.start();
-    assert!(fixture.take_requests().is_empty());
-
-    data.handle_event(AgentEvent::Started {
-        agent_name: "Fake Agent".into(),
-        protocol: 1,
-    });
-    assert_eq!(data.connection.get(), ConnectionState::Starting);
-    assert_eq!(data.agent_name.get().as_deref(), Some("Fake Agent"));
-    assert_eq!(data.protocol.get(), Some(1));
-    assert!(!data.can_send());
-
-    data.handle_event(AgentEvent::SessionCreated {
-        session: SESSION.into(),
-        modes: serde_json::from_value(json!({
-            "currentModeId": "default",
-            "availableModes": [{"id": "default", "name": "Default"}],
-        }))
-        .unwrap(),
-        config_options: vec![json!({"id": "model"})],
-    });
-    assert_eq!(data.connection.get(), ConnectionState::Ready);
-    assert_eq!(data.session.get(), Some(SessionId::new(SESSION)));
-    assert_eq!(
-        data.modes.get().unwrap().current_mode_id.as_str(),
-        "default"
-    );
-    assert_eq!(data.config_options.get(), [json!({"id": "model"})]);
-    assert!(data.can_send());
+    fixture.data.focused();
+    fixture.data.focused();
+    assert_eq!(fixture.thread().phase.get(), ThreadPhase::Opening);
+    assert_eq!(fixture.backend.waiting(), ["agent/new"], "asked once");
+    let new = fixture.backend.reply::<agent::New>(Ok(opened(THREAD)));
+    assert_eq!(new.cwd, Path::new(CWD));
+    let thread = fixture.thread();
+    assert_eq!(thread.phase.get(), ThreadPhase::Open);
+    assert_eq!(thread.id.get(), Some(THREAD.into()));
+    assert_eq!(thread.options.get(), Some(options()));
 }
 
 #[test]
-fn send_adds_the_user_message_and_starts_a_turn() {
-    let fixture = Fixture::ready();
-    let data = &fixture.data;
-    assert!(!data.send("   \n"), "blank text is not sent");
-    assert!(fixture.take_requests().is_empty());
-
-    assert!(data.send("  hello agent\n"));
-    assert_eq!(data.turn.get(), TurnState::Running);
-    assert_eq!(fixture.snapshot(), [user("hello agent")]);
-    assert_eq!(
-        fixture.take_requests(),
-        [AgentRequest::Prompt {
-            session: SESSION.into(),
-            content: vec![ContentBlock::text("hello agent")],
-        }]
-    );
-
-    // No queueing: a second prompt during the turn is refused.
-    assert!(!data.can_send());
-    assert!(!data.send("again"));
-    assert!(fixture.take_requests().is_empty());
-    assert_eq!(fixture.snapshot().len(), 1);
-}
-
-#[test]
-fn send_is_refused_when_the_agent_is_not_ready() {
+fn a_message_waits_until_its_thread_is_open() {
     let fixture = Fixture::new();
-    assert!(!fixture.data.send("hello"));
-    fixture.data.start();
-    assert!(!fixture.data.send("hello"));
-    assert_eq!(fixture.take_requests().len(), 1, "only the start request");
-    assert!(fixture.snapshot().is_empty());
+    assert!(!fixture.data.send("  "));
+    assert!(fixture.data.send(" hello "));
+    assert_eq!(fixture.snapshot(), [user("hello")]);
+    assert_eq!(fixture.thread().turn.get(), TurnState::Running);
+    assert!(!fixture.data.send("more"), "there is no queue");
+    assert_eq!(fixture.backend.waiting(), ["agent/new"]);
+
+    fixture.backend.reply::<agent::New>(Ok(opened(THREAD)));
+    let (prompt, done) = fixture.backend.take::<agent::Prompt>();
+    assert_eq!(prompt.thread, THREAD.into());
+    assert_eq!(prompt.content, ["hello".into()]);
+    done(Ok(json!(finished("end_turn"))));
+    assert_eq!(fixture.thread().turn.get(), TurnState::Idle);
 }
 
 #[test]
-fn chunks_are_coalesced_into_one_message() {
+fn a_thread_that_cannot_be_made_tells_why_and_is_tried_again() {
+    let fixture = Fixture::new();
+    fixture.data.focused();
+    let err = RpcError::new(-32000, "no such program");
+    fixture.backend.reply::<agent::New>(Err(err.clone()));
+    let failed = ThreadPhase::Failed {
+        message: "no such program".to_string(),
+    };
+    assert_eq!(fixture.thread().phase.get(), failed);
+    fixture.data.focused();
+    assert!(fixture.backend.waiting().is_empty(), "not by the focus");
+
+    assert!(fixture.data.send("hello"));
+    fixture.backend.reply::<agent::New>(Err(err));
+    assert_eq!(fixture.thread().turn.get(), TurnState::Idle);
+    assert_eq!(
+        fixture.snapshot(),
+        [
+            user("hello"),
+            EntrySnapshot::Error(
+                "The message could not be sent: no such program".to_string()
+            )
+        ]
+    );
+    fixture.open_new(THREAD);
+    assert_eq!(fixture.thread().phase.get(), ThreadPhase::Open);
+}
+
+#[test]
+fn the_echo_of_a_message_gives_it_its_id_and_shows_nothing_twice() {
+    let fixture = Fixture::running();
+    // A message of two blocks is echoed in two pieces.
+    fixture.update(said_by_user("m1", "hello"));
+    fixture.update(said_by_user("m1", "[image]"));
+    fixture.update(message("Hi"));
+    fixture.finish("end_turn");
+    assert_eq!(fixture.snapshot(), [user("hello"), assistant("Hi", false)]);
+    // One that was not sent from here is shown.
+    fixture.update(said_by_user("m2", "from elsewhere"));
+    assert_eq!(fixture.snapshot().len(), 3);
+}
+
+#[test]
+fn chunks_are_one_message_until_it_ends() {
     let fixture = Fixture::running();
     for text in ["Hello", " ", "world"] {
         fixture.update(message(text));
@@ -256,32 +201,31 @@ fn chunks_are_coalesced_into_one_message() {
         fixture.snapshot(),
         [user("hello"), assistant("Hello world", true)]
     );
-    let entries = fixture.data.entries.get();
-    let first_id = entries[1].id;
-
-    fixture.update(message("!"));
-    let entries = fixture.data.entries.get();
-    assert_eq!(entries.len(), 2);
-    assert_eq!(entries[1].id, first_id, "the entry keeps its key");
-
+    fixture.update(chunk("agent_thought_chunk", "hm"));
+    fixture.update(message("More"));
     fixture.finish("end_turn");
     assert_eq!(
         fixture.snapshot(),
-        [user("hello"), assistant("Hello world!", false)]
+        [
+            user("hello"),
+            assistant("Hello world", false),
+            EntrySnapshot::Thought {
+                text: "hm".into(),
+                streaming: false,
+                collapsed: true,
+            },
+            assistant("More", false),
+        ]
     );
-    assert_eq!(fixture.data.turn.get(), TurnState::Idle);
-    assert!(fixture.data.can_send());
 }
 
 #[test]
 fn a_new_message_id_starts_a_new_message() {
     let fixture = Fixture::running();
     let chunk = |id: &str, text: &str| {
-        json!({
-            "sessionUpdate": "agent_message_chunk",
-            "messageId": id,
-            "content": {"type": "text", "text": text},
-        })
+        let mut chunk = message(text);
+        chunk["messageId"] = json!(id);
+        chunk
     };
     fixture.update(chunk("m1", "one"));
     fixture.update(chunk("m1", " more"));
@@ -289,35 +233,6 @@ fn a_new_message_id_starts_a_new_message() {
     assert_eq!(
         fixture.snapshot()[1..],
         [assistant("one more", false), assistant("two", true)]
-    );
-}
-
-#[test]
-fn thought_comes_before_the_message_and_collapses_when_done() {
-    let fixture = Fixture::running();
-    fixture.update(thought("let me "));
-    fixture.update(thought("think"));
-    assert_eq!(
-        fixture.snapshot()[1],
-        EntrySnapshot::Thought {
-            text: "let me think".into(),
-            streaming: true,
-            collapsed: false,
-        }
-    );
-
-    fixture.update(message("Answer"));
-    assert_eq!(
-        fixture.snapshot(),
-        [
-            user("hello"),
-            EntrySnapshot::Thought {
-                text: "let me think".into(),
-                streaming: false,
-                collapsed: true,
-            },
-            assistant("Answer", true),
-        ]
     );
 }
 
@@ -350,11 +265,6 @@ fn tool_call_updates_merge_into_one_card() {
         "status": "pending",
         "locations": [{"path": "/work/project/a.rs", "line": 7}],
     }));
-    fixture.update(json!({
-        "sessionUpdate": "tool_call_update",
-        "toolCallId": "t1",
-        "status": "in_progress",
-    }));
     fixture.update(message("Still going."));
     fixture.update(json!({
         "sessionUpdate": "tool_call_update",
@@ -364,225 +274,69 @@ fn tool_call_updates_merge_into_one_card() {
         "content": [
             {"type": "content", "content": {"type": "text", "text": "ok"}},
             {"type": "diff", "path": "/work/project/a.rs", "oldText": "a", "newText": "b"},
-            {"type": "terminal", "terminalId": "term1"},
         ],
     }));
-
     let snapshot = fixture.snapshot();
     assert_eq!(snapshot.len(), 4, "{snapshot:#?}");
-    assert_eq!(snapshot[1], assistant("Running it.", false));
-    let EntrySnapshot::ToolCall { call, permission } = &snapshot[2] else {
+    let EntrySnapshot::ToolCall { call, .. } = &snapshot[2] else {
         panic!("not a tool call: {:?}", snapshot[2]);
     };
-    assert_eq!(call.tool_call_id.as_str(), "t1");
     assert_eq!(call.title, "Ran tests");
     assert_eq!(call.kind, ToolKind::Execute);
     assert_eq!(call.status, ToolCallStatus::Completed);
-    assert_eq!(call.locations.len(), 1);
     assert_eq!(call.locations[0].line, Some(7));
-    assert!(matches!(call.content[0], ToolCallContent::Content(_)));
     assert!(matches!(call.content[1], ToolCallContent::Diff(_)));
-    assert!(matches!(call.content[2], ToolCallContent::Terminal(_)));
-    assert_eq!(*permission, None);
     // The update of the card did not interrupt the message after it.
     assert_eq!(snapshot[3], assistant("Still going.", true));
-}
 
-#[test]
-fn an_update_for_an_unannounced_tool_call_creates_the_card() {
-    let fixture = Fixture::running();
+    // One that was never announced makes its card.
     fixture.update(json!({
-        "sessionUpdate": "tool_call_update",
-        "toolCallId": "t9",
-        "title": "Late",
-        "status": "failed",
+        "sessionUpdate": "tool_call_update", "toolCallId": "t9", "title": "Late",
     }));
-    let EntrySnapshot::ToolCall { call, .. } = &fixture.snapshot()[1] else {
-        panic!("not a tool call");
-    };
-    assert_eq!(call.title, "Late");
-    assert_eq!(call.status, ToolCallStatus::Failed);
-}
-
-#[test]
-fn permission_request_is_answered_once() {
-    let fixture = Fixture::running();
-    fixture.update(json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": "t1",
-        "title": "Remove files",
-        "kind": "execute",
-    }));
-    fixture.data.handle_event(permission(4, SESSION, "t1"));
-
-    let snapshot = fixture.snapshot();
-    assert_eq!(snapshot.len(), 2, "the request is shown on its tool call");
-    let EntrySnapshot::ToolCall { call, permission } = &snapshot[1] else {
-        panic!("not a tool call");
-    };
-    assert_eq!(call.title, "Run rm", "the request's tool call is merged");
-    let request = permission.as_ref().expect("a permission request");
-    assert_eq!(request.request_id, PermissionRequestId(4));
-    assert_eq!(request.state, PermissionState::Pending);
-    assert_eq!(
-        request
-            .options
-            .iter()
-            .map(|option| option.name.as_str())
-            .collect::<Vec<_>>(),
-        ["Allow", "Reject"]
-    );
-
-    assert!(
-        !fixture
-            .data
-            .respond_permission(PermissionRequestId(4), "no-such-option".into()),
-    );
-    assert!(
-        !fixture
-            .data
-            .respond_permission(PermissionRequestId(99), "allow".into()),
-    );
-    assert!(fixture.take_requests().is_empty());
-
-    assert!(
-        fixture
-            .data
-            .respond_permission(PermissionRequestId(4), "allow".into())
-    );
-    assert_eq!(
-        fixture.take_requests(),
-        [AgentRequest::RespondPermission {
-            request_id: PermissionRequestId(4),
-            outcome: PermissionOutcome::selected("allow"),
-        }]
-    );
-    let EntrySnapshot::ToolCall { permission, .. } = &fixture.snapshot()[1] else {
-        panic!("not a tool call");
-    };
-    let request = permission.as_ref().unwrap();
-    assert_eq!(
-        request.state,
-        PermissionState::Selected(PermissionOptionId::new("allow"))
-    );
-    assert_eq!(request.selected_option().unwrap().name, "Allow");
-
-    // Answering twice does nothing.
-    assert!(
-        !fixture
-            .data
-            .respond_permission(PermissionRequestId(4), "reject".into())
-    );
-    assert!(fixture.take_requests().is_empty());
-}
-
-#[test]
-fn a_permission_request_creates_its_card_when_needed() {
-    let fixture = Fixture::running();
-    fixture.data.handle_event(permission(1, SESSION, "t7"));
-    let EntrySnapshot::ToolCall { call, permission } = &fixture.snapshot()[1] else {
-        panic!("not a tool call");
-    };
-    assert_eq!(call.tool_call_id.as_str(), "t7");
-    assert_eq!(call.title, "Run rm");
-    assert!(permission.is_some());
-}
-
-#[test]
-fn cancel_dismisses_pending_permission_requests() {
-    let fixture = Fixture::running();
-    fixture.data.handle_event(permission(1, SESSION, "t1"));
-
-    fixture.data.cancel();
-    assert!(fixture.data.cancelling.get());
-    assert_eq!(fixture.data.turn.get(), TurnState::Running);
-    assert_eq!(
-        fixture.take_requests(),
-        [AgentRequest::Cancel {
-            session: SESSION.into()
-        }]
-    );
-    let EntrySnapshot::ToolCall { permission, .. } = &fixture.snapshot()[1] else {
-        panic!("not a tool call");
-    };
-    assert_eq!(
-        permission.as_ref().unwrap().state,
-        PermissionState::Cancelled
-    );
-    assert!(
-        !fixture
-            .data
-            .respond_permission(PermissionRequestId(1), "allow".into()),
-        "a dismissed request cannot be answered"
-    );
-
-    fixture.finish("cancelled");
-    assert!(!fixture.data.cancelling.get());
-    assert_eq!(fixture.data.turn.get(), TurnState::Idle);
-    assert_eq!(
-        fixture.snapshot().last(),
-        Some(&EntrySnapshot::TurnEnd(StopReason::Cancelled))
-    );
-}
-
-#[test]
-fn a_turn_that_ends_dismisses_unanswered_permission_requests() {
-    let fixture = Fixture::running();
-    fixture.data.handle_event(permission(1, SESSION, "t1"));
-    fixture.finish("end_turn");
-    let EntrySnapshot::ToolCall { permission, .. } = &fixture.snapshot()[1] else {
-        panic!("not a tool call");
-    };
-    assert_eq!(
-        permission.as_ref().unwrap().state,
-        PermissionState::Cancelled
-    );
-}
-
-#[test]
-fn cancel_and_escape_do_nothing_without_a_turn() {
-    let fixture = Fixture::ready();
-    fixture.data.cancel();
-    assert!(!fixture.data.on_escape());
-    assert!(fixture.take_requests().is_empty());
-    assert!(!fixture.data.cancelling.get());
+    assert_eq!(fixture.snapshot().len(), 5);
 }
 
 #[test]
 fn a_later_plan_replaces_the_plan_of_the_turn() {
     let fixture = Fixture::running();
     let plan = |first: &str| {
-        json!({
-            "sessionUpdate": "plan",
-            "entries": [
-                {"content": "Read the code", "priority": "high", "status": first},
-                {"content": "Fix the bug", "priority": "medium", "status": "pending"},
-            ],
-        })
+        json!({"sessionUpdate": "plan", "entries": [
+            {"content": "Read the code", "priority": "high", "status": first},
+        ]})
     };
     fixture.update(plan("in_progress"));
     fixture.update(message("working"));
     fixture.update(plan("completed"));
-
     let snapshot = fixture.snapshot();
     assert_eq!(snapshot.len(), 3, "{snapshot:#?}");
     let EntrySnapshot::Plan(entries) = &snapshot[1] else {
         panic!("not a plan");
     };
-    assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].status, PlanEntryStatus::Completed);
-    assert_eq!(entries[0].content, "Read the code");
 
     // The next turn gets a plan entry of its own.
     fixture.finish("end_turn");
     assert!(fixture.data.send("next"));
     fixture.update(plan("pending"));
+    assert!(matches!(fixture.snapshot()[4], EntrySnapshot::Plan(_)));
+}
+
+#[test]
+fn what_a_subagent_does_is_in_its_tool_call() {
+    let fixture = Fixture::running();
+    fixture.update(tool("agent", "Look around"));
+    fixture.event(update_in(THREAD, "agent", message("I look")));
+    fixture.update(message("Meanwhile"));
+    fixture.event(update_in(THREAD, "agent", message(" around")));
+    fixture.event(update_in(THREAD, "agent", tool("inner", "ls")));
     let snapshot = fixture.snapshot();
-    assert!(matches!(snapshot[1], EntrySnapshot::Plan(_)));
-    let EntrySnapshot::Plan(entries) = &snapshot[4] else {
-        panic!("not a plan: {snapshot:#?}");
+    assert_eq!(snapshot.len(), 3, "{snapshot:#?}");
+    let EntrySnapshot::ToolCall { children, .. } = &snapshot[1] else {
+        panic!("not a tool call");
     };
-    assert_eq!(entries[0].status, PlanEntryStatus::Pending);
+    assert_eq!(children[0], assistant("I look around", false));
+    assert!(matches!(children[1], EntrySnapshot::ToolCall { .. }));
+    assert_eq!(snapshot[2], assistant("Meanwhile", true));
 }
 
 #[test]
@@ -590,457 +344,506 @@ fn every_stop_reason_but_end_turn_leaves_a_marker() {
     for (reason, expected) in [
         ("end_turn", None),
         ("max_tokens", Some(StopReason::MaxTokens)),
-        ("max_turn_requests", Some(StopReason::MaxTurnRequests)),
-        ("refusal", Some(StopReason::Refusal)),
         ("cancelled", Some(StopReason::Cancelled)),
         ("exploded", Some(StopReason::Other("exploded".into()))),
     ] {
         let fixture = Fixture::running();
         fixture.update(message("partial"));
         fixture.finish(reason);
-        let mut wanted = vec![user("hello"), assistant("partial", false)];
-        wanted.extend(expected.map(EntrySnapshot::TurnEnd));
-        assert_eq!(fixture.snapshot(), wanted, "stop reason {reason}");
-        assert_eq!(fixture.data.turn.get(), TurnState::Idle);
-        assert!(fixture.data.can_send());
+        let marker = expected.map(EntrySnapshot::TurnEnd);
+        assert_eq!(fixture.snapshot().get(2), marker.as_ref(), "{reason}");
     }
 }
 
 #[test]
-fn a_failed_prompt_shows_an_error_and_ends_the_turn() {
+fn a_failed_turn_is_an_error_and_the_thread_goes_on() {
     let fixture = Fixture::running();
-    fixture
-        .data
-        .handle_event(failed(SESSION, RpcError::new(-32603, "scripted failure")));
-    let snapshot = fixture.snapshot();
-    let EntrySnapshot::Error(message) = &snapshot[1] else {
-        panic!("not an error: {snapshot:#?}");
-    };
-    assert!(message.contains("scripted failure"), "{message}");
-    assert_eq!(fixture.data.turn.get(), TurnState::Idle);
-    assert_eq!(fixture.data.connection.get(), ConnectionState::Ready);
+    let overloaded = RpcError::new(-32000, "Claude is overloaded");
+    fixture.backend.reply::<agent::Prompt>(Err(overloaded));
+    let error = EntrySnapshot::Error("Claude is overloaded".to_string());
+    assert_eq!(fixture.snapshot(), [user("hello"), error]);
+    assert_eq!(fixture.thread().phase.get(), ThreadPhase::Open);
 
     assert!(fixture.data.send("again"));
-    fixture.data.handle_event(failed(
-        SESSION,
-        RpcError::new(RpcError::AUTH_REQUIRED, "Authentication required"),
-    ));
-    let EntrySnapshot::Error(message) = fixture.snapshot().pop().unwrap() else {
-        panic!("not an error");
+    let signed_out = RpcError::new(-32003, "Please run /login");
+    fixture.backend.reply::<agent::Prompt>(Err(signed_out));
+    let Some(EntrySnapshot::Error(message)) = fixture.snapshot().pop() else {
+        panic!("an error");
     };
-    assert!(message.contains("authentication"), "{message}");
-}
-
-#[test]
-fn a_prompt_that_could_not_be_sent_ends_the_turn() {
-    let fixture = Fixture::running();
-    fixture.data.handle_event(AgentEvent::RequestFailed {
-        request: FailedRequest::Prompt {
-            session: SESSION.into(),
-        },
-        message: "connection to the agent is closed".into(),
-    });
-    assert_eq!(fixture.data.turn.get(), TurnState::Idle);
-    assert!(matches!(
-        fixture.snapshot().last(),
-        Some(EntrySnapshot::Error(_))
-    ));
-}
-
-#[test]
-fn an_unexpected_exit_in_a_turn_is_an_error() {
-    let fixture = Fixture::running();
-    fixture.update(message("half an ans"));
-    fixture.data.handle_event(permission(1, SESSION, "t1"));
-    fixture.data.handle_events([
-        failed(SESSION, connection_closed()),
-        AgentEvent::Acp(Event::Exited {
-            status: Some(ExitStatus {
-                code: Some(3),
-                signal: None,
-            }),
-            expected: false,
-        }),
-    ]);
-
-    assert_eq!(
-        fixture.data.connection.get(),
-        ConnectionState::Exited {
-            expected: false,
-            status: Some(ExitStatus {
-                code: Some(3),
-                signal: None
-            }),
-        }
-    );
-    assert_eq!(fixture.data.turn.get(), TurnState::Idle);
-    assert_eq!(fixture.data.session.get(), None);
-    assert!(!fixture.data.can_send());
-    let snapshot = fixture.snapshot();
-    assert_eq!(snapshot[1], assistant("half an ans", false));
-    let EntrySnapshot::ToolCall { permission, .. } = &snapshot[2] else {
-        panic!("not a tool call");
-    };
-    assert_eq!(
-        permission.as_ref().unwrap().state,
-        PermissionState::Cancelled
-    );
     assert!(
-        matches!(snapshot[3], EntrySnapshot::Error(_)),
-        "{snapshot:#?}"
-    );
-
-    // The transcript stays readable until the agent is started again.
-    fixture.data.start();
-    assert_eq!(fixture.data.connection.get(), ConnectionState::Starting);
-    assert!(fixture.snapshot().is_empty());
-    assert_eq!(
-        fixture.take_requests(),
-        [AgentRequest::Start(AgentStart::new(CWD))]
-    );
-}
-
-#[test]
-fn a_requested_stop_is_an_expected_exit() {
-    let fixture = Fixture::running();
-    fixture.data.stop();
-    assert_eq!(fixture.take_requests(), [AgentRequest::Stop]);
-    fixture.data.handle_events([
-        failed(SESSION, connection_closed()),
-        AgentEvent::Acp(Event::Exited {
-            status: None,
-            expected: true,
-        }),
-    ]);
-    assert_eq!(
-        fixture.data.connection.get(),
-        ConnectionState::Exited {
-            expected: true,
-            status: None
-        }
-    );
-    assert_eq!(
-        fixture.snapshot(),
-        [user("hello"), EntrySnapshot::TurnEnd(StopReason::Cancelled)],
-        "a stop the user asked for is not an error"
-    );
-
-    // Stopping a stopped agent does nothing.
-    fixture.data.stop();
-    assert!(fixture.take_requests().is_empty());
-}
-
-#[test]
-fn a_failed_start_can_be_retried() {
-    let fixture = Fixture::new();
-    fixture.data.start();
-    fixture.take_requests();
-    fixture.data.handle_event(AgentEvent::StartFailed {
-        message: "could not start agent `nope`: No such file".into(),
-    });
-    assert_eq!(
-        fixture.data.connection.get(),
-        ConnectionState::Failed {
-            message: "could not start agent `nope`: No such file".into()
-        }
-    );
-    assert!(!fixture.data.can_send());
-
-    // The exit that follows a failed initialize keeps the failure visible.
-    fixture.data.handle_event(AgentEvent::Acp(Event::Exited {
-        status: None,
-        expected: true,
-    }));
-    assert!(matches!(
-        fixture.data.connection.get(),
-        ConnectionState::Failed { .. }
-    ));
-
-    fixture.data.start();
-    assert_eq!(fixture.data.connection.get(), ConnectionState::Starting);
-    assert_eq!(
-        fixture.take_requests(),
-        [AgentRequest::Start(AgentStart::new(CWD))]
-    );
-}
-
-#[test]
-fn events_of_another_session_are_ignored() {
-    let fixture = Fixture::running();
-    fixture
-        .data
-        .handle_event(session_update("other", message("not for us")));
-    fixture.data.handle_event(finished("other", "end_turn"));
-    assert_eq!(fixture.snapshot(), [user("hello")]);
-    assert_eq!(fixture.data.turn.get(), TurnState::Running);
-
-    // Its permission request is turned down so that agent does not wait.
-    fixture.data.handle_event(permission(8, "other", "t1"));
-    assert_eq!(fixture.snapshot(), [user("hello")]);
-    assert_eq!(
-        fixture.take_requests(),
-        [AgentRequest::RespondPermission {
-            request_id: PermissionRequestId(8),
-            outcome: PermissionOutcome::Cancelled,
-        }]
-    );
-}
-
-#[test]
-fn new_thread_resets_the_transcript_and_the_session() {
-    let fixture = Fixture::running();
-    fixture.update(message("old answer"));
-    fixture
-        .update(json!({"sessionUpdate": "usage_update", "used": 10, "size": 100}));
-    assert!(fixture.data.usage.get().is_some());
-
-    fixture.data.new_thread();
-    assert_eq!(
-        fixture.take_requests(),
-        [
-            AgentRequest::Cancel {
-                session: SESSION.into()
-            },
-            AgentRequest::NewSession,
-        ],
-        "the running turn is cancelled first"
-    );
-    assert!(fixture.snapshot().is_empty());
-    assert_eq!(fixture.data.session.get(), None);
-    assert_eq!(fixture.data.turn.get(), TurnState::Idle);
-    assert_eq!(fixture.data.usage.get(), None);
-    assert_eq!(fixture.data.connection.get(), ConnectionState::Ready);
-    assert!(!fixture.data.can_send(), "no session yet");
-
-    // The end of the old turn, and updates of the new session that arrive
-    // before the session is announced.
-    fixture.data.handle_event(finished(SESSION, "cancelled"));
-    fixture.data.handle_event(session_update(
-        "s2",
-        json!({
-            "sessionUpdate": "available_commands_update",
-            "availableCommands": [{"name": "help", "description": "Help"}],
-        }),
-    ));
-    assert!(fixture.snapshot().is_empty());
-    assert!(fixture.data.commands.get().is_empty());
-
-    fixture.data.handle_event(session_created("s2"));
-    assert_eq!(fixture.data.session.get(), Some(SessionId::new("s2")));
-    assert!(fixture.snapshot().is_empty(), "the old turn end is dropped");
-    assert_eq!(fixture.data.commands.get()[0].name, "help");
-    assert!(fixture.data.can_send());
-
-    // Late events of the old session stay out.
-    fixture.update(message("ghost"));
-    assert!(fixture.snapshot().is_empty());
-
-    assert!(fixture.data.send("fresh"));
-    fixture
-        .data
-        .handle_event(session_update("s2", message("new answer")));
-    assert_eq!(
-        fixture.snapshot(),
-        [user("fresh"), assistant("new answer", true)]
-    );
-}
-
-#[test]
-fn new_thread_needs_a_running_agent() {
-    let fixture = Fixture::new();
-    fixture.data.new_thread();
-    assert!(fixture.take_requests().is_empty());
-}
-
-#[test]
-fn a_failed_new_session_is_reported() {
-    let fixture = Fixture::ready();
-    fixture.data.new_thread();
-    fixture.data.handle_event(AgentEvent::RequestFailed {
-        request: FailedRequest::NewSession,
-        message: "boom".into(),
-    });
-    let snapshot = fixture.snapshot();
-    assert!(
-        matches!(&snapshot[..], [EntrySnapshot::Error(message)] if message.contains("boom")),
-        "{snapshot:#?}"
-    );
-    assert!(!fixture.data.can_send());
-}
-
-#[test]
-fn session_metadata_is_kept() {
-    let fixture = Fixture::ready();
-    fixture.update(
-        json!({"sessionUpdate": "usage_update", "used": 12000, "size": 200000}),
-    );
-    fixture.update(json!({
-        "sessionUpdate": "available_commands_update",
-        "availableCommands": [
-            {"name": "compact", "description": "Compact"},
-            {"name": "context", "description": "Context"},
-        ],
-    }));
-    fixture.update(
-        json!({"sessionUpdate": "current_mode_update", "currentModeId": "plan"}),
-    );
-    fixture.update(json!({
-        "sessionUpdate": "config_option_update",
-        "configOptions": [{"id": "effort"}],
-    }));
-    fixture.update(
-        json!({"sessionUpdate": "session_info_update", "title": "Fix the bug"}),
-    );
-
-    let data = &fixture.data;
-    let usage = data.usage.get().unwrap();
-    assert_eq!((usage.used, usage.size), (12000, 200000));
-    assert_eq!(agent_ui::usage_text(&usage), "12k / 200k (6%)");
-    assert_eq!(
-        data.commands
-            .get()
-            .iter()
-            .map(|command| command.name.clone())
-            .collect::<Vec<_>>(),
-        ["compact", "context"]
-    );
-    assert_eq!(data.modes.get().unwrap().current_mode_id.as_str(), "plan");
-    assert_eq!(data.config_options.get(), [json!({"id": "effort"})]);
-    assert_eq!(data.session_title.get().as_deref(), Some("Fix the bug"));
-    assert!(
-        fixture.snapshot().is_empty(),
-        "none of it is in the transcript"
-    );
-}
-
-#[test]
-fn unknown_updates_notifications_and_stderr_stay_out_of_the_transcript() {
-    let scope = Scope::new();
-    let mut options = AgentPanelOptions::new(CWD).immediate();
-    options.stderr_capacity = 3;
-    let data = AgentPanelData::new(scope, Rc::new(|_: AgentRequest| {}), options);
-    data.start();
-    data.handle_event(session_created(SESSION));
-
-    data.handle_event(session_update(
-        SESSION,
-        json!({"sessionUpdate": "frobnicate", "x": 1}),
-    ));
-    data.handle_event(AgentEvent::Acp(Event::Notification {
-        method: "_auth/status_update".into(),
-        params: json!({"ok": true}),
-    }));
-    for line in 0..5 {
-        data.handle_event(AgentEvent::Acp(Event::Stderr(format!("line {line}"))));
-    }
-    assert!(data.snapshot().is_empty());
-    assert_eq!(data.stderr_lines(), ["line 2", "line 3", "line 4"]);
-    assert_eq!(data.connection.get(), ConnectionState::Ready);
-    scope.dispose();
-}
-
-#[test]
-fn replayed_user_chunks_become_a_user_message() {
-    let fixture = Fixture::ready();
-    let chunk = |text: &str| json!({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": text}});
-    fixture.update(chunk("earlier "));
-    fixture.update(chunk("question"));
-    fixture.update(message("earlier answer"));
-    assert_eq!(
-        fixture.snapshot(),
-        [user("earlier question"), assistant("earlier answer", true)]
+        message.starts_with("The agent is not signed in: Please"),
+        "{message}"
     );
 }
 
 #[test]
 fn enter_submits_the_input_and_escape_cancels() {
     let fixture = Fixture::ready();
-    let data = &fixture.data;
-    assert!(!data.submit(), "no input installed yet");
+    fixture.input.set("a message".into());
+    assert!(!fixture.data.on_enter(true), "it breaks the line");
+    assert!(!fixture.data.on_escape(), "nothing runs");
+    assert!(fixture.data.on_enter(false));
+    assert_eq!(fixture.input.get(), "");
+    assert_eq!(fixture.snapshot(), [user("a message")]);
 
-    let text = RwSignal::new("first line".to_string());
-    data.set_input(InputHandle::from_signal(text));
-
-    assert!(!data.on_enter(true), "Shift+Enter is left to the input");
-    assert_eq!(text.get(), "first line");
-    assert!(fixture.take_requests().is_empty());
-
-    assert!(data.on_enter(false));
-    assert_eq!(text.get(), "", "the input is cleared");
-    assert_eq!(fixture.snapshot(), [user("first line")]);
-    assert_eq!(fixture.take_requests().len(), 1);
-
-    // During the turn Enter is consumed but sends nothing and keeps the text.
-    text.set("typed ahead".into());
-    assert!(data.on_enter(false));
-    assert_eq!(text.get(), "typed ahead");
-    assert!(fixture.take_requests().is_empty());
-
-    assert!(data.on_escape());
-    assert_eq!(
-        fixture.take_requests(),
-        [AgentRequest::Cancel {
-            session: SESSION.into()
-        }]
-    );
+    fixture.input.set("another".into());
+    assert!(fixture.data.on_enter(false), "the key is used all the same");
+    assert_eq!(fixture.input.get(), "another", "it could not be sent");
+    assert!(fixture.data.on_escape());
+    assert!(fixture.thread().cancelling.get());
+    let cancel = fixture.backend.reply::<agent::Cancel>(Ok(Done {}));
+    assert_eq!(cancel.thread, THREAD.into());
     fixture.finish("cancelled");
-    assert!(!data.on_escape());
+    assert!(!fixture.thread().cancelling.get());
+}
+
+// -- questions ---------------------------------------------------------------
+
+#[test]
+fn a_permission_is_answered_once() {
+    let fixture = Fixture::running();
+    fixture.update(tool("t1", "Remove files"));
+    fixture.event(permission(4, THREAD, "t1", None));
+    assert_eq!(fixture.snapshot().len(), 2, "it is shown on its tool call");
+    assert_eq!(fixture.permission_state(), PermissionState::Pending);
+
+    assert!(!fixture.data.decide(4, "no-such-option".into()));
+    assert!(!fixture.data.decide(99, "allow".into()));
+    assert!(fixture.backend.answers().is_empty());
+    assert!(fixture.data.decide(4, "allow".into()));
+    let outcome = json!({"outcome": "selected", "optionId": "allow"});
+    assert_eq!(fixture.backend.answers(), [(4, outcome)]);
+    assert_eq!(
+        fixture.permission_state(),
+        PermissionState::Selected("allow".into())
+    );
+    assert!(!fixture.data.decide(4, "reject".into()));
+    assert!(fixture.backend.answers().is_empty());
 }
 
 #[test]
-fn events_and_requests_survive_serialization() {
-    let events = [
-        AgentEvent::Started {
-            agent_name: "Fake Agent".into(),
-            protocol: 1,
-        },
-        session_created(SESSION),
-        AgentEvent::StartFailed {
-            message: "no".into(),
-        },
-        AgentEvent::RequestFailed {
-            request: FailedRequest::RespondPermission {
-                request_id: PermissionRequestId(3),
-            },
-            message: "gone".into(),
-        },
-        session_update(SESSION, message("hi")),
-        permission(1, SESSION, "t1"),
-        finished(SESSION, "end_turn"),
-        failed(SESSION, connection_closed()),
-        AgentEvent::Acp(Event::Exited {
-            status: Some(ExitStatus {
-                code: None,
-                signal: Some(9),
-            }),
-            expected: false,
-        }),
-    ];
-    for event in events {
-        let text = serde_json::to_string(&event).unwrap();
-        let back: AgentEvent = serde_json::from_str(&text).unwrap();
-        assert_eq!(back, event, "{text}");
-    }
+fn a_digit_decides_unless_a_message_is_written() {
+    let fixture = Fixture::running();
+    assert!(!fixture.data.on_text("1"), "nothing is asked");
+    fixture.event(permission(4, THREAD, "t1", None));
+    fixture.input.set("version ".into());
+    assert!(!fixture.data.on_text("3"));
+    fixture.input.set(String::new());
+    assert!(!fixture.data.on_text("4"), "there are three");
+    assert!(!fixture.data.on_text("0"));
+    assert!(!fixture.data.on_text("y"));
+    assert!(fixture.data.on_text("3"));
+    let outcome = json!({"outcome": "selected", "optionId": "reject"});
+    assert_eq!(fixture.backend.answers(), [(4, outcome)]);
+}
 
-    let requests = [
-        AgentRequest::Start(AgentStart::new(CWD)),
-        AgentRequest::NewSession,
-        AgentRequest::Prompt {
-            session: SESSION.into(),
-            content: vec![ContentBlock::text("hello")],
-        },
-        AgentRequest::Cancel {
-            session: SESSION.into(),
-        },
-        AgentRequest::RespondPermission {
-            request_id: PermissionRequestId(2),
-            outcome: PermissionOutcome::selected("allow"),
-        },
-        AgentRequest::Stop,
-    ];
-    for request in requests {
-        let text = serde_json::to_string(&request).unwrap();
-        let back: AgentRequest = serde_json::from_str(&text).unwrap();
-        assert_eq!(back, request, "{text}");
+#[test]
+fn a_question_that_is_not_needed_any_more_closes() {
+    // The bridge takes it back.
+    let fixture = Fixture::running();
+    fixture.event(permission(1, THREAD, "t1", None));
+    fixture.event(Event::Withdrawn { id: 1 });
+    assert_eq!(fixture.permission_state(), PermissionState::Cancelled);
+    assert!(!fixture.data.decide(1, "allow".into()));
+
+    // The user cancels the turn.
+    let fixture = Fixture::running();
+    fixture.event(permission(1, THREAD, "t1", None));
+    fixture.data.cancel();
+    assert_eq!(fixture.permission_state(), PermissionState::Cancelled);
+
+    // The turn ends.
+    let fixture = Fixture::running();
+    fixture.event(permission(1, THREAD, "t1", None));
+    fixture.finish("end_turn");
+    assert_eq!(fixture.permission_state(), PermissionState::Cancelled);
+    assert!(fixture.backend.answers().is_empty());
+}
+
+#[test]
+fn what_a_subagent_asks_is_shown_outside_of_its_card_until_it_is_decided() {
+    let fixture = Fixture::running();
+    fixture.update(tool("agent", "Look around"));
+    fixture.event(update_in(THREAD, "agent", tool("inner", "rm")));
+    fixture.event(permission(7, THREAD, "inner", Some("agent")));
+    let snapshot = fixture.snapshot();
+    assert_eq!(snapshot.len(), 3, "{snapshot:#?}");
+    assert!(matches!(&snapshot[2], EntrySnapshot::Asking(of) if of.id == 7));
+    assert!(fixture.data.decide(7, "allow".into()));
+    let snapshot = fixture.snapshot();
+    assert_eq!(snapshot.len(), 2, "{snapshot:#?}");
+    let EntrySnapshot::ToolCall { children, .. } = &snapshot[1] else {
+        panic!("not a tool call");
+    };
+    let EntrySnapshot::ToolCall { permission, .. } = &children[0] else {
+        panic!("not a tool call");
+    };
+    let state = &permission.as_ref().unwrap().state;
+    assert_eq!(*state, PermissionState::Selected("allow".into()));
+}
+
+#[test]
+fn questions_are_answered_by_digits_and_in_words() {
+    let fixture = Fixture::running();
+    let mut call = tool("q", "Which currency?");
+    call["_meta"] = json!({"toolName": "AskUserQuestion"});
+    fixture.update(call);
+    fixture.event(questions(3, THREAD));
+    assert_eq!(
+        fixture.snapshot().len(),
+        2,
+        "its tool call is not shown too"
+    );
+
+    // One answer can be picked, so the next question is shown.
+    assert!(fixture.data.on_text("2"));
+    // More can be picked here, and a second time takes it back.
+    for digit in ["3", "1", "2", "2"] {
+        assert!(fixture.data.on_text(digit));
     }
+    assert!(!fixture.data.on_text("4"));
+    fixture.input.set("Ostrava".into());
+    assert!(fixture.data.on_enter(false));
+    assert_eq!(fixture.input.get(), "");
+    assert!(fixture.backend.answers().is_empty(), "nothing is sent yet");
+    assert!(fixture.data.on_enter(false));
+    let answers = json!({"answers": {
+        "Which currency?": "EUR", "Which shops?": "Praha, Plzeň, Ostrava",
+    }});
+    assert_eq!(fixture.backend.answers(), [(3, answers)]);
+    let EntrySnapshot::Question {
+        answers, pending, ..
+    } = &fixture.snapshot()[1]
+    else {
+        panic!("a question");
+    };
+    assert!(!pending);
+    assert_eq!(answers.as_ref().unwrap().len(), 2);
+    assert_eq!(fixture.snapshot().len(), 2, "the words were no message");
+}
+
+#[test]
+fn enter_goes_to_the_question_without_an_answer() {
+    let fixture = Fixture::running();
+    fixture.event(questions(3, THREAD));
+    fixture.input.set("Bitcoin".into());
+    fixture.data.on_enter(false);
+    fixture.data.on_enter(false);
+    assert!(fixture.backend.answers().is_empty(), "the second is open");
+    fixture.data.on_text("1");
+    fixture.data.on_enter(false);
+    let answers = json!({"answers": {
+        "Which currency?": "Bitcoin", "Which shops?": "Praha",
+    }});
+    assert_eq!(fixture.backend.answers(), [(3, answers)]);
+}
+
+#[test]
+fn a_question_for_nobody_is_answered_as_cancelled() {
+    let fixture = Fixture::ready();
+    fixture.event(permission(1, "unknown", "t1", None));
+    fixture.event(questions(2, "unknown"));
+    let cancelled = json!({"outcome": "cancelled"});
+    assert_eq!(
+        fixture.backend.answers(),
+        [(1, cancelled.clone()), (2, cancelled)]
+    );
+}
+
+// -- several threads ---------------------------------------------------------
+
+#[test]
+fn threads_run_at_once_and_each_keeps_what_is_its() {
+    let fixture = Fixture::running();
+    let first = fixture.thread();
+    fixture.input.set("draft of the first".into());
+
+    fixture.data.new_thread();
+    assert_eq!(fixture.input.get(), "");
+    assert!(fixture.snapshot().is_empty());
+    assert!(fixture.data.send("second"));
+    fixture.backend.reply::<agent::New>(Ok(opened("s2")));
+    fixture.event(update(THREAD, message("one")));
+    fixture.event(update("s2", message("two")));
+    fixture.event(permission(1, THREAD, "t1", None));
+    assert_eq!(fixture.snapshot(), [user("second"), assistant("two", true)]);
+    assert!(!fixture.data.on_text("1"), "the other thread asks");
+
+    fixture.input.set("draft of the second".into());
+    fixture.data.open_thread(Path::new(CWD), &THREAD.into());
+    assert_eq!(fixture.input.get(), "draft of the first");
+    assert_eq!(first.snapshot(), fixture.snapshot());
+    assert_eq!(fixture.snapshot()[1], assistant("one", false));
+    assert_eq!(fixture.thread().turn.get(), TurnState::Running);
+    assert!(
+        !fixture.backend.waiting().contains(&"agent/load"),
+        "it is here"
+    );
+    // The answer to the first prompt is the first thread's.
+    fixture.finish("end_turn");
+    assert_eq!(fixture.thread().turn.get(), TurnState::Idle);
+    fixture.data.open_thread(Path::new(CWD), &"s2".into());
+    assert_eq!(fixture.input.get(), "draft of the second");
+    assert_eq!(fixture.thread().turn.get(), TurnState::Running);
+}
+
+#[test]
+fn what_comes_for_a_thread_before_its_id_is_kept() {
+    let fixture = Fixture::new();
+    fixture.data.start();
+    fixture.event(update(
+        THREAD,
+        json!({"sessionUpdate": "usage_update", "used": 5, "size": 10}),
+    ));
+    fixture.backend.reply::<agent::New>(Ok(opened(THREAD)));
+    assert_eq!(fixture.thread().usage.get().unwrap().used, 5);
+}
+
+#[test]
+fn a_thread_that_was_not_used_is_closed_when_it_is_left() {
+    let fixture = Fixture::ready();
+    fixture.data.new_thread();
+    assert!(
+        fixture.backend.waiting().is_empty(),
+        "it is a new one already"
+    );
+    fixture.data.open_thread(Path::new(CWD), &"old".into());
+    let closed = fixture.backend.reply::<agent::Close>(Ok(Done {}));
+    assert_eq!(closed.thread, THREAD.into());
+
+    // One that is left before it is open is closed then.
+    fixture.data.new_thread();
+    fixture.data.start();
+    fixture.data.open_thread(Path::new(CWD), &"old".into());
+    fixture.backend.reply::<agent::New>(Ok(opened("late")));
+    let closed = fixture.backend.reply::<agent::Close>(Ok(Done {}));
+    assert_eq!(closed.thread, "late".into());
+}
+
+#[test]
+fn a_stored_thread_is_loaded_with_its_history_and_its_agent_waits() {
+    let fixture = Fixture::new();
+    fixture.data.open_thread(Path::new(CWD), &"old".into());
+    fixture.event(update("old", said_by_user("m1", "before")));
+    fixture.event(update("old", message("an answer")));
+    fixture.event(update("old", tool("t1", "ls")));
+    assert!(fixture.snapshot().is_empty(), "shown when it is complete");
+    // A message does not have to wait for that.
+    assert!(fixture.data.send("go on"));
+    let loaded = agent::Opened {
+        thread: "old".into(),
+        options: None,
+    };
+    let load = fixture.backend.reply::<agent::Load>(Ok(loaded));
+    assert_eq!(load.start, Some(false));
+    let snapshot = fixture.snapshot();
+    assert_eq!(snapshot.len(), 4, "{snapshot:#?}");
+    assert_eq!(
+        snapshot[..2],
+        [user("before"), assistant("an answer", false)]
+    );
+    assert_eq!(snapshot[3], user("go on"));
+    assert_eq!(fixture.thread().options.get(), None);
+
+    fixture.event(told(
+        "agent/options",
+        json!({"thread": "old", "options": options()}),
+    ));
+    fixture.event(update("old", said_by_user("m2", "go on")));
+    fixture.finish("end_turn");
+    assert_eq!(fixture.thread().options.get(), Some(options()));
+    assert_eq!(fixture.snapshot().len(), 4);
+}
+
+#[test]
+fn a_history_that_breaks_off_is_read_from_the_start_again() {
+    let fixture = Fixture::new();
+    fixture.data.open_thread(Path::new(CWD), &"old".into());
+    fixture.event(update("old", said_by_user("m1", "before")));
+    fixture
+        .backend
+        .reply::<agent::Load>(Err(connection_closed()));
+    assert!(fixture.snapshot().is_empty());
+    fixture.data.start();
+    fixture.event(update("old", said_by_user("m1", "before")));
+    fixture.event(update("old", message("an answer")));
+    fixture.backend.reply::<agent::Load>(Ok(opened("old")));
+    assert_eq!(
+        fixture.snapshot(),
+        [user("before"), assistant("an answer", false)]
+    );
+}
+
+#[test]
+fn a_thread_goes_on_after_the_bridge_has_ended() {
+    let fixture = Fixture::running();
+    fixture.update(message("half"));
+    fixture.event(permission(1, THREAD, "t1", None));
+    fixture
+        .backend
+        .reply::<agent::Prompt>(Err(connection_closed()));
+    fixture.event(Event::Exited {
+        message: "The bridge ended".to_string(),
+    });
+    assert_eq!(fixture.permission_state(), PermissionState::Cancelled);
+    let lost = ThreadPhase::Lost {
+        message: "The bridge ended".to_string(),
+    };
+    assert_eq!(fixture.thread().phase.get(), lost);
+    assert_eq!(fixture.thread().turn.get(), TurnState::Idle);
+    let before = fixture.snapshot();
+    assert_eq!(before[1], assistant("half", false));
+    assert!(matches!(before.last(), Some(EntrySnapshot::Error(_))));
+
+    // The next message loads it again. The history is here already.
+    assert!(fixture.data.send("go on"));
+    fixture.update(said_by_user("m1", "hello"));
+    fixture.update(message("half"));
+    fixture.backend.reply::<agent::Load>(Ok(opened(THREAD)));
+    let after = fixture.snapshot();
+    assert_eq!(after[..before.len()], before);
+    assert_eq!(after[before.len()..], [user("go on")]);
+    fixture.finish("end_turn");
+}
+
+#[test]
+fn a_thread_the_bridge_does_not_have_open_is_loaded_once() {
+    let fixture = Fixture::running();
+    let not_open = || RpcError::new(-32001, "This thread is not open");
+    fixture.backend.reply::<agent::Prompt>(Err(not_open()));
+    let loaded = agent::Opened {
+        thread: THREAD.into(),
+        options: None,
+    };
+    fixture.backend.reply::<agent::Load>(Ok(loaded));
+    let again = fixture.backend.reply::<agent::Prompt>(Err(not_open()));
+    assert_eq!(again.content, ["hello".into()]);
+    assert!(fixture.backend.waiting().is_empty());
+    assert_eq!(fixture.thread().turn.get(), TurnState::Idle);
+    assert_eq!(fixture.snapshot().len(), 2);
+}
+
+// -- the list ----------------------------------------------------------------
+
+#[test]
+fn the_threads_of_any_project_are_listed_by_pages() {
+    let fixture = Fixture::new();
+    let elsewhere = Path::new("/work/other");
+    let titles = |cwd: &Path| {
+        let threads = fixture.data.threads_of(cwd);
+        threads
+            .into_iter()
+            .map(|info| info.thread.title)
+            .collect::<Vec<_>>()
+    };
+    fixture.data.list_threads(elsewhere, false);
+    fixture.data.list_threads(elsewhere, false);
+    let page = agent::ThreadList {
+        threads: vec![
+            listed("b", "newer", "2026-07-02"),
+            listed("a", "older", "2026-07-01"),
+        ],
+        next_cursor: Some("2".to_string()),
+    };
+    let request = fixture.backend.reply::<agent::Threads>(Ok(page));
+    assert_eq!(request.cwd, elsewhere);
+    assert!(fixture.backend.waiting().is_empty(), "asked once");
+    fixture.data.list_threads(elsewhere, true);
+    let page = agent::ThreadList {
+        threads: vec![
+            listed("a", "older", "2026-07-01"),
+            listed("c", "oldest", "2026-06-01"),
+        ],
+        next_cursor: None,
+    };
+    let request = fixture.backend.reply::<agent::Threads>(Ok(page));
+    assert_eq!(request.cursor.as_deref(), Some("2"));
+    assert_eq!(titles(elsewhere), ["newer", "older", "oldest"]);
+    assert!(titles(Path::new(CWD)).is_empty());
+
+    // A thread that works comes to the front, one that is new is added.
+    fixture.event(status("c", "working", None));
+    fixture.event(status("c", "idle", Some("oldest, renamed")));
+    fixture.event(status("new", "working", Some("brand new")));
+    fixture.event(status("blank", "idle", None));
+    assert_eq!(titles(elsewhere)[2], "older");
+    assert_eq!(titles(Path::new(CWD)), ["brand new"]);
+
+    fixture
+        .data
+        .rename_thread(elsewhere, &"a".into(), " better ");
+    let rename = fixture.backend.reply::<agent::Rename>(Ok(Done {}));
+    assert_eq!(rename.title, "better");
+    assert!(titles(elsewhere).contains(&"better".to_string()));
+    fixture.data.archive_thread(elsewhere, &"a".into());
+    fixture.backend.reply::<agent::Archive>(Ok(Done {}));
+    assert_eq!(titles(elsewhere).len(), 2);
+}
+
+#[test]
+fn a_turn_that_ends_unseen_makes_its_thread_unread() {
+    let fixture = Fixture::running();
+    let unread = || {
+        let threads = fixture.data.threads_of(Path::new(CWD));
+        threads.iter().any(|info| info.unread)
+    };
+    let turn = || {
+        fixture.event(status(THREAD, "working", Some("hello")));
+        fixture.event(status(THREAD, "idle", Some("hello")));
+    };
+    turn();
+    assert!(!unread(), "the user looks at it");
+
+    fixture.data.shown.set(false);
+    turn();
+    assert!(unread());
+    fixture.data.shown.set(true);
+    assert!(!unread());
+
+    fixture.finish("end_turn");
+    fixture.data.new_thread();
+    turn();
+    assert!(unread());
+    fixture.data.open_thread(Path::new(CWD), &THREAD.into());
+    assert!(!unread());
+}
+
+#[test]
+fn archiving_the_shown_thread_shows_a_new_one() {
+    let fixture = Fixture::running();
+    fixture.finish("end_turn");
+    fixture.data.archive_thread(Path::new(CWD), &THREAD.into());
+    fixture.backend.reply::<agent::Archive>(Ok(Done {}));
+    assert!(fixture.snapshot().is_empty());
+    assert_eq!(fixture.thread().phase.get(), ThreadPhase::New);
+    assert!(
+        fixture.backend.waiting().is_empty(),
+        "archive has closed it"
+    );
+}
+
+#[test]
+fn the_thread_shown_last_is_told_and_shown_again() {
+    let fixture = Fixture::ready();
+    let last = || fixture.data.last.get();
+    assert_eq!(last(), None, "nothing was said in it");
+    assert!(fixture.data.send("hello"));
+    fixture.event(status(THREAD, "working", Some("hello")));
+    let hello = Some((THREAD.into(), "hello".to_string()));
+    assert_eq!(last(), hello);
+    fixture.finish("end_turn");
+    fixture.data.new_thread();
+    assert_eq!(last(), hello, "a new one is nothing to go back to");
+    fixture.data.archive_thread(Path::new(CWD), &THREAD.into());
+    fixture.backend.reply::<agent::Archive>(Ok(Done {}));
+    assert_eq!(last(), None);
+
+    let fixture = Fixture::new();
+    fixture.data.restore("old".into(), "an old one".to_string());
+    let thread = fixture.thread();
+    assert_eq!(thread.title.get().as_deref(), Some("an old one"));
+    assert_eq!(thread.phase.get(), ThreadPhase::Stored);
+    assert!(fixture.backend.waiting().is_empty());
+    fixture.data.focused();
+    assert_eq!(fixture.backend.waiting(), ["agent/load"]);
 }

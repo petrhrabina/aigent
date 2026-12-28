@@ -550,10 +550,15 @@ pub enum LapceWorkbenchCommand {
     #[strum(serialize = "source_control_discard_target_file_changes")]
     SourceControlDiscardTargetFileChanges,
 
-    /// Starts a new conversation with the agent, with an empty transcript.
+    /// Shows a new conversation with the agent and focuses its message.
     #[strum(message = "Agent: New Thread")]
     #[strum(serialize = "agent_new_thread")]
     AgentNewThread,
+
+    /// Lists the threads of the project in the Agent panel, or closes the list.
+    #[strum(message = "Agent: Show Threads")]
+    #[strum(serialize = "agent_show_threads")]
+    AgentShowThreads,
 
     /// Asks the agent to stop the turn that runs.
     #[strum(message = "Agent: Stop")]

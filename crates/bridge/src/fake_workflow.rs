@@ -17,18 +17,12 @@ use std::{
 
 use serde_json::{Value, json};
 
+use crate::fake_bridge::output::write;
+
 /// The notifications to send, written by the test.
 pub const TELL: &str = "tell";
 /// The requests, written by the bridge.
 pub const ASKED: &str = "asked";
-
-/// Writes a message to the standard output.
-pub(crate) fn write(mut message: Value) {
-    message["jsonrpc"] = json!("2.0");
-    let mut out = std::io::stdout().lock();
-    writeln!(out, "{message}").expect("write");
-    out.flush().expect("flush");
-}
 
 struct State {
     connected: bool,

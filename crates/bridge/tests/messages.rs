@@ -119,6 +119,10 @@ fn each_notification_is_read_without_a_loss() {
             continue;
         }
         assert_eq!(example["from"], "bridge", "{name}");
+        // It is JSON-RPC's own and the client's alone.
+        if example["method"] == "$/cancelRequest" {
+            continue;
+        }
         let message = json!({
             "method": example["method"], "params": example["params"],
         });

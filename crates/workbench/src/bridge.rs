@@ -9,6 +9,7 @@ use std::{
     rc::Rc,
 };
 
+use agent_ui::{Answered, ThreadBackend};
 use bridge::{
     Event, Initialize, Initialized, Method, PROTOCOL_VERSION, Program, Request,
     RpcError,
@@ -131,8 +132,9 @@ impl BridgeData {
         self.request(&hello, done);
     }
 
-    /// Takes what came from the bridge, as the proxy tells it.
-    pub(crate) fn handle_event(&self, event: Event) {
+    /// Takes what came from the bridge, as the proxy tells it. What is no answer to a request
+    /// is returned, for the features it is about.
+    pub(crate) fn handle_event(&self, event: Event) -> Option<Event> {
         match event {
             Event::Response { id, result } => {
                 // Taken out first: `done` may send another request.
@@ -141,12 +143,23 @@ impl BridgeData {
                     Some(done) => done(result),
                     None => tracing::warn!("bridge: nobody asked {id}"),
                 }
+                None
             }
-            // A feature that shows what a notification tells takes it here.
-            Event::Notification(notification) => {
-                tracing::debug!("bridge: nobody takes {notification:?}");
+            Event::Exited { message } => {
+                self.common.show_error(TITLE, message.clone());
+                Some(Event::Exited { message })
             }
-            Event::Exited { message } => self.common.show_error(TITLE, message),
+            event => Some(event),
         }
+    }
+}
+
+impl ThreadBackend for BridgeData {
+    fn request(&self, method: &'static str, params: Value, done: Answered) {
+        self.request_by_name(method, params, done);
+    }
+
+    fn answer(&self, id: u64, answer: Value) {
+        self.common.proxy.bridge_answer(id, answer);
     }
 }

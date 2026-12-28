@@ -8,7 +8,6 @@ use acp::{
     SessionUpdate, ToolCallId, ToolCallUpdate,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::method::{Done, methods};
 
@@ -57,6 +56,9 @@ pub struct Thread {
     pub cwd: PathBuf,
     pub updated_at: String,
     pub status: ThreadStatus,
+    /// The id of the [`Profile`] it belongs to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,13 +90,20 @@ pub struct New {
 pub struct Load {
     pub cwd: PathBuf,
     pub thread: SessionId,
+    /// `false` only reads the history: the agent of the thread is started by the first
+    /// [`Prompt`] or [`Configure`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start: Option<bool>,
 }
 
 /// A thread that can be talked to.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Opened {
     pub thread: SessionId,
-    pub options: Options,
+    /// Not there when the agent of the thread was not started, so they are not known. Then
+    /// [`OptionsChanged`] tells them once it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub options: Option<Options>,
 }
 
 /// What a thread runs with and what it could.
@@ -130,7 +139,8 @@ pub struct SlashCommand {
     pub argument_hint: Option<String>,
 }
 
-/// Sends a message. It is answered when the turn ends.
+/// Sends a message. It is answered when the turn ends, and refused with error `-32002`
+/// while another one runs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Prompt {
     pub thread: SessionId,
@@ -233,9 +243,18 @@ pub struct UsageWindows {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageWindow {
+    /// Such as `five_hour`, `seven_day`, or `monthly_cap`, which limits what is spent and has
+    /// `used`, `limit` and `currency`.
     pub kind: String,
     pub used_percent: f64,
-    pub resets_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub used: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
 }
 
 /// The bridge asks whether a tool may run.
@@ -245,14 +264,43 @@ pub struct Permission {
     pub thread: SessionId,
     pub tool_call: ToolCallUpdate,
     pub options: Vec<PermissionOption>,
+    /// The tool call of the subagent that asks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<ToolCallId>,
 }
 
 /// The bridge asks the user what the agent wants to know.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Question {
     pub thread: SessionId,
-    /// The questions as the tool `AskUserQuestion` gets them.
-    pub questions: Vec<Value>,
+    pub questions: Vec<QuestionItem>,
+    /// The tool call of the subagent that asks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<ToolCallId>,
+}
+
+/// A question as the tool `AskUserQuestion` gets it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionItem {
+    pub question: String,
+    /// A word or two for a narrow place.
+    #[serde(default)]
+    pub header: String,
+    #[serde(default)]
+    pub multi_select: bool,
+    pub options: Vec<Answer>,
+}
+
+/// An answer to choose from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Answer {
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+    /// What choosing it leads to, as Markdown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

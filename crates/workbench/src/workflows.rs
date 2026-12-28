@@ -77,6 +77,6 @@ pub(crate) fn handle_event(workflows: &Workflows, event: &Event) {
             | Notification::DocsChanged(_) => {}
         },
         Event::Exited { message } => workflows.bridge_ended(message),
-        Event::Response { .. } => {}
+        Event::Response { .. } | Event::Asked { .. } | Event::Withdrawn { .. } => {}
     }
 }

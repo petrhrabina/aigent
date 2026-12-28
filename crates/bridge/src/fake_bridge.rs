@@ -8,13 +8,16 @@
 //! | --- | --- |
 //! | `+notify` | sends each notification of the examples, and one no version knows |
 //! | `+ask` | asks for a permission and answers the request with what came back |
+//! | `+withdraw` | asks for a permission, takes it back and answers the request |
 //! | `+exit:CODE` | exits with CODE instead of an answer |
 //!
-//! Arguments: `--protocol N` is the version it says it speaks, `--exit CODE` makes it exit when
-//! it is asked to initialize. The answer to `initialize` has the workspace it was given as
+//! With the argument `--agent FILE` the service `agent` is not the examples but threads that
+//! can be talked to, see [`script`]. `--workflow FOLDER` gives the service `workflow` a state,
+//! see [`fake_workflow`](crate::fake_workflow).
+//!
+//! Other arguments: `--protocol N` is the version it says it speaks, `--exit CODE` makes it exit
+//! when it is asked to initialize. The answer to `initialize` has the workspace it was given as
 //! the version of the server. `--services A,B` are the services it offers instead of all.
-//! `--workflow FOLDER` gives the service `workflow` a state, see
-//! [`fake_workflow`](crate::fake_workflow).
 //!
 //! When its input ends it writes [`EXIT_MARKER_TEXT`] to the file named by the environment
 //! variable [`EXIT_MARKER_ENV`], so that a test can tell it was asked to stop and not killed.
@@ -23,11 +26,16 @@ use std::{
     collections::BTreeMap,
     io::{BufRead, Stdin, stdin},
     path::Path,
+    sync::Arc,
 };
 
 use serde_json::{Value, json};
 
-use crate::fake_workflow::{World, write};
+pub(crate) mod output;
+pub mod script;
+
+use crate::fake_workflow::World;
+use output::write;
 
 /// Environment variable with the path of the file written when the input ends.
 pub const EXIT_MARKER_ENV: &str = "FAKE_BRIDGE_EXIT_MARKER";
@@ -38,6 +46,11 @@ pub const EXIT_MARKER_TEXT: &str = "stopped: input ended\n";
 pub fn run(args: impl IntoIterator<Item = String>) -> i32 {
     let fake = Fake::new(args);
     while let Some(message) = fake.read() {
+        if let Some(agent) = &fake.agent
+            && agent.take(&message)
+        {
+            continue;
+        }
         if let Err(code) = fake.answer(&message) {
             return code;
         }
@@ -53,6 +66,7 @@ struct Fake {
     examples: BTreeMap<String, Value>,
     protocol: u32,
     exit: Option<i32>,
+    agent: Option<Arc<script::Agent>>,
     services: Vec<String>,
     workflow: Option<World>,
     input: Stdin,
@@ -64,6 +78,7 @@ impl Fake {
             examples: examples(),
             protocol: crate::PROTOCOL_VERSION,
             exit: None,
+            agent: None,
             services: ["agent", "docs", "workflow"].map(str::to_string).into(),
             workflow: None,
             input: stdin(),
@@ -74,6 +89,9 @@ impl Fake {
             match arg.as_str() {
                 "--protocol" => fake.protocol = value.parse().expect("a version"),
                 "--exit" => fake.exit = Some(value.parse().expect("a code")),
+                "--agent" => {
+                    fake.agent = Some(script::Agent::new(Path::new(&value)));
+                }
                 "--services" => {
                     fake.services = value.split(',').map(str::to_string).collect();
                 }
@@ -130,6 +148,16 @@ impl Fake {
                     "id": "ask", "method": ask["method"], "params": ask["params"],
                 }));
                 self.read()
+            }
+            "+withdraw" => {
+                let ask = &self.examples["agent.permission.json"];
+                write(json!({
+                    "id": "back", "method": ask["method"], "params": ask["params"],
+                }));
+                write(json!({
+                    "method": "$/cancelRequest", "params": {"id": "back"},
+                }));
+                self.example(method)
             }
             thread => match thread.strip_prefix("+exit:") {
                 Some(code) => return Err(code.parse().expect("a code")),

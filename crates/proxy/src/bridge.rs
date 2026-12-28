@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use bridge::{Client, Command, Event, Launch, Program, Request, RpcError};
 use rpc::core::CoreRpcHandler;
+use serde_json::Value;
 
 use crate::agent::{expand_home, home_dir};
 
@@ -48,6 +49,14 @@ impl BridgeHost {
                     )),
                 });
             }
+        }
+    }
+
+    /// Answers what the bridge asked under `id`.
+    pub(crate) fn answer(&self, id: u64, answer: Value) {
+        match &self.client {
+            Some(client) => client.answer(id, Ok(answer)),
+            None => tracing::warn!("bridge: no bridge asked {id}"),
         }
     }
 

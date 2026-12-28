@@ -9,7 +9,7 @@ use crate::{
         AGENT_WIDTH, CountingListener, Fixture, Lapce, WINDOW, bounds, count_nodes,
         find_node, has_node, logged, node_id, nodes, subtree,
     },
-    first_line, layout, line_errors, terminal, workflows, wrapped,
+    first_line, layout, line_errors, terminal, threads, workflows, wrapped,
 };
 
 pub const ALL: &[Test] = &[
@@ -90,8 +90,8 @@ pub const ALL: &[Test] = &[
         agent::a_new_thread_empties_the_transcript,
     ),
     Test::headless_only(
-        "agent_panel_an_agent_that_crashes_is_told_and_can_be_restarted",
-        agent::an_agent_that_crashes_is_told_and_can_be_restarted,
+        "agent_panel_an_agent_that_crashes_is_told_and_a_new_thread_starts_it_again",
+        agent::an_agent_that_crashes_is_told_and_a_new_thread_starts_it_again,
     ),
     Test::headless_only(
         "agent_panel_an_agent_that_is_not_installed_is_told_in_the_panel",
@@ -120,6 +120,46 @@ pub const ALL: &[Test] = &[
     Test::headless_only(
         "bridge_a_bridge_that_is_not_set_up_is_told",
         bridge::a_bridge_that_is_not_set_up_is_told,
+    ),
+    Test::headless_only(
+        "threads_a_message_goes_over_the_bridge_and_is_answered",
+        threads::a_message_goes_over_the_bridge_and_is_answered,
+    ),
+    Test::headless_only(
+        "threads_a_permission_is_given_by_a_button_and_by_a_digit",
+        threads::a_permission_is_given_by_a_button_and_by_a_digit,
+    ),
+    Test::headless_only(
+        "threads_a_plan_is_approved",
+        threads::a_plan_is_approved,
+    ),
+    Test::headless_only(
+        "threads_questions_are_answered_from_the_keyboard",
+        threads::questions_are_answered_from_the_keyboard,
+    ),
+    Test::headless_only(
+        "threads_a_question_the_agent_takes_back_closes",
+        threads::a_question_the_agent_takes_back_closes,
+    ),
+    Test::headless_only(
+        "threads_threads_run_at_once_and_are_switched_in_the_list",
+        threads::threads_run_at_once_and_are_switched_in_the_list,
+    ),
+    Test::headless_only(
+        "threads_a_stored_thread_is_loaded_and_its_agent_starts_with_a_message",
+        threads::a_stored_thread_is_loaded_and_its_agent_starts_with_a_message,
+    ),
+    Test::headless_only(
+        "threads_a_thread_goes_on_after_the_bridge_has_crashed",
+        threads::a_thread_goes_on_after_the_bridge_has_crashed,
+    ),
+    Test::headless_only(
+        "threads_a_bridge_that_is_not_there_is_told_in_the_panel",
+        threads::a_bridge_that_is_not_there_is_told_in_the_panel,
+    ),
+    Test::headless_only(
+        "threads_the_last_thread_and_the_unread_ones_are_there_again_after_a_restart",
+        threads::the_last_thread_and_the_unread_ones_are_there_again_after_a_restart,
     ),
     Test::headless_only(
         "workflows_a_run_is_started_followed_and_stopped",

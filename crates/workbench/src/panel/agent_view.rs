@@ -17,7 +17,10 @@ use app_types::{
     focus::Focus,
 };
 use command::InternalCommand;
-use editor::{EditorData, first_line::keep_first_line, view::editor_view};
+use editor::{
+    EditorData, first_line::keep_first_line, text_input::TextInputBuilder,
+    view::editor_view,
+};
 use floem::{
     IntoView, ParentView, View,
     accesskit::Role,
@@ -51,7 +54,10 @@ use ui::{
 };
 
 use super::{columns::AgentPlace, data::PanelData};
-use crate::{agent::AgentData, window_tab::WindowTabData};
+use crate::{
+    agent::{AgentData, set_text, text_of},
+    window_tab::WindowTabData,
+};
 
 /// The space between the message's text and the edge of its box.
 const INPUT_PADDING: (f64, f64) = (8.0, 6.0);
@@ -157,10 +163,20 @@ fn agent_panel(window_tab_data: &WindowTabData) -> impl View + use<> {
     let workspace = common.workspace.path.clone();
 
     {
-        let agent = agent.clone();
+        let panel = agent.panel.clone();
         Effect::new(move |_| {
+            // Another thread may be shown while the message has the focus.
+            panel.active.track();
             if focus.get() == Focus::Agent {
-                agent.focused();
+                panel.focused();
+            }
+        });
+        let shown = agent.panel.shown;
+        let columns = window_tab_data.panel.columns;
+        Effect::new(move |_| {
+            let is_shown = columns.get().agent != AgentPlace::Hidden;
+            if shown.get_untracked() != is_shown {
+                shown.set(is_shown);
             }
         });
     }
@@ -186,7 +202,8 @@ fn agent_panel(window_tab_data: &WindowTabData) -> impl View + use<> {
 
     let config = AgentPanelConfig {
         theme,
-        input: Some(message_input(&agent)),
+        input: Some(input(&agent, &agent.editor, message_editor)),
+        title_input: Some(input(&agent, &agent.title_editor, title_editor)),
         render_markdown: markdown_renderer(config),
         open_path: Rc::new(open.clone()),
         open_diff: Rc::new(move |path, _old, _new| {
@@ -359,7 +376,9 @@ fn markdown_renderer(config: ReadSignal<Arc<LapceConfig>>) -> MarkdownRenderer {
                 let config = config.get();
                 let foreground = match kind {
                     MessageKind::User => LapceColor::AGENT_USER_MESSAGE_FOREGROUND,
-                    MessageKind::Assistant => LapceColor::AGENT_MESSAGE_FOREGROUND,
+                    MessageKind::Assistant | MessageKind::Tool => {
+                        LapceColor::AGENT_MESSAGE_FOREGROUND
+                    }
                     MessageKind::Thought => LapceColor::EDITOR_DIM,
                 };
                 markdown_theme(&config, config.color(foreground))
@@ -372,35 +391,44 @@ fn markdown_renderer(config: ReadSignal<Arc<LapceConfig>>) -> MarkdownRenderer {
     })
 }
 
-/// The message's input as the panel takes it: one of the app's editors, as the commit message
-/// of the Source Control panel is.
-fn message_input(agent: &AgentData) -> InputHandle {
+/// One of the app's editors as the panel takes an input, as the commit message of the Source
+/// Control panel is. `build` makes its view.
+fn input<V: View + 'static>(
+    agent: &AgentData,
+    editor: &EditorData,
+    build: impl Fn(&AgentData) -> V + 'static,
+) -> InputHandle {
     let text = {
-        let agent = agent.clone();
-        Rc::new(move || agent.message())
+        let editor = editor.clone();
+        Rc::new(move || text_of(&editor))
     };
-    let clear = {
-        let agent = agent.clone();
-        Rc::new(move || agent.clear_message())
+    let set = {
+        let editor = editor.clone();
+        Rc::new(move |text: &str| set_text(&editor, text))
     };
-    let focus = {
-        let focus = agent.common.focus;
-        Rc::new(move || {
+    let focus = agent.common.focus;
+    let agent = agent.clone();
+    InputHandle {
+        view: Rc::new(move || build(&agent).into_any()),
+        text,
+        set,
+        focus: Rc::new(move || {
             if focus.get_untracked() != Focus::Agent {
                 focus.set(Focus::Agent);
             }
-        })
-    };
-    let view = {
-        let agent = agent.clone();
-        Rc::new(move || message_editor(&agent).into_any())
-    };
-    InputHandle {
-        view,
-        text,
-        clear,
-        focus,
+        }),
     }
+}
+
+/// The input of another title of a thread. The window sends it the keys, as to the message.
+fn title_editor(agent: &AgentData) -> impl View + use<> {
+    let focus = agent.common.focus;
+    TextInputBuilder::new()
+        .routed()
+        .is_focused(move || focus.get() == Focus::Agent)
+        .build_editor(agent.title_editor.clone())
+        .semantics(|node| node.set_label("Thread title"))
+        .style(|s| s.width_full())
 }
 
 /// The editor of the message in a box of a fixed height that scrolls.
