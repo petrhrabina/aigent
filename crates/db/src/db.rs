@@ -13,7 +13,9 @@ use sha2::{Digest, Sha256};
 use app_types::{
     doc::DocInfo,
     panel::{PanelOrder, StoredPanelOrder, kind::PanelKind},
-    session::{AgentInfo, AgentThreads, AgentThreadsChange, WorkspaceInfo},
+    session::{
+        AgentInfo, AgentThreads, AgentThreadsChange, ProjectsInfo, WorkspaceInfo,
+    },
     window::{AppInfo, WindowInfo},
     workspace::LapceWorkspace,
 };
@@ -24,6 +26,7 @@ const WORKSPACE_INFO: &str = "workspace_info";
 const WORKSPACE_FILES: &str = "workspace_files";
 const PANEL_ORDERS: &str = "panel_orders";
 const AGENT_THREADS: &str = "agent_threads";
+const PROJECTS: &str = "projects";
 const DISABLED_VOLTS: &str = "disabled_volts";
 const AGENT: &str = "agent";
 const RECENT_WORKSPACES: &str = "recent_workspaces";
@@ -38,6 +41,7 @@ pub enum SaveEvent {
     PanelOrder(PanelOrder),
     AgentThreads(AgentThreadsChange),
     Agent(AgentInfo),
+    Projects(ProjectsInfo),
     /// Answered once every event sent before it is written.
     #[cfg(feature = "test-support")]
     Written(Sender<()>),
@@ -125,6 +129,9 @@ impl LapceDb {
                         ),
                         SaveEvent::Agent(info) => {
                             ("the state of the agent", local_db.insert_agent(&info))
+                        }
+                        SaveEvent::Projects(projects) => {
+                            ("the projects", local_db.insert_projects(&projects))
                         }
                         SaveEvent::PanelOrder(order) => (
                             "the order of the panels",
@@ -356,6 +363,22 @@ impl LapceDb {
         let stored = StoredPanelOrder::new(order.clone());
         let info = serde_json::to_string_pretty(&stored)?;
         std::fs::write(self.folder.join(PANEL_ORDERS), info)?;
+        Ok(())
+    }
+
+    /// What the Projects panel shows.
+    pub fn get_projects(&self) -> Result<ProjectsInfo> {
+        let projects = std::fs::read_to_string(self.folder.join(PROJECTS))?;
+        Ok(serde_json::from_str(&projects)?)
+    }
+
+    pub fn save_projects(&self, projects: ProjectsInfo) {
+        self.save(SaveEvent::Projects(projects));
+    }
+
+    fn insert_projects(&self, projects: &ProjectsInfo) -> Result<()> {
+        let projects = serde_json::to_string_pretty(projects)?;
+        std::fs::write(self.folder.join(PROJECTS), projects)?;
         Ok(())
     }
 
@@ -612,7 +635,7 @@ mod tests {
                         "bottom": 222.0, "bottom_split": 0.5,
                         "right": 333.0, "right_split": 0.5
                     }},
-                    "sections": {{ "FileExplorer": false }}
+                    "sections": {{ "FileExplorer": false, "OpenEditor": true }}
                 }},
                 "breakpoints": {{
                     "/w/a.rs": []

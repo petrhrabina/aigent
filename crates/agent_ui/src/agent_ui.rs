@@ -44,10 +44,10 @@ pub use question::QuestionState;
 pub use setup::{AgentStore, Picker, Setting};
 pub use theme::{AgentTheme, ThemeFn};
 pub use thread::{ThreadData, ThreadPhase, TurnState};
-pub use threads::ThreadInfo;
+pub use threads::{ProjectThreads, ThreadInfo, ThreadState, Threads};
 pub use transcript::{EntrySnapshot, PermissionRequest, PermissionState};
 pub use ui_events::{UiEventSender, ui_event_sender};
 pub use view::{
     AgentPanelConfig, CopyText, MarkdownArgs, MarkdownRenderer, MessageKind,
-    OpenDiff, OpenPath, agent_panel,
+    OpenDiff, OpenPath, agent_panel, thread_age,
 };

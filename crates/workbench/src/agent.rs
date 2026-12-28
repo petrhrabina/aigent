@@ -5,18 +5,16 @@
 //! whose processes are the proxy's, and the proxy's notifications feed the model; the message is written in one of the app's editors, whose
 //! keys take the app's way through [`KeyPressFocus`].
 
-use std::{
-    cell::{Cell, RefCell},
-    collections::HashSet,
-    path::PathBuf,
-    rc::Rc,
-};
+use std::{cell::Cell, path::PathBuf, rc::Rc};
 
 use agent_ui::{
     AcpBackend, AgentBackend, AgentEvent, AgentPanelData, AgentPanelOptions,
-    AgentRequest, AgentStore, ThreadBackend,
+    AgentRequest, AgentStore, ThreadBackend, Threads,
 };
-use app_types::session::{AgentInfo, AgentThreadsChange, LastThread};
+use app_types::{
+    session::{AgentInfo, AgentThreadsChange, LastThread},
+    workspace::project_folder,
+};
 use bridge::Event;
 use command::{CommandExecuted, CommandKind, LapceCommand};
 use common::CommonData;
@@ -64,6 +62,7 @@ pub struct AgentData {
     pub(crate) title_editor: EditorData,
     /// The agent, when it is one that speaks the Agent Client Protocol.
     acp: Option<AcpBackend>,
+    bridge: BridgeData,
     /// What the parts of the window tab share.
     pub common: Rc<CommonData>,
 }
@@ -75,6 +74,7 @@ impl AgentData {
         editors: Editors,
         common: Rc<CommonData>,
         bridge: &BridgeData,
+        threads: Threads,
     ) -> Self {
         let editor = editors.make_local(cx, common.clone());
         let title_editor = editors.make_local(cx, common.clone());
@@ -99,9 +99,8 @@ impl AgentData {
             .path
             .clone()
             .or_else(std::env::home_dir)
-            .unwrap_or_else(|| PathBuf::from("/"))
-            .components()
-            .collect::<PathBuf>();
+            .unwrap_or_else(|| PathBuf::from("/"));
+        let folder = project_folder(&folder);
         let uses_bridge = {
             let config = config.get_untracked();
             let is_set_up = config.bridge.bridge_command().is_some();
@@ -114,6 +113,7 @@ impl AgentData {
         };
         let options = AgentPanelOptions {
             store: Some(Rc::new(Store)),
+            threads: Some(threads),
             ..AgentPanelOptions::new(&folder)
         };
         let panel = AgentPanelData::new(cx, backend, options);
@@ -126,8 +126,20 @@ impl AgentData {
             editor,
             title_editor,
             acp,
+            bridge: bridge.clone(),
             common,
         }
+    }
+
+    /// Whether the threads are the bridge's, which knows those of every project. An agent that
+    /// speaks the Agent Client Protocol knows only its own.
+    pub(crate) fn uses_bridge(&self) -> bool {
+        self.acp.is_none()
+    }
+
+    /// Whether the bridge runs, see [`BridgeData::runs`].
+    pub(crate) fn bridge_runs(&self) -> bool {
+        self.bridge.runs()
     }
 
     /// The editor the keys go to: of the message, or of a title while one is written. Tracked.
@@ -164,31 +176,16 @@ impl AgentData {
     }
 }
 
-/// Shows the thread of the project at `folder` that was shown last, and stores what the user does
-/// with the threads from now on.
+/// Shows the thread of the project at `folder` that was shown last, and stores which one is shown
+/// from now on.
 fn keep_between_sessions(cx: Scope, panel: &AgentPanelData, folder: PathBuf) {
     let db = LapceDb::global();
     let threads = stored("the state of the agent's threads", db.get_agent_threads())
         .unwrap_or_default();
-    let before: HashSet<_> = threads.unread.into_iter().map(Into::into).collect();
-    let unread = panel.unread();
-    unread.set(before.clone());
     if let Some(last) = threads.last.get(&folder) {
         panel.restore(last.id.clone().into(), last.title.clone());
     }
 
-    let changed = db.clone();
-    let before = RefCell::new(before);
-    cx.create_effect(move |_| {
-        let now = unread.get();
-        let before = before.replace(now.clone());
-        for id in now.symmetric_difference(&before) {
-            changed.save_agent_threads(AgentThreadsChange::Unread {
-                id: id.to_string(),
-                unread: now.contains(id),
-            });
-        }
-    });
     let last = panel.last;
     let is_first = Cell::new(true);
     cx.create_effect(move |_| {

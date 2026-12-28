@@ -41,7 +41,7 @@ use rpc::{
         ProxyHandler, ProxyNotification, ProxyRequest, ProxyResponse,
         ProxyRpcHandler, SearchMatch,
     },
-    source_control::{DiffInfo, FileDiff},
+    source_control::{DiffInfo, FileDiff, LineCounts},
     style::{LineStyle, SemanticStyles},
     terminal::TermId,
 };
@@ -1912,8 +1912,14 @@ fn report_git_changes(
     if let Some(diff) = git_diff_new(workspace)
         && diff != *last_diff
     {
-        core_rpc.diff_info(diff.clone());
-        *last_diff = diff;
+        last_diff.lines = diff.lines;
+        // Every save changes the lines, which is no reason to look at the files again.
+        if diff == *last_diff {
+            core_rpc.diff_lines(diff.lines);
+        } else {
+            core_rpc.diff_info(diff.clone());
+            *last_diff = diff;
+        }
     }
 }
 
@@ -2483,11 +2489,54 @@ fn git_diff_new(workspace_path: &Path) -> Option<DiffInfo> {
         file_diffs.push(diff);
     }
     file_diffs.sort_by_key(|diff| diff.path().clone());
+    let lines = if file_diffs.is_empty() || file_diffs.len() > COUNTED_FILES {
+        LineCounts::default()
+    } else {
+        git_or_log(
+            "count the changed lines",
+            workspace_path,
+            changed_lines(repo, head.as_ref()),
+        )
+        .unwrap_or_default()
+    };
     Some(DiffInfo {
         head: name,
         branches,
         tags,
         diffs: file_diffs,
+        lines,
+    })
+}
+
+/// The lines of more changed files than this are not counted: it happens after every save.
+const COUNTED_FILES: usize = 2000;
+
+/// The lines a larger file has are not counted, as those of a binary one.
+const COUNTED_SIZE: i64 = 4 * 1024 * 1024;
+
+/// How many lines the files of the working folder have more and less than those of `head`. A file
+/// that was only moved counts for nothing.
+fn changed_lines(
+    repo: &Repository,
+    head: Option<&git2::Tree>,
+) -> Result<LineCounts, git2::Error> {
+    let mut options = DiffOptions::new();
+    options
+        .include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .show_untracked_content(true)
+        .max_size(COUNTED_SIZE);
+    let mut diff = repo.diff_tree_to_workdir_with_index(head, Some(&mut options))?;
+    let mut moved = git2::DiffFindOptions::new();
+    moved
+        .renames(true)
+        .for_untracked(true)
+        .exact_match_only(true);
+    diff.find_similar(Some(&mut moved))?;
+    let stats = diff.stats()?;
+    Ok(LineCounts {
+        added: stats.insertions(),
+        removed: stats.deletions(),
     })
 }
 
@@ -3292,6 +3341,28 @@ mod tests {
                 "https://example.invalid/someone/project/blob/{commit}/sub/a.txt"
             )
         );
+    }
+
+    #[test]
+    fn the_changed_lines_are_counted() {
+        let (folder, repo) = repository(&["a.txt", "moved.txt", "gone.txt"]);
+        let count = || {
+            let lines = git_diff_new(folder.path()).unwrap().lines;
+            (lines.added, lines.removed)
+        };
+        assert_eq!(count(), (0, 0));
+        // Each has its name as its only line.
+        fs::write(folder.path().join("a.txt"), "a.txt\nmore\nlines\n").unwrap();
+        fs::write(folder.path().join("new.txt"), "1\n2\n").unwrap();
+        fs::remove_file(folder.path().join("gone.txt")).unwrap();
+        assert_eq!(count(), (5, 2));
+        let moved = folder.path().join("sub.txt");
+        fs::rename(folder.path().join("moved.txt"), &moved).unwrap();
+        assert_eq!(count(), (5, 2), "a move counts for nothing");
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new("new.txt")).unwrap();
+        index.write().unwrap();
+        assert_eq!(count(), (5, 2), "nor does it matter what is staged");
     }
 
     #[test]

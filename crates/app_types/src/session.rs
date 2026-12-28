@@ -106,6 +106,36 @@ pub struct AgentInfo {
     pub profile: Option<String>,
 }
 
+/// What is stored of the Projects panel, for all windows together.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectsInfo {
+    /// In the order the user gave them.
+    pub projects: Vec<ProjectInfo>,
+    /// Whether the section is unfolded.
+    pub open: bool,
+    /// The height the user gave it. Without one it is as high as what it shows.
+    pub height: Option<f64>,
+}
+
+impl Default for ProjectsInfo {
+    fn default() -> Self {
+        Self {
+            projects: Vec::new(),
+            open: true,
+            height: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectInfo {
+    pub path: PathBuf,
+    /// Whether its threads are hidden.
+    #[serde(default)]
+    pub folded: bool,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct WorkspaceInfo {
     pub split: SplitInfo,

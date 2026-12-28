@@ -39,8 +39,10 @@ use crate::{
     tasks::{self, Task},
 };
 use app_types::{
-    answer::log_no_answer, focus::Focus, lsp::path_from_url,
-    workspace::LapceWorkspace,
+    answer::log_no_answer,
+    focus::Focus,
+    lsp::path_from_url,
+    workspace::{LapceWorkspace, ShowThread},
 };
 use command::{
     CommandExecuted, CommandKind, InternalCommand, LapceCommand, WindowCommand,
@@ -1135,11 +1137,14 @@ impl PaletteData {
                     self.common.lapce_command.send(cmd.clone());
                 }
                 PaletteItemContent::Workspace { workspace } => {
-                    self.common.window_common.window_command.send(
-                        WindowCommand::SetWorkspace {
-                            workspace: workspace.clone(),
-                        },
-                    );
+                    if let Some(path) = workspace.path.clone() {
+                        self.common.window_common.window_command.send(
+                            WindowCommand::ShowProject {
+                                path,
+                                then: ShowThread::Last,
+                            },
+                        );
+                    }
                 }
                 PaletteItemContent::Reference { location, .. } => {
                     self.common.internal_command.send(
