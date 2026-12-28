@@ -797,6 +797,24 @@ fn a_thread_of_thousands_of_entries_builds_only_what_is_near() {
 }
 
 #[test]
+fn an_entry_that_was_scrolled_away_keeps_its_view_for_a_while() {
+    let mut panel = Panel::new();
+    load(&mut panel, "long", 100);
+    let last = "question 99 of long";
+    let view = panel.view_of(Role::Label, last);
+    for _ in 0..4 {
+        panel.scroll_up(400.0);
+    }
+    assert!(!panel.has(Role::Label, last), "it is not laid out");
+    panel.click(Role::Button, "Jump to Latest");
+    assert_eq!(
+        panel.view_of(Role::Label, last),
+        view,
+        "what is selected in it is still selected"
+    );
+}
+
+#[test]
 fn a_long_thread_can_be_scrolled_to_its_start() {
     let mut panel = Panel::new();
     load(&mut panel, "long", 100);

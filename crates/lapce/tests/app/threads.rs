@@ -6,7 +6,8 @@ use bridge::fake_bridge::script::Stored;
 
 use crate::{
     agent::{message, phase, prompt, says, transcript},
-    driver::{Fixture, Lapce, has_node},
+    driver::{Fixture, Lapce, has_node, logged},
+    layout::restarted,
 };
 
 const FAKE_BRIDGE: &str = env!("CARGO_BIN_EXE_lapce_fake_bridge");
@@ -271,4 +272,58 @@ pub fn a_bridge_that_is_not_there_is_told_in_the_panel() {
         has_node(o, "Label value=\"Failed\"") && has_node(o, "Button \"Retry\"")
     });
     assert!(outline.contains("no-such-bridge-program-xyz"), "{outline}");
+}
+
+pub fn the_last_thread_and_the_unread_ones_are_there_again_after_a_restart() {
+    let mut lapce = start_ready();
+    prompt(&mut lapce, "+until:go.txt unseen");
+    lapce.wait_for("the first works", |o| {
+        has_node(o, "Label value=\"Working…\"")
+    });
+    lapce.run_command("Agent: New Thread");
+    prompt(&mut lapce, "the last one");
+    lapce.wait_for("the answer", |o| {
+        says(o, "Agent message", "You said: the last one")
+            && has_node(o, "Label value=\"Ready\"")
+    });
+    lapce.run_command("Agent: Show Threads");
+    std::fs::write(lapce.fixture.workspace().join("go.txt"), "").unwrap();
+    lapce.wait_for("the first has ended unseen", |o| {
+        has_node(o, "Group \"+until:go.txt unseen (unread)\"")
+    });
+
+    let started = |lapce: &Lapce| {
+        logged(lapce.fixture.profile())
+            .matches("bridge: started")
+            .count()
+    };
+    let before = started(&lapce);
+    let mut lapce = restarted(lapce, |_| {});
+    lapce.wait_for("the last thread is offered", |o| {
+        has_node(o, "Label value=\"the last one\"")
+            && has_node(o, "Label value=\"Not loaded\"")
+            && has_node(o, "Button \"Load Thread\"")
+    });
+    assert_eq!(started(&lapce), before, "nothing runs for it yet");
+    lapce.click_node("Button \"Load Thread\"");
+    lapce.wait_for("its history", |o| {
+        says(o, "Agent message", "You said: the last one")
+            && has_node(o, "Label value=\"Ready\"")
+    });
+    let last = stored(&lapce).threads.pop().unwrap();
+    assert_eq!((last.title.as_str(), last.starts), ("the last one", 1));
+
+    lapce.run_command("Agent: Show Threads");
+    lapce.wait_for("the first is still unread", |o| {
+        has_node(o, "Group \"+until:go.txt unseen (unread)\"")
+    });
+    lapce.click_node("Button \"+until:go.txt unseen\"");
+    lapce.wait_for("the first is loaded", |o| {
+        says(o, "User message", "+until:go.txt unseen")
+            && has_node(o, "Label value=\"Ready\"")
+    });
+    lapce.run_command("Agent: Show Threads");
+    lapce.wait_for("it is read now", |o| {
+        has_node(o, "Group \"+until:go.txt unseen (idle)\"")
+    });
 }

@@ -60,6 +60,10 @@ Details worth knowing:
   once and sent when it is.
 - **A stored thread is read without its agent** (`agent/load` with `start: false`). The next message
   starts it.
+- **The last thread is there again after a restart.** It is offered with its title, and loaded when
+  the message gets the focus or by the button Load Thread. Which thread was shown last in a project and
+  which ones are unread is stored by Aigent (`AgentThreads`, the file `agent_threads` of the database),
+  for all projects together. The threads of an ACP agent end with it, so nothing is stored of them.
 - **A thread that was opened and not used is closed** when another one is shown, so it leaves no
   process behind.
 - **After the bridge has ended** its threads say so and keep their transcripts. The next message
@@ -242,7 +246,6 @@ The tests never start the real bridge or a real agent.
   model has what the bridge says about them; the toolbar only names what the thread runs with.
 - **No queue.** A message cannot be sent while a turn runs.
 - **No diff view for the agent's edits.** "Open diff" on a tool call opens the file.
-- **Unread threads are forgotten** when the window tab closes.
 - **The agent reads and writes files itself.** It does not see unsaved changes of an open file.
 - **No authentication flow.** An agent that needs a login has to be logged in outside Aigent.
 - **Quitting Aigent does not wait for the agent.** Closing a window tab stops the processes as

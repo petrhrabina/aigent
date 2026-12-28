@@ -129,6 +129,12 @@ pub fn popup_focus_scope(s: Style) -> Style {
     s.focus_scope(FocusScope::new().restore_focus(true).contain(true))
 }
 
+/// Styles a page of controls, such as the settings, to keep Tab among them: the buttons of the
+/// panels around it are tab stops too.
+pub fn page_focus_scope(s: Style) -> Style {
+    s.focus_scope(FocusScope::new().contain(true))
+}
+
 /// Shows `view` as where `target` is: focusable, with `role` and `name` for assistive
 /// technology.
 pub fn focus_target_view(

@@ -158,6 +158,10 @@ pub const ALL: &[Test] = &[
         threads::a_bridge_that_is_not_there_is_told_in_the_panel,
     ),
     Test::headless_only(
+        "threads_the_last_thread_and_the_unread_ones_are_there_again_after_a_restart",
+        threads::the_last_thread_and_the_unread_ones_are_there_again_after_a_restart,
+    ),
+    Test::headless_only(
         "a_terminal_goes_on_where_its_panel_is_moved_to",
         terminal::a_terminal_goes_on_where_its_panel_is_moved_to,
     ),

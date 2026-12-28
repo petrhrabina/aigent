@@ -26,6 +26,7 @@ Co bylo při přestavbě Lapce na Aigent rozhodnuto bez uživatele, a proč. Co 
 - **Panel Agent mluví jen protokolem bridge.** Agent s ACP je schovaný za adaptérem (`agent_ui/src/acp_backend.rs`), takže se smaže bez zásahu do panelu. Kdo agenta spouští, určí `agent.backend`; bez něj bridge, když je nastavený.
 - **Odpověď vlastními slovy se na otázku agenta píše do zprávy**, karta nemá vlastní pole. Zpráva by stejně během otázky odejít nemohla. Povolení i odpovědi jde vybrat číslicí, dokud je zpráva prázdná.
 - **Uložené vlákno se načte bez spuštění Clauda**, ten se pustí až s první zprávou (`agent/load` se `start: false`).
+- **Poslední vlákno se po startu jen nabídne**, načte se po kliknutí do zprávy nebo tlačítkem. Bridge, který `start: false` nezná, by jinak pustil Clauda v každém okně.
 - **Nepoužité nové vlákno se při přepnutí zavře**, aby po něm nezůstal běžet proces.
 - **Agent se při ukončení aplikace jen požádá o konec.** Aplikace na něj nečeká.
 - **`.app` se podepisuje ad hoc**, tedy bez certifikátu. Pro vydání se zadá `CODESIGN_IDENTITY`.
