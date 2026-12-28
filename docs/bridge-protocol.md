@@ -106,13 +106,19 @@ Notifications from the bridge:
   already draws them. A user message carries its id in `_meta.messageId`, it is the `message` of
   `agent/rewind`. A background task is a tool call with `_meta.background: true`.
 - `agent/load` with `start: false` only reads the history. The agent of the thread is started by the
-  first `agent/prompt` or `agent/configure`, and its options, which are not known before, come as
-  `agent/options`. A bridge that does not know the parameter starts the agent and has `options` in
-  the answer; Aigent takes both.
+  first `agent/prompt` or `agent/configure`, or by an `agent/rewind` to a later message than the
+  first, and its options, which are not known before, come as `agent/options` before the answer. When
+  the agent of the thread runs already, the answer of `agent/load` has its `options`.
+- An agent that could not be started fails every request that waits for it with `-32000`. The thread
+  stays open and the next request tries again.
+- `agent/rewind` to the first message makes a new thread, whose agent is not started.
+- `agent/stopTask` of a task that has ended is `-32002`.
 - An `agent/prompt` is echoed: each of its blocks comes back as a `user_message_chunk` with the
   `_meta.messageId` of the message, before anything else of the turn.
 - `_meta` of a tool call has `toolName`, the name the agent knows the tool by (`Bash`, `Edit`). That
-  of a background task has `background: true` and `toolCall`, the tool call that started it.
+  of a background task has `background: true` and `toolCall`, the tool call that started it, which can
+  be missing. A tool call without a `toolName` is no tool of the agent, such as "Conversation
+  compaction". The `toolCall` of `agent/permission` has no `_meta`.
 - `parent` of a question is the tool call of the subagent that asks.
 - The ids of the `options` of a permission say what happens: `allow`, `allow_always` (only where the
   agent can remember it) and `reject`. For a plan, a tool call of the kind `switch_mode`, they are

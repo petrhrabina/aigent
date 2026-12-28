@@ -656,6 +656,28 @@ fn a_stored_thread_is_loaded_with_its_history_and_its_agent_waits() {
 }
 
 #[test]
+fn a_stored_thread_whose_agent_does_not_start_can_be_tried_again() {
+    let fixture = Fixture::new();
+    fixture.data.open_thread(Path::new(CWD), &"old".into());
+    let loaded = agent::Opened {
+        thread: "old".into(),
+        options: None,
+    };
+    fixture.backend.reply::<agent::Load>(Ok(loaded));
+    assert!(fixture.data.send("go on"));
+    let failed = RpcError::new(-32000, "Claude could not be started");
+    fixture.backend.reply::<agent::Prompt>(Err(failed));
+    assert_eq!(fixture.thread().phase.get(), ThreadPhase::Open);
+    assert_eq!(fixture.thread().turn.get(), TurnState::Idle);
+    let error = EntrySnapshot::Error("Claude could not be started".to_string());
+    assert_eq!(fixture.snapshot(), [user("go on"), error]);
+
+    assert!(fixture.data.send("again"));
+    fixture.finish("end_turn");
+    assert_eq!(fixture.snapshot().len(), 3);
+}
+
+#[test]
 fn a_history_that_breaks_off_is_read_from_the_start_again() {
     let fixture = Fixture::new();
     fixture.data.open_thread(Path::new(CWD), &"old".into());
