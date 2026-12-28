@@ -27,4 +27,5 @@ pub mod status;
 mod tasks;
 pub mod title;
 pub mod window_tab;
+mod workflows;
 mod workspace_edit;

@@ -52,6 +52,7 @@ terminal_view   = { path = "crates/terminal_view" }
 text_util       = { path = "crates/text_util" }
 ui              = { path = "crates/ui" }
 workbench       = { path = "crates/workbench" }
+workflow_ui     = { path = "crates/workflow_ui" }
 
 # external crates
 anyhow            = { version = "1.0" }

@@ -60,28 +60,9 @@ impl BridgeData {
         self.runs.get()
     }
 
-    /// Sends the request `method` and calls `done` with the answer. What the bridge told before
-    /// it answered has been handled by then. The error is for the user: the bridge refused, is
-    /// not set up, could not be started or has ended.
-    pub(crate) fn send(&self, method: &str, params: Value, done: Done) {
-        // The command is a setting, so it is read here: the proxy, which may run on another
-        // machine, has no settings.
-        let command = self.common.config.get_untracked().bridge.bridge_command();
-        let Some(command) = command else {
-            return done(Err(RpcError::new(
-                RpcError::CONNECTION_CLOSED,
-                "the bridge is not set up, see bridge.command in the settings",
-            )));
-        };
-        let id = self.last_id.get() + 1;
-        self.last_id.set(id);
-        self.waiting.borrow_mut().insert(id, done);
-        let method = method.to_string();
-        let request = Request { id, method, params };
-        self.common.proxy.bridge_request(command, request);
-    }
-
-    /// [`BridgeData::send`] with the types of the protocol.
+    /// Sends a request and calls `done` with the answer. What the bridge told before it
+    /// answered has been handled by then. The error is for the user: the bridge refused, is not
+    /// set up, could not be started or has ended.
     pub(crate) fn request<M: Method>(
         &self,
         params: &M,
@@ -97,7 +78,7 @@ impl BridgeData {
                 )));
             }
         };
-        let done = move |result: Result<Value, RpcError>| {
+        self.request_by_name(M::NAME, params, move |result| {
             done(result.and_then(|value| {
                 M::Result::deserialize(&value).map_err(|err| {
                     tracing::warn!("bridge: the answer to `{}`: {err}", M::NAME);
@@ -107,8 +88,34 @@ impl BridgeData {
                     )
                 })
             }))
+        });
+    }
+
+    /// [`Self::request`] for a method that comes as data, as in an action of a page.
+    pub(crate) fn request_by_name(
+        &self,
+        method: &str,
+        params: Value,
+        done: impl FnOnce(Result<Value, RpcError>) + 'static,
+    ) {
+        // The command is a setting, so it is read here: the proxy, which may run on another
+        // machine, has no settings.
+        let command = self.common.config.get_untracked().bridge.bridge_command();
+        let Some(command) = command else {
+            return done(Err(RpcError::new(
+                RpcError::CONNECTION_CLOSED,
+                "the bridge is not set up, see bridge.command in the settings",
+            )));
         };
-        self.send(M::NAME, params, Box::new(done));
+        let id = self.last_id.get() + 1;
+        self.last_id.set(id);
+        let request = Request {
+            id,
+            method: method.to_string(),
+            params,
+        };
+        self.waiting.borrow_mut().insert(id, Box::new(done));
+        self.common.proxy.bridge_request(command, request);
     }
 
     /// Asks the bridge what it is, which starts it when it does not run.
@@ -163,7 +170,7 @@ impl BridgeData {
 
 impl ThreadBackend for BridgeData {
     fn request(&self, method: &'static str, params: Value, done: Answered) {
-        self.send(method, params, done);
+        self.request_by_name(method, params, done);
     }
 
     fn answer(&self, id: u64, answer: Value) {

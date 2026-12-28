@@ -79,7 +79,8 @@ included. A click shows Source Control. A file that was only moved counts for no
 | `LineCounts` | `rpc`, counted in `proxy` | Come with `DiffInfo`, or alone as `DiffLines` when only they have changed. |
 
 - **One bridge lists the threads of all projects**, one project after another: one that runs, or that
-  of the window tab when none does yet. This starts the bridge, but no agent.
+  of the window tab when none does yet. This starts the bridge, but no agent, and not while the
+  section is folded or hidden.
 - **What an agent does is known only by the bridge it runs in.** What it told goes before what another
   bridge lists.
 - **Nothing is polled.** The threads are listed once, when the section is shown first, and by Refresh.

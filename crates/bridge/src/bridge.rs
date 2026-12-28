@@ -16,6 +16,8 @@ mod client;
 pub mod docs;
 #[cfg(feature = "test-support")]
 pub mod fake_bridge;
+#[cfg(feature = "test-support")]
+pub mod fake_workflow;
 mod method;
 mod protocol;
 pub mod workflow;

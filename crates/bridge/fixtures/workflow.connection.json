@@ -1,0 +1,9 @@
+{
+  "method": "workflow/connection",
+  "kind": "notification",
+  "from": "bridge",
+  "params": {
+    "connected": false,
+    "message": "The Builders server does not run"
+  }
+}
