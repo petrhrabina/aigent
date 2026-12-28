@@ -1,9 +1,12 @@
 //! The Agent panel over the bridge, with the fake one of the `bridge` crate in place of the real
 //! one: several threads, what they ask, and what is left after the bridge has ended.
 
+use std::path::PathBuf;
+
 use agent_ui::{EntrySnapshot, ThreadPhase};
 use bridge::fake_bridge::script::Stored;
 use floem::reactive::SignalGet;
+use serde_json::Value;
 
 use crate::{
     agent::{message, phase, prompt, says, transcript},
@@ -20,10 +23,34 @@ pub fn fixture(stored: impl FnOnce(&Fixture) -> Stored) -> Fixture {
     let file = fixture.profile().join("threads.json");
     stored(&fixture).write(&file);
     let settings = format!(
-        "[bridge]\ncommand = '{FAKE_BRIDGE}'\nargs = ['--agent', '{}']\n",
-        file.display()
+        "[bridge]\ncommand = '{FAKE_BRIDGE}'\n\
+         args = ['--agent', '{}', '--log', '{}', '--workflow', '{}']\n",
+        file.display(),
+        log(&fixture).display(),
+        fixture.profile().display(),
     );
     fixture.settings(&settings)
+}
+
+fn log(fixture: &Fixture) -> PathBuf {
+    fixture.profile().join("requests.log")
+}
+
+/// Everything the bridge was sent, the oldest first.
+pub fn sent(lapce: &Lapce) -> Vec<Value> {
+    let text = std::fs::read_to_string(log(&lapce.fixture)).unwrap_or_default();
+    let messages = text.lines().map(serde_json::from_str);
+    messages.collect::<Result<_, _>>().expect("the messages")
+}
+
+/// The parameters of the requests of `agent/<method>` the bridge has got.
+pub fn asked(lapce: &Lapce, method: &str) -> Vec<Value> {
+    let method = format!("agent/{method}");
+    let messages = sent(lapce).into_iter();
+    messages
+        .filter(|message| message["method"] == *method)
+        .map(|message| message["params"].clone())
+        .collect()
 }
 
 pub fn stored(lapce: &Lapce) -> Stored {

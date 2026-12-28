@@ -326,7 +326,14 @@ fn text_input_full<T: KeyPressFocus + 'static>(
                 tab_key(tab, cx, key_event).unwrap_or(EventPropagation::Continue)
             })
             .on_cleanup(move || focus_targets.unregister(&target, id))
-            .style(|s| s.focusable());
+            // One Tab leaves is one it comes to. The others are too while they have the focus of
+            // Lapce: once Tab has moved floem's, floem gives it only to what Tab can reach.
+            .style(move |s| {
+                s.focusable()
+                    .apply_if(tab == TabKey::Navigates || is_focused.get(), |s| {
+                        s.keyboard_navigable()
+                    })
+            });
     }
 
     focus_targets.register_input(id);

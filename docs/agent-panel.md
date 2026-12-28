@@ -42,7 +42,8 @@ Details worth knowing:
   things: the folder the process runs in (the workspace it has open, or the home directory without
   one) and what `~` in the program's path means.
 - **Nothing blocks.** Events reach the model on the UI thread, in the order they happened.
-- **The agent starts lazily:** when the message gets the focus (`AgentPanelData::focused`). The
+- **The agent starts lazily:** when the message gets the focus (`AgentPanelData::focused`), but not while
+  the user picks another thread or an account for a new one. The
   column is shown from the start, and until then it says "Not started" and no process runs. Showing,
   hiding or resizing the column starts nothing. A thread that has failed to start is started again
   only by the button Retry and by a message.
@@ -93,6 +94,8 @@ the focus, such as "Agent: Stop", the message has the keys again.
 - In the message: Enter sends it, Shift+Enter breaks the line, Escape stops the turn that runs.
   Shift+Enter is the keymap `insert_new_line` with `when = "agent_focus"`; the condition
   `agent_focus` can be used for your own keymaps.
+- Tab goes from the message through the buttons of the column and back; Enter or Space presses the one
+  it is at, and what is written goes to the message again.
 - Each thread has its own message, place in the transcript and state. The list says which ones work,
   wait for the user, have failed or ended unseen, and has the buttons to rename and archive one.
 - When the agent asks for a permission, the buttons or the digits before their names decide. The
@@ -320,7 +323,8 @@ to lay out:
 - `cargo test -p proxy --lib bridge`, `cargo test -p settings --lib bridge`: the proxy's part and the
   settings.
 - `cargo test -p lapce --features test-support --test app -- threads_`: threads in the headless app
-  over the fake bridge, whose agent does what the prompt says (`bridge::fake_bridge::script`); with
+  over the fake bridge, whose agent does what the prompt says (`bridge::fake_bridge::script`), also
+  refuse a request or crash; what was sent to it is in its log (`threads::asked`); with
   `agent_panel`, one thread, the files it writes and the end of the processes; with `layout_`, the
   column. The headless app's clock stands still, so
   a test that wants to see text while it streams moves the clock (`advance_clock`).

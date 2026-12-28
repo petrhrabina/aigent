@@ -512,7 +512,6 @@ impl Lapce {
     }
 
     /// Polls until Lapce has `count` windows and returns their ids; fails at the test's bound.
-    #[cfg(feature = "automation")]
     #[track_caller]
     pub fn wait_for_windows(&mut self, count: usize) -> Vec<u64> {
         let bound = remaining();
@@ -534,7 +533,6 @@ impl Lapce {
     }
 
     /// Sends every later tool call but `list_windows` and `diagnostics` to `window`.
-    #[cfg(feature = "automation")]
     pub fn switch_to_window(&mut self, window: u64) {
         self.mcp.window = Some(window);
     }

@@ -7,13 +7,18 @@ pub use app_types::alert::AlertButton;
 use floem::{
     ParentView, View,
     accesskit::Role,
-    event::listener,
-    reactive::{ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
+    event::{EventPropagation, listener},
+    reactive::{
+        Effect, ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith,
+    },
     style::{CursorStyle, Style, TextOverflow},
     text::{OverflowWrap, WordBreak},
-    views::{Decorators, Label, Stack, Svg},
+    ui_events::keyboard::{Key, NamedKey},
+    views::editor::listener::Listener,
+    views::{Button, Decorators, Label, Stack, Svg},
 };
 
+use command::InternalCommand;
 use common::CommonData;
 use settings::{LapceConfig, color::LapceColor, icon::LapceIcons};
 use ui::{
@@ -37,6 +42,7 @@ pub struct AlertBoxData {
     pub msg: RwSignal<String>,
     pub buttons: RwSignal<Vec<AlertButton>>,
     pub config: ReadSignal<Arc<LapceConfig>>,
+    internal_command: Listener<InternalCommand>,
 }
 
 impl AlertBoxData {
@@ -55,8 +61,49 @@ impl AlertBoxData {
             msg: cx.create_rw_signal("".to_string()),
             buttons,
             config: common.config,
+            internal_command: common.internal_command,
         }
     }
+
+    /// The question ends without an answer.
+    fn cancel(&self) {
+        // By the command and not by `active` alone: the last command is kept, and with the one
+        // that has asked all that waits in its buttons.
+        self.internal_command.send(InternalCommand::HideAlert);
+    }
+}
+
+/// A button that answers the question.
+fn answer(
+    text: String,
+    margin_top: f32,
+    config: ReadSignal<Arc<LapceConfig>>,
+    on_click: impl Fn() + 'static,
+) -> Button {
+    Button::new()
+        .children(Label::new(text.clone()).style(|s| s.selectable(false)))
+        .accessible_label(text)
+        .on_click(move |_| on_click())
+        .style(move |s| navigable(s, &config.get()))
+        .style(move |s| {
+            let config = config.get();
+            let hovered = config.color(LapceColor::PANEL_HOVERED_BACKGROUND);
+            let pressed = config.color(LapceColor::PANEL_HOVERED_ACTIVE_BACKGROUND);
+            s.margin_top(margin_top)
+                .width_full()
+                .justify_center()
+                .padding(0.0)
+                .font_size((config.ui.font_size() + 1) as f32)
+                .line_height(1.6)
+                .border(1.0)
+                .border_radius(6.0)
+                .border_color(config.color(LapceColor::LAPCE_BORDER))
+                .background(config.color(LapceColor::PANEL_BACKGROUND))
+                .color(config.color(LapceColor::EDITOR_FOREGROUND))
+                .cursor(CursorStyle::Pointer)
+                .hover(|s| s.background(hovered))
+                .active(|s| s.background(pressed))
+        })
 }
 
 pub fn alert_box(
@@ -69,6 +116,12 @@ pub fn alert_box(
     let msg = alert_data.msg;
     let buttons = alert_data.buttons;
     let button_id = AtomicU64::new(0);
+    let entered = RwSignal::new(false);
+    Effect::new(move |_| {
+        if !active.get() {
+            entered.set(false);
+        }
+    });
 
     Stack::new()
         .children({
@@ -109,73 +162,17 @@ pub fn alert_box(
                                     )
                                 },
                                 move |button| {
-                                    Label::new(move || button.text.clone())
-                                        .on_event_stop(
-                                            listener::Click,
-                                            move |_, _| {
-                                                (button.action)();
-                                            },
-                                        )
-                                        .style(move |s| navigable(s, &config.get()))
-                                        .style(move |s| {
-                                            let config = config.get();
-                                            s.margin_top(10.0)
-                                    .width_full()
-                                    .justify_center()
-                                    .font_size((config.ui.font_size() + 1) as f32)
-                                    .line_height(1.6)
-                                    .border(1.0)
-                                    .border_radius(6.0)
-                                    .border_color(
-                                        config.color(LapceColor::LAPCE_BORDER),
-                                    )
-                                    .hover(|s| {
-                                        s.cursor(CursorStyle::Pointer).background(
-                                            config.color(
-                                                LapceColor::PANEL_HOVERED_BACKGROUND,
-                                            ),
-                                        )
+                                    let action = button.action;
+                                    answer(button.text, 10.0, config, move || {
+                                        action()
                                     })
-                                    .active(|s| {
-                                        s.background(config.color(
-                                    LapceColor::PANEL_HOVERED_ACTIVE_BACKGROUND,
-                                ))
-                                    })
-                                        })
                                 },
                             )
                             .style(|s| s.flex_col().width_full().margin_top(10.0)),
-                            Label::new(|| "Cancel".to_string())
-                                .on_event_stop(listener::Click, move |_, _| {
-                                    active.set(false);
-                                })
-                                .style(move |s| navigable(s, &config.get()))
-                                .style(move |s| {
-                                    let config = config.get();
-                                    s.margin_top(20.0)
-                                        .width_full()
-                                        .justify_center()
-                                        .font_size(
-                                            (config.ui.font_size() + 1) as f32,
-                                        )
-                                        .line_height(1.5)
-                                        .border(1.0)
-                                        .border_radius(6.0)
-                                        .border_color(
-                                            config.color(LapceColor::LAPCE_BORDER),
-                                        )
-                                        .hover(|s| {
-                                            s.cursor(CursorStyle::Pointer)
-                                                .background(config.color(
-                                                LapceColor::PANEL_HOVERED_BACKGROUND,
-                                            ))
-                                        })
-                                        .active(|s| {
-                                            s.background(config.color(
-                                    LapceColor::PANEL_HOVERED_ACTIVE_BACKGROUND,
-                                ))
-                                        })
-                                }),
+                            answer("Cancel".to_string(), 20.0, config, {
+                                let alert_data = alert_data.clone();
+                                move || alert_data.cancel()
+                            }),
                         ))
                         .style(|s| s.flex_col().items_center().width_full())
                 })
@@ -197,8 +194,21 @@ pub fn alert_box(
                 Role::AlertDialog,
                 move || title.get(),
             )
+            // Until it has got the focus: from a button that Tab went to, floem moves it only to
+            // what Tab can reach. After that Tab goes through the buttons.
+            .on_event_cont(listener::FocusGained, move |_, _| entered.set(true))
+            .style(move |s| s.apply_if(!entered.get(), |s| s.keyboard_navigable()))
         })
         .on_event_stop(listener::PointerDown, move |_, _| {})
+        .on_event(listener::KeyDown, move |_, event| {
+            // The same as Cancel.
+            if matches!(event.event.key, Key::Named(NamedKey::Escape)) {
+                alert_data.cancel();
+                EventPropagation::Stop
+            } else {
+                EventPropagation::Continue
+            }
+        })
         .style(move |s| {
             s.absolute()
                 .size_full()
