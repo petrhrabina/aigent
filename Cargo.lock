@@ -493,6 +493,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tracing 0.2.0",
+ "tracing-subscriber",
 ]
 
 [[package]]
