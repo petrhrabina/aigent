@@ -11,7 +11,7 @@ use floem::{
 use super::{
     context::Cx,
     icons,
-    parts::{ButtonKind, button_style, chevron, icon, icon_button},
+    parts::{ButtonKind, Does, button_style, chevron, folds, icon, icon_button},
     tool_call::{tool_call_view, tool_mark},
 };
 use crate::{transcript::ToolCallEntry, turns::RowId};
@@ -43,6 +43,7 @@ pub(crate) fn steps_view(
             node.set_label(name.clone());
             node.set_expanded(is_open);
         })
+        .does(move || folds(is_open, "the steps"), &theme)
         .on_click(move |_| toggled.toggle_row(id))
         .style(move |s| {
             let theme = line_theme();
@@ -131,6 +132,7 @@ pub(crate) fn group_view(
             node.set_label(name.get());
             node.set_expanded(is_open);
         })
+        .does(move || folds(is_open, "the list"), &theme)
         .on_click(move |_| thread.toggle_row(id))
         .style(move |s| {
             button_style(s, &theme(), ButtonKind::Ghost, false)

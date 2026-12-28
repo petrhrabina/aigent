@@ -7,7 +7,7 @@ use acp::{PlanEntry, PlanEntryStatus};
 use floem::{
     AnyView, IntoView, ParentView,
     accesskit::Role,
-    reactive::{Memo, SignalGet, SignalUpdate, SignalWith},
+    reactive::{Effect, Memo, SignalGet, SignalUpdate, SignalWith},
     views::{Button, Decorators, Label, Stack},
 };
 
@@ -16,7 +16,8 @@ use super::{
     icons,
     messages::plan_row,
     parts::{
-        ButtonKind, button_style, chevron, icon, icon_button, low_scroll, spinner,
+        ButtonKind, Does, button_style, chevron, folds, icon, icon_button,
+        low_scroll, spinner,
     },
     tool_call::{stop_button, tool_icon, tool_summary, tool_title},
 };
@@ -68,6 +69,10 @@ fn bar_header(
             node.set_label(name.get());
             node.set_expanded(is_open());
         })
+        .does(
+            move || folds(Effect::untrack(is_open), "the list"),
+            &cx.theme,
+        )
         .on_click(move |_| data.toggle_bar(bar))
         .style(move |s| {
             let theme = theme();
@@ -236,6 +241,7 @@ fn task_row(task: &ToolCallEntry, cx: &Cx) -> AnyView {
         .semantics(move |node| {
             node.set_label(call.with(|call| format!("Show {}", tool_title(call))));
         })
+        .does(|| "Show it in the conversation", &theme)
         .on_click(move |_| thread.reveal(&shown))
         .style(move |s| {
             button_style(s, &style_theme(), ButtonKind::Ghost, false)

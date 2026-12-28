@@ -1,6 +1,7 @@
 //! An editor in its tab: the text with its gutter, its breadcrumbs and its find bar.
 
 use std::{collections::BTreeMap, ops::DerefMut, path::PathBuf, rc::Rc, sync::Arc};
+use ui::widgets::Does;
 
 use floem::{
     ParentView, View,
@@ -158,6 +159,7 @@ fn editor_gutter_breakpoint_view(
                         .apply_if(!hovered.get(), |s| s.hide())
                 }),
         )
+        .does(|| "Add or remove a breakpoint", config)
         .on_event_stop(listener::Click, move |_, _| {
             let screen_lines = screen_lines.get_untracked();
             let line = screen_lines.lines.get(i).map(|r| r.line).unwrap_or(0);
@@ -399,6 +401,7 @@ fn editor_gutter_code_lens_view(
                     )
                 })
         })
+        .does(|| "Run or debug", config)
         .on_event_stop(listener::Click, {
             move |_, _| {
                 let (plugin_id, offset, lens) = lens.clone();
@@ -531,6 +534,7 @@ fn editor_gutter_folding_range(
                 viewport,
                 item,
             )
+            .does(|| "Fold or unfold", config)
             .on_event_stop(listener::Click, {
                 move |_, _| {
                     doc.get_untracked().folding_ranges.update(|x| match item {
@@ -611,6 +615,7 @@ fn editor_gutter_code_actions(
                                 .color(config.color(LapceColor::LAPCE_WARN))
                         }),
                 )
+                .does(|| "Show Code Actions", config)
                 .on_event_stop(listener::Click, move |_, _| {
                     e_data.get_untracked().show_code_actions(true);
                 })

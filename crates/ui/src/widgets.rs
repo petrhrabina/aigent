@@ -11,6 +11,7 @@ use floem::{
     views::{Decorators, Label, Stack, Svg, Tooltip},
 };
 use settings::{LapceConfig, color::LapceColor};
+use tip::Tip;
 
 pub fn scroll_handle_style(s: Style, config: &LapceConfig) -> Style {
     let lit = config
@@ -138,6 +139,22 @@ pub fn clickable_icon_base(
         view
     }
 }
+
+/// What a button does, shown when the pointer rests on it.
+pub trait Does: Decorators + Sized {
+    fn does<S: std::fmt::Display + 'static>(
+        self,
+        what: impl Fn() -> S + 'static,
+        config: ReadSignal<Arc<LapceConfig>>,
+    ) -> Self::Intermediate {
+        self.tip(move || {
+            let label = Label::new(what().to_string());
+            tooltip_tip(config, label.style(|s| s.selectable(false)))
+        })
+    }
+}
+
+impl<T: Decorators + Sized> Does for T {}
 
 /// A tooltip with a label inside.
 ///

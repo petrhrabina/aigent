@@ -24,6 +24,7 @@ use settings::{LapceConfig, color::LapceColor, icon::LapceIcons};
 use ui::{
     focus_target::{FocusTarget, FocusTargets, focus_target_view, navigable},
     keyed_stack::keyed_stack,
+    widgets::Does,
 };
 
 /// Text that takes as many lines as it needs. A word that is too long for one, as a path can be, is
@@ -76,6 +77,7 @@ impl AlertBoxData {
 /// A button that answers the question.
 fn answer(
     text: String,
+    does: String,
     margin_top: f32,
     config: ReadSignal<Arc<LapceConfig>>,
     on_click: impl Fn() + 'static,
@@ -83,6 +85,7 @@ fn answer(
     Button::new()
         .children(Label::new(text.clone()).style(|s| s.selectable(false)))
         .accessible_label(text)
+        .does(move || does.clone(), config)
         .on_click(move |_| on_click())
         .style(move |s| navigable(s, &config.get()))
         .style(move |s| {
@@ -163,16 +166,26 @@ pub fn alert_box(
                                 },
                                 move |button| {
                                     let action = button.action;
-                                    answer(button.text, 10.0, config, move || {
-                                        action()
-                                    })
+                                    answer(
+                                        button.text.clone(),
+                                        button.text,
+                                        10.0,
+                                        config,
+                                        move || action(),
+                                    )
                                 },
                             )
                             .style(|s| s.flex_col().width_full().margin_top(10.0)),
-                            answer("Cancel".to_string(), 20.0, config, {
-                                let alert_data = alert_data.clone();
-                                move || alert_data.cancel()
-                            }),
+                            answer(
+                                "Cancel".to_string(),
+                                "Close the question and do nothing".to_string(),
+                                20.0,
+                                config,
+                                {
+                                    let alert_data = alert_data.clone();
+                                    move || alert_data.cancel()
+                                },
+                            ),
                         ))
                         .style(|s| s.flex_col().items_center().width_full())
                 })

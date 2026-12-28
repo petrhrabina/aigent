@@ -24,15 +24,16 @@ A crate may depend on crates of its own layer and of the layers below, never on 
 | `settings` | 2 base UI | `LapceConfig`, colours, themes, icon themes, SVGs, the settings watcher. Was the `config` module. | `agent`, `app_types`, `bridge`, `language`, `proxy`, `rpc` |
 | `command` | 2 base UI | `LapceCommand`, `CommandKind`, `LapceWorkbenchCommand`, `InternalCommand`, `WindowCommand`. | `app_types`, `language`, `rpc` |
 | `keypress` | 2 base UI | Key presses, the keymaps, conditions, `KeyPressFocus`, with the keymap fixtures. | `app_types`, `command`, `language`, `settings` |
-| `ui` | 2 base UI | Small shared widgets and styles: icon buttons, tooltip, checkbox, `focus_text`, `focus_target`, `keyed_stack`, `measure`, `pointer`, `viewport`, `wave`, `web_link`, `dispose_after_update`. | `app_types`, `command`, `rpc`, `settings` |
+| `tip` | 2 base UI | Tooltips that add no view to the layout: `Tip::tip` notes what to show, `with_tips` at the root of a window follows the pointer. | none |
+| `ui` | 2 base UI | Small shared widgets and styles: icon buttons, tooltip, checkbox, `focus_text`, `focus_target`, `keyed_stack`, `measure`, `pointer`, `viewport`, `wave`, `web_link`, `dispose_after_update`. | `app_types`, `command`, `rpc`, `settings`, `tip` |
 | `completion` | 3 domain | The completion and inline completion lists. | `language`, `rpc`, `settings`, `text_util` |
 | `terminal` | 3 domain | A terminal's screen (`RawTerminal`) and the events that update it. | `rpc` |
 | `common` | 3 domain | `CommonData` and `WindowCommonData`: what the parts of a window tab share. | `app_types`, `command`, `completion`, `find`, `keypress`, `language`, `rpc`, `settings`, `terminal`, `ui` |
 | `db` | 3 domain | What is stored between sessions (`LapceDb`). | `app_types`, `language`, `rpc` |
 | `debugger` | 3 domain | Run and debug processes, DAP data. Was the `debug` module. | `app_types`, `command`, `common`, `rpc` |
 | `editor` | 3 domain | `Doc`, `EditorData`, `Editors`, the editor views, diffs, diagnostics, text inputs. | `app_types`, `command`, `common`, `completion`, `db`, `find`, `keypress`, `language`, `rpc`, `settings`, `text_util`, `ui` |
-| `agent_ui` | 3 domain | The Agent panel's model and views, written without the app: threads over the protocol of the bridge, with an adapter for an ACP agent. | `acp`, `agent`, `bridge`, `text_util` |
-| `markdown_view` | 3 domain | Markdown as floem views. | `markdown`, `math`, `mermaid` |
+| `agent_ui` | 3 domain | The Agent panel's model and views, written without the app: threads over the protocol of the bridge, with an adapter for an ACP agent. | `acp`, `agent`, `bridge`, `text_util`, `tip` |
+| `markdown_view` | 3 domain | Markdown as floem views. | `markdown`, `math`, `mermaid`, `tip` |
 | `terminal_view` | 3 domain | The terminals of a window tab, their data and views. | `app_types`, `command`, `common`, `debugger`, `editor`, `keypress`, `language`, `rpc`, `settings`, `terminal`, `ui` |
 | `workflow_ui` | 3 domain | The Workflows panel: its model, which asks the bridge through the trait `Host`, and its views. See `docs/workflows-panel.md`. | `app_types`, `bridge`, `command`, `common`, `editor`, `keypress`, `language`, `settings`, `ui` |
 | `workbench` | 4 shell | The window tab: main split, editor tabs, panels, palette, file explorer, source control, plugins, settings and keymap views, status and title bars, the Agent panel, the projects, the requests to the bridge, the proxy glue. | `acp`, `agent_ui`, `app_types`, `bridge`, `command`, `common`, `completion`, `db`, `debugger`, `editor`, `find`, `keypress`, `language`, `markdown`, `markdown_view`, `proxy`, `rpc`, `settings`, `terminal`, `terminal_view`, `text_util`, `ui`, `workflow_ui` |
@@ -75,6 +76,7 @@ What a machine can decide fails the commit hook and CI:
 | --- | --- | --- |
 | `unused-export` | `lint:structure` | A library's `pub` is for what another crate names. The rest is `pub(crate)`: the compiler then reports it when nothing uses it, which it cannot do for `pub`. Tests, binaries and doc examples count as readers. |
 | `module-cycle` | `lint:structure` | No module joins a cycle: modules that need each other cannot be split into crates. |
+| `button-tooltip` | `lint:structure` | What is clicked says what it does when the pointer rests on it: `.does(…)` or `.tip(…)` in its chain of calls, or `tooltip_label(…)` around it. A view with another role, such as a row of a list or a link, needs none. |
 | unused dependency | `lint:deps` | `cargo shear`: a dependency no code uses still makes the crate build again. |
 | layers | `test:unit` | See the rules above. |
 

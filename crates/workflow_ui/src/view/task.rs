@@ -10,7 +10,7 @@ use floem::{
     views::{Button, Decorators, Label, Stack, Svg},
 };
 use settings::{color::LapceColor, icon::LapceIcons};
-use ui::{focus_target::navigable, keyed_stack::keyed_stack};
+use ui::{focus_target::navigable, keyed_stack::keyed_stack, widgets::Does};
 
 use super::{
     parts::{
@@ -125,6 +125,17 @@ fn task_head(panel: &WorkflowsPanel, task: &Task, is_open: Memo<bool>) -> AnyVie
         Button::new()
             .children(icon)
             .accessible_label(format!("Runs of {}", task.key))
+            .does(
+                {
+                    let key = task.key.clone();
+                    move || {
+                        let is_open = is_open.get_untracked();
+                        let does = if is_open { "Hide" } else { "Show" };
+                        format!("{does} the runs of {key}")
+                    }
+                },
+                config,
+            )
             .on_click(move |_| workflows.toggle_task(&key))
             .semantics(move |node| node.set_expanded(is_open.get()))
             .style(move |s| {

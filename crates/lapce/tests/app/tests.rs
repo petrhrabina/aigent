@@ -299,6 +299,18 @@ pub const ALL: &[Test] = &[
         crate::markdown_more::text_is_selected_and_copied_as_it_is_read,
     ),
     Test::headless_only(
+        "tips_every_button_beside_the_agent_has_one",
+        crate::tips::every_button_beside_the_agent_has_one,
+    ),
+    Test::headless_only(
+        "tips_every_button_of_the_workflows_has_one",
+        crate::tips::every_button_of_the_workflows_has_one,
+    ),
+    Test::headless_only(
+        "tips_a_disabled_button_says_what_it_would_do",
+        crate::tips::a_disabled_button_says_what_it_would_do,
+    ),
+    Test::headless_only(
         "layout_the_agent_is_hidden_by_what_shows_it",
         crate::toggles::the_agent_is_hidden_by_what_shows_it,
     ),
@@ -16245,7 +16257,7 @@ fn a_server_is_told_the_language_of_the_new_name() {
 }
 
 /// Moves the headless clock on by `millis`.
-fn pass_time(lapce: &mut Lapce, millis: u64) {
+pub fn pass_time(lapce: &mut Lapce, millis: u64) {
     lapce.with_headless(move |lapce| {
         lapce.app.advance_clock(Duration::from_millis(millis))
     });

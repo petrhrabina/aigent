@@ -11,6 +11,7 @@ use floem::{
     views::{Decorators, Empty, Label, Scroll, Stack},
 };
 use markdown::CodeBlock;
+use tip::Tip;
 
 use crate::{
     ctx::Ctx,
@@ -163,6 +164,34 @@ pub(crate) fn header_button_style(s: Style, theme: &MarkdownTheme) -> Style {
         .hover(move |s| s.background(hover))
 }
 
+/// What a button does, shown when the pointer rests on it.
+pub(crate) trait Does: Decorators + Sized {
+    fn does<S: Into<String>>(
+        self,
+        what: impl Fn() -> S + 'static,
+        ctx: &Ctx,
+    ) -> Self::Intermediate {
+        let theme = ctx.theme;
+        self.tip(move || {
+            Label::new(what().into()).style(move |s| {
+                let theme = theme.get();
+                let theme = &theme.theme;
+                s.padding_horiz(10.0)
+                    .padding_vert(5.0)
+                    .border(1.0)
+                    .border_radius(6.0)
+                    .border_color(theme.rule)
+                    .background(theme.code_block_background)
+                    .color(theme.text)
+                    .font_size(theme.font_size * 0.9)
+                    .selectable(false)
+            })
+        })
+    }
+}
+
+impl<T: Decorators + Sized> Does for T {}
+
 /// The button that copies a code block.
 pub(crate) fn copy_button(ctx: &Ctx, code: String) -> AnyView {
     let theme = ctx.theme;
@@ -189,6 +218,7 @@ pub(crate) fn copy_button(ctx: &Ctx, code: String) -> AnyView {
         node.set_role(accesskit::Role::Button);
         node.set_label("Copy code");
     })
+    .does(|| "Copy the code", ctx)
     .debug_name("MarkdownCopyButton")
     .into_any()
 }

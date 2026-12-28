@@ -9,7 +9,7 @@ use floem::{
 
 use super::{
     context::Cx,
-    parts::{ButtonKind, button_style},
+    parts::{ButtonKind, Does, button_style},
 };
 use crate::setup::{Picker, Setting};
 
@@ -52,6 +52,10 @@ fn setting(cx: &Cx, setting: Setting) -> impl IntoView + use<> {
             node.set_label(format!("{}: {current}", setting.name()));
             node.set_expanded(is_open());
         })
+        .does(
+            move || format!("Change the {}", setting.name().to_lowercase()),
+            &cx.theme,
+        )
         .on_click(move |_| action.toggle_picker(what))
         .style(move |s| {
             let theme = theme();

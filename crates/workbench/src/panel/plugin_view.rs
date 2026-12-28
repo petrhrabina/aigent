@@ -30,7 +30,7 @@ use app_types::focus::Focus;
 use command::InternalCommand;
 use editor::text_input::TextInputBuilder;
 use settings::{color::LapceColor, icon::LapceIcons};
-use ui::widgets::not_clickable_icon;
+use ui::widgets::{Does, not_clickable_icon};
 
 pub(crate) const VOLT_DEFAULT_PNG: &[u8] =
     include_bytes!("../../../../extra/images/volt.png");
@@ -272,6 +272,7 @@ fn available_view(plugin: PluginData, core_rpc: CoreRpcHandler) -> impl View {
                 }
             })
             .style(move |s| s.set_disabled(installed.get() || installing.get()))
+            .does(|| "Install the plugin", config)
             .on_event_stop(listener::Click, move |_, _| {
                 plugin.install_volt(info.get_untracked());
             })

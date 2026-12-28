@@ -1,0 +1,14 @@
+[package]
+name         = "tip"
+description  = "Tooltips that add no view to the layout"
+version      = "0.1.0"
+edition      = { workspace = true }
+license      = { workspace = true }
+publish      = false
+
+[lib]
+path    = "src/tip.rs"
+doctest = false
+
+[dependencies]
+floem = { workspace = true }

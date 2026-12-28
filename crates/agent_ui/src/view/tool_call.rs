@@ -7,7 +7,7 @@ use acp::{ToolCall, ToolCallContent, ToolCallStatus, ToolKind};
 use floem::{
     AnyView, IntoView, ParentView,
     accesskit::Role,
-    reactive::{Memo, RwSignal, SignalGet, SignalUpdate, SignalWith},
+    reactive::{Effect, Memo, RwSignal, SignalGet, SignalUpdate, SignalWith},
     views::{Button, Decorators, Label, Stack},
 };
 
@@ -17,8 +17,8 @@ use super::{
     icons,
     output::output_view,
     parts::{
-        ButtonKind, button_style, card_style, chevron, code_block, dim_label, icon,
-        icon_button, link_row, spinner,
+        ButtonKind, Does, button_style, card_style, chevron, code_block, dim_label,
+        folds, icon, icon_button, link_row, spinner,
     },
     permission::permission_view,
     subagent::subagent_view,
@@ -222,6 +222,7 @@ fn tool_line(tool: &ToolCallEntry, cx: &Cx) -> impl IntoView + use<> {
     });
     let shown = tool.clone();
     let toggled = tool.clone();
+    let described = tool.clone();
     let thread = cx.data.active.get_untracked();
     let style_theme = theme.clone();
     let line = Button::new()
@@ -230,6 +231,10 @@ fn tool_line(tool: &ToolCallEntry, cx: &Cx) -> impl IntoView + use<> {
             node.set_label(call.with(|call| tool_title(call).to_string()));
             node.set_expanded(shown.is_open());
         })
+        .does(
+            move || folds(Effect::untrack(|| described.is_open()), "the details"),
+            &theme,
+        )
         .on_click(move |_| {
             let is_open = toggled.is_open();
             thread.resizes(!is_open);

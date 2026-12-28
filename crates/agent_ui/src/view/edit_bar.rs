@@ -50,6 +50,7 @@ pub(crate) fn edit_bar(cx: &Cx) -> impl IntoView + use<> {
     let data = cx.data.clone();
     let cancel = text_button(
         "Cancel Edit",
+        "Leave the message as it was",
         &theme,
         ButtonKind::Plain,
         move || {

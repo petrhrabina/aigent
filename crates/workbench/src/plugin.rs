@@ -1,4 +1,5 @@
 use std::{collections::HashSet, rc::Rc};
+use ui::widgets::Does;
 
 use anyhow::Result;
 use floem::{
@@ -874,6 +875,7 @@ pub fn plugin_info_view(plugin: PluginData, volt: VoltID) -> impl View {
                 .style(move |s| {
                     s.set_disabled(installing.map(|i| i.get()).unwrap_or(false))
                 })
+                .does(|| "Install or manage the plugin", config)
                 .on_event_stop(listener::Click, move |_, _| {
                     if let Some((meta, info, _, latest, _)) =
                         local_plugin_info.as_ref()

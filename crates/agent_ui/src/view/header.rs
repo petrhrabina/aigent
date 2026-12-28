@@ -9,7 +9,7 @@ use floem::{
 
 use super::{
     context::Cx,
-    parts::{ButtonKind, button_style, dim_label, text_button},
+    parts::{ButtonKind, Does, button_style, dim_label, text_button},
 };
 use crate::{
     setup::Picker,
@@ -52,6 +52,7 @@ pub(crate) fn header(cx: &Cx) -> impl IntoView + use<> {
                 node.set_label("Show Threads");
                 node.set_expanded(is_open.get());
             })
+            .does(|| "Show Threads", &cx.theme)
             .on_click(move |_| data.toggle_menu())
             // In a narrow panel the title gives way, not the state or the button.
             .style(move |s| {
@@ -104,6 +105,7 @@ pub(crate) fn header(cx: &Cx) -> impl IntoView + use<> {
         let data = cx.data.clone();
         text_button(
             "+",
+            "New Thread",
             &theme,
             ButtonKind::Plain,
             || false,
@@ -131,6 +133,7 @@ pub(crate) fn header(cx: &Cx) -> impl IntoView + use<> {
                 node.set_label("New Thread With Account");
                 node.set_expanded(is_open());
             })
+            .does(|| "New Thread With Account", &cx.theme)
             .on_click(move |_| data.toggle_picker(Picker::Profile))
             .style(move |s| {
                 button_style(s, &theme(), ButtonKind::Plain, false)

@@ -109,7 +109,7 @@ No language
 
 The name of the file is in brackets after the language, the lines to highlight in braces.
 
-```ts [src/main.ts] {2,4-5}
+```ts  [src/main.rs] {2,4-5}
 const width = 1;
 const height = 2;
 

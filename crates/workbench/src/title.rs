@@ -19,7 +19,7 @@ use app_types::{
 use command::{CommandKind, LapceCommand, LapceWorkbenchCommand, WindowCommand};
 use rpc::source_control::LineCounts;
 use settings::{LapceConfig, color::LapceColor, icon::LapceIcons};
-use ui::widgets::{clickable_icon, not_clickable_icon, tooltip_label};
+use ui::widgets::{Does, clickable_icon, not_clickable_icon};
 
 fn left(
     lapce_command: Listener<LapceCommand>,
@@ -85,6 +85,7 @@ fn middle(
     config: ReadSignal<Arc<LapceConfig>>,
 ) -> impl View {
     let local_workspace = workspace.clone();
+    let has_folder = workspace.path.is_some();
     let can_jump_backward = {
         let main_split = main_split.clone();
         Memo::new(move |_| main_split.can_jump_location_backward(true))
@@ -189,6 +190,16 @@ fn middle(
                         .style(|s| s.align_items(AlignItems::CENTER)),
                 )
                 .on_event_stop(listener::PointerDown, |_, _| {})
+                .does(
+                    move || {
+                        if has_folder {
+                            "Search files and commands"
+                        } else {
+                            "Open Folder"
+                        }
+                    },
+                    config,
+                )
                 .on_event_stop(listener::Click, move |_, _| {
                     if workspace.clone().path.is_some() {
                         workbench_command
@@ -334,7 +345,7 @@ fn diff_stat(window_tab_data: Rc<WindowTabData>) -> impl View {
         Label::new(move || text(lines.get()))
             .style(move |s| s.selectable(false).color(config.get().color(color)))
     };
-    let counts = Stack::horizontal()
+    Stack::horizontal()
         .children((
             count(
                 |lines| format!("+{}", lines.added),
@@ -364,8 +375,8 @@ fn diff_stat(window_tab_data: Rc<WindowTabData>) -> impl View {
                 .items_center()
                 .hover(move |s| s.background(hover).cursor(CursorStyle::Pointer))
                 .apply_if(lines.get() == LineCounts::default(), |s| s.hide())
-        });
-    tooltip_label(config, counts, || "Uncommitted Changes")
+        })
+        .does(|| "Show Uncommitted Changes", config)
 }
 
 pub fn title(window_tab_data: Rc<WindowTabData>) -> impl View {

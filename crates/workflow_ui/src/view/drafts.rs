@@ -10,7 +10,11 @@ use floem::{
     views::{Decorators, Label, Stack},
 };
 use settings::color::LapceColor;
-use ui::{focus_target::navigable, keyed_stack::keyed_stack, widgets::checkbox};
+use ui::{
+    focus_target::navigable,
+    keyed_stack::keyed_stack,
+    widgets::{Does, checkbox},
+};
 
 use super::{
     editor_box::editor_box,
@@ -206,6 +210,7 @@ fn draft_content(
         let name = format!("Approve {}", draft.title);
         checkbox(move || is_approved, config)
             .semantics(move |node| node.set_label(name.clone()))
+            .does(|| "Approve the draft, so that it can be sent", config)
             .on_event_stop(listener::Click, move |_, _| {
                 if !is_sent && !is_busy.get_untracked() {
                     workflows.approve(&run, &id, !is_approved);

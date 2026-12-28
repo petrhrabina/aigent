@@ -14,6 +14,7 @@ name = "lapce"
 path = "src/lapce.rs"
 
 [dependencies]
+tip = { workspace = true }
 agent_ui           = { workspace = true }
 # The fake agent of the UI tests: only with `test-support`.
 acp                = { workspace = true, optional = true }

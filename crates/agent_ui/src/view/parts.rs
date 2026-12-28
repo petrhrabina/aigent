@@ -12,6 +12,8 @@ use floem::{
     views::{Button, Decorators, Label, Scroll, Stack, Svg},
 };
 
+use tip::Tip;
+
 use super::icons;
 use crate::theme::{AgentTheme, ThemeFn};
 
@@ -73,18 +75,36 @@ pub(crate) fn button_style(
         })
 }
 
-/// A button with a fixed text that is also its accessible name.
+/// What a button does, shown when the pointer rests on it.
+pub(crate) trait Does: Decorators + Sized {
+    fn does<S: Into<String>>(
+        self,
+        what: impl Fn() -> S + 'static,
+        theme: &ThemeFn,
+    ) -> Self::Intermediate {
+        let theme = theme.clone();
+        self.tip(move || tip(what().into(), &theme))
+    }
+}
+
+impl<T: Decorators + Sized> Does for T {}
+
+/// A button with a fixed text that is also its accessible name. `does` says more: what comes of
+/// a click.
 pub(crate) fn text_button(
     name: &str,
+    does: impl Into<String>,
     theme: &ThemeFn,
     kind: ButtonKind,
     disabled: impl Fn() -> bool + 'static,
     action: impl Fn() + 'static,
 ) -> Button {
     let theme = theme.clone();
+    let does = does.into();
     Button::new()
         .children(Label::new(name.to_string()))
         .accessible_label(name)
+        .does(move || does.clone(), &theme)
         .on_click(move |_| action())
         .style(move |s| button_style(s, &theme(), kind, disabled()))
 }
@@ -93,6 +113,7 @@ pub(crate) fn text_button(
 pub(crate) fn asked_button(
     number: usize,
     name: &str,
+    does: String,
     theme: &ThemeFn,
     kind: ButtonKind,
     action: impl Fn() + 'static,
@@ -107,6 +128,7 @@ pub(crate) fn asked_button(
     Button::new()
         .children((digit, Label::new(name.to_string())))
         .accessible_label(name)
+        .does(move || does.clone(), theme)
         .on_click(move |_| action())
         .style(move |s| {
             button_style(s, &style_theme(), kind, false)
@@ -170,7 +192,8 @@ pub(crate) fn link_row(
             Label::new(text)
                 .style(|s| s.min_width(0.0).max_width_full().text_ellipsis()),
         )
-        .accessible_label(name)
+        .accessible_label(name.as_str())
+        .does(move || name.clone(), &theme)
         .on_click(move |_| action())
         .style(move |s| {
             let theme = theme();
@@ -218,6 +241,12 @@ pub(crate) fn icon(
     })
 }
 
+/// What a click on the line of `what` does.
+pub(crate) fn folds(is_open: bool, what: &str) -> String {
+    let does = if is_open { "Hide" } else { "Show" };
+    format!("{does} {what}")
+}
+
 /// The arrow of what opens and closes.
 pub(crate) fn chevron(is_open: impl Fn() -> bool + 'static, theme: &ThemeFn) -> Svg {
     let drawing = move || {
@@ -230,7 +259,7 @@ pub(crate) fn chevron(is_open: impl Fn() -> bool + 'static, theme: &ThemeFn) -> 
     icon(drawing, theme, |theme| theme.dim_text)
 }
 
-/// A button that is only a drawing.
+/// A button that is only a drawing. Its name says what it does.
 pub(crate) fn icon_button(
     svg: &'static str,
     name: impl Into<String>,
@@ -238,9 +267,11 @@ pub(crate) fn icon_button(
     action: impl Fn() + 'static,
 ) -> Button {
     let style_theme = theme.clone();
+    let name = name.into();
     Button::new()
         .children(icon(move || svg, theme, |theme| theme.dim_text))
-        .accessible_label(name.into())
+        .accessible_label(name.as_str())
+        .does(move || name.clone(), theme)
         .on_click(move |_| action())
         .style(move |s| {
             button_style(s, &style_theme(), ButtonKind::Ghost, false)

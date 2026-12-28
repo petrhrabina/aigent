@@ -121,6 +121,7 @@ dependencies = [
  "serde",
  "serde_json",
  "text_util",
+ "tip",
  "tracing 0.2.0",
  "tracing-subscriber",
  "url",
@@ -3664,6 +3665,7 @@ dependencies = [
  "terminal",
  "terminal_view",
  "text_util",
+ "tip",
  "toml 1.1.8+spec-1.1.0",
  "tracing 0.2.0",
  "tracing-appender",
@@ -3872,6 +3874,7 @@ dependencies = [
  "markdown",
  "math",
  "mermaid",
+ "tip",
  "tracing 0.2.0",
  "usvg",
 ]
@@ -7361,6 +7364,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cda74da7e1a664f795bb1f8a87ec406fb89a02522cf6e50620d016add6dbbf5c"
 
 [[package]]
+name = "tip"
+version = "0.1.0"
+dependencies = [
+ "floem",
+]
+
+[[package]]
 name = "to_method"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7700,6 +7710,7 @@ dependencies = [
  "floem",
  "rpc",
  "settings",
+ "tip",
 ]
 
 [[package]]

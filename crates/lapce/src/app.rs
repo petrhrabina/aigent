@@ -759,7 +759,8 @@ impl AppData {
         let last_focused = Cell::new(None::<floem::ViewId>);
         let complete_window_data = window_data.clone();
 
-        view.window_scale(move || window_scale.get())
+        tip::with_tips(view)
+            .window_scale(move || window_scale.get())
             .style(|s| s.focusable())
             .on_event_stop(listener::KeyDown, move |cx, key_event| {
                 // The keys of a control Tab went to are not for the input beside it.

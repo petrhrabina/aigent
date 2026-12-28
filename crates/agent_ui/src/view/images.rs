@@ -77,6 +77,7 @@ fn thumbnail(at: usize, image: PromptImage, cx: &Cx) -> AnyView {
     let data = cx.data.clone();
     let remove = text_button(
         "×",
+        format!("Remove Image {}", at + 1),
         &cx.theme,
         ButtonKind::Plain,
         || false,
