@@ -14,7 +14,7 @@ use crate::{
 };
 
 /// An image of 32×24 orange points.
-fn png() -> Vec<u8> {
+pub fn png() -> Vec<u8> {
     png_of(32, 24)
 }
 

@@ -2519,7 +2519,8 @@ impl WindowTabData {
         }
     }
 
-    /// Sets Lapce's focus to the workbench if it is still on a popup that has closed, untracked.
+    /// Sets Lapce's focus to the workbench if it is still on a popup that has closed, untracked,
+    /// or to the message to the agent, when the palette was opened there.
     pub fn leave_closed_popup(&self) {
         let closed = match self.common.focus.get_untracked() {
             Focus::Palette => {
@@ -2534,7 +2535,11 @@ impl WindowTabData {
             Focus::Workbench | Focus::Agent | Focus::Panel(_) => false,
         };
         if closed {
-            self.common.focus.set(Focus::Workbench);
+            let focus = match self.common.focus.get_untracked() {
+                Focus::Palette => self.palette.focus_before(),
+                _ => Focus::Workbench,
+            };
+            self.common.focus.set(focus);
         }
     }
 

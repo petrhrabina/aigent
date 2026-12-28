@@ -628,7 +628,8 @@ pub struct Link {
     pub title: Option<String>,
     /// The inline content shown for the link.
     pub content: Vec<Inline>,
-    /// `true` when the link was written as an autolink (`<https://...>`).
+    /// `true` when the link was written as an autolink (`<https://...>`) or as
+    /// a bare address.
     pub autolink: bool,
 }
 

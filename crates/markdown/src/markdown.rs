@@ -11,6 +11,7 @@
 //!
 //! The crate is a pure library: no UI, no I/O.
 
+mod autolink;
 mod code_info;
 mod front_matter;
 mod html;
@@ -92,7 +93,7 @@ impl BlockEntry<'_> {
 /// Parses Markdown `source` into a [`Document`].
 ///
 /// Enabled syntax: CommonMark plus tables, footnotes, strikethrough, task
-/// lists, heading attributes, GFM alerts, math (`$...$`, `$$...$$`) and
+/// lists, bare web and e-mail addresses as links, heading attributes, GFM alerts, math (`$...$`, `$$...$$`) and
 /// YAML/TOML front matter. HTML elements become the blocks and inlines that
 /// Markdown syntax gives, or [`BlockKind::Aligned`], [`BlockKind::Details`] and
 /// [`Inline::Styled`]; comments, scripts and styles are left out, and a tag
@@ -103,6 +104,7 @@ impl BlockEntry<'_> {
 /// text, so the caller always has something to show.
 pub fn parse(source: &str) -> Document {
     let (mut blocks, html_anchors, line_count) = parse_blocks(source);
+    autolink::link_blocks(&mut blocks);
     slug::assign_anchors(&mut blocks);
     Document {
         blocks,
@@ -111,8 +113,8 @@ pub fn parse(source: &str) -> Document {
     }
 }
 
-/// The blocks of [`parse`] before their headings have anchors, the ids of HTML
-/// elements with their lines, and the number of lines.
+/// The blocks of [`parse`] before bare addresses are links and headings have
+/// anchors, the ids of HTML elements with their lines, and the number of lines.
 fn parse_blocks(source: &str) -> (Vec<Block>, Vec<(String, usize)>, usize) {
     let lines = LineIndex::new(source);
     let line_count = lines.line_count(source.len());
