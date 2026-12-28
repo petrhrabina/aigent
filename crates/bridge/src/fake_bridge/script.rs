@@ -693,6 +693,7 @@ impl Turn<'_> {
                     "sessionUpdate": "tool_call", "toolCallId": id,
                     "title": format!("Read {value}"), "kind": "read",
                     "status": "in_progress", "_meta": {"toolName": "Read"},
+                    "locations": [{"path": self.file(value)}],
                 }));
                 self.close_tool(&id, "completed", None);
             }

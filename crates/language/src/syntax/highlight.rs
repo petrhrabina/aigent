@@ -51,8 +51,8 @@ pub(crate) fn get_highlight_config(
 }
 
 /// Gives this thread a configuration for `lang` whose grammar is in no folder.
-#[cfg(test)]
-pub(crate) fn set_highlight_config(
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_highlight_config(
     lang: LapceLanguage,
     config: Arc<HighlightConfiguration>,
 ) {

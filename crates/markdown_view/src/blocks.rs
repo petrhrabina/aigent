@@ -3,15 +3,17 @@
 use std::{
     collections::hash_map::DefaultHasher,
     hash::{Hash, Hasher},
+    rc::Rc,
 };
 
 use floem::{
     AnyView, IntoView, ParentView, accesskit,
+    event::listener,
     reactive::{RwSignal, SignalGet, SignalUpdate},
     style::{CursorStyle, Style},
     text::Alignment,
     unit::UnitExt,
-    views::{Decorators, Empty, Img, Stack, Svg},
+    views::{Decorators, Empty, Img, Label, Stack, Svg},
 };
 use markdown::{
     Aligned, Block, BlockKind, BlockQuote, Details, FootnoteDefinition, Heading,
@@ -22,7 +24,7 @@ use crate::{
     action::action_view,
     callbacks::ImageSource,
     chart::chart_view,
-    code::{code_view, source_view},
+    code::{Does, code_view, header_button_style, source_view},
     ctx::{Ctx, Env, Tone},
     diagram::diagram_view,
     formula::formula_view,
@@ -344,6 +346,14 @@ fn details_view(ctx: &Ctx, env: &Env, details: &Details) -> AnyView {
         .into_any()
 }
 
+/// What there is of an image.
+enum ShownImage {
+    Loaded(LoadedImage),
+    /// It is loaded when the user wants it: what a click does.
+    Offered(Rc<dyn Fn()>),
+    Missing,
+}
+
 /// Image data ready to be shown.
 #[derive(Clone)]
 enum LoadedImage {
@@ -426,8 +436,18 @@ fn sized(s: Style, width: Option<Length>, height: Option<Length>) -> Style {
     }
 }
 
+/// The server an address names.
+fn host_of(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
+    host.split(':').next().unwrap_or(host)
+}
+
 fn image_view(ctx: &Ctx, image: InlineImage) -> AnyView {
     let loader = ctx.callbacks.load_image.clone();
+    let offer = ctx.callbacks.offer_image.clone();
+    let host = host_of(&image.image.destination).to_string();
     let destination = image.image.destination.clone();
     let alt = image.image.alt.clone();
     let label = if alt.trim().is_empty() {
@@ -443,9 +463,15 @@ fn image_view(ctx: &Ctx, image: InlineImage) -> AnyView {
         Stack::new()
             .children_from(
                 move || {
-                    let source =
-                        loader.as_ref().and_then(|load| load(&destination))?;
-                    load_image(&destination, source)
+                    let source = loader.as_ref().and_then(|load| load(&destination));
+                    let offer = offer.as_ref().and_then(|offer| offer(&destination));
+                    let loaded =
+                        source.and_then(|source| load_image(&destination, source));
+                    match (loaded, offer) {
+                        (Some(loaded), _) => ShownImage::Loaded(loaded),
+                        (None, Some(load)) => ShownImage::Offered(load),
+                        (None, None) => ShownImage::Missing,
+                    }
                 },
                 move |loaded| {
                     let label = label.clone();
@@ -455,7 +481,7 @@ fn image_view(ctx: &Ctx, image: InlineImage) -> AnyView {
                         node.set_label(name.clone());
                     };
                     match loaded {
-                        Some(LoadedImage::Raster {
+                        ShownImage::Loaded(LoadedImage::Raster {
                             bytes,
                             width,
                             height,
@@ -482,13 +508,35 @@ fn image_view(ctx: &Ctx, image: InlineImage) -> AnyView {
                                 .semantics(semantics)
                                 .into_any()
                         }
-                        Some(LoadedImage::Svg(svg)) => Svg::new(svg)
+                        ShownImage::Offered(load) => {
+                            let name = format!("Load picture from {host}: {label}");
+                            let tip = format!("Load the picture from {host}");
+                            let theme = ctx.theme;
+                            Label::new(name.clone())
+                                .style(move |s| {
+                                    let theme = theme.get();
+                                    header_button_style(s, &theme.theme)
+                                        .border(1.0)
+                                        .border_color(theme.theme.rule)
+                                        .max_width_full()
+                                        .text_ellipsis()
+                                })
+                                .semantics(move |node| {
+                                    node.set_role(accesskit::Role::Button);
+                                    node.set_label(name.as_str());
+                                })
+                                .does(move || tip.clone(), &ctx)
+                                // Not the link it may be in.
+                                .on_event_stop(listener::Click, move |_, _| load())
+                                .into_any()
+                        }
+                        ShownImage::Loaded(LoadedImage::Svg(svg)) => Svg::new(svg)
                             .style(move |s| {
                                 shown_scaled(sized(s, given_width, given_height))
                             })
                             .semantics(semantics)
                             .into_any(),
-                        None => {
+                        ShownImage::Missing => {
                             let theme = ctx.theme;
                             boxed(text_view(
                                 &ctx,

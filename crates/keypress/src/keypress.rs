@@ -275,6 +275,7 @@ impl KeyPressData {
         focus: &T,
     ) -> CommandExecuted {
         if let Some(cmd) = self.commands.get(command) {
+            tracing::debug!(target: "aigent::action", "key: {command}");
             focus.run_command(cmd, count, mods)
         } else {
             trace!(

@@ -192,24 +192,6 @@ fn mix(from: Color, to: Color, amount: f64) -> Color {
     )
 }
 
-/// The language a fenced code block names: by its name (`rust`) or as a file extension (`rs`).
-pub(crate) fn language_of_tag(tag: &str) -> Option<LapceLanguage> {
-    // The tag can be followed by attributes: "rust,ignore", "js {1,3}".
-    let tag = tag
-        .split(|c: char| c == ',' || c == '{' || c.is_whitespace())
-        .next()
-        .unwrap_or_default();
-    if tag.is_empty() {
-        return None;
-    }
-    LapceLanguage::from_name(tag).or_else(|| {
-        LapceLanguage::from_path_raw(Path::new(&format!(
-            "file.{}",
-            tag.to_lowercase()
-        )))
-    })
-}
-
 /// The colours of `code` in the language a fenced block names, from the tree-sitter grammar and
 /// the theme. `None` when the language is not known or its grammar is not installed.
 pub fn highlight_code(
@@ -217,7 +199,15 @@ pub fn highlight_code(
     language: &str,
     code: &str,
 ) -> Option<Vec<(Range<usize>, Color)>> {
-    let language = language_of_tag(language)?;
+    highlight(config, LapceLanguage::from_tag(language)?, code)
+}
+
+/// The colours of `code` in `language`.
+pub(crate) fn highlight(
+    config: &LapceConfig,
+    language: LapceLanguage,
+    code: &str,
+) -> Option<Vec<(Range<usize>, Color)>> {
     let mut syntax = Syntax::from_language(language);
     if let Err(err) = syntax.parse(0, Rope::from(code), None) {
         // The code block stays readable without colours.
@@ -360,6 +350,52 @@ enum RemoteImage {
     Failed,
 }
 
+/// The remote images of a view, each fetched once.
+#[derive(Clone)]
+pub(crate) struct RemoteImages {
+    /// The signals of the images live in it.
+    cx: Scope,
+    known: Rc<RefCell<HashMap<String, RwSignal<RemoteImage>>>>,
+}
+
+impl RemoteImages {
+    pub(crate) fn new(cx: Scope) -> Self {
+        Self {
+            cx,
+            known: Rc::default(),
+        }
+    }
+
+    /// The image at `url`, which is fetched if it is not known. Tracked: the image is built again
+    /// when the download ends.
+    pub(crate) fn load(&self, url: &str) -> Option<ImageSource> {
+        let known = self.known.borrow().get(url).copied();
+        let image = known.unwrap_or_else(|| {
+            let image = fetch_remote_image(self.cx, url.to_string());
+            self.known.borrow_mut().insert(url.to_string(), image);
+            image
+        });
+        match image.get() {
+            RemoteImage::Loaded(bytes) => {
+                Some(ImageSource::Bytes(bytes.as_ref().clone()))
+            }
+            RemoteImage::Loading | RemoteImage::Failed => None,
+        }
+    }
+}
+
+/// The image a destination names that is a file, at the place `find` gives for its path.
+pub(crate) fn local_image(
+    destination: &str,
+    find: impl FnOnce(&str) -> Option<PathBuf>,
+) -> Option<ImageSource> {
+    let LinkTarget::File { path, .. } = markdown::classify_link(destination) else {
+        return None;
+    };
+    let path = find(&path).filter(|path| path.is_file())?;
+    Some(ImageSource::Path(path))
+}
+
 /// The callbacks of a Markdown view of this application.
 ///
 /// `cx` is the scope of the view: the signals of remote images live in it. `base_dir` is the
@@ -377,31 +413,12 @@ pub fn markdown_callbacks(
             follow_link(&common, base_dir.as_deref(), &target, &link.destination);
         }
     };
-    let remote: Rc<RefCell<HashMap<String, RwSignal<RemoteImage>>>> =
-        Rc::new(RefCell::new(HashMap::new()));
+    let remote = RemoteImages::new(cx);
     let load_image = move |destination: &str| {
         if is_remote_image(destination) {
-            let known = remote.borrow().get(destination).copied();
-            let image = known.unwrap_or_else(|| {
-                let image = fetch_remote_image(cx, destination.to_string());
-                remote.borrow_mut().insert(destination.to_string(), image);
-                image
-            });
-            // Tracked: the image is built again when the download ends.
-            return match image.get() {
-                RemoteImage::Loaded(bytes) => {
-                    Some(ImageSource::Bytes(bytes.as_ref().clone()))
-                }
-                RemoteImage::Loading | RemoteImage::Failed => None,
-            };
+            return remote.load(destination);
         }
-        let path = match markdown::classify_link(destination) {
-            LinkTarget::File { path, .. } => {
-                resolve_path(&path, base_dir.as_deref())?
-            }
-            _ => return None,
-        };
-        path.is_file().then_some(ImageSource::Path(path))
+        local_image(destination, |path| resolve_path(path, base_dir.as_deref()))
     };
     MarkdownCallbacks::new()
         .on_link(on_link)
@@ -413,7 +430,7 @@ pub fn markdown_callbacks(
 }
 
 /// Whether an image destination is fetched over the network.
-fn is_remote_image(destination: &str) -> bool {
+pub(crate) fn is_remote_image(destination: &str) -> bool {
     let lower = destination.trim_start().to_ascii_lowercase();
     lower.starts_with("http://") || lower.starts_with("https://")
 }
@@ -524,8 +541,8 @@ mod tests {
     use markdown::classify_link;
 
     use super::{
-        FilePlace, LinkAction, ThemeInputs, is_dark, language_of_tag,
-        line_of_anchor, line_of_fragment, resolve_link, resolve_path, theme_from,
+        FilePlace, LinkAction, ThemeInputs, is_dark, line_of_anchor,
+        line_of_fragment, resolve_link, resolve_path, theme_from,
     };
 
     fn inputs(background: Color, foreground: Color) -> ThemeInputs {
@@ -612,13 +629,16 @@ mod tests {
 
     #[test]
     fn a_code_block_names_its_language_by_name_or_extension() {
-        assert_eq!(language_of_tag("rust"), Some(LapceLanguage::Rust));
-        assert_eq!(language_of_tag("Rust"), Some(LapceLanguage::Rust));
-        assert_eq!(language_of_tag("rs"), Some(LapceLanguage::Rust));
-        assert_eq!(language_of_tag("rust,ignore"), Some(LapceLanguage::Rust));
-        assert_eq!(language_of_tag("md"), Some(LapceLanguage::Markdown));
-        assert_eq!(language_of_tag(""), None);
-        assert_eq!(language_of_tag("no-such-language"), None);
+        assert_eq!(LapceLanguage::from_tag("rust"), Some(LapceLanguage::Rust));
+        assert_eq!(LapceLanguage::from_tag("Rust"), Some(LapceLanguage::Rust));
+        assert_eq!(LapceLanguage::from_tag("rs"), Some(LapceLanguage::Rust));
+        assert_eq!(
+            LapceLanguage::from_tag("rust,ignore"),
+            Some(LapceLanguage::Rust)
+        );
+        assert_eq!(LapceLanguage::from_tag("md"), Some(LapceLanguage::Markdown));
+        assert_eq!(LapceLanguage::from_tag(""), None);
+        assert_eq!(LapceLanguage::from_tag("no-such-language"), None);
     }
 
     fn resolve(destination: &str, base_dir: Option<&str>) -> LinkAction {

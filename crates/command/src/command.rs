@@ -311,6 +311,10 @@ pub enum LapceWorkbenchCommand {
     #[strum(message = "Open Log File")]
     OpenLogFile,
 
+    #[strum(serialize = "open_error_log")]
+    #[strum(message = "Open Error Log")]
+    OpenErrorLog,
+
     #[strum(serialize = "open_logs_directory")]
     #[strum(message = "Open Logs Directory")]
     OpenLogsDirectory,
@@ -958,4 +962,39 @@ pub enum WindowCommand {
     PreviousWorkspaceTab,
     NewWindow,
     CloseWindow,
+}
+
+impl WindowCommand {
+    /// What it does, for the journal of errors.
+    pub fn told(&self) -> String {
+        let folder = |workspace: &LapceWorkspace| match &workspace.path {
+            Some(path) => path.display().to_string(),
+            None => "no folder".to_string(),
+        };
+        match self {
+            WindowCommand::SetWorkspace { workspace } => {
+                format!("open {} in the tab", folder(workspace))
+            }
+            WindowCommand::CloseWorkspaceTab { index, .. } => match index {
+                Some(index) => format!("close the window tab {index}"),
+                None => "close the window tab".to_string(),
+            },
+            WindowCommand::NewWorkspaceTab { workspace, .. } => {
+                format!("open {} in a new tab", folder(workspace))
+            }
+            WindowCommand::ShowProject { path, .. } => {
+                format!("show the project {}", path.display())
+            }
+            WindowCommand::CloseProject { path } => {
+                format!("close the project {}", path.display())
+            }
+            WindowCommand::RemoveProject { path } => {
+                format!("remove the project {}", path.display())
+            }
+            WindowCommand::NextWorkspaceTab => "next window tab".to_string(),
+            WindowCommand::PreviousWorkspaceTab => "previous window tab".to_string(),
+            WindowCommand::NewWindow => "new window".to_string(),
+            WindowCommand::CloseWindow => "close the window".to_string(),
+        }
+    }
 }

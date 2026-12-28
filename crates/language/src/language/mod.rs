@@ -1741,7 +1741,7 @@ impl LapceLanguage {
         Self::from_path_raw(path).unwrap_or(LapceLanguage::PlainText)
     }
 
-    pub fn from_path_raw(path: &Path) -> Option<LapceLanguage> {
+    pub(crate) fn from_path_raw(path: &Path) -> Option<LapceLanguage> {
         let filename = path.file_name().and_then(|s| s.to_str());
         let extension = path
             .extension()
@@ -1772,6 +1772,18 @@ impl LapceLanguage {
                 None
             }
         }
+    }
+
+    /// The language a block of code names: by its name (`rust`) or as a file extension (`rs`).
+    pub fn from_tag(tag: &str) -> Option<LapceLanguage> {
+        // The tag can be followed by attributes: "rust,ignore", "js {1,3}".
+        let tag = tag
+            .split(|c: char| c == ',' || c == '{' || c.is_whitespace())
+            .next()
+            .filter(|tag| !tag.is_empty())?;
+        let file = format!("file.{}", tag.to_lowercase());
+        LapceLanguage::from_name(tag)
+            .or_else(|| LapceLanguage::from_path_raw(Path::new(&file)))
     }
 
     pub fn languages() -> Vec<&'static str> {

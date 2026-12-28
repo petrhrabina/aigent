@@ -129,6 +129,41 @@ impl Directory {
         }
     }
 
+    /// The folder of the journals of errors, which is made: that of the profile, or one in the
+    /// system's folder for temporary files that only the user can read. `None` when it cannot be
+    /// made or is somebody else's.
+    pub fn errors_directory() -> Option<PathBuf> {
+        if let Some(profile) = profile_dir() {
+            return Some(created(profile.join("errors")));
+        }
+        let dir = std::env::temp_dir().join("aigent");
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        match builder.create(&dir) {
+            Ok(()) => return Some(dir),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return None,
+        }
+        // On Linux everyone can make a folder there, or a link to one.
+        let about = std::fs::symlink_metadata(&dir).ok()?;
+        #[cfg(unix)]
+        let is_ours = {
+            use std::os::unix::fs::MetadataExt;
+            let home =
+                Self::home_dir().and_then(|home| std::fs::metadata(home).ok());
+            home.is_some_and(|home| home.uid() == about.uid())
+        };
+        #[cfg(not(unix))]
+        let is_ours = true;
+        (about.is_dir() && is_ours).then_some(dir)
+    }
+
+    /// The name of the journal of errors of a day, as `2026-12-28`.
+    pub fn errors_file_name(day: impl std::fmt::Display) -> String {
+        format!("errors-{day}.jsonl")
+    }
+
     /// Get the path to cache directory
     pub fn cache_directory() -> Option<PathBuf> {
         if let Some(dir) = Self::data_local_directory() {
@@ -246,6 +281,7 @@ mod tests {
             ("config", Some(config)),
             ("data", Some(data)),
             ("logs", Directory::logs_directory()),
+            ("errors", Directory::errors_directory()),
             ("cache", Directory::cache_directory()),
             ("themes", Directory::themes_directory()),
             ("plugins", Directory::plugins_directory()),

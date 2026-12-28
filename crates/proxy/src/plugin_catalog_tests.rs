@@ -214,6 +214,39 @@ fn a_plugin_turned_off_starts_when_it_is_turned_on() {
     assert_eq!(proxy.told_within(2), None, "it started once each time");
 }
 
+/// Starts a proxy whose workspace has the file `path`, with `.gitignore`, and a volt that is for
+/// workspaces with a `Cargo.toml`.
+fn with_manifest_at(path: &str) -> Proxy {
+    let activation = "workspace-contains = [\"*/Cargo.toml\"]";
+    Proxy::start_volt(Place::Installed, activation, false, |plugin| {
+        let of_test = plugin.ancestors().find(|at| at.join("workspace").is_dir());
+        let workspace = of_test.unwrap().join("workspace");
+        fs::write(workspace.join(".gitignore"), "node_modules\n").unwrap();
+        let file = workspace.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "").unwrap();
+        volt("")
+    })
+}
+
+#[test]
+fn a_file_of_the_workspace_starts_the_plugin_for_it() {
+    if is_alone(
+        "plugin_catalog_tests::a_file_of_the_workspace_starts_the_plugin_for_it",
+    ) {
+        with_manifest_at("tools/a/Cargo.toml").wait_started();
+    }
+}
+
+/// A package among the dependencies can have one for another language.
+#[test]
+fn an_ignored_file_starts_no_plugin() {
+    if is_alone("plugin_catalog_tests::an_ignored_file_starts_no_plugin") {
+        let proxy = with_manifest_at("node_modules/a/rust/Cargo.toml");
+        assert_eq!(proxy.told_within(4), None);
+    }
+}
+
 /// `folder` as the registry has it.
 fn archive(folder: &Path) -> Vec<u8> {
     let mut archive = tar::Builder::new(flate2::write::GzEncoder::new(

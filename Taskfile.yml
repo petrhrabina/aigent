@@ -42,6 +42,26 @@ tasks:
     desc: Přeloží optimalizovaný build do target/release-lto (pomalý překlad)
     cmd: cargo build --profile release-lto --bin aigent {{.CLI_ARGS}}
 
+  errors:
+    desc: 'Vypíše chyby Aigentu z posledního dne, celý záznam N-té od konce: task errors -- N'
+    summary: |
+      Deník chyb je v $TMPDIR/aigent (na Linuxu /tmp/aigent), co v něm je, říká docs/errors.md.
+    silent: true
+    vars:
+      FILE:
+        sh: ls "${TMPDIR:-/tmp}"/aigent/errors-*.jsonl 2>/dev/null | tail -n 1
+    preconditions:
+      - sh: test -n "{{.FILE}}"
+        msg: Žádná chyba není zapsaná.
+      - sh: command -v jq
+        msg: 'Chybí jq: brew install jq'
+    cmds:
+      - cmd: >-
+          jq -r '"\(.time) \(.kind) \(.title // .target): \(.message | split("\n")[0])"' "{{.FILE}}"
+        if: '[ -z "{{.CLI_ARGS}}" ]'
+      - cmd: tail -n {{.CLI_ARGS}} "{{.FILE}}" | head -n 1 | jq .
+        if: '[ -n "{{.CLI_ARGS}}" ]'
+
   setup:
     desc: Zapne git hooky z .githooks (jednou po naklonování)
     status:

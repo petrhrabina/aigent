@@ -469,4 +469,8 @@ impl ServerStatusParams {
     pub fn is_ok(&self) -> bool {
         self.health.as_str() == "ok"
     }
+
+    pub fn is_warning(&self) -> bool {
+        self.health.as_str() == "warning"
+    }
 }

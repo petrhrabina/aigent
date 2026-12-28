@@ -30,6 +30,9 @@ pub type CodeHighlighter =
 /// Resolves the destination of an image to its data.
 pub type ImageLoader = Rc<dyn Fn(&str) -> Option<ImageSource>>;
 
+/// Tells whether the image of a destination waits for the user, and how to say that they want it.
+pub type ImageOffer = Rc<dyn Fn(&str) -> Option<Rc<dyn Fn()>>>;
+
 /// Does what an [`Action`] says and answers through the [`ActionReply`].
 pub type ActionHandler = Rc<dyn Fn(&Action, ActionReply)>;
 
@@ -64,6 +67,9 @@ pub struct MarkdownCallbacks {
     /// source. Resolving relative paths and fetching remote images is up to
     /// the host.
     pub load_image: Option<ImageLoader>,
+    /// For an image [`Self::load_image`] has no data for: gives what a click on its place does,
+    /// when it is the user who decides whether it is loaded. Tracked as `load_image` is.
+    pub offer_image: Option<ImageOffer>,
     /// Receives copied text (a selection, or a code block through its copy
     /// button). Without it the text goes to the system clipboard.
     pub copy_text: Option<CopyHandler>,
@@ -114,6 +120,15 @@ impl MarkdownCallbacks {
         self
     }
 
+    /// Sets what offers an image that is not loaded by itself.
+    pub fn offer_image(
+        mut self,
+        offer: impl Fn(&str) -> Option<Rc<dyn Fn()>> + 'static,
+    ) -> Self {
+        self.offer_image = Some(Rc::new(offer));
+        self
+    }
+
     /// Sets the receiver of copied text.
     pub fn copy_text(mut self, copy: impl Fn(String) + 'static) -> Self {
         self.copy_text = Some(Rc::new(copy));
@@ -152,6 +167,7 @@ impl std::fmt::Debug for MarkdownCallbacks {
             .field("on_link_apart", &self.on_link_apart.is_some())
             .field("highlight_code", &self.highlight_code.is_some())
             .field("load_image", &self.load_image.is_some())
+            .field("offer_image", &self.offer_image.is_some())
             .field("copy_text", &self.copy_text.is_some())
             .field("on_action", &self.on_action.is_some())
             .field("diagram_cache", &self.diagram_cache)

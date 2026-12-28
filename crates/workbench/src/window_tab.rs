@@ -37,7 +37,8 @@ use language::{
     register::{Clipboard, Register},
 };
 use lsp_types::{
-    CodeActionOrCommand, CodeLens, ProgressParams, ProgressToken, ShowMessageParams,
+    CodeActionOrCommand, CodeLens, MessageType, ProgressParams, ProgressToken,
+    ShowMessageParams,
 };
 use rpc::{
     RpcError,
@@ -755,6 +756,8 @@ impl WindowTabData {
         data: Option<Value>,
     ) {
         use LapceWorkbenchCommand::*;
+        let name: &str = (&cmd).into();
+        tracing::debug!(target: "aigent::action", "command: {name}");
         match cmd {
             // ==== Files / Folders ====
             OpenFolder => {
@@ -925,6 +928,24 @@ impl WindowTabData {
                         )),
                         false,
                     )])
+                }
+            }
+            OpenErrorLog => {
+                let day = chrono::prelude::Local::now().format("%Y-%m-%d");
+                let file = Directory::errors_directory()
+                    .map(|dir| dir.join(Directory::errors_file_name(day)))
+                    .filter(|file| file.is_file());
+                match file {
+                    Some(file) => {
+                        self.open_paths(&[PathObject::from_path(file, false)]);
+                    }
+                    None => self.show_message(
+                        "Error Log",
+                        &ShowMessageParams {
+                            typ: MessageType::INFO,
+                            message: "There was no error today.".to_string(),
+                        },
+                    ),
                 }
             }
             OpenLogsDirectory => {
@@ -1639,6 +1660,8 @@ impl WindowTabData {
                 }
             }
             InternalCommand::OpenFile { path } => {
+                let shown = path.display();
+                tracing::debug!(target: "aigent::action", "open {shown}");
                 self.main_split.jump_to_location(
                     EditorLocation {
                         path,
@@ -1791,6 +1814,8 @@ impl WindowTabData {
                 self.main_split.go_to_location(location, None);
             }
             InternalCommand::JumpToLocation { location } => {
+                let path = location.path.display();
+                tracing::debug!(target: "aigent::action", "go to {path}");
                 self.main_split.jump_to_location(location, None);
             }
             InternalCommand::PaletteReferences { references } => {
@@ -3361,7 +3386,16 @@ impl WindowTabData {
     }
 
     fn show_message(&self, title: &str, message: &ShowMessageParams) {
+        if matches!(message.typ, MessageType::ERROR | MessageType::WARNING) {
+            // For the journal of errors.
+            tracing::warn!(target: "aigent::shown", title, "{}", message.message);
+        }
         self.messages.update(|messages| {
+            // What goes on with a message takes its place. The same again is another one.
+            messages.retain(|old| {
+                let more = message.message.strip_prefix(&old.message.message);
+                old.title != title || more.is_none_or(str::is_empty)
+            });
             messages.push(WindowMessage {
                 id: WindowMessageId::next(),
                 title: title.to_string(),

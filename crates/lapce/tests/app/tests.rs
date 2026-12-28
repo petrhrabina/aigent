@@ -311,6 +311,54 @@ pub const ALL: &[Test] = &[
         crate::tips::a_disabled_button_says_what_it_would_do,
     ),
     Test::headless_only(
+        "pictures_a_picture_of_the_project_is_drawn",
+        crate::pictures::a_picture_of_the_project_is_drawn,
+    ),
+    Test::headless_only(
+        "pictures_a_picture_beside_a_file_of_the_thread_is_drawn",
+        crate::pictures::a_picture_beside_a_file_of_the_thread_is_drawn,
+    ),
+    Test::headless_only(
+        "pictures_a_picture_that_is_not_there_is_told_by_its_name",
+        crate::pictures::a_picture_that_is_not_there_is_told_by_its_name,
+    ),
+    Test::headless_only(
+        "pictures_a_picture_from_the_web_is_loaded_when_it_is_asked_for",
+        crate::pictures::a_picture_from_the_web_is_loaded_when_it_is_asked_for,
+    ),
+    Test::headless_only(
+        "pictures_code_is_coloured_by_the_short_name_of_its_language",
+        crate::pictures::code_is_coloured_by_the_short_name_of_its_language,
+    ),
+    Test::headless_only(
+        "servers_a_server_is_not_asked_about_a_file_of_another_language",
+        crate::servers::a_server_is_not_asked_about_a_file_of_another_language,
+    ),
+    Test::headless_only(
+        "servers_a_state_that_goes_on_is_one_message",
+        crate::servers::a_state_that_goes_on_is_one_message,
+    ),
+    Test::headless_only(
+        "servers_a_state_that_is_a_warning_is_no_error",
+        crate::servers::a_state_that_is_a_warning_is_no_error,
+    ),
+    Test::headless_only(
+        "errors_an_error_the_user_sees_tells_what_there_was",
+        crate::errors::an_error_the_user_sees_tells_what_there_was,
+    ),
+    Test::headless_only(
+        "errors_an_error_in_the_log_is_told_once_while_it_repeats",
+        crate::errors::an_error_in_the_log_is_told_once_while_it_repeats,
+    ),
+    Test::headless_only(
+        "errors_an_agent_that_does_not_start_is_an_error",
+        crate::errors::an_agent_that_does_not_start_is_an_error,
+    ),
+    Test::headless_only(
+        "errors_the_journal_is_opened_by_a_command",
+        crate::errors::the_journal_is_opened_by_a_command,
+    ),
+    Test::headless_only(
         "layout_the_agent_is_hidden_by_what_shows_it",
         crate::toggles::the_agent_is_hidden_by_what_shows_it,
     ),
@@ -12505,7 +12553,7 @@ fn a_double_click_on_a_messages_text_closes_that_one() {
     assert_eq!(messages(&lapce), ["one", "three"]);
 }
 
-fn messages(lapce: &Lapce) -> Vec<String> {
+pub fn messages(lapce: &Lapce) -> Vec<String> {
     read_first_tab(lapce, |tab| {
         use floem::reactive::SignalGet;
         let messages = tab.messages.get_untracked();
@@ -15866,6 +15914,11 @@ fn a_panic_of_a_normally_started_lapce_leaves_its_backtrace() {
     let (version, target) = (language::meta::VERSION, language::meta::TARGET);
     assert_eq!(build, format!("Aigent {version} for {target}"));
     let file = lapce.files()[0].display().to_string();
+    let errors = crate::errors::journal(lapce.profile.path());
+    let panics: Vec<_> = errors.iter().filter(|it| it["kind"] == "panic").collect();
+    assert_eq!(panics.len(), 1, "{errors:?}");
+    let message = panics[0]["message"].as_str().unwrap();
+    assert!(message.contains("a test's panic") && message.contains(&file));
     assert!(notice.contains("a test's panic"), "{notice}");
     assert!(notice.contains(&file), "{notice}");
     assert!(!notice.contains("closed"), "{notice}");
