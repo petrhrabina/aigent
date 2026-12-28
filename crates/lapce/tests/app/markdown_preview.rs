@@ -228,7 +228,7 @@ pub fn a_markdown_preview_to_the_side_opens_in_a_split() {
         "the preview is right of its source: {outline}"
     );
     // The source is still shown, beside the preview, and alone in its group.
-    assert!(has_node(&outline, "MultilineTextInput"), "{outline}");
+    assert!(has_node(&outline, "MultilineTextInput value="), "{outline}");
     assert_eq!(count_nodes(&outline, "Tab \"a.md\""), 1, "{outline}");
 
     // Asked for again, it is the same preview, in the same split.
@@ -387,7 +387,7 @@ pub fn a_hover_box_renders_markdown() {
         let all = fixture.server_received();
         all.iter().any(|m| m["method"] == "textDocument/didOpen")
     });
-    let (x, y, ..) = lapce.node_bounds("MultilineTextInput");
+    let (x, y, ..) = lapce.node_bounds("MultilineTextInput value=");
     // The default font size and line height.
     crate::tests::move_pointer(&lapce, x + 60.0, y + 13.0 * 1.5 * 3.5);
     pass_time(&mut lapce, 1000);
@@ -478,7 +478,7 @@ fn follow(lapce: &mut Lapce) {
 fn open_with_preview(lapce: &mut Lapce, name: &str) {
     lapce.click_node(&format!("Label value=\"{name}\""));
     follow(lapce);
-    lapce.click_node("MultilineTextInput");
+    lapce.click_node("MultilineTextInput value=");
     lapce.run_command("Go to Location");
 }
 
@@ -513,7 +513,7 @@ pub fn the_button_of_a_markdown_preview_goes_back_to_its_source() {
     open_preview(&mut lapce, "Open Markdown Preview");
     lapce.click_node(TOGGLE);
     let outline = lapce.wait_for("no preview", |o| !has_node(o, PREVIEW_TAB));
-    assert!(has_node(&outline, "MultilineTextInput"), "{outline}");
+    assert!(has_node(&outline, "MultilineTextInput value="), "{outline}");
 
     // Without an editor of the source, one is opened.
     lapce.run_command("Open Markdown Preview to the Side");

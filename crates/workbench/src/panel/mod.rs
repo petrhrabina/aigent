@@ -1,5 +1,6 @@
-pub(crate) mod agent_view;
+pub mod agent_view;
 pub(crate) mod call_hierarchy_view;
+pub mod columns;
 pub mod data;
 pub(crate) mod debug_view;
 pub mod document_symbol;

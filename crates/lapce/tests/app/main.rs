@@ -13,6 +13,7 @@ mod diff;
 mod driver;
 mod first_line;
 mod language_server;
+mod layout;
 mod line_errors;
 mod markdown_preview;
 mod terminal;

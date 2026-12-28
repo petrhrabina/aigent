@@ -16,6 +16,7 @@ use lsp_types::{DiagnosticSeverity, ProgressToken};
 
 use crate::{
     palette::kind::PaletteKind,
+    panel::columns::AgentPlace,
     source_control::SourceControlData,
     window_tab::{WindowTabData, WorkProgress},
 };
@@ -251,6 +252,29 @@ pub fn status(
                                         Toggled::False
                                     },
                                 )
+                            },
+                            config,
+                        )
+                    },
+                    {
+                        let columns = panel.columns;
+                        let shown =
+                            move || columns.get().agent != AgentPlace::Hidden;
+                        clickable_icon_with_state(
+                            || LapceIcons::LIGHTBULB,
+                            move || {
+                                workbench_command
+                                    .send(LapceWorkbenchCommand::ToggleAgentVisual);
+                            },
+                            shown,
+                            || false,
+                            || "Toggle Agent",
+                            move |node| {
+                                node.set_toggled(if shown() {
+                                    Toggled::True
+                                } else {
+                                    Toggled::False
+                                })
                             },
                             config,
                         )

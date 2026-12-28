@@ -25,7 +25,7 @@ sequenceDiagram
     participant X as proxy (AgentHost)
     participant A as adapter process
 
-    Note over P: the panel is shown first
+    Note over P: the message is focused first
     P->>R: AgentRequest::Start { cwd, command }
     R->>X: ProxyNotification::AgentRequest
     X->>A: spawn in the workspace folder
@@ -63,8 +63,10 @@ Details worth knowing:
 - **Nothing blocks.** `LocalBackend` runs the agent on its own threads; the proxy's dispatcher
   only hands requests over. Events reach the model on the UI thread, in the order they
   happened, through the proxy's notification channel.
-- **The agent starts lazily:** when the panel is shown for the first time in a window tab, not
-  when Aigent starts. An agent that was stopped, has failed to start or has exited is started
+- **The agent starts lazily:** when the message gets the focus for the first time in a window
+  tab (`AgentData::focused`). The column is shown from the start, and until then it says "Not
+  started" and no process runs. Showing, hiding or resizing the column starts nothing. An agent
+  that was stopped, has failed to start or has exited is started
   again only by the panel's Start, Retry or Restart button.
 - **The agent stops with the workspace.** When the window tab closes, the proxy closes the
   agent's input. The agent leaves by itself; if it has not after a grace period, its whole
@@ -77,19 +79,41 @@ Details worth knowing:
 
 ## Using the panel
 
-The panel is in the right panel area (the lightbulb button) and has these commands in the
-palette:
+The panel has a column of its own between the left panels and the centre, as high as the window's
+workbench. The lightbulb button in the status bar shows and hides it, its right edge resizes it,
+and these commands are in the palette:
 
 | Command | What it does |
 | --- | --- |
-| Toggle Agent Focus | Shows the panel and focuses the message; hides it when it has the focus. |
-| Toggle Agent Visual | Shows or hides the panel. |
+| Toggle Agent Focus | Shows the column and focuses the message; hides the column when the message has the focus. |
+| Toggle Agent Visual | Shows or hides the column, as the button does. The focus stays in the editor. |
+| Toggle Agent Maximized | Gives the agent the place of the centre and the focus, or takes the place back. |
 | Agent: New Thread | Starts a new conversation with an empty transcript. |
 | Agent: Stop | Stops the turn that runs. |
 
 In the message: Enter sends it, Shift+Enter breaks the line, Escape stops the turn that runs.
 Shift+Enter is the keymap `insert_new_line` with `when = "agent_focus"`; the condition
 `agent_focus` can be used for your own keymaps.
+
+## The column
+
+The window's columns are, from the left: the left panels (the File Explorer), the agent, the
+centre (the editors over the bottom panels, which is the terminal) and the right panels (all the
+others, hidden by default). `workbench::panel::columns::Columns::fit` divides the width:
+
+- The agent's column is 480 wide until it is resized, and never narrower than 280. The centre
+  keeps at least 300, the left and right panels at least 150 each.
+- In a window without the space for all, the agent's column shrinks first, then the right panels,
+  then the left ones. The widths the user set come back with the space.
+- When the least widths do not fit, the agent's column gives way: it is hidden, and it takes the
+  place of the centre while the message has the focus.
+- A maximized agent hides the centre. It ends when the centre is used: when a tab is opened, or
+  the focus goes to an editor or to a bottom panel. It is not stored.
+
+Whether the column is shown and its width are stored for each workspace, with the sizes of the
+panels (`PanelInfo`). What is stored has the version of the layout (`LAYOUT_VERSION`): a layout
+stored by an older version is replaced by the default once, and the rest of the workspace, such
+as the open files, is kept.
 
 ## Settings
 
@@ -139,7 +163,8 @@ prompt and talks to no service.
 - `cargo test -p rpc agent`, `cargo test -p proxy --lib agent`, `cargo test -p settings --lib
   agent`: the messages, the proxy's part and the settings.
 - `cargo test -p lapce --features test-support --test app -- agent_panel`: the panel in the
-  headless app, in `crates/lapce/tests/app/agent.rs`. The headless app's clock stands still,
+  headless app, in `crates/lapce/tests/app/agent.rs`; with `layout_`, the column, in
+  `crates/lapce/tests/app/layout.rs`. The headless app's clock stands still,
   so a test that wants to see text while it streams moves the clock (`advance_clock`).
 
 ## What version 1 does not do

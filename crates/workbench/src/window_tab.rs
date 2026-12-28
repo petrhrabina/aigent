@@ -1,4 +1,5 @@
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, HashSet},
     path::Path,
     rc::Rc,
@@ -461,40 +462,20 @@ impl WindowTabData {
                     },
             )
         });
-        let panel = workspace_info
+        let panel_order =
+            db::stored("the order of the panels", db.get_panel_orders())
+                .unwrap_or_else(default_panel_order);
+        let panel_info = workspace_info
             .as_ref()
-            .map(|i| {
-                let panel_order =
-                    db::stored("the order of the panels", db.get_panel_orders())
-                        .unwrap_or_else(default_panel_order);
-                PanelData {
-                    panels: cx.create_rw_signal(panel_order),
-                    styles: cx.create_rw_signal(i.panel.styles.clone()),
-                    size: cx.create_rw_signal(i.panel.size.clone()),
-                    available_size: panel_available_size,
-                    sections: cx.create_rw_signal(
-                        i.panel
-                            .sections
-                            .iter()
-                            .map(|(key, value)| (*key, cx.create_rw_signal(*value)))
-                            .collect(),
-                    ),
-                    problem_collapsed: cx.create_rw_signal(im::HashSet::new()),
-                    common: common.clone(),
-                }
-            })
-            .unwrap_or_else(|| {
-                let panel_order =
-                    db::stored("the order of the panels", db.get_panel_orders())
-                        .unwrap_or_else(default_panel_order);
-                PanelData::new(
-                    cx,
-                    panel_order,
-                    panel_available_size,
-                    im::HashMap::new(),
-                    common.clone(),
-                )
-            });
+            .map(|info| info.panel.clone())
+            .unwrap_or_default();
+        let panel = PanelData::new(
+            cx,
+            panel_order,
+            panel_info,
+            panel_available_size,
+            common.clone(),
+        );
 
         let terminal = TerminalPanelData::new(
             workspace.clone(),
@@ -603,6 +584,8 @@ impl WindowTabData {
                 }
             });
         }
+
+        window_tab_data.uncover_centre_when_used();
 
         {
             let window_tab_data = window_tab_data.clone();
@@ -1269,10 +1252,13 @@ impl WindowTabData {
                 self.toggle_panel_focus(PanelKind::Search);
             }
             ToggleAgentFocus => {
-                self.toggle_panel_focus(PanelKind::Agent);
+                self.toggle_agent_focus();
             }
             ToggleAgentVisual => {
-                self.toggle_panel_visual(PanelKind::Agent);
+                self.toggle_agent_visual();
+            }
+            ToggleAgentMaximized => {
+                self.toggle_agent_maximized();
             }
             AgentNewThread => {
                 self.agent.new_thread();
@@ -2273,7 +2259,7 @@ impl WindowTabData {
             Focus::Panel(PanelKind::Search) => send(&self.global_search),
             Focus::Panel(PanelKind::Plugin) => send(&self.plugin),
             Focus::Panel(PanelKind::SourceControl) => send(&self.source_control),
-            Focus::Panel(PanelKind::Agent) => send(&self.agent),
+            Focus::Agent => send(&self.agent),
             Focus::Panel(PanelKind::FileExplorer) => send(&self.file_explorer),
             _ => {}
         }
@@ -2311,9 +2297,7 @@ impl WindowTabData {
             Focus::Panel(PanelKind::SourceControl) => {
                 FocusTarget::Editor(self.source_control.editor.id())
             }
-            Focus::Panel(PanelKind::Agent) => {
-                FocusTarget::Editor(self.agent.editor.id())
-            }
+            Focus::Agent => FocusTarget::Editor(self.agent.editor.id()),
             Focus::Panel(kind) => FocusTarget::Panel(kind),
         })
     }
@@ -2339,9 +2323,7 @@ impl WindowTabData {
             FocusTarget::Editor(id) if *id == self.source_control.editor.id() => {
                 Focus::Panel(PanelKind::SourceControl)
             }
-            FocusTarget::Editor(id) if *id == self.agent.editor.id() => {
-                Focus::Panel(PanelKind::Agent)
-            }
+            FocusTarget::Editor(id) if *id == self.agent.editor.id() => Focus::Agent,
             FocusTarget::Editor(id) => {
                 if !self.main_split.focus_editor(*id, None) {
                     return;
@@ -2364,12 +2346,12 @@ impl WindowTabData {
             FocusTarget::CodeAction => Focus::CodeAction,
             FocusTarget::About => Focus::AboutPopup,
             FocusTarget::Alert => return,
+            FocusTarget::Agent => Focus::Agent,
             FocusTarget::Panel(
                 kind @ (PanelKind::FileExplorer
                 | PanelKind::Search
                 | PanelKind::Plugin
                 | PanelKind::SourceControl
-                | PanelKind::Agent
                 | PanelKind::Terminal),
             ) => Focus::Panel(*kind),
             FocusTarget::Panel(_) => return,
@@ -2411,7 +2393,7 @@ impl WindowTabData {
                     == CodeActionStatus::Inactive
             }
             Focus::AboutPopup => !self.about_data.visible.get_untracked(),
-            Focus::Workbench | Focus::Panel(_) => false,
+            Focus::Workbench | Focus::Agent | Focus::Panel(_) => false,
         };
         if closed {
             self.common.focus.set(Focus::Workbench);
@@ -2451,9 +2433,7 @@ impl WindowTabData {
             Focus::Panel(PanelKind::SourceControl) => {
                 Some(keypress.key_down(event, &self.source_control))
             }
-            Focus::Panel(PanelKind::Agent) => {
-                Some(keypress.key_down(event, &self.agent))
-            }
+            Focus::Agent => Some(keypress.key_down(event, &self.agent)),
             _ => None,
         };
 
@@ -2723,7 +2703,6 @@ impl WindowTabData {
             }
             PanelKind::Terminal
             | PanelKind::SourceControl
-            | PanelKind::Agent
             | PanelKind::Search
             | PanelKind::FileExplorer => self.is_panel_focused(kind),
         };
@@ -2780,7 +2759,101 @@ impl WindowTabData {
 
     fn hide_panel(&self, kind: PanelKind) {
         self.panel.hide_panel(&kind);
-        self.common.focus.set(Focus::Workbench);
+        // The keys do not go to an editor the agent covers.
+        let focus = if self.panel.agent_maximized.get_untracked() {
+            Focus::Agent
+        } else {
+            Focus::Workbench
+        };
+        self.common.focus.set(focus);
+    }
+
+    /// Shows the agent's column and focuses the message, which starts the agent, or hides the
+    /// column when the message has the focus.
+    fn toggle_agent_focus(&self) {
+        if self.common.focus.get_untracked() == Focus::Agent
+            && self.panel.is_agent_visible()
+        {
+            self.hide_agent();
+        } else {
+            self.focus_agent();
+        }
+    }
+
+    /// Shows or hides the agent's column. The focus stays where it is, unless the message has it
+    /// or the window has space for the column only in the centre's place.
+    fn toggle_agent_visual(&self) {
+        if self.panel.is_agent_visible() {
+            self.hide_agent();
+        } else {
+            self.panel.show_agent();
+            if !self.panel.is_agent_visible() {
+                self.focus_agent();
+            }
+        }
+    }
+
+    /// Gives the agent the place of the centre and the focus, or takes the place back.
+    fn toggle_agent_maximized(&self) {
+        let maximized = !self.panel.agent_maximized.get_untracked();
+        if maximized {
+            self.focus_agent();
+        }
+        self.panel.agent_maximized.set(maximized);
+    }
+
+    fn focus_agent(&self) {
+        self.panel.show_agent();
+        self.common.focus.set(Focus::Agent);
+    }
+
+    fn hide_agent(&self) {
+        self.panel.hide_agent();
+        if self.common.focus.get_untracked() == Focus::Agent {
+            self.common.focus.set(Focus::Workbench);
+        }
+    }
+
+    /// Ends the agent's maximization when something in the centre is used: a tab is opened, or
+    /// the focus goes to an editor or to a bottom panel. A popup that closes gives the focus to
+    /// the editor too; then it goes back to the agent, which still covers the editor.
+    fn uncover_centre_when_used(&self) {
+        let focus = self.common.focus;
+        let panel = self.panel.clone();
+        let before = RefCell::new(focus.get_untracked());
+        self.scope.create_effect(move |_| {
+            let now = focus.get();
+            let before = before.replace(now.clone());
+            if now == before || !panel.agent_maximized.get_untracked() {
+                return;
+            }
+            match now {
+                Focus::Workbench
+                    if matches!(before, Focus::Palette | Focus::AboutPopup) =>
+                {
+                    focus.set(Focus::Agent);
+                }
+                Focus::Workbench | Focus::Rename | Focus::CodeAction => {
+                    panel.uncover_centre();
+                }
+                Focus::Panel(kind) => {
+                    if panel
+                        .panel_position(&kind)
+                        .is_some_and(|(_, position)| position.is_bottom())
+                    {
+                        panel.uncover_centre();
+                    }
+                }
+                Focus::Agent | Focus::Palette | Focus::AboutPopup => {}
+            }
+        });
+
+        let opened = self.main_split.tab_opened;
+        let panel = self.panel.clone();
+        self.scope.create_effect(move |_| {
+            opened.track();
+            panel.uncover_centre();
+        });
     }
 
     pub fn show_panel(&self, kind: PanelKind) {

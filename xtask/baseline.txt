@@ -33,7 +33,6 @@ module-cycle workbench global_search
 module-cycle workbench main_split
 module-cycle workbench markdown_preview
 module-cycle workbench palette
-module-cycle workbench panel::agent_view
 module-cycle workbench panel::call_hierarchy_view
 module-cycle workbench panel::debug_view
 module-cycle workbench panel::document_symbol

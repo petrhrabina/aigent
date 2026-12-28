@@ -20,6 +20,7 @@ use command::InternalCommand;
 use editor::{EditorData, first_line::keep_first_line, view::editor_view};
 use floem::{
     IntoView, ParentView, View,
+    accesskit::Role,
     event::listener,
     kurbo::{Rect, Vec2},
     peniko::Color,
@@ -27,9 +28,9 @@ use floem::{
     reactive::{
         Effect, Memo, ReadSignal, RwSignal, SignalGet, SignalUpdate, SignalWith,
     },
-    style::CursorStyle,
+    style::{CursorStyle, Style},
     views::{
-        Decorators, Label, Scroll, Stack,
+        Decorators, Empty, Label, Scroll, Stack,
         editor::{
             text::SystemClipboard,
             view::{LineRegion, cursor_caret},
@@ -44,11 +45,12 @@ use language::{
 use markdown_view::{MarkdownCallbacks, MarkdownTheme, markdown_snippet};
 use settings::{LapceConfig, color::LapceColor};
 use ui::{
+    focus_target::{FocusTarget, focus_target_view},
     pointer::{capture_pointer, offset_state},
     viewport::OnViewport,
 };
 
-use super::{kind::PanelKind, position::PanelPosition};
+use super::{columns::AgentPlace, data::PanelData};
 use crate::{agent::AgentData, window_tab::WindowTabData};
 
 /// The space between the message's text and the edge of its box.
@@ -56,11 +58,97 @@ const INPUT_PADDING: (f64, f64) = (8.0, 6.0);
 /// The height of the message's box.
 const INPUT_HEIGHT: f32 = 84.0;
 
-/// The Agent panel of a window tab. The agent is started when the panel is shown first.
-pub fn agent_panel(
-    window_tab_data: Rc<WindowTabData>,
-    _position: PanelPosition,
+/// The agent's column, between the left panels and the centre. It is as wide as
+/// [`Columns`](super::columns::Columns) says, or has the centre's place.
+pub fn agent_column(window_tab_data: Rc<WindowTabData>) -> impl View {
+    let panel = window_tab_data.panel.clone();
+    let config = window_tab_data.common.config;
+    let current_width = RwSignal::new(0.0);
+    let content = focus_target_view(
+        agent_panel(&window_tab_data),
+        window_tab_data.common.focus_targets,
+        FocusTarget::Agent,
+        Role::Group,
+        || "Agent".to_string(),
+    )
+    .style(|s| s.size_full());
+    Stack::new()
+        .children((content, resize_handle(panel.clone(), current_width, config)))
+        .on_event_stop(listener::LayoutChanged, move |_, e| {
+            let width = e.new_box.size().width;
+            if width != current_width.get_untracked() {
+                current_width.set(width);
+            }
+        })
+        .style(move |s| {
+            let config = config.get();
+            let s = s
+                .height_full()
+                .border_color(config.color(LapceColor::LAPCE_BORDER))
+                .background(config.color(LapceColor::AGENT_PANEL_BACKGROUND))
+                .color(config.color(LapceColor::PANEL_FOREGROUND));
+            match panel.columns.get().agent {
+                AgentPlace::Hidden => s.hide(),
+                AgentPlace::Column(width) => {
+                    s.width(width as f32).flex_shrink(0.0f32).border_right(1.0)
+                }
+                AgentPlace::Centre => {
+                    s.flex_grow(1.0f32).flex_basis(0.0).min_width(0.0)
+                }
+            }
+        })
+        .debug_name("Agent Column")
+}
+
+/// The right edge of the column, which is dragged to resize it.
+fn resize_handle(
+    panel: PanelData,
+    current_width: RwSignal<f64>,
+    config: ReadSignal<Arc<LapceConfig>>,
 ) -> impl View {
+    let columns = panel.columns;
+    let drag_start: RwSignal<Option<f64>> = RwSignal::new(None);
+    Empty::new()
+        .on_event_stop(listener::PointerDown, move |cx, event| {
+            capture_pointer(cx, event);
+            drag_start.set(Some(event.state.logical_point().x));
+        })
+        .on_event_stop(listener::PointerMove, move |_, event| {
+            if let Some(start) = drag_start.get_untracked() {
+                // The points are in the handle, which moves with the edge.
+                let moved = event.current.logical_point().x - start;
+                panel.resize_agent(current_width.get_untracked() + moved);
+            }
+        })
+        .on_event_stop(listener::PointerUp, move |_, _| {
+            drag_start.set(None);
+        })
+        .style(move |s| {
+            let caret = config.get().color(LapceColor::EDITOR_CARET);
+            let marked = move |s: Style| {
+                s.background(caret)
+                    .cursor(CursorStyle::ColResize)
+                    .z_index(2)
+            };
+            s.absolute()
+                .width(4.0)
+                .height_full()
+                .margin_left(current_width.get() as f32 - 2.0)
+                .apply_if(drag_start.get().is_some(), marked)
+                .hover(marked)
+                // There is no edge to drag in the centre's place.
+                .apply_if(
+                    !matches!(columns.get().agent, AgentPlace::Column(_)),
+                    |s| s.hide(),
+                )
+        })
+        .debug_name("Agent Column Edge")
+}
+
+/// The Agent panel of a window tab. The column is shown from the start, so the agent, which
+/// costs memory and may cost money, is started only when the user turns to it: when the message
+/// gets the focus, which writing and sending one needs.
+fn agent_panel(window_tab_data: &WindowTabData) -> impl View + use<> {
     let agent = window_tab_data.agent.clone();
     let common = window_tab_data.common.clone();
     let config = common.config;
@@ -70,10 +158,9 @@ pub fn agent_panel(
 
     {
         let agent = agent.clone();
-        let panel = window_tab_data.panel.clone();
         Effect::new(move |_| {
-            if panel.is_panel_shown(&PanelKind::Agent, true) {
-                agent.shown();
+            if focus.get() == Focus::Agent {
+                agent.focused();
             }
         });
     }
@@ -120,8 +207,8 @@ pub fn agent_panel(
     Stack::new()
         .children(agent_ui::agent_panel(agent.panel.clone(), config).into_any())
         .on_event_cont(listener::PointerDown, move |_, _| {
-            if focus.get_untracked() != Focus::Panel(PanelKind::Agent) {
-                focus.set(Focus::Panel(PanelKind::Agent));
+            if focus.get_untracked() != Focus::Agent {
+                focus.set(Focus::Agent);
             }
         })
         .style(|s| s.size_full())
@@ -299,8 +386,8 @@ fn message_input(agent: &AgentData) -> InputHandle {
     let focus = {
         let focus = agent.common.focus;
         Rc::new(move || {
-            if focus.get_untracked() != Focus::Panel(PanelKind::Agent) {
-                focus.set(Focus::Panel(PanelKind::Agent));
+            if focus.get_untracked() != Focus::Agent {
+                focus.set(Focus::Agent);
             }
         })
     };
@@ -333,7 +420,7 @@ fn message_editor(agent: &AgentData) -> impl View + use<> {
         } else {
             focus.get_untracked()
         };
-        focus == Focus::Panel(PanelKind::Agent)
+        focus == Focus::Agent
     };
     let is_empty = Memo::new(move |_| {
         let doc = doc.get();
@@ -345,7 +432,8 @@ fn message_editor(agent: &AgentData) -> impl View + use<> {
     let scroll = Scroll::new({
         let message =
             editor_view(editor.get_untracked(), debug_breakline, is_active)
-                .style(|s| s.flex_grow(1.0));
+                .style(|s| s.flex_grow(1.0))
+                .semantics(|node| node.set_label("Message the agent"));
         editor
             .get_untracked()
             .editor

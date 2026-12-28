@@ -7,7 +7,10 @@ use agent_ui::{ConnectionState, EntrySnapshot};
 use floem::reactive::SignalGet;
 
 use crate::{
-    driver::{Fixture, Lapce, bounds, count_nodes, find_node, has_node, logged},
+    driver::{
+        AGENT_WIDTH, Fixture, Lapce, bounds, count_nodes, find_node, has_node,
+        logged,
+    },
     tests::{open_confirmed, read_first_tab},
 };
 
@@ -19,13 +22,13 @@ fn agent_settings(command: &str) -> String {
     format!("[agent]\ncommand = '{command}'\n")
 }
 
-fn fixture() -> Fixture {
+pub fn fixture() -> Fixture {
     Fixture::new()
         .file("notes.txt", "before the agent\n")
         .settings(&agent_settings(FAKE_AGENT))
 }
 
-/// Shows the panel by its command and waits until the agent is ready for a prompt.
+/// Focuses the message by its command and waits until the agent is ready for a prompt.
 fn open_ready(lapce: &mut Lapce) {
     lapce.settle();
     lapce.run_command("Toggle Agent Focus");
@@ -42,12 +45,12 @@ fn start_ready() -> Lapce {
 }
 
 /// Writes `text` as the message and sends it with Enter.
-fn prompt(lapce: &mut Lapce, text: &str) {
+pub fn prompt(lapce: &mut Lapce, text: &str) {
     lapce.type_text(text);
     lapce.press_key("Enter", &[]);
 }
 
-fn connection(lapce: &Lapce) -> ConnectionState {
+pub fn connection(lapce: &Lapce) -> ConnectionState {
     read_first_tab(lapce, |tab| tab.agent.panel.connection.get_untracked())
 }
 
@@ -80,26 +83,30 @@ fn says(outline: &str, group: &str, value: &str) -> bool {
     })
 }
 
-pub fn the_agent_starts_when_its_panel_is_shown_first() {
+pub fn the_agent_starts_when_its_message_is_focused_first() {
     let mut lapce = Lapce::start(fixture());
     lapce.settle();
     assert_eq!(
         connection(&lapce),
         ConnectionState::Idle,
-        "no agent runs before the panel is shown"
+        "no agent runs before the user turns to it"
     );
     let outline = lapce.snapshot();
-    assert!(!has_node(&outline, "Group \"Agent Panel\""), "{outline}");
+    assert!(has_node(&outline, "Group \"Agent Panel\""), "{outline}");
+    assert!(
+        has_node(&outline, "Label value=\"Not started\""),
+        "{outline}"
+    );
 
     open_ready(&mut lapce);
     let outline = lapce.snapshot();
-    // The panel is 250 wide by default: its header has to fit, button and all.
+    // The panel's header has to fit, button and all.
     let (x, _, width, _) = find_node(&outline, "Button \"New Thread\"")
         .and_then(bounds)
         .unwrap_or_else(|| panic!("a New Thread button; outline:\n{outline}"));
     assert!(
-        x + width <= 800.0,
-        "the button is inside the window:\n{outline}"
+        x + width <= 250.0 + AGENT_WIDTH,
+        "the button is inside the column:\n{outline}"
     );
     assert!(has_node(&outline, "Button \"Send\""), "{outline}");
     assert!(has_node(&outline, "ScrollView \"Transcript\""), "{outline}");

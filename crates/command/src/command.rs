@@ -513,6 +513,11 @@ pub enum LapceWorkbenchCommand {
     #[strum(serialize = "toggle_agent_visual")]
     ToggleAgentVisual,
 
+    /// Gives the agent's column the place of the centre, or takes it back.
+    #[strum(message = "Toggle Agent Maximized")]
+    #[strum(serialize = "toggle_agent_maximized")]
+    ToggleAgentMaximized,
+
     #[strum(serialize = "focus_editor")]
     FocusEditor,
 

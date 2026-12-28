@@ -7,7 +7,7 @@ use floem::{
     kurbo::{Point, Size},
     reactive::{ReadSignal, RwSignal, SignalGet, SignalUpdate, SignalWith},
     style::{CursorStyle, Style},
-    taffy::AlignItems,
+    taffy::{AlignItems, FlexWrap},
     unit::LengthAuto,
     views::{Decorators, Empty, Label, Stack, Tab},
 };
@@ -275,18 +275,7 @@ pub fn panel_container_view(
                             let new_size = current_size.width
                                 + pointer_event.current.logical_point().x
                                 - drag_start_point.x;
-                            let current_panel_size = panel_size.get_untracked();
-                            let new_size = new_size
-                                .max(150.0)
-                                .min(available_size.width - 150.0 - 150.0);
-                            if new_size != current_panel_size.left {
-                                panel_size.update(|size| {
-                                    size.left = new_size;
-                                    size.right = size
-                                        .right
-                                        .min(available_size.width - new_size - 150.0)
-                                })
-                            }
+                            panel.resize_side(position, new_size);
                         }
                         PanelContainerPosition::Bottom => {
                             let new_size = current_size.height
@@ -315,18 +304,7 @@ pub fn panel_container_view(
                             let new_size = current_size.width
                                 - (pointer_event.current.logical_point().x
                                     - drag_start_point.x);
-                            let current_panel_size = panel_size.get_untracked();
-                            let new_size = new_size
-                                .max(150.0)
-                                .min(available_size.width - 150.0 - 150.0);
-                            if new_size != current_panel_size.right {
-                                panel_size.update(|size| {
-                                    size.right = new_size;
-                                    size.left = size
-                                        .left
-                                        .min(available_size.width - new_size - 150.0)
-                                })
-                            }
+                            panel.resize_side(position, new_size);
                         }
                     }
                 }
@@ -407,11 +385,16 @@ pub fn panel_container_view(
             }
         })
         .style(move |s| {
-            let size = panel.size.with(|s| match position {
-                PanelContainerPosition::Left => s.left,
-                PanelContainerPosition::Bottom => s.bottom,
-                PanelContainerPosition::Right => s.right,
-            });
+            // A side that is not shown is hidden below, whatever its width.
+            let size = match position {
+                PanelContainerPosition::Left => {
+                    panel.columns.get().left.unwrap_or_default()
+                }
+                PanelContainerPosition::Bottom => panel.size.with(|s| s.bottom),
+                PanelContainerPosition::Right => {
+                    panel.columns.get().right.unwrap_or_default()
+                }
+            };
             let is_maximized = panel.panel_bottom_maximized(true);
             let config = config.get();
             s.apply_if(!panel.is_container_shown(&position, true), |s| s.hide())
@@ -425,12 +408,14 @@ pub fn panel_container_view(
                 .apply_if(position == PanelContainerPosition::Left, |s| {
                     s.border_right(1.0)
                         .width(size as f32)
+                        .flex_shrink(0.0f32)
                         .height_full()
                         .background(config.color(LapceColor::PANEL_BACKGROUND))
                 })
                 .apply_if(position == PanelContainerPosition::Right, |s| {
                     s.border_left(1.0)
                         .width(size as f32)
+                        .flex_shrink(0.0f32)
                         .height_full()
                         .background(config.color(LapceColor::PANEL_BACKGROUND))
                 })
@@ -496,10 +481,6 @@ fn panel_view(
                 }
                 PanelKind::Implementation => {
                     implementation_panel(window_tab_data.clone(), position)
-                        .into_any()
-                }
-                PanelKind::Agent => {
-                    super::agent_view::agent_panel(window_tab_data.clone(), position)
                         .into_any()
                 }
             };
@@ -644,6 +625,7 @@ fn panel_picker(
                 |s| s.hide(),
             )
             .apply_if(is_bottom, |s| s.flex_col())
+            .apply_if(!is_bottom, |s| s.flex_wrap(FlexWrap::Wrap))
             .apply_if(is_bottom && is_first, |s| s.border_right(1.0))
             .apply_if(is_bottom && !is_first, |s| s.border_left(1.0))
             .apply_if(!is_bottom && is_first, |s| s.border_bottom(1.0))
