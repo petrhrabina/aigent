@@ -16,7 +16,7 @@ use floem::{
     views::{Button, Decorators, Label, Stack},
 };
 use settings::{LapceConfig, color::LapceColor};
-use ui::focus_target::navigable;
+use ui::{focus_target::navigable, widgets::Does};
 
 use crate::model::{Outcome, Place, Workflows};
 
@@ -76,7 +76,7 @@ pub(super) fn error(text: String, config: Config) -> Label {
     })
 }
 
-/// A button. `name` is what assistive technology calls it.
+/// A button. `name` is what assistive technology calls it and what its tooltip says.
 pub(super) fn text_button(
     text: impl IntoLabel,
     name: &str,
@@ -88,6 +88,7 @@ pub(super) fn text_button(
     Button::new()
         .children(text.into_label().style(|s| s.selectable(false)))
         .accessible_label(name)
+        .does(described(name), config)
         .on_click(move |_| on_click())
         .style(move |s| {
             let config = config.get();
@@ -120,6 +121,12 @@ pub(super) fn text_button(
         })
 }
 
+/// The text of a tooltip that does not change.
+fn described(text: &str) -> impl Fn() -> String + 'static + use<> {
+    let text = text.to_string();
+    move || text.clone()
+}
+
 /// A button that shows more of a list.
 pub(super) fn more_button(
     text: impl Fn() -> String + 'static,
@@ -132,7 +139,7 @@ pub(super) fn more_button(
     let name = text.clone();
     let button = text_button(
         move || text(),
-        "",
+        "Show more of the list",
         Emphasis::Plain,
         is_busy,
         config,
@@ -148,6 +155,7 @@ pub(super) fn more_button(
 pub(super) fn choice(
     text: impl Into<String>,
     name: &str,
+    does: &str,
     is_chosen: impl Fn() -> bool + 'static,
     config: Config,
     on_click: impl Fn() + 'static,
@@ -156,6 +164,7 @@ pub(super) fn choice(
     Button::new()
         .children(Label::new(text.into()).style(|s| s.selectable(false)))
         .accessible_label(name)
+        .does(described(does), config)
         .on_click(move |_| on_click())
         .semantics(move |node| {
             node.set_toggled(if is_chosen.get() {
@@ -198,6 +207,7 @@ pub(super) fn text_link(
     Button::new()
         .children(Label::new(text).style(|s| wrapped(s).selectable(false)))
         .accessible_label(name)
+        .does(described(name), config)
         .on_click(move |_| on_click())
         .style(move |s| {
             let config = config.get();

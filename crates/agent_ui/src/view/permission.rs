@@ -74,6 +74,7 @@ fn permission_parts(request: &PermissionRequest, cx: &Cx) -> Vec<AnyView> {
             let id = request.id;
             let cancel = text_button(
                 "Cancel",
+                "Close the question without allowing it",
                 &theme,
                 ButtonKind::Plain,
                 || false,
@@ -127,7 +128,15 @@ fn permission_button(
     } else {
         option.name.clone()
     };
-    asked_button(number, &name, &cx.theme, kind, move || {
+    let does = match option.kind {
+        PermissionOptionKind::AllowOnce => "Allow this once",
+        PermissionOptionKind::AllowAlways => "Allow this and do not ask again",
+        PermissionOptionKind::RejectOnce => "Do not allow this",
+        PermissionOptionKind::RejectAlways => "Never allow this",
+        _ => "Give this answer",
+    };
+    let does = format!("{does} (key {number})");
+    asked_button(number, &name, does, &cx.theme, kind, move || {
         data.decide(id, option_id.clone());
     })
     .into_any()

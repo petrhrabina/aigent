@@ -26,6 +26,7 @@ use floem::{
 use markdown::{Action, Document, LinkTarget};
 use markdown_view::{ActionReply, MarkdownScroll, markdown_view_with_scroll};
 use settings::{LapceConfig, color::LapceColor};
+use ui::widgets::Does;
 
 use crate::{
     alert::wrapped,
@@ -292,7 +293,9 @@ fn notice_view(
 ) -> AnyView {
     let config = common.config;
     let reload = move || reloads.update(|reloads| *reloads += 1);
-    let again = move || text_button("Try Again", reload, config).into_any();
+    let again = move || {
+        text_button("Try Again", "Load the page again", reload, config).into_any()
+    };
     match notice {
         Notice::Nothing => Stack::new().style(|s| s.hide()).into_any(),
         Notice::Loading => message(
@@ -308,6 +311,7 @@ fn notice_view(
                     vec![
                         text_button(
                             "Open Settings File",
+                            "Open the file where the bridge is set up",
                             move || {
                                 command.send(LapceWorkbenchCommand::OpenSettingsFile)
                             },
@@ -319,7 +323,13 @@ fn notice_view(
                 _ => vec![again()],
             };
             buttons.push(
-                text_button("Open Source", open_page_source, config).into_any(),
+                text_button(
+                    "Open Source",
+                    "Open the file the page is made from",
+                    open_page_source,
+                    config,
+                )
+                .into_any(),
             );
             message(trouble.title(), trouble.advice(), buttons, config)
         }
@@ -425,6 +435,7 @@ fn message(
 
 pub(crate) fn text_button(
     label: &'static str,
+    does: &'static str,
     on_click: impl Fn() + 'static,
     config: ReadSignal<Arc<LapceConfig>>,
 ) -> impl View {
@@ -434,6 +445,7 @@ pub(crate) fn text_button(
             node.set_role(Role::Button);
             node.set_label(label);
         })
+        .does(move || does, config)
         .style(move |s| {
             let config = config.get();
             s.padding_horiz(10.0)

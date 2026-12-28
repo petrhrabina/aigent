@@ -207,6 +207,7 @@ fn header(panel: &WorkflowsPanel) -> impl View + use<> {
         choice(
             name,
             name,
+            &format!("Show {}", name.to_lowercase()),
             move || current.get() == shown,
             config,
             move || workflows.show(shown),

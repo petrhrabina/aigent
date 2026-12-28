@@ -22,7 +22,9 @@ use keypress::{
 };
 use settings::{LapceConfig, color::LapceColor};
 use ui::{
-    focus_target::navigable, keyed_stack::keyed_stack, widgets::tooltip_label,
+    focus_target::navigable,
+    keyed_stack::keyed_stack,
+    widgets::{Does, tooltip_label},
 };
 
 #[derive(Clone)]
@@ -428,6 +430,7 @@ fn keyboard_picker_view(
                                 ))
                                         })
                                 })
+                                .does(|| "Save the shortcut", config)
                                 .on_event_stop(listener::Click, move |_, _| {
                                     let keymap = picker.keymap.get_untracked();
                                     if let Some(keymap) = keymap {
@@ -463,6 +466,10 @@ fn keyboard_picker_view(
                                 ))
                                         })
                                 })
+                                .does(
+                                    || "Close and keep the shortcut as it was",
+                                    config,
+                                )
                                 .on_event_stop(listener::Click, move |_, _| {
                                     picker.keymap.set(None);
                                 }),

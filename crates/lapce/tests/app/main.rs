@@ -32,6 +32,7 @@ mod threads_ask;
 mod threads_input;
 mod threads_runs;
 mod threads_write;
+mod tips;
 mod toggles;
 mod workflows;
 mod workflows_more;

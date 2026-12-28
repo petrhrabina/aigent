@@ -1,4 +1,35 @@
 # What `cargo xtask lint` found when a rule was added. Only gets shorter.
+button-tooltip crates/lapce/src/app.rs code_action 1
+button-tooltip crates/lapce/src/app.rs completion 1
+button-tooltip crates/lapce/src/app.rs workspace_tab_header 1
+button-tooltip crates/markdown_view/src/blocks.rs image_view 1
+button-tooltip crates/ui/src/web_link.rs web_link 1
+button-tooltip crates/ui/src/widgets.rs clickable_icon_base 1
+button-tooltip crates/workbench/src/file_explorer/view.rs file_explorer_view 1
+button-tooltip crates/workbench/src/panel/call_hierarchy_view.rs show_hierarchy_panel 1
+button-tooltip crates/workbench/src/panel/call_hierarchy_view.rs show_hierarchy_panel 2
+button-tooltip crates/workbench/src/panel/debug_view.rs breakpoints_view 1
+button-tooltip crates/workbench/src/panel/debug_view.rs breakpoints_view 2
+button-tooltip crates/workbench/src/panel/debug_view.rs debug_processes 1
+button-tooltip crates/workbench/src/panel/debug_view.rs debug_stack_frames 1
+button-tooltip crates/workbench/src/panel/debug_view.rs debug_stack_frames 2
+button-tooltip crates/workbench/src/panel/debug_view.rs variables_view 1
+button-tooltip crates/workbench/src/panel/document_symbol.rs symbol_panel 1
+button-tooltip crates/workbench/src/panel/document_symbol.rs symbol_panel 2
+button-tooltip crates/workbench/src/panel/global_search_view.rs search_result 1
+button-tooltip crates/workbench/src/panel/global_search_view.rs search_result 2
+button-tooltip crates/workbench/src/panel/implementation_view.rs common_reference_panel 1
+button-tooltip crates/workbench/src/panel/implementation_view.rs common_reference_panel 2
+button-tooltip crates/workbench/src/panel/pages_view.rs row_view 1
+button-tooltip crates/workbench/src/panel/plugin_view.rs available_view 1
+button-tooltip crates/workbench/src/panel/plugin_view.rs installed_view 1
+button-tooltip crates/workbench/src/panel/problem_view.rs file_view 1
+button-tooltip crates/workbench/src/panel/problem_view.rs related_view 1
+button-tooltip crates/workbench/src/panel/source_control_view.rs file_diffs_view 1
+button-tooltip crates/workbench/src/projects/view.rs project_row 1
+button-tooltip crates/workbench/src/projects/view.rs row 1
+button-tooltip crates/workbench/src/settings.rs dropdown_scroll 1
+button-tooltip crates/workbench/src/settings.rs settings_view 1
 module-cycle app_types panel
 module-cycle app_types panel::kind
 module-cycle editor completion_ext

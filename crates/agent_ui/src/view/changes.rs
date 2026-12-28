@@ -11,7 +11,9 @@ use super::{
     context::Cx,
     diff::counts_view,
     icons,
-    parts::{ButtonKind, button_style, card_style, icon, icon_button, text_button},
+    parts::{
+        ButtonKind, Does, button_style, card_style, icon, icon_button, text_button,
+    },
 };
 use crate::{
     changes::{Counts, FileEdit, counts},
@@ -58,6 +60,7 @@ pub(crate) fn changes_view(turn: EntryId, cx: &Cx) -> impl IntoView + use<> {
         .style(|s| s.flex_col().width_full().min_width(0.0));
     let rest = text_button(
         &format!("Show {more} More"),
+        "Show all changed files",
         &theme,
         ButtonKind::Ghost,
         || false,
@@ -93,12 +96,14 @@ fn file_row(
             .text_ellipsis()
     });
     let open_diff = cx.open_diff.clone();
+    let named = name.clone();
     let thread = cx.data.active.get_untracked();
     let changed = file.path.clone();
     let style_theme = theme.clone();
     let line = Button::new()
         .children((drawing, text, counts_view(counts, &theme)))
         .accessible_label(format!("Changes of {name}"))
+        .does(move || format!("Show what has changed in {named}"), &theme)
         .on_click(move |_| {
             // The agent may have changed the file again since the row was made.
             let files = thread.changes_of(turn);

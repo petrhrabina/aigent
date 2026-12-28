@@ -80,17 +80,28 @@ fn send_and_stop(cx: &Cx, input: InputHandle) -> impl IntoView + use<> {
         }
     };
 
-    let button = |name, disabled: Box<dyn Fn() -> bool>| {
+    let button = |name, does: &str, disabled: Box<dyn Fn() -> bool>| {
         let action = cx.data.clone();
-        text_button(name, &theme, ButtonKind::Primary, disabled, move || {
-            action.submit();
-        })
+        text_button(
+            name,
+            does,
+            &theme,
+            ButtonKind::Primary,
+            disabled,
+            move || {
+                action.submit();
+            },
+        )
     };
-    let send = button("Send", Box::new(is_empty.clone()));
+    let send = button("Send", "Send the message", Box::new(is_empty.clone()));
     let send = wrap(send)
         .style(move |s| s.apply_if(is_working() && !has_question(), |s| s.hide()));
     // It is there only with a message to add.
-    let queue = button("Queue", Box::new(|| false));
+    let queue = button(
+        "Queue",
+        "Send the message when the agent is done",
+        Box::new(|| false),
+    );
     let queue = wrap(queue)
         .style(move |s| s.apply_if(!queues() || is_empty(), |s| s.hide()));
 
@@ -98,6 +109,7 @@ fn send_and_stop(cx: &Cx, input: InputHandle) -> impl IntoView + use<> {
         let action = cx.data.clone();
         text_button(
             "Stop",
+            "Stop what the agent does",
             &theme,
             ButtonKind::Plain,
             move || active.get().cancelling.get(),

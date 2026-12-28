@@ -3,6 +3,7 @@ use std::{
     rc::Rc,
     sync::atomic,
 };
+use ui::widgets::Does;
 
 use floem::{
     ParentView, View,
@@ -580,6 +581,7 @@ pub fn diff_show_more_section_view(diff: &DiffEditorData) -> impl View + use<> {
                         Label::new(|| "Expand All".to_string())
                             .style(|s| s.margin_left(6.0)),
                     ))
+                    .does(|| "Show all hidden lines", config)
                     .on_event_stop(listener::PointerDown, move |_, _| {})
                     .on_event_stop(listener::Click, move |_event, _| {
                         changes.update(|changes| {
@@ -606,6 +608,7 @@ pub fn diff_show_more_section_view(diff: &DiffEditorData) -> impl View + use<> {
                         Label::new(|| "Expand Up".to_string())
                             .style(|s| s.margin_left(6.0)),
                     ))
+                    .does(|| "Show 10 more lines above", config)
                     .on_event_stop(listener::PointerDown, move |_, _| {})
                     .on_event_stop(listener::Click, move |_event, _| {
                         changes.update(|changes| {
@@ -632,6 +635,7 @@ pub fn diff_show_more_section_view(diff: &DiffEditorData) -> impl View + use<> {
                         Label::new(|| "Expand Down".to_string())
                             .style(|s| s.margin_left(6.0)),
                     ))
+                    .does(|| "Show 10 more lines below", config)
                     .on_event_stop(listener::PointerDown, move |_, _| {})
                     .on_event_stop(listener::Click, move |_event, _| {
                         changes.update(|changes| {

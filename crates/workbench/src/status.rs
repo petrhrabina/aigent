@@ -27,7 +27,10 @@ use app_types::{
 use command::LapceWorkbenchCommand;
 use editor::EditorData;
 use settings::{LapceConfig, color::LapceColor, icon::LapceIcons};
-use ui::{keyed_stack::keyed_stack, widgets::clickable_icon_with_state};
+use ui::{
+    keyed_stack::keyed_stack,
+    widgets::{Does, clickable_icon_with_state},
+};
 
 pub fn status(
     window_tab_data: Rc<WindowTabData>,
@@ -126,7 +129,8 @@ pub fn status(
                             node.set_role(Role::Button);
                             node.set_label("Source Control");
                             node.set_value(branch());
-                        }),
+                        })
+                        .does(|| "Switch Branch or Tag", config),
                     {
                         let panel = panel.clone();
                         Stack::new()
@@ -188,6 +192,7 @@ pub fn status(
                                         .selectable(false)
                                 }),
                             ))
+                            .does(|| "Show Problems", config)
                             .on_event_stop(listener::Click, move |_, _| {
                                 panel.show_panel(&PanelKind::Problem);
                             })
@@ -406,6 +411,7 @@ pub fn status(
                         }
                         String::new()
                     })
+                    .does(|| "Go to Line", config)
                     .on_event_stop(
                         listener::Click,
                         move |_, _| {
@@ -421,6 +427,7 @@ pub fn status(
                             ""
                         }
                     })
+                    .does(|| "Change Line Ending", config)
                     .on_event_stop(
                         listener::Click,
                         move |_, _| {
@@ -436,6 +443,7 @@ pub fn status(
                             "unknown"
                         }
                     })
+                    .does(|| "Change Language", config)
                     .on_event_stop(
                         listener::Click,
                         move |_, _| {

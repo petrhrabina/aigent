@@ -25,7 +25,7 @@ use language::{buffer::rope_text::RopeText, mode::Mode};
 use rpc::plugin::VoltID;
 use serde::Serialize;
 use serde_json::Value;
-pub use ui::widgets::checkbox;
+pub use ui::widgets::{Does, checkbox};
 
 use crate::plugin::InstalledVoltData;
 use command::CommandExecuted;
@@ -759,6 +759,7 @@ fn settings_item_view(
                                 ))
                                 .style(|s| s.items_center()),
                         )
+                        .does(|| "Turn on or off", config)
                         .on_event_stop(listener::Click, move |_, _| {
                             checked.update(|checked| {
                                 *checked = !*checked;
@@ -992,6 +993,7 @@ fn color_section_list(
                                 let local_key = key.clone();
                                 let local_kind = kind.clone();
                                 Label::new("Reset")
+                                    .does(|| "Reset to the theme's colour", config)
                                     .on_event_stop(listener::Click, move |_, _| {
                                         LapceConfig::reset_setting(
                                             &format!("color-theme.{local_kind}"),
@@ -1279,6 +1281,7 @@ fn dropdown_view(
                 )
                 .style(|s| s.padding_right(4.0)),
         ))
+        .does(|| "Choose a value", config)
         .on_event_stop(listener::Click, move |_, _| {
             expanded.update(|expanded| {
                 *expanded = !*expanded;

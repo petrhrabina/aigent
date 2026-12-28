@@ -123,6 +123,7 @@ fn thread_view(thread: &ThreadData, cx: &Cx) -> AnyView {
 
     let jump = text_button(
         "Jump to Latest",
+        "Scroll to the end and follow what comes",
         &theme,
         ButtonKind::Plain,
         || false,

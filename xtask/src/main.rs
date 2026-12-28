@@ -4,6 +4,7 @@
 //! - `crates --timings <file>` ranks the splits that would save build time: see [`cost`].
 //! - `exports [crate]` shows which exports are used together: see [`exports`].
 
+mod buttons;
 mod cost;
 mod exports;
 mod graph;

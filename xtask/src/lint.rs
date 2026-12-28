@@ -3,6 +3,7 @@
 //! - `unused-export`: a library's `pub` is for what another crate names. `--fix` makes the rest
 //!   `pub(crate)`, and the compiler then finds what nothing uses at all.
 //! - `module-cycle`: modules that need each other cannot be split into crates.
+//! - `button-tooltip`: a button says what it does when the pointer rests on it, see [`buttons`].
 //!
 //! What was there before a rule is in `xtask/baseline.txt`. A rule fails on anything new, and a
 //! line that no longer holds is removed, so the list only gets shorter. `--bless` writes it anew.
@@ -12,9 +13,11 @@ use std::{collections::BTreeSet, fmt::Write as _, path::Path};
 use anyhow::{Context, Result};
 
 use crate::{
+    buttons,
     exports::{self, Export},
     graph,
     modules::Modules,
+    source::Source,
     workspace::Workspace,
 };
 
@@ -59,6 +62,7 @@ pub(crate) fn run(workspace: &Workspace, mode: Mode) -> Result<bool> {
                 .extend(unused.iter().map(|export| unused_export(&of.name, export)));
         }
         findings.extend(module_cycles(&of.name, &Modules::of(of)));
+        findings.extend(of.library.iter().flat_map(bare_buttons));
     }
     if mode == Mode::Fix || mode == Mode::FixAll {
         return Ok(true);
@@ -131,6 +135,26 @@ fn unused_export(of: &str, export: &Export) -> Finding {
             at.column + 1
         ),
     }
+}
+
+fn bare_buttons(source: &Source) -> Vec<Finding> {
+    let path = source.path.display();
+    let found = buttons::without_tooltip(source).into_iter();
+    found
+        .map(|bare| {
+            let at = bare.at.start();
+            Finding {
+                key: format!("button-tooltip {path} {} {}", bare.function, bare.number),
+                message: format!(
+                    "{path}:{}:{}: button-tooltip: tlačítko ve funkci „{}“ nemá tooltip. \
+                     Oprava: připoj .does(|| \"Co udělá\", …), nebo použij hotové tlačítko.",
+                    at.line,
+                    at.column + 1,
+                    bare.function
+                ),
+            }
+        })
+        .collect()
 }
 
 /// One finding for each module in a cycle: a cycle that grows names what has joined it.

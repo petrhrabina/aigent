@@ -75,8 +75,13 @@ pub(crate) fn pages_panel(
                         .color(config.get().color(LapceColor::EDITOR_DIM))
                         .apply_if(!has_failed, |s| s.hide())
                 }),
-                text_button("Try Again", move || pages.load_list(|_| {}), config)
-                    .style(move |s| s.apply_if(!has_failed, |s| s.hide())),
+                text_button(
+                    "Try Again",
+                    "Load the list of pages again",
+                    move || pages.load_list(|_| {}),
+                    config,
+                )
+                .style(move |s| s.apply_if(!has_failed, |s| s.hide())),
             ))
             .style(|s| {
                 s.flex_col()

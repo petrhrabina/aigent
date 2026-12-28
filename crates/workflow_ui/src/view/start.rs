@@ -80,9 +80,16 @@ fn open_form(panel: &WorkflowsPanel, key: &str) -> AnyView {
                         .is_some_and(|form| form.workflow.as_ref() == Some(&chosen))
                 })
             };
-            choice(workflow.name, &name, is_chosen, config, move || {
-                change(form, |form| form.workflow = Some(id.clone()));
-            })
+            choice(
+                workflow.name,
+                &name,
+                "Choose this workflow",
+                is_chosen,
+                config,
+                move || {
+                    change(form, |form| form.workflow = Some(id.clone()));
+                },
+            )
         },
     )
     .style(|s| s.flex_wrap(floem::taffy::FlexWrap::Wrap).gap(4.0));
@@ -149,6 +156,7 @@ fn open_form(panel: &WorkflowsPanel, key: &str) -> AnyView {
         choice(
             name,
             &format!("Model {name}"),
+            "Run it with this model",
             move || {
                 form.with(|form| form.as_ref().is_some_and(|f| f.model == model))
             },
@@ -160,6 +168,7 @@ fn open_form(panel: &WorkflowsPanel, key: &str) -> AnyView {
         choice(
             name,
             &format!("Effort {name}"),
+            "Run it with this effort",
             move || {
                 form.with(|form| form.as_ref().is_some_and(|f| f.effort == effort))
             },

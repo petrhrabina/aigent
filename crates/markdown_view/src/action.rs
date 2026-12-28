@@ -10,6 +10,7 @@ use markdown::Action;
 
 use crate::{
     action_state::{ActionReply, ActionState},
+    code::Does,
     ctx::Ctx,
 };
 
@@ -24,6 +25,7 @@ pub(crate) fn action_view(ctx: &Ctx, action: &Action) -> AnyView {
     let button = {
         let label = action.label.clone();
         let name = label.clone();
+        let told = action.confirm.clone().unwrap_or_else(|| label.clone());
         let action = action.clone();
         Label::new(move || match state.get() {
             ActionState::Busy => format!("{label}\u{2026}"),
@@ -74,6 +76,7 @@ pub(crate) fn action_view(ctx: &Ctx, action: &Action) -> AnyView {
                 node.set_busy();
             }
         })
+        .does(move || told.clone(), ctx)
         .debug_name("MarkdownActionButton")
     };
     let error = Label::new(move || match state.get() {

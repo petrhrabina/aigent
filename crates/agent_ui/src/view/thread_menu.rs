@@ -89,6 +89,7 @@ pub(crate) fn thread_menu(
         let data = data.clone();
         let more = text_button(
             "Show More",
+            "Show older threads",
             &theme,
             ButtonKind::Plain,
             || false,
@@ -151,6 +152,7 @@ fn row(info: ThreadInfo, cx: &Cx) -> AnyView {
         let (cwd, id) = (thread.cwd.clone(), thread.id.clone());
         text_button(
             &title,
+            format!("Open {title}"),
             &theme,
             ButtonKind::Ghost,
             || false,
@@ -171,9 +173,9 @@ fn row(info: ThreadInfo, cx: &Cx) -> AnyView {
     };
     let time = dim_label(thread_age(&thread.updated_at, Utc::now()), &theme)
         .style(|s| s.selectable(false).flex_shrink(0.0));
-    let small = |name: &str, action: Box<dyn Fn()>| {
+    let small = |name: &str, does: &str, action: Box<dyn Fn()>| {
         let dim = theme.clone();
-        text_button(name, &theme, ButtonKind::Ghost, || false, action)
+        text_button(name, does, &theme, ButtonKind::Ghost, || false, action)
             .accessible_label(format!("{name} {title}"))
             .style(move |s| {
                 let theme = dim();
@@ -185,12 +187,20 @@ fn row(info: ThreadInfo, cx: &Cx) -> AnyView {
     };
     let rename = {
         let (data, thread) = (data.clone(), thread.clone());
-        small("Rename", Box::new(move || data.start_rename(&thread)))
+        small(
+            "Rename",
+            "Give the thread another name",
+            Box::new(move || data.start_rename(&thread)),
+        )
     };
     let archive = {
         let (cwd, id) = (thread.cwd.clone(), thread.id.clone());
         let data = data.clone();
-        small("Archive", Box::new(move || data.archive_thread(&cwd, &id)))
+        small(
+            "Archive",
+            "Take the thread off the list",
+            Box::new(move || data.archive_thread(&cwd, &id)),
+        )
     };
     let about = Stack::horizontal()
         .children((time, rename, archive))

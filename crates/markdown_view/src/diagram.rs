@@ -17,7 +17,7 @@ use floem::{
 use mermaid::{CachedRender, DiagramCache, RenderOptions, RenderedDiagram};
 
 use crate::{
-    code::{copy_button, header_button_style, source_view},
+    code::{Does, copy_button, header_button_style, source_view},
     ctx::Ctx,
     inline::InlineText,
     styled::{TextKind, plain_text_view, shown_scaled},
@@ -225,6 +225,16 @@ fn header(ctx: &Ctx, shows_code: RwSignal<bool>, source: &str) -> AnyView {
                     s.color(theme.text).background(theme.inline_code_background)
                 })
             })
+            .does(
+                move || {
+                    if code {
+                        "Show the source of the diagram"
+                    } else {
+                        "Show the diagram"
+                    }
+                },
+                ctx,
+            )
             .on_click(move |_| {
                 if shows_code.get_untracked() != code {
                     shows_code.set(code);

@@ -37,7 +37,7 @@ use editor::{EditorData, first_line::keep_first_line, view::editor_view};
 use settings::{color::LapceColor, icon::LapceIcons};
 use ui::{
     keyed_stack::keyed_stack,
-    widgets::{checkbox, tooltip_label},
+    widgets::{Does, checkbox, tooltip_label},
 };
 
 pub(crate) fn source_control_panel(
@@ -215,6 +215,7 @@ pub(crate) fn source_control_panel(
                     {
                         let source_control = source_control.clone();
                         Label::new(|| "Commit".to_string())
+                            .does(|| "Commit the chosen changes", config)
                             .on_event_stop(listener::Click, move |_, _| {
                                 source_control.commit();
                             })

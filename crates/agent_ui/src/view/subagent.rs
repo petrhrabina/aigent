@@ -9,7 +9,7 @@ use floem::{
 
 use super::{
     context::{Cx, MessageKind},
-    parts::{ButtonKind, button_style, chevron, dim_label, wrap},
+    parts::{ButtonKind, Does, button_style, chevron, dim_label, folds, wrap},
 };
 use crate::{
     tool::{ToolClass, class_of, output_of},
@@ -91,6 +91,10 @@ fn prompt_view(prompt: String, cx: &Cx) -> impl IntoView + use<> {
             node.set_label("Prompt");
             node.set_expanded(is_open.get());
         })
+        .does(
+            move || folds(is_open.get_untracked(), "what the subagent was asked"),
+            &theme,
+        )
         .on_click(move |_| {
             thread.resizes(!is_open.get_untracked());
             is_open.update(|is_open| *is_open = !*is_open);

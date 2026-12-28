@@ -28,6 +28,7 @@ serde_json        = { workspace = true }
 text_util         = { workspace = true }
 tracing           = { workspace = true }
 url               = { workspace = true }
+tip = { workspace = true }
 
 [dev-dependencies]
 # Turns `test-support` on for this crate's own tests and examples, so that a

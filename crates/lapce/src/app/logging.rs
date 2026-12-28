@@ -179,10 +179,13 @@ const DEBUG_LOGGED_CRATES: [&str; 36] = [
 /// each with the reason it is not in [`DEBUG_LOGGED_CRATES`]. A workspace crate is in one of
 /// the two lists; a test checks it.
 #[cfg(test)]
-const NOT_DEBUG_LOGGED_CRATES: [(&str, &str); 1] = [(
-    "rpc",
-    "its events were at INFO before the crates were renamed: it was not among the DEBUG targets",
-)];
+const NOT_DEBUG_LOGGED_CRATES: [(&str, &str); 2] = [
+    (
+        "rpc",
+        "its events were at INFO before the crates were renamed: it was not among the DEBUG targets",
+    ),
+    ("tip", "it logs nothing"),
+];
 
 /// What goes into the log file.
 fn log_file_targets() -> Targets {

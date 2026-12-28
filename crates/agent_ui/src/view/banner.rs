@@ -17,8 +17,8 @@ use crate::thread::ThreadPhase;
 struct Banner {
     text: String,
     is_error: bool,
-    /// Name of the button that opens the thread, if one is offered.
-    button: Option<&'static str>,
+    /// The button that opens the thread, if one is offered: its name and what it does.
+    button: Option<(&'static str, &'static str)>,
 }
 
 fn banner_for(phase: ThreadPhase, is_stored: bool) -> Option<Banner> {
@@ -27,7 +27,10 @@ fn banner_for(phase: ThreadPhase, is_stored: bool) -> Option<Banner> {
         ThreadPhase::Stored => (
             "This thread was not loaded yet.".to_string(),
             false,
-            Some("Load Thread"),
+            Some((
+                "Load Thread",
+                "Load what was said and go on with the thread",
+            )),
         ),
         ThreadPhase::Opening if is_stored => {
             ("Loading the thread…".to_string(), false, None)
@@ -36,12 +39,12 @@ fn banner_for(phase: ThreadPhase, is_stored: bool) -> Option<Banner> {
         ThreadPhase::Failed { message } if is_stored => (
             format!("The thread could not be loaded: {message}"),
             true,
-            Some("Retry"),
+            Some(("Retry", "Load the thread again")),
         ),
         ThreadPhase::Failed { message } => (
             format!("The agent could not be started: {message}"),
             true,
-            Some("Retry"),
+            Some(("Retry", "Start the agent again")),
         ),
         ThreadPhase::Lost { message } => {
             (format!("{message}. Send a message to go on."), true, None)
@@ -84,11 +87,12 @@ pub(crate) fn banner(cx: &Cx) -> impl IntoView + use<> {
                     })
                     .into_any(),
             ];
-            if let Some(name) = banner.button {
+            if let Some((name, does)) = banner.button {
                 let data = data.clone();
                 views.push(
                     text_button(
                         name,
+                        does,
                         &build_theme,
                         ButtonKind::Primary,
                         || false,

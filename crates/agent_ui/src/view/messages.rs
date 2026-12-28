@@ -12,7 +12,10 @@ use super::{
     context::{Cx, MessageKind},
     icons,
     images::sent_images,
-    parts::{ButtonKind, button_style, card_style, chevron, icon_button, wrap},
+    parts::{
+        ButtonKind, Does, button_style, card_style, chevron, folds, icon_button,
+        wrap,
+    },
 };
 use crate::{
     mention,
@@ -131,6 +134,10 @@ pub(crate) fn thought_view(thought: ThoughtEntry, cx: &Cx) -> impl IntoView + us
             node.set_label("Thought");
             node.set_expanded(!collapsed.get());
         })
+        .does(
+            move || folds(!collapsed.get_untracked(), "what the agent thought"),
+            &theme,
+        )
         .on_click(move |_| {
             thread.resizes(collapsed.get_untracked());
             collapsed.update(|collapsed| *collapsed = !*collapsed);
@@ -195,6 +202,7 @@ pub(crate) fn plan_view(
             node.set_label("Plan");
             node.set_expanded(is_open.get());
         })
+        .does(move || folds(is_open.get_untracked(), "the plan"), &theme)
         .on_click(move |_| {
             thread.resizes(!is_open.get_untracked());
             is_open.update(|is_open| *is_open = !*is_open);

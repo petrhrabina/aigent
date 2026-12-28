@@ -82,7 +82,7 @@ over *two* lines
 
 ### Fenced code
 
-```rust
+```rust [src/main.rs] {2,4-5}
 /// Highlighted by its language.
 fn main() {
     let numbers = [1, 2, 3];
@@ -109,7 +109,7 @@ No language
 
 The name of the file is in brackets after the language, the lines to highlight in braces.
 
-```ts [src/main.ts] {2,4-5}
+```ts
 const width = 1;
 const height = 2;
 

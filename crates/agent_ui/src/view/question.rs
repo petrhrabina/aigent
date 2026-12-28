@@ -10,7 +10,7 @@ use floem::{
 
 use super::{
     context::{Cx, MessageKind},
-    parts::{ButtonKind, button_style, card_style, dim_label, text_button},
+    parts::{ButtonKind, Does, button_style, card_style, dim_label, text_button},
 };
 use crate::question::{QuestionData, QuestionState};
 
@@ -102,6 +102,7 @@ fn tabs(question: &QuestionData, cx: &Cx) -> impl IntoView + use<> {
                 node.set_label(name.as_str());
                 node.set_selected(current.get() == at);
             })
+            .does(move || format!("Show question {}", at + 1), &cx.theme)
             .on_click(move |_| current.set(at))
             .style(move |s| {
                 let theme = theme();
@@ -203,6 +204,10 @@ fn option_row(
             node.set_label(label.as_str());
             node.set_toggled(is_picked().into());
         })
+        .does(
+            move || format!("Pick this answer (key {})", number + 1),
+            &cx.theme,
+        )
         .on_click(move |_| action.pick(number))
         .style(move |s| {
             let theme = theme();
@@ -258,6 +263,7 @@ fn actions(question: &QuestionData, cx: &Cx) -> impl IntoView + use<> {
         let question = question.clone();
         text_button(
             "Submit",
+            "Send the answers to the agent",
             &cx.theme,
             ButtonKind::Primary,
             move || !complete.is_complete(),
@@ -269,6 +275,7 @@ fn actions(question: &QuestionData, cx: &Cx) -> impl IntoView + use<> {
         let id = question.id;
         text_button(
             "Cancel",
+            "Close the question without an answer",
             &cx.theme,
             ButtonKind::Plain,
             || false,

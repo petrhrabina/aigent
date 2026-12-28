@@ -51,6 +51,7 @@ pub(crate) fn queue(cx: &Cx) -> impl IntoView + use<> {
         let data = cx.data.clone();
         let button = text_button(
             "Send Queue",
+            "Send the messages that wait",
             &theme,
             ButtonKind::Plain,
             || false,
@@ -120,7 +121,7 @@ fn row(at: usize, count: usize, queued: Queued, cx: &Cx) -> AnyView {
     let small = |sign: &'static str, does: &str, action: Box<dyn Fn()>| {
         let theme = theme.clone();
         let colors = theme.clone();
-        text_button(sign, &theme, ButtonKind::Ghost, || false, action)
+        text_button(sign, does, &theme, ButtonKind::Ghost, || false, action)
             .accessible_label(format!("{does} {name}"))
             .style(move |s| {
                 let theme = colors();

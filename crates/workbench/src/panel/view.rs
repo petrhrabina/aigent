@@ -37,7 +37,7 @@ use settings::{LapceConfig, color::LapceColor, icon::LapceIcons};
 use ui::{
     focus_target::{FocusTarget, focus_target_view, page_focus_scope},
     keyed_stack::keyed_stack,
-    widgets::{clickable_icon_base, clickable_icon_with_state},
+    widgets::{Does, clickable_icon_base, clickable_icon_with_state},
 };
 use workflow_ui::workflows_panel;
 
@@ -73,6 +73,16 @@ pub(crate) fn foldable_panel_section(
                     .cursor(CursorStyle::Pointer)
                     .background(config.get().color(LapceColor::EDITOR_BACKGROUND))
             })
+            .does(
+                move || {
+                    if open.get_untracked() {
+                        "Hide this section"
+                    } else {
+                        "Show this section"
+                    }
+                },
+                config,
+            )
             .on_event_stop(listener::Click, move |_, _| {
                 open.update(|open| *open = !*open);
             }),
