@@ -19,6 +19,7 @@ mod line_errors;
 mod markdown_preview;
 mod terminal;
 mod tests;
+mod workflows;
 mod wrapped;
 
 use std::{

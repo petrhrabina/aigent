@@ -1,0 +1,18 @@
+{
+  "method": "workflow/taskChanged",
+  "kind": "notification",
+  "from": "bridge",
+  "params": {
+    "task": {
+      "key": "SHOP-13",
+      "title": "Add a filter",
+      "state": "New",
+      "route": "/tasks/SHOP-13",
+      "preparation": {
+        "state": "failed",
+        "at": "2026-07-01T08:55:00.000Z",
+        "error": "The merge request does not exist"
+      }
+    }
+  }
+}

@@ -155,20 +155,40 @@ A run lives in the server of Builders and outlives the window. The bridge connec
 | `workflow/list` | `{}` | `{ workflows: [{ id, name, needsPreparation }] }` |
 | `workflow/runs` | `{ task?, limit?, cursor? }` | `{ runs: Run[], nextCursor? }`, newest first, archived ones too |
 | `workflow/run` | `{ run }` | `{ run: Run, steps: Step[] }` |
-| `workflow/prepare` | `{ task }` | `{}` |
+| `workflow/prepare` | `{ task }` | `{}` when the preparation has ended, an error when it failed |
 | `workflow/start` | `{ workflow, task, model?, effort? }` | `{ run: Run }` |
-| `workflow/cancel` | `{ run }` | `{}` |
+| `workflow/cancel` | `{ run }` | `{}` when the run has ended |
 | `workflow/archive` | `{ run }` | `{}` |
+| `workflow/archiveTask` | `{ task }` | `{}`; the task leaves the board |
+| `workflow/board` | `{ action: "sync" }` | `{}` when the board has been read anew |
 | `workflow/drafts` | `{ run }` | `{ drafts: Draft[] }` |
 | `workflow/approveDraft` | `{ run, draft, approved, message? }` | `{ draft: Draft }` |
-| `workflow/sendDrafts` | `{ run }` | `{ sent }`, the number of drafts sent; writes to the outside world |
+| `workflow/sendDrafts` | `{ run, count? }` | `{ sent }`, the number of drafts sent; writes to the outside world |
 
-- Notification `workflow/changed` `{ run: Run, step?: Step }`.
-- `Task` is `{ key, title, state, url?, route }`, `route` is its page.
-- `Run` is `{ id, workflow, task, state, startedAt, finishedAt?, costUsd?, route, error? }`. `state` is
-  `running`, `done`, `failed`, `cancelled` or `interrupted`.
+Notifications from the bridge:
+
+| Method | Parameters | When |
+| --- | --- | --- |
+| `workflow/changed` | `{ run: Run, step?: Step }` | A run or its step went on, a run was archived, a draft changed |
+| `workflow/taskChanged` | `{ task: Task }` | A task is different, for example its preparation |
+| `workflow/connection` | `{ connected, message? }` | After the first attempt to reach the server of Builders, and then on each change. `message` says what to do |
+
+- `Task` is `{ key, title, state, url?, route, preparation, mergeRequest? }`, `route` is its page.
+- `preparation` is `{ state, at?, error? }`, `state` is `none`, `running`, `ready` or `failed`. `at` is
+  the start of a running one, otherwise the end of the last. `error` is also with `none` when a
+  finished preparation does not count any more.
+- `mergeRequest` is `{ url, state }`, `state` is `open`, `draft`, `merged` or `closed`.
+- `Run` is `{ id, workflow, task, state, startedAt, finishedAt?, archivedAt?, costUsd?, route, error? }`.
+  `id` is opaque text. `state` is `running`, `done`, `failed`, `cancelled` or `interrupted`. A run
+  without `archivedAt` stands in the way of a new run of the same workflow and task.
 - `Step` is `{ id, name, state, startedAt?, finishedAt?, costUsd?, error? }`, `state` is also `waiting`.
-- `Draft` is `{ id, title, message, approved, sentAt? }`.
+- `Draft` is `{ id, title, message, file?, line?, approved, sentAt? }`, `file` is a path from the root
+  of the repository.
+- `model` of `workflow/start` is `haiku`, `sonnet` or `opus`, `effort` is `low`, `medium`, `high`,
+  `xhigh` or `max`. Without them each step of the workflow has its own.
+- An empty `message` of `workflow/approveDraft` brings back the text of the agent.
+- `count` of `workflow/sendDrafts` is the number the user confirmed. When there are more or fewer
+  approved drafts by then, nothing is sent.
 
 ## In Aigent
 

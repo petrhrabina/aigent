@@ -19,6 +19,7 @@ pub enum PanelKind {
     DocumentSymbol,
     References,
     Implementation,
+    Workflows,
 }
 
 impl PanelKind {
@@ -36,6 +37,7 @@ impl PanelKind {
             PanelKind::DocumentSymbol => "Document Symbol",
             PanelKind::References => "References",
             PanelKind::Implementation => "Implementation",
+            PanelKind::Workflows => "Workflows",
         }
     }
 
@@ -52,6 +54,7 @@ impl PanelKind {
             PanelKind::DocumentSymbol => LapceIcons::DOCUMENT_SYMBOL,
             PanelKind::References => LapceIcons::REFERENCES,
             PanelKind::Implementation => LapceIcons::IMPLEMENTATION,
+            PanelKind::Workflows => LapceIcons::WORKFLOWS,
         }
     }
 
@@ -79,7 +82,8 @@ impl PanelKind {
             | PanelKind::CallHierarchy
             | PanelKind::DocumentSymbol
             | PanelKind::References
-            | PanelKind::Implementation => PanelPosition::RightTop,
+            | PanelKind::Implementation
+            | PanelKind::Workflows => PanelPosition::RightTop,
         }
     }
 }
