@@ -59,6 +59,36 @@ impl BridgeData {
         params: &M,
         done: impl FnOnce(Result<M::Result, RpcError>) + 'static,
     ) {
+        let params = match serde_json::to_value(params) {
+            Ok(params) => params,
+            Err(err) => {
+                tracing::error!("bridge: `{}` cannot be sent: {err}", M::NAME);
+                return done(Err(RpcError::new(
+                    RpcError::INVALID_MESSAGE,
+                    err.to_string(),
+                )));
+            }
+        };
+        self.request_by_name(M::NAME, params, move |result| {
+            done(result.and_then(|value| {
+                M::Result::deserialize(&value).map_err(|err| {
+                    tracing::warn!("bridge: the answer to `{}`: {err}", M::NAME);
+                    RpcError::new(
+                        RpcError::INVALID_MESSAGE,
+                        format!("unexpected answer to `{}`: {err}", M::NAME),
+                    )
+                })
+            }))
+        });
+    }
+
+    /// [`Self::request`] for a method that comes as data, as in an action of a page.
+    pub(crate) fn request_by_name(
+        &self,
+        method: &str,
+        params: Value,
+        done: impl FnOnce(Result<Value, RpcError>) + 'static,
+    ) {
         // The command is a setting, so it is read here: the proxy, which may run on another
         // machine, has no settings.
         let command = self.common.config.get_untracked().bridge.bridge_command();
@@ -70,26 +100,10 @@ impl BridgeData {
         };
         let id = self.last_id.get() + 1;
         self.last_id.set(id);
-        let request = match Request::new(id, params) {
-            Ok(request) => request,
-            Err(err) => {
-                tracing::error!("bridge: `{}` cannot be sent: {err}", M::NAME);
-                return done(Err(RpcError::new(
-                    RpcError::INVALID_MESSAGE,
-                    err.to_string(),
-                )));
-            }
-        };
-        let done = move |result: Result<Value, RpcError>| {
-            done(result.and_then(|value| {
-                M::Result::deserialize(&value).map_err(|err| {
-                    tracing::warn!("bridge: the answer to `{}`: {err}", M::NAME);
-                    RpcError::new(
-                        RpcError::INVALID_MESSAGE,
-                        format!("unexpected answer to `{}`: {err}", M::NAME),
-                    )
-                })
-            }))
+        let request = Request {
+            id,
+            method: method.to_string(),
+            params,
         };
         self.waiting.borrow_mut().insert(id, Box::new(done));
         self.common.proxy.bridge_request(command, request);

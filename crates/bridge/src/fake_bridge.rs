@@ -12,18 +12,22 @@
 //!
 //! Arguments: `--protocol N` is the version it says it speaks, `--exit CODE` makes it exit when
 //! it is asked to initialize. The answer to `initialize` has the workspace it was given as
-//! the version of the server.
+//! the version of the server. `--services A,B` are the services it offers instead of all.
+//! `--workflow FOLDER` gives the service `workflow` a state, see
+//! [`fake_workflow`](crate::fake_workflow).
 //!
 //! When its input ends it writes [`EXIT_MARKER_TEXT`] to the file named by the environment
 //! variable [`EXIT_MARKER_ENV`], so that a test can tell it was asked to stop and not killed.
 
 use std::{
     collections::BTreeMap,
-    io::{BufRead, Stdin, Write, stdin, stdout},
+    io::{BufRead, Stdin, stdin},
     path::Path,
 };
 
 use serde_json::{Value, json};
+
+use crate::fake_workflow::{World, write};
 
 /// Environment variable with the path of the file written when the input ends.
 pub const EXIT_MARKER_ENV: &str = "FAKE_BRIDGE_EXIT_MARKER";
@@ -49,6 +53,8 @@ struct Fake {
     examples: BTreeMap<String, Value>,
     protocol: u32,
     exit: Option<i32>,
+    services: Vec<String>,
+    workflow: Option<World>,
     input: Stdin,
 }
 
@@ -58,6 +64,8 @@ impl Fake {
             examples: examples(),
             protocol: crate::PROTOCOL_VERSION,
             exit: None,
+            services: ["agent", "docs", "workflow"].map(str::to_string).into(),
+            workflow: None,
             input: stdin(),
         };
         let mut args = args.into_iter();
@@ -66,6 +74,12 @@ impl Fake {
             match arg.as_str() {
                 "--protocol" => fake.protocol = value.parse().expect("a version"),
                 "--exit" => fake.exit = Some(value.parse().expect("a code")),
+                "--services" => {
+                    fake.services = value.split(',').map(str::to_string).collect();
+                }
+                "--workflow" => {
+                    fake.workflow = Some(World::new(value.into(), &fake.examples));
+                }
                 other => panic!("unknown argument {other}"),
             }
         }
@@ -79,17 +93,19 @@ impl Fake {
         (read > 0).then(|| serde_json::from_str(&line).expect("a message"))
     }
 
-    fn write(&self, mut message: Value) {
-        message["jsonrpc"] = json!("2.0");
-        let mut out = stdout().lock();
-        writeln!(out, "{message}").expect("write");
-        out.flush().expect("flush");
-    }
-
     /// Answers a request; the error is the code to exit with.
     fn answer(&self, request: &Value) -> Result<(), i32> {
         let id = &request["id"];
         let method = request["method"].as_str().unwrap_or_default();
+        if let Some(world) = &self.workflow
+            && let Some(answer) = world.answer(method, &request["params"])
+        {
+            write(match answer {
+                Ok(result) => json!({"id": id, "result": result}),
+                Err(error) => json!({"id": id, "error": error}),
+            });
+            return Ok(());
+        }
         let result = match request["params"]["thread"].as_str().unwrap_or_default() {
             _ if method == "initialize" => {
                 if let Some(code) = self.exit {
@@ -101,7 +117,7 @@ impl Fake {
                         "name": "Fake bridge",
                         "version": request["params"]["workspace"],
                     },
-                    "services": ["agent", "docs", "workflow"],
+                    "services": self.services,
                 }))
             }
             "+notify" => {
@@ -110,7 +126,7 @@ impl Fake {
             }
             "+ask" => {
                 let ask = &self.examples["agent.permission.json"];
-                self.write(json!({
+                write(json!({
                     "id": "ask", "method": ask["method"], "params": ask["params"],
                 }));
                 self.read()
@@ -120,7 +136,7 @@ impl Fake {
                 None => self.example(method),
             },
         };
-        self.write(match result {
+        write(match result {
             Some(result) => json!({"id": id, "result": result}),
             None => json!({
                 "id": id,
@@ -139,10 +155,10 @@ impl Fake {
     }
 
     fn notify(&self) {
-        self.write(json!({"method": "agent/unheardOf", "params": {}}));
+        write(json!({"method": "agent/unheardOf", "params": {}}));
         for example in self.examples.values() {
             if example["kind"] == "notification" {
-                self.write(json!({
+                write(json!({
                     "method": example["method"], "params": example["params"],
                 }));
             }
