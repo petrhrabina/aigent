@@ -17,14 +17,16 @@ const SERVER_TAB: &str = "Tab \"Server\"";
 const STORAGE_TAB: &str = "Tab \"Storage\"";
 
 /// A project with pages, and the file the fake bridge answers from.
-struct Project {
-    fixture: Fixture,
+pub struct Project {
+    pub fixture: Fixture,
     docs: PathBuf,
-    log: PathBuf,
-    answers: Value,
+    pub log: PathBuf,
+    pub answers: Value,
+    /// Pages beside those every project has.
+    pub more: Vec<Value>,
 }
 
-fn page(fixture: &Fixture, route: &str, title: &str, blocks: Value) -> Value {
+pub fn page(fixture: &Fixture, route: &str, title: &str, blocks: Value) -> Value {
     json!({
         "route": route,
         "title": title,
@@ -39,12 +41,12 @@ fn source(fixture: &Fixture, route: &str) -> PathBuf {
     fixture.workspace().join(format!("assets/docs{route}.mdx"))
 }
 
-fn text(text: &str) -> Value {
+pub fn text(text: &str) -> Value {
     json!({"type": "markdown", "text": text})
 }
 
 /// The blocks of the page `/server`, long enough to scroll, with `ports` as its last section.
-fn server_blocks(ports: &str) -> Value {
+pub fn server_blocks(ports: &str) -> Value {
     let filler = |name: &str| {
         let lines: String =
             (1..=40).map(|n| format!("{name} line {n}.\n\n")).collect();
@@ -61,7 +63,7 @@ fn server_blocks(ports: &str) -> Value {
 }
 
 impl Project {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self::with_services("agent,docs,workflow")
     }
 
@@ -84,18 +86,19 @@ impl Project {
             docs,
             log,
             answers: json!({}),
+            more: Vec::new(),
         };
         let server = project.server(server_blocks("The port is 80."));
         project.write(server);
         project
     }
 
-    fn server(&self, blocks: Value) -> Value {
+    pub fn server(&self, blocks: Value) -> Value {
         page(&self.fixture, "/server", "Server", blocks)
     }
 
     /// Writes the pages with this one for `/server`.
-    fn write(&self, server: Value) {
+    pub fn write(&self, server: Value) {
         let storage = page(
             &self.fixture,
             "/server/storage",
@@ -132,18 +135,23 @@ impl Project {
                 Some("/tasks/[key]"),
             )
         }));
-        let docs = json!({
-            "pages": pages,
+        let mut docs = json!({
             "render": {
                 "/server": {"humans": server},
                 "/server/storage": {"humans": storage, "agents": for_agents},
             },
             "answers": self.answers,
         });
+        for page in &self.more {
+            let route = page["route"].as_str().unwrap();
+            pages.push(info(route, page["title"].as_str().unwrap(), None));
+            docs["render"][route] = json!({"humans": page});
+        }
+        docs["pages"] = pages.into();
         std::fs::write(&self.docs, docs.to_string()).unwrap();
     }
 
-    fn start(&self) -> Lapce {
+    pub fn start(&self) -> Lapce {
         let mut lapce = Lapce::start(self.fixture.clone());
         lapce.settle();
         // Room for the page.
@@ -155,7 +163,7 @@ impl Project {
     }
 
     /// How many requests of `method` have come.
-    fn requests(&self, method: &str) -> usize {
+    pub fn requests(&self, method: &str) -> usize {
         let log = std::fs::read_to_string(&self.log).unwrap_or_default();
         log.lines()
             .filter(|line| line.contains(&format!("\"method\":\"{method}\"")))
@@ -164,7 +172,7 @@ impl Project {
 }
 
 /// Opens a page from the palette by what is typed.
-fn open_page(lapce: &mut Lapce, typed: &str) {
+pub fn open_page(lapce: &mut Lapce, typed: &str) {
     lapce.run_command("Open Page");
     lapce.wait_for("the pages in the palette", |o| {
         o.contains("Storage, /server/storage")

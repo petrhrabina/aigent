@@ -19,7 +19,10 @@ mod layout;
 mod line_errors;
 mod markdown_preview;
 mod pages;
+mod pages_more;
 mod projects;
+mod projects_more;
+mod reach;
 mod terminal;
 mod tests;
 mod threads;
@@ -28,6 +31,7 @@ mod threads_input;
 mod threads_runs;
 mod threads_write;
 mod workflows;
+mod workflows_more;
 mod wrapped;
 
 use std::{

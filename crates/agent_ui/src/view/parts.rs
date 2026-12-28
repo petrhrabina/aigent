@@ -50,6 +50,8 @@ pub(crate) fn button_style(
     let border = theme.border;
     let plain = theme.button_background;
     s.set_disabled(disabled)
+        .outline_color(theme.accent)
+        .focus_visible(|s| s.outline(2.0))
         .padding_horiz(10.0)
         .padding_vert(4.0)
         .border_radius(6.0)

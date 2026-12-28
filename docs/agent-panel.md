@@ -104,6 +104,8 @@ the focus, such as "Agent: Stop", the message has the keys again.
 - In the message: Enter sends it, Shift+Enter breaks the line, Escape stops the turn that runs.
   Shift+Enter is the keymap `insert_new_line` with `when = "agent_focus"`; the condition
   `agent_focus` can be used for your own keymaps.
+- Tab goes from the message through the buttons of the column and back; Enter or Space presses the one
+  it is at, and what is written goes to the message again.
 - Each thread has its own message, place in the transcript and state. The list says which ones work,
   wait for the user, have failed or ended unseen, and has the buttons to rename and archive one.
 - When the agent asks for a permission, the buttons or the digits before their names decide. The

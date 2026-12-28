@@ -3,7 +3,10 @@
 //!
 //! The test and the world meet in a folder. What the test appends to the file [`TELL`], a
 //! notification on each line, the bridge sends; one about the connection also decides whether
-//! requests are answered. Each request of the service is appended to the file [`ASKED`].
+//! requests are answered. Each request of the service is appended to the file [`ASKED`]. The file
+//! [`ANSWERS`], if there is one, has answers that go before those of the world by their method:
+//! `{"result": ..}`, `{"error": ..}`, `"exit"`, which ends the whole bridge, or `"wait"`, which is
+//! answered once the file says something else.
 
 use std::{
     collections::BTreeMap,
@@ -23,6 +26,9 @@ use crate::fake_bridge::output::write;
 pub const TELL: &str = "tell";
 /// The requests, written by the bridge.
 pub const ASKED: &str = "asked";
+
+/// The answers of the test, written by it.
+pub const ANSWERS: &str = "answers";
 
 struct State {
     connected: bool,
@@ -100,6 +106,25 @@ impl World {
         Self { folder, state }
     }
 
+    /// The answer the test has given for `method`.
+    fn given(&self, method: &str) -> Option<Result<Value, Value>> {
+        loop {
+            let text = fs::read_to_string(self.folder.join(ANSWERS)).ok()?;
+            // It can be half written.
+            let answers =
+                serde_json::from_str::<Value>(&text).unwrap_or(json!(null));
+            let answer = &answers[method];
+            if *answer == "exit" {
+                std::process::exit(3);
+            }
+            if !answers.is_null() && *answer != "wait" {
+                let given = |of: &str| answer.get(of).cloned();
+                return given("result").map(Ok).or(given("error").map(Err));
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// The result or the error of a request, `None` for what the examples answer.
     pub(crate) fn answer(
         &self,
@@ -117,6 +142,9 @@ impl World {
         let line = json!({ "method": method, "params": params });
         writeln!(asked, "{line}").expect("write the request");
 
+        if let Some(answer) = self.given(method) {
+            return Some(answer);
+        }
         let mut state = lock(&self.state);
         if !state.connected {
             return Some(Err(json!({
@@ -132,7 +160,15 @@ impl World {
                     |run: &&Value| task.is_null() || run["task"] == *task;
                 let runs: Vec<&Value> =
                     state.runs.iter().filter(is_wanted).collect();
-                Ok(json!({ "runs": runs }))
+                let cursor = params["cursor"].as_str();
+                let start = cursor.map_or(0, |at| at.parse().expect("a cursor"));
+                let limit = params["limit"].as_u64().unwrap_or(100) as usize;
+                let end = (start + limit).min(runs.len());
+                let mut page = json!({ "runs": runs[start.min(end)..end] });
+                if end < runs.len() {
+                    page["nextCursor"] = json!(end.to_string());
+                }
+                Ok(page)
             }
             "workflow/run" => match state.run(&params["run"]) {
                 Some(run) => {

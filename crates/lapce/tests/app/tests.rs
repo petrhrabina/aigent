@@ -295,6 +295,142 @@ pub const ALL: &[Test] = &[
         threads_input::a_link_of_a_message_opens_its_file,
     ),
     Test::headless_only(
+        "layout_tab_reaches_every_button_of_the_agent_and_of_the_workflows",
+        crate::reach::tab_reaches_every_button_of_the_agent_and_of_the_workflows,
+    ),
+    Test::headless_only(
+        "layout_threads_are_switched_and_answered_with_keys_alone",
+        crate::reach::threads_are_switched_and_answered_with_keys_alone,
+    ),
+    Test::headless_only(
+        "layout_a_run_is_started_and_stopped_with_keys_alone",
+        crate::reach::a_run_is_started_and_stopped_with_keys_alone,
+    ),
+    Test::headless_only(
+        "layout_nothing_is_cut_or_covered_at_any_width",
+        crate::reach::nothing_is_cut_or_covered_at_any_width,
+    ),
+    Test::headless_only(
+        "layout_nothing_is_cut_or_covered_in_a_light_theme_with_larger_text",
+        crate::reach::nothing_is_cut_or_covered_in_a_light_theme_with_larger_text,
+    ),
+    Test::headless_only(
+        "layout_every_control_has_a_name",
+        crate::reach::every_control_has_a_name,
+    ),
+    Test::headless_only(
+        "pages_a_bar_chart_tells_its_values_where_it_is_pointed_at",
+        crate::pages_more::a_bar_chart_tells_its_values_where_it_is_pointed_at,
+    ),
+    Test::headless_only(
+        "pages_a_line_chart_tells_its_values_where_it_is_pointed_at",
+        crate::pages_more::a_line_chart_tells_its_values_where_it_is_pointed_at,
+    ),
+    Test::headless_only(
+        "pages_tables_trees_and_sections_are_shown",
+        crate::pages_more::tables_trees_and_sections_are_shown,
+    ),
+    Test::headless_only(
+        "pages_a_route_with_special_letters_is_linked_and_opened",
+        crate::pages_more::a_route_with_special_letters_is_linked_and_opened,
+    ),
+    Test::headless_only(
+        "pages_the_metadata_are_folded_for_people_and_a_table_for_agents",
+        crate::pages_more::the_metadata_are_folded_for_people_and_a_table_for_agents,
+    ),
+    Test::headless_only(
+        "pages_a_tab_keeps_for_whom_it_shows_pages",
+        crate::pages_more::a_tab_keeps_for_whom_it_shows_pages,
+    ),
+    Test::headless_only(
+        "pages_a_page_that_is_removed_says_so_and_comes_back",
+        crate::pages_more::a_page_that_is_removed_says_so_and_comes_back,
+    ),
+    Test::headless_only(
+        "pages_a_change_above_what_is_read_moves_nothing",
+        crate::pages_more::a_change_above_what_is_read_moves_nothing,
+    ),
+    Test::headless_only(
+        "pages_one_of_hundreds_of_pages_is_found_and_opened_from_the_panel",
+        crate::pages_more::one_of_hundreds_of_pages_is_found_and_opened_from_the_panel,
+    ),
+    Test::headless_only(
+        "pages_an_action_that_works_says_nothing_and_can_be_used_again",
+        crate::pages_more::an_action_that_works_says_nothing_and_can_be_used_again,
+    ),
+    Test::headless_only(
+        "workflows_a_question_that_is_answered_with_no_sends_nothing",
+        crate::workflows_more::a_question_that_is_answered_with_no_sends_nothing,
+    ),
+    Test::headless_only(
+        "workflows_a_refused_start_keeps_the_choice",
+        crate::workflows_more::a_refused_start_keeps_the_choice,
+    ),
+    Test::headless_only(
+        "workflows_a_run_and_a_task_are_archived",
+        crate::workflows_more::a_run_and_a_task_are_archived,
+    ),
+    Test::headless_only(
+        "workflows_the_board_is_synced_and_a_task_prepared",
+        crate::workflows_more::the_board_is_synced_and_a_task_prepared,
+    ),
+    Test::headless_only(
+        "workflows_the_history_is_read_by_pages",
+        crate::workflows_more::the_history_is_read_by_pages,
+    ),
+    Test::headless_only(
+        "workflows_each_view_of_the_board_is_read",
+        crate::workflows_more::each_view_of_the_board_is_read,
+    ),
+    Test::headless_only(
+        "workflows_a_server_that_is_not_there_at_the_start_is_told",
+        crate::workflows_more::a_server_that_is_not_there_at_the_start_is_told,
+    ),
+    Test::headless_only(
+        "workflows_a_server_that_goes_in_the_middle_of_an_action_ends_it",
+        crate::workflows_more::a_server_that_goes_in_the_middle_of_an_action_ends_it,
+    ),
+    Test::headless_only(
+        "workflows_drafts_that_have_changed_are_not_sent",
+        crate::workflows_more::drafts_that_have_changed_are_not_sent,
+    ),
+    Test::headless_only(
+        "workflows_the_bridge_that_ended_is_started_again",
+        crate::workflows_more::the_bridge_that_ended_is_started_again,
+    ),
+    Test::headless_only(
+        "projects_a_folder_that_is_not_there_is_looked_for_again",
+        crate::projects_more::a_folder_that_is_not_there_is_looked_for_again,
+    ),
+    Test::headless_only(
+        "projects_a_project_has_the_state_of_the_thread_that_needs_the_user_most",
+        crate::projects_more::a_project_has_the_state_of_the_thread_that_needs_the_user_most,
+    ),
+    Test::headless_only(
+        "projects_closing_a_tab_asks_when_an_agent_works_and_keeps_the_project",
+        crate::projects_more::closing_a_tab_asks_when_an_agent_works_and_keeps_the_project,
+    ),
+    Test::headless_only(
+        "projects_a_project_runs_in_one_window_only",
+        crate::projects_more::a_project_runs_in_one_window_only,
+    ),
+    Test::headless_only(
+        "projects_long_names_leave_the_buttons_in_the_panel",
+        crate::projects_more::long_names_leave_the_buttons_in_the_panel,
+    ),
+    Test::headless_only(
+        "projects_the_filter_finds_projects_and_folded_threads",
+        crate::projects_more::the_filter_finds_projects_and_folded_threads,
+    ),
+    Test::headless_only(
+        "projects_a_thread_started_elsewhere_is_listed_by_refresh",
+        crate::projects_more::a_thread_started_elsewhere_is_listed_by_refresh,
+    ),
+    Test::headless_only(
+        "projects_a_thread_is_opened_and_started_with_keys",
+        crate::projects_more::a_thread_is_opened_and_started_with_keys,
+    ),
+    Test::headless_only(
         "threads_a_queued_message_is_taken_back_and_left",
         crate::threads_write::a_queued_message_is_taken_back_and_left,
     ),
@@ -6074,13 +6210,13 @@ fn tab_and_enter_answer_an_alert() {
     for button in ["Save", "Don't Save", "Cancel"] {
         assert!(
             seen.iter()
-                .any(|node| node.contains(&format!("value=\"{button}\""))),
+                .any(|node| node.starts_with(&format!("Button \"{button}\""))),
             "Tab reaches {button}: {seen:?}"
         );
     }
     assert_eq!(seen[0], seen[3], "Tab wraps inside the alert: {seen:?}");
     while !focused(&lapce.snapshot())
-        .is_some_and(|node| node.contains("value=\"Don't Save\""))
+        .is_some_and(|node| node.starts_with("Button \"Don't Save\""))
     {
         lapce.press_key("Tab", &[]);
         lapce.settle();

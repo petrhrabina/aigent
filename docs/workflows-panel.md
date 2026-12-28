@@ -40,6 +40,8 @@ that repository only when the server runs at the time the bridge starts.
   error change as the bridge tells them. The time is counted each second while the panel is shown.
 - The filter takes tasks with all the words in the key, title or state. In the history it takes the
   key, the workflow and the title, among the runs that have been read.
+- Tab goes from the filter through all buttons of the panel and back, Enter or Space presses the one it
+  is at. In a question Escape is Cancel.
 - A click on the name of a task or of a run opens its page in the centre, see [pages.md](pages.md). A
   project without pages of its own, such as the repository the workflows work on, cannot show it: the
   click says so at the task or run.
@@ -76,5 +78,6 @@ saved or discarded.
 - `cargo test -p workflow_ui`: the model over a host that answers when the test says so.
 - `cargo test -p lapce --features test-support --test app -- workflows_`: the panel in the headless
   app. The fake bridge has a small world of runs and drafts (`bridge::fake_workflow`, argument
-  `--workflow FOLDER`): the test appends notifications to a file and reads the requests from another.
+  `--workflow FOLDER`): the test appends notifications to a file, reads the requests from another and
+  can write the answers to a third.
   Nothing is sent outside.

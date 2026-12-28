@@ -654,7 +654,7 @@ pub struct Image {
 /// their alt text, soft breaks become a space and hard breaks a newline.
 /// Footnote references contribute nothing. Useful for heading text,
 /// alt text and accessibility names.
-pub(crate) fn plain_text(inlines: &[Inline]) -> String {
+pub fn plain_text(inlines: &[Inline]) -> String {
     let mut out = String::new();
     push_plain_text(inlines, &mut out);
     out
