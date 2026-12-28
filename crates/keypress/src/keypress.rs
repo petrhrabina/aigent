@@ -1595,6 +1595,52 @@ mode = "n"
             .collect()
     }
 
+    /// Set for the child of [`the_bindings_of_the_person_are_read_again`].
+    const CHILD: &str = "LAPCE_TEST_KEYMAPS_CHILD";
+
+    #[test]
+    #[ignore = "run in a child process"]
+    fn the_bindings_of_the_profile_are_over_the_defaults() {
+        if std::env::var_os(CHILD).is_none() {
+            return;
+        }
+        let cx = Scope::new();
+        let config = settings::LapceConfig::default();
+        let mut data = KeyPressData::new(cx, &config);
+        let (save, palette) =
+            (bound(&data, "save"), bound(&data, "palette.command"));
+        assert!(!save.is_empty() && !palette.is_empty(), "the defaults");
+
+        let file = KeyPressData::file().unwrap();
+        let mine = "[[keymaps]]\nkey = \"F9\"\ncommand = \"save\"\n";
+        std::fs::write(file, mine).unwrap();
+        data.update_keymaps(&config);
+        let mut with_mine = save;
+        with_mine.push("F9".to_string());
+        assert_eq!(bound(&data, "save"), with_mine);
+        assert_eq!(bound(&data, "palette.command"), palette);
+        cx.dispose();
+    }
+
+    /// In a child, as the folder of the profile is one for the whole process.
+    #[test]
+    fn the_bindings_of_the_person_are_read_again() {
+        let profile = tempfile::tempdir().unwrap();
+        let name = "tests::the_bindings_of_the_profile_are_over_the_defaults";
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--ignored", "--nocapture"])
+            .env("LAPCE_PROFILE_DIR", profile.path())
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
     #[test]
     fn unbinding_a_command_leaves_another_on_the_same_key() {
         let cx = Scope::new();

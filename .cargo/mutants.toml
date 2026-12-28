@@ -1,0 +1,20 @@
+# `task test:mutants`: breaks the code on purpose and looks whether a test notices.
+
+test_tool = "nextest"
+profile   = "ci"
+
+# Views and what puts the application together are tested by the UI tests, a minute and a half for
+# each mutant. A mutant there would look missed only because the unit tests do not see it.
+exclude_globs = [
+  "crates/editor/**",
+  "crates/lapce/**",
+  "crates/terminal_view/**",
+  "crates/workbench/**",
+  "crates/**/view.rs",
+  "crates/**/view/**",
+  "crates/**/tests.rs",
+  "crates/**/*_tests.rs",
+]
+
+# Flags are joined by `|`, and `^` joins them the same when they are not the same flag.
+exclude_re = ["replace \\| with \\^"]

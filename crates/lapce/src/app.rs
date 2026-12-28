@@ -351,10 +351,13 @@ impl AppData {
     }
 
     fn default_window_config(&self) -> WindowConfig {
-        WindowConfig::default()
+        let config = WindowConfig::default()
             .apply_default_theme(false)
             .title("Aigent")
-            .show_titlebar(false)
+            .show_titlebar(false);
+        #[cfg(feature = "automation")]
+        let config = config.window_level(automated_window_level());
+        config
     }
 
     pub fn new_window(&self, folder: Option<PathBuf>) {
@@ -4072,6 +4075,22 @@ pub(crate) fn set_start_flags(offline: bool, disable_plugins: bool) {
     }
 }
 
+/// Set by `--automation`.
+#[cfg(feature = "automation")]
+static IS_AUTOMATED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Under `--automation` a window is below those of other programs, so that tests do not cover what
+/// the person works in.
+#[cfg(feature = "automation")]
+fn automated_window_level() -> floem::window::WindowLevel {
+    if IS_AUTOMATED.load(std::sync::atomic::Ordering::Relaxed) {
+        floem::window::WindowLevel::AlwaysOnBottom
+    } else {
+        floem::window::WindowLevel::Normal
+    }
+}
+
 /// Registers the fonts Lapce ships, so text renders the same whatever the system has.
 pub(crate) fn register_vendored_fonts() {
     #[cfg(feature = "vendored-fonts")]
@@ -4247,6 +4266,8 @@ pub fn launch() {
         }
     }
 
+    #[cfg(feature = "automation")]
+    IS_AUTOMATED.store(cli.automation, std::sync::atomic::Ordering::Relaxed);
     #[cfg(feature = "automation")]
     let _automation = cli.automation.then(start_automation);
 

@@ -1390,3 +1390,116 @@ fn front_matter_has_entries() {
     assert_eq!(metadata.entries.len(), 2);
     assert_eq!(metadata.entries[0].key, "title");
 }
+
+/// The parser never came back from it, and the preview with it. Found by [`properties`].
+#[test]
+fn a_rule_with_a_space_before_it_is_not_parsed_forever() {
+    for source in [
+        " ---\nword\n---",
+        " ---\na: 1\n---\ntext",
+        "- a\n\n ---\n$\n---",
+    ] {
+        let (done, is_done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            parse_checked(source);
+            let _ = done.send(());
+        });
+        let waited = is_done.recv_timeout(Duration::from_secs(10));
+        assert!(waited.is_ok(), "{source:?} is parsed forever");
+    }
+}
+
+/// What holds for any document, tried on random ones. `task test:property` tries more of them.
+mod properties {
+    use proptest::{collection::vec, prelude::*, sample::select};
+
+    use super::parse_checked;
+
+    /// What Markdown is made of: the pieces meet in ways nobody would write down.
+    const PIECES: &[&str] = &[
+        "# ",
+        "## ",
+        "- ",
+        "1. ",
+        "> ",
+        "> [!NOTE]\n",
+        "```rust\n",
+        "```\n",
+        "~~~\n",
+        "| a | b |\n",
+        "|---|:-:|\n",
+        "[link](",
+        "https://a.b/",
+        ")",
+        "![",
+        "]",
+        "[^1]",
+        "[^1]: ",
+        "**",
+        "*",
+        "_",
+        "`",
+        "~~",
+        "$",
+        "$$\n",
+        "<details>\n",
+        "<summary>",
+        "</summary>\n",
+        "</details>\n",
+        "<br>",
+        "<!-- ",
+        " -->",
+        "---\n",
+        "    ",
+        "\t",
+        " ",
+        "\n",
+        "\n\n",
+        "\r\n",
+        "\\",
+        "&amp;",
+        "&",
+        "word",
+        "č",
+        "🦀",
+        "\u{0}",
+        "\u{200d}",
+    ];
+
+    proptest! {
+        #[test]
+        fn a_document_of_random_pieces_is_whole(pieces in vec(select(PIECES), 0..60)) {
+            parse_checked(&pieces.concat());
+        }
+
+        #[test]
+        fn a_document_of_random_text_is_whole(text in any::<String>()) {
+            parse_checked(&text);
+        }
+    }
+}
+
+/// Whole results, kept in `snapshots/`. After a change that is meant: `task test:snapshot:review`.
+mod snapshots {
+    use super::parse_checked;
+
+    #[test]
+    fn the_blocks_of_a_document() {
+        let source = "\
+# Title
+
+Some *text* with `code` and a [link](other.md#part).
+
+- [x] done
+- [ ] to do
+
+```ts [src/main.ts] {2,4-5}
+let a = 1;
+```
+
+> [!WARNING]
+> Mind the gap.
+";
+        insta::assert_debug_snapshot!(parse_checked(source).blocks);
+    }
+}

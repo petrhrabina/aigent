@@ -13,6 +13,8 @@ env:
 vars:
   # Stejný překlad jako v CI: profil ci, všechny cíle včetně UI testů.
   CI_BUILD: --profile ci --workspace --all-targets --features lapce/test-support
+  # Nightly překladač, ve kterém je Miri. Pevný, aby výsledek nezávisel na dni.
+  MIRI_TOOLCHAIN: nightly-2026-11-17
   # Vlastní složka pro měření překladu, aby nemazalo běžný build.
   TIMINGS_DIR: target/crates-analysis
   # Čím se podepisuje. Výchozí "-" je podpis ad hoc bez certifikátu, pro vydání zadej otisk
@@ -68,6 +70,89 @@ tasks:
       - test "$(git config --get core.hooksPath)" = .githooks
     cmd: git config core.hooksPath .githooks
 
+  setup:tools:
+    desc: Doinstaluje chybějící nástroje, které používají úlohy níže
+    summary: |
+      Nástroje v Rustu instaluje cargo-binstall jako hotové programy do ~/.cargo/bin, ostatní Homebrew.
+      Miri je součást nightly překladače {{.MIRI_TOOLCHAIN}}, běžný překlad ho nepoužívá.
+    cmds:
+      - cmd: brew install cargo-binstall
+        if: '! command -v cargo-binstall'
+      - for: [cargo-nextest, cargo-shear, cargo-deny, cargo-mutants, cargo-llvm-cov, cargo-insta, bacon]
+        cmd: cargo binstall --no-confirm {{.ITEM}}
+        if: '! command -v {{.ITEM}}'
+      - for: { matrix: { TOOL: [{ name: sccache, formula: sccache }, { name: typos, formula: typos-cli }] } }
+        cmd: brew install {{.ITEM.TOOL.formula}}
+        if: '! command -v {{.ITEM.TOOL.name}}'
+      - rustup component add rustfmt clippy rust-analyzer llvm-tools
+      - rustup toolchain install {{.MIRI_TOOLCHAIN}} --profile minimal --component miri,rust-src
+
+  watch:
+    desc: Kontroluje kód po každém uložení, dokud ho neukončíte (bacon)
+    summary: |
+      Běží v terminálu vedle editoru a ukazuje jen chyby. Klávesy: w check, c clippy, t testy, q konec.
+      Úlohy jsou v bacon.toml.
+    interactive: true
+    preconditions:
+      - sh: command -v bacon
+        msg: &setup-tools 'Chybí nástroj pro tuhle úlohu: task setup:tools'
+    cmd: bacon {{.CLI_ARGS}}
+
+  verify:quick:
+    desc: 'Úroveň 1, při práci: opraví formát a lint, pak levné kontroly a testy bez UI'
+    summary: |
+      Pouští se průběžně. Totéž pouští git hook před každým commitem a přidá testy, které selhaly v CI.
+      Mění soubory: formát a to, co umí opravit clippy.
+    cmds:
+      - task: verify:quick:fix
+      - task: verify:quick:check
+
+  verify:full:
+    desc: 'Úroveň 2, před odevzdáním: vše z úrovně 1 a všechny testy, které nic nestojí'
+    summary: |
+      Pouští se, když je implementace hotová. Teprve když projde, je práce hotová.
+      Trvá asi čtvrt hodiny, po velké změně i přes půl hodiny: test:mutants roste s počtem změněných řádků.
+      Nic nevyskočí na obrazovku.
+      Potřebuje složku Builders: task verify:full BUILDERS=/cesta/k/builders
+    cmds:
+      - task: verify:quick
+      - task: audit
+      - task: test:doc
+      - task: test:property
+      - task: test:ui
+      - task: test:visual
+      - task: test:integration
+      - task: test:mutants
+
+  verify:release:
+    desc: 'Úroveň 3, před vydáním: skutečná okna, placené testy se skutečným Claudem a nejpomalejší kontroly'
+    summary: |
+      Pouští ji člověk, ne agent. Na test:system a test:e2e se nejdřív zeptá: první otevírá okna,
+      druhá čerpá kvótu Clauda.
+      Předpokládá, že úroveň 2 prošla.
+    cmds:
+      - task: test:miri
+      - task: test:coverage
+      - task: test:system
+      - task: test:e2e
+
+  verify:quick:fix:
+    desc: 'Opravy z úrovně 1: zformátuje, opraví, co clippy umí, a zkrátí seznam starých nálezů'
+    cmds:
+      - task: fmt
+      - task: lint:fix
+      - task: fmt
+      - task: lint:structure
+
+  verify:quick:check:
+    desc: 'Kontroly z úrovně 1, nic nemění: pravopis, závislosti, překlad, testy bez UI'
+    cmds:
+      - task: spell
+      - task: lint:deps
+      - task: lint:xtask
+      - task: check
+      - task: test:unit
+
   check:
     desc: Rychle najde chyby překladu, nic nevyrobí
     sources: &rust-sources
@@ -81,15 +166,19 @@ tasks:
     cmd: cargo check {{.CI_BUILD}} {{.CLI_ARGS}}
 
   fmt:
-    desc: Zformátuje kód
+    desc: Zformátuje kód (rustfmt)
     cmd: cargo fmt --all
 
+  fmt:check:
+    desc: Řekne, co není zformátované, nic nemění (rustfmt)
+    cmd: cargo fmt --all --check
+
   lint:
-    desc: Vypíše podezřelý kód, nic neopravuje
+    desc: Vypíše podezřelý kód a proč je podezřelý, nic neopravuje (clippy)
     cmd: cargo clippy {{.CI_BUILD}} {{.CLI_ARGS}}
 
   lint:fix:
-    desc: Opraví, co clippy opravit umí, zbytek vypíše
+    desc: Opraví podezřelý kód, který opravit umí, zbytek vypíše (clippy)
     sources: *rust-sources
     cmds:
       # cargo fix občas uvázne a čeká navždy. Po limitu úlohu pusť znovu.
@@ -113,12 +202,19 @@ tasks:
     cmd: cargo xtask lint --fix {{.CLI_ARGS}}
 
   lint:deps:
-    desc: 'Najde závislosti, které crate nepoužívá, oprava: task lint:deps -- --fix'
+    desc: 'Najde závislosti, které crate nepoužívá, oprava: task lint:deps -- --fix (cargo-shear)'
     preconditions:
       - sh: command -v cargo-shear
-        msg: 'Chybí cargo-shear: cargo install cargo-shear --locked'
+        msg: *setup-tools
     sources: *structure-sources
     cmd: cargo shear {{.CLI_ARGS}}
+
+  lint:analyzer:
+    desc: Vypíše chyby, které vidí editor, trvá minuty a hlásí i falešné (rust-analyzer)
+    summary: |
+      rust-analyzer je hlavně pomocník v editoru: doplňování, přechod na definici, chyby při psaní.
+      Rozumí kódu méně než překladač, proto hlásí i chyby, které nejsou. Není v žádné úrovni.
+    cmd: rust-analyzer diagnostics . --severity error
 
   lint:xtask:
     desc: Zkontroluje a otestuje samotný nástroj xtask
@@ -158,22 +254,46 @@ tasks:
       - cargo clean --quiet --workspace --profile ci --target-dir {{.TIMINGS_DIR}}
       - cargo build --quiet --profile ci -p lapce --bin aigent --timings --target-dir {{.TIMINGS_DIR}}
 
+  audit:
+    desc: Hledá známé bezpečnostní díry a nepovolené licence v závislostech (cargo-deny)
+    summary: |
+      Seznam děr stahuje z https://rustsec.org. Co se už ví, je s důvodem v deny.toml, nová díra úlohu shodí.
+    preconditions:
+      - sh: command -v cargo-deny
+        msg: *setup-tools
+    cmd: cargo deny --log-level error check {{.CLI_ARGS}}
+
+  cache:stats:
+    desc: Ukáže, kolik překladu ušetřila sdílená cache (sccache)
+    preconditions:
+      - sh: command -v sccache
+        msg: *setup-tools
+    cmd: sccache --show-stats
+
   spell:
-    desc: Zkontroluje pravopis stejně jako CI
+    desc: Najde překlepy v kódu i dokumentaci (typos)
     preconditions:
       - sh: command -v typos
-        msg: 'Chybí typos: brew install typos-cli'
+        msg: *setup-tools
     cmd: typos
 
   test:
-    desc: 'Spustí všechny testy stejně jako CI, včetně UI testů: task test -- -p language'
-    cmd: cargo test --profile ci --workspace --features lapce/test-support {{.CLI_ARGS}}
+    desc: 'Spustí testy podle části názvu, i UI testy, každý v samostatném procesu (nextest): task test -- keymap'
+    summary: |
+      Bez názvu spustí všechny testy, které nic nestojí a nepotřebují okno ani Builders.
+      Jen jeden crate: task test -- -p language. Výběr výrazem: task test -- -E 'test(/snapshots::/)'
+      Co nextest umí: https://nexte.st, nastavení je v .config/nextest.toml.
+    preconditions: &nextest
+      - sh: command -v cargo-nextest
+        msg: *setup-tools
+    cmd: cargo nextest run --cargo-profile ci --workspace --features lapce/test-support {{.CLI_ARGS}}
 
   test:unit:
-    desc: Spustí všechny testy kromě UI testů
+    desc: 'Testy uvnitř kódu a crates, bez UI: nejrychlejší (nextest)'
     summary: |
-      UI testy (cíl app v crates/lapce) vyžadují feature test-support. Bez ní je cargo přeskočí.
       Když se zdroje od posledního úspěšného běhu nezměnily, úloha se přeskočí: task --force test:unit
+      UI testy vyžadují feature test-support, bez ní je cargo přeskočí.
+    preconditions: *nextest
     sources:
       - crates/**/*
       - exclude: crates/lapce/tests/**/*
@@ -183,31 +303,159 @@ tasks:
       - Cargo.toml
       - Cargo.lock
       - .cargo/config.toml
-    cmd: cargo test --profile ci --workspace
+      - .config/nextest.toml
+    env:
+      # Nový výsledek jen nahlásí, uloží ho až task test:snapshot:review.
+      INSTA_UPDATE: 'no'
+    cmd: cargo nextest run --cargo-profile ci --workspace
+
+  test:doc:
+    desc: Zkusí příklady kódu v komentářích (cargo test --doc), nextest je neumí
+    cmd: cargo test --profile ci --workspace --doc --quiet
+
+  test:property:
+    desc: 'Zkouší na tisících náhodných vstupů, co má platit vždy, a najde nejmenší, který to poruší (proptest)'
+    summary: |
+      Testy jsou v modulech properties. V test:unit běží taky, jen s méně vstupy.
+      Vstup, který test shodil, se uloží vedle zdrojáku do souboru .proptest-regressions a příště se zkusí první.
+    preconditions: *nextest
+    env:
+      PROPTEST_CASES: '{{.CASES | default "10000"}}'
+    cmd: cargo nextest run --cargo-profile ci --workspace -E 'test(/properties::/)' {{.CLI_ARGS}}
+
+  test:snapshot:
+    desc: Porovná celé výsledky s uloženými a nové odloží ke schválení (insta)
+    summary: |
+      Testy jsou v modulech snapshots, uložené výsledky ve složkách snapshots/. Běží i v test:unit.
+      Změněný výsledek ukáže a uloží: task test:snapshot:review
+    preconditions: *nextest
+    env:
+      INSTA_UPDATE: new
+    cmd: cargo nextest run --cargo-profile ci --workspace -E 'test(/snapshots::/)' {{.CLI_ARGS}}
+
+  test:snapshot:review:
+    desc: Projde s vámi změněné výsledky, každý přijmete nebo odmítnete (insta)
+    interactive: true
+    preconditions:
+      - sh: command -v cargo-insta
+        msg: *setup-tools
+    cmd: cargo insta review
+
+  test:mutants:
+    desc: 'Schválně rozbíjí změněný kód a hlásí, čeho si testy nevšimly (cargo-mutants)'
+    summary: |
+      Ověřuje testy, ne kód: „missed“ znamená, že kód šel rozbít a žádný test nespadl.
+      Bere jen řádky změněné proti main, i bez commitu, nové soubory až po git add. Celý crate: task test:mutants -- -p markdown
+      Příprava trvá asi 3 minuty, každé rozbití 5 až 40 sekund. Kód UI se vynechává, viz .cargo/mutants.toml.
+      Výsledky jsou v target/mutants/mutants.out. „Timeout“ nevadí: rozbitý kód uvázl, takže by si ho testy všimly.
+    preconditions:
+      - sh: command -v cargo-mutants
+        msg: *setup-tools
+    vars:
+      BASE: '{{.BASE | default "main"}}'
+    cmds:
+      - mkdir -p target/mutants
+      - git diff --default-prefix "$(git merge-base {{.BASE}} HEAD)" > target/mutants/changes.diff
+      - cmd: cargo mutants --workspace --jobs 2 --output target/mutants --in-diff target/mutants/changes.diff || [ $? -eq 3 ]
+        if: '[ -z "{{.CLI_ARGS}}" ]'
+      - cmd: cargo mutants --jobs 2 --output target/mutants {{.CLI_ARGS}} || [ $? -eq 3 ]
+        if: '[ -n "{{.CLI_ARGS}}" ]'
+      # Kód 3 znamená timeout, i když k němu něco testům uniklo.
+      - test ! -s target/mutants/mutants.out/missed.txt
+
+  test:coverage:
+    desc: Změří, které řádky testy vůbec spustí, a udělá z toho stránku (cargo-llvm-cov)
+    summary: |
+      Spuštěný řádek ještě není ověřený řádek, to říká test:mutants. Hodí se k hledání kódu bez testů.
+      Stránka je v target/coverage/html/index.html, otevře ji: task test:coverage -- --open
+    preconditions:
+      - sh: command -v cargo-llvm-cov
+        msg: *setup-tools
+      - sh: command -v cargo-nextest
+        msg: *setup-tools
+    cmd: >-
+      cargo llvm-cov nextest --cargo-profile ci --workspace --html --output-dir target/coverage {{.CLI_ARGS}}
+
+  test:miri:
+    desc: 'Pustí testy v interpretu, který najde chyby paměti v unsafe kódu (miri): task test:miri [CRATES=text_util]'
+    summary: |
+      Je asi stokrát pomalejší než běžný běh a neumí volat C ani systém, proto jen crates bez nich.
+    vars:
+      CRATES: '{{.CRATES | default "text_util"}}'
+    env:
+      MIRIFLAGS: -Zmiri-disable-isolation
+      # Miri vyměňuje překladač samo.
+      RUSTC_WRAPPER: ''
+    preconditions:
+      - sh: cargo +{{.MIRI_TOOLCHAIN}} miri --version
+        msg: *setup-tools
+    cmds:
+      - for: { var: CRATES, split: ',' }
+        cmd: cargo +{{.MIRI_TOOLCHAIN}} miri test --target-dir target/miri -p {{.ITEM}}
 
   test:ui:
-    desc: 'Spustí UI testy: task test:ui -- část_názvu'
+    desc: 'UI testy: ovládají Aigent jako člověk, ale bez okna: task test:ui -- část_názvu'
     cmd: cargo test --profile ci -p lapce --features test-support --test app -- {{.CLI_ARGS}}
 
-  test:builders:
-    desc: 'Spustí UI testy nad skutečným bridge z Builders bez Claude: task test:builders [BUILDERS=cesta] -- část_názvu'
+  test:visual:
+    desc: 'Porovná obrázky celých obrazovek s uloženými, bez okna: task test:visual -- část_názvu'
+    summary: |
+      Obrazovky ve tmavém i světlém tématu se kreslí bez grafické karty a písmem Aigentu, proto vyjdou pokaždé stejně.
+      Uložené jsou v crates/lapce/tests/app/snapshots. Změněný obrázek se odloží vedle jako .snap.new.png,
+      po prohlédnutí ho přijme task test:snapshot:review.
+    platforms: [darwin]
+    env:
+      INSTA_UPDATE: new
+    cmd: cargo test --profile ci -p lapce --features test-support --test app -- --only visual {{.CLI_ARGS}}
+
+  test:system:
+    desc: 'OTEVÍRÁ OKNA: totéž se skutečnou aplikací ve skutečném okně: task test:system -- část_názvu'
+    summary: |
+      Program aigent se spustí tak jako u uživatele a testy ho ovládají přes jeho automatizační server.
+      Pustí se testy, které umí oboje, a ty, které bez okna nejdou: konec aplikace, víc oken, zavření okna.
+      Okna se otevírají pod ostatními a neberou klávesnici. Vidět jsou jen na prázdné ploše.
+      Pouští ji člověk. Agent jen na výslovný pokyn: task --yes test:system
+    prompt: Testy budou asi minutu otevírat okna pod ostatními. Spustit?
+    platforms: [darwin]
+    env:
+      LAPCE_TEST_BACKEND: window
+    cmd: cargo test --profile ci -p lapce --features test-support,automation --test app -- --only window --test-threads 4 {{.CLI_ARGS}}
+
+  test:integration:
+    desc: 'UI testy nad skutečným bridge a Agent SDK z Builders, jen Claude je náhrada: task test:integration -- část_názvu'
+    aliases: [test:builders]
     summary: |
       Okno, proxy, proces bridge i Claude Agent SDK jsou skutečné. Program claude, Asanu, GitLab a Git
       nahrazují programy z Builders, takže se nečerpá kvóta a nic neodchází z počítače.
       BUILDERS je složka Builders s nainstalovanými závislostmi, relativní cesta platí od kořene projektu.
       Test spouští Aigent, bridge i server, proto jich naráz běží jen pár.
-    vars:
+    vars: &builders-vars
       BUILDERS: '{{.BUILDERS | default "../builders"}}'
     env:
       AIGENT_BUILDERS: '{{.BUILDERS}}'
-    preconditions:
+    preconditions: &builders
       - sh: command -v bun
         msg: 'Chybí Bun, bridge v něm běží: brew install oven-sh/bun/bun'
       - sh: test -f "{{.BUILDERS}}/packages/bridge/src/main.ts"
-        msg: 'Builders nejsou ve složce {{.BUILDERS}}. Zadej ji: task test:builders BUILDERS=/cesta/k/builders'
+        msg: 'Builders nejsou ve složce {{.BUILDERS}}. Zadejte ji: BUILDERS=/cesta/k/builders'
       - sh: test -d "{{.BUILDERS}}/node_modules"
-        msg: 'Builders ve složce {{.BUILDERS}} nemají závislosti: spusť tam bun install'
-    cmd: cargo test --profile ci -p lapce --features test-support --test app -- --ignored --test-threads 3 {{.CLI_ARGS}}
+        msg: 'Builders ve složce {{.BUILDERS}} nemají závislosti: spusťte tam bun install'
+    cmd: cargo test --profile ci -p lapce --features test-support --test app -- --only integration --test-threads 3 {{.CLI_ARGS}}
+
+  test:e2e:
+    desc: 'PLACENÉ: pár testů se skutečným Claudem na vašem účtu, čerpá kvótu: task test:e2e -- část_názvu'
+    summary: |
+      Ověří jen to, co náhrada ověřit neumí: že skutečný Claude odpoví, upraví soubor a po restartu si pamatuje.
+      Používá model Haiku, krátké zprávy, dočasný projekt a přihlášení z ~/.claude.
+      Pouští ji člověk, ne agent, CI ani git hook.
+    prompt: E2E testy volají skutečného Clauda a čerpají vaši kvótu. Spustit?
+    vars: *builders-vars
+    env:
+      AIGENT_E2E: '1'
+      AIGENT_BUILDERS: '{{.BUILDERS}}'
+      LAPCE_TEST_BOUND_SECS: '170'
+    preconditions: *builders
+    cmd: cargo test --profile ci -p lapce --features test-support --test app -- --only e2e --test-threads 1 {{.CLI_ARGS}}
 
   test:ci-failed:
     desc: 'Spustí testy, které na této větvi selhaly v posledním běhu CI: task test:ci-failed [RUN=id]'
@@ -224,30 +472,6 @@ tasks:
         if: '{{if .FAILED.ui}}true{{else}}false{{end}}'
       - cmd: cargo test --profile ci --workspace -- --exact {{join " " .FAILED.other}}
         if: '{{if .FAILED.other}}true{{else}}false{{end}}'
-
-  pre-commit:
-    desc: 'Vše, co pouští git hook před commitem: opravy, kontroly, testy'
-    cmds:
-      - task: pre-commit:fix
-      - task: pre-commit:verify
-
-  pre-commit:fix:
-    desc: Zformátuje kód, opraví, co clippy opravit umí, a zkrátí seznam starých nálezů
-    cmds:
-      - task: fmt
-      - task: lint:fix
-      - task: fmt
-      - task: lint:structure
-
-  pre-commit:verify:
-    desc: 'Kontroly bez oprav: pravopis, závislosti, check, testy bez UI, testy selhané v CI'
-    cmds:
-      - task: spell
-      - task: lint:deps
-      - task: lint:xtask
-      - task: check
-      - task: test:unit
-      - task: test:ci-failed
 
   prune:
     desc: Smaže lokální větve a worktree, jejichž PR je sloučený

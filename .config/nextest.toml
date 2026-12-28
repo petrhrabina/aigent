@@ -1,0 +1,7 @@
+# Nextest runs each test in its own process: https://nexte.st/docs/configuration/
+
+[profile.default]
+# One failure does not hide the others.
+fail-fast = false
+# A test that takes this long is named; after four times that it is stopped.
+slow-timeout = { period = "30s", terminate-after = 4 }

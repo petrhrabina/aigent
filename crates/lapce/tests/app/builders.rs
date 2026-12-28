@@ -5,7 +5,7 @@
 //! real one over stand-ins of Asana, GitLab, Git and the agents
 //! (`packages/server/src/testing.ts`).
 //!
-//! `task test:builders` runs these tests, nothing else does: they need Bun and the folder of
+//! `task test:integration` runs these tests, nothing else does: they need Bun and the folder of
 //! Builders with its dependencies installed, `AIGENT_BUILDERS`.
 //!
 //! The real Claude cannot start here. The bridge is given the path of the stand-in and starts no
@@ -102,7 +102,7 @@ pub const ALL: &[Test] = &[
 /// The folder of Builders.
 fn builders() -> PathBuf {
     let folder = std::env::var_os("AIGENT_BUILDERS").expect(
-        "AIGENT_BUILDERS is not set: run `task test:builders`, which sets it",
+        "AIGENT_BUILDERS is not set: run `task test:integration`, which sets it",
     );
     // A relative one is from the root of this project.
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -135,11 +135,11 @@ const CLAUDE: &str = "packages/agent/src/testing.ts";
 const SERVER: &str = "packages/server/src/testing.ts";
 
 /// An address nobody listens at.
-const NOWHERE: &str = "http://127.0.0.1:9";
+pub const NOWHERE: &str = "http://127.0.0.1:9";
 
 /// The project of the test with the real bridge, whose accounts, home and data are in the
 /// profile. `env` is added to what the bridge gets.
-fn with_bridge(fixture: Fixture, env: &[(&str, &str)]) -> Fixture {
+pub fn with_bridge(fixture: Fixture, env: &[(&str, &str)]) -> Fixture {
     let builders = builders();
     let place = |name: &str| {
         let folder = fixture.profile().join(name);
@@ -158,10 +158,6 @@ fn with_bridge(fixture: Fixture, env: &[(&str, &str)]) -> Fixture {
         account("work", "Claude Work", "plan"),
     ]);
     let claude = builders.join(CLAUDE).display().to_string();
-    let mut settings = format!(
-        "[bridge]\ncommand = 'bun'\nargs = ['{}']\n[bridge.env]\n",
-        builders.join(BRIDGE).display()
-    );
     let own = [
         ("BRIDGE_CLAUDE", claude.as_str()),
         ("BRIDGE_PROFILES", &profiles.to_string()),
@@ -173,7 +169,17 @@ fn with_bridge(fixture: Fixture, env: &[(&str, &str)]) -> Fixture {
     ];
     let given = |key: &str| env.iter().any(|(name, _)| *name == key);
     let own = own.iter().filter(|(key, _)| !given(key));
-    for (key, value) in own.chain(env) {
+    let env: Vec<_> = own.chain(env).copied().collect();
+    with_environment(fixture, &env)
+}
+
+/// The project of the test with the real bridge, which gets `env` over what is around.
+pub fn with_environment(fixture: Fixture, env: &[(&str, &str)]) -> Fixture {
+    let mut settings = format!(
+        "[bridge]\ncommand = 'bun'\nargs = ['{}']\n[bridge.env]\n",
+        builders().join(BRIDGE).display()
+    );
+    for (key, value) in env {
         settings.push_str(&format!("{key} = '{value}'\n"));
     }
     fixture.settings(&settings)
@@ -521,7 +527,6 @@ fn what_a_thread_runs_with_is_changed() {
     lapce.wait_for("the efforts", |o| has_node(o, "ListBox \"Effort\""));
     lapce.click_node("ListBoxOption \"High\"");
     lapce.wait_for("the effort", |o| has_node(o, "Button \"Effort: High\""));
-    lapce.run_command("Toggle Agent Focus");
     prompt(&mut lapce, "+edit:notes.txt +chunks:1");
     lapce.wait_for("the edit without a question", |o| {
         says(o, "Agent message", "chunk 0")
@@ -535,7 +540,6 @@ fn what_a_thread_runs_with_is_changed() {
         has_node(o, "Button \"Model: Stand-in Haiku\"")
             && !has_node(o, "Button \"Effort")
     });
-    lapce.run_command("Toggle Agent Focus");
     talk(&mut lapce, "hello", "You said: hello");
     let file = stored(&lapce, "claude").remove(0);
     let text = std::fs::read_to_string(file).unwrap();
@@ -621,7 +625,6 @@ fn a_thread_goes_on_after_a_restart() {
     });
     let after = shown(&lapce);
     assert!(before.ends_with(&after), "{before:?}\n{after:?}");
-    lapce.run_command("Toggle Agent Focus");
     talk(&mut lapce, "after", "You said: after");
     assert_eq!(stored(&lapce, "claude").len(), 1, "it is the same thread");
 }

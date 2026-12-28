@@ -1,6 +1,6 @@
 #!/bin/sh
 # Before a commit: formats the code and fixes what Clippy can fix, takes those fixes into the
-# commit, then checks, tests and reruns the tests that failed in CI. See `task pre-commit`.
+# commit, then checks, tests and reruns the tests that failed in CI. See `task verify:quick`.
 #
 # The checks read the working tree, not the index: with part of a file staged, they see all of it.
 set -eu
@@ -26,7 +26,7 @@ without_git_env() {
     )
 }
 
-without_git_env task pre-commit:fix
+without_git_env task verify:quick:fix
 
 git diff --name-only | grep -vxFf "$state/unstaged" >"$state/fixed" || true
 if [ -s "$state/fixed" ]; then
@@ -40,4 +40,4 @@ if ! git diff | cmp -s - "$state/unstaged.diff"; then
     exit 1
 fi
 
-without_git_env task pre-commit:verify
+without_git_env task verify:quick:check test:ci-failed

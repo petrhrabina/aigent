@@ -1291,4 +1291,41 @@ mod tests {
             assert_eq!(press.reads_back(), reads_back, "{what}");
         }
     }
+
+    /// What holds for any press, tried on random ones. `task test:property` tries more of them.
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        proptest! {
+            #[test]
+            fn a_press_of_any_character_loads_back_from_its_text(
+                // A press has its character in lower case.
+                c in r"[\p{Ll}\p{Lo}\p{N}\p{P}\p{S}]".prop_map(|c| c.to_lowercase()),
+                bits in 0u8..16,
+            ) {
+                let all = [
+                    Modifiers::CONTROL,
+                    Modifiers::SHIFT,
+                    Modifiers::ALT,
+                    Modifiers::META,
+                ];
+                let held = all.into_iter().enumerate();
+                let mods = held
+                    .filter(|(at, _)| bits & (1 << at) != 0)
+                    .fold(Modifiers::empty(), |held, (_, modifier)| held | modifier);
+                let press = KeyMapPress {
+                    key: KeyMapKey::Logical(Key::Character(c)),
+                    mods,
+                };
+                prop_assert!(press.reads_back(), "{press}");
+            }
+
+            #[test]
+            fn a_binding_is_read_or_refused_whatever_it_says(text in any::<String>()) {
+                let _ = KeyMapPress::parse(&text);
+            }
+        }
+    }
 }

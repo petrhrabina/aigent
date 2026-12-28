@@ -1,3 +1,34 @@
+# `task audit`: known holes in the dependencies, their licences and where they come from.
+
+[advisories]
+# What was known when the check was added. A new one fails the check; one that is solved is reported
+# as unused here, so this list only gets shorter.
+ignore = [
+  # Solved by `cargo update`.
+  { id = "RUSTSEC-2026-0009", reason = "time: `cargo update -p time`" },
+  { id = "RUSTSEC-2026-0204", reason = "crossbeam-epoch: `cargo update -p crossbeam-epoch`" },
+  { id = "RUSTSEC-2026-0418", reason = "libz-sys, when it is built: `cargo update -p libz-sys`" },
+  # Solved by a newer version of what uses them.
+  { id = "RUSTSEC-2026-0367", reason = "zip 0.6" },
+  { id = "RUSTSEC-2026-0368", reason = "zip 0.6" },
+  { id = "RUSTSEC-2026-0369", reason = "zip 0.6" },
+  { id = "RUSTSEC-2026-0429", reason = "zip 0.6" },
+  { id = "RUSTSEC-2026-0545", reason = "zip 0.6" },
+  { id = "RUSTSEC-2026-0548", reason = "zip 0.6" },
+  { id = "RUSTSEC-2026-0258", reason = "h2 0.3" },
+  { id = "RUSTSEC-2026-0403", reason = "zstd-safe 5" },
+  { id = "RUSTSEC-2026-0706", reason = "git2 0.21, DiffBinaryFile::data" },
+  # There is no newer version.
+  { id = "RUSTSEC-2023-0126", reason = "im, OrdSet" },
+  { id = "RUSTSEC-2026-0248", reason = "im is unmaintained" },
+  { id = "RUSTSEC-2026-0206", reason = "rustybuzz is unmaintained" },
+  { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained" },
+]
+
+[bans]
+# Two versions of one dependency come from others; `cargo tree --duplicates` lists them.
+multiple-versions = "allow"
+
 [licenses]
 # use SPDX short identifiers
 allow = [

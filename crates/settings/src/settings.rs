@@ -965,7 +965,6 @@ impl LapceConfig {
                 items: ui::TabCloseButton::VARIANTS
                     .iter()
                     .map(|s| s.to_string())
-                    .sorted()
                     .collect(),
             }),
             ("ui", "tab-separator-height") => Some(DropdownInfo {
@@ -973,7 +972,6 @@ impl LapceConfig {
                 items: ui::TabSeparatorHeight::VARIANTS
                     .iter()
                     .map(|s| s.to_string())
-                    .sorted()
                     .collect(),
             }),
             ("terminal", "default-profile") => Some(DropdownInfo {
@@ -1173,6 +1171,88 @@ mod file_tests {
         assert!(content.contains("auto-reload-plugin = true"), "{content}");
         assert!(content.contains("size = 3"), "{content}");
         std::fs::remove_file(path).unwrap();
+    }
+
+    /// Set for the child of [`a_changed_setting_is_in_the_file_of_the_profile`].
+    const CHILD: &str = "LAPCE_TEST_SETTINGS_CHILD";
+
+    #[test]
+    #[ignore = "run in a child process"]
+    fn settings_are_changed_in_the_profile() {
+        if std::env::var_os(CHILD).is_none() {
+            return;
+        }
+        for (parent, key, value) in [
+            ("core", "default-profile", "a"),
+            ("terminal", "font-family", "b"),
+            ("terminal", "default-profile", "c"),
+        ] {
+            let changed = LapceConfig::update_file(parent, key, value.into());
+            assert_eq!(changed, Some(()), "{parent}.{key}");
+        }
+        let file = LapceConfig::settings_file().unwrap();
+        let content = std::fs::read_to_string(file).unwrap();
+        let written: toml::Table = toml::from_str(&content).unwrap();
+        let expected: toml::Table = toml::from_str(
+            "core.default-profile = \"a\"\n\
+             terminal.font-family = \"b\"\n\
+             terminal.default-profile.macos = \"c\"\n",
+        )
+        .unwrap();
+        assert_eq!(written, expected);
+    }
+
+    /// In a child, as the folder of the profile is one for the whole process.
+    #[test]
+    fn a_changed_setting_is_in_the_file_of_the_profile() {
+        let profile = tempfile::tempdir().unwrap();
+        let name = "file_tests::settings_are_changed_in_the_profile";
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--ignored", "--nocapture"])
+            .env("LAPCE_PROFILE_DIR", profile.path())
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn a_dropdown_shows_the_value_that_is_set() {
+        let mut config = LapceConfig::default();
+        let shown = |config: &LapceConfig, kind: &str, key: &str| {
+            let info = config.get_dropdown_info(kind, key).unwrap();
+            info.items[info.active_index].clone()
+        };
+        for (value, name) in [
+            (ui::TabCloseButton::Left, "Left"),
+            (ui::TabCloseButton::Right, "Right"),
+            (ui::TabCloseButton::Off, "Off"),
+        ] {
+            config.ui.tab_close_button = value;
+            assert_eq!(shown(&config, "ui", "tab-close-button"), name);
+        }
+        for (value, name) in [
+            (ui::TabSeparatorHeight::Content, "Content"),
+            (ui::TabSeparatorHeight::Full, "Full"),
+        ] {
+            config.ui.tab_separator_height = value;
+            assert_eq!(shown(&config, "ui", "tab-separator-height"), name);
+        }
+        for name in ["one", "two", "three"] {
+            let profiles = &mut config.terminal.profiles;
+            profiles.insert(name.to_string(), Default::default());
+        }
+        for name in ["one", "two", "three"] {
+            let default = &mut config.terminal.default_profile;
+            default.insert("macos".to_string(), name.to_string());
+            assert_eq!(shown(&config, "terminal", "default-profile"), name);
+        }
+        assert!(config.get_dropdown_info("ui", "scale").is_none());
     }
 
     #[test]

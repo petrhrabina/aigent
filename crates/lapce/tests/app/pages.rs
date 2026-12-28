@@ -262,6 +262,7 @@ pub fn a_page_has_one_tab_and_a_link_can_have_its_own() {
     assert!(has_node(&outline, SERVER_TAB), "{outline}");
 
     // They are there again after a restart, with their titles.
+    lapce.close_the_last_window_by_request();
     drop(lapce);
     let mut lapce = project.start();
     lapce.wait_for("the pages again", |o| {
@@ -512,6 +513,7 @@ pub fn a_page_that_cannot_be_shown_says_why() {
     // The same tab with a bridge that has no pages, and without a bridge.
     lapce.click_node("Button \"Back\"");
     lapce.wait_for("the page again", |o| has_node(o, SERVER_TAB));
+    lapce.close_the_last_window_by_request();
     drop(lapce);
     let mut project = project;
     project.fixture = project.fixture.only_settings(&format!(
@@ -522,6 +524,7 @@ pub fn a_page_that_cannot_be_shown_says_why() {
         o.contains("This project has no pages")
     });
     assert!(!has_node(&outline, "Button \"Pages\""), "{outline}");
+    lapce.close_the_last_window_by_request();
     drop(lapce);
 
     project.fixture = project.fixture.only_settings("");

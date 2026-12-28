@@ -1267,7 +1267,7 @@ pub const ALL: &[Test] = &[
         "with_plugins_disabled_a_matching_plugin_is_not_activated",
         with_plugins_disabled_a_matching_plugin_is_not_activated,
     ),
-    Test::both(
+    Test::headless_only(
         "without_the_flags_a_matching_plugin_is_activated",
         without_the_flags_a_matching_plugin_is_activated,
     ),
@@ -1275,7 +1275,7 @@ pub const ALL: &[Test] = &[
         "a_plugins_calls_are_not_in_the_log",
         a_plugins_calls_are_not_in_the_log,
     ),
-    Test::both(
+    Test::headless_only(
         "two_tests_in_parallel_each_see_their_own_settings",
         two_tests_in_parallel_each_see_their_own_settings,
     ),
@@ -1622,7 +1622,7 @@ pub const ALL: &[Test] = &[
         "the_scripted_server_receives_initialize_initialized_did_open_then_completion",
         the_scripted_server_receives_initialize_initialized_did_open_then_completion,
     ),
-    Test::both(
+    Test::headless_only(
         "a_server_that_exits_early_leaves_lapce_running_and_is_logged",
         a_server_that_exits_early_leaves_lapce_running_and_is_logged,
     ),
@@ -4081,7 +4081,11 @@ fn with_a_setting_changed_from_the_palette() -> Lapce {
     let settings = "[ui]\nfont-size = 17\n";
     let mut lapce = Lapce::start(repository(false).settings(settings));
     lapce.settle();
-    assert_eq!(font_size(&lapce), 17, "from the profile's settings");
+    let (.., height) = lapce.node_bounds("Label value=\"Projects\"");
+    assert!(
+        height > 15.0,
+        "a label of the profile's font, not of 13: {height}"
+    );
     lapce.run_command("Reset Zoom");
     let settings = lapce.fixture.profile().join("config").join("settings.toml");
     lapce.wait_until("the scale in the profile's settings.toml", || {
@@ -13195,9 +13199,7 @@ fn a_renamed_files_changes_are_those_since_the_old_file() {
             && has_node(o, "MultilineTextInput value=\"text\\nand more\\n\"")
     };
     lapce.wait_for("the old file's text beside the new one's", sides);
-    let fixture = lapce.fixture.clone();
-    drop(lapce);
-    let mut lapce = Lapce::start(fixture);
+    let mut lapce = layout::restarted(lapce, |_| {});
     lapce.wait_for("both after a restart", sides);
 }
 

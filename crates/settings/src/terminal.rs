@@ -119,7 +119,29 @@ fn workdir_url(workdir: &Path) -> Option<url::Url> {
 mod tests {
     use std::path::Path;
 
-    use super::workdir_url;
+    use super::{TerminalConfig, TerminalProfile, workdir_url};
+
+    #[test]
+    fn the_default_profile_is_the_one_named_or_the_one_called_default() {
+        let profile = |command: &str| TerminalProfile {
+            command: Some(command.to_string()),
+            ..Default::default()
+        };
+        let mut terminal = TerminalConfig::default();
+        let command = |terminal: &TerminalConfig| {
+            terminal
+                .get_default_profile()
+                .map(|profile| profile.command)
+        };
+        assert_eq!(command(&terminal), None, "there are no profiles");
+        terminal.profiles.insert("default".into(), profile("sh"));
+        terminal.profiles.insert("mine".into(), profile("fish"));
+        assert_eq!(command(&terminal), Some(Some("sh".to_string())));
+        terminal
+            .default_profile
+            .insert("macos".into(), "mine".into());
+        assert_eq!(command(&terminal), Some(Some("fish".to_string())));
+    }
 
     /// The default settings show a plain path, which was taken for a broken URL.
     #[test]

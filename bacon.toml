@@ -1,0 +1,31 @@
+# `task watch`: checks the code after each save. Keys: w check, c Clippy, t tests.
+# https://dystroy.org/bacon/config/
+
+default_job = "check"
+
+[jobs.check]
+command = [
+  "cargo", "check", "--profile", "ci", "--workspace", "--all-targets",
+  "--features", "lapce/test-support", "--color", "always",
+]
+need_stdout = false
+
+[jobs.clippy]
+command = [
+  "cargo", "clippy", "--profile", "ci", "--workspace", "--all-targets",
+  "--features", "lapce/test-support", "--color", "always",
+]
+need_stdout = false
+
+[jobs.test]
+command = [
+  "cargo", "nextest", "run", "--cargo-profile", "ci", "--workspace",
+  "--hide-progress-bar", "--failure-output", "final", "--color", "always",
+]
+need_stdout = true
+analyzer = "nextest"
+
+[keybindings]
+w = "job:check"
+c = "job:clippy"
+t = "job:test"

@@ -6,6 +6,15 @@
 //!
 //! With `--features test-support,automation` and `LAPCE_TEST_BACKEND=window`, the same tests
 //! drive the Lapce binary in a real window instead; that needs a display.
+//!
+//! What needs more than this project runs only when it is asked for, see [`Only`]:
+//!
+//! | `--only` | Runs | Task |
+//! | --- | --- | --- |
+//! | `window` | what can drive a real window, with the backend above | `test:system` |
+//! | `visual` | what compares pictures of the window, on macOS | `test:visual` |
+//! | `integration` | what needs the folder of Builders | `test:integration` |
+//! | `e2e` | what needs the real Claude, and spends its quota | `test:e2e` |
 
 mod agent;
 mod bridge;
@@ -14,6 +23,7 @@ mod caret;
 mod colours;
 mod diff;
 mod driver;
+mod e2e;
 mod errors;
 mod first_line;
 mod language_server;
@@ -37,6 +47,7 @@ mod threads_runs;
 mod threads_write;
 mod tips;
 mod toggles;
+mod visual;
 mod workflows;
 mod workflows_more;
 mod wrapped;
@@ -63,8 +74,14 @@ pub enum Kind {
     HeadlessOnly,
     /// Starts or watches Lapce's process, so runs in the window backend only.
     WindowOnly,
-    /// Needs the folder of Builders, so runs only with `--ignored`, headless: see [`builders`].
+    /// Needs the folder of Builders, so runs only with `--only integration`, headless: see
+    /// [`builders`].
     Builders,
+    /// Compares a picture of the window with a stored one, so runs only with `--only visual`,
+    /// headless: see [`visual`].
+    Visual,
+    /// Asks the real Claude, so runs only with `--only e2e`, headless: see [`e2e`].
+    EndToEnd,
     /// Run only by another test, which checks how it fails; never listed or run on its own.
     Inner,
 }
@@ -102,12 +119,82 @@ impl Test {
         }
     }
 
+    pub const fn visual(name: &'static str, body: fn()) -> Test {
+        Test {
+            name,
+            body,
+            kind: Kind::Visual,
+        }
+    }
+
+    pub const fn e2e(name: &'static str, body: fn()) -> Test {
+        Test {
+            name,
+            body,
+            kind: Kind::EndToEnd,
+        }
+    }
+
     pub const fn inner(name: &'static str, body: fn()) -> Test {
         Test {
             name,
             body,
             kind: Kind::Inner,
         }
+    }
+}
+
+/// The tests that run only when they are asked for by `--only`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Only {
+    Window,
+    Visual,
+    Integration,
+    EndToEnd,
+}
+
+impl Only {
+    const FLAG: &str = "--only";
+
+    fn from_args(args: &[String]) -> Option<Only> {
+        let at = args.iter().position(|arg| arg == Self::FLAG)?;
+        match args.get(at + 1).map(String::as_str) {
+            Some("window") => Some(Only::Window),
+            Some("visual") => Some(Only::Visual),
+            Some("integration") => Some(Only::Integration),
+            Some("e2e") => Some(Only::EndToEnd),
+            other => panic!(
+                "{} is window, visual, integration or e2e, not {other:?}",
+                Self::FLAG
+            ),
+        }
+    }
+
+    /// Whether a test of `kind` runs when `only` is asked for, or nothing in particular.
+    fn takes(only: Option<Only>, kind: Kind) -> bool {
+        match kind {
+            Kind::Both | Kind::WindowOnly => {
+                matches!(only, None | Some(Only::Window))
+            }
+            Kind::HeadlessOnly => only.is_none(),
+            Kind::Visual => only == Some(Only::Visual),
+            Kind::Builders => only == Some(Only::Integration),
+            Kind::EndToEnd => only == Some(Only::EndToEnd),
+            Kind::Inner => false,
+        }
+    }
+}
+
+/// Why `backend` cannot run a test of `kind`, if so.
+fn ignored(kind: Kind, backend: driver::Backend) -> Option<&'static str> {
+    use driver::Backend::{Headless, Window};
+    match (kind, backend) {
+        (
+            Kind::HeadlessOnly | Kind::Visual | Kind::Builders | Kind::EndToEnd,
+            Window,
+        ) => Some("reads Aigent's state"),
+        (Kind::WindowOnly, Headless) => Some("drives the Aigent binary"),
+        _ => None,
     }
 }
 
@@ -134,7 +221,11 @@ fn shard() -> Option<(usize, usize)> {
 }
 
 fn all() -> impl Iterator<Item = &'static Test> {
-    tests::ALL.iter().chain(builders::ALL)
+    tests::ALL
+        .iter()
+        .chain(visual::ALL)
+        .chain(builders::ALL)
+        .chain(e2e::ALL)
 }
 
 fn main() {
@@ -160,7 +251,7 @@ fn main() {
         .filter(|(i, a)| {
             !a.starts_with('-')
                 && args.get(i.wrapping_sub(1)).is_none_or(|before| {
-                    !["--format", "--test-threads", "--skip"]
+                    !["--format", "--test-threads", "--skip", Only::FLAG]
                         .contains(&before.as_str())
                 })
         })
@@ -183,10 +274,9 @@ fn main() {
         }
     };
     let backend = driver::Backend::from_env();
-    let ignored = flag("--ignored");
+    let only = Only::from_args(&args);
     let selected: Vec<&Test> = all()
-        .filter(|test| test.kind != Kind::Inner)
-        .filter(|test| ignored == (test.kind == Kind::Builders))
+        .filter(|test| Only::takes(only, test.kind))
         .filter(|test| {
             filters.is_empty() || filters.iter().any(|f| matches(test.name, f))
         })
@@ -198,8 +288,10 @@ fn main() {
         .collect();
 
     if flag("--list") {
-        // Every test is listed as run; a test the backend cannot run says so when it runs.
-        for test in &selected {
+        // As the standard runner does it, which nextest relies on.
+        let all = !flag("--ignored");
+        let listed = |test: &&&Test| all || ignored(test.kind, backend).is_some();
+        for test in selected.iter().filter(listed) {
             println!("{}: test", test.name);
         }
         return;
@@ -223,23 +315,8 @@ fn main() {
                     let Some(test) = queue.lock().unwrap().next() else {
                         return;
                     };
-                    if matches!(test.kind, Kind::HeadlessOnly | Kind::Builders)
-                        && backend == driver::Backend::Window
-                    {
-                        println!(
-                            "test {} ... ignored, reads Aigent's state",
-                            test.name
-                        );
-                        *skipped.lock().unwrap() += 1;
-                        continue;
-                    }
-                    if test.kind == Kind::WindowOnly
-                        && backend == driver::Backend::Headless
-                    {
-                        println!(
-                            "test {} ... ignored, drives the Aigent binary",
-                            test.name
-                        );
+                    if let Some(why) = ignored(test.kind, backend) {
+                        println!("test {} ... ignored, {why}", test.name);
                         *skipped.lock().unwrap() += 1;
                         continue;
                     }
@@ -269,6 +346,16 @@ fn main() {
         if failed.is_empty() { "ok" } else { "FAILED" },
         failed.len()
     );
+    if only.is_none() && filters.is_empty() {
+        let count = |kind| all().filter(|test| test.kind == kind).count();
+        println!(
+            "not run here: {} of the looks (task test:visual), {} over Builders \
+             (task test:integration), {} with the real Claude (task test:e2e)",
+            count(Kind::Visual),
+            count(Kind::Builders),
+            count(Kind::EndToEnd)
+        );
+    }
     if !failed.is_empty() {
         println!("failures: {}", failed.join(", "));
         std::process::exit(101);

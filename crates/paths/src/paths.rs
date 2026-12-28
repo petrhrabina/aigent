@@ -295,6 +295,9 @@ mod tests {
     /// The variable the flag test's child reads its profile folder from.
     const FLAG_TEST_DIR: &str = "LAPCE_TEST_PROFILE_FLAG";
 
+    /// The variable with the folder for temporary files of the journals test's child.
+    const TEMPORARY_TEST_DIR: &str = "TMPDIR";
+
     /// Runs the ignored test `name` in a child process with `var` set to a new profile folder.
     /// A profile folder set in this process would stay set for every later test in it.
     fn in_child(name: &str, var: &str) {
@@ -304,6 +307,7 @@ mod tests {
             .args(["--exact", name, "--ignored", "--nocapture"])
             .env_remove(PROFILE_DIR_VAR)
             .env_remove(FLAG_TEST_DIR)
+            .env_remove(TEMPORARY_TEST_DIR)
             .env(var, &profile)
             .output()
             .unwrap();
@@ -332,6 +336,34 @@ mod tests {
             return;
         };
         assert_every_directory_is_under(Path::new(&profile));
+    }
+
+    #[test]
+    #[ignore = "run in a child process"]
+    fn the_journals_are_in_a_folder_and_not_in_a_file() {
+        let Some(all) = std::env::var_os(TEMPORARY_TEST_DIR) else {
+            return;
+        };
+        let folder = Path::new(&all).join("aigent");
+        std::fs::write(&folder, "").unwrap();
+        assert_eq!(Directory::errors_directory(), None, "a file has its name");
+        std::fs::remove_file(&folder).unwrap();
+        for when in ["it is made", "it is there"] {
+            assert_eq!(
+                Directory::errors_directory(),
+                Some(folder.clone()),
+                "{when}"
+            );
+        }
+        assert!(folder.is_dir());
+    }
+
+    #[test]
+    fn the_journals_without_a_profile_are_with_the_temporary_files() {
+        in_child(
+            "tests::the_journals_are_in_a_folder_and_not_in_a_file",
+            TEMPORARY_TEST_DIR,
+        );
     }
 
     #[test]

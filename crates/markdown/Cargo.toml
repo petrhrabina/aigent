@@ -10,5 +10,9 @@ path    = "src/markdown.rs"
 doctest = false
 
 [dependencies]
-pulldown-cmark = { version = "0.11.0", default-features = false }
+pulldown-cmark = { version = "0.13.6", default-features = false }
 tracing        = { workspace = true }
+
+[dev-dependencies]
+insta    = { workspace = true }
+proptest = { workspace = true }

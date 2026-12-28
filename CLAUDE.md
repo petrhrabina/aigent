@@ -12,6 +12,8 @@
 - UI test selže, když aplikace zaloguje ERROR, který test neočekává. Chyby nezamlčuj, loguj je.
 - Každé tlačítko má tooltip, který řekne, co udělá: `.does(…)`. Hlídá to `task lint:structure`.
 - `pub` má v knihovně jen to, co čte jiný crate, jinak `pub(crate)`. Moduly netvoří kruhy. Hlídá to `task lint:structure`, starší nálezy v `xtask/baseline.txt` se smí jen ubírat.
+- Kontroly mají úrovně: `task verify:quick` při práci, `task verify:full` než řekneš, že je hotovo. `task verify:release`, `task test:system` (otevírá okna) a `task test:e2e` (čerpá kvótu Clauda) pouští uživatel, agent jen na jeho výslovný pokyn. Druhy testů a kam který patří: [docs/testing.md](docs/testing.md).
+- Když `task test:visual` ukáže jiný obrázek, prohlédni si ho. Uložený přepiš jen tehdy, když je změna vzhledu záměr, a řekni to uživateli.
 - Než rozdělíš crate, podívej se na `task crates:analyze` (co ušetří překlad) a `task crates:exports` (co patří jinam).
 
 ## Pracovní postup
