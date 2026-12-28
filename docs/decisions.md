@@ -23,6 +23,9 @@ Co bylo při přestavbě Lapce na Aigent rozhodnuto bez uživatele, a proč. Co 
 - **Maximalizace Agenta končí, jakmile uživatel použije střed**, a neukládá se. Jinak by se soubor otevřel pod Agentem a psalo by se do neviditelného editoru.
 - **Starší uložené rozložení se jednou nahradí výchozím.** Pozná se podle čísla verze (`LAYOUT_VERSION`). Otevřené soubory, breakpointy a sbalené sekce zůstanou.
 - **Nové okno má 1280×800** místo 800×600, aby se do něj výchozí sloupce vešly. Uložená velikost okna platí dál.
+- **Panel Workflows je v přepínači, dokud bridge neřekne, že workflow nenabízí.** Zjistit to předem by znamenalo spustit bridge v každém okně. Spustí ho až první zobrazení panelu.
+- **Workflows se ptají jen před tím, co stojí peníze, něco zastaví, zapíše ven nebo nejde vrátit.** Příprava, archivace běhu a synchronizace boardu běží na jeden klik.
+- **Model a úsilí běhu jsou v panelu Workflows napevno.** Protokol je neposílá, jejich hodnoty jsou v `docs/bridge-protocol.md`.
 - **Agent se při ukončení aplikace jen požádá o konec.** Aplikace na něj nečeká.
 - **`.app` se podepisuje ad hoc**, tedy bez certifikátu. Pro vydání se zadá `CODESIGN_IDENTITY`.
 - **Stránka z palety dostane vlastní záložku, klik v panelu Pages přepíše stránku v té přední.** Panel se prochází jako web, jinak by po chvíli bylo záložek jako stránek.

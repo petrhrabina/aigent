@@ -20,6 +20,7 @@ mod markdown_preview;
 mod pages;
 mod terminal;
 mod tests;
+mod workflows;
 mod wrapped;
 
 use std::{

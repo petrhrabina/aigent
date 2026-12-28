@@ -12,13 +12,24 @@
         "title": "The total is wrong",
         "state": "In progress",
         "url": "https://example.com/SHOP-12",
-        "route": "/tasks/SHOP-12"
+        "route": "/tasks/SHOP-12",
+        "preparation": {
+          "state": "ready",
+          "at": "2026-07-01T08:55:00.000Z"
+        },
+        "mergeRequest": {
+          "url": "https://example.com/merge_requests/7",
+          "state": "open"
+        }
       },
       {
         "key": "SHOP-13",
         "title": "Add a filter",
         "state": "New",
-        "route": "/tasks/SHOP-13"
+        "route": "/tasks/SHOP-13",
+        "preparation": {
+          "state": "none"
+        }
       }
     ]
   }

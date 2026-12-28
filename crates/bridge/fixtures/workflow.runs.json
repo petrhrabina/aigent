@@ -25,6 +25,7 @@
         "startedAt": "2026-07-01T09:00:00.000Z",
         "route": "/tasks/SHOP-12",
         "finishedAt": "2026-07-01T08:20:00.000Z",
+        "archivedAt": "2026-07-01T08:50:00.000Z",
         "costUsd": 1.25,
         "error": "The tests did not pass"
       }

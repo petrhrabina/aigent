@@ -3,7 +3,8 @@
   "kind": "request",
   "from": "aigent",
   "params": {
-    "run": "run-6"
+    "run": "run-6",
+    "count": 1
   },
   "result": {
     "sent": 1

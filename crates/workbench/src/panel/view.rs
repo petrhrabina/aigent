@@ -38,6 +38,7 @@ use ui::{
     keyed_stack::keyed_stack,
     widgets::{clickable_icon_base, clickable_icon_with_state},
 };
+use workflow_ui::workflows_panel;
 
 pub(crate) fn foldable_panel_section(
     header: impl View + 'static,
@@ -495,6 +496,13 @@ fn panel_view(
                     )
                     .into_any()
                 }
+                PanelKind::Workflows => {
+                    let panel = window_tab_data.panel.clone();
+                    let is_shown =
+                        move || panel.is_panel_shown(&PanelKind::Workflows, true);
+                    workflows_panel(window_tab_data.workflows.clone(), is_shown)
+                        .into_any()
+                }
             };
             focus_target_view(
                 view,
@@ -537,6 +545,7 @@ fn panel_picker(
             let tooltip = p.title();
             let icon = p.svg_name();
             let pages = window_tab_data.main_split.pages.clone();
+            let workflows = window_tab_data.workflows.workflows.clone();
             let is_active = {
                 let window_tab_data = window_tab_data.clone();
                 move || {
@@ -628,7 +637,9 @@ fn panel_picker(
                 )
                 .style(move |s| {
                     s.padding(6.0).apply_if(
-                        p == PanelKind::Pages && !pages.may_have_pages(),
+                        (p == PanelKind::Pages && !pages.may_have_pages())
+                            || (p == PanelKind::Workflows
+                                && !workflows.may_be_offered()),
                         |s| s.hide(),
                     )
                 })

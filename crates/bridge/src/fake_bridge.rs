@@ -16,22 +16,26 @@
 //! `{"error": ..}`, or `"wait"`: the request is answered once the file says something else. When
 //! the file changes, it tells which pages did, as the real one does when a source changes.
 //!
-//! Arguments: `--services a,b` are what it offers. `--log FILE` gets each request as a line.
+//! Arguments: `--log FILE` gets each request as a line.
 //! `--protocol N` is the version it says it speaks, `--exit CODE` makes it exit when
 //! it is asked to initialize. The answer to `initialize` has the workspace it was given as
-//! the version of the server.
+//! the version of the server. `--services A,B` are the services it offers instead of all.
+//! `--workflow FOLDER` gives the service `workflow` a state, see
+//! [`fake_workflow`](crate::fake_workflow).
 //!
 //! When its input ends it writes [`EXIT_MARKER_TEXT`] to the file named by the environment
 //! variable [`EXIT_MARKER_ENV`], so that a test can tell it was asked to stop and not killed.
 
 use std::{
     collections::BTreeMap,
-    io::{BufRead, Stdin, Write, stdin, stdout},
+    io::{BufRead, Stdin, Write, stdin},
     path::{Path, PathBuf},
     time::Duration,
 };
 
 use serde_json::{Value, json};
+
+use crate::fake_workflow::{World, write};
 
 /// Environment variable with the path of the file written when the input ends.
 pub const EXIT_MARKER_ENV: &str = "FAKE_BRIDGE_EXIT_MARKER";
@@ -63,6 +67,7 @@ struct Fake {
     services: Vec<String>,
     docs: Option<PathBuf>,
     log: Option<PathBuf>,
+    workflow: Option<World>,
     input: Stdin,
 }
 
@@ -72,9 +77,10 @@ impl Fake {
             examples: examples(),
             protocol: crate::PROTOCOL_VERSION,
             exit: None,
-            services: ["agent", "docs", "workflow"].map(String::from).to_vec(),
+            services: ["agent", "docs", "workflow"].map(str::to_string).into(),
             docs: None,
             log: None,
+            workflow: None,
             input: stdin(),
         };
         let mut args = args.into_iter();
@@ -84,10 +90,13 @@ impl Fake {
                 "--protocol" => fake.protocol = value.parse().expect("a version"),
                 "--exit" => fake.exit = Some(value.parse().expect("a code")),
                 "--services" => {
-                    fake.services = value.split(',').map(String::from).collect()
+                    fake.services = value.split(',').map(str::to_string).collect();
                 }
                 "--docs" => fake.docs = Some(value.into()),
                 "--log" => fake.log = Some(value.into()),
+                "--workflow" => {
+                    fake.workflow = Some(World::new(value.into(), &fake.examples));
+                }
                 other => panic!("unknown argument {other}"),
             }
         }
@@ -99,10 +108,6 @@ impl Fake {
         let mut line = String::new();
         let read = self.input.lock().read_line(&mut line).expect("read");
         (read > 0).then(|| serde_json::from_str(&line).expect("a message"))
-    }
-
-    fn write(&self, message: Value) {
-        write(message);
     }
 
     /// Answers a request; the error is the code to exit with.
@@ -119,7 +124,16 @@ impl Fake {
         }
         if let Some(mut answer) = self.answer_from_docs(method, &request["params"]) {
             answer["id"] = id.clone();
-            self.write(answer);
+            write(answer);
+            return Ok(());
+        }
+        if let Some(world) = &self.workflow
+            && let Some(answer) = world.answer(method, &request["params"])
+        {
+            write(match answer {
+                Ok(result) => json!({"id": id, "result": result}),
+                Err(error) => json!({"id": id, "error": error}),
+            });
             return Ok(());
         }
         let result = match request["params"]["thread"].as_str().unwrap_or_default() {
@@ -142,7 +156,7 @@ impl Fake {
             }
             "+ask" => {
                 let ask = &self.examples["agent.permission.json"];
-                self.write(json!({
+                write(json!({
                     "id": "ask", "method": ask["method"], "params": ask["params"],
                 }));
                 self.read()
@@ -152,7 +166,7 @@ impl Fake {
                 None => self.example(method),
             },
         };
-        self.write(match result {
+        write(match result {
             Some(result) => json!({"id": id, "result": result}),
             None => json!({
                 "id": id,
@@ -206,10 +220,10 @@ impl Fake {
     }
 
     fn notify(&self) {
-        self.write(json!({"method": "agent/unheardOf", "params": {}}));
+        write(json!({"method": "agent/unheardOf", "params": {}}));
         for example in self.examples.values() {
             if example["kind"] == "notification" {
-                self.write(json!({
+                write(json!({
                     "method": example["method"], "params": example["params"],
                 }));
             }
@@ -219,13 +233,6 @@ impl Fake {
 
 /// How often the file of the pages is looked at.
 const POLL: Duration = Duration::from_millis(10);
-
-fn write(mut message: Value) {
-    message["jsonrpc"] = json!("2.0");
-    let mut out = stdout().lock();
-    writeln!(out, "{message}").expect("write");
-    out.flush().expect("flush");
-}
 
 /// The file of the pages. A test writes it anew while this runs, so it can be half written.
 fn read_docs(path: &Path) -> Value {

@@ -93,6 +93,7 @@ impl LapceIcons {
     pub(crate) const REFERENCES: &'static str = "references";
 
     pub(crate) const IMPLEMENTATION: &'static str = "implementation";
+    pub(crate) const WORKFLOWS: &'static str = "workflows";
 
     pub const SYMBOL_KIND_ARRAY: &'static str = "symbol_kind.array";
     pub const SYMBOL_KIND_BOOLEAN: &'static str = "symbol_kind.boolean";

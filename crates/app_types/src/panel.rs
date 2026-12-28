@@ -34,6 +34,7 @@ pub fn default_panel_order() -> PanelOrder {
             PanelKind::Implementation,
             PanelKind::Plugin,
             PanelKind::Debug,
+            PanelKind::Workflows,
         ],
     );
 

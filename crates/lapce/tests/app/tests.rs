@@ -9,7 +9,7 @@ use crate::{
         AGENT_WIDTH, CountingListener, Fixture, Lapce, WINDOW, bounds, count_nodes,
         find_node, has_node, logged, node_id, nodes, subtree,
     },
-    first_line, layout, line_errors, terminal, wrapped,
+    first_line, layout, line_errors, terminal, workflows, wrapped,
 };
 
 pub const ALL: &[Test] = &[
@@ -120,6 +120,30 @@ pub const ALL: &[Test] = &[
     Test::headless_only(
         "bridge_a_bridge_that_is_not_set_up_is_told",
         bridge::a_bridge_that_is_not_set_up_is_told,
+    ),
+    Test::headless_only(
+        "workflows_a_run_is_started_followed_and_stopped",
+        workflows::a_run_is_started_followed_and_stopped,
+    ),
+    Test::headless_only(
+        "workflows_drafts_are_approved_edited_and_sent_with_their_number",
+        workflows::drafts_are_approved_edited_and_sent_with_their_number,
+    ),
+    Test::headless_only(
+        "workflows_a_lost_server_is_told_until_it_is_back",
+        workflows::a_lost_server_is_told_until_it_is_back,
+    ),
+    Test::headless_only(
+        "workflows_the_filter_takes_what_is_typed",
+        workflows::the_filter_takes_what_is_typed,
+    ),
+    Test::headless_only(
+        "workflows_a_task_opens_its_page",
+        workflows::a_task_opens_its_page,
+    ),
+    Test::headless_only(
+        "workflows_a_project_without_workflows_has_no_panel",
+        workflows::a_project_without_workflows_has_no_panel,
     ),
     Test::headless_only(
         "a_terminal_goes_on_where_its_panel_is_moved_to",

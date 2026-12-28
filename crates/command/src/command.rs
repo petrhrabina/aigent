@@ -495,6 +495,10 @@ pub enum LapceWorkbenchCommand {
     #[strum(serialize = "toggle_search_focus")]
     ToggleSearchFocus,
 
+    #[strum(message = "Toggle Workflows Focus")]
+    #[strum(serialize = "toggle_workflows_focus")]
+    ToggleWorkflowsFocus,
+
     #[strum(message = "Toggle Agent Focus")]
     #[strum(serialize = "toggle_agent_focus")]
     ToggleAgentFocus,
@@ -511,6 +515,10 @@ pub enum LapceWorkbenchCommand {
 
     #[strum(serialize = "toggle_file_explorer_visual")]
     ToggleFileExplorerVisual,
+
+    #[strum(message = "Toggle Workflows Visual")]
+    #[strum(serialize = "toggle_workflows_visual")]
+    ToggleWorkflowsVisual,
 
     #[strum(serialize = "toggle_problem_visual")]
     ToggleProblemVisual,
