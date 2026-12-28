@@ -15,7 +15,14 @@
 //! | tool call card | `Group` | `<title> (<status>)`, for example `Run tests (completed)` |
 //! | tool call header (toggles the details) | `Button` | `<title>` |
 //! | file location / diff in a tool call | `Button` | `Open <path>` / `Open diff <path>` |
-//! | permission option | `Button` | the option's name, for example `Yes` |
+//! | steps of a finished turn | `Button` | `3 steps` |
+//! | neighbouring reads | `Group`, `Button` | `2 files read, 1 search` |
+//! | output of a command | `ScrollView` | `Output` |
+//! | background tasks | `Group` | `Background`, opened by the button `Background: 1 subagent, 2 commands` |
+//! | one of them | `Button` | `Show <title>`, `Stop <title>` |
+//! | plan of the running turn | `Group` | `Plan of the turn`, opened by the button `Current: <entry>` |
+//! | what was not done | `Group` | `Notice`, closed by the button `Dismiss` |
+//! | permission option | `Button` | the option's name, for example `Yes`, and `Cancel` |
 //! | answered permission | `Label` (value) | `Allowed: <name>`, `Rejected: <name>`, `Permission request cancelled` |
 //! | option of a question | `Button` | its label |
 //! | the list of threads | `ScrollView` | `Threads`, opened by the button `Show Threads` |
@@ -25,21 +32,26 @@
 //!
 //! # The modules
 //!
-//! `header`, `banner`, `transcript`, `thread_menu` and `input_area` are the parts from top to bottom, and each
+//! `header`, `banner`, `transcript`, `thread_menu`, `bars` and `input_area` are the parts from top to bottom, and each
 //! kind of entry has its module. None of them knows another one; what they share is in `context`
 //! and `parts`.
 
 mod banner;
+mod bars;
 mod column;
 mod context;
 mod default_input;
 mod header;
+mod icons;
 mod input_area;
 mod messages;
+mod output;
 mod parts;
 mod permission;
 mod question;
 mod rows;
+mod steps;
+mod subagent;
 mod thread_menu;
 mod tool_call;
 mod toolbar;
@@ -60,12 +72,13 @@ pub use self::context::{
 };
 use self::{
     banner::banner,
+    bars::bars,
     context::Cx,
     default_input::{default_input, default_title_input},
     header::header,
     input_area::input_area,
     thread_menu::thread_menu,
-    transcript::{entry_view, transcript},
+    transcript::{item_view, transcript},
 };
 use crate::panel::AgentPanelData;
 
@@ -95,7 +108,7 @@ pub fn agent_panel(data: AgentPanelData, config: AgentPanelConfig) -> impl IntoV
         open_path,
         open_diff,
         copy,
-        entry: entry_view,
+        item: item_view,
         is_nested: false,
     };
 
@@ -110,7 +123,13 @@ pub fn agent_panel(data: AgentPanelData, config: AgentPanelConfig) -> impl IntoV
         });
     let keys = data.clone();
     Stack::vertical()
-        .children((header(&cx), banner(&cx), content, input_area(&cx, input)))
+        .children((
+            header(&cx),
+            banner(&cx),
+            content,
+            bars(&cx),
+            input_area(&cx, input),
+        ))
         .accessible_role(Role::Group)
         .accessible_label("Agent Panel")
         .on_event(listener::KeyDown, move |_, event: &KeyEvent| {

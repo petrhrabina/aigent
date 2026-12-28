@@ -10,7 +10,7 @@ use floem::{
 
 use super::{
     context::{Cx, MessageKind},
-    parts::{ButtonKind, button_style, card_style, text_button, wrap},
+    parts::{ButtonKind, button_style, card_style, chevron, text_button, wrap},
 };
 use crate::{
     theme::ThemeFn,
@@ -71,6 +71,7 @@ pub(crate) fn assistant_message(
 pub(crate) fn thought_view(thought: ThoughtEntry, cx: &Cx) -> impl IntoView + use<> {
     let theme = cx.theme.clone();
     let collapsed = thought.collapsed;
+    let thread = cx.data.active.get_untracked();
     let streaming = thought.content.streaming;
 
     let header_theme = theme.clone();
@@ -87,7 +88,10 @@ pub(crate) fn thought_view(thought: ThoughtEntry, cx: &Cx) -> impl IntoView + us
             node.set_label("Thought");
             node.set_expanded(!collapsed.get());
         })
-        .on_click(move |_| collapsed.update(|collapsed| *collapsed = !*collapsed))
+        .on_click(move |_| {
+            thread.resizes(collapsed.get_untracked());
+            collapsed.update(|collapsed| *collapsed = !*collapsed);
+        })
         .style(move |s| {
             let theme = header_theme();
             button_style(s, &theme, ButtonKind::Ghost, false)
@@ -124,32 +128,66 @@ pub(crate) fn thought_view(thought: ThoughtEntry, cx: &Cx) -> impl IntoView + us
         })
 }
 
+/// The plan of a turn that is over, on one line until it is opened.
 pub(crate) fn plan_view(
     plan: RwSignal<Vec<PlanEntry>>,
     cx: &Cx,
 ) -> impl IntoView + use<> {
     let theme = cx.theme.clone();
     let row_theme = theme.clone();
-    let title = Label::new("Plan").style(|s| s.font_bold().selectable(false));
+    let is_open = RwSignal::new(false);
+    let title = Label::new(move || {
+        plan.with(|plan| {
+            let is_done =
+                |entry: &&PlanEntry| entry.status == PlanEntryStatus::Completed;
+            let done = plan.iter().filter(is_done).count();
+            format!("Plan · {done} of {} done", plan.len())
+        })
+    });
+    let thread = cx.data.active.get_untracked();
+    let style_theme = theme.clone();
+    let header = Button::new()
+        .children((chevron(move || is_open.get(), &theme), title))
+        .semantics(move |node| {
+            node.set_label("Plan");
+            node.set_expanded(is_open.get());
+        })
+        .on_click(move |_| {
+            thread.resizes(!is_open.get_untracked());
+            is_open.update(|is_open| *is_open = !*is_open);
+        })
+        .style(move |s| {
+            button_style(s, &style_theme(), ButtonKind::Ghost, false)
+                .flex_row()
+                .items_center()
+                .gap(6.0)
+                .padding(0.0)
+        });
     let rows = Stack::vertical()
         .children_from(
-            move || plan.get(),
+            move || is_open.get().then(|| plan.get()),
             move |entries| {
+                let entries = entries.into_iter().flatten();
                 entries
-                    .into_iter()
                     .map(|entry| plan_row(entry, &row_theme))
                     .collect::<Vec<_>>()
             },
         )
-        .style(|s| s.flex_col().width_full().min_width(0.0).gap(2.0));
+        .style(move |s| {
+            s.flex_col()
+                .width_full()
+                .min_width(0.0)
+                .gap(2.0)
+                .apply_if(!is_open.get(), |s| s.hide())
+        });
     Stack::vertical()
-        .children((title, rows))
+        .children((header, rows))
         .accessible_role(Role::Group)
         .accessible_label("Plan")
-        .style(move |s| card_style(s, &theme()))
+        .style(move |s| card_style(s, &theme()).padding_vert(4.0))
 }
 
-fn plan_row(entry: PlanEntry, theme: &ThemeFn) -> AnyView {
+pub(crate) fn plan_row(entry: PlanEntry, theme: &ThemeFn) -> AnyView {
     let glyph = match entry.status {
         PlanEntryStatus::Pending => "○",
         PlanEntryStatus::InProgress => "●",

@@ -12,7 +12,7 @@ use crate::{
     input::InputHandle,
     panel::AgentPanelData,
     theme::{AgentTheme, ThemeFn},
-    transcript::Entry,
+    turns::Item,
 };
 
 /// Which message a Markdown renderer is asked to draw.
@@ -133,8 +133,8 @@ pub(crate) struct Cx {
     pub(crate) open_path: OpenPath,
     pub(crate) open_diff: OpenDiff,
     pub(crate) copy: CopyText,
-    /// Builds the view of an entry. It is here because an entry can have entries of its own.
-    pub(crate) entry: fn(Entry, &Cx) -> AnyView,
+    /// Builds the view of a row. It is here because an entry can have rows of its own.
+    pub(crate) item: fn(RwSignal<Item>, &Cx) -> AnyView,
     /// These are the entries of a subagent. What it asks is shown outside of them.
     pub(crate) is_nested: bool,
 }

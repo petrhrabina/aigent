@@ -2,6 +2,8 @@
 //! contains in each state, and what clicks and keys do.
 
 mod common;
+#[path = "view/runs.rs"]
+mod runs;
 
 use std::{
     cell::{Cell, RefCell},
@@ -607,7 +609,7 @@ fn plan_usage_and_turn_end_are_shown() {
         json!({"sessionUpdate": "usage_update", "used": 170000, "size": 200000}),
     );
     panel.settle();
-    assert!(panel.has(Role::Group, "Plan"));
+    panel.click(Role::Button, "Current: Fix the bug");
     assert!(panel.has(Role::Label, "✓ Read the code (high)"));
     assert!(panel.has(Role::Label, "● Fix the bug"));
     assert!(panel.has(Role::Label, "○ Write tests (low)"));

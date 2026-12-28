@@ -91,17 +91,41 @@ and these commands are in the palette:
 | Agent: New Thread | Shows a new thread and focuses its message. The others go on. |
 | Agent: Show Threads | Lists the threads of the project, as a click on the title does. |
 | Agent: Stop | Stops what the shown thread does. |
+| Agent: Toggle Steps | Opens or closes the steps of the turn that is looked at, which is the last one at the end. |
+| Agent: Toggle Background Tasks | Lists the subagents and commands that run, or closes the list. |
 
 - In the message: Enter sends it, Shift+Enter breaks the line, Escape stops the turn that runs.
   Shift+Enter is the keymap `insert_new_line` with `when = "agent_focus"`; the condition
   `agent_focus` can be used for your own keymaps.
 - Each thread has its own message, place in the transcript and state. The list says which ones work,
   wait for the user, have failed or ended unseen, and has the buttons to rename and archive one.
-- When the agent asks for a permission, the buttons or the digits before their names decide. A plan
-  is shown in full and approved the same way.
+- When the agent asks for a permission, the buttons or the digits before their names decide. The
+  whole command is shown, and a plan is shown in full and approved the same way. Cancel and Escape
+  end the turn. Enter with an empty message decides nothing: what is asked may come just when
+  something is sent.
 - A question of the agent is a card. A digit or a click picks an answer, and what is written as the
   message is an answer in your own words. Enter goes to the next question, and sends the answers when
   there are all of them.
+
+## How a run is shown
+
+- **A finished turn is folded** to the message of the user, a row such as `› 6 steps` and the last
+  answer. A step is a tool call, a question or a message of the agent. The turn that runs is open, and
+  so is one that did not end with an answer or has no steps. A click or Enter on the row opens and
+  closes the steps; each thread remembers which are open.
+- **What shows stays where it is.** Opening something at the end of the transcript stops following
+  it. A turn whose steps are read when it ends stays open.
+- **A tool call is one line** with an icon and a chevron: for a command it is what the agent says it
+  is for, or the command. While it runs there is a spinner, after 10 seconds with the time, and a
+  failed one has a red mark. A click shows the whole command and its output: the last 500 lines in a
+  box that scrolls, with the colours of the terminal.
+- **Reads, searches and fetched pages** that follow each other are one line, `3 files read, 1 search`.
+- **A subagent** has all it said and did inside of its tool call, folded when it is done, so its
+  report is there once. Its prompt is closed.
+- **The bars over the message** list what runs in the background, subagents first, and the plan of the
+  turn that runs, whose bar names the entry it is at. One list is open at a time. A click on a
+  background task shows it in the transcript, the square stops it alone. What the bridge refuses is
+  told in a bar of its own. A command that is not in the background is stopped with the turn.
 
 ## The column
 
@@ -178,6 +202,8 @@ views do not know each other, so the parts of the panel can be changed side by s
 | `panel` | `AgentPanelData`: which threads are open and which is shown, the requests to the bridge, the keys. The only one that sends. |
 | `thread` | `ThreadData`: one thread as signals. Applies what its agent tells and asks: `update`, `status_changed`, `permission_asked`, `question_asked`. |
 | `threads` | The lists of the threads of the projects, by the folder of any project, with unread ones. |
+| `turns` | The rows the transcript shows of its entries: folded turns, groups of reads. |
+| `tool` | What a tool call is: its class, command and output. |
 | `transcript` | The entries (`EntryKind`) and `Log`, which makes them grow. A subagent has a `Log` of its own in its tool call. |
 | `question` | What the user picked for the questions of the agent. |
 | `backend`, `acp_backend` | The seam to the bridge, and the ACP agent behind it. |
@@ -186,8 +212,10 @@ views do not know each other, so the parts of the panel can be changed side by s
 | --- | --- |
 | `header`, `thread_menu` | The title, state and context usage; the list of threads. |
 | `banner` | Why the thread cannot be talked to as it is. |
-| `transcript` | The scrolled entries; `entry_view` picks the view of an entry. |
+| `transcript` | The scrolled rows; `item_view` picks the view of a row. |
 | `messages`, `tool_call`, `permission`, `question` | The kinds of entries. |
+| `steps`, `subagent`, `output` | The rows that stand for more entries; the inside of a tool call. |
+| `bars` | Background tasks, the plan of the turn, and why something was not done. |
 | `input_area` | The message with Send and Stop. |
 | `toolbar` | The row under the message: what the thread runs with. |
 | `column`, `rows` | The virtualized column of the transcript. |
@@ -202,10 +230,10 @@ Where the next features go:
   thread goes to `ensure_open`.
 - **What is written** (mentions, commands, a queue, images): `view/input_area.rs`, `input.rs` and
   `AgentPanelData::submit` and `send`. The commands are in `ThreadData::options`.
-- **How a run is shown** (folded turns, one-line commands, the bar of background tasks, diffs, going
-  back to a message): `view/transcript.rs`, `view/tool_call.rs`, `view/messages.rs` and
-  `transcript.rs`. A background task is a tool call with `_meta.background`, the id for `agent/rewind`
-  is `UserEntry::message_id`.
+- **Diffs and going back to a message**: `view/tool_call.rs` and `view/messages.rs`. The id for
+  `agent/rewind` is `UserEntry::message_id`.
+- **What opens or closes in the transcript** calls `ThreadData::resizes` before, so that what shows
+  does not move.
 - **Threads outside of the panel** (a Projects panel): `AgentPanelData` has `list_threads`,
   `threads_of`, `open_thread`, `new_thread`, `rename_thread` and `archive_thread`. All but
   `new_thread` take the folder of any project. `ThreadInfo` has the status and whether the thread
@@ -213,7 +241,8 @@ Where the next features go:
 
 ## Long threads
 
-Only the entries near the viewport have views (`view/column.rs`). The height of an entry is known
+`turns.rs` makes the rows of the entries, and remembers the turns that are over. Only the rows near
+the viewport have views (`view/column.rs`). The height of a row is known
 once it was laid out, until then it is taken to be 80. `view/rows.rs` keeps the heights and says what
 to lay out:
 

@@ -27,7 +27,9 @@ mod question;
 mod theme;
 mod thread;
 mod threads;
+mod tool;
 mod transcript;
+mod turns;
 mod ui_events;
 mod view;
 

@@ -84,8 +84,7 @@ pub fn a_permission_is_given_by_a_button_and_by_a_digit() {
     });
     lapce.click_node("Button \"Yes\"");
     lapce.wait_for("the agent has the answer", |o| {
-        says(o, "Agent message", "answer: allow")
-            && has_node(o, "Group \"npm publish (completed)\"")
+        says(o, "Agent message", "answer: allow") && has_node(o, "Button \"1 step\"")
     });
 
     prompt(&mut lapce, "+permission:subagent");
@@ -97,6 +96,32 @@ pub fn a_permission_is_given_by_a_button_and_by_a_digit() {
         says(o, "Agent message", "answer: reject") && !has_node(o, "Button \"No\"")
     });
     assert_eq!(message(&lapce), "", "the digit is not written");
+}
+
+pub fn a_run_is_folded_and_its_background_task_is_stopped() {
+    let mut lapce = start_ready();
+    let run = "+todo +read:a.rs +read:b.rs +tool +tool_fail +subagent \
+               +background:tool +until:go.txt +chunks:1";
+    prompt(&mut lapce, run);
+    lapce.wait_for("the run", |o| {
+        has_node(o, "Button \"2 files read\"")
+            && has_node(o, "Button \"Current: Write\"")
+            && has_node(o, "Button \"Background: 1 command\"")
+            && has_node(o, "Group \"npm run dev (in progress)\"")
+    });
+    std::fs::write(lapce.fixture.workspace().join("go.txt"), "").unwrap();
+    let outline = lapce.wait_for("the folded turn", |o| {
+        has_node(o, "Button \"6 steps\"") && has_node(o, "Label value=\"Ready\"")
+    });
+    assert!(!has_node(&outline, "Button \"2 files read\""), "{outline}");
+    assert!(says(&outline, "Agent message", "chunk 0"), "{outline}");
+
+    lapce.run_command("Agent: Toggle Background Tasks");
+    lapce.wait_for("the list", |o| has_node(o, "Button \"Stop npm run dev\""));
+    lapce.click_node("Button \"Stop npm run dev\"");
+    lapce.wait_for("nothing runs", |o| !has_node(o, "Button \"Background: "));
+    lapce.run_command("Agent: Toggle Steps");
+    lapce.wait_for("the steps", |o| has_node(o, "Button \"2 files read\""));
 }
 
 pub fn a_plan_is_approved() {

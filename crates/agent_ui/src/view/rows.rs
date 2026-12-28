@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use crate::{thread::ScrollPlace, transcript::EntryId};
+use crate::turns::{RowId, ScrollPlace};
 
 /// The height a row is taken to have until it is laid out.
 const ESTIMATE: f64 = 80.0;
@@ -10,7 +10,7 @@ const ESTIMATE: f64 = 80.0;
 /// The rows of a column with their heights.
 #[derive(Debug, Default)]
 pub(crate) struct Rows {
-    rows: Vec<(EntryId, f64)>,
+    rows: Vec<(RowId, f64)>,
     /// How far the first row is from the top of the column. When a row above the viewport turns
     /// out to have another height than it was taken to have, this takes the difference, so that
     /// what shows stays without a scroll, which would end the one the user makes. It is zero
@@ -33,14 +33,13 @@ pub(crate) struct Plan {
     pub(crate) after: f64,
     /// Where to scroll to, when the viewport is not where it should be. Infinite for the end.
     pub(crate) scroll: Option<f64>,
+    /// The end shows, be it the place or not.
+    pub(crate) is_end: bool,
 }
 
 impl Rows {
     /// Takes the rows there are now. Those that stay keep their heights.
-    pub(crate) fn set(
-        &mut self,
-        ids: impl ExactSizeIterator<Item = EntryId> + Clone,
-    ) {
+    pub(crate) fn set(&mut self, ids: impl ExactSizeIterator<Item = RowId> + Clone) {
         let same = ids
             .clone()
             .zip(&self.rows)
@@ -51,7 +50,7 @@ impl Rows {
             self.rows.extend(ids.skip(same).map(|id| (id, ESTIMATE)));
             return;
         }
-        let known: std::collections::HashMap<EntryId, f64> =
+        let known: std::collections::HashMap<RowId, f64> =
             self.rows.iter().copied().collect();
         self.rows = ids
             .map(|id| (id, known.get(&id).copied().unwrap_or(ESTIMATE)))
@@ -59,7 +58,7 @@ impl Rows {
     }
 
     /// Notes the height a row was laid out with. Returns whether it is another one.
-    pub(crate) fn measured(&mut self, id: EntryId, height: f64) -> bool {
+    pub(crate) fn measured(&mut self, id: RowId, height: f64) -> bool {
         // It is one of the last, mostly.
         let row = self.rows.iter_mut().rev().find(|(of, _)| *of == id);
         match row {
@@ -136,7 +135,7 @@ impl Rows {
         }
         let scroll = ((to - y).abs() > 0.5).then_some(to);
         self.is_there = scroll.is_none();
-        self.planned(range, scroll)
+        self.planned(range, scroll, false)
     }
 
     fn plan_end(&mut self, y: f64, height: f64) -> Plan {
@@ -144,15 +143,21 @@ impl Rows {
         let total = self.height(0..self.rows.len());
         let range = self.near(total - height, height);
         let scroll = (y + height + 0.5 < total).then_some(f64::INFINITY);
-        self.planned(range, scroll)
+        self.planned(range, scroll, true)
     }
 
-    fn planned(&self, range: Range<usize>, scroll: Option<f64>) -> Plan {
+    fn planned(
+        &self,
+        range: Range<usize>,
+        scroll: Option<f64>,
+        is_end: bool,
+    ) -> Plan {
         Plan {
             before: self.start + self.height(0..range.start),
             after: self.height(range.end..self.rows.len()),
             range,
             scroll,
+            is_end,
         }
     }
 
@@ -167,13 +172,20 @@ impl Rows {
 #[cfg(test)]
 mod tests {
     use super::{ESTIMATE, Rows};
-    use crate::{thread::ScrollPlace, transcript::EntryId};
+    use crate::{
+        transcript::EntryId,
+        turns::{RowId, ScrollPlace},
+    };
+
+    fn row(id: u64) -> RowId {
+        RowId::Entry(EntryId(id))
+    }
 
     const VIEW: f64 = 400.0;
 
     fn rows(count: u64) -> Rows {
         let mut rows = Rows::default();
-        rows.set((0..count).map(EntryId).collect::<Vec<_>>().into_iter());
+        rows.set((0..count).map(row).collect::<Vec<_>>().into_iter());
         rows
     }
 
@@ -190,7 +202,7 @@ mod tests {
         // There, it stays until something is added.
         let plan = rows.plan(ScrollPlace::End, total - VIEW, VIEW);
         assert_eq!(plan.scroll, None);
-        rows.set((0..10_001).map(EntryId).collect::<Vec<_>>().into_iter());
+        rows.set((0..10_001).map(row).collect::<Vec<_>>().into_iter());
         let plan = rows.plan(ScrollPlace::End, total - VIEW, VIEW);
         assert_eq!(plan.scroll, Some(f64::INFINITY));
     }
@@ -200,10 +212,10 @@ mod tests {
         let mut rows = rows(1000);
         let y = 500.0 * ESTIMATE + 10.0;
         let place = rows.scrolled(y, false);
-        assert_eq!(place, ScrollPlace::At(EntryId(500), 10.0));
+        assert_eq!(place, ScrollPlace::At(row(500), 10.0));
         let before = rows.plan(place, y, VIEW);
-        assert!(rows.measured(EntryId(499), 300.0));
-        assert!(!rows.measured(EntryId(499), 300.0));
+        assert!(rows.measured(row(499), 300.0));
+        assert!(!rows.measured(row(499), 300.0));
         let plan = rows.plan(place, y, VIEW);
         assert_eq!(plan.scroll, None);
         let difference = 300.0 - ESTIMATE;
@@ -221,14 +233,14 @@ mod tests {
         let mut rows = rows(100);
         let y = 20.0 * ESTIMATE;
         let place = rows.scrolled(y, false);
-        rows.measured(EntryId(18), 10.0);
+        rows.measured(row(18), 10.0);
         rows.plan(place, y, VIEW);
         // The rows are lower than they were thought to be, so the first is not at the top.
         let y = 2.0 * ESTIMATE;
         let place = rows.scrolled(y, false);
         let plan = rows.plan(place, y, VIEW);
         assert_eq!((plan.range.start, plan.before), (0, 0.0));
-        let ScrollPlace::At(EntryId(index), above) = place else {
+        let ScrollPlace::At(RowId::Entry(EntryId(index)), above) = place else {
             panic!("{place:?}");
         };
         assert_eq!(plan.scroll, Some(index as f64 * ESTIMATE + above));
@@ -237,12 +249,12 @@ mod tests {
     #[test]
     fn a_place_that_was_kept_is_scrolled_to() {
         let mut rows = rows(1000);
-        let place = ScrollPlace::At(EntryId(700), 5.0);
+        let place = ScrollPlace::At(row(700), 5.0);
         let plan = rows.plan(place, 0.0, VIEW);
         assert_eq!(plan.scroll, Some(700.0 * ESTIMATE + 5.0));
         assert!(plan.range.contains(&700));
         // A row that is gone cannot be, so it is the end.
-        let gone = ScrollPlace::At(EntryId(5000), 5.0);
+        let gone = ScrollPlace::At(row(5000), 5.0);
         assert_eq!(rows.plan(gone, 0.0, VIEW).scroll, Some(f64::INFINITY));
     }
 

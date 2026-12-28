@@ -565,6 +565,16 @@ pub enum LapceWorkbenchCommand {
     #[strum(serialize = "agent_stop")]
     AgentStop,
 
+    /// Opens or closes the steps of the turn that is looked at in the Agent panel.
+    #[strum(message = "Agent: Toggle Steps")]
+    #[strum(serialize = "agent_toggle_steps")]
+    AgentToggleSteps,
+
+    /// Lists the subagents and commands that run in the background, or closes the list.
+    #[strum(message = "Agent: Toggle Background Tasks")]
+    #[strum(serialize = "agent_toggle_tasks")]
+    AgentToggleTasks,
+
     /// Shows what the bridge is and offers. It is started when it does not run.
     #[strum(message = "Show Bridge Status")]
     #[strum(serialize = "show_bridge_status")]

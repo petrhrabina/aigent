@@ -10,6 +10,7 @@
 //! | `+thought` | a thought |
 //! | `+tool` | a tool call that is completed |
 //! | `+tool_fail` | one that fails |
+//! | `+read:NAME` | a file that is read |
 //! | `+todo` | a plan of three entries |
 //! | `+permission` | asks whether a command may run, and says `answer: ` and the option |
 //! | `+permission:subagent` | the same of a tool call in a subagent |
@@ -18,6 +19,7 @@
 //! | `+withdraw` | asks whether a command may run and takes it back |
 //! | `+subagent` | a tool call with a subagent that says something and calls a tool |
 //! | `+background` | a background task, which goes on after the turn |
+//! | `+background:tool` | the same, started by a tool call that is completed |
 //! | `+usage:N` | N percent of the context are used |
 //! | `+pairs:N` | N short messages of both, as if they had been sent before |
 //! | `+hold` | works until the turn is cancelled |
@@ -591,13 +593,31 @@ impl Turn<'_> {
                 self.tool("npm run lint", "completed", Some(&agent));
                 self.close_tool(&agent, "completed", None);
             }
-            "background" => {
+            "read" => {
                 let id = self.call_id();
                 self.tell(json!({
                     "sessionUpdate": "tool_call", "toolCallId": id,
-                    "title": "npm run dev", "kind": "execute",
-                    "status": "in_progress", "_meta": {"background": true},
+                    "title": format!("Read {value}"), "kind": "read",
+                    "status": "in_progress", "_meta": {"toolName": "Read"},
                 }));
+                self.close_tool(&id, "completed", None);
+            }
+            "background" => {
+                let of =
+                    (value == "tool").then(|| self.open_tool("npm run dev", None));
+                let id = self.call_id();
+                let mut meta = json!({"background": true});
+                if let Some(of) = &of {
+                    meta["toolCall"] = json!(of);
+                }
+                self.tell(json!({
+                    "sessionUpdate": "tool_call", "toolCallId": id,
+                    "title": "npm run dev", "kind": "execute",
+                    "status": "in_progress", "_meta": meta,
+                }));
+                if let Some(of) = of {
+                    self.close_tool(&of, "completed", None);
+                }
             }
             "usage" => self.tell(json!({
                 "sessionUpdate": "usage_update",
@@ -681,6 +701,7 @@ impl Turn<'_> {
         self.tell(json!({
             "sessionUpdate": "tool_call", "toolCallId": id,
             "title": "Check the style", "kind": "think", "status": "in_progress",
+            "rawInput": {"prompt": "Look at the style of all files"},
             "_meta": {"toolName": "Agent"},
         }));
         let says = text("I look at the style");

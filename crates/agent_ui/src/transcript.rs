@@ -3,7 +3,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use acp::{
@@ -15,7 +15,10 @@ use floem::{
     reactive::{RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
 };
 
-use crate::question::{QuestionData, QuestionState};
+use crate::{
+    question::{QuestionData, QuestionState},
+    tool::{ToolClass, class_of, is_background, is_running},
+};
 
 /// Stable identifier of an entry, unique within a thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -97,11 +100,83 @@ pub struct ToolCallEntry {
     pub call: RwSignal<ToolCall>,
     /// The permission request bound to this tool call, if there was one.
     pub permission: RwSignal<Option<PermissionRequest>>,
-    /// Whether the card shows its content. View state, kept here so it
-    /// survives a rebuild of the view.
-    pub expanded: RwSignal<bool>,
+    /// Whether the user opened or closed its content. View state, kept here so it
+    /// survives a rebuild of the view. `None` leaves it to what the call is.
+    pub(crate) expanded: RwSignal<Option<bool>>,
     /// What the subagent this call runs said and did.
     pub(crate) children: RwSignal<Option<Log>>,
+    /// The tool call of the subagent that made this one.
+    pub(crate) parent: Option<ToolCallId>,
+    /// The background task this call has started, which goes on after it.
+    pub(crate) task: RwSignal<Option<RwSignal<ToolCall>>>,
+    /// When it came here.
+    pub(crate) since: Instant,
+}
+
+impl ToolCallEntry {
+    /// One that was just told, by the subagent of `parent` or by the agent itself.
+    pub(crate) fn new(
+        scope: Scope,
+        call: ToolCall,
+        parent: Option<ToolCallId>,
+    ) -> Self {
+        Self {
+            tool_call_id: call.tool_call_id.clone(),
+            call: scope.create_rw_signal(call),
+            permission: scope.create_rw_signal(None),
+            expanded: scope.create_rw_signal(None),
+            children: scope.create_rw_signal(None),
+            parent,
+            task: scope.create_rw_signal(None),
+            since: Instant::now(),
+        }
+    }
+
+    /// Whether its task runs in the background. Reactive.
+    pub(crate) fn runs_in_background(&self) -> bool {
+        match self.task.get() {
+            Some(task) => task.with(is_running),
+            None => self
+                .call
+                .with(|call| is_background(call) && is_running(call)),
+        }
+    }
+
+    /// Whether it does something, or what it started does. Reactive.
+    pub(crate) fn is_running(&self) -> bool {
+        self.call.with(is_running) || self.runs_in_background()
+    }
+
+    /// Whether it can be stopped alone, as a subagent and a background task can. Reactive.
+    pub(crate) fn is_task(&self) -> bool {
+        self.runs_in_background()
+            || self
+                .call
+                .with(|call| class_of(call) == ToolClass::Agent && is_running(call))
+    }
+
+    /// What the bridge stops it by.
+    pub(crate) fn task_id(&self) -> ToolCallId {
+        let task = self.task.get_untracked();
+        task.map_or_else(
+            || self.tool_call_id.clone(),
+            |task| task.with_untracked(|task| task.tool_call_id.clone()),
+        )
+    }
+
+    /// Whether it waits for the user. Reactive.
+    pub(crate) fn is_asking(&self) -> bool {
+        self.permission.with(|permission| {
+            permission
+                .as_ref()
+                .is_some_and(PermissionRequest::is_pending)
+        })
+    }
+
+    /// Whether its content shows: as the user left it, or when it is to be read. Reactive.
+    pub(crate) fn is_open(&self) -> bool {
+        self.is_asking() || self.expanded.get().unwrap_or(false)
+    }
 }
 
 /// What a transcript entry is.
@@ -378,6 +453,16 @@ impl Log {
             self.entries
                 .update(|entries| entries.retain(|entry| keep(&entry.kind)));
         }
+    }
+
+    /// The plan it has.
+    pub(crate) fn plan(&self) -> Option<RwSignal<Vec<PlanEntry>>> {
+        self.entries.with_untracked(|entries| {
+            entries.iter().rev().find_map(|entry| match entry.kind {
+                EntryKind::Plan(plan) => Some(plan),
+                _ => None,
+            })
+        })
     }
 
     fn streamed(&self, text: String, streaming: bool) -> StreamedText {

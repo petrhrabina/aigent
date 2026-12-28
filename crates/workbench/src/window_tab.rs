@@ -1289,6 +1289,14 @@ impl WindowTabData {
             AgentStop => {
                 self.agent.stop_turn();
             }
+            AgentToggleSteps => {
+                self.focus_agent();
+                self.agent.panel.toggle_steps();
+            }
+            AgentToggleTasks => {
+                self.focus_agent();
+                self.agent.panel.toggle_tasks();
+            }
             ShowBridgeStatus => {
                 self.show_bridge_status();
             }

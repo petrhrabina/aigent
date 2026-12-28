@@ -130,6 +130,10 @@ pub const ALL: &[Test] = &[
         threads::a_permission_is_given_by_a_button_and_by_a_digit,
     ),
     Test::headless_only(
+        "threads_a_run_is_folded_and_its_background_task_is_stopped",
+        threads::a_run_is_folded_and_its_background_task_is_stopped,
+    ),
+    Test::headless_only(
         "threads_a_plan_is_approved",
         threads::a_plan_is_approved,
     ),
