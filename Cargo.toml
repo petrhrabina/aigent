@@ -35,6 +35,7 @@ keypress        = { path = "crates/keypress" }
 language        = { path = "crates/language" }
 markdown        = { path = "crates/markdown" }
 markdown_view   = { path = "crates/markdown_view" }
+math            = { path = "crates/math" }
 mermaid         = { path = "crates/mermaid" }
 meta            = { path = "crates/meta" }
 paths           = { path = "crates/paths" }

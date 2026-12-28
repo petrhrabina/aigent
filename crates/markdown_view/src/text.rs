@@ -8,6 +8,8 @@
 //!
 //! - backgrounds behind byte ranges (inline code) and lines through byte
 //!   ranges (strikethrough) or under them, drawn over the laid-out glyph runs,
+//! - formulas drawn over the blanks that keep their place, and backgrounds
+//!   behind whole lines,
 //! - links that are hit-tested per byte range, so each link of a wrapped
 //!   paragraph is clickable on its own,
 //! - selection by dragging and copying the selection.
@@ -21,15 +23,15 @@ use floem::{
         Event, EventPropagation, FocusEvent, KeyEvent, Phase,
         listener::{self, EventListenerTrait},
     },
-    kurbo::{Line, Point, Rect, Stroke},
-    peniko::Color,
+    kurbo::{Line, Point, Rect, Size, Stroke},
+    peniko::{Brush, Color},
     prelude::Renderer,
     reactive::{RwSignal, SignalUpdate, UpdaterEffect},
     style::{CursorStyle, NoWrapOverflow, TextOverflow},
     taffy,
     text::{
-        Alignment, AttrsList, OverflowWrap, TextLayoutState, TextSelection,
-        WordBreak,
+        Affinity, Alignment, AttrsList, OverflowWrap, TextLayoutState,
+        TextSelection, WordBreak,
     },
     ui_events::{
         keyboard::{Code, KeyState, KeyboardEvent, Modifiers},
@@ -37,6 +39,8 @@ use floem::{
     },
     view::LayoutNodeCx,
 };
+
+use crate::drawing::Drawing;
 
 /// A line drawn along a byte range of the text.
 #[derive(Debug, Clone, PartialEq)]
@@ -57,12 +61,26 @@ impl Strike {
     pub(crate) const UNDER: f64 = 0.86;
 }
 
+/// A formula in the text.
+#[derive(Debug)]
+pub(crate) struct Formula {
+    /// Byte range of the blanks that keep its place.
+    pub range: Range<usize>,
+    /// What stands for it in copied text and for a screen reader.
+    pub source: String,
+    pub drawing: Drawing,
+}
+
 /// Everything [`MdText`] shows. It is rebuilt whenever the theme changes.
 pub(crate) struct TextSpec {
     pub text: String,
+    /// The formulas in the text, in order.
+    pub formulas: Vec<Formula>,
     pub attrs: AttrsList,
     /// Rounded backgrounds behind byte ranges.
     pub backgrounds: Vec<(Range<usize>, Color)>,
+    /// Backgrounds of the lines that byte ranges are on, as wide as the view.
+    pub lines: Vec<(Range<usize>, Color)>,
     /// Lines through and under byte ranges.
     pub strikes: Vec<Strike>,
     /// Byte ranges that are clickable; a click reports the index.
@@ -73,6 +91,25 @@ pub(crate) struct TextSpec {
     pub wrap: Wrap,
     /// Horizontal alignment of the lines.
     pub align: Option<Alignment>,
+}
+
+impl TextSpec {
+    /// The text in `range` with the source of the formulas in place of their
+    /// blanks. A formula the range has only a part of is there as a whole.
+    fn source_of(&self, range: Range<usize>) -> String {
+        let mut out = String::with_capacity(range.len());
+        let mut at = range.start;
+        for formula in &self.formulas {
+            if formula.range.end <= at || formula.range.start >= range.end {
+                continue;
+            }
+            out.push_str(self.text.get(at..formula.range.start).unwrap_or_default());
+            out.push_str(&formula.source);
+            at = formula.range.end;
+        }
+        out.push_str(self.text.get(at..range.end).unwrap_or_default());
+        out
+    }
 }
 
 /// How the lines of a text wrap.
@@ -284,6 +321,47 @@ impl MdText {
         rects
     }
 
+    /// The top and bottom of the lines the byte range is on, relative to the
+    /// text. An empty line has them too.
+    fn line_extent(&self, range: &Range<usize>) -> Option<(f64, f64)> {
+        let data = self.layout_data.borrow();
+        let layout = data.get_effective_text_layout()?;
+        let first = layout.line_metrics_at(range.start, Affinity::Downstream)?;
+        let last = layout.line_metrics_at(range.end, Affinity::Upstream)?;
+        let bottom = last.bottom.max(first.bottom);
+        Some((f64::from(first.top), f64::from(bottom)))
+    }
+
+    fn draw_formula(&self, cx: &mut PaintCx, formula: &Formula, origin: Point) {
+        let Some(place) = self.range_rects(&formula.range, origin).first().copied()
+        else {
+            return;
+        };
+        let baseline = {
+            let data = self.layout_data.borrow();
+            data.get_effective_text_layout().and_then(|layout| {
+                layout.line_metrics_at(formula.range.start, Affinity::Downstream)
+            })
+        };
+        let Some(baseline) = baseline.map(|line| f64::from(line.baseline)) else {
+            return;
+        };
+        let drawing = &formula.drawing;
+        let top = origin.y + baseline - f64::from(drawing.height);
+        let size = Size::new(
+            f64::from(drawing.width),
+            f64::from(drawing.height + drawing.depth),
+        );
+        cx.draw_svg(
+            floem::RendererSvg {
+                tree: &drawing.tree,
+                hash: &drawing.hash,
+            },
+            Rect::from_origin_size((place.x0, top), size),
+            None::<&Brush>,
+        );
+    }
+
     /// Index of the link drawn at `point`, if any.
     fn link_at(&self, point: Point) -> Option<usize> {
         if self.spec.links.is_empty() {
@@ -317,7 +395,7 @@ impl MdText {
         let data = self.layout_data.borrow();
         let layout = data.get_effective_text_layout()?;
         let range = layout.selection_text_range(&selection);
-        self.spec.text.get(range).map(str::to_string)
+        Some(self.spec.source_of(range))
     }
 
     fn drag_to(&mut self, point: Point) {
@@ -433,7 +511,7 @@ impl View for MdText {
     }
 
     fn debug_name(&self) -> std::borrow::Cow<'static, str> {
-        format!("MdText: {:?}", self.spec.text).into()
+        format!("MdText: {:?}", self.spec.source_of(0..self.spec.text.len())).into()
     }
 
     fn view_style(&self) -> Option<floem::style::Style> {
@@ -443,19 +521,20 @@ impl View for MdText {
     }
 
     fn semantics(&self, node: &mut accesskit::Node) {
+        let text = self.spec.source_of(0..self.spec.text.len());
         match self.role {
             TextRole::Text => {
                 node.set_role(accesskit::Role::Label);
-                node.set_value(self.spec.text.as_str());
+                node.set_value(text);
             }
             TextRole::Heading(level) => {
                 node.set_role(accesskit::Role::Heading);
                 node.set_level(usize::from(level));
-                node.set_label(self.spec.text.as_str());
+                node.set_label(text);
             }
             TextRole::Code => {
                 node.set_role(accesskit::Role::Code);
-                node.set_value(self.spec.text.as_str());
+                node.set_value(text);
             }
         }
     }
@@ -591,6 +670,14 @@ impl View for MdText {
         }
         let origin = self.text_origin();
 
+        let width = self.id.layout_rect_in_parent().width();
+        for (range, color) in &self.spec.lines {
+            if let Some((top, bottom)) = self.line_extent(range) {
+                let rect = Rect::new(0.0, origin.y + top, width, origin.y + bottom);
+                cx.fill(&rect, *color, 0.0);
+            }
+        }
+
         for (range, color) in &self.spec.backgrounds {
             for rect in self.range_rects(range, origin) {
                 // The rectangle is the full line box; a code span is lower.
@@ -619,6 +706,10 @@ impl View for MdText {
         self.layout_data
             .borrow()
             .with_effective_text_layout(|layout| layout.draw(cx, origin));
+
+        for formula in &self.spec.formulas {
+            self.draw_formula(cx, formula, origin);
+        }
 
         for strike in &self.spec.strikes {
             for rect in self.range_rects(&strike.range, origin) {

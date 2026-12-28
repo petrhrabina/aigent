@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 
 use crate::{
     AlertKind, Alignment, Block, BlockKind, Document, Inline, Length, LinkTarget,
-    MetadataKind, TextStyle, classify_link, parse, parser, plain_text,
+    MetadataKind, TextStyle, classify_link, code_info::split_info_string, parse,
+    parser, plain_text,
 };
 
 fn text(value: &str) -> Inline {
@@ -610,23 +611,14 @@ fn mermaid_blocks_are_a_distinct_variant() {
 
 #[test]
 fn info_string_splitting() {
-    assert_eq!(parser::split_info_string(""), (None, ""));
-    assert_eq!(parser::split_info_string("  "), (None, ""));
-    assert_eq!(parser::split_info_string("rust"), (Some("rust"), ""));
-    assert_eq!(parser::split_info_string(" rust "), (Some("rust"), ""));
-    assert_eq!(
-        parser::split_info_string("rust,no_run"),
-        (Some("rust"), "no_run")
-    );
-    assert_eq!(
-        parser::split_info_string("js\ttitle"),
-        (Some("js"), "title")
-    );
-    assert_eq!(parser::split_info_string("{.py}"), (None, "{.py}"));
-    assert_eq!(
-        parser::split_info_string("čeština x"),
-        (Some("čeština"), "x")
-    );
+    assert_eq!(split_info_string(""), (None, ""));
+    assert_eq!(split_info_string("  "), (None, ""));
+    assert_eq!(split_info_string("rust"), (Some("rust"), ""));
+    assert_eq!(split_info_string(" rust "), (Some("rust"), ""));
+    assert_eq!(split_info_string("rust,no_run"), (Some("rust"), "no_run"));
+    assert_eq!(split_info_string("js\ttitle"), (Some("js"), "title"));
+    assert_eq!(split_info_string("{.py}"), (None, "{.py}"));
+    assert_eq!(split_info_string("čeština x"), (Some("čeština"), "x"));
 }
 
 #[test]
@@ -1319,4 +1311,82 @@ fn arbitrary_input_never_panics() {
         let bytes: Vec<u8> = (0..rng.below(200)).map(|_| rng.next() as u8).collect();
         parse_checked(&String::from_utf8_lossy(&bytes));
     }
+}
+
+#[test]
+fn code_blocks_have_a_file_name_and_highlighted_lines() {
+    let code = |source: &str| match parse_checked(source).blocks.remove(0).kind {
+        BlockKind::CodeBlock(code) => code,
+        BlockKind::BlockQuote(mut quote) => match quote.blocks.remove(0).kind {
+            BlockKind::CodeBlock(code) => code,
+            other => panic!("expected code, got {other:?}"),
+        },
+        other => panic!("expected code, got {other:?}"),
+    };
+    let block = code("```mdx [tasks/[key\\].mdx] {1,3-4}\na\n```\n");
+    assert_eq!(block.language.as_deref(), Some("mdx"));
+    assert_eq!(block.file_name.as_deref(), Some("tasks/[key].mdx"));
+    assert_eq!(block.highlighted, [1..=1, 3..=4]);
+    assert_eq!(block.text, "a\n", "metadata is no code");
+
+    let block = code("> ~~~~ [src/main.ts]\n> a\n> ~~~~\n");
+    assert_eq!(block.language.as_deref(), Some("ts"));
+    assert_eq!(block.file_name.as_deref(), Some("src/main.ts"));
+
+    // Escapes in the language are read as CommonMark says.
+    let block = code("``` c\\+\\+\na\n```\n");
+    assert_eq!(block.language.as_deref(), Some("c++"));
+    assert!(block.file_name.is_none() && block.highlighted.is_empty());
+}
+
+#[test]
+fn html_cells_span_columns_and_rows() {
+    let document = parse_checked(
+        "<table><thead><tr><th rowspan=2>a</th><th colspan=2>b</th></tr><tr><th>c</th><th>d</th></tr></thead><tr><td>1</td><td colspan=0>2</td><td>3</td></tr></table>\n",
+    );
+    let BlockKind::Table(table) = &document.blocks[0].kind else {
+        panic!("expected a table");
+    };
+    assert_eq!(table.column_count(), 3);
+    assert_eq!(table.rows.len(), 2);
+    let places: Vec<_> =
+        crate::place_cells(std::iter::once(&table.header).chain(&table.rows))
+            .iter()
+            .map(|placed| (placed.row, placed.column, placed.col_span))
+            .collect();
+    assert_eq!(
+        places,
+        [
+            (0, 0, 1),
+            (0, 1, 2),
+            (1, 1, 1),
+            (1, 2, 1),
+            (2, 0, 1),
+            (2, 1, 1),
+            (2, 2, 1)
+        ]
+    );
+    assert!(table.rows[0].cells.iter().all(|cell| cell.header));
+    assert!(table.rows[1].cells.iter().all(|cell| !cell.header));
+
+    // Wide cells do not make columns of their own, nor overlap one from above.
+    let document = parse_checked(
+        "<table><tr><td>a</td><td rowspan=9>b</td><td>c</td></tr><tr><td colspan=1000>d</td></tr></table>\n",
+    );
+    let BlockKind::Table(table) = &document.blocks[0].kind else {
+        panic!("expected a table");
+    };
+    assert_eq!(table.column_count(), 3);
+    let placed = crate::place_cells(&table.rows);
+    assert_eq!((placed[3].column, placed[3].col_span), (0, 1));
+}
+
+#[test]
+fn front_matter_has_entries() {
+    let document = parse_checked("---\ntitle: A page\ntags:\n  - x\n---\n\ntext\n");
+    let BlockKind::Metadata(metadata) = &document.blocks[0].kind else {
+        panic!("expected front matter");
+    };
+    assert_eq!(metadata.entries.len(), 2);
+    assert_eq!(metadata.entries[0].key, "title");
 }

@@ -79,6 +79,38 @@ With `show-markdown-preview = true` in `[editor]` (off by default) the preview s
   `app_types::hover::hover_markdown` turns a language server's answer into Markdown source:
   plain text is escaped, a piece of code becomes a fenced block.
 
+## Code blocks
+
+After the language of a fenced block can be, in any order:
+
+- `[src/main.ts]`: the name of the file the code is from, shown above it. A backslash escapes a
+  bracket: `[tasks/[key\].mdx]`. Without a language the extension of the file gives it.
+- `{3}`, `{1-5}` or `{1-3,7}`: lines to highlight, counted from 1. Their background reaches over
+  the whole block. Lines the code does not have are ignored.
+
+Other words, `{.class}` and `{5-3}` have no meaning, and `[slug]/page.tsx` stays a path. The copy
+button copies the code alone. `markdown::CodeBlock` has the parts, read by `code_info`.
+
+A Mermaid diagram has a switch between the picture and its source, and a copy button for the source.
+
+## Front matter
+
+YAML and TOML front matter is a table of the top-level keys and their values. A value over several
+lines with a structure of its own is a code block in the table. When a line cannot be read as part
+of a list of keys, all of it is shown as its source. `front_matter` in `markdown` reads the common
+forms line by line, it is no parser of either language.
+
+## Math
+
+`$..$` and `$$..$$` are typeset by the crate `math` with [RaTeX](https://github.com/erweixin/RaTeX),
+a port of KaTeX in Rust (MIT) with the KaTeX fonts (OFL) built in. The result is an SVG with outlines
+in the colour of the text.
+
+- A formula in a line of text is drawn over no-break spaces that keep its place (`drawing`), as a
+  text layout of floem has no place for a picture. Copied text has the TeX source in it.
+- What KaTeX does not know is shown as its source, with the reason in the log at DEBUG.
+- Chemistry (`\ce`) is left out of the build.
+
 ## HTML
 
 `markdown::parse` turns the HTML in a document into the blocks and inlines Markdown syntax gives, so
@@ -88,7 +120,7 @@ it looks the same and Markdown between the tags is rendered:
 | --- | --- |
 | `details`, `summary` | A section that a click on the summary folds and unfolds; `open` starts it unfolded. |
 | `div`, `p`, `center`, `section`, … | Their content, with `align="center"` or `"right"` applied. |
-| `h1`–`h6`, `ul`, `ol`, `li`, `blockquote`, `pre`, `hr`, `table` | The same as in Markdown. A table cell can hold any blocks. |
+| `h1`–`h6`, `ul`, `ol`, `li`, `blockquote`, `pre`, `hr`, `table` | The same as in Markdown. A table cell can hold any blocks and span columns and rows. |
 | `b`, `i`, `s`, `u`, `mark`, `small`, `code`, `kbd`, `a`, `br` and their synonyms | Formatted text. `sub` and `sup` are only smaller, not lowered or raised. |
 | `img` | A picture; `width` in pixels or percent, `height` in pixels. |
 | `script`, `style`, `svg`, comments | Nothing, and neither is what is inside. |
@@ -99,9 +131,9 @@ link. An element without a closing tag ends with the Markdown block it is in.
 
 ## What is not supported
 
-- `style` and `class` attributes, `colspan` and `rowspan`, and links inside a `summary`: a click on
+- `style` and `class` attributes, and links inside a `summary`: a click on
   them folds the section. A link to a heading inside a folded section does not unfold it.
-
+- A formula in a line of text that is wider than the view is cut at the edge. One in a block scrolls.
 - Key bindings for the commands, and a palette that hides them for other documents.
 - Following the cursor's line on its own: the preview follows the editor's scrolling.
 - The preview of a renamed file keeps rendering it, but its tab keeps the old name, and after a

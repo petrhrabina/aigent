@@ -2,7 +2,8 @@
 //!
 //! The crate turns a [`markdown::Document`] into floem views: headings,
 //! paragraphs with inline formatting and clickable links, lists, tables,
-//! block quotes and alerts, code blocks, Mermaid diagrams, images, footnotes.
+//! block quotes and alerts, code blocks, Mermaid diagrams, formulas, images,
+//! footnotes.
 //! It knows nothing about the application it is embedded in: colours and
 //! fonts come in through [`MarkdownTheme`], behaviour through
 //! [`MarkdownCallbacks`].
@@ -33,12 +34,19 @@
 
 mod blocks;
 mod callbacks;
+mod code;
 mod column;
+mod ctx;
 mod diagram;
+mod drawing;
+mod formula;
+mod front_matter;
 mod inline;
 mod key;
 mod layout;
 mod scroll;
+mod styled;
+mod table;
 mod text;
 mod theme;
 
@@ -54,8 +62,9 @@ use floem::{
 };
 use markdown::Document;
 
-use blocks::{Ctx, Env, block_view};
+use blocks::block_view;
 use column::{BlockColumn, BlockItem};
+use ctx::{Ctx, Env};
 
 pub use callbacks::{
     CodeHighlighter, CopyHandler, ImageLoader, ImageSource, LinkHandler,

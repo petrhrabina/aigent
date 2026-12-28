@@ -1,5 +1,5 @@
 ---
-title: Markdown showcase
+title: Showcase
 author: markdown_view
 ---
 
@@ -9,7 +9,7 @@ A paragraph with *emphasis*, **strong text**, ***both***, ~~strikethrough~~,
 `inline code`, a [link to example.com](https://example.com "Example"), an
 autolink <https://www.rust-lang.org>, a link to [another file](docs/guide.md#install)
 and a jump to the [last section](#the-end). Inline math $e^{i\pi} + 1 = 0$ is
-shown as its source. HTML gives <kbd>keys</kbd>, <u>underlined</u> and
+drawn in the line. HTML gives <kbd>keys</kbd>, <u>underlined</u> and
 <mark>marked</mark> text and H<sub>2</sub>O.
 
 A line with a hard break\

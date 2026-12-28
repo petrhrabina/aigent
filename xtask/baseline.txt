@@ -18,8 +18,6 @@ module-cycle lapce app::crash
 module-cycle lapce db
 module-cycle lapce test_support
 module-cycle lapce window
-module-cycle markdown_view blocks
-module-cycle markdown_view diagram
 module-cycle plugin_host lsp
 module-cycle plugin_host psp
 module-cycle plugin_host wasi

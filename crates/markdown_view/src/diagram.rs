@@ -10,30 +10,21 @@ use std::{
 };
 
 use floem::{
-    AnyView, IntoView, ParentView,
+    AnyView, IntoView, ParentView, accesskit,
     reactive::{Effect, RwSignal, Scope, SignalGet, SignalUpdate},
-    views::{Decorators, Label, Stack, Svg},
+    views::{Decorators, Empty, Label, Stack, Svg},
 };
 use mermaid::{CachedRender, DiagramCache, RenderOptions, RenderedDiagram};
 
 use crate::{
-    blocks::{Ctx, TextKind, plain_text_view, shown_scaled},
+    code::{copy_button, header_button_style, source_view},
+    ctx::Ctx,
     inline::InlineText,
+    styled::{TextKind, plain_text_view, shown_scaled},
 };
-
-/// Number of diagrams kept by the cache shared by all Markdown views.
-const SHARED_CACHE_CAPACITY: usize = 128;
 
 /// Upper bound on the threads that render diagrams.
 const MAX_WORKERS: usize = 4;
-
-/// The diagram cache used when the host does not supply one.
-pub(crate) fn shared_cache() -> Arc<DiagramCache> {
-    static CACHE: OnceLock<Arc<DiagramCache>> = OnceLock::new();
-    CACHE
-        .get_or_init(|| Arc::new(DiagramCache::new(SHARED_CACHE_CAPACITY)))
-        .clone()
-}
 
 /// A diagram to render and where to deliver the result.
 struct Job {
@@ -175,8 +166,32 @@ pub(crate) fn diagram_view(ctx: &Ctx, source: &str) -> AnyView {
         });
     }
 
+    let shows_code = RwSignal::new(false);
+    let header = header(ctx, shows_code, &source);
+    let code = {
+        let ctx = ctx.clone();
+        let source = source.clone();
+        Stack::new()
+            .children_from(
+                move || shows_code.get(),
+                move |shown| {
+                    if shown {
+                        source_view(&ctx, &source, TextKind::Code)
+                            .debug_name("MermaidSource")
+                            .into_any()
+                    } else {
+                        Empty::new().into_any()
+                    }
+                },
+            )
+            .style(move |s| {
+                s.width_full()
+                    .min_width(0.0)
+                    .apply_if(!shows_code.get(), |s| s.hide())
+            })
+    };
     let ctx = ctx.clone();
-    Stack::new()
+    let preview = Stack::new()
         .children_from(
             move || state.get(),
             move |state| match state {
@@ -185,8 +200,55 @@ pub(crate) fn diagram_view(ctx: &Ctx, source: &str) -> AnyView {
                 DiagramState::Failed(message) => error_box(&ctx, &message, &source),
             },
         )
-        .style(|s| s.width_full().min_width(0.0))
+        .style(move |s| {
+            s.width_full()
+                .min_width(0.0)
+                .apply_if(shows_code.get(), |s| s.hide())
+        });
+    Stack::vertical()
+        .children((header, preview, code))
+        .style(|s| s.flex_col().width_full().min_width(0.0).gap(4.0))
         .debug_name("MermaidDiagram")
+        .into_any()
+}
+
+/// The switch between the picture and its source, and the copy button.
+fn header(ctx: &Ctx, shows_code: RwSignal<bool>, source: &str) -> AnyView {
+    let theme = ctx.theme;
+    let choice = move |label: &'static str, code: bool| {
+        Label::new(label)
+            .style(move |s| {
+                let theme = theme.get();
+                let theme = &theme.theme;
+                let chosen = shows_code.get() == code;
+                header_button_style(s, theme).apply_if(chosen, |s| {
+                    s.color(theme.text).background(theme.inline_code_background)
+                })
+            })
+            .on_click(move |_| {
+                if shows_code.get_untracked() != code {
+                    shows_code.set(code);
+                }
+            })
+            .semantics(move |node| {
+                node.set_role(accesskit::Role::Tab);
+                node.set_label(label);
+                node.set_selected(shows_code.get() == code);
+            })
+            .debug_name(if code {
+                "MermaidCodeTab"
+            } else {
+                "MermaidPreviewTab"
+            })
+    };
+    Stack::horizontal()
+        .children((
+            choice("Preview", false),
+            choice("Code", true),
+            Empty::new().style(|s| s.flex_grow(1.0)),
+            copy_button(ctx, source.trim_end().to_string()),
+        ))
+        .style(|s| s.flex_row().items_center().width_full().gap(2.0))
         .into_any()
 }
 
@@ -252,7 +314,7 @@ fn error_box(ctx: &Ctx, message: &str, source: &str) -> AnyView {
                 .border_radius(6.0)
                 .background(theme.code_block_background)
         })
-        .accessible_role(floem::accesskit::Role::Alert)
+        .accessible_role(accesskit::Role::Alert)
         .debug_name("MermaidError")
         .into_any()
 }

@@ -14,12 +14,13 @@ use floem::{
 use markdown::{Alignment, BlockKind, Document, LinkTarget};
 
 use crate::{
-    blocks::{Resolved, TextKind, Tone, build_spec},
+    ctx::{Resolved, Tone},
     key::{content_hash, diff_keys},
     layout::{
-        ImageFormat, ListMarker, line_at_offset, list_markers, sniff_image_format,
-        table_grid,
+        ImageFormat, ListMarker, line_at_offset, lines_of, list_markers,
+        sniff_image_format, table_grid,
     },
+    styled::{TextKind, build_spec},
     *,
 };
 
@@ -227,10 +228,16 @@ fn a_table_grid_has_one_column_per_alignment() {
         grid.alignments,
         [Alignment::Left, Alignment::Center, Alignment::Right]
     );
-    assert_eq!(grid.header.len(), 3);
-    assert_eq!(grid.rows.len(), 2);
-    assert!(grid.rows.iter().all(|row| row.len() == 3));
-    assert!(grid.rows.iter().flatten().all(Option::is_some));
+    let places: Vec<_> = grid
+        .cells
+        .iter()
+        .map(|cell| (cell.row, cell.column, cell.header))
+        .collect();
+    let expected: Vec<_> = (0..3)
+        .flat_map(|row| (0..3).map(move |column| (row, column, row == 0)))
+        .collect();
+    assert_eq!(places, expected);
+    assert!(grid.cells.iter().all(|cell| cell.cell.is_some()));
 }
 
 #[test]
@@ -248,15 +255,54 @@ fn table_rows_are_padded_and_cut_to_the_column_count() {
     });
     let grid = table_grid(&table);
     assert_eq!(grid.columns(), 2);
-    assert_eq!(grid.rows[1].len(), 2);
-    assert!(grid.rows[1][0].is_some());
-    assert!(grid.rows[1][1].is_none(), "the missing cell is empty");
-    assert_eq!(grid.rows[2].len(), 2, "the surplus cell is dropped");
+    let row = |row: usize| -> Vec<bool> {
+        let cells = grid.cells.iter().filter(|cell| cell.row == row);
+        cells.map(|cell| cell.cell.is_some()).collect()
+    };
+    assert_eq!(row(2), [true, false], "the missing cell is empty");
+    assert_eq!(row(3), [true, true], "the surplus cell is dropped");
 
     table.alignments.clear();
     let grid = table_grid(&table);
     assert_eq!(grid.columns(), 2, "falls back to the header");
     assert_eq!(grid.alignments, [Alignment::None; 2]);
+}
+
+#[test]
+fn wide_and_tall_cells_cover_the_grid_once() {
+    let table = first_table(
+        "<table><tr><th rowspan=2>a</th><th colspan=9>b</th></tr><tr><td>c</td><td rowspan=0>d</td></tr><tr><td>e</td></tr><tr></tr><tr><td colspan=2>f</td></tr></table>\n",
+    );
+    let grid = table_grid(&table);
+    assert_eq!(grid.columns(), 3);
+    let places: Vec<_> = grid
+        .cells
+        .iter()
+        .map(|cell| (cell.row, cell.column, cell.row_span, cell.col_span))
+        .collect();
+    assert_eq!(
+        places,
+        [
+            (0, 0, 2, 1),
+            (0, 1, 1, 2),
+            (1, 1, 1, 1),
+            (1, 2, 3, 1),
+            (2, 0, 1, 1),
+            (2, 1, 1, 1),
+            (3, 0, 1, 2),
+        ],
+        "a row without cells is no row"
+    );
+    assert!(grid.cells[5].cell.is_none(), "the place next to e is empty");
+}
+
+#[test]
+fn highlighted_lines_are_ranges_of_the_code() {
+    let code = "one\n\nthree\r\nfour";
+    assert_eq!(lines_of(code, &[2..=3, 3..=3, 9..=12]), [4..4, 5..11]);
+    let last = lines_of(code, &[3..=3, 4..=usize::MAX]);
+    assert_eq!(last, [5..11, 12..16]);
+    assert!(lines_of(code, &[]).is_empty());
 }
 
 fn paragraph_text(source: &str) -> InlineText {
@@ -929,8 +975,9 @@ fn every_kind_of_block_is_built_and_painted() {
     assert_eq!(fixture.named("MarkdownFootnote").len(), 2);
     // Texts of the special blocks.
     fixture.text("Markdown showcase");
-    fixture.text("title: Markdown showcase\nauthor: markdown_view");
-    fixture.text("\\int_0^1 x^2 \\, dx = \\frac{1}{3}");
+    fixture.text("author");
+    fixture.text("markdown_view");
+    assert_eq!(fixture.named("MarkdownFormula").len(), 1);
     fixture.text("Centred HTML block");
     fixture.text("Folded away");
     fixture.text("An indented code block\nwith two lines.");
@@ -2127,4 +2174,238 @@ fn blocks_without_their_own_scroll_view_ask_the_host_to_reveal_anchors() {
         "the host scrolled the heading into view: {shown:?}"
     );
     assert_eq!(clicks.borrow().len(), 1);
+}
+
+#[test]
+fn code_shows_its_file_and_highlighted_lines_from_edge_to_edge() {
+    use floem::{paint::PaintEntry, peniko::Brush};
+
+    let long = "x".repeat(300);
+    let source = format!(
+        "```ts [src/[key\\].ts] {{2,4-9}}\na\n\n{long}\nlast\n```\n\n```rust [Makefile]\nb\n```\n"
+    );
+    let mut fixture = Fixture::new(&source, 400.0, 400.0);
+    fixture.text("src/[key].ts");
+    assert!(
+        fixture.named("MdText: \"ts\"").is_empty(),
+        "the name of the file says the language"
+    );
+    fixture.text("Makefile");
+    fixture.text("rust");
+
+    let code = fixture.text(&format!("a\n\n{long}\nlast"));
+    let color = test_theme().link.multiply_alpha(0.16);
+    let record = fixture.harness.paint_record();
+    let lines: Vec<_> = record
+        .draws_of(code)
+        .filter_map(|draw| match draw {
+            PaintEntry::Fill { path, brush, .. }
+                if *brush == Brush::Solid(color) =>
+            {
+                Some(painted_rect(path))
+            }
+            _ => None,
+        })
+        .collect();
+    let view = code.visual_rect_no_clip();
+    let block = fixture.named("MarkdownCodeBlock")[0].visual_rect_no_clip();
+    assert_eq!(
+        lines.len(),
+        2,
+        "an empty line has a background too: {lines:?}"
+    );
+    for line in &lines {
+        assert_eq!((line.x0, line.x1), (view.x0, view.x1));
+        assert!(
+            line.x0 <= block.x0 && line.x1 >= block.x1,
+            "{line:?} {block:?}"
+        );
+        assert!(
+            (line.height() - view.height() / 4.0).abs() < 1.5,
+            "{line:?}"
+        );
+    }
+    assert!((lines[0].y1 - (view.y0 + view.height() / 2.0)).abs() < 1.5);
+    assert!((lines[1].y1 - view.y1).abs() < 1.5);
+
+    let button = fixture.named("MarkdownCopyButton")[0];
+    fixture.click(button);
+    assert_eq!(fixture.copied.borrow()[0], format!("a\n\n{long}\nlast"));
+}
+
+#[test]
+fn a_diagram_switches_to_its_source_and_back() {
+    let mut fixture =
+        Fixture::new("```mermaid\ngraph TD; A-->B;\n```\n\nafter\n", 600.0, 400.0);
+    let shown = |fixture: &Fixture, name: &str| {
+        fixture
+            .named(name)
+            .first()
+            .is_some_and(|id| id.visual_rect_no_clip().height() > 0.0)
+    };
+    let picture = "floem::views::svg::Svg";
+    assert!(shown(&fixture, picture) && !shown(&fixture, "MermaidSource"));
+    let svg = fixture.named(picture);
+
+    fixture.click(fixture.named("MermaidCodeTab")[0]);
+    assert!(!shown(&fixture, picture) && shown(&fixture, "MermaidSource"));
+    fixture.text("graph TD; A-->B;");
+
+    fixture.click(fixture.named("MermaidPreviewTab")[0]);
+    assert!(shown(&fixture, picture) && !shown(&fixture, "MermaidSource"));
+    assert_eq!(
+        fixture.named(picture),
+        svg,
+        "the picture was not made again"
+    );
+
+    fixture.click(fixture.named("MarkdownCopyButton")[0]);
+    assert_eq!(*fixture.copied.borrow(), ["graph TD; A-->B;"]);
+    assert!(fixture.accessibility().contains("Tab \"Preview\""));
+}
+
+#[test]
+fn front_matter_is_a_table_of_keys_and_values() {
+    let fixture = Fixture::new(
+        "---\ntitle: \"A page\"\ntags: [a, b]\nnav:\n  order: 1\n  icon: x\n---\n\ntext\n",
+        600.0,
+        400.0,
+    );
+    let metadata = fixture.named("MarkdownMetadata");
+    assert_eq!(metadata.len(), 1);
+    assert_eq!(fixture.named("MarkdownTableCell").len(), 6);
+    for text in [
+        "title",
+        "A page",
+        "tags",
+        "[a, b]",
+        "nav",
+        "order: 1\nicon: x",
+    ] {
+        fixture.text(text);
+    }
+    assert_eq!(
+        fixture.named("MarkdownCodeBlock").len(),
+        1,
+        "the nested value"
+    );
+    let x = |text: &str| fixture.text(text).visual_rect_no_clip().x0;
+    assert_eq!(x("title"), x("nav"));
+    assert_eq!(x("A page"), x("[a, b]"));
+
+    let fixture = Fixture::new("+++\nnot a list of keys\n+++\n", 600.0, 400.0);
+    assert!(fixture.named("MarkdownTableCell").is_empty());
+    fixture.text("not a list of keys");
+    assert_eq!(fixture.named("MarkdownMetadata").len(), 1);
+}
+
+#[test]
+fn a_cell_over_several_columns_and_rows_is_as_large_as_they_are() {
+    let fixture = Fixture::new(
+        "<table><tr><td colspan=2>wide</td><td rowspan=2>tall</td></tr><tr><td>one</td><td>two</td></tr></table>\n",
+        600.0,
+        400.0,
+    );
+    let cells = fixture.named("MarkdownTableCell");
+    let rects: Vec<_> = cells.iter().map(|id| id.layout_rect_in_parent()).collect();
+    let [wide, tall, one, two] = rects[..] else {
+        panic!("four cells: {}", fixture.dump());
+    };
+    assert_eq!((wide.x0, wide.x1), (one.x0, two.x1));
+    assert_eq!(one.x1, two.x0);
+    assert_eq!((tall.y0, tall.y1), (wide.y0, one.y1));
+    assert_eq!(tall.x0, wide.x1);
+}
+
+#[test]
+fn formulas_are_drawn_on_the_line_of_their_text() {
+    use floem::paint::PaintEntry;
+
+    let source =
+        "Before $x^2$, then $\\sum_{i=1}^n \\dfrac{1}{i}$ [and $y$](u) after.\n";
+    let shown = "Before x^2, then \\sum_{i=1}^n \\dfrac{1}{i} and y after.";
+    let mut fixture = Fixture::new(source, 700.0, 300.0);
+    let text = fixture.text(shown);
+    let view = text.visual_rect_no_clip();
+    let record = fixture.harness.paint_record();
+    let mut pictures = Vec::new();
+    let mut glyphs = Vec::new();
+    for draw in record.draws_of(text) {
+        match draw {
+            PaintEntry::Svg { rect, brush, .. } => {
+                assert!(brush.is_none(), "the outlines have their colour");
+                pictures.push(*rect);
+            }
+            PaintEntry::Glyphs { glyphs: run, .. } => {
+                glyphs.extend(run.iter().map(|glyph| glyph.baseline));
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(pictures.len(), 3, "{}", fixture.dump());
+    let baseline = glyphs[0].y;
+    for picture in &pictures {
+        assert!(
+            picture.y0 >= view.y0 - 0.5 && picture.y1 <= view.y1 + 0.5,
+            "the line is high enough: {picture:?} in {view:?}"
+        );
+        assert!(picture.y0 < baseline && picture.y1 > baseline - 1.0);
+    }
+    assert!(pictures[1].height() > pictures[0].height() * 1.5);
+    let end_of_first_word = glyphs[5].x;
+    assert!(pictures[0].x0 > end_of_first_word);
+    // The comma is right after the first formula.
+    assert!(
+        glyphs
+            .iter()
+            .any(|glyph| (glyph.x - pictures[0].x1).abs() < 1.0),
+        "{glyphs:?} {:?}",
+        pictures[0]
+    );
+
+    // A formula is part of the link it is in.
+    let link = fixture.named("MarkdownLink")[0].visual_rect_no_clip();
+    assert!(link.x0 < pictures[2].x0 && link.x1 >= pictures[2].x1 - 1.0);
+
+    // Copied text has the source of the formulas.
+    fixture.harness.click(view.x0 + 4.0, baseline);
+    fixture.harness.pointer_down(view.x0 + 1.0, baseline);
+    fixture.harness.pointer_move(view.x0 + 30.0, baseline);
+    fixture
+        .harness
+        .pointer_move(pictures[0].center().x, baseline);
+    fixture.harness.pointer_up(pictures[0].center().x, baseline);
+    fixture.pump();
+    let modifier = if cfg!(target_os = "macos") {
+        Modifiers::META
+    } else {
+        Modifiers::CONTROL
+    };
+    fixture
+        .harness
+        .key_press(Key::Character("c".into()), Code::KeyC, modifier);
+    fixture.pump();
+    let copied = fixture.copied.borrow().last().cloned().expect("a copy");
+    assert!(copied.ends_with(" x^2"), "{copied:?}");
+}
+
+#[test]
+fn formulas_that_are_no_tex_show_their_source() {
+    let mut fixture = Fixture::new(
+        "Costs $\\nosuch{1}$ here.\n\n$$\n\\nosuch{2}\n$$\n\n$$\nx = 1\n$$\n",
+        600.0,
+        300.0,
+    );
+    fixture.harness.paint();
+    fixture.text("Costs \\nosuch{1} here.");
+    fixture.text("\\nosuch{2}");
+    assert_eq!(fixture.named("MarkdownMath").len(), 2);
+    let formula = fixture.named("MarkdownFormula");
+    assert_eq!(formula.len(), 1);
+    let picture = formula[0].children()[0].children()[0].visual_rect_no_clip();
+    assert!(
+        (picture.center().x - 300.0).abs() < 1.0,
+        "in the middle: {picture:?}"
+    );
+    assert!(fixture.accessibility().contains("Math \"x = 1\""));
 }

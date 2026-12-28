@@ -1,6 +1,6 @@
 //! The block and inline model produced by [`crate::parse`].
 
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 /// Location of a block in the Markdown source.
 ///
@@ -214,14 +214,14 @@ impl Table {
 /// One row of a table.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TableRow {
-    /// The cells of the row, one per column.
+    /// The cells of the row, one per column unless a cell spans several.
     pub cells: Vec<TableCell>,
     /// Where the row sits in the source.
     pub span: SourceSpan,
 }
 
 /// One cell of a table.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TableCell {
     /// The inline content of the cell.
     pub content: Vec<Inline>,
@@ -230,8 +230,81 @@ pub struct TableCell {
     pub blocks: Vec<Block>,
     /// The alignment of this cell alone, given with HTML.
     pub alignment: Alignment,
+    /// Whether it is the header of a row or column (`<th>`). The cells of the
+    /// header row are headers without it.
+    pub header: bool,
+    /// How many columns the cell takes, at least 1.
+    pub col_span: usize,
+    /// How many rows the cell takes, at least 1.
+    pub row_span: usize,
     /// Where the cell sits in the source.
     pub span: SourceSpan,
+}
+
+impl Default for TableCell {
+    fn default() -> Self {
+        Self {
+            content: Vec::new(),
+            blocks: Vec::new(),
+            alignment: Alignment::None,
+            header: false,
+            col_span: 1,
+            row_span: 1,
+            span: SourceSpan::default(),
+        }
+    }
+}
+
+/// A cell of a table with its place in the grid, from [`place_cells`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlacedCell<'a> {
+    /// Index of the first row of the cell.
+    pub row: usize,
+    /// Index of the first column of the cell.
+    pub column: usize,
+    /// How many columns are the cell's.
+    pub col_span: usize,
+    /// The cell itself. Its `row_span` can reach under the last row.
+    pub cell: &'a TableCell,
+}
+
+/// Finds the column of every cell of `rows`: the first one that no cell before
+/// it and none from a row above takes. No two cells overlap.
+pub fn place_cells<'a>(
+    rows: impl IntoIterator<Item = &'a TableRow>,
+) -> Vec<PlacedCell<'a>> {
+    let mut placed = Vec::new();
+    // For every column, how many rows from the current one on are taken.
+    let mut taken: Vec<usize> = Vec::new();
+    for (row, cells) in rows.into_iter().enumerate() {
+        let mut column = 0;
+        for cell in &cells.cells {
+            while taken.get(column).is_some_and(|rows| *rows > 0) {
+                column += 1;
+            }
+            let free = taken[column.min(taken.len())..]
+                .iter()
+                .position(|rows| *rows > 0)
+                .unwrap_or(usize::MAX);
+            let col_span = cell.col_span.clamp(1, free);
+            let end = column + col_span;
+            if taken.len() < end {
+                taken.resize(end, 0);
+            }
+            taken[column..end].fill(cell.row_span.max(1));
+            placed.push(PlacedCell {
+                row,
+                column,
+                col_span,
+                cell,
+            });
+            column = end;
+        }
+        for rows in &mut taken {
+            *rows = rows.saturating_sub(1);
+        }
+    }
+    placed
 }
 
 /// The kind of a GFM alert block quote.
@@ -276,8 +349,14 @@ pub struct BlockQuote {
 pub struct CodeBlock {
     /// `true` for a fenced block, `false` for an indented one.
     pub fenced: bool,
-    /// The language tag: the first word of the info string, if any.
+    /// The language tag: the first word of the info string, or the extension
+    /// of the file name when there is none.
     pub language: Option<String>,
+    /// The name of the file the code is from (`[src/main.ts]`).
+    pub file_name: Option<String>,
+    /// The lines to highlight (`{1-3,7}`), counted from 1. They can lie
+    /// outside the code.
+    pub highlighted: Vec<RangeInclusive<usize>>,
     /// The rest of the info string after the language tag, trimmed.
     pub attributes: String,
     /// The complete text of the block, with `\n` line endings preserved as
@@ -354,6 +433,28 @@ pub struct Metadata {
     pub kind: MetadataKind,
     /// The raw text between the delimiters.
     pub text: String,
+    /// The top-level keys with their values. Empty when the text cannot be
+    /// read as a list of them.
+    pub entries: Vec<MetadataEntry>,
+}
+
+/// A top-level key of front matter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MetadataEntry {
+    pub key: String,
+    pub value: MetadataValue,
+}
+
+/// The value of a front-matter key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MetadataValue {
+    /// A plain value, without quotes.
+    Text(String),
+    /// A list or map on one line, as it is written.
+    Code(String),
+    /// A value over several lines with a structure of its own, as it is
+    /// written.
+    Nested(String),
 }
 
 /// An inline element.
