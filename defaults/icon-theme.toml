@@ -37,6 +37,8 @@ name = "Aigent Codicons"
 "breadcrumb_separator" = "chevron-right.svg"
 "symbol_color" = "symbol-color.svg"
 "type_hierarchy" = "type-hierarchy.svg"
+"refresh" = "refresh.svg"
+"thread.waiting" = "thread-waiting.svg"
 
 "window.close" = "chrome-close.svg"
 "window.restore" = "chrome-restore.svg"

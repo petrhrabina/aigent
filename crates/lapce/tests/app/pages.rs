@@ -192,9 +192,9 @@ pub fn a_page_opens_from_the_palette_and_its_links_lead_on_in_its_tab() {
     let project = Project::new();
     let mut lapce = project.start();
     assert_eq!(
-        project.requests("initialize"),
+        project.requests("docs/pages"),
         0,
-        "nobody needs the bridge yet"
+        "nobody needs the pages yet"
     );
     // No editor is open.
     open_page(&mut lapce, "server");

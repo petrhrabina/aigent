@@ -228,6 +228,7 @@ pub struct Fixture {
     flags: lapce::test_support::Flags,
     env: Vec<(String, String)>,
     opens: std::path::PathBuf,
+    restores: bool,
 }
 
 impl Fixture {
@@ -239,6 +240,7 @@ impl Fixture {
             flags: lapce::test_support::Flags::default(),
             env: Vec::new(),
             opens: std::path::PathBuf::new(),
+            restores: false,
         };
         fixture.write_settings();
         fixture.write_window();
@@ -264,6 +266,12 @@ impl Fixture {
     /// Lapce opens the workspace's `folder` and not the workspace.
     pub fn opens(mut self, folder: &str) -> Fixture {
         self.opens = folder.into();
+        self
+    }
+
+    /// Lapce opens no folder but the windows of the session before.
+    pub fn restores(mut self) -> Fixture {
+        self.restores = true;
         self
     }
 
@@ -426,7 +434,8 @@ impl Lapce {
                 fixture.write_window();
                 let (profile, workspace, flags, env) = (
                     fixture.profile().to_path_buf(),
-                    fixture.workspace().join(&fixture.opens),
+                    (!fixture.restores)
+                        .then(|| fixture.workspace().join(&fixture.opens)),
                     fixture.flags,
                     fixture.env.clone(),
                 );
@@ -436,7 +445,7 @@ impl Lapce {
                         // is blocked waiting for this job, so nothing reads the environment.
                         unsafe { std::env::set_var(key, value) };
                     }
-                    start_headless(state, &profile, &workspace, flags)
+                    start_headless(state, &profile, workspace.as_deref(), flags)
                 })
             }
             #[cfg(feature = "automation")]
@@ -1350,7 +1359,7 @@ mod window {
 fn start_headless(
     state: &mut MainState,
     profile: &Path,
-    workspace: &Path,
+    workspace: Option<&Path>,
     flags: lapce::test_support::Flags,
 ) -> (String, String) {
     if state

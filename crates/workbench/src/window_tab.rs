@@ -70,6 +70,7 @@ use crate::{
         data::PanelData,
     },
     plugin::PluginData,
+    projects::{ProjectsData, view::ProjectsPanel},
     proxy::{ProxyData, new_proxy},
     rename::RenameData,
     source_control::SourceControlData,
@@ -89,7 +90,7 @@ use app_types::{
     session::WorkspaceInfo,
     split::{SplitDirection, SplitMoveDirection},
     tracing::*,
-    workspace::LapceWorkspace,
+    workspace::{LapceWorkspace, ShowThread, project_folder},
 };
 use command::{
     CommandExecuted, CommandKind, InternalCommand, LapceCommand,
@@ -163,6 +164,10 @@ pub struct WindowTabData {
     pub agent: AgentData,
     /// The process that does what Aigent cannot do in Rust.
     pub(crate) bridge: BridgeData,
+    /// The projects of all windows, as this window tab shows them.
+    pub projects: ProjectsPanel,
+    /// Whether the user can see this window tab: it is the active one of a window with the focus.
+    pub in_front: RwSignal<bool>,
     pub(crate) workflows: WorkflowsPanel,
     pub rename: RenameData,
     pub global_search: GlobalSearchData,
@@ -283,17 +288,19 @@ impl WindowTabData {
         cx: Scope,
         workspace: Arc<LapceWorkspace>,
         window_common: Rc<WindowCommonData>,
+        projects: ProjectsData,
     ) -> Self {
         let cx = cx.create_child();
         // Signals made without a scope (`ChannelSignal`, `RwSignal::new`) join the current one,
         // which is the caller's: another window tab's when its palette runs New Window Tab.
-        cx.enter(|| Self::new_in(cx, workspace, window_common))
+        cx.enter(|| Self::new_in(cx, workspace, window_common, projects))
     }
 
     fn new_in(
         cx: Scope,
         workspace: Arc<LapceWorkspace>,
         window_common: Rc<WindowCommonData>,
+        projects: ProjectsData,
     ) -> Self {
         let db = LapceDb::global();
 
@@ -422,7 +429,13 @@ impl WindowTabData {
             cx.create_rw_signal(CodeActionData::new(cx, common.clone()));
         let source_control =
             SourceControlData::new(cx, main_split.editors, common.clone());
-        let agent = AgentData::new(cx, main_split.editors, common.clone(), &bridge);
+        let agent = AgentData::new(
+            cx,
+            main_split.editors,
+            common.clone(),
+            &bridge,
+            projects.threads,
+        );
         let workflows = workflows_of_window_tab(
             cx,
             bridge.clone(),
@@ -575,6 +588,8 @@ impl WindowTabData {
             source_control,
             agent,
             bridge,
+            projects: ProjectsPanel::new(cx, projects),
+            in_front: cx.create_rw_signal(true),
             workflows,
             plugin,
             rename,
@@ -751,20 +766,14 @@ impl WindowTabData {
                 };
                 options.open(move |file| {
                     if let Some(file) = file {
-                        let workspace = LapceWorkspace {
-                            path: Some(if let Some(path) = file.paths().last().cloned() {
-                                path
-                            } else {
-                                tracing::warn!("the file dialog gave no path, no folder is opened");
-                                return;
-                            }),
-                            last_open: std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .unwrap()
-                                .as_secs(),
+                        let Some(path) = file.paths().last().cloned() else {
+                            tracing::warn!("the file dialog gave no path, no folder is opened");
+                            return;
                         };
-                        window_command
-                            .send(WindowCommand::SetWorkspace { workspace });
+                        window_command.send(WindowCommand::ShowProject {
+                            path,
+                            then: ShowThread::Last,
+                        });
                     }
                 });
             }
@@ -991,7 +1000,10 @@ impl WindowTabData {
                 self.common
                     .window_common
                     .window_command
-                    .send(WindowCommand::CloseWorkspaceTab { index: None });
+                    .send(WindowCommand::CloseWorkspaceTab {
+                        index: None,
+                        tab: None,
+                    });
             }
             NextWindowTab => {
                 self.common
@@ -1306,6 +1318,13 @@ impl WindowTabData {
             AgentShowThreads => {
                 self.focus_agent();
                 self.agent.panel.toggle_menu();
+            }
+            FocusProjects => {
+                self.show_panel(PanelKind::FileExplorer);
+                self.projects.focus();
+            }
+            RefreshProjects => {
+                self.projects.data.refresh(self.window_tab_id);
             }
             AgentStop => {
                 self.agent.stop_turn();
@@ -2013,6 +2032,7 @@ impl WindowTabData {
         let cx = self.scope;
         match rpc {
             CoreNotification::DiffInfo { diff } => {
+                self.source_control.lines.set(diff.lines);
                 self.source_control.branch.set(diff.head.clone());
                 self.source_control
                     .branches
@@ -2037,6 +2057,9 @@ impl WindowTabData {
                 for (_, doc) in docs {
                     doc.retrieve_head();
                 }
+            }
+            CoreNotification::DiffLines { lines } => {
+                self.source_control.lines.set(*lines);
             }
             CoreNotification::CompletionResponse {
                 request_id,
@@ -2843,6 +2866,33 @@ impl WindowTabData {
         self.common.focus.set(focus);
     }
 
+    /// Shows what `then` says in the agent's column, and gives the message the focus if that is
+    /// a thread.
+    pub fn show_thread(&self, then: ShowThread) {
+        match then {
+            ShowThread::Last => return,
+            ShowThread::New => self.agent.new_thread(),
+            ShowThread::Stored(id) => {
+                if let Some(path) = &self.workspace.path {
+                    let (project, id) = (project_folder(path), id.into());
+                    // It may have been started in a folder inside of the project.
+                    let known = self.projects.data.thread(&project, &id);
+                    let cwd = known.map_or(project, |known| known.thread.cwd);
+                    self.agent.panel.open_thread(&cwd, &id);
+                }
+            }
+        }
+        // Only now: the focus starts what is shown.
+        self.focus_agent();
+    }
+
+    /// Ends what runs in the window tab, which closes.
+    pub fn shutdown(&self) {
+        self.agent.panel.closed();
+        self.projects.data.closed(self.window_tab_id);
+        self.proxy.shutdown();
+    }
+
     /// Shows the agent's column and focuses the message, which starts the agent, or hides the
     /// column when the message has the focus.
     fn toggle_agent_focus(&self) {
@@ -3038,12 +3088,9 @@ impl WindowTabData {
 
         for folder in folders {
             self.common.window_common.window_command.send(
-                WindowCommand::NewWorkspaceTab {
-                    workspace: LapceWorkspace {
-                        path: Some(folder.path.clone()),
-                        last_open: 0,
-                    },
-                    end: false,
+                WindowCommand::ShowProject {
+                    path: folder.path.clone(),
+                    then: ShowThread::Last,
                 },
             );
         }
@@ -3072,12 +3119,7 @@ impl WindowTabData {
         }
     }
 
-    pub(crate) fn show_alert(
-        &self,
-        title: String,
-        msg: String,
-        buttons: Vec<AlertButton>,
-    ) {
+    pub fn show_alert(&self, title: String, msg: String, buttons: Vec<AlertButton>) {
         self.alert_data.title.set(title);
         self.alert_data.msg.set(msg);
         self.alert_data.buttons.set(buttons);

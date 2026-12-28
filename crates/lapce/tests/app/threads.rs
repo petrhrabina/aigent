@@ -13,7 +13,7 @@ use crate::{
 const FAKE_BRIDGE: &str = env!("CARGO_BIN_EXE_lapce_fake_bridge");
 
 /// The app with a fake bridge that keeps its threads in the profile and has `stored` ones.
-fn fixture(stored: impl FnOnce(&Fixture) -> Stored) -> Fixture {
+pub fn fixture(stored: impl FnOnce(&Fixture) -> Stored) -> Fixture {
     let fixture = Fixture::new().file("notes.txt", "a note\n");
     let file = fixture.profile().join("threads.json");
     stored(&fixture).write(&file);
@@ -24,7 +24,7 @@ fn fixture(stored: impl FnOnce(&Fixture) -> Stored) -> Fixture {
     fixture.settings(&settings)
 }
 
-fn stored(lapce: &Lapce) -> Stored {
+pub fn stored(lapce: &Lapce) -> Stored {
     Stored::read(&lapce.fixture.profile().join("threads.json"))
 }
 
@@ -58,8 +58,8 @@ pub fn a_message_goes_over_the_bridge_and_is_answered() {
     assert_eq!(transcript(&lapce).len(), 2, "the echo is not shown twice");
     let title = "Button \"Show Threads\"";
     assert!(has_node(&lapce.snapshot(), title));
-    lapce.wait_for("the title of the thread", |o| {
-        o.matches("value=\"hello there\"").count() == 2
+    lapce.wait_for("the title of the thread, in the projects too", |o| {
+        o.matches("value=\"hello there\"").count() == 3
     });
 
     prompt(&mut lapce, "+fail");
@@ -304,7 +304,13 @@ pub fn the_last_thread_and_the_unread_ones_are_there_again_after_a_restart() {
             && has_node(o, "Label value=\"Not loaded\"")
             && has_node(o, "Button \"Load Thread\"")
     });
-    assert_eq!(started(&lapce), before, "nothing runs for it yet");
+    lapce.wait_for("the bridge has listed the threads", |o| {
+        has_node(o, "TreeItem \"the last one (idle)\"")
+            && has_node(o, "TreeItem \"+until:go.txt unseen (unread)\"")
+    });
+    assert_eq!(started(&lapce), before + 1);
+    let last = stored(&lapce).threads.pop().unwrap();
+    assert_eq!(last.starts, 1, "its agent does not run yet");
     lapce.click_node("Button \"Load Thread\"");
     lapce.wait_for("its history", |o| {
         says(o, "Agent message", "You said: the last one")

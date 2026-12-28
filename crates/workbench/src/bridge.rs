@@ -41,6 +41,8 @@ pub struct BridgeData {
     /// How many times it has ended without being asked to.
     pub(crate) ended: RwSignal<u32>,
     on_docs_changed: Rc<RefCell<Option<OnDocsChanged>>>,
+    /// Whether it has said something since it was started.
+    runs: Rc<Cell<bool>>,
 }
 
 impl fmt::Debug for BridgeData {
@@ -61,6 +63,7 @@ impl BridgeData {
             last_id: Rc::default(),
             waiting: Rc::default(),
             on_docs_changed: Rc::default(),
+            runs: Rc::default(),
         }
     }
 
@@ -82,6 +85,11 @@ impl BridgeData {
     /// Calls `handler` when pages have changed.
     pub(crate) fn on_docs_changed(&self, handler: impl Fn(docs::Changed) + 'static) {
         *self.on_docs_changed.borrow_mut() = Some(Rc::new(handler));
+    }
+
+    /// Whether the process runs, so a request does not have to start it.
+    pub(crate) fn runs(&self) -> bool {
+        self.runs.get()
     }
 
     /// Sends a request and calls `done` with the answer. What the bridge told before it
@@ -173,6 +181,12 @@ impl BridgeData {
     /// Takes what came from the bridge, as the proxy tells it. What is no answer to a request
     /// is returned, for the features it is about.
     pub(crate) fn handle_event(&self, event: Event) -> Option<Event> {
+        match &event {
+            Event::Exited { .. } => self.runs.set(false),
+            // It may be why it could not be started.
+            Event::Response { result: Err(_), .. } => {}
+            _ => self.runs.set(true),
+        }
         match event {
             Event::Response { id, result } => {
                 // Taken out first: `done` may send another request.

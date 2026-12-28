@@ -23,6 +23,7 @@ mod preview_history;
 mod preview_navigation;
 mod preview_state;
 mod preview_toggle;
+pub mod projects;
 pub mod proxy;
 pub mod rename;
 pub mod settings;
