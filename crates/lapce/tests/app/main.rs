@@ -22,7 +22,10 @@ mod projects;
 mod terminal;
 mod tests;
 mod threads;
+mod threads_ask;
 mod threads_input;
+mod threads_runs;
+mod threads_write;
 mod workflows;
 mod wrapped;
 

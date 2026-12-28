@@ -517,7 +517,7 @@ pub fn a_page_tells_when_the_bridge_has_ended() {
     project.write(project.server(json!([])));
     lapce.click_node("Button \"Try Again\"");
     let outline = lapce.wait_for("the page without a notice", |o| {
-        !o.contains("The bridge did not answer")
+        !o.contains("The bridge did not answer") && !o.contains("Loading the page")
     });
     assert!(!outline.contains("The bridge has ended"), "{outline}");
     assert!(!logged(project.fixture.profile()).contains(" ERROR "));

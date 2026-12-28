@@ -52,7 +52,8 @@ Details worth knowing:
   things: the folder the process runs in (the workspace it has open, or the home directory without
   one) and what `~` in the program's path means.
 - **Nothing blocks.** Events reach the model on the UI thread, in the order they happened.
-- **The agent starts lazily:** when the message gets the focus (`AgentPanelData::focused`). The
+- **The agent starts lazily:** when the message gets the focus (`AgentPanelData::focused`), but not while
+  the user picks another thread or an account for a new one. The
   column is shown from the start, and until then it says "Not started" and no process runs. Showing,
   hiding or resizing the column starts nothing. A thread that has failed to start is started again
   only by the button Retry and by a message.
@@ -353,7 +354,8 @@ to lay out:
 - `cargo test -p rpc agent`, `cargo test -p proxy --lib agent`, `cargo test -p settings --lib
   agent`: the messages, the proxy's part and the settings.
 - `cargo test -p lapce --features test-support --test app -- threads_`: threads in the headless app
-  over the fake bridge, whose agent does what the prompt says (`bridge::fake_bridge::script`); with
+  over the fake bridge, whose agent does what the prompt says (`bridge::fake_bridge::script`), also
+  refuse a request or crash; what was sent to it is in its log (`threads::asked`); with
   `agent_panel`, an ACP agent; with `layout_`, the column. The headless app's clock stands still, so
   a test that wants to see text while it streams moves the clock (`advance_clock`).
 

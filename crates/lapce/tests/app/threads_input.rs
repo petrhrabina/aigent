@@ -15,11 +15,16 @@ use crate::{
 
 /// An image of 32×24 orange points.
 fn png() -> Vec<u8> {
+    png_of(32, 24)
+}
+
+/// An image of that many orange points.
+pub fn png_of(width: u32, height: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
-    let mut encoder = png::Encoder::new(&mut bytes, 32, 24);
+    let mut encoder = png::Encoder::new(&mut bytes, width, height);
     encoder.set_color(png::ColorType::Rgb);
     let mut writer = encoder.write_header().expect("the header");
-    let points = [230, 140, 40].repeat(32 * 24);
+    let points = [230, 140, 40].repeat((width * height) as usize);
     writer.write_image_data(&points).expect("the points");
     writer.finish().expect("the end");
     bytes
@@ -28,7 +33,7 @@ fn png() -> Vec<u8> {
 const MESSAGE: &str = "MultilineTextInput \"Message the agent\"";
 
 /// Drops the files on the message.
-fn drop_on_message(lapce: &mut Lapce, paths: Vec<PathBuf>) {
+pub fn drop_on_message(lapce: &mut Lapce, paths: Vec<PathBuf>) {
     let (x, y, ..) = lapce.node_bounds(MESSAGE);
     let (window, _) = lapce.proxies().remove(0);
     lapce.with_headless(move |lapce| {

@@ -170,7 +170,8 @@ fn agent_panel(window_tab_data: &WindowTabData) -> impl View + use<> {
         Effect::new(move |_| {
             // Another thread may be shown while the message has the focus.
             panel.active.track();
-            if focus.get() == Focus::Agent {
+            // Not while they pick another one: a new thread would start an agent for nothing.
+            if focus.get() == Focus::Agent && !panel.is_leaving() {
                 panel.focused();
             }
         });

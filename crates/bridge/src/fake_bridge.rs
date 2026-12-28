@@ -21,8 +21,8 @@
 //! can be talked to, see [`script`]. `--workflow FOLDER` gives the service `workflow` a state,
 //! see [`fake_workflow`](crate::fake_workflow).
 //!
-//! Other arguments: `--log FILE` gets each request as a line, `--protocol N` is the version it says it speaks, `--exit CODE` makes it exit
-//! when it is asked to initialize. The answer to `initialize` has the workspace it was given as
+//! Other arguments: `--log FILE` gets each request and answer as a line, `--protocol N` is the
+//! version it says it speaks, `--exit CODE` makes it exit when it is asked to initialize. The answer to `initialize` has the workspace it was given as
 //! the version of the server. `--services A,B` are the services it offers instead of all.
 //!
 //! When its input ends it writes [`EXIT_MARKER_TEXT`] to the file named by the environment
@@ -56,6 +56,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> i32 {
         std::thread::spawn(move || tell_changes(&docs));
     }
     while let Some(message) = fake.read() {
+        fake.log(&message);
         if let Some(agent) = &fake.agent
             && agent.take(&message)
         {
@@ -127,18 +128,22 @@ impl Fake {
         (read > 0).then(|| serde_json::from_str(&line).expect("a message"))
     }
 
-    /// Answers a request; the error is the code to exit with.
-    fn answer(&self, request: &Value) -> Result<(), i32> {
-        let id = &request["id"];
-        let method = request["method"].as_str().unwrap_or_default();
+    /// Writes down what has come.
+    fn log(&self, message: &Value) {
         if let Some(log) = &self.log {
             let mut log = std::fs::File::options()
                 .create(true)
                 .append(true)
                 .open(log)
                 .expect("the log");
-            writeln!(log, "{request}").expect("write the log");
+            writeln!(log, "{message}").expect("write the log");
         }
+    }
+
+    /// Answers a request; the error is the code to exit with.
+    fn answer(&self, request: &Value) -> Result<(), i32> {
+        let id = &request["id"];
+        let method = request["method"].as_str().unwrap_or_default();
         if let Some(mut answer) = self.answer_from_docs(method, &request["params"]) {
             answer["id"] = id.clone();
             write(answer);

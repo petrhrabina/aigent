@@ -33,7 +33,7 @@ use crate::{
     input::InputHandle,
     message::Message,
     question::QuestionData,
-    setup::{AgentStore, AskedOnce, Chosen, Setup},
+    setup::{AgentStore, AskedOnce, Chosen, Picker, Setup},
     thread::{Asked, Bar, ThreadData, ThreadKey, ThreadPhase},
     threads::{PanelKey, ThreadInfo, Threads},
     transcript::ToolCallEntry,
@@ -273,6 +273,16 @@ impl AgentPanelData {
         let thread = self.add(self.options.cwd.clone(), Some(id));
         thread.title.set(Some(title));
         self.show(thread);
+    }
+
+    /// Whether the user picks another thread, or an account for one, so that the shown one may
+    /// not be needed. Reactive.
+    pub fn is_leaving(&self) -> bool {
+        self.menu_open.get()
+            || self
+                .setup
+                .picking
+                .with(|of| of.is_some_and(|of| of.what == Picker::Profile))
     }
 
     /// The threads that ended a turn the user has not seen.
