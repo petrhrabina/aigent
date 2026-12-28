@@ -295,6 +295,18 @@ pub enum LapceWorkbenchCommand {
     #[strum(message = "Toggle Markdown Preview")]
     ToggleMarkdownPreview,
 
+    #[strum(serialize = "open_page")]
+    #[strum(message = "Open Page")]
+    OpenPage,
+
+    #[strum(serialize = "toggle_pages_focus")]
+    #[strum(message = "Toggle Pages Focus")]
+    TogglePagesFocus,
+
+    #[strum(serialize = "toggle_pages_visual")]
+    #[strum(message = "Toggle Pages Visual")]
+    TogglePagesVisual,
+
     #[strum(serialize = "open_log_file")]
     #[strum(message = "Open Log File")]
     OpenLogFile,
@@ -559,6 +571,26 @@ pub enum LapceWorkbenchCommand {
     #[strum(message = "Agent: Show Threads")]
     #[strum(serialize = "agent_show_threads")]
     AgentShowThreads,
+
+    /// Lets the user choose the account of a new conversation.
+    #[strum(message = "Agent: New Thread With Account")]
+    #[strum(serialize = "agent_new_thread_with_account")]
+    AgentNewThreadWithAccount,
+
+    /// Shows what the agent may be allowed without asking, to choose from.
+    #[strum(message = "Agent: Change Mode")]
+    #[strum(serialize = "agent_change_mode")]
+    AgentChangeMode,
+
+    /// Shows the models of the conversation, to choose from.
+    #[strum(message = "Agent: Change Model")]
+    #[strum(serialize = "agent_change_model")]
+    AgentChangeModel,
+
+    /// Shows how much the model can think, to choose from.
+    #[strum(message = "Agent: Change Effort")]
+    #[strum(serialize = "agent_change_effort")]
+    AgentChangeEffort,
 
     /// Shows the projects and their threads and gives them the keys.
     #[strum(message = "Projects: Focus")]

@@ -7,6 +7,7 @@ use std::{
     time::Instant,
 };
 
+use agent_ui::{Picker, Setting};
 use alacritty_terminal::vte::ansi::Handler;
 pub use app_types::focus::{DragContent, Focus};
 pub use common::CommonData;
@@ -63,6 +64,7 @@ use crate::{
     file_explorer::data::FileExplorerData,
     global_search::GlobalSearchData,
     main_split::{MainSplitData, SplitData},
+    pages::PagesData,
     palette::{PaletteData, PaletteStatus, kind::PaletteKind},
     panel::{
         call_hierarchy_view::{CallHierarchyData, CallHierarchyItemData},
@@ -211,6 +213,10 @@ impl KeyPressFocus for WindowTabData {
             Condition::SourceControlFocus => {
                 self.common.focus.get_untracked()
                     == Focus::Panel(PanelKind::SourceControl)
+            }
+            Condition::MarkdownPreviewFocus => {
+                self.common.focus.get_untracked() == Focus::Workbench
+                    && self.main_split.is_preview_active()
             }
             Condition::FileExplorerFocus => {
                 self.common.focus.get_untracked()
@@ -399,7 +405,11 @@ impl WindowTabData {
             window_common: window_common.clone(),
         });
 
-        let main_split = MainSplitData::new(cx, common.clone());
+        let bridge = BridgeData::new(common.clone());
+        let main_split = {
+            let pages = PagesData::new(cx, common.clone(), bridge.clone());
+            MainSplitData::new(cx, pages, common.clone())
+        };
         {
             let main_split = main_split.clone();
             let hover = common.hover.clone();
@@ -420,7 +430,6 @@ impl WindowTabData {
             cx.create_rw_signal(CodeActionData::new(cx, common.clone()));
         let source_control =
             SourceControlData::new(cx, main_split.editors, common.clone());
-        let bridge = BridgeData::new(common.clone());
         let agent = AgentData::new(
             cx,
             main_split.editors,
@@ -433,6 +442,10 @@ impl WindowTabData {
             bridge.clone(),
             main_split.editors,
             common.clone(),
+            {
+                let main_split = main_split.clone();
+                move |route| main_split.open_page(route, false)
+            },
         );
         let file_explorer =
             FileExplorerData::new(cx, main_split.editors, common.clone());
@@ -1275,6 +1288,15 @@ impl WindowTabData {
             ToggleProblemFocus => {
                 self.toggle_panel_focus(PanelKind::Problem);
             }
+            OpenPage => {
+                self.palette.run(PaletteKind::Page);
+            }
+            TogglePagesFocus => {
+                self.toggle_panel_focus(PanelKind::Pages);
+            }
+            TogglePagesVisual => {
+                self.toggle_panel_visual(PanelKind::Pages);
+            }
             ToggleWorkflowsFocus => {
                 self.toggle_panel_focus(PanelKind::Workflows);
             }
@@ -1297,6 +1319,25 @@ impl WindowTabData {
             AgentShowThreads => {
                 self.focus_agent();
                 self.agent.panel.toggle_menu();
+            }
+            AgentNewThreadWithAccount => {
+                self.focus_agent();
+                self.agent.panel.toggle_picker(Picker::Profile);
+            }
+            AgentChangeMode => {
+                self.focus_agent();
+                let mode = Picker::Setting(Setting::Mode);
+                self.agent.panel.toggle_picker(mode);
+            }
+            AgentChangeModel => {
+                self.focus_agent();
+                let model = Picker::Setting(Setting::Model);
+                self.agent.panel.toggle_picker(model);
+            }
+            AgentChangeEffort => {
+                self.focus_agent();
+                let effort = Picker::Setting(Setting::Effort);
+                self.agent.panel.toggle_picker(effort);
             }
             FocusProjects => {
                 self.show_panel(PanelKind::FileExplorer);
@@ -2779,6 +2820,7 @@ impl WindowTabData {
         let should_hide = match kind {
             PanelKind::Plugin
             | PanelKind::Problem
+            | PanelKind::Pages
             | PanelKind::Debug
             | PanelKind::CallHierarchy
             | PanelKind::DocumentSymbol

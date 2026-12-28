@@ -282,7 +282,9 @@ fn a_new_thread_waits_for_the_first_message() {
     let (prompt, _) = panel.backend.take::<agent::Prompt>();
     assert_eq!(prompt.content, ["explain this".into()]);
     assert!(panel.has(Role::Label, "Working…"));
-    assert!(panel.has(Role::Label, "Ask · Opus · High"));
+    for button in ["Mode: Ask", "Model: Opus", "Effort: High"] {
+        assert!(panel.has(Role::Button, button), "{button}");
+    }
     // While the turn runs Stop replaces Send.
     assert!(!panel.has(Role::Button, "Send"));
     assert!(!panel.is_disabled(Role::Button, "Stop"));
@@ -626,7 +628,8 @@ fn plan_usage_and_turn_end_are_shown() {
     assert!(panel.has(Role::Label, "✓ Read the code (high)"));
     assert!(panel.has(Role::Label, "● Fix the bug"));
     assert!(panel.has(Role::Label, "○ Write tests (low)"));
-    assert!(panel.has(Role::Label, "170k / 200k (85%)"));
+    let context = "Context: 170,000 / 200,000 tokens (85%)";
+    assert!(panel.has(Role::ProgressIndicator, context));
 
     panel.update(json!({
         "sessionUpdate": "plan",
@@ -636,6 +639,106 @@ fn plan_usage_and_turn_end_are_shown() {
     assert_eq!(panel.find(Role::Group, "Plan").len(), 1);
     assert!(!panel.has(Role::Label, "● Fix the bug"));
     assert!(panel.has(Role::Group, "Turn ended: the token limit was reached"));
+}
+
+#[test]
+fn what_the_thread_runs_with_is_chosen_under_the_message() {
+    let mut panel = Panel::new();
+    assert!(
+        panel.has(Role::Button, "Model: Model"),
+        "it is not known yet"
+    );
+    assert!(!panel.has(Role::Button, "Effort: Effort"));
+    panel.click(Role::Button, "Model: Model");
+    assert!(panel.has(Role::Label, "Starting the agent…"));
+    let options = many_options();
+    let opened = opened_with(THREAD, options.clone());
+    panel.backend.reply::<agent::New>(Ok(opened));
+    panel.settle();
+    assert!(panel.has(Role::ListBox, "Model"));
+    assert!(panel.has(Role::Label, "The most capable model"));
+    let (_, current) = panel.one(Role::ListBoxOption, "Opus");
+    assert_eq!(current.is_selected(), Some(true));
+
+    panel.click(Role::ListBoxOption, "Haiku");
+    assert!(!panel.has(Role::ListBox, "Model"));
+    assert!(panel.has(Role::Button, "Model: Haiku"), "before the answer");
+    assert!(
+        !panel.has(Role::Button, "Effort: High"),
+        "it was of the other model"
+    );
+    let asked = panel
+        .backend
+        .reply::<agent::Configure>(Ok(agent::Configured {
+            options: agent::Options {
+                model: "haiku".to_string(),
+                efforts: Vec::new(),
+                effort: None,
+                ..options
+            },
+        }));
+    assert_eq!(asked.model.as_deref(), Some("haiku"));
+    panel.settle();
+    assert!(panel.has(Role::Button, "Model: Haiku"));
+    assert!(panel.has(Role::Button, "Mode: Ask"));
+    assert!(panel.find(Role::Button, "Effort: Effort").is_empty());
+
+    panel.click(Role::Button, "Mode: Ask");
+    panel.click(Role::Button, "Mode: Ask");
+    assert!(
+        !panel.has(Role::ListBox, "Mode"),
+        "the same button hides them"
+    );
+}
+
+#[test]
+fn the_account_of_a_new_thread_is_chosen_and_named() {
+    let mut panel = Panel::new();
+    panel.backend.profiles.borrow_mut().extend(["home", "work"]);
+    assert!(!panel.has(Role::Button, "New Thread With Account"));
+    panel.make_ready();
+    assert!(panel.has(Role::Label, "Claude home"));
+    panel.click(Role::Button, "New Thread With Account");
+    assert!(panel.has(Role::ListBox, "Account"));
+    panel.click(Role::ListBoxOption, "Claude work");
+    panel.data.start();
+    let new = panel.backend.reply::<agent::New>(Ok(opened("s2")));
+    assert_eq!(new.profile.as_deref(), Some("work"));
+    panel.settle();
+    assert!(panel.has(Role::Label, "Claude work"));
+    assert!(!panel.has(Role::Label, "Claude home"));
+}
+
+#[test]
+fn the_use_of_the_account_is_a_ring_or_the_spend() {
+    let week = agent::UsageWindow {
+        kind: "seven_day".to_string(),
+        used_percent: 64.0,
+        resets_at: None,
+        used: None,
+        limit: None,
+        currency: None,
+    };
+    let mut panel = Panel::new();
+    *panel.backend.windows.borrow_mut() = Some(vec![week]);
+    panel.make_ready();
+    assert!(panel.has(Role::ProgressIndicator, "Weekly limit: 64%"));
+    let asked = panel.backend.used.borrow().len();
+    panel.harness.advance_clock(Duration::from_secs(301));
+    panel.settle();
+    let again = panel.backend.used.borrow().len();
+    assert_eq!(again, asked + 1, "without a turn");
+
+    let mut panel = Panel::new();
+    *panel.backend.windows.borrow_mut() = Some(Vec::new());
+    panel.make_ready();
+    assert!(panel.find(Role::ProgressIndicator, "").is_empty());
+    panel.update(json!({
+        "sessionUpdate": "usage_update", "used": 5, "size": 10,
+        "cost": {"amount": 0.42, "currency": "USD"},
+    }));
+    panel.settle();
+    assert!(panel.has(Role::Label, "$0.42"));
 }
 
 #[test]

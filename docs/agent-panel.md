@@ -89,6 +89,8 @@ and these commands are in the palette:
 | Toggle Agent Visual | Shows or hides the column, as the button does. The focus stays in the editor. |
 | Toggle Agent Maximized | Gives the agent the place of the centre and the focus, or takes the place back. |
 | Agent: New Thread | Shows a new thread and focuses its message. The others go on. |
+| Agent: New Thread With Account | Lists the accounts to start a new thread with. |
+| Agent: Change Mode, Agent: Change Model, Agent: Change Effort | Lists the choices, as the buttons under the message do. |
 | Agent: Show Threads | Lists the threads of the project, as a click on the title does. |
 | Agent: Stop | Stops what the shown thread does. |
 | Agent: Edit Last Message | Lets you write your last message anew, as the pencil on each message does. |
@@ -107,6 +109,34 @@ and these commands are in the palette:
 - A question of the agent is a card. A digit or a click picks an answer, and what is written as the
   message is an answer in your own words. Enter goes to the next question, and sends the answers when
   there are all of them.
+
+## What a thread runs with
+
+Under the message are the mode on the left, and the model, the effort, the use of the account and
+Send on the right. A model without efforts has no button for them.
+
+- **The choices** open over the end of the transcript, with their descriptions. The arrows move, Enter
+  takes one, Escape or writing closes them. A choice is told to the agent at once, also while a turn
+  runs (`agent/configure`).
+- **Before the agent runs** (a new thread, a thread that was only read, one whose bridge has ended) the
+  choice waits in the thread. A new thread starts with it, another one is told before its next
+  message, which is not sent when the agent refuses. What can be chosen is taken from a thread of the
+  same account; when there was none, opening the choices starts the agent.
+- **A new agent of a thread** is told what was chosen for the one before.
+- **Accounts** are the profiles of the bridge (`agent/profiles`). With more than one, the arrow next to
+  New Thread lists them and the header names the one of the thread. The account chosen last is the one
+  of new threads, also after a restart (`AgentInfo` in the database).
+- **What a new thread starts with** is set for each account in its profile, or in the settings of Claude
+  Code. The panel does not remember the model, effort and mode of the last thread.
+- **A system prompt of its own** is `systemPromptFile` of a profile; the bridge reads it.
+- **The bar above the message** is the used part of the context window: it warns from 80 % and is red at
+  100 %. The numbers show when it is pointed at.
+- **The ring** is the weekly limit of the account, or the monthly limit of what it may spend. Pointed
+  at, it tells all limits and when they reset. An account without limits (an API key) has the spend of
+  the thread there. The numbers are asked for when an agent starts, after a turn (once a minute at
+  most) and every five minutes, and never when it would start an agent.
+
+An ACP agent has only its modes there, and they cannot be changed.
 
 ## Going back to a message
 
@@ -232,12 +262,13 @@ views do not know each other, so the parts of the panel can be changed side by s
 | `changes` | What the edits have changed: the lines, and a file before and after. |
 | `tool` | What a tool call is: its class, command and output. |
 | `transcript` | The entries (`EntryKind`) and `Log`, which makes them grow. A subagent has a `Log` of its own in its tool call. |
+| `setup`, `panel/setup` | What a thread runs with: the choices, what waits for the agent, the accounts and their use. |
 | `question` | What the user picked for the questions of the agent. |
 | `backend`, `acp_backend` | The seam to the bridge, and the ACP agent behind it. |
 
 | View (`view/`) | What it shows |
 | --- | --- |
-| `header`, `thread_menu` | The title, state and context usage; the list of threads. |
+| `header`, `thread_menu` | The title, account and state; the list of threads. |
 | `banner` | Why the thread cannot be talked to as it is. |
 | `transcript` | The scrolled rows; `item_view` picks the view of a row. |
 | `messages`, `tool_call`, `permission`, `question` | The kinds of entries. |
@@ -245,17 +276,15 @@ views do not know each other, so the parts of the panel can be changed side by s
 | `subagent`, `output`, `diff` | The inside of a tool call. |
 | `bars` | Background tasks, the plan of the turn, and why something was not done. |
 | `input_area` | The message with Send and Stop. |
-| `toolbar` | The row under the message: what the thread runs with. |
+| `toolbar`, `quota` | The row under the message: what the thread runs with, and the use of the account. |
+| `picker` | The choices of one of them, over the transcript. |
+| `context_bar` | The used part of the context window. |
 | `column`, `rows` | The virtualized column of the transcript. |
 | `default_input` | The inputs for a host that gives none, such as the example. |
 | `context`, `parts` | What the views share: `Cx` with what the host injected, buttons and cards. |
 
 Where the next features go:
 
-- **What the thread runs with** (model, effort, mode, profile, usage of the account, context):
-  `view/toolbar.rs`. `ThreadData::options` and `ThreadData::usage` are the state; `agent/configure`,
-  `agent/profiles` and `agent/usage` are sent by a method of `AgentPanelData`. The profile of a new
-  thread goes to `ensure_open`.
 - **What is written** (mentions, commands, a queue, images): `view/input_area.rs`, `input.rs` and
   `AgentPanelData::submit` and `send`. The commands are in `ThreadData::options`.
 - **What opens or closes in the transcript** calls `ThreadData::resizes` before, so that what shows
@@ -281,7 +310,7 @@ to lay out:
 
 ## Tests
 
-- `cargo test -p agent_ui`: the model and the views without Aigent. The bridge is a recorder
+- `cargo test -p agent_ui`: the model (`tests/setup.rs` for what a thread runs with) and the views without Aigent. The bridge is a recorder
   (`tests/common`): the test takes the requests and answers them. `tests/acp_backend.rs` runs the fake
   ACP agent.
 - `cargo test -p acp -p agent -p bridge`: the clients.
@@ -296,8 +325,7 @@ The tests never start the real bridge or a real agent.
 
 ## What it does not do yet
 
-- **No choice of the model, effort, mode or profile**, no slash commands, mentions or attachments. The
-  model has what the bridge says about them; the toolbar only names what the thread runs with.
+- **No slash commands, mentions or attachments.** The model has what the bridge says about them.
 - **No queue.** A message cannot be sent while a turn runs.
 - **A file that was overwritten looks like a new one** in a thread that was loaded: the history does not
   say what was there.

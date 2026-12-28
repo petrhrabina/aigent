@@ -65,6 +65,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use floem::{
     HasViewId, IntoView, ParentView,
+    event::listener,
     reactive::{Memo, SignalGet},
     views::{Decorators, Empty, Scroll, Stack},
 };
@@ -87,7 +88,7 @@ pub(crate) use key::BlockKey;
 pub use key::FootnoteNumbers;
 pub(crate) use key::block_keys;
 pub use layout::{BlockExtent, offset_of_line};
-pub use scroll::MarkdownScroll;
+pub use scroll::{MarkdownScroll, ScrollPlace};
 pub use theme::{AlertColors, MarkdownTheme};
 
 /// Renders a whole document in a vertical scroll view.
@@ -129,6 +130,11 @@ pub fn markdown_view_with_scroll(
         .children((column,))
         .style(|s| s.flex_col().width_full().min_width(0.0).items_center())
         .debug_name("MarkdownContent");
+    let content = {
+        let scroll = scroll.clone();
+        content
+            .on_event_cont(listener::LayoutChanged, move |_, _| scroll.keep_place())
+    };
     scroll.attach(Some(content.view_id()), true);
     let target = scroll.target();
     Scroll::new(content)

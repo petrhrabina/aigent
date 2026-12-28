@@ -14,7 +14,8 @@ use floem::{
         kurbo::{Point, Rect, Vec2},
     },
     reactive::{
-        Memo, ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith,
+        Effect, Memo, ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate,
+        SignalWith,
     },
     views::editor::id::EditorId,
 };
@@ -73,10 +74,7 @@ impl EditorTabChildInfoExt for EditorTabChildInfo {
                 EditorTabChild::Volt(VoltViewId::next(), id.to_owned())
             }
             EditorTabChildInfo::MarkdownPreview(source) => {
-                EditorTabChild::MarkdownPreview(
-                    app_types::id::MarkdownPreviewId::next(),
-                    source.to_owned(),
-                )
+                data.previews.create(source.to_owned())
             }
         }
     }
@@ -347,8 +345,7 @@ pub trait EditorTabChildExt {
 
     fn view_info(
         &self,
-        editors: Editors,
-        diff_editors: RwSignal<im::HashMap<DiffEditorId, DiffEditorData>>,
+        main_split: &MainSplitData,
         plugin: PluginData,
         config: ReadSignal<Arc<LapceConfig>>,
     ) -> Memo<EditorTabChildViewInfo>;
@@ -381,19 +378,22 @@ impl EditorTabChildExt for EditorTabChild {
             }
             EditorTabChild::Keymap(_) => EditorTabChildInfo::Keymap,
             EditorTabChild::Volt(_, id) => EditorTabChildInfo::Volt(id.to_owned()),
-            EditorTabChild::MarkdownPreview(_, source) => {
-                EditorTabChildInfo::MarkdownPreview(source.to_owned())
+            EditorTabChild::MarkdownPreview(id) => {
+                let previews = data.main_split.previews;
+                let source = Effect::untrack(|| previews.source(*id));
+                EditorTabChildInfo::MarkdownPreview(source.unwrap())
             }
         }
     }
 
     fn view_info(
         &self,
-        editors: Editors,
-        diff_editors: RwSignal<im::HashMap<DiffEditorId, DiffEditorData>>,
+        main_split: &MainSplitData,
         plugin: PluginData,
         config: ReadSignal<Arc<LapceConfig>>,
     ) -> Memo<EditorTabChildViewInfo> {
+        let editors = main_split.editors;
+        let diff_editors = main_split.diff_editors;
         match self.clone() {
             EditorTabChild::Editor(editor_id) => Memo::new(move |_| {
                 let config = config.get();
@@ -588,8 +588,8 @@ impl EditorTabChildExt for EditorTabChild {
                     is_pristine: true,
                 }
             }),
-            EditorTabChild::MarkdownPreview(_, source) => {
-                crate::markdown_preview::tab_view_info(source, config)
+            EditorTabChild::MarkdownPreview(id) => {
+                crate::markdown_preview::tab_view_info(main_split.clone(), id)
             }
         }
     }

@@ -1,37 +1,73 @@
-//! The row under the message, left of the Send button: what the thread runs with.
+//! The row under the message, left of the Send button: what the thread runs with, each as a
+//! button that shows the choices.
 
 use floem::{
     IntoView, ParentView,
-    reactive::{SignalGet, SignalWith},
-    views::{Decorators, Stack},
+    reactive::SignalGet,
+    views::{Button, Decorators, Empty, Label, Stack},
 };
 
-use super::{context::Cx, parts::dim_label};
+use super::{
+    context::Cx,
+    parts::{ButtonKind, button_style},
+};
+use crate::setup::{Picker, Setting};
 
 pub(crate) fn toolbar(cx: &Cx) -> impl IntoView + use<> {
-    let active = cx.data.active;
-    let theme = cx.theme.clone();
-    // The names of what the thread runs with, which cannot be changed here yet.
-    let names = move || {
-        active.get().options.with(|options| {
-            let options = options.as_ref()?;
-            let name = |choices: &[bridge::agent::Choice], id: &str| {
-                let choice = choices.iter().find(|choice| choice.id == id);
-                choice.map(|choice| choice.name.clone())
-            };
-            let effort = options.effort.as_deref().unwrap_or_default();
-            let names = [
-                name(&options.modes, &options.mode),
-                name(&options.models, &options.model),
-                name(&options.efforts, effort),
-            ];
-            Some(names.into_iter().flatten().collect::<Vec<_>>().join(" · "))
-        })
-    };
     Stack::horizontal()
-        .children_from(names, move |names| {
-            let names = names.filter(|names| !names.is_empty());
-            Vec::from_iter(names.map(|names| dim_label(names, &theme)))
+        .children((
+            setting(cx, Setting::Mode),
+            Empty::new().style(|s| s.flex_grow(1.0)),
+            setting(cx, Setting::Model),
+            setting(cx, Setting::Effort),
+        ))
+        .style(|s| {
+            s.flex_row()
+                .items_center()
+                .flex_grow(1.0)
+                .flex_basis(0.0)
+                .min_width(0.0)
         })
-        .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_width(0.0))
+}
+
+fn setting(cx: &Cx, setting: Setting) -> impl IntoView + use<> {
+    let what = Picker::Setting(setting);
+    let theme = cx.theme.clone();
+    let picking = cx.data.setup.picking;
+    let is_open = move || picking.get().is_some_and(|picking| picking.what == what);
+    let label = {
+        let data = cx.data.clone();
+        Label::new(move || data.setting_label(setting))
+            .style(|s| s.min_width(0.0).text_ellipsis())
+    };
+    let arrow = Label::new(move || if is_open() { "▴" } else { "▾" })
+        .style(|s| s.flex_shrink(0.0));
+    let name = cx.data.clone();
+    let shown = cx.data.clone();
+    let action = cx.data.clone();
+    Button::new()
+        .children((label, arrow))
+        .semantics(move |node| {
+            let current = name.setting_label(setting);
+            node.set_label(format!("{}: {current}", setting.name()));
+            node.set_expanded(is_open());
+        })
+        .on_click(move |_| action.toggle_picker(what))
+        .style(move |s| {
+            let theme = theme();
+            button_style(s, &theme, ButtonKind::Ghost, false)
+                .flex_row()
+                .items_center()
+                .min_width(0.0)
+                .gap(3.0)
+                .padding_horiz(5.0)
+                .font_size(theme.small_font_size)
+                .color(theme.dim_text)
+                // Dim text is not readable on the mark of every theme.
+                .hover(|s| s.color(theme.text))
+                .apply_if(is_open(), |s| {
+                    s.background(theme.active_background).color(theme.text)
+                })
+                .apply_if(!shown.has_setting(setting), |s| s.hide())
+        })
 }

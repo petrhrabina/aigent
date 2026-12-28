@@ -60,6 +60,12 @@ pub(crate) fn default_input(data: &AgentPanelData, theme: ThemeFn) -> InputHandl
                                 },
                             )
                         }
+                        Key::Named(NamedKey::ArrowUp) if keys.on_move(false) => {
+                            CommandExecuted::Yes
+                        }
+                        Key::Named(NamedKey::ArrowDown) if keys.on_move(true) => {
+                            CommandExecuted::Yes
+                        }
                         Key::Named(NamedKey::Escape) if keys.on_escape() => {
                             CommandExecuted::Yes
                         }

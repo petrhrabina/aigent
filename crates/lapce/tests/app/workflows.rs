@@ -279,15 +279,14 @@ pub fn the_filter_takes_what_is_typed() {
     assert!(find_node(&outline, "Group \"Task SHOP-12\"").is_some());
 }
 
-pub fn a_page_that_cannot_be_opened_is_explained() {
+pub fn a_task_opens_its_page() {
     let mut bench = Bench::start();
     bench.click("Button \"Open SHOP-12\"");
-    bench.lapce.wait_for("why", |o| {
-        in_group(
-            o,
-            "Task SHOP-12",
-            "Label value=\"/tasks/SHOP-12 cannot be opened",
-        )
+    // The page of the examples, whatever the route.
+    bench.lapce.wait_for("the page in a tab", |o| {
+        has_node(o, "Tab \"Storage\"")
+            && has_node(o, "Label value=\"/tasks/SHOP-12\"")
+            && has_node(o, "Heading \"Ports\"")
     });
 }
 

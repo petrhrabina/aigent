@@ -124,6 +124,8 @@ macos	Ctrl+n	down	Some("!list_focus")	2
 macos	Meta+Shift+o	palette.symbol	None	0
 macos	Meta+t	palette.workspace_symbol	None	0
 macos	Ctrl+g	palette.line	None	0
+macos	Meta+[	jump_location_backward	Some("markdown_preview_focus")	0
+macos	Meta+]	jump_location_forward	Some("markdown_preview_focus")	0
 nonmacos	Alt+F4	close_window	None	0
 nonmacos	Ctrl+p	palette	None	0
 nonmacos	Ctrl+Shift+p	palette.command	None	0
@@ -183,3 +185,5 @@ nonmacos	Ctrl+End	document_end	None	0
 nonmacos	Ctrl+Shift+o	palette.symbol	None	0
 nonmacos	Ctrl+t	palette.workspace_symbol	None	0
 nonmacos	Ctrl+g	palette.line	None	0
+nonmacos	Alt+ArrowLeft	jump_location_backward	Some("markdown_preview_focus")	0
+nonmacos	Alt+ArrowRight	jump_location_forward	Some("markdown_preview_focus")	0

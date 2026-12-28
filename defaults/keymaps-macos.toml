@@ -303,3 +303,15 @@ command = "palette.workspace_symbol"
 [[keymaps]]
 key = "ctrl+g"
 command = "palette.line"
+
+# --------------------------------- Previews and pages --------------------------------
+
+[[keymaps]]
+key = "meta+["
+command = "jump_location_backward"
+when = "markdown_preview_focus"
+
+[[keymaps]]
+key = "meta+]"
+command = "jump_location_forward"
+when = "markdown_preview_focus"

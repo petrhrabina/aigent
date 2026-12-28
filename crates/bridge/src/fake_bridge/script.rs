@@ -61,6 +61,9 @@ pub struct StoredThread {
     pub title: String,
     pub cwd: String,
     pub archived: bool,
+    /// The account it was started with; `None` is the default one.
+    #[serde(default)]
+    pub profile: Option<String>,
     /// How often its agent was started.
     pub starts: u32,
     /// The updates, each as the parameters of `agent/update`.
@@ -196,6 +199,11 @@ impl Agent {
                 ],
                 "default": "claude",
             })),
+            // The second account is limited by what it spends.
+            "usage" if params["profile"] == "work" => Ok(json!({"windows": [
+                {"kind": "monthly_cap", "usedPercent": 50, "used": 1246.86,
+                 "limit": 2500, "currency": "USD"},
+            ]})),
             "usage" => Ok(json!({"windows": [
                 {"kind": "five_hour", "usedPercent": 12, "resetsAt": NOW},
                 {"kind": "seven_day", "usedPercent": 64, "resetsAt": NOW},
@@ -235,7 +243,7 @@ impl Agent {
                     "cwd": thread.cwd,
                     "updatedAt": NOW,
                     "status": if working { "working" } else { "idle" },
-                    "profile": "claude",
+                    "profile": thread.profile.as_deref().unwrap_or("claude"),
                 })
             })
             .collect();
@@ -258,6 +266,7 @@ impl Agent {
         state.stored.threads.push(StoredThread {
             id: id.clone(),
             cwd: params["cwd"].as_str().unwrap_or_default().to_string(),
+            profile: params["profile"].as_str().map(str::to_string),
             // Not listed until something is said in it.
             archived: true,
             ..StoredThread::default()
@@ -474,18 +483,23 @@ fn options(live: &Live) -> Value {
         let given = if given.is_empty() { default } else { given };
         given.to_string()
     };
-    json!({
+    // The small model has no efforts, as a real one.
+    let has_efforts = live.model != "haiku";
+    let efforts = match has_efforts {
+        true => json!([
+            {"id": "low", "name": "Low"},
+            {"id": "medium", "name": "Medium"},
+            {"id": "high", "name": "High", "description": "Thinks longer"},
+        ]),
+        false => json!([]),
+    };
+    let mut options = json!({
         "models": [
             {"id": "opus", "name": "Opus", "description": "The most capable model"},
             {"id": "haiku", "name": "Haiku"},
         ],
         "model": or(&live.model, "opus"),
-        "efforts": [
-            {"id": "low", "name": "Low"},
-            {"id": "medium", "name": "Medium"},
-            {"id": "high", "name": "High"},
-        ],
-        "effort": or(&live.effort, "medium"),
+        "efforts": efforts,
         "modes": [
             {"id": "default", "name": "Ask", "description": "Asks before edits and commands"},
             {"id": "acceptEdits", "name": "Accept edits"},
@@ -497,7 +511,11 @@ fn options(live: &Live) -> Value {
             {"name": "compact", "description": "Shorten the conversation", "argumentHint": "[instructions]"},
             {"name": "context", "description": "Show what fills the context"},
         ],
-    })
+    });
+    if has_efforts {
+        options["effort"] = json!(or(&live.effort, "medium"));
+    }
+    options
 }
 
 fn text(text: &str) -> Value {

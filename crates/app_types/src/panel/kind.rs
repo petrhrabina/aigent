@@ -19,6 +19,7 @@ pub enum PanelKind {
     DocumentSymbol,
     References,
     Implementation,
+    Pages,
     Workflows,
 }
 
@@ -37,6 +38,7 @@ impl PanelKind {
             PanelKind::DocumentSymbol => "Document Symbol",
             PanelKind::References => "References",
             PanelKind::Implementation => "Implementation",
+            PanelKind::Pages => "Pages",
             PanelKind::Workflows => "Workflows",
         }
     }
@@ -54,6 +56,7 @@ impl PanelKind {
             PanelKind::DocumentSymbol => LapceIcons::DOCUMENT_SYMBOL,
             PanelKind::References => LapceIcons::REFERENCES,
             PanelKind::Implementation => LapceIcons::IMPLEMENTATION,
+            PanelKind::Pages => LapceIcons::OPEN_PREVIEW,
             PanelKind::Workflows => LapceIcons::WORKFLOWS,
         }
     }
@@ -68,11 +71,11 @@ impl PanelKind {
         None
     }
 
-    /// Where the panel is until the user moves it: the files on the left, the terminal under the
-    /// centre and the rest on the right.
+    /// Where the panel is until the user moves it: the files and the pages on
+    /// the left, the terminal under the centre and the rest on the right.
     pub fn default_position(&self) -> PanelPosition {
         match self {
-            PanelKind::FileExplorer => PanelPosition::LeftTop,
+            PanelKind::FileExplorer | PanelKind::Pages => PanelPosition::LeftTop,
             PanelKind::Terminal => PanelPosition::BottomLeft,
             PanelKind::SourceControl
             | PanelKind::Plugin

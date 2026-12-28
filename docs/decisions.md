@@ -27,6 +27,9 @@ Co bylo při přestavbě Lapce na Aigent rozhodnuto bez uživatele, a proč. Co 
 - **Odpověď vlastními slovy se na otázku agenta píše do zprávy**, karta nemá vlastní pole. Zpráva by stejně během otázky odejít nemohla. Povolení i odpovědi jde vybrat číslicí, dokud je zpráva prázdná.
 - **Uložené vlákno se načte bez spuštění Clauda**, ten se pustí až s první zprávou (`agent/load` se `start: false`).
 - **Poslední vlákno se po startu jen nabídne**, načte se po kliknutí do zprávy nebo tlačítkem. Bridge, který `start: false` nezná, by jinak pustil Clauda v každém okně.
+- **Volby modelu, effortu a režimu se mezi vlákny nepamatují.** Výchozí hodnoty má každý účet ve svém profilu, jako ve forku Zedu. Pamatuje se jen účet zvolený naposled.
+- **Zprávu Agent neodešle, když se před ní nepodaří nastavit zvolený režim nebo model.** Jinak by běžela s jinými právy, než uživatel chtěl.
+- **Kvóta se nezjišťuje, dokud neběží agent**, protože by ho dotaz spustil.
 - **Nepoužité nové vlákno se při přepnutí zavře**, aby po něm nezůstal běžet proces.
 - **Panel Workflows je v přepínači, dokud bridge neřekne, že workflow nenabízí.** Zjistit to předem by znamenalo spustit bridge v každém okně. Spustí ho až první zobrazení panelu.
 - **Workflows se ptají jen před tím, co stojí peníze, něco zastaví, zapíše ven nebo nejde vrátit.** Příprava, archivace běhu a synchronizace boardu běží na jeden klik.
@@ -41,6 +44,9 @@ Co bylo při přestavbě Lapce na Aigent rozhodnuto bez uživatele, a proč. Co 
 - **Řádky a záložky se stavem nepulzují**, mají jen barvu a znak. Trvalá animace by pořád překreslovala okno.
 - **Systémové oznámení chybí.** Aigent zatím žádné posílat neumí.
 - **`.app` se podepisuje ad hoc**, tedy bez certifikátu. Pro vydání se zadá `CODESIGN_IDENTITY`.
+- **Stránka z palety dostane vlastní záložku, klik v panelu Pages přepíše stránku v té přední.** Panel se prochází jako web, jinak by po chvíli bylo záložek jako stránek.
+- **Akce na stránce smí volat jen `workflow/` a `docs/`.** Stránka je obsah a nesmí se dostat k agentovi.
+- **Ikony stránek se mapují na nejbližší, které Aigent má.** Sada Lucide by se musela přibalit kvůli pár obrázkům.
 
 ## CI a postup
 

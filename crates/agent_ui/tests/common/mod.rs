@@ -1,5 +1,7 @@
 //! A panel model whose requests are recorded, and answered by the test.
 
+#![allow(dead_code)]
+
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 use agent_ui::{Answered, ThreadBackend};
@@ -14,10 +16,42 @@ pub const THREAD: &str = "s1";
 pub struct Recorder {
     requests: RefCell<Vec<(&'static str, Value, Answered)>>,
     answers: RefCell<Vec<(u64, Value)>>,
+    /// The accounts the bridge has. They are told at once, and so is what is used of one.
+    pub profiles: RefCell<Vec<&'static str>>,
+    /// The windows of every account; `None` is a bridge that has no quotas.
+    pub windows: RefCell<Option<Vec<agent::UsageWindow>>>,
+    /// The accounts whose use was asked for.
+    pub used: RefCell<Vec<Option<String>>>,
 }
 
 impl ThreadBackend for Recorder {
     fn request(&self, method: &'static str, params: Value, done: Answered) {
+        let not_found = || RpcError::new(RpcError::METHOD_NOT_FOUND, "not there");
+        match method {
+            agent::Profiles::NAME => {
+                let profiles = self.profiles.borrow();
+                let list = profiles.iter().map(|id| agent::Profile {
+                    id: id.to_string(),
+                    name: format!("Claude {id}"),
+                });
+                return done(match profiles.first() {
+                    Some(default) => Ok(json!(agent::ProfileList {
+                        default: default.to_string(),
+                        profiles: list.collect(),
+                    })),
+                    None => Err(not_found()),
+                });
+            }
+            agent::Usage::NAME => {
+                let usage: agent::Usage = serde_json::from_value(params).unwrap();
+                self.used.borrow_mut().push(usage.profile);
+                let windows = self.windows.borrow().clone().ok_or_else(not_found);
+                return done(
+                    windows.map(|windows| json!(agent::UsageWindows { windows })),
+                );
+            }
+            _ => {}
+        }
         self.requests.borrow_mut().push((method, params, done));
     }
 
@@ -74,6 +108,30 @@ pub fn options() -> agent::Options {
         modes: vec![choice("default", "Ask"), choice("plan", "Plan")],
         mode: "default".to_string(),
         commands: Vec::new(),
+    }
+}
+
+/// Two of everything, and commands.
+pub fn many_options() -> agent::Options {
+    let choice = |id: &str, name: &str, description: Option<&str>| agent::Choice {
+        id: id.to_string(),
+        name: name.to_string(),
+        description: description.map(str::to_string),
+    };
+    agent::Options {
+        models: vec![
+            choice("opus", "Opus", Some("The most capable model")),
+            choice("haiku", "Haiku", None),
+        ],
+        efforts: vec![choice("low", "Low", None), choice("high", "High", None)],
+        ..options()
+    }
+}
+
+pub fn opened_with(thread: &str, options: agent::Options) -> agent::Opened {
+    agent::Opened {
+        thread: thread.into(),
+        options: Some(options),
     }
 }
 

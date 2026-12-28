@@ -1,7 +1,8 @@
 # Markdown preview
 
 A Markdown document can be shown rendered in an editor tab, beside or in place of its source.
-The same views render the hover popup and the README of a plugin page.
+The same views render the hover popup and the README of a plugin page. Pages of a project, which
+the bridge makes of MDX sources, have the same tab: see [pages.md](pages.md).
 
 ## Commands
 
@@ -34,10 +35,26 @@ With `show-markdown-preview = true` in `[editor]` (off by default) the preview s
 - A preview the user closes does not come back on its own until the document is closed and opened
   again, or its preview is asked for with the button or a command.
 
+## Finding the way
+
+A preview tab works as one of a browser.
+
+- A link to another Markdown document, and one to a page, shows it in the same tab. A link to an
+  anchor scrolls. With Cmd held (Ctrl elsewhere than on macOS) it opens in a tab of its own. Links in
+  pictures do not tell the key.
+- Back and forward are the buttons above the document, Cmd+[ and Cmd+] (Alt+Left and Alt+Right
+  elsewhere), the commands `jump_location_backward` and `jump_location_forward`, and the buttons of
+  the mouse. They return to where the document was scrolled. With nowhere to go in the tab the
+  commands go through the places in the editors, as anywhere else.
+- A document has the bar with the buttons once a link was followed.
+- The keymap condition `markdown_preview_focus` holds while a preview or a page is the active tab.
+- After a restart a tab shows what it showed last, without its history.
+
 ## How it is wired
 
-- `app_types::markdown_preview::MarkdownPreviewSource` names the document: `File(path)` or
-  `Scratch(name)`. The tab is `EditorTabChild::MarkdownPreview(id, source)`, stored in a session
+- `app_types::markdown_preview::MarkdownPreviewSource` names the document: `File(path)`,
+  `Scratch(name)` or `Page(route)`. The tab is `EditorTabChild::MarkdownPreview(id)`; what it shows
+  is in `workbench::preview_state`, with its history (`preview_history`). It is stored in a session
   as `EditorTabChildInfo::MarkdownPreview(source)` and restored like any other tab. A session
   stored before the preview existed has no such entry and restores as before.
 - `workbench::markdown_preview`:
@@ -50,6 +67,8 @@ With `show-markdown-preview = true` in `[editor]` (off by default) the preview s
   - `markdown_preview_view` builds the tab's view. It takes the document from the main split
     (`get_doc` for a file, which reads it if no editor has it; `scratch_docs` for an untitled
     one) and keeps it, so the preview goes on when the source's editors close.
+  - `workbench::preview_navigation` follows links, steps in the history and opens pages.
+    `workbench::pages::link` says where a link leads.
   - The text is parsed at once when the tab opens and when the file has been read, and
     `REPARSE_DEBOUNCE` (120 ms, a `floem::Timer`) after an edit. `markdown_view` keeps the views
     of the blocks that did not change.
@@ -66,10 +85,10 @@ With `show-markdown-preview = true` in `[editor]` (off by default) the preview s
   - `markdown_callbacks`: links (`resolve_link`), code highlighting with the tree-sitter
     grammars and the theme's syntax colours (`highlight_code`), images, and the system clipboard.
 - Links: `http`, `https` and `mailto` go to `InternalCommand::OpenWebUri`, as other web links
-  do. A file link is resolved in the folder of the document and opened in an editor with
-  `InternalCommand::JumpToLocation`; `#L10`, `#L10-L20` and `#L10C4` go to the line, another
-  fragment to the heading with that anchor if the target is a Markdown file. A link to a
-  Markdown file opens its source. Links to anchors of the same document are followed by the
+  do. A file link is resolved in the folder of the document. One to a Markdown file shows its
+  preview in the tab, any other is opened in an editor with `InternalCommand::JumpToLocation`;
+  `#L10`, `#L10-L20` and `#L10C4` go to the line, another fragment to the heading with that anchor.
+  In the hover popup and the plugin page a link to a Markdown file opens its source. Links to anchors of the same document are followed by the
   view. Other schemes are not opened.
 - Images: a path is resolved in the folder of the document. An `http` or `https` image is
   downloaded on a thread of its own through `proxy::get_url`, the application's HTTP client, and
@@ -134,8 +153,8 @@ link. An element without a closing tag ends with the Markdown block it is in.
 A page can also be given as a tree of blocks with Markdown in their texts, the blocks of
 `docs/render` in the bridge protocol. `markdown::page(&[PageBlock])` makes the same `Document` of
 it as `markdown::parse` does of source, so `markdown_view_with_scroll` shows it, and headings,
-anchors and links work across its blocks. No part of the application does this yet;
-`cargo run -p markdown_view --example preview -- --page` shows one.
+anchors and links work across its blocks. The application shows [pages](pages.md) with it;
+`cargo run -p markdown_view --example preview -- --page` shows one alone.
 
 | `PageBlock` | Shown as |
 | --- | --- |
@@ -163,7 +182,7 @@ anchors and links work across its blocks. No part of the application does this y
 - `style` and `class` attributes, and links inside a `summary`: a click on
   them folds the section. A link to a heading inside a folded section does not unfold it.
 - A formula in a line of text that is wider than the view is cut at the edge. One in a block scrolls.
-- Key bindings for the commands, and a palette that hides them for other documents.
+- Key bindings for the commands that open a preview, and a palette that hides them for other documents.
 - Following the cursor's line on its own: the preview follows the editor's scrolling.
 - The preview of a renamed file keeps rendering it, but its tab keeps the old name, and after a
   restart it looks for the old path.
