@@ -103,8 +103,10 @@ use crate::{
         item::{PaletteItem, PaletteItemContent},
     },
     panel::{
-        agent_view::agent_column, columns::AgentPlace,
-        position::PanelContainerPosition, view::panel_container_view,
+        agent_view::agent_column,
+        columns::{AgentPlace, Columns},
+        position::PanelContainerPosition,
+        view::panel_container_view,
     },
     plugin::{PluginData, plugin_info_view},
     settings::{settings_view, theme_color_settings_view},
@@ -2446,6 +2448,7 @@ fn workbench(window_tab_data: Rc<WindowTabData>) -> impl View {
             ),
             window_message_view(
                 window_tab_data.messages,
+                columns,
                 window_tab_data.common.config,
             ),
         ))
@@ -3027,8 +3030,11 @@ fn palette(window_tab_data: Rc<WindowTabData>) -> impl View {
         .debug_name("Palette Layer")
 }
 
+/// The window's messages, at the top right of the centre: beside the right panels, whose
+/// buttons they would cover.
 fn window_message_view(
     messages: RwSignal<Vec<WindowMessage>>,
+    columns: Memo<Columns>,
     config: ReadSignal<Arc<LapceConfig>>,
 ) -> impl View {
     let close = move |id| {
@@ -3148,7 +3154,13 @@ fn window_message_view(
                         .height_full()
                 }),
         )
-        .style(|s| s.absolute().size_full().justify_end().pointer_events_none())
+        .style(move |s| {
+            s.absolute()
+                .size_full()
+                .justify_end()
+                .padding_right(columns.get().right.unwrap_or(0.0))
+                .pointer_events_none()
+        })
         .debug_name("Window Message View")
 }
 

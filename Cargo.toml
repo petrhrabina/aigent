@@ -150,6 +150,13 @@ inherits      = "release"
 lto           = true
 codegen-units = 1
 
+# Local installs (task mac:install): links much faster than release-lto,
+# the binary is slightly bigger and slower.
+[profile.release-local]
+inherits      = "release"
+lto           = "thin"
+codegen-units = 16
+
 # A profile which compiles all (non-workspace) dependencies in release mode
 # but Lapce code in dev mode. This gives a good debugging experience for your
 # code and fast performance of other people's code. After the initial
