@@ -143,6 +143,10 @@ pub const ALL: &[Test] = &[
         threads::an_older_message_is_written_anew,
     ),
     Test::headless_only(
+        "threads_the_message_has_the_keys_again_after_the_palette",
+        threads::the_message_has_the_keys_again_after_the_palette,
+    ),
+    Test::headless_only(
         "threads_a_plan_is_approved",
         threads::a_plan_is_approved,
     ),
@@ -2245,6 +2249,10 @@ pub const ALL: &[Test] = &[
     Test::both(
         "pages_an_action_of_a_page_asks_first_and_tells_what_went_wrong",
         crate::pages::an_action_of_a_page_asks_first_and_tells_what_went_wrong,
+    ),
+    Test::headless_only(
+        "pages_a_page_saves_a_comment_as_an_example",
+        crate::pages::a_page_saves_a_comment_as_an_example,
     ),
     Test::both(
         "pages_the_pages_panel_is_a_tree_of_routes",

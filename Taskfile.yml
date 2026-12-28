@@ -167,6 +167,26 @@ tasks:
     desc: 'Spustí UI testy: task test:ui -- část_názvu'
     cmd: cargo test --profile ci -p lapce --features test-support --test app -- {{.CLI_ARGS}}
 
+  test:builders:
+    desc: 'Spustí UI testy nad skutečným bridge z Builders bez Claude: task test:builders [BUILDERS=cesta] -- část_názvu'
+    summary: |
+      Okno, proxy, proces bridge i Claude Agent SDK jsou skutečné. Program claude, Asanu, GitLab a Git
+      nahrazují programy z Builders, takže se nečerpá kvóta a nic neodchází z počítače.
+      BUILDERS je složka Builders s nainstalovanými závislostmi, relativní cesta platí od kořene projektu.
+      Test spouští Aigent, bridge i server, proto jich naráz běží jen pár.
+    vars:
+      BUILDERS: '{{.BUILDERS | default "../builders"}}'
+    env:
+      AIGENT_BUILDERS: '{{.BUILDERS}}'
+    preconditions:
+      - sh: command -v bun
+        msg: 'Chybí Bun, bridge v něm běží: brew install oven-sh/bun/bun'
+      - sh: test -f "{{.BUILDERS}}/packages/bridge/src/main.ts"
+        msg: 'Builders nejsou ve složce {{.BUILDERS}}. Zadej ji: task test:builders BUILDERS=/cesta/k/builders'
+      - sh: test -d "{{.BUILDERS}}/node_modules"
+        msg: 'Builders ve složce {{.BUILDERS}} nemají závislosti: spusť tam bun install'
+    cmd: cargo test --profile ci -p lapce --features test-support --test app -- --ignored --test-threads 3 {{.CLI_ARGS}}
+
   test:ci-failed:
     desc: 'Spustí testy, které na této větvi selhaly v posledním běhu CI: task test:ci-failed [RUN=id]'
     summary: |

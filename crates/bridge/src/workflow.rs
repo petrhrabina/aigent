@@ -18,6 +18,7 @@ methods! {
     "workflow/drafts": Drafts => DraftList,
     "workflow/approveDraft": ApproveDraft => Approved,
     "workflow/sendDrafts": SendDrafts => Sent,
+    "workflow/saveExample": SaveExample => Done,
 }
 
 /// Asks for tasks.
@@ -280,6 +281,14 @@ pub struct ApproveDraft {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Approved {
     pub draft: Draft,
+}
+
+/// Keeps the text of an approved draft as an example of the team's voice for later runs. Pages ask
+/// for it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveExample {
+    pub run: String,
+    pub draft: String,
 }
 
 /// Sends the approved drafts to the outside world. Only a click of the user may do it.

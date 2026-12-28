@@ -9,6 +9,7 @@
 
 mod agent;
 mod bridge;
+mod builders;
 mod caret;
 mod diff;
 mod driver;
@@ -48,6 +49,8 @@ pub enum Kind {
     HeadlessOnly,
     /// Starts or watches Lapce's process, so runs in the window backend only.
     WindowOnly,
+    /// Needs the folder of Builders, so runs only with `--ignored`, headless: see [`builders`].
+    Builders,
     /// Run only by another test, which checks how it fails; never listed or run on its own.
     Inner,
 }
@@ -74,6 +77,14 @@ impl Test {
             name,
             body,
             kind: Kind::WindowOnly,
+        }
+    }
+
+    pub const fn builders(name: &'static str, body: fn()) -> Test {
+        Test {
+            name,
+            body,
+            kind: Kind::Builders,
         }
     }
 
@@ -108,6 +119,10 @@ fn shard() -> Option<(usize, usize)> {
     }
 }
 
+fn all() -> impl Iterator<Item = &'static Test> {
+    tests::ALL.iter().chain(builders::ALL)
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() == Some(language_server::SERVE) {
@@ -115,8 +130,7 @@ fn main() {
         language_server::serve(std::path::Path::new(&script));
     }
     if let Ok(name) = std::env::var(RUN_ONE) {
-        let test = tests::ALL
-            .iter()
+        let test = all()
             .find(|test| test.name == name)
             .unwrap_or_else(|| panic!("no test named {name}"));
         driver::run_in_this_process(test);
@@ -155,9 +169,10 @@ fn main() {
         }
     };
     let backend = driver::Backend::from_env();
-    let selected: Vec<&Test> = tests::ALL
-        .iter()
+    let ignored = flag("--ignored");
+    let selected: Vec<&Test> = all()
         .filter(|test| test.kind != Kind::Inner)
+        .filter(|test| ignored == (test.kind == Kind::Builders))
         .filter(|test| {
             filters.is_empty() || filters.iter().any(|f| matches(test.name, f))
         })
@@ -170,15 +185,9 @@ fn main() {
 
     if flag("--list") {
         // Every test is listed as run; a test the backend cannot run says so when it runs.
-        if !flag("--ignored") {
-            for test in &selected {
-                println!("{}: test", test.name);
-            }
+        for test in &selected {
+            println!("{}: test", test.name);
         }
-        return;
-    }
-    if flag("--ignored") {
-        println!("\ntest result: ok. 0 passed; 0 failed; 0 ignored");
         return;
     }
 
@@ -200,7 +209,7 @@ fn main() {
                     let Some(test) = queue.lock().unwrap().next() else {
                         return;
                     };
-                    if test.kind == Kind::HeadlessOnly
+                    if matches!(test.kind, Kind::HeadlessOnly | Kind::Builders)
                         && backend == driver::Backend::Window
                     {
                         println!(

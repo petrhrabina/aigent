@@ -122,6 +122,8 @@ Notifications from the bridge:
   of a background task has `background: true` and `toolCall`, the tool call that started it, which can
   be missing. A tool call without a `toolName` is no tool of the agent, such as "Conversation
   compaction". The `toolCall` of `agent/permission` has no `_meta`.
+- Two messages of the agent with nothing between them are parted by a blank line, which is in the text
+  of the second one's first `agent_message_chunk`.
 - `parent` of a question is the tool call of the subagent that asks.
 - The ids of the `options` of a permission say what happens: `allow`, `allow_always` (only where the
   agent can remember it) and `reject`. For a plan, a tool call of the kind `switch_mode`, they are
@@ -193,6 +195,7 @@ A run lives in the server of Builders and outlives the window. The bridge connec
 | `workflow/drafts` | `{ run }` | `{ drafts: Draft[] }` |
 | `workflow/approveDraft` | `{ run, draft, approved, message? }` | `{ draft: Draft }` |
 | `workflow/sendDrafts` | `{ run, count? }` | `{ sent }`, the number of drafts sent; writes to the outside world |
+| `workflow/saveExample` | `{ run, draft }` | `{}`; the comment is kept as an example of the team's voice for later runs |
 
 Notifications from the bridge:
 
@@ -218,6 +221,9 @@ Notifications from the bridge:
 - An empty `message` of `workflow/approveDraft` brings back the text of the agent.
 - `count` of `workflow/sendDrafts` is the number the user confirmed. When there are more or fewer
   approved drafts by then, nothing is sent.
+- `workflow/saveExample` keeps the current text of an approved draft, sent or not. A draft that is not
+  approved is refused with `-32002`, an unknown one with `-32001`. It works only for the last run that
+  is not archived. Saving the same text again changes nothing. Pages call it with an `action`.
 
 ## In Aigent
 
@@ -256,11 +262,17 @@ args = ["~/code/ade/builders/packages/bridge/src/main.ts"]
 A change takes effect the next time the bridge is started. An application started from the macOS Dock
 has a short `PATH`: give `command` the full path of the program there.
 
-The tests never start the real bridge. They run a fake one (`bridge::fake_bridge`, built as
+The other tests never start the real bridge. They run a fake one (`bridge::fake_bridge`, built as
 `fake_bridge` and `lapce_fake_bridge` by the feature `test-support`) that answers with the examples,
 or for `docs` from a file of the test (`--docs`).
 With `--agent FILE` it has threads that can be talked to and are kept in the file; a prompt says what
 the agent does (`+permission +chunks:3`), see `bridge::fake_bridge::script`.
+
+The two sides together are tested by `task test:builders` (`crates/lapce/tests/app/builders.rs`):
+the headless app over the real bridge, its Claude Agent SDK and its server, with stand-ins of
+Builders for the program `claude`, Asana, GitLab and Git. It needs the folder of Builders, `../builders`
+or `BUILDERS=PATH`, and runs neither in CI nor with the other tests. The real Claude cannot start in
+it: `BRIDGE_CLAUDE` in `[bridge.env]` names the program the bridge starts instead.
 
 The types can be checked against the real bridge and what it has. The check only reads and starts no
 agent:
