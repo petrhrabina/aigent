@@ -388,17 +388,17 @@ impl ThreadBackend for AcpBackend {
                 json!(Done {})
             }),
             Load::NAME => read::<Load>(params).and_then(|load| self.load(&load)),
-            Threads::NAME => {
+            Threads::NAME => read::<Threads>(params).map(|of| {
                 let state = self.state.borrow();
                 let threads = state.sessions.iter().map(|of| &of.thread);
-                Ok(json!(ThreadList {
-                    threads: threads
-                        .filter(|thread| !thread.title.is_empty())
-                        .cloned()
-                        .collect(),
+                let is_listed = |thread: &&Thread| {
+                    !thread.title.is_empty() && thread.cwd == of.cwd
+                };
+                json!(ThreadList {
+                    threads: threads.filter(is_listed).cloned().collect(),
                     next_cursor: None,
-                }))
-            }
+                })
+            }),
             Rename::NAME => read::<Rename>(params).map(|rename| {
                 self.note(&rename.thread, |thread| thread.title = rename.title);
                 json!(Done {})

@@ -76,6 +76,7 @@ pub use self::context::{
     AgentPanelConfig, CopyText, HighlightCode, MarkdownArgs, MarkdownRenderer,
     MessageKind, OpenDiff, OpenPath,
 };
+pub use self::thread_menu::thread_age;
 use self::{
     banner::banner,
     bars::bars,

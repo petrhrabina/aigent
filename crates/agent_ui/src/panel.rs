@@ -9,7 +9,7 @@ mod edit;
 
 use std::{
     cell::RefCell,
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     path::{Path, PathBuf},
     rc::Rc,
     time::Duration,
@@ -32,7 +32,7 @@ use crate::{
     input::InputHandle,
     question::QuestionData,
     thread::{Asked, Bar, ThreadData, ThreadKey, ThreadPhase, TurnState},
-    threads::{ThreadInfo, Threads},
+    threads::{PanelKey, ThreadInfo, Threads},
     transcript::ToolCallEntry,
 };
 
@@ -57,6 +57,8 @@ pub struct AgentPanelOptions {
     /// interval. `None` writes every chunk at once: use it without a running
     /// floem application (the interval needs the application's timers).
     pub coalesce: Option<Duration>,
+    /// The threads of all projects, when more panels share them; `None` is for a panel alone.
+    pub threads: Option<Threads>,
 }
 
 impl AgentPanelOptions {
@@ -65,6 +67,7 @@ impl AgentPanelOptions {
         Self {
             cwd: cwd.into(),
             coalesce: Some(DEFAULT_COALESCE),
+            threads: None,
         }
     }
 
@@ -104,6 +107,7 @@ pub struct AgentPanelData {
     /// The stored thread that was shown last and its title, to show it again after a restart.
     pub last: RwSignal<Option<(SessionId, String)>>,
     pub(crate) threads: Threads,
+    key: PanelKey,
     scope: Scope,
     options: Rc<AgentPanelOptions>,
     backend: Rc<dyn ThreadBackend>,
@@ -132,13 +136,15 @@ impl AgentPanelData {
             None,
             options.coalesce,
         );
+        let threads = options.threads.unwrap_or_else(|| Threads::new(cx));
         let this = Self {
             active: cx.create_rw_signal(first.clone()),
             menu_open: cx.create_rw_signal(false),
             renaming: cx.create_rw_signal(None),
             shown: cx.create_rw_signal(true),
             last: cx.create_rw_signal(None),
-            threads: Threads::new(cx),
+            threads,
+            key: threads.panel(),
             scope: cx,
             options: Rc::new(options),
             backend,
@@ -301,6 +307,17 @@ impl AgentPanelData {
         }
     }
 
+    /// The panel and its bridge are no more: nothing runs in it. Its view may still be there.
+    pub fn closed(&self) {
+        self.threads.closed(self.key);
+    }
+
+    /// How many of its threads do something, whether they are shown or not.
+    pub fn working(&self) -> usize {
+        let is_working = |thread: &ThreadData| thread.is_working();
+        Effect::untrack(|| self.all().iter().filter(|of| is_working(of)).count())
+    }
+
     // -- the list ------------------------------------------------------------
 
     /// Shows the threads of the project over the transcript, or the transcript again.
@@ -320,11 +337,35 @@ impl AgentPanelData {
 
     /// Asks for the threads of the project at `cwd`, or for those after the ones there are.
     pub fn list_threads(&self, cwd: &Path, more: bool) {
+        self.list_threads_then(cwd, more, |_| {});
+    }
+
+    /// [`AgentPanelData::list_threads`] for one project after another, each from its first
+    /// thread. It ends with the first that cannot be listed: the others could not either.
+    pub fn list_projects(&self, mut projects: VecDeque<PathBuf>) {
+        let Some(cwd) = projects.pop_front() else {
+            return;
+        };
+        let this = self.clone();
+        self.list_threads_then(&cwd, false, move |is_listed| {
+            if is_listed {
+                this.list_projects(projects);
+            }
+        });
+    }
+
+    /// `then` is told whether it worked, or that they are being listed already.
+    fn list_threads_then(
+        &self,
+        cwd: &Path,
+        more: bool,
+        then: impl FnOnce(bool) + 'static,
+    ) {
         let project = Effect::untrack(|| self.threads.project(cwd));
         if project.loading || (more && project.next.is_none()) {
-            return;
+            return then(true);
         }
-        self.threads.listing(cwd);
+        self.threads.listing(cwd, self.key);
         let list = ListThreads {
             cwd: cwd.to_path_buf(),
             limit: Some(PAGE),
@@ -333,7 +374,9 @@ impl AgentPanelData {
         let threads = self.threads;
         let cwd = cwd.to_path_buf();
         request(&*self.backend, &list, move |page| {
+            let is_listed = page.is_ok();
             threads.listed(&cwd, !more, page.map_err(|err| err.message));
+            then(is_listed);
         });
     }
 
@@ -842,7 +885,7 @@ impl AgentPanelData {
                 for thread in self.all() {
                     thread.lost(message);
                 }
-                return self.threads.lost();
+                return self.threads.lost(self.key);
             }
             Event::Response { .. } => return,
         };
@@ -884,7 +927,7 @@ impl AgentPanelData {
             Notification::AgentStatus(changed) => {
                 let shown =
                     self.shown.get_untracked() && self.thread().is(&changed.thread);
-                self.threads.status_changed(&changed, shown);
+                self.threads.status_changed(&changed, shown, self.key);
                 if let Some(thread) = thread {
                     thread.status_changed(changed.status, changed.title);
                 }

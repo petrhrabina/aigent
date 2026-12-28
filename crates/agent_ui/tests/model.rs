@@ -8,7 +8,7 @@ use std::{path::Path, rc::Rc};
 use acp::{PlanEntryStatus, StopReason, ToolCallContent, ToolCallStatus, ToolKind};
 use agent_ui::{
     AgentPanelData, AgentPanelOptions, EntrySnapshot, InputHandle, PermissionState,
-    ThreadData, ThreadPhase, TurnState,
+    ThreadData, ThreadPhase, ThreadState, Threads, TurnState,
 };
 use bridge::{Done, Event, RpcError, agent};
 use common::*;
@@ -30,9 +30,15 @@ impl Drop for Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::sharing(None)
+    }
+
+    /// A panel that shares the threads of the projects with others.
+    fn sharing(threads: Option<Threads>) -> Self {
         let scope = Scope::new();
         let backend = recorder();
-        let options = AgentPanelOptions::new(CWD).immediate();
+        let mut options = AgentPanelOptions::new(CWD).immediate();
+        options.threads = threads;
         let data = AgentPanelData::new(scope, backend.clone(), options);
         let input = scope.create_rw_signal(String::new());
         data.set_input(InputHandle::from_signal(input));
@@ -656,6 +662,28 @@ fn a_stored_thread_is_loaded_with_its_history_and_its_agent_waits() {
 }
 
 #[test]
+fn a_stored_thread_whose_agent_does_not_start_can_be_tried_again() {
+    let fixture = Fixture::new();
+    fixture.data.open_thread(Path::new(CWD), &"old".into());
+    let loaded = agent::Opened {
+        thread: "old".into(),
+        options: None,
+    };
+    fixture.backend.reply::<agent::Load>(Ok(loaded));
+    assert!(fixture.data.send("go on"));
+    let failed = RpcError::new(-32000, "Claude could not be started");
+    fixture.backend.reply::<agent::Prompt>(Err(failed));
+    assert_eq!(fixture.thread().phase.get(), ThreadPhase::Open);
+    assert_eq!(fixture.thread().turn.get(), TurnState::Idle);
+    let error = EntrySnapshot::Error("Claude could not be started".to_string());
+    assert_eq!(fixture.snapshot(), [user("go on"), error]);
+
+    assert!(fixture.data.send("again"));
+    fixture.finish("end_turn");
+    assert_eq!(fixture.snapshot().len(), 3);
+}
+
+#[test]
 fn a_history_that_breaks_off_is_read_from_the_start_again() {
     let fixture = Fixture::new();
     fixture.data.open_thread(Path::new(CWD), &"old".into());
@@ -778,6 +806,62 @@ fn the_threads_of_any_project_are_listed_by_pages() {
     fixture.data.archive_thread(elsewhere, &"a".into());
     fixture.backend.reply::<agent::Archive>(Ok(Done {}));
     assert_eq!(titles(elsewhere).len(), 2);
+}
+
+#[test]
+fn panels_that_share_the_threads_know_what_runs_in_the_others() {
+    let threads = Threads::new(Scope::new());
+    let one = Fixture::sharing(Some(threads));
+    let other = Fixture::sharing(Some(threads));
+    let cwd = Path::new(CWD);
+    let page = || agent::ThreadList {
+        threads: ["a", "b", "c"]
+            .map(|id| listed(id, id, "2026-07-01"))
+            .to_vec(),
+        next_cursor: None,
+    };
+    let state = |id: &str| threads.info(cwd, &id.into()).unwrap().state();
+    one.event(status("a", "waiting", Some("a")));
+    other.event(status("b", "working", Some("b")));
+    other.data.list_threads(cwd, false);
+    other.backend.reply::<agent::Threads>(Ok(page()));
+    assert_eq!(state("a"), ThreadState::Waiting, "the other cannot know");
+    assert_eq!(state("b"), ThreadState::Working);
+    assert_eq!(threads.state(cwd), ThreadState::Waiting, "the worst");
+
+    one.event(Event::Exited {
+        message: "ended".to_string(),
+    });
+    assert_eq!(state("a"), ThreadState::Failed);
+    assert_eq!(state("b"), ThreadState::Working, "its bridge runs");
+
+    other.data.list_threads(cwd, false);
+    assert!(threads.project(cwd).loading);
+    other.data.closed();
+    assert_eq!(state("b"), ThreadState::Idle);
+    assert!(!threads.project(cwd).loading, "nobody will answer");
+    one.data.list_threads(cwd, false);
+    one.backend.reply::<agent::Threads>(Ok(page()));
+    assert_eq!(threads.state(cwd), ThreadState::Idle);
+}
+
+#[test]
+fn projects_are_listed_one_after_another_until_one_cannot_be() {
+    let fixture = Fixture::new();
+    let projects = ["/one", "/two", "/three"].map(Into::into);
+    fixture.data.list_projects(projects.into());
+    let page = agent::ThreadList {
+        threads: Vec::new(),
+        next_cursor: None,
+    };
+    assert_eq!(fixture.backend.waiting().len(), 1);
+    let first = fixture.backend.reply::<agent::Threads>(Ok(page));
+    assert_eq!(first.cwd, Path::new("/one"));
+    let second = fixture
+        .backend
+        .reply::<agent::Threads>(Err(connection_closed()));
+    assert_eq!(second.cwd, Path::new("/two"));
+    assert!(fixture.backend.waiting().is_empty());
 }
 
 #[test]

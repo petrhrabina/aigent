@@ -7,10 +7,9 @@ use floem::{
     event::listener,
     kurbo::Rect,
     peniko::Color,
-    reactive::{ReadSignal, RwSignal, SignalGet, SignalUpdate, SignalWith},
+    reactive::{Memo, ReadSignal, RwSignal, SignalGet, SignalUpdate, SignalWith},
     style::{AlignItems, CursorStyle, Position, Style},
-    text::FontStyle,
-    views::{Decorators, Label, Scroll, Stack, Svg, VirtualStack},
+    views::{Decorators, Empty, Label, Scroll, Stack, Svg, VirtualStack},
 };
 use floem_rope::Rope;
 use language::selection::Selection;
@@ -21,21 +20,21 @@ use rpc::{
 
 use super::{data::FileExplorerData, node::FileNodeVirtualList};
 use crate::{
-    editor_tab::{EditorTabChildExt, EditorTabData},
-    panel::view::PanelBuilder,
-    plugin::PluginData,
+    panel::view::foldable_panel_section,
+    projects::{
+        ProjectsData,
+        view::{projects_header, projects_section},
+    },
     source_control::SourceControlData,
     window_tab::WindowTabData,
 };
 use app_types::{
-    editor_tab::EditorTabChild,
     focus::Focus,
     panel::{PanelSection, kind::PanelKind, position::PanelPosition},
 };
-use command::InternalCommand;
 use editor::text_input::TextInputBuilder;
 use settings::{LapceConfig, color::LapceColor, icon::LapceIcons};
-use ui::{keyed_stack::keyed_stack, widgets::clickable_icon};
+use ui::pointer::capture_pointer;
 
 /// Blends `foreground` with `background`.
 ///
@@ -59,6 +58,19 @@ fn blend_colors(background: Color, foreground: Color) -> Color {
     Color::from_rgba8(r, g, b, 255)
 }
 
+/// The least height of the two sections while both are unfolded.
+const LEAST_HEIGHT: f64 = 90.0;
+
+/// The height of the projects over the files in a panel that is `available` high: what the user
+/// gave them, or what they need for `content`, but no more than a half.
+fn projects_height(given: Option<f64>, content: f64, available: f64) -> f64 {
+    match given {
+        Some(given) => given.min(available - LEAST_HEIGHT).max(LEAST_HEIGHT),
+        None => content.min(available / 2.0).max(LEAST_HEIGHT),
+    }
+}
+
+/// The projects with their threads, and under them the files of the project of the window tab.
 pub(crate) fn file_explorer_panel(
     window_tab_data: Rc<WindowTabData>,
     position: PanelPosition,
@@ -66,27 +78,136 @@ pub(crate) fn file_explorer_panel(
     let config = window_tab_data.common.config;
     let data = window_tab_data.file_explorer.clone();
     let source_control = window_tab_data.source_control.clone();
-    PanelBuilder::new(config, position)
-        .add_height_style(
-            "Open Editors",
-            150.0,
-            Stack::new()
-                .children(open_editors_view(window_tab_data.clone()))
-                .style(|s| s.size_full()),
-            window_tab_data.panel.section_open(PanelSection::OpenEditor),
-            move |s| s.apply_if(!config.get().ui.open_editors_visible, |s| s.hide()),
-        )
-        .add(
-            "File Explorer",
-            Stack::new()
-                .children(file_explorer_view(data, source_control))
-                .style(|s| s.size_full()),
-            window_tab_data
-                .panel
-                .section_open(PanelSection::FileExplorer),
-        )
-        .build()
+    let panel = window_tab_data.panel.clone();
+    let projects = &window_tab_data.projects;
+    let tab = window_tab_data.window_tab_id;
+    let in_front = window_tab_data.in_front;
+
+    let projects_open = projects.data.section_open;
+    let files_open = panel.section_open(PanelSection::FileExplorer);
+    let given = projects.data.height;
+    let header_height = RwSignal::new(0.0);
+    let content_height = RwSignal::new(0.0);
+    let available = RwSignal::new(0.0);
+    let height = Memo::new(move |_| {
+        let content = header_height.get() + content_height.get();
+        projects_height(given.get(), content, available.get())
+    });
+
+    let projects_section = foldable_panel_section(
+        projects_header(projects, tab, &window_tab_data.common).on_event_stop(
+            listener::LayoutChanged,
+            move |_, e| {
+                // With the space around it.
+                header_height.set(e.new_box.height() + 12.0);
+            },
+        ),
+        projects_section(
+            projects,
+            tab,
+            &window_tab_data.agent,
+            window_tab_data.main_split.editors,
+            in_front,
+            move || {
+                in_front.get()
+                    && projects_open.get()
+                    && panel.is_panel_shown(&PanelKind::FileExplorer, true)
+            },
+            content_height,
+        ),
+        projects_open,
+        config,
+    )
+    .style(move |s| {
+        let s = s.width_full().flex_col().min_height(0.0);
+        if !projects_open.get() {
+            s
+        } else if position.is_bottom() || !files_open.get() {
+            s.flex_grow(1.0f32).flex_basis(0.0)
+        } else {
+            s.height(height.get()).flex_shrink(0.0f32)
+        }
+    });
+    let edge = projects_edge(projects.data.clone(), height, available, config)
+        .style(move |s| {
+            let both = projects_open.get() && files_open.get();
+            s.apply_if(position.is_bottom() || !both, |s| s.hide())
+        });
+    let files = foldable_panel_section(
+        Label::new("File Explorer").style(move |s| s.selectable(false)),
+        Stack::new()
+            .children(file_explorer_view(data, source_control))
+            .style(|s| s.size_full()),
+        files_open,
+        config,
+    )
+    .style(move |s| {
+        let s = s.width_full().flex_col();
+        if files_open.get() {
+            s.flex_grow(1.0f32).flex_basis(0.0)
+        } else {
+            s
+        }
+    });
+
+    Stack::new()
+        .children((projects_section, edge, files))
+        .on_event_stop(listener::LayoutChanged, move |_, e| {
+            available.set(e.new_box.height());
+        })
+        .style(move |s| {
+            s.width_full()
+                .apply_if(!position.is_bottom(), |s| s.flex_col())
+        })
         .debug_name("File Explorer Panel")
+}
+
+/// The edge between the projects and the files, which is dragged to resize them.
+fn projects_edge(
+    data: ProjectsData,
+    height: Memo<f64>,
+    available: RwSignal<f64>,
+    config: ReadSignal<Arc<LapceConfig>>,
+) -> impl View {
+    let drag_start: RwSignal<Option<f64>> = RwSignal::new(None);
+    let given = data.height;
+    Empty::new()
+        .on_event_stop(listener::PointerDown, move |cx, event| {
+            capture_pointer(cx, event);
+            drag_start.set(Some(event.state.logical_point().y));
+        })
+        .on_event_stop(listener::PointerMove, move |_, event| {
+            if let Some(start) = drag_start.get_untracked() {
+                // The points are in the edge, which moves too.
+                let moved = event.current.logical_point().y - start;
+                let to = height.get_untracked() + moved;
+                let to = projects_height(Some(to), 0.0, available.get_untracked());
+                if given.get_untracked() != Some(to) {
+                    given.set(Some(to));
+                }
+            }
+        })
+        .on_event_stop(listener::PointerUp, move |_, _| {
+            if drag_start.get_untracked().is_some() {
+                drag_start.set(None);
+                data.save();
+            }
+        })
+        .style(move |s| {
+            let caret = config.get().color(LapceColor::EDITOR_CARET);
+            let marked = move |s: Style| {
+                s.background(caret)
+                    .cursor(CursorStyle::RowResize)
+                    .z_index(2)
+            };
+            s.width_full()
+                .height(4.0)
+                .margin_vert(-2.0)
+                .flex_shrink(0.0f32)
+                .apply_if(drag_start.get().is_some(), marked)
+                .hover(marked)
+        })
+        .debug_name("Projects Edge")
 }
 
 /// Initialize the file explorer's naming (renaming, creating, etc.) editor with the given path.
@@ -577,147 +698,20 @@ fn file_explorer_view(
     })
 }
 
-fn open_editors_view(window_tab_data: Rc<WindowTabData>) -> impl View {
-    let diff_editors = window_tab_data.main_split.diff_editors;
-    let editors = window_tab_data.main_split.editors;
-    let main_split = window_tab_data.main_split.clone();
-    let config = window_tab_data.common.config;
-    let internal_command = window_tab_data.common.internal_command;
-    let active_editor_tab = window_tab_data.main_split.active_editor_tab;
-    let plugin = window_tab_data.plugin.clone();
+#[cfg(test)]
+mod tests {
+    use super::projects_height;
 
-    let child_view = move |plugin: PluginData,
-                           editor_tab: RwSignal<EditorTabData>,
-                           child_index: RwSignal<usize>,
-                           child: EditorTabChild| {
-        let editor_tab_id =
-            editor_tab.with_untracked(|editor_tab| editor_tab.editor_tab_id);
-        let child_for_close = child.clone();
-        let info = child.view_info(editors, diff_editors, plugin, config);
-        let hovered = RwSignal::new(false);
-
-        Stack::new()
-            .children((
-                clickable_icon(
-                    move || {
-                        if hovered.get() || info.with(|info| info.is_pristine) {
-                            LapceIcons::CLOSE
-                        } else {
-                            LapceIcons::UNSAVED
-                        }
-                    },
-                    move || {
-                        let editor_tab_id =
-                            editor_tab.with_untracked(|t| t.editor_tab_id);
-                        internal_command.send(
-                            InternalCommand::EditorTabChildClose {
-                                editor_tab_id,
-                                child: child_for_close.clone(),
-                            },
-                        );
-                    },
-                    || false,
-                    || false,
-                    || "Close",
-                    config,
-                )
-                .on_event_stop(listener::PointerEnter, move |_, _| {
-                    hovered.set(true);
-                })
-                .on_event_stop(listener::PointerLeave, move |_, _| {
-                    hovered.set(false);
-                })
-                .on_event_stop(listener::PointerDown, |_, _| {})
-                .style(|s| s.margin_left(10.0)),
-                Stack::new()
-                    .children(
-                        Svg::new(move || info.with(|info| info.icon.clone())).style(
-                            move |s| {
-                                let size = config.get().ui.icon_size() as f32;
-                                s.size(size, size).apply_opt(
-                                    info.with(|info| info.color),
-                                    |s, c| s.color(c),
-                                )
-                            },
-                        ),
-                    )
-                    .style(|s| s.padding_horiz(6.0)),
-                Label::new(move || info.with(|info| info.name.clone())).style(
-                    move |s| {
-                        s.apply_if(
-                            !info
-                                .with(|info| info.confirmed)
-                                .map(|confirmed| confirmed.get())
-                                .unwrap_or(true),
-                            |s| s.font_style(FontStyle::Italic),
-                        )
-                    },
-                ),
-            ))
-            .style(move |s| {
-                let config = config.get();
-                s.items_center()
-                    .width_full()
-                    .cursor(CursorStyle::Pointer)
-                    .apply_if(
-                        active_editor_tab.get() == Some(editor_tab_id)
-                            && editor_tab.with(|editor_tab| editor_tab.active)
-                                == child_index.get(),
-                        |s| {
-                            s.background(
-                                config.color(LapceColor::PANEL_CURRENT_BACKGROUND),
-                            )
-                        },
-                    )
-                    .hover(|s| {
-                        s.background(
-                            config.color(LapceColor::PANEL_HOVERED_BACKGROUND),
-                        )
-                    })
-            })
-            .on_event_cont(listener::PointerDown, move |_, _| {
-                editor_tab.update(|editor_tab| {
-                    editor_tab.active = child_index.get_untracked();
-                });
-                active_editor_tab.set(Some(editor_tab_id));
-            })
-    };
-
-    Scroll::new(
-        keyed_stack(
-            move || {
-                main_split
-                    .editor_tabs_in_layout_order()
-                    .into_iter()
-                    .enumerate()
-            },
-            move |(index, (editor_tab_id, _))| (*index, *editor_tab_id),
-            move |(index, (_, editor_tab))| {
-                let plugin = plugin.clone();
-                Stack::new()
-                    .children((
-                        Label::new(move || format!("Group {}", index + 1))
-                            .style(|s| s.margin_left(10.0)),
-                        keyed_stack(
-                            move || editor_tab.get().children,
-                            move |(_, _, child)| child.id(),
-                            move |(child_index, _, child)| {
-                                child_view(
-                                    plugin.clone(),
-                                    editor_tab,
-                                    child_index,
-                                    child,
-                                )
-                            },
-                        )
-                        .style(|s| s.flex_col().width_full()),
-                    ))
-                    .style(|s| s.flex_col())
-            },
-        )
-        .style(|s| s.flex_col().width_full()),
-    )
-    .style(|s| s.overflow_x(floem::taffy::Overflow::Hidden))
-    .style(|s| s.absolute().size_full().line_height(1.8))
-    .debug_name("Open Editors")
+    #[test]
+    fn the_projects_leave_the_files_their_space() {
+        assert_eq!(projects_height(None, 200.0, 600.0), 200.0, "what they need");
+        assert_eq!(
+            projects_height(None, 900.0, 600.0),
+            300.0,
+            "but only a half"
+        );
+        assert_eq!(projects_height(Some(450.0), 200.0, 600.0), 450.0);
+        assert_eq!(projects_height(Some(599.0), 200.0, 600.0), 510.0);
+        assert_eq!(projects_height(Some(10.0), 200.0, 600.0), 90.0);
+    }
 }

@@ -2,20 +2,24 @@ use std::{rc::Rc, sync::Arc};
 
 use floem::{
     ParentView, View,
+    accesskit::Role,
     event::listener,
     menu::Menu,
     reactive::{Memo, ReadSignal, RwSignal, SignalGet, SignalUpdate},
-    style::{AlignItems, JustifyContent},
+    style::{AlignItems, CursorStyle, JustifyContent},
     views::{Decorators, DragWindowArea, Empty, Label, Stack, Svg},
     window::Window,
 };
 use language::command::{EditCommand, FocusCommand};
 
 use crate::{main_split::MainSplitData, window_tab::WindowTabData};
-use app_types::{listener::Listener, workspace::LapceWorkspace};
+use app_types::{
+    listener::Listener, panel::kind::PanelKind, workspace::LapceWorkspace,
+};
 use command::{CommandKind, LapceCommand, LapceWorkbenchCommand, WindowCommand};
+use rpc::source_control::LineCounts;
 use settings::{LapceConfig, color::LapceColor, icon::LapceIcons};
-use ui::widgets::{clickable_icon, not_clickable_icon};
+use ui::widgets::{clickable_icon, not_clickable_icon, tooltip_label};
 
 fn left(
     lapce_command: Listener<LapceCommand>,
@@ -77,6 +81,7 @@ fn middle(
     workspace: Arc<LapceWorkspace>,
     main_split: MainSplitData,
     workbench_command: Listener<LapceWorkbenchCommand>,
+    diff_stat: impl View + 'static,
     config: ReadSignal<Arc<LapceConfig>>,
 ) -> impl View {
     let local_workspace = workspace.clone();
@@ -221,6 +226,7 @@ fn middle(
                         config,
                     )
                     .style(move |s| s.margin_horiz(6.0)),
+                    diff_stat,
                     DragWindowArea::new().children(Empty::new()).style(|s| {
                         s.height_full().flex_basis(0.0).flex_grow(1.0f32)
                     }),
@@ -320,6 +326,48 @@ fn right(
         .debug_name("Right of top bar")
 }
 
+/// How many lines the uncommitted changes add and remove. A click shows the changes.
+fn diff_stat(window_tab_data: Rc<WindowTabData>) -> impl View {
+    let config = window_tab_data.common.config;
+    let lines = window_tab_data.source_control.lines;
+    let count = move |text: fn(LineCounts) -> String, color: &'static str| {
+        Label::new(move || text(lines.get()))
+            .style(move |s| s.selectable(false).color(config.get().color(color)))
+    };
+    let counts = Stack::horizontal()
+        .children((
+            count(
+                |lines| format!("+{}", lines.added),
+                LapceColor::SOURCE_CONTROL_ADDED,
+            ),
+            count(
+                |lines| format!("-{}", lines.removed),
+                LapceColor::SOURCE_CONTROL_REMOVED,
+            ),
+        ))
+        .semantics(move |node| {
+            let LineCounts { added, removed } = lines.get();
+            node.set_role(Role::Button);
+            node.set_label(format!(
+                "Uncommitted Changes: {added} added, {removed} removed"
+            ));
+        })
+        .on_event_stop(listener::Click, move |_, _| {
+            window_tab_data.show_panel(PanelKind::SourceControl);
+        })
+        .style(move |s| {
+            let hover = config.get().color(LapceColor::PANEL_HOVERED_BACKGROUND);
+            s.gap(6.0)
+                .padding_horiz(6.0)
+                .padding_vert(4.0)
+                .border_radius(6.0)
+                .items_center()
+                .hover(move |s| s.background(hover).cursor(CursorStyle::Pointer))
+                .apply_if(lines.get() == LineCounts::default(), |s| s.hide())
+        });
+    tooltip_label(config, counts, || "Uncommitted Changes")
+}
+
 pub fn title(window_tab_data: Rc<WindowTabData>) -> impl View {
     let workspace = window_tab_data.workspace.clone();
     let lapce_command = window_tab_data.common.lapce_command;
@@ -336,6 +384,7 @@ pub fn title(window_tab_data: Rc<WindowTabData>) -> impl View {
                 workspace,
                 window_tab_data.main_split.clone(),
                 workbench_command,
+                diff_stat(window_tab_data.clone()),
                 config,
             ),
             right(

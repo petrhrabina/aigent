@@ -8,6 +8,16 @@ pub struct DiffInfo {
     pub branches: Vec<String>,
     pub tags: Vec<String>,
     pub diffs: Vec<FileDiff>,
+    /// How many lines the uncommitted changes add and remove.
+    #[serde(default)]
+    pub lines: LineCounts,
+}
+
+/// The lines of the changes since the last commit, the files that git does not know included.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct LineCounts {
+    pub added: usize,
+    pub removed: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]

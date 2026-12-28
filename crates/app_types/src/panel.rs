@@ -2,7 +2,12 @@ pub mod kind;
 pub mod position;
 pub mod style;
 
-use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{IntoDeserializer, value},
+};
 
 use self::{kind::PanelKind, position::PanelPosition, style::PanelStyle};
 
@@ -69,7 +74,6 @@ impl StoredPanelOrder {
 
 #[derive(Clone, Copy, Serialize, Deserialize, Hash, PartialEq, Eq)]
 pub enum PanelSection {
-    OpenEditor,
     FileExplorer,
     Error,
     Warn,
@@ -133,7 +137,20 @@ pub struct PanelInfo {
     pub size: PanelSize,
     #[serde(default)]
     pub agent: AgentColumn,
+    #[serde(deserialize_with = "known_sections")]
     pub sections: im::HashMap<PanelSection, bool>,
+}
+
+/// Reads which sections are unfolded, without those there are no more, as Open Editors.
+fn known_sections<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<im::HashMap<PanelSection, bool>, D::Error> {
+    let stored = HashMap::<String, bool>::deserialize(deserializer)?;
+    let known = stored.into_iter().filter_map(|(name, open)| {
+        let name: value::StringDeserializer<value::Error> = name.into_deserializer();
+        Some((PanelSection::deserialize(name).ok()?, open))
+    });
+    Ok(known.collect())
 }
 
 impl Default for PanelInfo {

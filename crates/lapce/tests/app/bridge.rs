@@ -15,6 +15,9 @@ pub fn its_status_starts_the_bridge_which_stops_with_the_window() {
         "[bridge]\ncommand = '{FAKE_BRIDGE}'\n[bridge.env]\n{EXIT_MARKER_ENV} = '{}'\n",
         marker.display()
     ));
+    // The projects need it to list their threads, but not while they are folded.
+    let projects = fixture.profile().join("config/db/projects");
+    std::fs::write(projects, r#"{"open": false}"#).unwrap();
     let mut lapce = Lapce::start(fixture);
     lapce.settle();
     let profile = lapce.fixture.profile().to_path_buf();

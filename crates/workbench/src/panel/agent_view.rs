@@ -173,8 +173,10 @@ fn agent_panel(window_tab_data: &WindowTabData) -> impl View + use<> {
         });
         let shown = agent.panel.shown;
         let columns = window_tab_data.panel.columns;
+        let in_front = window_tab_data.in_front;
         Effect::new(move |_| {
-            let is_shown = columns.get().agent != AgentPlace::Hidden;
+            let is_shown =
+                in_front.get() && columns.get().agent != AgentPlace::Hidden;
             if shown.get_untracked() != is_shown {
                 shown.set(is_shown);
             }

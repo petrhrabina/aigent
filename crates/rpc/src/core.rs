@@ -25,7 +25,7 @@ use crate::{
     disk::DiskStamp,
     file::PathObject,
     plugin::{PluginId, VoltInfo, VoltMetadata},
-    source_control::DiffInfo,
+    source_control::{DiffInfo, LineCounts},
     terminal::TermId,
 };
 
@@ -107,6 +107,10 @@ pub enum CoreNotification {
     },
     DiffInfo {
         diff: DiffInfo,
+    },
+    /// Only the number of the changed lines is another.
+    DiffLines {
+        lines: LineCounts,
     },
     UpdateTerminal {
         term_id: TermId,
@@ -267,6 +271,10 @@ impl CoreRpcHandler {
 
     pub fn diff_info(&self, diff: DiffInfo) {
         self.notification(CoreNotification::DiffInfo { diff });
+    }
+
+    pub fn diff_lines(&self, lines: LineCounts) {
+        self.notification(CoreNotification::DiffLines { lines });
     }
 
     pub fn open_file_changed(

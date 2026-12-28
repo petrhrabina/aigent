@@ -32,6 +32,8 @@ pub struct BridgeData {
     common: Rc<CommonData>,
     last_id: Rc<Cell<u64>>,
     waiting: Rc<RefCell<HashMap<u64, Done>>>,
+    /// Whether it has said something since it was started.
+    runs: Rc<Cell<bool>>,
 }
 
 impl fmt::Debug for BridgeData {
@@ -49,7 +51,13 @@ impl BridgeData {
             common,
             last_id: Rc::default(),
             waiting: Rc::default(),
+            runs: Rc::default(),
         }
+    }
+
+    /// Whether the process runs, so a request does not have to start it.
+    pub(crate) fn runs(&self) -> bool {
+        self.runs.get()
     }
 
     /// Sends a request and calls `done` with the answer. What the bridge told before it
@@ -135,6 +143,12 @@ impl BridgeData {
     /// Takes what came from the bridge, as the proxy tells it. What is no answer to a request
     /// is returned, for the features it is about.
     pub(crate) fn handle_event(&self, event: Event) -> Option<Event> {
+        match &event {
+            Event::Exited { .. } => self.runs.set(false),
+            // It may be why it could not be started.
+            Event::Response { result: Err(_), .. } => {}
+            _ => self.runs.set(true),
+        }
         match event {
             Event::Response { id, result } => {
                 // Taken out first: `done` may send another request.

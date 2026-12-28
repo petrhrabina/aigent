@@ -18,6 +18,7 @@ pub mod panel;
 pub mod plugin;
 mod preview_state;
 mod preview_toggle;
+pub mod projects;
 pub mod proxy;
 pub mod rename;
 pub mod settings;
