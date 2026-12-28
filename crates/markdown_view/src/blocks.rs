@@ -19,7 +19,9 @@ use markdown::{
 };
 
 use crate::{
+    action::action_view,
     callbacks::ImageSource,
+    chart::chart_view,
     code::{code_view, source_view},
     ctx::{Ctx, Env, Tone},
     diagram::diagram_view,
@@ -33,6 +35,7 @@ use crate::{
     },
     table::table_view,
     theme::MarkdownTheme,
+    tree::tree_view,
 };
 
 /// Space between the blocks of a column.
@@ -105,6 +108,10 @@ pub(crate) fn block_view(ctx: &Ctx, env: &Env, block: &Block) -> AnyView {
         }
         BlockKind::Math(source) => formula_view(ctx, source),
         BlockKind::Metadata(metadata) => metadata_view(ctx, env, metadata),
+        BlockKind::Tree(tree) => tree_view(ctx, env, tree),
+        BlockKind::Chart(chart) => chart_view(ctx, chart),
+        BlockKind::Action(action) => action_view(ctx, action),
+        BlockKind::Unknown(name) => unknown_view(ctx, name),
     }
 }
 
@@ -112,6 +119,31 @@ fn block_table_view(ctx: &Ctx, env: &Env, table: &Table) -> AnyView {
     table_view(ctx, env, table, |env, blocks| {
         blocks_column(ctx, env, blocks, Spacing::Loose).into_any()
     })
+}
+
+/// A note in place of a block that is not known.
+fn unknown_view(ctx: &Ctx, name: &str) -> AnyView {
+    let theme = ctx.theme;
+    boxed(plain_text_view(
+        ctx,
+        InlineText::plain(format!(
+            "The block \u{201C}{name}\u{201D} cannot be shown here."
+        )),
+        TextKind::Placeholder,
+    ))
+    .style(move |s| {
+        let theme = theme.get();
+        let theme = &theme.theme;
+        s.width_full()
+            .min_width(0.0)
+            .border_left(4.0)
+            .border_color(theme.blockquote_bar)
+            .padding_left(theme.box_padding)
+            .padding_vert(2.0)
+    })
+    .accessible_role(accesskit::Role::Note)
+    .debug_name("MarkdownUnknown")
+    .into_any()
 }
 
 /// Front matter: its keys and values, or its source when they are not known.

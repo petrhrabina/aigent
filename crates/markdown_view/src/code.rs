@@ -96,7 +96,7 @@ fn without_last_line_end(text: &str) -> String {
 
 /// The box around code. Its content has the space on the sides, so that a
 /// highlighted line reaches from edge to edge.
-fn code_box(s: Style, theme: &MarkdownTheme) -> Style {
+pub(crate) fn code_box(s: Style, theme: &MarkdownTheme) -> Style {
     s.flex_col()
         .width_full()
         .min_width(0.0)

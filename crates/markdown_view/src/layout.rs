@@ -68,6 +68,7 @@ pub(crate) struct GridCell<'a> {
     pub row_span: usize,
     pub col_span: usize,
     pub header: bool,
+    pub footer: bool,
     /// `None` for a place no cell of the table takes.
     pub cell: Option<&'a TableCell>,
 }
@@ -104,7 +105,7 @@ pub(crate) fn table_grid(table: &Table) -> TableGrid<'_> {
     let header_rows = usize::from(!table.header.cells.is_empty());
     let shown = || {
         let header = Some(&table.header).filter(|header| !header.cells.is_empty());
-        header.into_iter().chain(&table.rows)
+        header.into_iter().chain(&table.rows).chain(&table.footer)
     };
     let rows = shown().count();
 
@@ -131,6 +132,7 @@ pub(crate) fn table_grid(table: &Table) -> TableGrid<'_> {
                 column,
                 row_span,
                 col_span,
+                footer: row >= rows - table.footer.len(),
                 header: row < header_rows || cell.is_some_and(|cell| cell.header),
                 cell,
             });

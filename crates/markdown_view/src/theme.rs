@@ -76,6 +76,9 @@ pub struct MarkdownTheme {
     pub rule: Color,
     /// Accent colours of GFM alerts.
     pub alerts: AlertColors,
+    /// Colours of the series of a chart, given in this order. They have to
+    /// be told apart, also by the colour blind, from the one before and after.
+    pub series: [Color; 8],
     /// Background of selected text.
     pub selection: Color,
     /// Colour of error messages (failed diagrams).
@@ -135,6 +138,16 @@ impl MarkdownTheme {
                 warning: Color::from_rgb8(0xD2, 0x99, 0x22),
                 caution: Color::from_rgb8(0xF8, 0x51, 0x49),
             },
+            series: [
+                Color::from_rgb8(0x33, 0x8C, 0xED),
+                Color::from_rgb8(0xE7, 0x66, 0x24),
+                Color::from_rgb8(0x00, 0xA8, 0x88),
+                Color::from_rgb8(0xD2, 0x8E, 0x05),
+                Color::from_rgb8(0xE2, 0x4D, 0x8B),
+                Color::from_rgb8(0x0A, 0xAC, 0x23),
+                Color::from_rgb8(0x98, 0x87, 0xEF),
+                Color::from_rgb8(0xEB, 0x62, 0x63),
+            ],
             selection: Color::from_rgba8(0x61, 0xAF, 0xEF, 0x59),
             error: Color::from_rgb8(0xF8, 0x51, 0x49),
             ..Self::metrics()
@@ -165,6 +178,16 @@ impl MarkdownTheme {
                 warning: Color::from_rgb8(0x9A, 0x67, 0x00),
                 caution: Color::from_rgb8(0xCF, 0x22, 0x2E),
             },
+            series: [
+                Color::from_rgb8(0x25, 0x7D, 0xE0),
+                Color::from_rgb8(0xF4, 0x72, 0x30),
+                Color::from_rgb8(0x00, 0xB8, 0x94),
+                Color::from_rgb8(0xF2, 0xA6, 0x00),
+                Color::from_rgb8(0xEE, 0x7F, 0xAC),
+                Color::from_rgb8(0x00, 0x8A, 0x17),
+                Color::from_rgb8(0x6A, 0x4C, 0xE2),
+                Color::from_rgb8(0xEC, 0x46, 0x47),
+            ],
             selection: Color::from_rgba8(0x09, 0x69, 0xDA, 0x40),
             error: Color::from_rgb8(0xCF, 0x22, 0x2E),
             ..Self::metrics()
@@ -197,6 +220,7 @@ impl MarkdownTheme {
                 warning: none,
                 caution: none,
             },
+            series: [none; 8],
             selection: none,
             error: none,
             prose_font_family: String::new(),
@@ -224,6 +248,12 @@ impl MarkdownTheme {
             1.0
         };
         self.font_size * scale
+    }
+
+    /// The colour of a series of a chart. Those past the last colour share a
+    /// grey: a colour for a second time would say that they are the same.
+    pub(crate) fn series_color(&self, index: usize) -> Color {
+        self.series.get(index).copied().unwrap_or(self.dim_text)
     }
 
     /// Font size in pixels of code shown next to text of size `base`.

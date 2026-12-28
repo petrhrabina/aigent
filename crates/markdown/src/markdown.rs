@@ -16,6 +16,7 @@ mod front_matter;
 mod html;
 mod link;
 mod model;
+mod page;
 mod parser;
 mod slug;
 
@@ -27,11 +28,14 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 pub use link::{LinkTarget, classify_link};
 pub(crate) use model::plain_text;
 pub use model::{
-    AlertKind, Aligned, Alignment, Block, BlockKind, BlockQuote, CodeBlock, Details,
-    FootnoteDefinition, Heading, Image, Inline, Length, Link, List, ListItem,
-    MermaidDiagram, Metadata, MetadataEntry, MetadataKind, MetadataValue,
-    PlacedCell, SourceSpan, Table, TableCell, TableRow, TextStyle, place_cells,
+    Action, AlertKind, Aligned, Alignment, Block, BlockKind, BlockQuote, Chart,
+    ChartKind, ChartSeries, CodeBlock, Details, FootnoteDefinition, Heading, Image,
+    Inline, Length, Link, List, ListItem, MermaidDiagram, Metadata, MetadataEntry,
+    MetadataKind, MetadataValue, PlacedCell, SourceSpan, Table, TableCell, TableRow,
+    TextStyle, Tree, TreeNode, place_cells,
 };
+
+pub use page::{PageBlock, PageCell, PageItem, PageNode, PageTable, page};
 
 use parser::LineIndex;
 
@@ -99,15 +103,22 @@ impl BlockEntry<'_> {
 /// is logged and the whole source is returned as a single paragraph of plain
 /// text, so the caller always has something to show.
 pub fn parse(source: &str) -> Document {
+    let (mut blocks, html_anchors, line_count) = parse_blocks(source);
+    slug::assign_anchors(&mut blocks);
+    Document {
+        blocks,
+        line_count,
+        html_anchors,
+    }
+}
+
+/// The blocks of [`parse`] before their headings have anchors, the ids of HTML
+/// elements with their lines, and the number of lines.
+fn parse_blocks(source: &str) -> (Vec<Block>, Vec<(String, usize)>, usize) {
     let lines = LineIndex::new(source);
     let line_count = lines.line_count(source.len());
-    let (blocks, html_anchors) = match catch_unwind(AssertUnwindSafe(|| {
-        parser::build(source, &lines)
-    })) {
-        Ok((mut blocks, html_anchors)) => {
-            slug::assign_anchors(&mut blocks);
-            (blocks, html_anchors)
-        }
+    match catch_unwind(AssertUnwindSafe(|| parser::build(source, &lines))) {
+        Ok((blocks, html_anchors)) => (blocks, html_anchors, line_count),
         Err(panic) => {
             let message = panic
                 .downcast_ref::<&str>()
@@ -118,13 +129,8 @@ pub fn parse(source: &str) -> Document {
                 source_len = source.len(),
                 "markdown parser panicked, showing source as plain text: {message}"
             );
-            (fallback_blocks(source, line_count), Vec::new())
+            (fallback_blocks(source, line_count), Vec::new(), line_count)
         }
-    };
-    Document {
-        blocks,
-        line_count,
-        html_anchors,
     }
 }
 

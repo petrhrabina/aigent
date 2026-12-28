@@ -45,7 +45,38 @@ pub struct Block {
     pub span: SourceSpan,
 }
 
+impl SourceSpan {
+    fn move_by(&mut self, offset: usize, lines: usize) {
+        self.start += offset;
+        self.end += offset;
+        self.start_line += lines;
+        self.end_line += lines;
+    }
+}
+
 impl Block {
+    /// Moves the block and all in it further down in the source.
+    pub(crate) fn move_by(&mut self, offset: usize, lines: usize) {
+        self.span.move_by(offset, lines);
+        if let BlockKind::Table(table) = &mut self.kind {
+            let rows = std::iter::once(&mut table.header)
+                .chain(&mut table.rows)
+                .chain(&mut table.footer);
+            for row in rows {
+                row.span.move_by(offset, lines);
+                for cell in &mut row.cells {
+                    cell.span.move_by(offset, lines);
+                    for block in &mut cell.blocks {
+                        block.move_by(offset, lines);
+                    }
+                }
+            }
+        }
+        for block in self.children_mut() {
+            block.move_by(offset, lines);
+        }
+    }
+
     /// The child blocks of a container block, in document order.
     ///
     /// Lists return their items (each a [`BlockKind::ListItem`]), list items,
@@ -68,7 +99,11 @@ impl Block {
             | BlockKind::Mermaid(_)
             | BlockKind::ThematicBreak
             | BlockKind::Math(_)
-            | BlockKind::Metadata(_) => &[],
+            | BlockKind::Metadata(_)
+            | BlockKind::Tree(_)
+            | BlockKind::Chart(_)
+            | BlockKind::Action(_)
+            | BlockKind::Unknown(_) => &[],
         }
     }
 
@@ -88,7 +123,11 @@ impl Block {
             | BlockKind::Mermaid(_)
             | BlockKind::ThematicBreak
             | BlockKind::Math(_)
-            | BlockKind::Metadata(_) => &mut [],
+            | BlockKind::Metadata(_)
+            | BlockKind::Tree(_)
+            | BlockKind::Chart(_)
+            | BlockKind::Action(_)
+            | BlockKind::Unknown(_) => &mut [],
         }
     }
 }
@@ -129,6 +168,71 @@ pub enum BlockKind {
     Math(String),
     /// A front-matter metadata block at the start of the document.
     Metadata(Metadata),
+    // The kinds below are only made by [`crate::page`].
+    /// A folder with what is in it.
+    Tree(Tree),
+    /// A bar or line chart.
+    Chart(Chart),
+    /// A button.
+    Action(Action),
+    /// A block of a page that is not known, by the name of its type.
+    Unknown(String),
+}
+
+/// A folder tree.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tree {
+    pub root: TreeNode,
+}
+
+/// A file or folder of a [`Tree`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct TreeNode {
+    pub name: String,
+    /// What is said about it, empty for nothing.
+    pub note: Vec<Inline>,
+    /// What is in a folder; `None` for a file.
+    pub children: Option<Vec<TreeNode>>,
+}
+
+/// How the values of a [`Chart`] are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ChartKind {
+    Bar,
+    Line,
+}
+
+/// A chart of one or more series of numbers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chart {
+    pub kind: ChartKind,
+    pub title: Option<String>,
+    /// The unit of all values.
+    pub unit: Option<String>,
+    /// The names of the places along the horizontal axis.
+    pub labels: Vec<String>,
+    pub series: Vec<ChartSeries>,
+}
+
+/// The values of one thing at every label of a [`Chart`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChartSeries {
+    pub name: String,
+    /// One value for each label. One that is not finite is missing.
+    pub values: Vec<f64>,
+}
+
+/// A button that asks the host of the document to do something.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Action {
+    /// The text of the button.
+    pub label: String,
+    /// What the host does.
+    pub method: String,
+    /// The parameters of the method as JSON. Only the host reads them.
+    pub params: String,
+    /// The question the host asks before it does it.
+    pub confirm: Option<String>,
 }
 
 /// A heading with its level, anchor and inline content.
@@ -201,6 +305,8 @@ pub struct Table {
     pub header: TableRow,
     /// The body rows.
     pub rows: Vec<TableRow>,
+    /// The rows under the body that sum it up.
+    pub footer: Vec<TableRow>,
 }
 
 impl Table {
@@ -570,4 +676,18 @@ fn push_plain_text(inlines: &[Inline], out: &mut String) {
             Inline::FootnoteReference(_) => {}
         }
     }
+}
+
+/// Whether there is an image anywhere in the inlines.
+pub(crate) fn has_image(inlines: &[Inline]) -> bool {
+    // Recursion depth is bounded by the nesting cap.
+    inlines.iter().any(|inline| match inline {
+        Inline::Image(_) => true,
+        Inline::Emphasis(children)
+        | Inline::Strong(children)
+        | Inline::Strikethrough(children)
+        | Inline::Styled(_, children) => has_image(children),
+        Inline::Link(link) => has_image(&link.content),
+        _ => false,
+    })
 }

@@ -10,7 +10,7 @@ use std::{
     hash::{Hash, Hasher},
 };
 
-use markdown::{Block, BlockKind, Document, Inline, Length, Table};
+use markdown::{Block, BlockKind, Document, Inline, Length, Table, TreeNode};
 
 /// Identity of a block among its siblings.
 ///
@@ -91,13 +91,17 @@ pub(crate) fn for_each_inline<'a>(block: &'a Block, f: &mut impl FnMut(&'a Inlin
         BlockKind::Heading(heading) => walk_inlines(&heading.content, f),
         BlockKind::Paragraph(inlines) => walk_inlines(inlines, f),
         BlockKind::Table(table) => {
-            for row in std::iter::once(&table.header).chain(&table.rows) {
+            for row in std::iter::once(&table.header)
+                .chain(&table.rows)
+                .chain(&table.footer)
+            {
                 for cell in &row.cells {
                     walk_inlines(&cell.content, f);
                     for_each_inline_below(&cell.blocks, f);
                 }
             }
         }
+        BlockKind::Tree(tree) => for_each_note(&tree.root, f),
         BlockKind::List(_)
         | BlockKind::ListItem(_)
         | BlockKind::BlockQuote(_)
@@ -109,7 +113,17 @@ pub(crate) fn for_each_inline<'a>(block: &'a Block, f: &mut impl FnMut(&'a Inlin
         | BlockKind::Details(_)
         | BlockKind::Summary(_)
         | BlockKind::Math(_)
-        | BlockKind::Metadata(_) => {}
+        | BlockKind::Metadata(_)
+        | BlockKind::Chart(_)
+        | BlockKind::Action(_)
+        | BlockKind::Unknown(_) => {}
+    }
+}
+
+fn for_each_note<'a>(node: &'a TreeNode, f: &mut impl FnMut(&'a Inline)) {
+    walk_inlines(&node.note, f);
+    for child in node.children.iter().flatten() {
+        for_each_note(child, f);
     }
 }
 
@@ -264,6 +278,44 @@ fn hash_block(
             14u8.hash(state);
             hash_blocks(blocks, footnotes, state);
         }
+        BlockKind::Tree(tree) => {
+            15u8.hash(state);
+            hash_tree_node(&tree.root, footnotes, state);
+        }
+        BlockKind::Chart(chart) => {
+            16u8.hash(state);
+            chart.kind.hash(state);
+            (&chart.title, &chart.unit, &chart.labels).hash(state);
+            chart.series.len().hash(state);
+            for series in &chart.series {
+                series.name.hash(state);
+                series.values.len().hash(state);
+                for value in &series.values {
+                    value.to_bits().hash(state);
+                }
+            }
+        }
+        BlockKind::Action(action) => {
+            17u8.hash(state);
+            action.hash(state);
+        }
+        BlockKind::Unknown(name) => {
+            18u8.hash(state);
+            name.hash(state);
+        }
+    }
+}
+
+fn hash_tree_node(
+    node: &TreeNode,
+    footnotes: &FootnoteNumbers,
+    state: &mut DefaultHasher,
+) {
+    node.name.hash(state);
+    hash_inlines(&node.note, footnotes, state);
+    node.children.as_ref().map(Vec::len).hash(state);
+    for child in node.children.iter().flatten() {
+        hash_tree_node(child, footnotes, state);
     }
 }
 
@@ -273,8 +325,11 @@ fn hash_table(
     state: &mut DefaultHasher,
 ) {
     table.alignments.hash(state);
-    table.rows.len().hash(state);
-    for row in std::iter::once(&table.header).chain(&table.rows) {
+    (table.rows.len(), table.footer.len()).hash(state);
+    for row in std::iter::once(&table.header)
+        .chain(&table.rows)
+        .chain(&table.footer)
+    {
         row.cells.len().hash(state);
         for cell in &row.cells {
             hash_inlines(&cell.content, footnotes, state);
