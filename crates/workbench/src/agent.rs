@@ -34,7 +34,7 @@ pub struct AgentData {
 }
 
 impl AgentData {
-    /// The Agent panel of a window tab. No agent is started: [`AgentData::shown`] does that.
+    /// The Agent panel of a window tab. No agent is started: [`AgentData::focused`] does that.
     pub fn new(cx: Scope, editors: Editors, common: Rc<CommonData>) -> Self {
         let editor = editors.make_local(cx, common.clone());
         let proxy = common.proxy.clone();
@@ -66,9 +66,9 @@ impl AgentData {
         }
     }
 
-    /// The panel has come into view: starts the agent if it was never started. An agent that
+    /// The message has got the focus: starts the agent if it was never started. An agent that
     /// was stopped, has failed or has exited is started again only by the panel's buttons.
-    pub fn shown(&self) {
+    pub(crate) fn focused(&self) {
         if self.panel.connection.get_untracked() == ConnectionState::Idle {
             self.panel.start();
         }

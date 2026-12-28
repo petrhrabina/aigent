@@ -1,7 +1,7 @@
 use std::{path::PathBuf, rc::Rc};
 
 pub use app_types::panel::{
-    PanelInfo, PanelOrder, PanelSection, PanelSize, default_panel_order,
+    AgentColumn, PanelInfo, PanelOrder, PanelSection, PanelSize, default_panel_order,
 };
 use floem::{
     kurbo::Size,
@@ -9,11 +9,14 @@ use floem::{
 };
 
 use super::{
+    columns::{
+        AGENT_MIN_WIDTH, AgentPlace, CENTRE_MIN_WIDTH, Columns, SIDE_MIN_WIDTH,
+    },
     kind::PanelKind,
     position::{PanelContainerPosition, PanelPosition},
     style::PanelStyle,
 };
-use app_types::focus::Focus;
+use app_types::{focus::Focus, panel::LAYOUT_VERSION};
 use common::CommonData;
 use db::LapceDb;
 
@@ -22,6 +25,13 @@ pub struct PanelData {
     pub panels: RwSignal<PanelOrder>,
     pub styles: RwSignal<im::HashMap<PanelPosition, PanelStyle>>,
     pub size: RwSignal<PanelSize>,
+    /// The agent's column as the user set it.
+    pub agent: RwSignal<AgentColumn>,
+    /// Whether the agent takes the place of the centre. It ends when the centre is used, see
+    /// `WindowTabData::uncover_centre_when_used`, and is not stored.
+    pub agent_maximized: RwSignal<bool>,
+    /// The widths the columns are shown with.
+    pub columns: Memo<Columns>,
     pub available_size: Memo<Size>,
     pub sections: RwSignal<im::HashMap<PanelSection, RwSignal<bool>>>,
     /// The files collapsed in the problem panel, by section.
@@ -30,86 +40,52 @@ pub struct PanelData {
 }
 
 impl PanelData {
-    pub fn new(
+    pub(crate) fn new(
         cx: Scope,
-        panels: im::HashMap<PanelPosition, im::Vector<PanelKind>>,
+        panels: PanelOrder,
+        info: PanelInfo,
         available_size: Memo<Size>,
-        sections: im::HashMap<PanelSection, bool>,
         common: Rc<CommonData>,
     ) -> Self {
-        let panels = cx.create_rw_signal(panels);
-
-        let mut styles = im::HashMap::new();
-        styles.insert(
-            PanelPosition::LeftTop,
-            PanelStyle {
-                active: 0,
-                shown: true,
-                maximized: false,
-            },
-        );
-        styles.insert(
-            PanelPosition::LeftBottom,
-            PanelStyle {
-                active: 0,
-                shown: false,
-                maximized: false,
-            },
-        );
-        styles.insert(
-            PanelPosition::BottomLeft,
-            PanelStyle {
-                active: 0,
-                shown: true,
-                maximized: false,
-            },
-        );
-        styles.insert(
-            PanelPosition::BottomRight,
-            PanelStyle {
-                active: 0,
-                shown: false,
-                maximized: false,
-            },
-        );
-        styles.insert(
-            PanelPosition::RightTop,
-            PanelStyle {
-                active: 0,
-                shown: false,
-                maximized: false,
-            },
-        );
-        styles.insert(
-            PanelPosition::RightBottom,
-            PanelStyle {
-                active: 0,
-                shown: false,
-                maximized: false,
-            },
-        );
-        let styles = cx.create_rw_signal(styles);
-        let size = cx.create_rw_signal(PanelSize {
-            left: 250.0,
-            left_split: 0.5,
-            bottom: 300.0,
-            bottom_split: 0.5,
-            right: 250.0,
-            right_split: 0.5,
+        let styles = cx.create_rw_signal(info.styles);
+        let size = cx.create_rw_signal(info.size);
+        let agent = cx.create_rw_signal(info.agent);
+        let agent_maximized = cx.create_rw_signal(false);
+        let focus = common.focus;
+        let workbench_size = common.workbench_size;
+        let columns = cx.create_memo(move |_| {
+            let shown = |first: PanelPosition| {
+                styles.with(|styles| {
+                    [first, first.peer()].iter().any(|position| {
+                        styles.get(position).is_some_and(|style| style.shown)
+                    })
+                })
+            };
+            let size = size.get();
+            Columns::fit(
+                workbench_size.get().width,
+                shown(PanelPosition::LeftTop).then_some(size.left),
+                agent.get(),
+                agent_maximized.get(),
+                focus.get() == Focus::Agent,
+                shown(PanelPosition::RightTop).then_some(size.right),
+            )
         });
-        let sections = cx.create_rw_signal(
-            sections
-                .into_iter()
-                .map(|(key, value)| (key, cx.create_rw_signal(value)))
-                .collect(),
-        );
+        let sections = info
+            .sections
+            .into_iter()
+            .map(|(key, value)| (key, cx.create_rw_signal(value)))
+            .collect();
 
         Self {
-            panels,
+            panels: cx.create_rw_signal(panels),
             styles,
             size,
+            agent,
+            agent_maximized,
+            columns,
             available_size,
-            sections,
+            sections: cx.create_rw_signal(sections),
             problem_collapsed: cx.create_rw_signal(im::HashSet::new()),
             common,
         }
@@ -117,15 +93,84 @@ impl PanelData {
 
     pub(crate) fn panel_info(&self) -> PanelInfo {
         PanelInfo {
-            panels: self.panels.get_untracked(),
+            version: LAYOUT_VERSION,
             styles: self.styles.get_untracked(),
             size: self.size.get_untracked(),
+            agent: self.agent.get_untracked(),
             sections: self
                 .sections
                 .get_untracked()
                 .into_iter()
                 .map(|(key, value)| (key, value.get_untracked()))
                 .collect(),
+        }
+    }
+
+    /// Whether the agent's column is on screen, in its place or in the centre's.
+    pub(crate) fn is_agent_visible(&self) -> bool {
+        self.columns.get_untracked().agent != AgentPlace::Hidden
+    }
+
+    pub(crate) fn show_agent(&self) {
+        self.agent.update(|agent| agent.shown = true);
+    }
+
+    pub(crate) fn hide_agent(&self) {
+        self.agent_maximized.set(false);
+        self.agent.update(|agent| agent.shown = false);
+    }
+
+    /// Gives the centre its place back from a maximized agent.
+    pub(crate) fn uncover_centre(&self) {
+        if self.agent_maximized.get_untracked() {
+            self.agent_maximized.set(false);
+        }
+    }
+
+    /// Sets the width of the agent's column, as far as the columns beside it leave it.
+    pub(crate) fn resize_agent(&self, width: f64) {
+        let columns = self.columns.get_untracked();
+        let available = self.common.workbench_size.get_untracked().width;
+        let most = available
+            - CENTRE_MIN_WIDTH
+            - columns.left.unwrap_or(0.0)
+            - columns.right.unwrap_or(0.0);
+        let width = width.min(most).max(AGENT_MIN_WIDTH);
+        if self.agent.with_untracked(|agent| agent.width != width) {
+            self.agent.update(|agent| agent.width = width);
+        }
+    }
+
+    /// Sets the width of the left or right panels. The other side gives way when it has to, and
+    /// so does the agent's column, down to its least width.
+    pub(crate) fn resize_side(&self, side: PanelContainerPosition, width: f64) {
+        let agent = match self.columns.get_untracked().agent {
+            AgentPlace::Column(_) => AGENT_MIN_WIDTH,
+            AgentPlace::Hidden | AgentPlace::Centre => 0.0,
+        };
+        let space = self.common.workbench_size.get_untracked().width
+            - CENTRE_MIN_WIDTH
+            - agent;
+        let other_shown = self.is_container_shown(
+            &match side {
+                PanelContainerPosition::Left => PanelContainerPosition::Right,
+                _ => PanelContainerPosition::Left,
+            },
+            false,
+        );
+        let other_least = if other_shown { SIDE_MIN_WIDTH } else { 0.0 };
+        let width = width.min(space - other_least).max(SIDE_MIN_WIDTH);
+        let mut size = self.size.get_untracked();
+        let (own, other) = match side {
+            PanelContainerPosition::Left => (&mut size.left, &mut size.right),
+            _ => (&mut size.right, &mut size.left),
+        };
+        *own = width;
+        if other_shown {
+            *other = other.min(space - width).max(SIDE_MIN_WIDTH);
+        }
+        if self.size.with_untracked(|current| *current != size) {
+            self.size.set(size);
         }
     }
 
@@ -311,6 +356,10 @@ impl PanelData {
     }
 
     pub fn toggle_container_visual(&self, position: &PanelContainerPosition) {
+        if position.is_bottom() {
+            // It is a part of the centre.
+            self.uncover_centre();
+        }
         let is_hidden = !self.is_container_shown(position, false);
         if is_hidden {
             self.styles.update(|styles| {

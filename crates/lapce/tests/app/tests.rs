@@ -6,16 +6,56 @@ use serde_json::json;
 use crate::{
     Test, agent, bridge, caret, diff,
     driver::{
-        CountingListener, Fixture, Lapce, bounds, count_nodes, find_node, has_node,
-        logged, node_id, nodes, subtree,
+        AGENT_WIDTH, CountingListener, Fixture, Lapce, WINDOW, bounds, count_nodes,
+        find_node, has_node, logged, node_id, nodes, subtree,
     },
-    first_line, line_errors, terminal, wrapped,
+    first_line, layout, line_errors, terminal, wrapped,
 };
 
 pub const ALL: &[Test] = &[
     Test::headless_only(
-        "agent_panel_the_agent_starts_when_its_panel_is_shown_first",
-        agent::the_agent_starts_when_its_panel_is_shown_first,
+        "layout_the_window_starts_with_the_files_the_agent_and_the_editors_over_a_terminal",
+        layout::the_window_starts_with_the_files_the_agent_and_the_editors_over_a_terminal,
+    ),
+    Test::headless_only(
+        "layout_the_agents_column_is_resized_by_its_edge_between_its_bounds",
+        layout::the_agents_column_is_resized_by_its_edge_between_its_bounds,
+    ),
+    Test::headless_only(
+        "layout_the_agents_column_is_toggled_by_its_button_and_commands",
+        layout::the_agents_column_is_toggled_by_its_button_and_commands,
+    ),
+    Test::headless_only(
+        "layout_only_the_focus_of_the_message_starts_the_agent",
+        layout::only_the_focus_of_the_message_starts_the_agent,
+    ),
+    Test::headless_only(
+        "layout_a_maximized_agent_covers_the_centre_until_the_centre_is_used",
+        layout::a_maximized_agent_covers_the_centre_until_the_centre_is_used,
+    ),
+    Test::headless_only(
+        "layout_a_popup_over_a_maximized_agent_leaves_it_maximized",
+        layout::a_popup_over_a_maximized_agent_leaves_it_maximized,
+    ),
+    Test::headless_only(
+        "layout_the_agents_column_is_there_again_after_a_restart",
+        layout::the_agents_column_is_there_again_after_a_restart,
+    ),
+    Test::headless_only(
+        "layout_a_layout_of_an_older_version_is_replaced_once",
+        layout::a_layout_of_an_older_version_is_replaced_once,
+    ),
+    Test::headless_only(
+        "layout_the_agent_gives_way_in_a_narrow_window",
+        layout::the_agent_gives_way_in_a_narrow_window,
+    ),
+    Test::headless_only(
+        "layout_the_side_panels_leave_the_centre_its_least_width",
+        layout::the_side_panels_leave_the_centre_its_least_width,
+    ),
+    Test::headless_only(
+        "agent_panel_the_agent_starts_when_its_message_is_focused_first",
+        agent::the_agent_starts_when_its_message_is_focused_first,
     ),
     Test::headless_only(
         "agent_panel_a_prompt_sent_with_enter_is_answered_in_the_transcript",
@@ -2483,10 +2523,12 @@ pub fn open_a_diff_editor(lapce: &mut Lapce) {
     });
     lapce.open_source_control();
     lapce.wait_for("Source Control lists changed.txt", |o| {
-        has_node(o, "Label value=\"changed.txt\"")
+        has_node(o, "ListBoxOption \"changed.txt\"")
     });
-    lapce.click_node("Label value=\"changed.txt\"");
+    lapce.click_node("ListBoxOption \"changed.txt\"");
     lapce.settle();
+    // The diff has the width of the centre.
+    lapce.toggle_right_panels();
 }
 
 fn closing_a_confirmed_editor_tab_raises_no_diagnostic() {
@@ -2633,7 +2675,6 @@ fn keyboard_shortcuts_taking_a_listed_preview_tab_raises_no_diagnostic() {
 fn closing_an_edited_file_after_it_replaced_a_diff_preview_asks_to_save() {
     let mut lapce = Lapce::start(repository(true));
     open_a_diff_editor(&mut lapce);
-    lapce.open_file_explorer();
     open_confirmed(&mut lapce, "kept.txt");
     lapce.type_keys("x");
     lapce.settle();
@@ -3351,8 +3392,8 @@ fn the_explorer_status_bar_and_source_control_show_an_uncommitted_change() {
     });
     lapce.open_source_control();
     lapce.wait_for("Source Control lists changed.txt alone", |o| {
-        has_node(o, "Label value=\"changed.txt\"")
-            && !has_node(o, "Label value=\"kept.txt\"")
+        has_node(o, "ListBoxOption \"changed.txt\"")
+            && !has_node(o, "ListBoxOption \"kept.txt\"")
     });
 }
 
@@ -3372,8 +3413,8 @@ fn a_clean_repository_shows_no_change_mark_and_no_changed_file() {
         let outline = lapce.snapshot();
         assert!(
             !has_node(&outline, "Label value=\"main*\"")
-                && !has_node(&outline, "Label value=\"changed.txt\"")
-                && !has_node(&outline, "Label value=\"kept.txt\""),
+                && !has_node(&outline, "ListBoxOption \"changed.txt\"")
+                && !has_node(&outline, "ListBoxOption \"kept.txt\""),
             "a change mark or a changed file shows; outline:\n{outline}"
         );
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -3649,13 +3690,17 @@ fn the_focused_node_follows_lapce_focus_through_the_palette() {
     lapce.settle();
     lapce.focus_editor();
     lapce.settle();
-    assert_focused(&mut lapce, "MultilineTextInput", "opening a.txt");
+    assert_focused(&mut lapce, "MultilineTextInput value=", "opening a.txt");
     lapce.press_command_key("p", &["shift"]);
     lapce.settle();
     assert_focused(&mut lapce, "TextInput", "opening the palette");
     lapce.press_key("Escape", &[]);
     lapce.settle();
-    assert_focused(&mut lapce, "MultilineTextInput", "closing the palette");
+    assert_focused(
+        &mut lapce,
+        "MultilineTextInput value=",
+        "closing the palette",
+    );
 }
 
 /// Lapce's focus in the first window tab. Headless only.
@@ -3700,7 +3745,7 @@ fn editor_on_a_txt(lapce: &mut Lapce) {
     lapce.click_node("Label value=\"a.txt\"");
     lapce.settle();
     lapce.focus_editor();
-    assert_focused(lapce, "MultilineTextInput", "clicking into a.txt");
+    assert_focused(lapce, "MultilineTextInput value=", "clicking into a.txt");
 }
 
 fn the_focused_node_follows_find_open_and_close() {
@@ -3727,7 +3772,7 @@ fn the_focused_node_follows_find_open_and_close() {
     );
     lapce.press_key("Escape", &[]);
     lapce.settle();
-    assert_focused(&mut lapce, "MultilineTextInput", "closing find");
+    assert_focused(&mut lapce, "MultilineTextInput value=", "closing find");
 }
 
 /// The two splits' editors, left first, after `Split Vertical` from a.txt.
@@ -3736,7 +3781,7 @@ fn two_splits(lapce: &mut Lapce) -> Vec<(u64, (f64, f64, f64, f64))> {
     lapce.run_command("Split Vertical");
     let outline = lapce.snapshot();
     let mut editors: Vec<(u64, (f64, f64, f64, f64))> = nodes(&outline)
-        .filter(|node| node.starts_with("MultilineTextInput"))
+        .filter(|node| node.starts_with("MultilineTextInput value="))
         .filter_map(|node| Some((node_id(node)?, bounds(node)?)))
         .collect();
     editors.sort_by(|a, b| a.1.0.total_cmp(&b.1.0));
@@ -3812,7 +3857,7 @@ fn the_focused_node_follows_each_panel_focus_command() {
         lapce.focus_editor();
         assert_focused(
             &mut lapce,
-            "MultilineTextInput",
+            "MultilineTextInput value=",
             &format!("a click into the editor after {command}"),
         );
     }
@@ -3825,7 +3870,7 @@ fn the_focused_node_follows_the_about_popup() {
     assert_focused(&mut lapce, "Dialog \"About Aigent\"", "opening about");
     lapce.press_key("Escape", &[]);
     lapce.settle();
-    assert_focused(&mut lapce, "MultilineTextInput", "closing about");
+    assert_focused(&mut lapce, "MultilineTextInput value=", "closing about");
 }
 
 fn the_focused_node_follows_an_alert_shown_and_dismissed() {
@@ -3842,7 +3887,11 @@ fn the_focused_node_follows_an_alert_shown_and_dismissed() {
     );
     lapce.click_node("Label value=\"Cancel\"");
     lapce.settle();
-    assert_focused(&mut lapce, "MultilineTextInput", "cancelling the alert");
+    assert_focused(
+        &mut lapce,
+        "MultilineTextInput value=",
+        "cancelling the alert",
+    );
 }
 
 fn the_focused_node_follows_a_diff_editors_side() {
@@ -3850,10 +3899,10 @@ fn the_focused_node_follows_a_diff_editors_side() {
     open_a_diff_editor(&mut lapce);
     let outline = lapce.snapshot();
     let mut sides: Vec<(u64, f64)> = nodes(&outline)
-        .filter(|node| node.starts_with("MultilineTextInput"))
+        .filter(|node| node.starts_with("MultilineTextInput value="))
         .filter_map(|node| Some((node_id(node)?, bounds(node)?.0)))
         // The source control panel's commit message editor is left of the editors.
-        .filter(|(_, x)| *x > 300.0)
+        .filter(|(_, x)| *x > 300.0 + AGENT_WIDTH)
         .collect();
     sides.sort_by(|a, b| a.1.total_cmp(&b.1));
     assert_eq!(sides.len(), 2, "two sides; outline:\n{outline}");
@@ -3929,19 +3978,28 @@ fn a_click_into_a_panel_that_takes_focus_focuses_its_target() {
     lapce.settle();
     let outline = lapce.snapshot();
     let (x, y, w, h) = nodes(&outline)
-        .find(|node| node.starts_with("MultilineTextInput"))
+        .filter(|node| node.starts_with("MultilineTextInput value="))
+        // After the editor of a.txt.
+        .last()
         .and_then(bounds)
         .unwrap_or_else(|| panic!("the commit message editor; outline:\n{outline}"));
     lapce.click_at(x + w / 2.0, y + h / 2.0);
     lapce.settle();
     assert_focused(
         &mut lapce,
-        "MultilineTextInput",
+        "MultilineTextInput value=",
         "a click in Source Control",
     );
     if headless {
         assert_eq!(lapce_focus(&lapce), Focus::Panel(PanelKind::SourceControl));
     }
+}
+
+/// Clicks into the Problems panel, below what it lists.
+fn click_in_the_problems(lapce: &mut Lapce) {
+    let (x, y, width, height) = lapce.node_bounds("Group \"Problems\"");
+    lapce.click_at(x + width / 2.0, y + height - 20.0);
+    lapce.settle();
 }
 
 fn a_click_into_the_problem_panel_leaves_the_editor_focused() {
@@ -3953,7 +4011,7 @@ fn a_click_into_the_problem_panel_leaves_the_editor_focused() {
     lapce.settle();
     lapce.focus_editor();
     let editor = focused_id(&mut lapce);
-    lapce.focus_terminal();
+    click_in_the_problems(&mut lapce);
     assert_eq!(
         focused_id(&mut lapce),
         editor,
@@ -3967,7 +4025,7 @@ fn the_focused_node_follows_a_click_into_the_other_split() {
     lapce.run_command("Split Vertical");
     let outline = lapce.snapshot();
     let mut editors: Vec<(u64, (f64, f64, f64, f64))> = nodes(&outline)
-        .filter(|node| node.starts_with("MultilineTextInput"))
+        .filter(|node| node.starts_with("MultilineTextInput value="))
         .filter_map(|node| Some((node_id(node)?, bounds(node)?)))
         .collect();
     editors.sort_by(|a, b| a.1.0.total_cmp(&b.1.0));
@@ -4032,7 +4090,7 @@ fn the_focused_node_follows_rename_and_code_action() {
         tab.rename.active.set(false);
         tab.common.focus.set(Focus::Workbench);
     });
-    assert_focused(&mut lapce, "MultilineTextInput", "closing rename");
+    assert_focused(&mut lapce, "MultilineTextInput value=", "closing rename");
     with_first_tab(&mut lapce, |tab| {
         use floem::reactive::{SignalGet, SignalUpdate};
         tab.code_action
@@ -4054,7 +4112,11 @@ fn the_focused_node_follows_rename_and_code_action() {
             .set(CodeActionStatus::Inactive);
         tab.common.focus.set(Focus::Workbench);
     });
-    assert_focused(&mut lapce, "MultilineTextInput", "closing code actions");
+    assert_focused(
+        &mut lapce,
+        "MultilineTextInput value=",
+        "closing code actions",
+    );
 }
 
 fn a_key_that_opens_the_palette_ends_an_explorer_rename() {
@@ -4086,7 +4148,11 @@ fn a_window_with_nothing_focused_focuses_the_target() {
             .expect("the editor is shown")
             .clear_focus();
     });
-    assert_focused(&mut lapce, "MultilineTextInput", "floem clearing focus");
+    assert_focused(
+        &mut lapce,
+        "MultilineTextInput value=",
+        "floem clearing focus",
+    );
 }
 
 /// Leaves nothing focused in floem, with Lapce's own focus where it is. Lapce focuses its target
@@ -4329,7 +4395,11 @@ fn a_floem_focus_move_to_the_search_input_makes_search_lapces_focus() {
     lapce.click_panel_switcher("Search");
     lapce.settle();
     lapce.focus_editor();
-    assert_focused(&mut lapce, "MultilineTextInput", "a click into a.txt");
+    assert_focused(
+        &mut lapce,
+        "MultilineTextInput value=",
+        "a click into a.txt",
+    );
     let outline = lapce.snapshot();
     let input = find_node(&outline, "TextInput \"Search\"")
         .and_then(node_id)
@@ -4889,7 +4959,7 @@ fn a_floem_focus_move_into_the_problem_panel_leaves_lapces_focus() {
         editor,
         "the editor is focused again"
     );
-    lapce.focus_terminal();
+    click_in_the_problems(&mut lapce);
     assert_eq!(
         lapce_focus(&lapce),
         Focus::Workbench,
@@ -5268,7 +5338,11 @@ fn escaping_the_palette_returns_focus_to_a_search_or_settings_input_or_the_edito
     let mut lapce = Lapce::start(Fixture::new().file("a.txt", "alpha\n"));
     editor_on_a_txt(&mut lapce);
     palette_opened_and_escaped(&mut lapce);
-    assert_focused(&mut lapce, "MultilineTextInput", "escaping over the editor");
+    assert_focused(
+        &mut lapce,
+        "MultilineTextInput value=",
+        "escaping over the editor",
+    );
     if headless() {
         assert_eq!(lapce_focus(&lapce), Focus::Workbench);
     }
@@ -5287,7 +5361,7 @@ fn escaping_the_palette_returns_focus_to_a_search_or_settings_input_or_the_edito
     let input = nodes(&outline)
         .find(|node| {
             node.starts_with("TextInput")
-                && bounds(node).is_some_and(|b| b.0 > 300.0)
+                && bounds(node).is_some_and(|b| b.0 > 300.0 + AGENT_WIDTH)
         })
         .and_then(node_id)
         .unwrap_or_else(|| panic!("a settings input; outline:\n{outline}"));
@@ -5329,7 +5403,7 @@ fn palette_commands_that_move_focus_end_where_they_put_it() {
     lapce.run_command("Split Vertical");
     assert_focused(
         &mut lapce,
-        "MultilineTextInput",
+        "MultilineTextInput value=",
         "Split Vertical over the terminal",
     );
     if headless() {
@@ -5447,7 +5521,7 @@ fn accepting_a_palette_command_keeps_its_focus_as_before() {
     use lapce::window_tab::Focus;
     let mut lapce = Lapce::start(Fixture::new().file("a.txt", "alpha\n"));
     editor_on_a_txt(&mut lapce);
-    let (x, y, _, _) = lapce.node_bounds("MultilineTextInput");
+    let (x, y, _, _) = lapce.node_bounds("MultilineTextInput value=");
     lapce.click_at(x + 15.0, y + 8.0);
     lapce.settle();
     lapce.run_command("Toggle Search Focus");
@@ -5514,7 +5588,7 @@ fn closing_the_only_editor_from_the_palette_leaves_the_workbench() {
     let outline = lapce.snapshot();
     assert!(
         focused(&outline).is_some_and(|node| node.starts_with("GenericContainer")
-            && node.ends_with("@0,0 800x600")),
+            && node.ends_with("@0,0 1280x600")),
         "the window's root view is focused with no editor; outline:\n{outline}"
     );
 }
@@ -6093,7 +6167,7 @@ fn typing_reaches_the_rename_global_search_and_commit_inputs() {
     lapce.settle();
     let outline = lapce.snapshot();
     let (x, y, w, h) = nodes(&outline)
-        .find(|node| node.starts_with("MultilineTextInput"))
+        .find(|node| node.starts_with("MultilineTextInput value="))
         .and_then(bounds)
         .unwrap_or_else(|| panic!("the commit message editor; outline:\n{outline}"));
     lapce.click_at(x + w / 2.0, y + h / 2.0);
@@ -6742,6 +6816,7 @@ fn the_status_bar_branch_is_a_button_with_the_change_mark() {
     });
     for name in [
         "Toggle Left Panel",
+        "Toggle Agent",
         "Toggle Bottom Panel",
         "Toggle Right Panel",
     ] {
@@ -6888,6 +6963,8 @@ fn source_control_files_are_named_with_status_and_their_checkbox_toggles() {
 
 fn the_panel_switcher_button_shows_its_panel_and_is_selected() {
     let mut lapce = Lapce::start(repository(true));
+    lapce.settle();
+    lapce.click_panel_switcher("Search");
     lapce.settle();
     let switcher = |outline: &str| {
         nodes(outline)
@@ -7762,7 +7839,7 @@ const COMMENTED: &str = "MultilineTextInput value=\"// fn main() {}\\n\"";
 
 fn a_forward_button_bound_in_a_keymap_runs_its_command() {
     let mut lapce = line_comment_bound_to("MouseForward");
-    lapce.click_at_with("forward", 550.0, 180.0);
+    lapce.click_at_with("forward", 550.0 + AGENT_WIDTH, 180.0);
     lapce.settle();
     let outline = lapce.snapshot();
     assert!(
@@ -7773,14 +7850,14 @@ fn a_forward_button_bound_in_a_keymap_runs_its_command() {
 
 fn ctrl_and_the_middle_button_bound_in_a_keymap_runs_its_command_only_with_ctrl() {
     let mut lapce = line_comment_bound_to("ctrl+MouseMiddle");
-    lapce.click_at_with("middle", 550.0, 180.0);
+    lapce.click_at_with("middle", 550.0 + AGENT_WIDTH, 180.0);
     lapce.settle();
     let outline = lapce.snapshot();
     assert!(
         !has_node(&outline, COMMENTED),
         "a middle press without ctrl runs nothing bound to ctrl+MouseMiddle; outline:\n{outline}"
     );
-    lapce.click_at_holding("middle", &["ctrl"], 550.0, 180.0);
+    lapce.click_at_holding("middle", &["ctrl"], 550.0 + AGENT_WIDTH, 180.0);
     lapce.settle();
     let outline = lapce.snapshot();
     assert!(
@@ -9169,13 +9246,13 @@ fn start_counting(lapce: &mut Lapce) {
 #[cfg(target_os = "linux")]
 fn resizing_the_window_stays_within_its_work_budget() {
     let mut lapce = Lapce::start(Fixture::new());
-    resized_window_layout(&mut lapce, 1200, 900);
+    resize_beside_agent(&mut lapce, 1200, 900);
     start_counting(&mut lapce);
-    resized_window_layout(&mut lapce, 1100, 800);
+    resize_beside_agent(&mut lapce, 1100, 800);
     within_budget(
         &mut lapce,
         "resizing the window",
-        [("effect_runs", 8), ("restyles", 20), ("layouts", 2)],
+        [("effect_runs", 8), ("restyles", 23), ("layouts", 2)],
     );
 }
 
@@ -9208,7 +9285,7 @@ fn opening_a_file_from_the_explorer_stays_within_its_work_budget() {
     within_budget(
         &mut lapce,
         "opening a file from the explorer",
-        [("effect_runs", 323), ("restyles", 171), ("layouts", 5)],
+        [("effect_runs", 357), ("restyles", 189), ("layouts", 5)],
     );
 }
 
@@ -9228,7 +9305,7 @@ fn an_update_of_100_diagnostics_after_switching_away_from_the_problem_panel_stay
         |lapce| {
             lapce.click_panel_switcher("Problems");
             lapce.settle();
-            lapce.click_panel_switcher("Terminal");
+            lapce.click_panel_switcher("Search");
         },
         "an update of 100 diagnostics after switching away from the problem panel",
         [("effect_runs", 8), ("restyles", 1), ("layouts", 1)],
@@ -9242,7 +9319,7 @@ fn an_update_of_100_diagnostics_after_closing_the_problem_panel_stays_within_its
         |lapce| {
             lapce.click_panel_switcher("Problems");
             lapce.settle();
-            lapce.click_node("Button \"Toggle Bottom Panel\"");
+            lapce.toggle_right_panels();
         },
         "an update of 100 diagnostics after closing the problem panel",
         [("effect_runs", 8), ("restyles", 1), ("layouts", 1)],
@@ -9451,14 +9528,11 @@ fn showing_and_hiding_the_problem_panel_repeatedly_raises_nothing() {
     for _ in 0..3 {
         lapce.click_panel_switcher("Problems");
         lapce.settle();
-        lapce.click_panel_switcher("Terminal");
+        lapce.click_panel_switcher("Search");
         lapce.settle();
         lapce.click_panel_switcher("Problems");
         lapce.settle();
-        lapce.click_node("Button \"Toggle Bottom Panel\"");
-        lapce.settle();
-        lapce.click_node("Button \"Toggle Bottom Panel\"");
-        lapce.settle();
+        toggle_the_right_panels_twice(&mut lapce);
     }
     let outline = lapce.snapshot();
     assert_eq!(
@@ -9481,12 +9555,17 @@ fn a_collapsed_file_stays_collapsed_when_the_problem_panel_is_hidden_and_shown()
     lapce.wait_for("a's errors", |o| status_counts(o).0 == Some("2"));
     lapce.click_panel_switcher("Problems");
     lapce.settle();
+    // One that Aigent runs offline is over the top of the panel.
+    with_first_tab(&mut lapce, |tab| {
+        floem::reactive::SignalUpdate::set(&tab.messages, Vec::new());
+    });
+    lapce.settle();
     let (x, y, w, _) = lapce.node_bounds("Group \"a.txt\"");
     lapce.click_at(x + w / 2.0, y + 4.0);
     lapce.wait_for("a.txt listed and collapsed", |o| {
         has_node(o, "Group \"a.txt\"") && problem_rows(o).is_empty()
     });
-    lapce.click_panel_switcher("Terminal");
+    lapce.click_panel_switcher("Search");
     lapce.settle();
     lapce.click_panel_switcher("Problems");
     lapce.settle();
@@ -9495,19 +9574,17 @@ fn a_collapsed_file_stays_collapsed_when_the_problem_panel_is_hidden_and_shown()
         has_node(&outline, "Group \"a.txt\"") && problem_rows(&outline).is_empty(),
         "a.txt is listed and still collapsed after switching panels; outline:\n{outline}"
     );
-    toggle_the_bottom_panel_twice(&mut lapce);
+    toggle_the_right_panels_twice(&mut lapce);
     let outline = lapce.snapshot();
     assert!(
         has_node(&outline, "Group \"a.txt\"") && problem_rows(&outline).is_empty(),
-        "a.txt is listed and still collapsed after toggling the bottom panel; outline:\n{outline}"
+        "a.txt is listed and still collapsed after toggling the right panels; outline:\n{outline}"
     );
 }
 
-fn toggle_the_bottom_panel_twice(lapce: &mut Lapce) {
-    lapce.click_node("Button \"Toggle Bottom Panel\"");
-    lapce.settle();
-    lapce.click_node("Button \"Toggle Bottom Panel\"");
-    lapce.settle();
+fn toggle_the_right_panels_twice(lapce: &mut Lapce) {
+    lapce.toggle_right_panels();
+    lapce.toggle_right_panels();
 }
 
 fn a_scrolled_problem_section_keeps_its_offset_when_the_panel_is_hidden_and_shown() {
@@ -9532,7 +9609,7 @@ fn a_scrolled_problem_section_keeps_its_offset_when_the_panel_is_hidden_and_show
         scrolled.as_deref().is_some_and(|first| first != "error 00"),
         "scrolled down, the first row in view is {scrolled:?}; outline:\n{outline}"
     );
-    lapce.click_panel_switcher("Terminal");
+    lapce.click_panel_switcher("Search");
     lapce.settle();
     lapce.click_panel_switcher("Problems");
     lapce.settle();
@@ -9542,12 +9619,12 @@ fn a_scrolled_problem_section_keeps_its_offset_when_the_panel_is_hidden_and_show
         scrolled,
         "after switching panels; outline:\n{outline}"
     );
-    toggle_the_bottom_panel_twice(&mut lapce);
+    toggle_the_right_panels_twice(&mut lapce);
     let outline = lapce.snapshot();
     assert_eq!(
         first_row_in_view(&outline, "Errors"),
         scrolled,
-        "after toggling the bottom panel; outline:\n{outline}"
+        "after toggling the right panels; outline:\n{outline}"
     );
 }
 
@@ -9558,6 +9635,15 @@ pub struct WindowLayout {
     drag_areas_hidden: bool,
     drag_areas: Vec<floem::kurbo::Rect>,
     panel_space: floem::kurbo::Size,
+}
+
+/// [`resized_window_layout`] of a window that is `width` wide without the agent's column.
+pub fn resize_beside_agent(
+    lapce: &mut Lapce,
+    width: u32,
+    height: u32,
+) -> WindowLayout {
+    resized_window_layout(lapce, width + AGENT_WIDTH as u32, height)
 }
 
 /// Resizes Lapce's window to `width` by `height` physical pixels and reads its layout.
@@ -9990,7 +10076,7 @@ fn open_color_theme_list(lapce: &mut Lapce) -> (f64, f64) {
 
 fn settings_controls_fit_a_narrow_settings_list() {
     let mut lapce = Lapce::start(Fixture::new());
-    resized_window_layout(&mut lapce, NARROW.0, NARROW.1);
+    resize_beside_agent(&mut lapce, NARROW.0, NARROW.1);
     let ((x, _, w, _), nodes) = settings_list(&mut lapce);
     assert!(w < 400.0, "the list is under its 400 px cap: {w}");
     let (left, right) = (x + 50.0, x + w - 50.0);
@@ -10074,7 +10160,8 @@ fn the_wheel_scrolls_as_far_over_the_gutter_as_over_the_text() {
     open_confirmed(&mut lapce, "a.txt");
     lapce.settle();
     let outline = lapce.snapshot();
-    let editor = nodes(&outline).find(|n| n.starts_with("MultilineTextInput"));
+    let editor =
+        nodes(&outline).find(|n| n.starts_with("MultilineTextInput value="));
     let (left, top, _, _) = editor.and_then(bounds).unwrap();
     let over_text = wheel_scrolls(&mut lapce, left + 100.0, top + 80.0);
     assert_eq!(over_text, [80.0, -40.0], "two lines down and one up");
@@ -10103,7 +10190,7 @@ fn a_folded_diff() -> (Lapce, floem::kurbo::Rect) {
     let fixture = Fixture::new().file("changed.txt", &lines(&[]));
     let mut lapce =
         Lapce::start(fixture.git("main", &[("changed.txt", changed.as_str())]));
-    resized_window_layout(&mut lapce, 1200, 900);
+    resize_beside_agent(&mut lapce, 1200, 900);
     open_a_diff_editor(&mut lapce);
     let expand = "Label value=\"Expand Down\"";
     let outline =
@@ -10138,7 +10225,7 @@ fn a_diff_scrolls_as_far_as_the_lines_it_shows() {
 
 fn a_narrow_settings_list_does_not_scroll_sideways() {
     let mut lapce = Lapce::start(Fixture::new());
-    resized_window_layout(&mut lapce, NARROW.0, NARROW.1);
+    resize_beside_agent(&mut lapce, NARROW.0, NARROW.1);
     let ((x, y, w, h), before) = settings_list(&mut lapce);
     let first_x = |nodes: &[String]| bounds(&nodes[0]).unwrap().0;
     let (cx, cy) = (x + w / 2.0, y + h / 2.0);
@@ -10184,7 +10271,7 @@ fn settings_controls_keep_their_widths_where_they_fit() {
 
 fn an_open_settings_dropdown_list_is_as_wide_as_its_box() {
     let mut lapce = Lapce::start(Fixture::new());
-    resized_window_layout(&mut lapce, NARROW.0, NARROW.1);
+    resize_beside_agent(&mut lapce, NARROW.0, NARROW.1);
     settings_list(&mut lapce);
     let (list_left, list_right) = open_color_theme_list(&mut lapce);
     let outline = lapce.snapshot();
@@ -10363,7 +10450,7 @@ fn scroll_bar_handles_have_round_corners() {
     lapce.press_key("Escape", &[]);
     lapce.settle();
     // Until the window's size changes, a dropdown opens left of it.
-    resized_window_layout(&mut lapce, 1000, 700);
+    resize_beside_agent(&mut lapce, 1000, 700);
     lapce.run_command("Open Settings");
     lapce.settle();
     open_color_theme_list(&mut lapce);
@@ -11511,7 +11598,7 @@ fn a_message_wraps_a_long_path() {
         (title.unwrap(), text.and_then(bounds).unwrap());
     // It would have three lines if it were broken at its spaces and slashes alone.
     assert!(height > 4.0 * line, "too few lines in {height}");
-    assert!(x + width <= 800.0, "{x} and {width} in a window of 800");
+    assert!(x + width <= WINDOW.0, "{x} and {width} in the window");
 }
 
 fn a_file_that_was_not_there_and_was_made_since_is_asked_about() {
@@ -13054,8 +13141,8 @@ fn close_an_editor_tab_while_dragged(dragged: &str, onto: &str) {
     let from = lapce.node_bounds(&format!("Tab {dragged:?}"));
     let to = match onto {
         "a tab" => lapce.node_bounds("Tab \"a.txt\""),
-        "the editor's middle" => (550.0, 180.0, 0.0, 0.0),
-        _ => (780.0, 180.0, 0.0, 0.0),
+        "the editor's middle" => (550.0 + AGENT_WIDTH, 180.0, 0.0, 0.0),
+        _ => (780.0 + AGENT_WIDTH, 180.0, 0.0, 0.0),
     };
     drag_and(&mut lapce, from, to, 0.25, |lapce| {
         lapce.press_command_key("w", &[]);
@@ -13085,7 +13172,7 @@ fn close_an_editor_tab_while_dragged(dragged: &str, onto: &str) {
             cursor.set_offset(0, CursorAffinity::Backward, false, false)
         });
     });
-    lapce.click_at(700.0, 250.0);
+    lapce.click_at(700.0 + AGENT_WIDTH, 250.0);
     lapce.settle();
     lapce.type_text("end");
     lapce.settle();
@@ -13170,7 +13257,7 @@ fn a_file_dropped_over_an_editor_opens() {
     lapce.with_headless(move |lapce| {
         let window = lapce.app.windows()[0];
         // Over the text of a.txt.
-        let position = floem::kurbo::Point::new(500.0, 200.0);
+        let position = floem::kurbo::Point::new(500.0 + AGENT_WIDTH, 200.0);
         lapce.app.drop_files(window, position, [dropped]);
     });
     lapce.wait_for("the dropped file is open", |o| {
@@ -15722,7 +15809,7 @@ fn a_hover_is_asked_for_where_the_pointer_rests() {
             .collect()
     };
 
-    let (x, y, ..) = lapce.node_bounds("MultilineTextInput");
+    let (x, y, ..) = lapce.node_bounds("MultilineTextInput value=");
     // The default font size and line height.
     let over = |line: f64| (x + 60.0, y + 13.0 * 1.5 * (line + 0.5));
     let rest = |lapce: &mut Lapce, (x, y): (f64, f64), millis: u64| {
@@ -15772,7 +15859,7 @@ fn has_hover_box(outline: &str) -> bool {
 fn hover_over_the_text(lapce: &mut Lapce) {
     // Of the text, which can be scrolled.
     let (x, y, ..) = nodes(&lapce.snapshot())
-        .filter(|node| node.starts_with("MultilineTextInput"))
+        .filter(|node| node.starts_with("MultilineTextInput value="))
         .filter_map(bounds)
         .max_by(|a, b| a.0.total_cmp(&b.0))
         .unwrap();

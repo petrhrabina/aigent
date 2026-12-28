@@ -17,10 +17,11 @@ use rpc::{
 };
 
 use crate::{
-    driver::{Fixture, Lapce, bounds, has_node, nodes},
+    driver::{AGENT_WIDTH, Fixture, Lapce, WINDOW, bounds, has_node, nodes},
     tests::{
-        drag, hold, move_pointer, open_confirmed, read_first_tab, still_alive,
-        terminal_buttons, terminals, two_files, with_first_tab,
+        drag, hold, move_pointer, open_confirmed, read_first_tab,
+        resized_window_layout, still_alive, terminal_buttons, terminals, two_files,
+        with_first_tab,
     },
 };
 
@@ -32,12 +33,12 @@ fn move_panel(lapce: &mut Lapce, title: &str, place: PanelPosition) {
         .find(|node| node.starts_with(&button) && !node.contains(" value="))
         .and_then(bounds)
         .unwrap_or_else(|| panic!("no {button}; outline:\n{outline}"));
-    // Of the window of 800x600.
+    // Of the window's size at the start.
     let to = match place {
         PanelPosition::LeftTop => (150.0, 150.0),
         PanelPosition::LeftBottom => (150.0, 480.0),
-        PanelPosition::BottomLeft => (400.0, 450.0),
-        PanelPosition::BottomRight => (700.0, 450.0),
+        PanelPosition::BottomLeft => (400.0 + AGENT_WIDTH, 450.0),
+        PanelPosition::BottomRight => (700.0 + AGENT_WIDTH, 450.0),
         _ => panic!("the right container is hidden"),
     };
     drag(lapce, from, (to.0, to.1, 0.0, 0.0), 0.0);
@@ -468,7 +469,10 @@ pub fn a_restarted_run_ends_the_state_of_the_one_before() {
 
 pub fn every_panel_can_be_moved() {
     let mut lapce = Lapce::start(two_files());
-    lapce.settle();
+    // The right panels, which are 350 wide, leave the centre where it is.
+    let (width, height) = (WINDOW.0 as u32 + 350, WINDOW.1 as u32);
+    resized_window_layout(&mut lapce, width, height);
+    lapce.toggle_right_panels();
     for kind in [
         PanelKind::Terminal,
         PanelKind::Search,
