@@ -29,7 +29,7 @@ use tracing_subscriber::filter::Targets;
 /// The target of what the user does: a command, a click, a file that is opened.
 pub(super) const ACTION: &str = "aigent::action";
 /// The target of an error or a warning the user is shown.
-const SHOWN: &str = "aigent::shown";
+pub(super) const SHOWN: &str = "aigent::shown";
 /// The target of the panic hook.
 const PANIC: &str = "lapce::panic_hook";
 

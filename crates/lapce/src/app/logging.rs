@@ -197,6 +197,8 @@ fn log_file_targets() -> Targets {
         // One line for each call of a plugin, at INFO.
         .with_target("wasmtime", LevelFilter::WARN)
         .with_target("wiggle", LevelFilter::WARN)
+        // For the journal of errors alone: what is shown is logged where it comes from.
+        .with_target(errors::SHOWN, LevelFilter::OFF)
         // Where the ones without a value are.
         .with_target("tracing::span", LevelFilter::WARN)
         .with_default(LevelFilter::from_level(TraceLevel::INFO))
