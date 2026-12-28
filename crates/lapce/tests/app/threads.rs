@@ -199,8 +199,7 @@ pub fn what_the_agent_has_changed_is_shown_as_a_diff() {
     assert_eq!(diffs(&lapce), [[before.clone(), first.clone()]]);
     lapce.wait_for("its tab", |o| has_node(o, "Label value=\"a.rs (Diff)\""));
 
-    // After another edit, the first is shown as it was.
-    lapce.run_command("Toggle Agent Focus");
+    // After another edit, the first is shown as it was. The message still has the focus.
     prompt(&mut lapce, "+edit:a.rs");
     let was = first.clone();
     lapce.wait_until_app("the second edit", move |lapce| {

@@ -854,10 +854,12 @@ impl AppData {
                             && focused != Some(*view)
                     });
                 at_control.set(on_control);
+                // Text beside the input, selected to be copied. What is written is for the input.
+                let on_selection = focused.is_some_and(markdown_view::keeps_focus);
+                let stays = on_control || on_selection;
                 let pocket = !nothing_focused
-                    && (on_control || !on_previous && (input || outside_targets));
-                let keep =
-                    pocket && (on_control || !(changed && pocket_before.get()));
+                    && (stays || !on_previous && (input || outside_targets));
+                let keep = pocket && (stays || !(changed && pocket_before.get()));
                 pocket_before.set(keep);
                 if !keep && requested.get() != Some(target) {
                     requested.set(Some(target));
