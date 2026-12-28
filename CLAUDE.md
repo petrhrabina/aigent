@@ -2,6 +2,7 @@
 
 - Editor kódu s terminálem v Rustu, fork [lapce/lapce](https://github.com/lapce/lapce) (Apache 2.0). UI staví na [Floem](https://github.com/lapce/floem).
 - Kód je v `crates/`, binárka a UI testy v `crates/lapce`. Mapa crates a pravidla závislostí: [docs/crates.md](docs/crates.md).
+- Agent, workflows a stránky MDX dodává proces bridge z projektu Builders (`../builders`, `packages/bridge`). Protokol: [docs/bridge-protocol.md](docs/bridge-protocol.md). Změna protokolu mění obě strany a společné ukázky v `crates/bridge/fixtures`, ověří ji `task test:builders`.
 - Výchozí nastavení, klávesy a témata jsou v `defaults/`.
 - Příkazy vypíše `task`, aplikaci spustí `task run`.
 - Uživatel vidí jméno Aigent. V kódu zůstává Lapce: crate `lapce`, typy `Lapce…`, proměnné `LAPCE_*`, klíče barev `lapce.*`, složka `.lapce` v projektu a rozhraní pluginů.

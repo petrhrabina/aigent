@@ -27,11 +27,17 @@ Aigent is written in pure Rust, with a UI in [Floem](https://github.com/lapce/fl
 * Built-in terminal, so you can execute commands in your workspace, without leaving Aigent.
 * Tasks: the play button and the command `Run Task` list the tasks of your `Taskfile.yml` and run the chosen one in a terminal ([Task](https://taskfile.dev) has to be installed)
 * Agent panel: a chat with a coding agent that works in the open workspace, through the bridge of [Builders](https://github.com/petrhrabina/builders) ([docs/agent-panel.md](docs/agent-panel.md))
-* Markdown preview with Mermaid diagrams ([docs/markdown-preview.md](docs/markdown-preview.md))
+* Projects panel: the projects you work on and the threads of their agents, over the file explorer ([docs/projects.md](docs/projects.md))
+* Workflows panel: start, watch and stop the workflows of Builders ([docs/workflows-panel.md](docs/workflows-panel.md))
+* Pages: the MDX documents of a project shown live, with tables, trees and charts ([docs/pages.md](docs/pages.md))
+* Markdown preview with Mermaid diagrams and formulas ([docs/markdown-preview.md](docs/markdown-preview.md))
 
 ## Installation
 
 There are no releases yet. The [guide](docs/building-from-source.md) tells how to build Aigent from source.
+On macOS `task mac:install` builds `Aigent.app` and puts it in `/Applications`. A running Aigent stays the old version until you quit it with Cmd+Q.
+
+The agent, the workflows and the pages need the bridge of Builders. The section `[bridge]` of the settings names it: [docs/bridge-protocol.md](docs/bridge-protocol.md).
 
 On its first start Aigent copies the settings, plugins, themes and sessions of an installed Lapce to a folder of its own. Lapce's stay as they are.
 
