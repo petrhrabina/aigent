@@ -42,11 +42,18 @@ fn start_ready() -> Lapce {
     lapce
 }
 
+/// Whether the buttons under the message name these.
+fn runs_with(outline: &str, mode: &str, model: &str, effort: &str) -> bool {
+    has_node(outline, &format!("Button \"Mode: {mode}\""))
+        && has_node(outline, &format!("Button \"Model: {model}\""))
+        && has_node(outline, &format!("Button \"Effort: {effort}\""))
+}
+
 pub fn a_message_goes_over_the_bridge_and_is_answered() {
     let mut lapce = start_ready();
     let outline = lapce.snapshot();
     assert!(
-        has_node(&outline, "Label value=\"Ask · Opus · Medium\""),
+        runs_with(&outline, "Ask", "Opus", "Medium"),
         "what the thread runs with is under the message:\n{outline}"
     );
     prompt(&mut lapce, "hello there");
@@ -230,7 +237,7 @@ pub fn a_stored_thread_is_loaded_and_its_agent_starts_with_a_message() {
     prompt(&mut lapce, "go on");
     lapce.wait_for("the answer", |o| {
         says(o, "Agent message", "You said: go on")
-            && has_node(o, "Label value=\"Ask · Opus · Medium\"")
+            && runs_with(o, "Ask", "Opus", "Medium")
     });
     assert_eq!(starts(&lapce), 1);
 }
@@ -326,4 +333,61 @@ pub fn the_last_thread_and_the_unread_ones_are_there_again_after_a_restart() {
     lapce.wait_for("it is read now", |o| {
         has_node(o, "Group \"+until:go.txt unseen (idle)\"")
     });
+}
+
+pub fn what_a_thread_runs_with_is_chosen() {
+    let mut lapce = start_ready();
+    lapce.click_node("Button \"Mode: Ask\"");
+    lapce.wait_for("the modes", |o| {
+        has_node(o, "ListBox \"Mode\"")
+            && has_node(o, "Label value=\"Asks before edits and commands\"")
+    });
+    lapce.click_node("ListBoxOption \"Plan\"");
+    lapce.wait_for("the mode", |o| runs_with(o, "Plan", "Opus", "Medium"));
+
+    lapce.run_command("Agent: Change Model");
+    lapce.wait_for("the models", |o| has_node(o, "ListBox \"Model\""));
+    lapce.press_key("ArrowDown", &[]);
+    lapce.press_key("Enter", &[]);
+    lapce.wait_for("a model without efforts", |o| {
+        has_node(o, "Button \"Model: Haiku\"")
+            && !has_node(o, "Button \"Effort")
+            && !has_node(o, "ListBox")
+    });
+    assert_eq!(transcript(&lapce), [], "Enter has sent nothing");
+
+    prompt(&mut lapce, "+usage:85");
+    lapce.wait_for("the numbers of the context and of the account", |o| {
+        let context = "Context: 170,000 / 200,000 tokens (85%)";
+        has_node(o, &format!("ProgressIndicator \"{context}\""))
+            && has_node(o, "ProgressIndicator \"Weekly limit: 64%")
+    });
+}
+
+pub fn a_new_thread_has_the_account_of_the_last_one() {
+    let mut lapce = start_ready();
+    lapce.click_node("Button \"New Thread With Account\"");
+    lapce.click_node("ListBoxOption \"Claude Work\"");
+    lapce.wait_for("a thread of the other account", |o| {
+        has_node(o, "Label value=\"Claude Work\"")
+            && has_node(o, "Label value=\"Ready\"")
+            && has_node(o, "ProgressIndicator \"Monthly spend limit: 50%")
+    });
+    prompt(&mut lapce, "hello");
+    lapce.wait_for("the answer", |o| {
+        says(o, "Agent message", "You said: hello")
+    });
+    lapce.run_command("Agent: New Thread");
+    lapce.wait_for("the next one has it too", |o| {
+        has_node(o, "Label value=\"New Thread\"")
+            && has_node(o, "Label value=\"Claude Work\"")
+            && has_node(o, "Label value=\"Ready\"")
+    });
+    let accounts: Vec<_> = stored(&lapce)
+        .threads
+        .into_iter()
+        .map(|thread| thread.profile)
+        .collect();
+    let work = Some("work".to_string());
+    assert_eq!(accounts, [None, work.clone(), work]);
 }

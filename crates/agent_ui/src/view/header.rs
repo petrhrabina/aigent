@@ -1,18 +1,20 @@
 //! The header of the panel: what the shown thread is and does.
 
-use acp::UsageUpdate;
 use bridge::agent::ThreadStatus;
 use floem::{
     IntoView, ParentView,
-    reactive::{SignalGet, SignalWith},
+    reactive::SignalGet,
     views::{Button, Decorators, Empty, Label, Stack},
 };
 
 use super::{
     context::Cx,
-    parts::{ButtonKind, button_style, text_button},
+    parts::{ButtonKind, button_style, dim_label, text_button},
 };
-use crate::thread::{ThreadData, ThreadPhase};
+use crate::{
+    setup::Picker,
+    thread::{ThreadData, ThreadPhase},
+};
 
 /// The state of the thread as shown in the header. Reactive.
 fn status_text(thread: &ThreadData) -> &'static str {
@@ -27,33 +29,6 @@ fn status_text(thread: &ThreadData) -> &'static str {
         ThreadPhase::Open if thread.is_working() => "Working…",
         ThreadPhase::Open if thread.status.get() == ThreadStatus::Failed => "Failed",
         ThreadPhase::Open => "Ready",
-    }
-}
-
-fn short_count(tokens: u64) -> String {
-    if tokens >= 1_000_000 {
-        format!("{:.1}M", tokens as f64 / 1_000_000.0)
-    } else if tokens >= 1_000 {
-        format!("{}k", tokens / 1_000)
-    } else {
-        tokens.to_string()
-    }
-}
-
-/// Percentage of the context window in use, when the size is known.
-fn usage_percent(usage: &UsageUpdate) -> Option<u64> {
-    (usage.size > 0).then(|| usage.used.saturating_mul(100) / usage.size)
-}
-
-/// Compact text of the context usage, for example `12k / 200k (6%)`.
-pub(crate) fn usage_text(usage: &UsageUpdate) -> String {
-    match usage_percent(usage) {
-        Some(percent) => format!(
-            "{} / {} ({percent}%)",
-            short_count(usage.used),
-            short_count(usage.size)
-        ),
-        None => format!("{} tokens", short_count(usage.used)),
     }
 }
 
@@ -104,28 +79,26 @@ pub(crate) fn header(cx: &Cx) -> impl IntoView + use<> {
                 .flex_shrink(0.0)
         })
     };
-    let usage = {
+    let account = {
+        let data = cx.data.clone();
         let theme = theme.clone();
-        Label::new(move || {
-            let usage = active.get().usage;
-            usage
-                .with(|usage| usage.as_ref().map(usage_text))
-                .unwrap_or_default()
-        })
-        .style(move |s| {
-            let theme = theme();
-            let usage = active.get().usage;
-            let percent = usage.with(|usage| usage.as_ref().and_then(usage_percent));
-            let color = match percent {
-                Some(percent) if percent >= 100 => theme.error,
-                Some(percent) if percent >= 80 => theme.warning,
-                _ => theme.dim_text,
-            };
-            s.color(color)
-                .font_size(theme.small_font_size)
-                .selectable(false)
-                .apply_if(usage.with(Option::is_none), |s| s.hide())
-        })
+        let account = {
+            let data = data.clone();
+            move || data.account_name()
+        };
+        // Of one account there is nothing to say.
+        Stack::horizontal()
+            .children_from(account, move |name| {
+                let label = |name| {
+                    dim_label(name, &theme)
+                        .style(|s| s.text_ellipsis().selectable(false))
+                };
+                Vec::from_iter(name.map(label))
+            })
+            .style(move |s| {
+                s.min_width(0.0)
+                    .apply_if(data.account_name().is_none(), |s| s.hide())
+            })
     };
     let new_thread = {
         let data = cx.data.clone();
@@ -138,14 +111,44 @@ pub(crate) fn header(cx: &Cx) -> impl IntoView + use<> {
         )
         .style(|s| s.flex_shrink(0.0))
     };
+    let new_thread_of = {
+        let data = cx.data.clone();
+        let picking = data.setup.picking;
+        let is_open = move || {
+            picking
+                .get()
+                .is_some_and(|picking| picking.what == Picker::Profile)
+        };
+        let has_accounts = {
+            let data = data.clone();
+            move || data.account_name().is_some()
+        };
+        let theme = theme.clone();
+        Button::new()
+            .children(Label::new("▾"))
+            .semantics(move |node| {
+                node.set_label("New Thread With Account");
+                node.set_expanded(is_open());
+            })
+            .on_click(move |_| data.toggle_picker(Picker::Profile))
+            .style(move |s| {
+                button_style(s, &theme(), ButtonKind::Plain, false)
+                    .padding_horiz(6.0)
+                    .flex_shrink(0.0)
+                    .apply_if(!has_accounts(), |s| s.hide())
+            })
+    };
+    let new_buttons = Stack::horizontal()
+        .children((new_thread, new_thread_of))
+        .style(|s| s.flex_row().gap(2.0).flex_shrink(0.0));
 
     Stack::horizontal()
         .children((
             title,
+            account,
             status,
             Empty::new().style(|s| s.flex_grow(1.0)),
-            usage,
-            new_thread,
+            new_buttons,
         ))
         .style(move |s| {
             let theme = theme();

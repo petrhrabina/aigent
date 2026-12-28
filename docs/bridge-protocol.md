@@ -109,6 +109,7 @@ Notifications from the bridge:
   first `agent/prompt` or `agent/configure`, and its options, which are not known before, come as
   `agent/options`. A bridge that does not know the parameter starts the agent and has `options` in
   the answer; Aigent takes both.
+- `agent/configure` without a setting only starts the agent and tells its options.
 - An `agent/prompt` is echoed: each of its blocks comes back as a `user_message_chunk` with the
   `_meta.messageId` of the message, before anything else of the turn.
 - `_meta` of a tool call has `toolName`, the name the agent knows the tool by (`Bash`, `Edit`). That

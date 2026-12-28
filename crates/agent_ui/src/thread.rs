@@ -24,6 +24,7 @@ use floem::reactive::{RwSignal, Scope, SignalGet, SignalUpdate, SignalWith};
 
 use crate::{
     question::{QuestionData, QuestionState},
+    setup::Chosen,
     transcript::{
         EntryId, EntryKind, EntrySnapshot, Log, PermissionRequest, PermissionState,
         Speaker, ToolCallEntry, UserEntry,
@@ -112,7 +113,7 @@ pub struct ThreadData {
     /// The folder of its project.
     pub(crate) cwd: Rc<Path>,
     /// It was there before this panel.
-    is_stored: bool,
+    pub(crate) is_stored: bool,
     /// What the bridge calls it; `None` until it knows it.
     pub id: RwSignal<Option<SessionId>>,
     /// Its title, once it has one.
@@ -130,6 +131,16 @@ pub struct ThreadData {
     pub usage: RwSignal<Option<UsageUpdate>>,
     /// What it runs with and could, known once its agent was started.
     pub options: RwSignal<Option<Options>>,
+    /// Its agent runs and knows what it is told, as far as the panel knows.
+    pub(crate) runs: RwSignal<bool>,
+    /// The account it runs on; `None` is the default one of the bridge.
+    pub(crate) profile: RwSignal<Option<String>>,
+    /// What the user chose and the agent does not know yet.
+    pub(crate) wanted: RwSignal<Chosen>,
+    /// What the user chose since the thread was opened: a new agent has to be told again.
+    pub(crate) chosen: RwSignal<Chosen>,
+    /// The options are wanted as soon as it is open, which starts its agent.
+    pub(crate) wants_options: RwSignal<bool>,
     /// What waits for the user, the oldest first, by what it is answered by.
     pub(crate) asked: RwSignal<Vec<(u64, Asked)>>,
     /// The message that is being written, while another thread is shown.
@@ -179,6 +190,11 @@ impl ThreadData {
             log: Log::new(scope, coalesce),
             usage: scope.create_rw_signal(None),
             options: scope.create_rw_signal(None),
+            runs: scope.create_rw_signal(false),
+            profile: scope.create_rw_signal(None),
+            wanted: scope.create_rw_signal(Chosen::default()),
+            chosen: scope.create_rw_signal(Chosen::default()),
+            wants_options: scope.create_rw_signal(false),
             asked: scope.create_rw_signal(Vec::new()),
             draft: scope.create_rw_signal(String::new()),
             place: scope.create_rw_signal(ScrollPlace::End),
@@ -262,10 +278,7 @@ impl ThreadData {
         };
         self.log.end_history(result.is_ok());
         match result {
-            Ok(options) => {
-                if options.is_some() {
-                    self.options.set(options);
-                }
+            Ok(_) => {
                 self.phase.set(ThreadPhase::Open);
                 waiting
             }
@@ -292,10 +305,46 @@ impl ThreadData {
         self.end_turn();
         if self.phase.get_untracked() == ThreadPhase::Open {
             self.status.set(ThreadStatus::Failed);
+            self.runs.set(false);
+            self.wants_again();
             self.phase.set(ThreadPhase::Lost {
                 message: message.to_string(),
             });
         }
+    }
+
+    /// The bridge does not have it open any more: the next message opens it again.
+    pub(crate) fn reopens(&self) {
+        self.wants_again();
+        self.runs.set(false);
+        self.options.set(None);
+        self.phase.set(ThreadPhase::Stored);
+    }
+
+    /// The next agent has to be told what the user chose for this one.
+    fn wants_again(&self) {
+        let again = self.options.with_untracked(|options| {
+            let options = options.as_ref()?;
+            Some(self.chosen.with_untracked(|chosen| chosen.as_in(options)))
+        });
+        let Some(mut again) = again else {
+            return;
+        };
+        self.wanted.update(|wanted| {
+            if wanted.model.is_some() {
+                again.effort = None;
+            }
+            *wanted = Chosen {
+                mode: wanted.mode.take().or(again.mode),
+                model: wanted.model.take().or(again.model),
+                effort: wanted.effort.take().or(again.effort),
+            };
+        });
+    }
+
+    /// Tells in the transcript that something the user wanted was not done.
+    pub(crate) fn failed(&self, message: String) {
+        self.log.push(EntryKind::Error(message));
     }
 
     // -- turns ---------------------------------------------------------------

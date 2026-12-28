@@ -14,9 +14,9 @@ use std::{
 
 use agent_ui::{
     AcpBackend, AgentBackend, AgentEvent, AgentPanelData, AgentPanelOptions,
-    AgentRequest, ThreadBackend,
+    AgentRequest, AgentStore, ThreadBackend,
 };
-use app_types::session::{AgentThreadsChange, LastThread};
+use app_types::session::{AgentInfo, AgentThreadsChange, LastThread};
 use bridge::Event;
 use command::{CommandExecuted, CommandKind, LapceCommand};
 use common::CommonData;
@@ -28,9 +28,30 @@ use floem::{
 };
 use floem_rope::Rope;
 use keypress::{KeyPressFocus, condition::Condition};
-use language::{command::EditCommand, mode::Mode, selection::Selection};
+use language::{
+    command::{EditCommand, MoveCommand},
+    mode::Mode,
+    selection::Selection,
+};
 
 use crate::bridge::BridgeData;
+
+/// Keeps what the user chose in the panel in the app's database.
+#[derive(Debug)]
+struct Store;
+
+impl AgentStore for Store {
+    fn profile(&self) -> Option<String> {
+        let info = LapceDb::global().agent_info();
+        db::stored("the state of the agent", info)?.profile
+    }
+
+    fn save_profile(&self, id: &str) {
+        LapceDb::global().save_agent_info(AgentInfo {
+            profile: Some(id.to_string()),
+        });
+    }
+}
 
 /// The Agent panel's state: the conversation and the editor the message is written in.
 #[derive(Clone, Debug)]
@@ -91,8 +112,11 @@ impl AgentData {
             Some(acp) => Rc::new(acp.clone()),
             None => Rc::new(bridge.clone()),
         };
-        let panel =
-            AgentPanelData::new(cx, backend, AgentPanelOptions::new(&folder));
+        let options = AgentPanelOptions {
+            store: Some(Rc::new(Store)),
+            ..AgentPanelOptions::new(&folder)
+        };
+        let panel = AgentPanelData::new(cx, backend, options);
         // The sessions of an ACP agent end with it.
         if uses_bridge {
             keep_between_sessions(cx, &panel, folder);
@@ -218,6 +242,13 @@ impl KeyPressFocus for AgentData {
             }
             // Escape stops the turn that runs; with none it is the editor's, as elsewhere.
             CommandKind::Edit(EditCommand::NormalMode) if self.panel.on_escape() => {
+                CommandExecuted::Yes
+            }
+            // The choices that are shown take the arrows.
+            CommandKind::Move(MoveCommand::Up) if self.panel.on_move(false) => {
+                CommandExecuted::Yes
+            }
+            CommandKind::Move(MoveCommand::Down) if self.panel.on_move(true) => {
                 CommandExecuted::Yes
             }
             CommandKind::Edit(_)

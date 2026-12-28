@@ -186,6 +186,14 @@ pub const ALL: &[Test] = &[
         workflows::a_project_without_workflows_has_no_panel,
     ),
     Test::headless_only(
+        "threads_what_a_thread_runs_with_is_chosen",
+        threads::what_a_thread_runs_with_is_chosen,
+    ),
+    Test::headless_only(
+        "threads_a_new_thread_has_the_account_of_the_last_one",
+        threads::a_new_thread_has_the_account_of_the_last_one,
+    ),
+    Test::headless_only(
         "a_terminal_goes_on_where_its_panel_is_moved_to",
         terminal::a_terminal_goes_on_where_its_panel_is_moved_to,
     ),

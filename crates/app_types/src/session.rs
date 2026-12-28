@@ -98,6 +98,14 @@ pub enum AgentThreadsChange {
     },
 }
 
+/// What the Agent panel keeps for all workspaces.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentInfo {
+    /// The account of new conversations.
+    pub profile: Option<String>,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct WorkspaceInfo {
     pub split: SplitInfo,
