@@ -15,5 +15,8 @@ floem    = { workspace = true }
 # to floem; the decoders are those floem already enables.
 image    = { version = "0.25.1", default-features = false }
 markdown = { workspace = true }
+math     = { workspace = true }
 mermaid  = { workspace = true }
 tracing  = { workspace = true }
+# The type of the pictures floem draws, so it has to be the version floem has.
+usvg     = { version = "0.46.0" }

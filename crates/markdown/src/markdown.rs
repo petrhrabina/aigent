@@ -11,6 +11,8 @@
 //!
 //! The crate is a pure library: no UI, no I/O.
 
+mod code_info;
+mod front_matter;
 mod html;
 mod link;
 mod model;
@@ -27,8 +29,8 @@ pub(crate) use model::plain_text;
 pub use model::{
     AlertKind, Aligned, Alignment, Block, BlockKind, BlockQuote, CodeBlock, Details,
     FootnoteDefinition, Heading, Image, Inline, Length, Link, List, ListItem,
-    MermaidDiagram, Metadata, MetadataKind, SourceSpan, Table, TableCell, TableRow,
-    TextStyle,
+    MermaidDiagram, Metadata, MetadataEntry, MetadataKind, MetadataValue,
+    PlacedCell, SourceSpan, Table, TableCell, TableRow, TextStyle, place_cells,
 };
 
 use parser::LineIndex;

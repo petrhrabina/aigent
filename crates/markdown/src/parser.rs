@@ -8,12 +8,14 @@ use pulldown_cmark::{
 };
 
 use crate::{
+    code_info::{CodeInfo, code_info},
+    front_matter,
     html::{self, Element, OpenTag, Token},
     model::{
         AlertKind, Aligned, Alignment, Block, BlockKind, BlockQuote, CodeBlock,
         Details, FootnoteDefinition, Heading, Image, Inline, Link, List, ListItem,
         MermaidDiagram, Metadata, MetadataKind, SourceSpan, Table, TableCell,
-        TableRow, TextStyle, plain_text,
+        TableRow, TextStyle, place_cells, plain_text,
     },
 };
 
@@ -148,6 +150,8 @@ enum FrameKind {
     HtmlCell {
         header: bool,
         align: Alignment,
+        col_span: usize,
+        row_span: usize,
     },
     Caption,
 }
@@ -299,6 +303,15 @@ impl Builder<'_> {
             start_line: self.lines.line_of(start),
             end_line: self.lines.line_of(last_byte),
         }
+    }
+
+    /// What is written after the fence of the code block at `start`. The parser
+    /// gives it without the backslashes, which tell the end of a file name.
+    fn info_string(&self, start: usize) -> String {
+        let line = self.source.get(start..).unwrap_or_default();
+        let line = line.lines().next().unwrap_or_default().trim_start();
+        let fence = if line.starts_with('~') { '~' } else { '`' };
+        line.trim_start_matches(fence).trim().to_string()
     }
 
     fn top(&mut self) -> &mut Frame {
@@ -457,7 +470,7 @@ impl Builder<'_> {
             Tag::BlockQuote(kind) => FrameKind::BlockQuote(kind.map(alert_kind)),
             Tag::CodeBlock(kind) => FrameKind::CodeBlock {
                 info: match kind {
-                    CodeBlockKind::Fenced(info) => Some(info.into_string()),
+                    CodeBlockKind::Fenced(_) => Some(self.info_string(range.start)),
                     CodeBlockKind::Indented => None,
                 },
             },
@@ -662,6 +675,7 @@ impl Builder<'_> {
             FrameKind::Metadata(kind) => self.add_block(
                 BlockKind::Metadata(Metadata {
                     kind,
+                    entries: front_matter::entries(kind, &frame.text),
                     text: frame.text,
                 }),
                 &range,
@@ -691,9 +705,8 @@ impl Builder<'_> {
             FrameKind::TableCell => {
                 let cell = TableCell {
                     content: frame.inlines,
-                    blocks: Vec::new(),
-                    alignment: Alignment::None,
                     span: self.span(&range),
+                    ..TableCell::default()
                 };
                 self.top().cells.push(cell);
             }
@@ -781,11 +794,13 @@ impl Builder<'_> {
                 self.flush_inlines();
                 self.top().blocks.extend(frame.blocks);
                 let header = frame.header.unwrap_or_default();
-                let columns = std::iter::once(&header)
-                    .chain(&frame.rows)
-                    .map(|row| row.cells.len())
-                    .max()
-                    .unwrap_or_default();
+                // A column only the end of a wide cell reaches is not shown.
+                let columns =
+                    place_cells(std::iter::once(&header).chain(&frame.rows))
+                        .iter()
+                        .map(|placed| placed.column + 1)
+                        .max()
+                        .unwrap_or_default();
                 if columns > 0 {
                     self.add_block(
                         BlockKind::Table(Table {
@@ -813,7 +828,12 @@ impl Builder<'_> {
                     table.rows.push(row);
                 }
             }
-            FrameKind::HtmlCell { header, align } => {
+            FrameKind::HtmlCell {
+                header,
+                align,
+                col_span,
+                row_span,
+            } => {
                 let mut blocks = frame.blocks;
                 let content = match blocks.as_mut_slice() {
                     [
@@ -831,6 +851,9 @@ impl Builder<'_> {
                     content,
                     blocks,
                     alignment: align,
+                    header,
+                    col_span,
+                    row_span,
                     span: self.span(&range),
                 };
                 let row = self.top();
@@ -879,6 +902,8 @@ impl Builder<'_> {
                     FrameKind::HtmlCell {
                         header: false,
                         align: Alignment::None,
+                        col_span: 1,
+                        row_span: 1,
                     },
                     "td",
                 ),
@@ -1287,6 +1312,8 @@ impl Builder<'_> {
                 FrameKind::HtmlCell {
                     header,
                     align: tag.alignment(),
+                    col_span: tag.cell_span("colspan"),
+                    row_span: tag.cell_span("rowspan"),
                 }
             }
             _ => FrameKind::Caption,
@@ -1493,41 +1520,28 @@ fn paragraph_block(inlines: Vec<Inline>, span: SourceSpan) -> Block {
 }
 
 fn code_block(info: Option<String>, text: String) -> BlockKind {
-    let Some(info) = info else {
-        return BlockKind::CodeBlock(CodeBlock {
-            fenced: false,
-            language: None,
-            attributes: String::new(),
-            text,
-        });
-    };
-    let (language, attributes) = split_info_string(&info);
-    if language.is_some_and(|language| language.eq_ignore_ascii_case("mermaid")) {
+    let fenced = info.is_some();
+    let CodeInfo {
+        language,
+        attributes,
+        file_name,
+        highlighted,
+    } = info.as_deref().map(code_info).unwrap_or_default();
+    let is_mermaid = |language: &str| language.eq_ignore_ascii_case("mermaid");
+    if language.as_deref().is_some_and(is_mermaid) {
         return BlockKind::Mermaid(MermaidDiagram {
             source: text,
-            attributes: attributes.to_string(),
+            attributes,
         });
     }
     BlockKind::CodeBlock(CodeBlock {
-        fenced: true,
-        language: language.map(str::to_string),
-        attributes: attributes.to_string(),
+        fenced,
+        language,
+        file_name,
+        highlighted,
+        attributes,
         text,
     })
-}
-
-/// Splits a fenced code block info string into the language tag and the rest.
-///
-/// The tag ends at the first whitespace, comma or opening brace, which covers
-/// `rust`, `rust,ignore`, `mermaid {theme: dark}` and `js title="x"`.
-pub(crate) fn split_info_string(info: &str) -> (Option<&str>, &str) {
-    let info = info.trim();
-    let end = info
-        .find(|c: char| c.is_whitespace() || c == ',' || c == '{')
-        .unwrap_or(info.len());
-    let (language, rest) = info.split_at(end);
-    let rest = rest.strip_prefix(',').unwrap_or(rest).trim();
-    ((!language.is_empty()).then_some(language), rest)
 }
 
 fn non_empty(text: String) -> Option<String> {

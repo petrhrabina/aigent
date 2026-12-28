@@ -13,6 +13,9 @@ use pulldown_cmark::{Event, Parser};
 
 use crate::model::{Alignment, Length, TextStyle};
 
+/// The most rows or columns a table cell can take.
+const MAX_CELL_SPAN: usize = 1000;
+
 /// An opening tag.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct OpenTag {
@@ -51,6 +54,18 @@ impl OpenTag {
             }
             Some(align) if align == "right" => Alignment::Right,
             _ => Alignment::None,
+        }
+    }
+
+    /// The `colspan` or `rowspan` of a table cell. 0 is how HTML writes "all that
+    /// is left" of the rows.
+    pub(crate) fn cell_span(&self, name: &str) -> usize {
+        let value = self.attribute(name).unwrap_or_default().trim_start();
+        let digits = span_of(value, |c| c.is_ascii_digit());
+        match value[..digits].parse() {
+            Ok(0) if name == "rowspan" => MAX_CELL_SPAN,
+            Ok(span) => usize::clamp(span, 1, MAX_CELL_SPAN),
+            Err(_) => 1,
         }
     }
 

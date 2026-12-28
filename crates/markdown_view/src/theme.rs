@@ -54,7 +54,8 @@ pub struct MarkdownTheme {
     pub dim_text: Color,
     /// Colour of headings.
     pub heading: Color,
-    /// Colour of links and footnote references.
+    /// Colour of links and footnote references, and behind highlighted lines
+    /// of code.
     pub link: Color,
     /// Colour of text in code blocks and inline code.
     pub code_text: Color,
