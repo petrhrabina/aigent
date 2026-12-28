@@ -18,6 +18,10 @@ pub const ALL: &[Test] = &[
         layout::the_window_starts_with_the_files_the_agent_and_the_editors_over_a_terminal,
     ),
     Test::headless_only(
+        "layout_messages_leave_the_buttons_of_the_right_panels_free",
+        layout::messages_leave_the_buttons_of_the_right_panels_free,
+    ),
+    Test::headless_only(
         "layout_the_agents_column_is_resized_by_its_edge_between_its_bounds",
         layout::the_agents_column_is_resized_by_its_edge_between_its_bounds,
     ),
@@ -11986,7 +11990,7 @@ fn a_double_click_on_the_terminals_header_maximizes_the_panel() {
 }
 
 /// Shows `texts` as messages, in order.
-fn show_messages(lapce: &mut Lapce, texts: &'static [&'static str]) {
+pub fn show_messages(lapce: &mut Lapce, texts: &'static [&'static str]) {
     with_first_tab(lapce, move |tab| {
         for text in texts {
             tab.common.show_error("Said", text.to_string());
