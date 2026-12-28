@@ -285,18 +285,23 @@ tasks:
           FILE: '{{.MAC_DIR}}/Aigent.dmg'
 
   mac:install:
-    desc: 'Rychleji sestaví Aigent.dmg pro tento Mac a otevře ho: task mac:install [UNIVERSAL=true]'
+    desc: Sestaví Aigent.app a nainstaluje ho do /Applications
     summary: |
+      Nahradí verzi, která v /Applications už je. Spuštěný Aigent běží dál ve staré verzi, dokud ho nezavřeš.
       Profil release-local (thin LTO) se linkuje rychleji než release-lto, který používá mac:dmg pro vydání.
       Plně optimalizovaný build: task mac:install MAC_PROFILE=release-lto
     platforms: [darwin]
     vars:
       MAC_PROFILE: '{{.MAC_PROFILE | default "release-local"}}'
-      MAC_DIR: target/{{.MAC_PROFILE}}/macos
+      INSTALLED: /Applications/Aigent.app
     cmds:
-      - task: mac:dmg
+      - task: mac:app
         vars: *mac-profile
-      - open {{.MAC_DIR}}/Aigent.dmg
+      # Nejdřív celá kopie vedle, aby po přerušení zůstala funkční stará verze.
+      - rm -rf {{.INSTALLED}}.new
+      - ditto target/{{.MAC_PROFILE}}/macos/Aigent.app {{.INSTALLED}}.new
+      - rm -rf {{.INSTALLED}}
+      - mv {{.INSTALLED}}.new {{.INSTALLED}}
 
   mac:sign:
     internal: true
