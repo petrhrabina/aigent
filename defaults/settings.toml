@@ -3,7 +3,6 @@
 [core]
 color-theme = "One Dark"
 icon-theme = "Aigent Codicons"
-custom-titlebar = true
 file-explorer-double-click = false
 auto-reload-plugin = false
 shortcuts-by-position = false
@@ -73,7 +72,6 @@ line-height = 0
 
 [terminal.default-profile]
 macos = "default"
-linux = "default"
 
 [terminal.profiles]
 default = {}

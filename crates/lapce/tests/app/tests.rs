@@ -787,16 +787,12 @@ pub const ALL: &[Test] = &[
         a_finished_server_message_that_is_not_json_fails_the_test,
     ),
     Test::headless_only(
-        "at_ui_scale_1_2_the_window_edges_and_panel_space_fit_the_window",
-        at_ui_scale_1_2_the_window_edges_and_panel_space_fit_the_window,
+        "at_ui_scale_1_2_the_panel_space_fits_the_window",
+        at_ui_scale_1_2_the_panel_space_fits_the_window,
     ),
     Test::headless_only(
-        "at_ui_scale_1_the_window_edges_and_panel_space_fit_the_window",
-        at_ui_scale_1_the_window_edges_and_panel_space_fit_the_window,
-    ),
-    Test::headless_only(
-        "with_the_custom_titlebar_off_the_drag_areas_stay_hidden_and_the_panel_space_fits_the_window",
-        with_the_custom_titlebar_off_the_drag_areas_stay_hidden_and_the_panel_space_fits_the_window,
+        "at_ui_scale_1_the_panel_space_fits_the_window",
+        at_ui_scale_1_the_panel_space_fits_the_window,
     ),
     Test::headless_only(
         "a_ui_scale_change_with_no_resize_moves_the_panel_space_to_the_window",
@@ -1331,11 +1327,6 @@ pub const ALL: &[Test] = &[
         "quitting_and_starting_again_reopens_the_file",
         quitting_and_starting_again_reopens_the_file,
     ),
-    #[cfg(all(feature = "automation", not(target_os = "macos")))]
-    Test::window_only(
-        "closing_the_last_window_and_starting_again_reopens_the_file",
-        closing_the_last_window_and_starting_again_reopens_the_file,
-    ),
     Test::both(
         "editor_tabs_are_named_selected_and_marked_preview_and_modified",
         editor_tabs_are_named_selected_and_marked_preview_and_modified,
@@ -1560,8 +1551,8 @@ pub const ALL: &[Test] = &[
         a_request_right_after_the_start_finds_the_workspace,
     ),
     Test::both(
-        "the_palette_shows_command_keys_as_this_os_labels_them",
-        the_palette_shows_command_keys_as_this_os_labels_them,
+        "the_palette_shows_command_keys_as_macos_labels_them",
+        the_palette_shows_command_keys_as_macos_labels_them,
     ),
     Test::both(
         "a_scripted_servers_diagnostics_reach_the_status_bar_and_a_change_clears_them",
@@ -2392,11 +2383,6 @@ pub const ALL: &[Test] = &[
         "under_automation_a_crash_shows_no_notice",
         under_automation_a_crash_shows_no_notice,
     ),
-    #[cfg(all(unix, not(target_os = "macos")))]
-    Test::headless_only(
-        "a_crash_notice_goes_to_notify_send",
-        a_crash_notice_goes_to_notify_send,
-    ),
     Test::headless_only(
         "a_file_in_a_linked_workspace_takes_another_programs_text",
         a_file_in_a_linked_workspace_takes_another_programs_text,
@@ -2834,12 +2820,8 @@ fn a_file_emptied_and_then_written_by_another_program_is_one_change() {
         })
     };
     // A machine that stalls between the steps makes them two changes, and the try is void.
-    let (start, held): (_, &[&str]) = match cfg!(target_os = "macos") {
-        true => ("ArrowUp", &["meta"]),
-        false => ("Home", &["ctrl"]),
-    };
     for n in 0.. {
-        lapce.press_key(start, held);
+        lapce.press_key("ArrowUp", &["meta"]);
         lapce.press_key("ArrowRight", &[]);
         lapce.press_key("ArrowRight", &[]);
         lapce.settle();
@@ -3116,7 +3098,7 @@ pub fn open_confirmed(lapce: &mut Lapce, name: &str) {
     lapce.run_command("Go to Location");
 }
 
-/// Closes the focused editor tab child, as the user's Cmd/Ctrl+W does.
+/// Closes the focused editor tab child, as the user's Cmd+W does.
 fn close_focused_editor(lapce: &mut Lapce) {
     lapce.focus_editor();
     lapce.press_command_key("w", &[]);
@@ -3387,17 +3369,14 @@ fn opening_another_folder_in_the_window_tab_raises_no_diagnostic() {
 
 #[cfg(feature = "automation")]
 fn closing_one_of_two_windows_raises_no_diagnostic_and_leaves_the_other_working() {
-    // The palette ranks Close Current Window Tab first for any query that matches Close Window.
-    let fixture = two_files()
-        .keymaps("[[keymaps]]\ncommand = \"close_window\"\nkey = \"Ctrl+Alt+F4\"\n");
-    let mut lapce = Lapce::start(fixture);
+    let mut lapce = Lapce::start(two_files());
     open_confirmed(&mut lapce, "a.txt");
     let first = lapce.windows();
     lapce.run_command("New Window");
     let both = lapce.wait_for_windows(2);
     let new = both.iter().copied().find(|w| !first.contains(w)).unwrap();
     lapce.switch_to_window(new);
-    lapce.press_key_closing_window("F4", &["ctrl", "alt"]);
+    lapce.press_key_closing_window("w", &["meta", "shift"]);
     assert_eq!(lapce.wait_for_windows(1), first, "the first window is left");
     lapce.switch_to_window(first[0]);
     palette_still_works(&mut lapce);
@@ -7072,20 +7051,6 @@ fn quitting_and_starting_again_reopens_the_file() {
     a_txt_is_open_again(fixture, open);
 }
 
-// On macOS closing the last window leaves Lapce running.
-#[cfg(all(feature = "automation", not(target_os = "macos")))]
-fn closing_the_last_window_and_starting_again_reopens_the_file() {
-    let fixture = Fixture::new()
-        .file("a.txt", "alpha\n")
-        .keymaps("[[keymaps]]\ncommand = \"close_window\"\nkey = \"Ctrl+Alt+F4\"\n");
-    let mut lapce = Lapce::start(fixture.clone());
-    open_confirmed(&mut lapce, "a.txt");
-    let open = count_nodes(&lapce.snapshot(), "Label value=\"a.txt\"");
-    lapce.close_the_last_window_by_key("F4", &["ctrl", "alt"]);
-    drop(lapce);
-    a_txt_is_open_again(fixture, open);
-}
-
 /// Clicks the first node starting with `role_and_name` by its accessibility action.
 #[track_caller]
 fn activate(lapce: &mut Lapce, role_and_name: &str) {
@@ -7373,11 +7338,7 @@ fn the_keyboard_shortcuts_rows_are_named_and_hold_their_key_labels() {
         has_node(&outline, search),
         "no search box; outline:\n{outline}"
     );
-    let label = if cfg!(target_os = "macos") {
-        "⇧⌘P"
-    } else {
-        "Ctrl+Shift+P"
-    };
+    let label = "⇧⌘P";
     let palette_rows: Vec<&str> = nodes(&outline)
         .filter(|node| node.starts_with("ListItem \"Command Palette\""))
         .collect();
@@ -8463,31 +8424,24 @@ fn ctrl_and_the_middle_button_bound_in_a_keymap_runs_its_command_only_with_ctrl(
 }
 
 fn command_shift_7_on_a_german_layout_toggles_a_line_comment() {
-    // The host's keymaps decide the binding: toggle_line_comment is meta+/ on macOS, ctrl+/
-    // elsewhere.
-    let (os, command) = if cfg!(target_os = "macos") {
-        ("macos", "meta")
-    } else {
-        ("linux", "ctrl")
-    };
     let mut lapce = Lapce::start(Fixture::new().file("a.rs", "fn main() {}\n"));
     open_confirmed(&mut lapce, "a.rs");
     lapce.focus_editor();
     lapce.press_key("ArrowUp", &[]);
     let value = "MultilineTextInput value=\"// fn main() {}\\n\"";
-    lapce.press_physical_key("Digit7", "us", os, &[command, "shift"]);
+    lapce.press_physical_key("Digit7", "us", "macos", &["meta", "shift"]);
     lapce.settle();
     let outline = lapce.snapshot();
     assert!(
         !has_node(&outline, value),
-        "{command}+shift+7 on a US layout is {command}+&, not {command}+/; outline:\n{outline}"
+        "cmd+shift+7 on a US layout is cmd+&, not cmd+/; outline:\n{outline}"
     );
-    lapce.press_physical_key("Digit7", "de", os, &[command, "shift"]);
+    lapce.press_physical_key("Digit7", "de", "macos", &["meta", "shift"]);
     lapce.settle();
     let outline = lapce.snapshot();
     assert!(
         has_node(&outline, value),
-        "{command}+shift+7 on a German layout is {command}+/, which comments the line; outline:\n{outline}"
+        "cmd+shift+7 on a German layout is cmd+/, which comments the line; outline:\n{outline}"
     );
 }
 
@@ -9118,20 +9072,13 @@ fn a_request_right_after_the_start_finds_the_workspace() {
     }
 }
 
-fn the_palette_shows_command_keys_as_this_os_labels_them() {
+fn the_palette_shows_command_keys_as_macos_labels_them() {
     let mut lapce = Lapce::start(Fixture::new().file("a.txt", "alpha\n"));
     lapce.settle();
-    let rows = if cfg!(target_os = "macos") {
-        [
-            ("Toggle Line Comment", "⌘/"),
-            ("Toggle File Explorer Focus", "⇧⌘E"),
-        ]
-    } else {
-        [
-            ("Toggle Line Comment", "Ctrl+/"),
-            ("Toggle File Explorer Focus", "Ctrl+Shift+E"),
-        ]
-    };
+    let rows = [
+        ("Toggle Line Comment", "⌘/"),
+        ("Toggle File Explorer Focus", "⇧⌘E"),
+    ];
     lapce.press_command_key("p", &["shift"]);
     lapce.settle();
     for (command, label) in rows {
@@ -10224,12 +10171,10 @@ fn a_scrolled_problem_section_keeps_its_offset_when_the_panel_is_hidden_and_show
     );
 }
 
-/// The window's size in layout units, the resize drag areas in window coordinates with their
-/// directions, and the panel available size less the room the title and status bars take.
+/// The window's size in layout units, and the panel available size less the room the title and
+/// status bars take.
 pub struct WindowLayout {
     window: floem::kurbo::Size,
-    drag_areas_hidden: bool,
-    drag_areas: Vec<floem::kurbo::Rect>,
     panel_space: floem::kurbo::Size,
 }
 
@@ -10267,32 +10212,11 @@ fn window_layout(lapce: &mut Lapce) -> WindowLayout {
         let windows = app.windows.get_untracked();
         let window = windows.values().next().unwrap();
         let root = window.common.app_view_id.get_untracked();
-        let in_window = |id: floem::ViewId| {
-            let mut rect = id.layout_rect_in_parent();
-            let mut parent = id.parent();
-            while let Some(above) = parent.filter(|above| *above != root) {
-                rect = rect + above.layout_rect_in_parent().origin().to_vec2();
-                parent = above.parent();
-            }
-            rect
-        };
-        let mut pending = vec![root];
-        let mut areas = None;
-        while let Some(id) = pending.pop() {
-            if id.debug_name().contains("Drag Resize Areas") {
-                areas = Some(id);
-                break;
-            }
-            pending.extend(id.children());
-        }
-        let areas = areas.expect("the drag resize areas");
         let tabs = window.window_tabs.get_untracked();
         let tab = &tabs[window.active.get_untracked()].1;
         let available = tab.panel.available_size.get_untracked();
         WindowLayout {
             window: root.layout_rect_in_parent().size(),
-            drag_areas_hidden: areas.is_hidden(),
-            drag_areas: areas.children().into_iter().map(in_window).collect(),
             panel_space: floem::kurbo::Size::new(
                 available.width,
                 available.height
@@ -10303,14 +10227,9 @@ fn window_layout(lapce: &mut Lapce) -> WindowLayout {
     })
 }
 
-/// Lapce shows the drag areas only off macOS with the custom titlebar on.
-const DRAG_AREAS_SHOW: bool = !cfg!(target_os = "macos");
-
-/// The panel space with the bars is the window. Where the drag areas show, they run west,
-/// north, east, south, then two each for the north-west, north-east, south-west and south-east
-/// corners, and each starts on the window and touches the edges its direction names.
+/// The panel space with the bars is the window.
 #[track_caller]
-fn assert_fits(layout: &WindowLayout, drag_areas_show: bool) {
+fn assert_fits(layout: &WindowLayout) {
     let close = |a: f64, b: f64| (a - b).abs() < 0.01;
     let (width, height) = (layout.window.width, layout.window.height);
     assert!(
@@ -10320,60 +10239,9 @@ fn assert_fits(layout: &WindowLayout, drag_areas_show: bool) {
         layout.panel_space,
         layout.window
     );
-    assert_eq!(
-        layout.drag_areas_hidden, !drag_areas_show,
-        "the drag areas are hidden"
-    );
-    if !drag_areas_show {
-        return;
-    }
-    let names = [
-        "west",
-        "north",
-        "east",
-        "south",
-        "north-west",
-        "north-west",
-        "north-east",
-        "north-east",
-        "south-west",
-        "south-west",
-        "south-east",
-        "south-east",
-    ];
-    assert_eq!(
-        layout.drag_areas.len(),
-        names.len(),
-        "{:?}",
-        layout.drag_areas
-    );
-    for (name, rect) in names.iter().zip(&layout.drag_areas) {
-        let at =
-            format!("the {name} drag area {rect:?} in a {width}x{height} window");
-        assert!(
-            rect.x0 >= 0.0 && rect.y0 >= 0.0,
-            "{at} starts on the window"
-        );
-        assert!(
-            rect.x1 <= width + 0.01 && rect.y1 <= height + 0.01,
-            "{at} ends on the window"
-        );
-        if name.contains("west") {
-            assert!(close(rect.x0, 0.0), "{at} touches the west edge");
-        }
-        if name.contains("north") {
-            assert!(close(rect.y0, 0.0), "{at} touches the north edge");
-        }
-        if name.contains("east") {
-            assert!(close(rect.x1, width), "{at} touches the east edge");
-        }
-        if name.contains("south") {
-            assert!(close(rect.y1, height), "{at} touches the south edge");
-        }
-    }
 }
 
-fn at_ui_scale_1_2_the_window_edges_and_panel_space_fit_the_window() {
+fn at_ui_scale_1_2_the_panel_space_fits_the_window() {
     let mut lapce = Lapce::start(Fixture::new().settings("[ui]\nscale = 1.2"));
     let layout = resized_window_layout(&mut lapce, 1200, 900);
     assert!(
@@ -10382,24 +10250,14 @@ fn at_ui_scale_1_2_the_window_edges_and_panel_space_fit_the_window() {
         "1200x900 pixels at scale 1.2: {:?}",
         layout.window
     );
-    assert_fits(&layout, DRAG_AREAS_SHOW);
+    assert_fits(&layout);
 }
 
-fn at_ui_scale_1_the_window_edges_and_panel_space_fit_the_window() {
+fn at_ui_scale_1_the_panel_space_fits_the_window() {
     let mut lapce = Lapce::start(Fixture::new());
     let layout = resized_window_layout(&mut lapce, 1200, 900);
     assert_eq!(layout.window, floem::kurbo::Size::new(1200.0, 900.0));
-    assert_fits(&layout, DRAG_AREAS_SHOW);
-}
-
-fn with_the_custom_titlebar_off_the_drag_areas_stay_hidden_and_the_panel_space_fits_the_window()
- {
-    let mut lapce = Lapce::start(
-        Fixture::new()
-            .settings("[core]\ncustom-titlebar = false\n\n[ui]\nscale = 1.2"),
-    );
-    let layout = resized_window_layout(&mut lapce, 1200, 900);
-    assert_fits(&layout, false);
+    assert_fits(&layout);
 }
 
 fn a_ui_scale_change_with_no_resize_moves_the_panel_space_to_the_window() {
@@ -10414,7 +10272,7 @@ fn a_ui_scale_change_with_no_resize_moves_the_panel_space_to_the_window() {
         before.window,
         after.window
     );
-    assert_fits(&after, DRAG_AREAS_SHOW);
+    assert_fits(&after);
 }
 
 /// The editor groups by where they are on screen: left to right, then top to bottom.
@@ -16227,42 +16085,6 @@ fn under_automation_a_crash_shows_no_notice() {
     assert_eq!(ended.status.code(), Some(101), "{ended:?}");
     assert!(lapce.report().contains("a test's panic"));
     assert_eq!(lapce.notices(), "");
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-fn a_crash_notice_goes_to_notify_send() {
-    use std::os::unix::fs::PermissionsExt;
-    let lapce = Crashing::new();
-    let programs = lapce.profile.path().join("programs");
-    std::fs::create_dir(&programs).unwrap();
-    let program = programs.join("notify-send");
-    let shown = lapce.profile.path().join("shown");
-    // Versions of notify-send before 0.8 end at an option they do not know.
-    let script = format!(
-        "#!/bin/sh\nwhile [ \"$1\" != -- ]; do\ncase \"$1\" in\n\
-         -a|-i|-c|-u) shift 2;;\n*) exit 1;;\nesac\ndone\nshift\n\
-         printf '%s\\n' \"$@\" > '{}'\n",
-        shown.display()
-    );
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
-        .unwrap();
-    for path in [programs.as_path(), std::path::Path::new("/nonexistent")] {
-        let ended = lapce
-            .command("value", &["--wait"])
-            .env_remove(lapce::app::crash::testing::NOTICE_VAR)
-            .env("PATH", path)
-            .output()
-            .unwrap();
-        assert_eq!(ended.status.code(), Some(101), "{ended:?}");
-        if path == programs {
-            let shown = wait_for_file(&shown);
-            assert!(shown.starts_with("Aigent hit an error\n"), "{shown}");
-            assert!(shown.contains("&lt;the panic's payload"), "{shown}");
-            let file = lapce.files()[0].display().to_string();
-            assert!(shown.contains(&file), "{shown}");
-        }
-    }
 }
 
 fn an_untitled_file_saved_once_and_deleted_is_marked_after_a_restart() {

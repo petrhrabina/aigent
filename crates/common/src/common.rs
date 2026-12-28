@@ -114,7 +114,6 @@ pub struct WindowCommonData {
     /// The window's size in layout units: `size` divided by the UI scale.
     pub layout_size: Memo<Size>,
     pub num_window_tabs: Memo<usize>,
-    pub window_maximized: RwSignal<bool>,
     pub window_tab_header_height: RwSignal<f64>,
     pub ime_allowed: RwSignal<bool>,
     pub cursor_blink_timer: RwSignal<Option<Timer>>,

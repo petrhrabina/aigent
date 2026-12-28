@@ -191,8 +191,9 @@ fn show(text: &str, up: NoticeUp) {
     {
         #[cfg(target_os = "macos")]
         display_notice(NOTICE_TITLE, text);
+        // Only tests run elsewhere.
         #[cfg(not(target_os = "macos"))]
-        super::logging::error_notification(NOTICE_TITLE, text);
+        eprintln!("{NOTICE_TITLE}\n{text}");
         drop(up);
     }
 }

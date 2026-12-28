@@ -5,7 +5,6 @@ name = "Aigent Codicons"
 
 [icon-theme.ui]
 "logo" = "lapce_logo.svg"
-"menu" = "menu.svg"
 "link" = "link.svg"
 "error" = "error.svg"
 "add" = "add.svg"
@@ -41,9 +40,6 @@ name = "Aigent Codicons"
 "thread.waiting" = "thread-waiting.svg"
 
 "window.close" = "chrome-close.svg"
-"window.restore" = "chrome-restore.svg"
-"window.maximize" = "chrome-maximize.svg"
-"window.minimize" = "chrome-minimize.svg"
 
 "file" = "file.svg"
 "file_explorer" = "files.svg"

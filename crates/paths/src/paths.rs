@@ -138,7 +138,6 @@ impl Directory {
         }
         let dir = std::env::temp_dir().join("aigent");
         let mut builder = std::fs::DirBuilder::new();
-        #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
         match builder.create(&dir) {
             Ok(()) => return Some(dir),
@@ -147,15 +146,12 @@ impl Directory {
         }
         // On Linux everyone can make a folder there, or a link to one.
         let about = std::fs::symlink_metadata(&dir).ok()?;
-        #[cfg(unix)]
         let is_ours = {
             use std::os::unix::fs::MetadataExt;
             let home =
                 Self::home_dir().and_then(|home| std::fs::metadata(home).ok());
             home.is_some_and(|home| home.uid() == about.uid())
         };
-        #[cfg(not(unix))]
-        let is_ours = true;
         (about.is_dir() && is_ours).then_some(dir)
     }
 

@@ -38,8 +38,6 @@ const DEFAULT_KEYMAPS_COMMON: &str =
     include_str!("../../../defaults/keymaps-common.toml");
 const DEFAULT_KEYMAPS_MACOS: &str =
     include_str!("../../../defaults/keymaps-macos.toml");
-const DEFAULT_KEYMAPS_NONMACOS: &str =
-    include_str!("../../../defaults/keymaps-nonmacos.toml");
 
 pub trait KeyPressFocus: std::fmt::Debug {
     fn get_mode(&self) -> Mode;
@@ -461,16 +459,9 @@ impl KeyPressData {
 
         let mut mods = keypress.mods;
 
-        #[cfg(target_os = "macos")]
-        {
-            mods.set(Modifiers::SHIFT, false);
-            mods.set(Modifiers::ALT, false);
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            mods.set(Modifiers::SHIFT, false);
-            mods.set(Modifiers::ALT_GRAPH, false);
-        }
+        // Option types characters, as Shift does.
+        mods.set(Modifiers::SHIFT, false);
+        mods.set(Modifiers::ALT, false);
         if mods.is_empty()
             && let KeyInput::Keyboard { logical, .. } = &keypress.key
             && let Key::Character(c) = logical
@@ -625,14 +616,10 @@ impl KeyPressData {
             trace!(TraceLevel::ERROR, "Failed to load common defaults: {err}");
         }
 
-        let (os_keymaps, os_keymaps_name) = if std::env::consts::OS == "macos" {
-            (DEFAULT_KEYMAPS_MACOS, "defaults/keymaps-macos.toml")
-        } else {
-            (DEFAULT_KEYMAPS_NONMACOS, "defaults/keymaps-nonmacos.toml")
-        };
-
-        if let Err(err) = loader.load_from_str(os_keymaps, os_keymaps_name) {
-            trace!(TraceLevel::ERROR, "Failed to load OS defaults: {err}");
+        if let Err(err) = loader
+            .load_from_str(DEFAULT_KEYMAPS_MACOS, "defaults/keymaps-macos.toml")
+        {
+            trace!(TraceLevel::ERROR, "Failed to load macOS defaults: {err}");
         }
 
         if let Some(path) = Self::file() {
@@ -796,7 +783,7 @@ mod tests {
     use language::mode::Mode;
 
     use super::{
-        DEFAULT_KEYMAPS_COMMON, DEFAULT_KEYMAPS_NONMACOS, KeyPress, KeyPressData,
+        DEFAULT_KEYMAPS_COMMON, DEFAULT_KEYMAPS_MACOS, KeyPress, KeyPressData,
         KeyPressFocus, keymap::KeyMapPress, loader::KeyMapLoader,
     };
     use ::command::{CommandExecuted, LapceCommand, lapce_internal_commands};
@@ -996,21 +983,6 @@ command = "goto_definition"
                     Modifiers::SHIFT,
                 ),
             ),
-            // macOS has no AltGr: winit reports either Option key as Alt, and floem sets
-            // ALT_GRAPH only while a key whose logical key is AltGraph is held.
-            #[cfg(not(target_os = "macos"))]
-            (
-                "altgr_q_typing_at",
-                Mode::Insert,
-                key(
-                    character("@"),
-                    Code::KeyQ,
-                    Standard,
-                    character("q"),
-                    false,
-                    Modifiers::ALT_GRAPH,
-                ),
-            ),
             (
                 "plain_a",
                 Mode::Insert,
@@ -1024,7 +996,7 @@ command = "goto_definition"
                 ),
             ),
             (
-                "ctrl_s",
+                "cmd_s",
                 Mode::Insert,
                 key(
                     character("s"),
@@ -1032,7 +1004,7 @@ command = "goto_definition"
                     Standard,
                     character("s"),
                     false,
-                    Modifiers::CONTROL,
+                    Modifiers::META,
                 ),
             ),
         ]
@@ -1040,11 +1012,8 @@ command = "goto_definition"
 
     fn resolve_all() -> String {
         let mut loader = KeyMapLoader::new();
-        for keymaps in [
-            DEFAULT_KEYMAPS_COMMON,
-            DEFAULT_KEYMAPS_NONMACOS,
-            TEST_KEYMAPS,
-        ] {
+        for keymaps in [DEFAULT_KEYMAPS_COMMON, DEFAULT_KEYMAPS_MACOS, TEST_KEYMAPS]
+        {
             loader.load_from_str(keymaps, "test").unwrap();
         }
         let (keymaps, command_keymaps) = loader.finalize();
@@ -1103,14 +1072,11 @@ command = "next_unmatched_right_bracket"
 mode = "n"
 "#;
 
-    /// The nonmacOS defaults, [`WITHOUT_TEXT`] and then `user`.
+    /// The defaults, [`WITHOUT_TEXT`] and then `user`.
     fn default_data(user: &str) -> KeyPressData {
         let mut loader = KeyMapLoader::new();
-        for keymaps in [
-            DEFAULT_KEYMAPS_COMMON,
-            DEFAULT_KEYMAPS_NONMACOS,
-            WITHOUT_TEXT,
-        ] {
+        for keymaps in [DEFAULT_KEYMAPS_COMMON, DEFAULT_KEYMAPS_MACOS, WITHOUT_TEXT]
+        {
             loader.load_from_str(keymaps, "defaults").unwrap();
         }
         if !user.is_empty() {
@@ -1587,6 +1553,19 @@ mode = "n"
     }
 
     #[test]
+    fn every_default_binding_names_a_command_there_is() {
+        let cx = Scope::new();
+        let data = default_data("");
+        let unknown: Vec<_> = data
+            .command_keymaps
+            .keys()
+            .filter(|command| !data.commands.contains_key(command.as_str()))
+            .collect();
+        assert!(unknown.is_empty(), "{unknown:?}");
+        cx.dispose();
+    }
+
+    #[test]
     fn the_setting_is_read_from_settings_by_its_name() {
         let defaults: toml::Table =
             toml::from_str(include_str!("../../../defaults/settings.toml")).unwrap();
@@ -1677,10 +1656,10 @@ mode = "n"
             doc.to_string()
         };
         let mut array = toml_edit::ArrayOfTables::new();
-        let default = saved_on("", "ctrl+s");
-        KeyPressData::rebind(&mut array, &default, &keys("ctrl+e")).unwrap();
-        let first = saved_on(&user_file(&array), "ctrl+e");
-        KeyPressData::rebind(&mut array, &first, &keys("ctrl+r")).unwrap();
+        let default = saved_on("", "meta+s");
+        KeyPressData::rebind(&mut array, &default, &keys("meta+shift+7")).unwrap();
+        let first = saved_on(&user_file(&array), "meta+shift+7");
+        KeyPressData::rebind(&mut array, &first, &keys("meta+r")).unwrap();
         let entries: Vec<_> = array
             .iter()
             .map(|t| {
@@ -1691,7 +1670,7 @@ mode = "n"
                 )
             })
             .collect();
-        assert_eq!(entries, ["Ctrl+r save", "Ctrl+s -save"]);
+        assert_eq!(entries, ["Meta+r save", "Meta+s -save"]);
         cx.dispose();
     }
 
@@ -1755,21 +1734,9 @@ mode = "n"
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/key_resolution.txt");
         let got = resolve_all();
         if std::env::var_os("LAPCE_RECORD_KEY_RESOLUTION").is_some() {
-            assert!(
-                !cfg!(target_os = "macos"),
-                "record on Linux, where every row is a press"
-            );
             std::fs::write(path, &got).unwrap();
         }
         let want = std::fs::read_to_string(path).unwrap();
-        let want: String = want
-            .lines()
-            .filter(|line| {
-                !(cfg!(target_os = "macos")
-                    && line.starts_with("altgr_q_typing_at\t"))
-            })
-            .map(|line| format!("{line}\n"))
-            .collect();
         assert_eq!(got, want);
     }
 }

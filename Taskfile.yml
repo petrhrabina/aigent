@@ -99,7 +99,7 @@ tasks:
   lint:structure:
     desc: Najde exporty, které nikdo nečte, nové kruhy mezi moduly a tlačítka bez tooltipu
     summary: |
-      Pravidla unused-export, module-cycle a button-tooltip, viz docs/crates.md. Co platilo před zavedením pravidel,
+      Pravidla unused-export, module-cycle, button-tooltip a other-system, viz docs/crates.md. Co platilo před zavedením pravidel,
       je v xtask/baseline.txt. Vyřešené řádky z něj úloha smaže sama, nové nálezy ji shodí.
     sources: &structure-sources
       - crates/**/*

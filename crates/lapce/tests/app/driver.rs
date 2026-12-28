@@ -553,15 +553,9 @@ impl Lapce {
         }
     }
 
-    /// Presses `key` with the platform's command modifier (Cmd on macOS, Ctrl elsewhere) and
-    /// `others` held.
+    /// Presses `key` with Cmd and `others` held.
     pub fn press_command_key(&mut self, key: &str, others: &[&str]) {
-        let command = if cfg!(target_os = "macos") {
-            "meta"
-        } else {
-            "ctrl"
-        };
-        let mut modifiers = vec![command];
+        let mut modifiers = vec!["meta"];
         modifiers.extend_from_slice(others);
         self.press_key(key, &modifiers);
     }
@@ -1020,19 +1014,6 @@ impl Lapce {
             lapce
                 .mcp
                 .call_ending("press_key", json!({ "key": "Enter" }));
-        });
-    }
-
-    /// Presses `key`, bound to close the window, in Lapce's only window and waits for Lapce to
-    /// exit, as it does when its last window closes.
-    #[cfg(all(feature = "automation", not(target_os = "macos")))]
-    #[track_caller]
-    pub fn close_the_last_window_by_key(&mut self, key: &str, modifiers: &[&str]) {
-        self.press_and_exit("closing the last window", |lapce| {
-            lapce.mcp.call_ending(
-                "press_key",
-                json!({ "key": key, "modifiers": modifiers }),
-            );
         });
     }
 

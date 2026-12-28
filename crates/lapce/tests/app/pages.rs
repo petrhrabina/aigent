@@ -233,19 +233,9 @@ pub fn a_page_opens_from_the_palette_and_its_links_lead_on_in_its_tab() {
     });
 
     // Back by the keys, forward by them, back by the button of the mouse.
-    let (back, forward): (&[&str], _) = if cfg!(target_os = "macos") {
-        (&["["], "]")
-    } else {
-        (&["ArrowLeft"], "ArrowRight")
-    };
-    let modifier = if cfg!(target_os = "macos") {
-        "meta"
-    } else {
-        "alt"
-    };
-    lapce.press_key(back[0], &[modifier]);
+    lapce.press_key("[", &["meta"]);
     lapce.wait_for("back at storage", |o| has_node(o, STORAGE_TAB));
-    lapce.press_key(forward, &[modifier]);
+    lapce.press_key("]", &["meta"]);
     lapce.wait_for("forward again, where it was", |o| {
         has_node(o, SERVER_TAB) && is_at_ports(o)
     });
@@ -265,12 +255,7 @@ pub fn a_page_has_one_tab_and_a_link_can_have_its_own() {
     assert_eq!(count_nodes(&outline, SERVER_TAB), 1, "{outline}");
 
     let (x, y, w, h) = lapce.node_bounds("Link \"storage\"");
-    let held = if cfg!(target_os = "macos") {
-        "meta"
-    } else {
-        "ctrl"
-    };
-    lapce.click_at_holding("primary", &[held], x + w / 2.0, y + h / 2.0);
+    lapce.click_at_holding("primary", &["meta"], x + w / 2.0, y + h / 2.0);
     let outline = lapce.wait_for("a tab for the link", |o| {
         has_node(o, STORAGE_TAB) && has_node(o, "Heading \"Storage\"")
     });

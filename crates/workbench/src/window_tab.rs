@@ -1471,7 +1471,6 @@ impl WindowTabData {
             // ==== Updating ====
 
             // ==== Movement ====
-            #[cfg(target_os = "macos")]
             InstallToPATH => {
                 self.common.internal_command.send(
                     InternalCommand::ExecuteProcess {
@@ -1480,7 +1479,6 @@ impl WindowTabData {
                     }
                 )
             }
-            #[cfg(target_os = "macos")]
             UninstallFromPATH => {
                 self.common.internal_command.send(
                     InternalCommand::ExecuteProcess {

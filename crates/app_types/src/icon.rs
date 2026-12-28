@@ -2,12 +2,8 @@ pub struct LapceIcons {}
 
 impl LapceIcons {
     pub const WINDOW_CLOSE: &'static str = "window.close";
-    pub const WINDOW_RESTORE: &'static str = "window.restore";
-    pub const WINDOW_MAXIMIZE: &'static str = "window.maximize";
-    pub const WINDOW_MINIMIZE: &'static str = "window.minimize";
 
     pub const LOGO: &'static str = "logo";
-    pub const MENU: &'static str = "menu";
     pub const LINK: &'static str = "link";
     pub const ERROR: &'static str = "error";
     pub const ADD: &'static str = "add";

@@ -986,7 +986,7 @@ impl LapceConfig {
                             == self
                                 .terminal
                                 .default_profile
-                                .get(std::env::consts::OS)
+                                .get("macos")
                                 .unwrap_or(&String::from("default"))
                     })
                     .unwrap_or(0),
@@ -1046,11 +1046,10 @@ impl LapceConfig {
         value: toml_edit::Value,
     ) -> Option<()> {
         // TODO: This is a hack to fix the fact that terminal default profile is saved in a
-        // different manner than other fields. As it is per-operating-system.
-        // Thus we have to instead set the terminal.default-profile.{OS}
+        // different manner than other fields: as terminal.default-profile.macos.
         // It would be better to not need a special hack.
         let (parent, key) = if parent == "terminal" && key == "default-profile" {
-            ("terminal.default-profile", std::env::consts::OS)
+            ("terminal.default-profile", "macos")
         } else {
             (parent, key)
         };
@@ -1153,10 +1152,10 @@ mod file_tests {
     /// A file with a mistake in it was replaced by one that had only the changed setting.
     #[test]
     fn a_settings_file_that_is_not_toml_is_not_overwritten() {
-        let written = "[core]\ncustom-titlebar = yes\n";
+        let written = "[core]\nauto-reload-plugin = yes\n";
         let path = file("broken", written);
         let changed = LapceConfig::edit_settings_file(&path, "core", |table| {
-            table.insert("custom-titlebar", toml_edit::value(false));
+            table.insert("auto-reload-plugin", toml_edit::value(false));
         });
         assert_eq!(changed, None);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), written);
@@ -1165,13 +1164,13 @@ mod file_tests {
 
     #[test]
     fn a_setting_is_written_beside_the_others() {
-        let path = file("valid", "[core]\ncustom-titlebar = true\n");
+        let path = file("valid", "[core]\nauto-reload-plugin = true\n");
         let changed = LapceConfig::edit_settings_file(&path, "ui.font", |table| {
             table.insert("size", toml_edit::value(3));
         });
         assert_eq!(changed, Some(()));
         let content = std::fs::read_to_string(&path).unwrap();
-        assert!(content.contains("custom-titlebar = true"), "{content}");
+        assert!(content.contains("auto-reload-plugin = true"), "{content}");
         assert!(content.contains("size = 3"), "{content}");
         std::fs::remove_file(path).unwrap();
     }

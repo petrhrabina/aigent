@@ -4370,7 +4370,6 @@ name = "meta"
 version = "0.4.6"
 dependencies = [
  "anyhow",
- "git2",
  "release_channel",
 ]
 

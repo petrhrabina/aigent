@@ -9,7 +9,6 @@ use floem::{
     event::listener,
     reactive::{Effect, Memo, RwSignal, SignalGet, SignalUpdate, SignalWith},
     style::CursorStyle,
-    ui_events::keyboard::Modifiers,
     views::{Decorators, Label, Scroll, Stack, Svg, VirtualStack},
 };
 use settings::{color::LapceColor, icon::LapceIcons};
@@ -210,7 +209,7 @@ fn row_view(
             Label::new(move || title.clone()).style(|s| s.selectable(false)),
         ))
         .on_event_cont(listener::PointerDown, move |_, event| {
-            pressed.set(is_shortcut_key(event.state.modifiers));
+            pressed.set(event.state.modifiers.meta());
         })
         .on_click({
             let route = row.route.clone();
@@ -251,12 +250,4 @@ fn row_view(
             node.set_selected(is_current.get());
         })
         .into_any()
-}
-
-fn is_shortcut_key(modifiers: Modifiers) -> bool {
-    if cfg!(target_os = "macos") {
-        modifiers.meta()
-    } else {
-        modifiers.ctrl()
-    }
 }

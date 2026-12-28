@@ -43,12 +43,12 @@ use floem::{
     text::{FontStyle, FontWeight, TextBoxEdge},
     unit::{LengthAuto, UnitExt},
     views::{
-        Clip, Decorators, DragResizeWindowArea, DragWindowArea, Empty, Label, Stack,
-        Svg, Tab, Tooltip, VirtualStack, VirtualVector,
+        Clip, Decorators, DragWindowArea, Empty, Label, Stack, Svg, Tab, Tooltip,
+        VirtualStack, VirtualVector,
         editor::{core::register::Clipboard, text::SystemClipboard},
         scroll::{PropagatePointerWheel, Scroll, VerticalScrollAsHorizontal},
     },
-    window::{ResizeDirection, Window, WindowConfig, WindowId},
+    window::{Window, WindowConfig, WindowId},
 };
 use language::{
     directory::Directory,
@@ -120,7 +120,7 @@ use crate::{
     settings::{settings_view, theme_color_settings_view},
     status::status,
     text_input::TextInputBuilder,
-    title::{title, window_controls_view},
+    title::title,
     tracing::*,
     window::{TabsInfo, WindowData, WindowInfo},
     window_tab::{Focus, WindowMessage, WindowTabData},
@@ -354,6 +354,7 @@ impl AppData {
         WindowConfig::default()
             .apply_default_theme(false)
             .title("Aigent")
+            .show_titlebar(false)
     }
 
     pub fn new_window(&self, folder: Option<PathBuf>) {
@@ -375,13 +376,6 @@ impl AppData {
             .unwrap_or_else(|| {
                 self.default_window_config().size(DEFAULT_WINDOW_SIZE)
             });
-        let config = if cfg!(target_os = "macos")
-            || self.config.get_untracked().core.custom_titlebar
-        {
-            config.show_titlebar(false)
-        } else {
-            config
-        };
         let workspace = LapceWorkspace {
             path: folder,
             ..Default::default()
@@ -493,13 +487,6 @@ impl AppData {
                     .default_window_config()
                     .size(info.size)
                     .position(info.pos);
-                let config = if cfg!(target_os = "macos")
-                    || self.config.get_untracked().core.custom_titlebar
-                {
-                    config.show_titlebar(false)
-                } else {
-                    config
-                };
                 let app_data = self.clone();
                 let files = files.take().unwrap_or_default();
                 app = app.open_window(
@@ -518,13 +505,6 @@ impl AppData {
                         .default_window_config()
                         .size(info.size)
                         .position(info.pos);
-                    let config = if cfg!(target_os = "macos")
-                        || self.config.get_untracked().core.custom_titlebar
-                    {
-                        config.show_titlebar(false)
-                    } else {
-                        config
-                    };
                     let app_data = self.clone();
                     app = app.open_window(
                         move |window| app_data.app_view(window, info, vec![]),
@@ -553,13 +533,6 @@ impl AppData {
                 .default_window_config()
                 .size(info.size)
                 .position(info.pos);
-            let config = if cfg!(target_os = "macos")
-                || self.config.get_untracked().core.custom_titlebar
-            {
-                config.show_titlebar(false)
-            } else {
-                config
-            };
             let app_data = self.clone();
             app = app.open_window(
                 move |window| {
@@ -623,133 +596,12 @@ impl AppData {
         let position = window_data.position;
         let window_scale = window_data.window_scale;
         let app_command = window_data.app_command;
-        let config = window_data.config;
         // The KeyDown and PointerDown event handlers both need ownership of a WindowData object.
         let key_down_window_data = window_data.clone();
         let view = Stack::new()
             .children((
                 workspace_tab_header(window_data.clone()),
                 window(window_data.clone()),
-                Stack::new()
-                    .children((
-                        DragResizeWindowArea::new(ResizeDirection::West)
-                            .children(Empty::new())
-                            .style(|s| {
-                                s.absolute()
-                                    .width(4.0)
-                                    .height_full()
-                                    .pointer_events_auto()
-                            }),
-                        DragResizeWindowArea::new(ResizeDirection::North)
-                            .children(Empty::new())
-                            .style(|s| {
-                                s.absolute()
-                                    .width_full()
-                                    .height(4.0)
-                                    .pointer_events_auto()
-                            }),
-                        DragResizeWindowArea::new(ResizeDirection::East)
-                            .children(Empty::new())
-                            .style(|s| {
-                                s.absolute()
-                                    .inset_right(0.0)
-                                    .width(4.0)
-                                    .height_full()
-                                    .pointer_events_auto()
-                            }),
-                        DragResizeWindowArea::new(ResizeDirection::South)
-                            .children(Empty::new())
-                            .style(|s| {
-                                s.absolute()
-                                    .inset_bottom(0.0)
-                                    .width_full()
-                                    .height(4.0)
-                                    .pointer_events_auto()
-                            }),
-                        DragResizeWindowArea::new(ResizeDirection::NorthWest)
-                            .children(Empty::new())
-                            .style(|s| {
-                                s.absolute()
-                                    .width(20.0)
-                                    .height(4.0)
-                                    .pointer_events_auto()
-                            }),
-                        DragResizeWindowArea::new(ResizeDirection::NorthWest)
-                            .children(Empty::new())
-                            .style(|s| {
-                                s.absolute()
-                                    .width(4.0)
-                                    .height(20.0)
-                                    .pointer_events_auto()
-                            }),
-                        DragResizeWindowArea::new(ResizeDirection::NorthEast)
-                            .children(Empty::new())
-                            .style(|s| {
-                                s.absolute()
-                                    .inset_right(0.0)
-                                    .width(20.0)
-                                    .height(4.0)
-                                    .pointer_events_auto()
-                            }),
-                        DragResizeWindowArea::new(ResizeDirection::NorthEast)
-                            .children(Empty::new())
-                            .style(|s| {
-                                s.absolute()
-                                    .inset_right(0.0)
-                                    .width(4.0)
-                                    .height(20.0)
-                                    .pointer_events_auto()
-                            }),
-                        DragResizeWindowArea::new(ResizeDirection::SouthWest)
-                            .children(Empty::new())
-                            .style(|s| {
-                                s.absolute()
-                                    .inset_bottom(0.0)
-                                    .width(20.0)
-                                    .height(4.0)
-                                    .pointer_events_auto()
-                            }),
-                        DragResizeWindowArea::new(ResizeDirection::SouthWest)
-                            .children(Empty::new())
-                            .style(|s| {
-                                s.absolute()
-                                    .inset_bottom(0.0)
-                                    .width(4.0)
-                                    .height(20.0)
-                                    .pointer_events_auto()
-                            }),
-                        DragResizeWindowArea::new(ResizeDirection::SouthEast)
-                            .children(Empty::new())
-                            .style(|s| {
-                                s.absolute()
-                                    .inset_right(0.0)
-                                    .inset_bottom(0.0)
-                                    .width(20.0)
-                                    .height(4.0)
-                                    .pointer_events_auto()
-                            }),
-                        DragResizeWindowArea::new(ResizeDirection::SouthEast)
-                            .children(Empty::new())
-                            .style(|s| {
-                                s.absolute()
-                                    .inset_right(0.0)
-                                    .inset_bottom(0.0)
-                                    .width(4.0)
-                                    .height(20.0)
-                                    .pointer_events_auto()
-                            }),
-                    ))
-                    .debug_name("Drag Resize Areas")
-                    .style(move |s| {
-                        s.absolute()
-                            .size_full()
-                            .apply_if(
-                                cfg!(target_os = "macos")
-                                    || !config.get_untracked().core.custom_titlebar,
-                                |s| s.hide(),
-                            )
-                            .pointer_events_none()
-                    }),
             ))
             .style(|s| s.flex_col().size_full());
         let view_id = view.id();
@@ -3779,26 +3631,13 @@ fn workspace_tab_header(window_data: WindowData) -> impl View {
     let window_tab_header_height = window_data.common.window_tab_header_height;
     let available_width = RwSignal::new(0.0);
     let add_icon_width = RwSignal::new(0.0);
-    let window_control_width = RwSignal::new(0.0);
-    let window_maximized = window_data.common.window_maximized;
-    let num_window_tabs = window_data.num_window_tabs;
-    let window_command = window_data.common.window_command;
     let projects = window_data.projects.clone();
     let focused = window_data.focused;
 
     let tab_width = Memo::new(move |_| {
-        let window_control_width = if !cfg!(target_os = "macos")
-            && config.get_untracked().core.custom_titlebar
-        {
-            window_control_width.get()
-        } else {
-            0.0
-        };
-        let available_width = available_width.get()
-            - add_icon_width.get()
-            - if cfg!(target_os = "macos") { 75.0 } else { 0.0 }
-            - window_control_width
-            - 30.0;
+        // The buttons of the window take 75.
+        let available_width =
+            available_width.get() - add_icon_width.get() - 75.0 - 30.0;
         let tabs_len = tabs.with(|tabs| tabs.len());
         if tabs_len > 0 {
             (available_width / tabs_len as f64).min(200.0)
@@ -3955,11 +3794,9 @@ fn workspace_tab_header(window_data: WindowData) -> impl View {
                                                 config
                                                     .color(LapceColor::LAPCE_BORDER),
                                             )
-                                            .apply_if(
-                                                cfg!(target_os = "macos")
-                                                    && index.get() == 0,
-                                                |s| s.border_left(1.0),
-                                            )
+                                            .apply_if(index.get() == 0, |s| {
+                                                s.border_left(1.0)
+                                            })
                                     }),
                                 Stack::new()
                                     .children(Empty::new().style(move |s| {
@@ -4064,12 +3901,7 @@ fn workspace_tab_header(window_data: WindowData) -> impl View {
 
     Stack::new()
         .children((
-            Empty::new().style(move |s| {
-                let is_macos = cfg!(target_os = "macos");
-                s.min_width(75.0)
-                    .width(75.0)
-                    .apply_if(!is_macos, |s| s.hide())
-            }),
+            Empty::new().style(|s| s.min_width(75.0).width(75.0)),
             keyed_stack(
                 move || {
                     let tabs = tabs.get();
@@ -4116,23 +3948,6 @@ fn workspace_tab_header(window_data: WindowData) -> impl View {
             DragWindowArea::new()
                 .children(Empty::new())
                 .style(|s| s.height_full().flex_basis(0.0).flex_grow(1.0f32)),
-            window_controls_view(
-                window_command,
-                false,
-                num_window_tabs,
-                window_maximized,
-                config.read_only(),
-            )
-            .on_event_stop(
-                floem::event::listener::LayoutChanged,
-                move |_, e| {
-                    let rect = e.new_box;
-                    let width = rect.width();
-                    if window_control_width.get_untracked() != width {
-                        window_control_width.set(width);
-                    }
-                },
-            ),
         ))
         .on_event_stop(floem::event::listener::LayoutChanged, move |_, e| {
             let rect = e.new_box;
@@ -4171,7 +3986,6 @@ fn window(window_data: WindowData) -> impl View {
     let window_focus = RwSignal::new(false);
     let focused = window_data.focused;
     let ime_enabled = window_data.ime_enabled;
-    let window_maximized = window_data.common.window_maximized;
 
     Tab::new(
         move || Some(active()),
@@ -4203,9 +4017,6 @@ fn window(window_data: WindowData) -> impl View {
     })
     .on_event_cont(listener::WindowLostFocus, move |_, _| {
         focused.set(false);
-    })
-    .on_event_cont(listener::WindowMaximizeChanged, move |_, maximized| {
-        window_maximized.set(*maximized);
     })
     .window_menu(move || {
         window_focus.track();

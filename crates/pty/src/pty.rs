@@ -154,13 +154,7 @@ impl Terminal {
                             self.pty.next_child_event()
                         {
                             if let Err(err) = self.pty_read(&core_rpc, &mut buf) {
-                                // On Linux a read of a PTY whose other side has hung up
-                                // fails with `EIO`, which the exit of the child is.
-                                #[cfg(target_os = "linux")]
-                                let hung_up = err.raw_os_error() == Some(libc::EIO);
-                                #[cfg(not(target_os = "linux"))]
-                                let hung_up = false;
-                                if hung_up {
+                                if has_hung_up(&err) {
                                     tracing::debug!(
                                         "the PTY of the terminal {:?} hung up as \
                                          its process exited: {err:?}",
@@ -188,13 +182,8 @@ impl Terminal {
                         if event.readable
                             && let Err(err) = self.pty_read(&core_rpc, &mut buf)
                         {
-                            // On Linux, a `read` on the master side of a PTY can fail
-                            // with `EIO` if the client side hangs up.  In that case,
-                            // just loop back round for the inevitable `Exited` event.
-                            // This sucks, but checking the process is either racy or
-                            // blocking.
-                            #[cfg(target_os = "linux")]
-                            if err.raw_os_error() == Some(libc::EIO) {
+                            // Loop back round for the inevitable `Exited` event.
+                            if has_hung_up(&err) {
                                 continue;
                             }
 
@@ -422,6 +411,11 @@ impl State {
     fn set_current(&mut self, new: Option<Writing>) {
         self.writing = new;
     }
+}
+
+/// Whether a read of the PTY failed because its other side has hung up, which on Linux is `EIO`.
+fn has_hung_up(err: &std::io::Error) -> bool {
+    cfg!(target_os = "linux") && err.raw_os_error() == Some(libc::EIO)
 }
 
 #[cfg(target_os = "macos")]

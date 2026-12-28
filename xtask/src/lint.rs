@@ -4,6 +4,8 @@
 //!   `pub(crate)`, and the compiler then finds what nothing uses at all.
 //! - `module-cycle`: modules that need each other cannot be split into crates.
 //! - `button-tooltip`: a button says what it does when the pointer rests on it, see [`buttons`].
+//! - `other-system`: Aigent is for macOS, a branch for one system is what it cannot be built or
+//!   tested without, see [`systems`].
 //!
 //! What was there before a rule is in `xtask/baseline.txt`. A rule fails on anything new, and a
 //! line that no longer holds is removed, so the list only gets shorter. `--bless` writes it anew.
@@ -18,6 +20,7 @@ use crate::{
     graph,
     modules::Modules,
     source::Source,
+    systems,
     workspace::Workspace,
 };
 
@@ -63,6 +66,7 @@ pub(crate) fn run(workspace: &Workspace, mode: Mode) -> Result<bool> {
         }
         findings.extend(module_cycles(&of.name, &Modules::of(of)));
         findings.extend(of.library.iter().flat_map(bare_buttons));
+        findings.extend(of.library.iter().flat_map(system_branches));
     }
     if mode == Mode::Fix || mode == Mode::FixAll {
         return Ok(true);
@@ -151,6 +155,26 @@ fn bare_buttons(source: &Source) -> Vec<Finding> {
                     at.line,
                     at.column + 1,
                     bare.function
+                ),
+            }
+        })
+        .collect()
+}
+
+fn system_branches(source: &Source) -> Vec<Finding> {
+    let path = source.path.display();
+    let found = systems::branches(source).into_iter();
+    found
+        .map(|branch| {
+            let at = branch.at.start();
+            let (within, number) = (&branch.within, branch.number);
+            Finding {
+                key: format!("other-system {path} {within} {number}"),
+                message: format!(
+                    "{path}:{}:{}: other-system: „{within}“ se větví podle systému. Aigent je pro \
+                     macOS. Oprava: nech jen chování macOS, i pro testy na Linuxu.",
+                    at.line,
+                    at.column + 1,
                 ),
             }
         })

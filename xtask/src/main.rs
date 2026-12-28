@@ -11,6 +11,7 @@ mod graph;
 mod lint;
 mod modules;
 mod source;
+mod systems;
 mod workspace;
 
 use std::process::ExitCode;

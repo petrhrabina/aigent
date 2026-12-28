@@ -5,6 +5,7 @@
 - Výchozí nastavení, klávesy a témata jsou v `defaults/`.
 - Příkazy vypíše `task`, aplikaci spustí `task run`.
 - Uživatel vidí jméno Aigent. V kódu zůstává Lapce: crate `lapce`, typy `Lapce…`, proměnné `LAPCE_*`, klíče barev `lapce.*`, složka `.lapce` v projektu a rozhraní pluginů.
+- Aigent je aplikace jen pro macOS. Na Linuxu se překládá kvůli levnějším testům v CI a chová se tam stejně jako na macOS (klávesy, popisky, okna). Větev podle systému smí být jen tam, kde bez ní nejde překlad nebo test. Hlídá to `task lint:structure`.
 - Kód a komentáře piš anglicky.
 - Chyby za běhu jsou v deníku JSONL se stavem oken a posledními akcemi, vypíše je `task errors`. Popis: [docs/errors.md](docs/errors.md).
 - Chybu nejdřív potvrď testem, který kvůli ní padá, a teprve pak oprav kód. V PR napiš, který test to je.
@@ -38,3 +39,4 @@
 ### Implementace mimo plan mode
 
 - Pracuje hlavní session sama na jedné větvi, bez worktree.
+- Když na změně pracuje uživatel s agentem spolu, zůstává větev lokální: testy běží lokálně a uživatel si ji zkouší přes `task run`. Push a PR až ve chvíli, kdy řekne, že je to podle jeho představ.

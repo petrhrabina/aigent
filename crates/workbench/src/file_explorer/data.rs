@@ -606,11 +606,7 @@ impl FileExplorerData {
         menu = menu.separator();
 
         let path = path_a.clone();
-        #[cfg(not(target_os = "macos"))]
-        let title = "Reveal in system file explorer";
-        #[cfg(target_os = "macos")]
-        let title = "Reveal in Finder";
-        menu = menu.item(title, |i| {
+        menu = menu.item("Reveal in Finder", |i| {
             i.action(move || {
                 let path = path.parent().unwrap_or(&path);
                 if !path.exists() {

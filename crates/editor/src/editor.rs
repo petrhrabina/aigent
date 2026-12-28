@@ -2589,11 +2589,7 @@ impl EditorData {
                     }
                 }
 
-                if (cfg!(target_os = "macos")
-                    && pointer_event.state.modifiers.meta())
-                    || (cfg!(not(target_os = "macos"))
-                        && pointer_event.state.modifiers.ctrl())
-                {
+                if pointer_event.state.modifiers.meta() {
                     let rs = self.find_hint(pointer_event.state.logical_point());
                     match rs {
                         FindHintRs::NoMatchBreak

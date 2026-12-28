@@ -1,7 +1,7 @@
 # --------------------------------- Window ---------------------------------------------
 
 [[keymaps]]
-command = "window_close"
+command = "close_window"
 key = "Meta+Shift+W"
 
 # --------------------------------- General --------------------------------------------
@@ -13,11 +13,6 @@ command = "palette"
 [[keymaps]]
 key = "meta+shift+p"
 command = "palette.command"
-
-[[keymaps]]
-key = "meta+e"
-command = "toggle_code_glance"
-mode = "i"
 
 [[keymaps]]
 key = "meta+,"

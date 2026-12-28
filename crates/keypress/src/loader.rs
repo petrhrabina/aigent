@@ -10,11 +10,8 @@ use super::{
 
 /// The keys the shipped defaults were written with before they were written as typed, and the
 /// key each is written with now. A `-command` entry keyed the old way still removes the default.
-const OLD_SPELLINGS: [(&str, &str); 3] = [
-    ("ctrl+shift+-", "ctrl+_"),
-    ("meta+shift+\\", "meta+|"),
-    ("ctrl+shift+\\", "ctrl+|"),
-];
+const OLD_SPELLINGS: [(&str, &str); 2] =
+    [("ctrl+shift+-", "ctrl+_"), ("meta+shift+\\", "meta+|")];
 
 /// Each binding under every prefix of its key, with the order it loaded in.
 pub type KeyMaps = IndexMap<Vec<KeyMapPress>, Vec<(usize, KeyMap)>>;
@@ -187,9 +184,9 @@ mod tests {
     use itertools::Itertools;
 
     use super::*;
-    use crate::keymap::{KeyMapKey, Os};
+    use crate::keymap::KeyMapKey;
 
-    /// Every binding in the three default keymap files, in file order: key, command, `when` and
+    /// Every binding in the two default keymap files, in file order: key, command, `when` and
     /// modes.
     fn default_bindings() -> String {
         let mut out = String::new();
@@ -201,10 +198,6 @@ mod tests {
             (
                 "macos",
                 include_str!("../../../defaults/keymaps-macos.toml"),
-            ),
-            (
-                "nonmacos",
-                include_str!("../../../defaults/keymaps-nonmacos.toml"),
             ),
         ] {
             let doc: toml_edit::Document = file.parse().unwrap();
@@ -348,10 +341,9 @@ command = "line_end"
         );
     }
 
-    /// The shipped defaults, common then non-macOS then macOS.
-    const DEFAULTS: [&str; 3] = [
+    /// The shipped defaults, common then macOS.
+    const DEFAULTS: [&str; 2] = [
         include_str!("../../../defaults/keymaps-common.toml"),
-        include_str!("../../../defaults/keymaps-nonmacos.toml"),
         include_str!("../../../defaults/keymaps-macos.toml"),
     ];
 
@@ -483,10 +475,6 @@ when = "!list_focus && editor_focsu || !search_focus"
                 "macos",
                 include_str!("../../../defaults/keymaps-macos.toml"),
             ),
-            (
-                "nonmacos",
-                include_str!("../../../defaults/keymaps-nonmacos.toml"),
-            ),
         ] {
             loader.load_from_str(file, name).unwrap();
         }
@@ -500,22 +488,16 @@ when = "!list_focus && editor_focsu || !search_focus"
                 "{written}"
             );
             for press in &keymap.key {
-                for os in [Os::Linux, Os::MacOs] {
-                    if let Some(wrong) = label_breaks_a_rule(press, os) {
-                        panic!("{os:?} {press}: {wrong}");
-                    }
+                if let Some(wrong) = label_breaks_a_rule(press) {
+                    panic!("{press}: {wrong}");
                 }
             }
         }
     }
 
-    /// Which of the label rules `press`'s label on `os` breaks, if any.
-    fn label_breaks_a_rule(press: &KeyMapPress, os: Os) -> Option<String> {
-        let label = press.label_on(os);
-        let (names, separator) = match os {
-            Os::MacOs => (["⌃", "⇧", "⌥", "⌘"], ""),
-            Os::Linux => (["Ctrl", "Shift", "Alt", "Super"], "+"),
-        };
+    /// Which of the label rules `press`'s label breaks, if any.
+    fn label_breaks_a_rule(press: &KeyMapPress) -> Option<String> {
+        let label = press.label();
         let mut key = label.as_str();
         for (modifier, name) in [
             Modifiers::CONTROL,
@@ -524,17 +506,17 @@ when = "!list_focus && editor_focsu || !search_focus"
             Modifiers::META,
         ]
         .into_iter()
-        .zip(names)
+        .zip(["⌃", "⇧", "⌥", "⌘"])
         {
             if press.mods.contains(modifier) {
                 let Some(rest) = key.strip_prefix(name) else {
                     return Some(format!("{label} lacks {name} in order"));
                 };
-                key = rest.strip_prefix(separator).unwrap_or(rest);
+                key = rest;
             }
         }
         let plus_key = press.key == KeyMapKey::Logical(Key::Character("+".into()));
-        if os == Os::MacOs && label.contains('+') && !plus_key {
+        if label.contains('+') && !plus_key {
             return Some(format!("{label} has a +"));
         }
         if let KeyMapKey::Logical(Key::Character(c)) = &press.key {
@@ -549,7 +531,7 @@ when = "!list_focus && editor_focsu || !search_focus"
                     key: press.key.clone(),
                     mods: press.mods - Modifiers::SHIFT,
                 };
-                if unshifted.label_on(os) == label {
+                if unshifted.label() == label {
                     return Some(format!("{label} is also the label without Shift"));
                 }
             }

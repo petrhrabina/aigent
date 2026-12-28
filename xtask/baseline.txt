@@ -73,3 +73,10 @@ module-cycle workbench panel::terminal_view
 module-cycle workbench panel::view
 module-cycle workbench plugin
 module-cycle workbench window_tab
+other-system crates/lapce/src/app/crash.rs display_notice 1
+other-system crates/lapce/src/app/crash.rs show 1
+other-system crates/lapce/src/app/crash.rs show 2
+other-system crates/proxy/src/dispatch.rs open_file_reported 1
+other-system crates/pty/src/pty.rs has_hung_up 1
+other-system crates/pty/src/pty.rs new 1
+other-system crates/pty/src/pty.rs set_locale_environment 1

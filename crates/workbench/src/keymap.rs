@@ -18,7 +18,7 @@ use common::CommonData;
 use editor::{editors::Editors, text_input::TextInputBuilder};
 use keypress::{
     KeyPress, KeyPressData,
-    keymap::{KeyMap, KeyMapPress, Os},
+    keymap::{KeyMap, KeyMapPress},
 };
 use settings::{LapceConfig, color::LapceColor};
 use ui::{
@@ -66,8 +66,7 @@ pub fn keymap_view(editors: Editors, common: Rc<CommonData>) -> impl View {
                     .desc()
                     .map(|desc| desc.to_lowercase().contains(&pattern))
                     .unwrap_or(false);
-                let shortcut_contains_pattern =
-                    keymap.keys_match_on(&pattern, Os::CURRENT);
+                let shortcut_contains_pattern = keymap.keys_match(&pattern);
                 let when_contains_pattern = keymap
                     .when
                     .as_ref()

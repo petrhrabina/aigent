@@ -479,8 +479,7 @@ impl TerminalData {
             };
         }
 
-        if cfg!(target_os = "macos")
-            && let Key::Named(named) = &key.key
+        if let Key::Named(named) = &key.key
             && let Some(keys) = macos_edit_keys(named, key.modifiers)
         {
             return Some(keys);

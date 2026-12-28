@@ -77,10 +77,10 @@ impl TerminalConfig {
     pub fn get_default_profile(&self) -> Option<rpc::terminal::TerminalProfile> {
         let profile = self.profiles.get(
             self.default_profile
-                .get(std::env::consts::OS)
+                .get("macos")
                 .unwrap_or(&String::from("default")),
         )?;
-        Some(profile.to_launch(std::env::consts::OS))
+        Some(profile.to_launch("macos"))
     }
 }
 

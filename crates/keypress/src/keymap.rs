@@ -32,13 +32,13 @@ impl KeyMap {
     /// Whether `query` appears, ignoring case, in this binding's keys as labelled on `os`, in
     /// their text, in their text with Meta spelled for `os`, or in VS Code's settings form
     /// of them.
-    pub fn keys_match_on(&self, query: &str, os: Os) -> bool {
+    pub fn keys_match(&self, query: &str) -> bool {
         let query = query.to_lowercase();
-        let label = self.key.iter().map(|k| k.label_on(os)).join(" ");
-        let os_text = self.key.iter().map(|k| k.text_on(os)).join(" ");
+        let label = self.key.iter().map(KeyMapPress::label).join(" ");
+        let cmd_text = self.key.iter().map(KeyMapPress::cmd_text).join(" ");
         let settings_form =
-            self.key.iter().map(|k| k.settings_form_on(os)).join(" ");
-        [label, self.text(), os_text, settings_form]
+            self.key.iter().map(KeyMapPress::settings_form).join(" ");
+        [label, self.text(), cmd_text, settings_form]
             .iter()
             .any(|keys| keys.to_lowercase().contains(&query))
     }
@@ -85,50 +85,32 @@ impl KeyMapPress {
         }
     }
 
-    /// How the keymap settings and the palette show this press on the running OS.
+    /// How the keymap settings and the palette show this press: as VS Code labels it on a US
+    /// keyboard. Unlike the binding's text, a label need not load back.
     pub fn label(&self) -> String {
-        self.label_on(Os::CURRENT)
-    }
-
-    /// How the keymap settings and the palette show this press on `os`: as VS Code labels it on
-    /// a US keyboard. Unlike the binding's text, a label need not load back.
-    pub(crate) fn label_on(&self, os: Os) -> String {
-        let (names, separator) = match os {
-            Os::MacOs => (["⌃", "⇧", "⌥", "⌘"], ""),
-            Os::Linux => (["Ctrl", "Shift", "Alt", "Super"], "+"),
-        };
-        let key = self.key.label_on(os);
+        let key = self.key.label();
         let mods = self.mods | self.key.own_modifier();
-        let mut parts = Self::modifier_names(mods, names);
+        let mut parts = Self::modifier_names(mods, ["⌃", "⇧", "⌥", "⌘"]);
         if !key.is_empty() {
             parts.push(key);
         }
-        parts.join(separator)
+        parts.concat()
     }
 
-    /// This press's text with Meta spelled as `os` names it: `Cmd+Shift+p` on macOS.
-    fn text_on(&self, os: Os) -> String {
+    /// This press's text with Meta spelled as macOS names it: `Cmd+Shift+p`.
+    fn cmd_text(&self) -> String {
         let text = self.to_string();
-        let meta = match os {
-            Os::MacOs => "Cmd+",
-            Os::Linux => return text,
-        };
         if self.mods.contains(Modifiers::META) {
-            text.replacen("Meta+", meta, 1)
+            text.replacen("Meta+", "Cmd+", 1)
         } else {
             text
         }
     }
 
-    /// VS Code's settings form of this press on `os`, as its keybindings.json writes it on a
-    /// US keyboard.
-    fn settings_form_on(&self, os: Os) -> String {
-        let meta = match os {
-            Os::MacOs => "cmd",
-            Os::Linux => "meta",
-        };
+    /// VS Code's settings form of this press, as its keybindings.json writes it on a US keyboard.
+    fn settings_form(&self) -> String {
         let mods = self.mods | self.key.own_modifier();
-        let mut parts = Self::modifier_names(mods, ["ctrl", "shift", "alt", meta]);
+        let mut parts = Self::modifier_names(mods, ["ctrl", "shift", "alt", "cmd"]);
         let key = self.key.settings_name();
         if !key.is_empty() {
             parts.push(key);
@@ -204,21 +186,6 @@ impl KeyMapPress {
     }
 }
 
-/// The OS whose rules a press or a label follows.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Os {
-    Linux,
-    MacOs,
-}
-
-impl Os {
-    pub const CURRENT: Os = if cfg!(target_os = "macos") {
-        Os::MacOs
-    } else {
-        Os::Linux
-    };
-}
-
 impl KeyMapKey {
     /// The modifier this key is, if it is one.
     fn own_modifier(&self) -> Modifiers {
@@ -249,10 +216,10 @@ impl KeyMapKey {
         name.to_string()
     }
 
-    /// The key's part of a press's label on `os`, empty for a modifier key, which shows as
+    /// The key's part of a press's label, empty for a modifier key, which shows as
     /// its modifier. Names follow VS Code's key table (keyCodes.ts); a key VS Code has no
     /// name for keeps its own.
-    fn label_on(&self, os: Os) -> String {
+    fn label(&self) -> String {
         let Self::Logical(key) = self else {
             return self.to_string();
         };
@@ -273,18 +240,14 @@ impl KeyMapKey {
         if !self.own_modifier().is_empty() {
             return String::new();
         }
-        let name = match (os, named) {
-            (Os::MacOs, NamedKey::ArrowLeft) => "←",
-            (Os::MacOs, NamedKey::ArrowUp) => "↑",
-            (Os::MacOs, NamedKey::ArrowRight) => "→",
-            (Os::MacOs, NamedKey::ArrowDown) => "↓",
-            (_, NamedKey::ArrowLeft) => "LeftArrow",
-            (_, NamedKey::ArrowUp) => "UpArrow",
-            (_, NamedKey::ArrowRight) => "RightArrow",
-            (_, NamedKey::ArrowDown) => "DownArrow",
-            (_, NamedKey::Delete) => "Del",
-            (_, NamedKey::Pause) => "PauseBreak",
-            (_, NamedKey::MediaPlayPause) => "MediaPlayPause",
+        let name = match named {
+            NamedKey::ArrowLeft => "←",
+            NamedKey::ArrowUp => "↑",
+            NamedKey::ArrowRight => "→",
+            NamedKey::ArrowDown => "↓",
+            NamedKey::Delete => "Del",
+            NamedKey::Pause => "PauseBreak",
+            NamedKey::MediaPlayPause => "MediaPlayPause",
             _ => return self.to_string(),
         };
         name.to_string()
@@ -744,7 +707,7 @@ mod tests {
     use itertools::Itertools;
     use language::mode::Modes;
 
-    use super::{CODE_NAMES, KeyMap, KeyMapKey, KeyMapPress, Os};
+    use super::{CODE_NAMES, KeyMap, KeyMapKey, KeyMapPress};
 
     fn press(key: KeyMapKey) -> KeyMapPress {
         KeyMapPress {
@@ -1049,24 +1012,14 @@ mod tests {
             .collect()
     }
 
-    fn os_named(name: &str) -> Os {
-        match name {
-            "linux" => Os::Linux,
-            "macos" => Os::MacOs,
-            other => panic!("no OS {other}"),
-        }
-    }
-
     #[test]
     fn vscode_label_tests_hold_for_the_same_presses() {
         let mut wrong = Vec::new();
         for row in fixture(include_str!("testdata/vscode_labels.tsv")) {
-            let os = os_named(row[0]);
-            let presses = KeyMapPress::parse(row[1]).unwrap();
-            let label = presses.iter().map(|press| press.label_on(os)).join(" ");
-            if label != row[2] {
-                wrong
-                    .push(format!("{os:?} {}: {label}, VS Code {}", row[1], row[2]));
+            let presses = KeyMapPress::parse(row[0]).unwrap();
+            let label = presses.iter().map(KeyMapPress::label).join(" ");
+            if label != row[1] {
+                wrong.push(format!("{}: {label}, VS Code {}", row[0], row[1]));
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
@@ -1094,38 +1047,33 @@ mod tests {
                 continue;
             }
             let pressed = press(KeyMapKey::Logical(Key::Named(named)));
-            for os in [Os::Linux, Os::MacOs] {
-                // VS Code's usLayoutResolvedKeybinding draws the arrows on macOS.
-                let arrow = match (os, &named) {
-                    (Os::MacOs, NamedKey::ArrowLeft) => Some("←"),
-                    (Os::MacOs, NamedKey::ArrowUp) => Some("↑"),
-                    (Os::MacOs, NamedKey::ArrowRight) => Some("→"),
-                    (Os::MacOs, NamedKey::ArrowDown) => Some("↓"),
-                    _ => None,
-                };
-                let expected = match (arrow, row[2]) {
-                    (Some(arrow), _) => arrow.to_string(),
-                    (None, "-") => pressed.key.to_string(),
-                    (None, ui_name) => ui_name.to_string(),
-                };
-                let label = pressed.label_on(os);
-                if label != expected {
-                    wrong.push(format!(
-                        "{os:?} {}: {label}, expected {expected}",
-                        row[0]
-                    ));
-                }
-                let expected = match row[3] {
-                    "-" => pressed.key.to_string().to_lowercase(),
-                    settings_name => settings_name.to_string(),
-                };
-                let settings_form = pressed.settings_form_on(os);
-                if settings_form != expected {
-                    wrong.push(format!(
-                        "{os:?} {}: settings form {settings_form}, expected {expected}",
-                        row[0]
-                    ));
-                }
+            // VS Code's usLayoutResolvedKeybinding draws the arrows on macOS.
+            let arrow = match &named {
+                NamedKey::ArrowLeft => Some("←"),
+                NamedKey::ArrowUp => Some("↑"),
+                NamedKey::ArrowRight => Some("→"),
+                NamedKey::ArrowDown => Some("↓"),
+                _ => None,
+            };
+            let expected = match (arrow, row[2]) {
+                (Some(arrow), _) => arrow.to_string(),
+                (None, "-") => pressed.key.to_string(),
+                (None, ui_name) => ui_name.to_string(),
+            };
+            let label = pressed.label();
+            if label != expected {
+                wrong.push(format!("{}: {label}, expected {expected}", row[0]));
+            }
+            let expected = match row[3] {
+                "-" => pressed.key.to_string().to_lowercase(),
+                settings_name => settings_name.to_string(),
+            };
+            let settings_form = pressed.settings_form();
+            if settings_form != expected {
+                wrong.push(format!(
+                    "{}: settings form {settings_form}, expected {expected}",
+                    row[0]
+                ));
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
@@ -1135,14 +1083,10 @@ mod tests {
     fn vscode_settings_label_tests_hold_for_the_same_presses() {
         let mut wrong = Vec::new();
         for row in fixture(include_str!("testdata/vscode_settings_labels.tsv")) {
-            let os = os_named(row[0]);
-            let presses = KeyMapPress::parse(row[1]).unwrap();
-            let form = presses
-                .iter()
-                .map(|press| press.settings_form_on(os))
-                .join(" ");
-            if form != row[2] {
-                wrong.push(format!("{os:?} {}: {form}, VS Code {}", row[1], row[2]));
+            let presses = KeyMapPress::parse(row[0]).unwrap();
+            let form = presses.iter().map(KeyMapPress::settings_form).join(" ");
+            if form != row[1] {
+                wrong.push(format!("{}: {form}, VS Code {}", row[0], row[1]));
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
@@ -1161,95 +1105,58 @@ mod tests {
             (KeyMapKey::Logical(Key::Named(NamedKey::Copy)), "Copy"),
             (KeyMapKey::Logical(Key::Character("ß".into())), "ß"),
         ] {
-            for os in [Os::Linux, Os::MacOs] {
-                assert_eq!(press(key.clone()).label_on(os), label, "{os:?}");
-            }
+            assert_eq!(press(key).label(), label);
         }
     }
 
     #[test]
     fn a_lone_modifier_key_labels_as_its_modifier_once() {
-        for (key, written) in [
-            (NamedKey::Control, "ctrl"),
-            (NamedKey::Shift, "shift"),
-            (NamedKey::Alt, "alt"),
-            (NamedKey::Meta, "meta"),
+        for (key, written, label, settings_form) in [
+            (NamedKey::Control, "ctrl", "⌃", "ctrl"),
+            (NamedKey::Shift, "shift", "⇧", "shift"),
+            (NamedKey::Alt, "alt", "⌥", "alt"),
+            (NamedKey::Meta, "meta", "⌘", "cmd"),
         ] {
-            for (os, label) in [
-                (Os::MacOs, ["⌃", "⇧", "⌥", "⌘"]),
-                (Os::Linux, ["Ctrl", "Shift", "Alt", "Super"]),
-            ] {
-                let expected = match key {
-                    NamedKey::Control => label[0],
-                    NamedKey::Shift => label[1],
-                    NamedKey::Alt => label[2],
-                    _ => label[3],
-                };
-                let alone = press(KeyMapKey::Logical(Key::Named(key)));
-                assert_eq!(alone.label_on(os), expected, "{os:?} {key:?}");
-                let held = KeyMapPress::parse(&format!("{written}+{key}"))
-                    .unwrap()
-                    .remove(0);
-                assert_eq!(held.label_on(os), expected, "{os:?} {written}+{key}");
-                let settings_form = match (os, key) {
-                    (Os::MacOs, NamedKey::Meta) => "cmd",
-                    _ => written,
-                };
-                assert_eq!(
-                    alone.settings_form_on(os),
-                    settings_form,
-                    "{os:?} {key:?}"
-                );
-                assert_eq!(
-                    held.settings_form_on(os),
-                    settings_form,
-                    "{os:?} {written}+{key}"
-                );
+            let alone = press(KeyMapKey::Logical(Key::Named(key)));
+            let held = KeyMapPress::parse(&format!("{written}+{key}"))
+                .unwrap()
+                .remove(0);
+            for press in [alone, held] {
+                assert_eq!(press.label(), label, "{press}");
+                assert_eq!(press.settings_form(), settings_form, "{press}");
             }
         }
     }
 
     #[test]
-    fn a_binding_is_found_by_its_label_its_text_its_os_text_or_vscodes_settings_form()
-     {
+    fn a_binding_is_found_by_its_label_its_text_with_cmd_or_vscodes_settings_form() {
         let binding = |written: &str| KeyMap {
             key: KeyMapPress::parse(written).unwrap(),
             modes: Modes::empty(),
             when: None,
             command: "palette.command".into(),
         };
-        for (os, written, query, found) in [
-            (Os::MacOs, "meta+shift+p", "⇧⌘P", true),
-            (Os::MacOs, "meta+shift+p", "⇧⌘p", true),
-            (Os::MacOs, "meta+shift+p", "meta+shift+p", true),
-            (Os::MacOs, "meta+shift+p", "Meta+Shift+P", true),
-            (Os::MacOs, "meta+shift+p", "shift+cmd+p", true),
-            (Os::MacOs, "meta+shift+p", "cmd+shift+p", true),
-            (Os::MacOs, "alt+meta+up", "alt+cmd+up", true),
-            (Os::Linux, "meta+shift+up", "shift+meta+up", true),
-            (Os::MacOs, "meta+shift+p", "ctrl+shift+p", false),
-            (Os::Linux, "ctrl+alt+meta+k", "ctrl+alt+meta+k", true),
-            (Os::Linux, "meta+shift+delete", "shift+meta+delete", true),
-            (Os::Linux, "ctrl+shift+p", "Ctrl+Shift+P", true),
-            (Os::Linux, "ctrl+shift+p", "ctrl+shift", true),
-            (Os::Linux, "ctrl+k ctrl+s", "ctrl+k ctrl+s", true),
+        for (written, query, found) in [
+            ("meta+shift+p", "⇧⌘P", true),
+            ("meta+shift+p", "⇧⌘p", true),
+            ("meta+shift+p", "meta+shift+p", true),
+            ("meta+shift+p", "Meta+Shift+P", true),
+            ("meta+shift+p", "shift+cmd+p", true),
+            ("meta+shift+p", "cmd+shift+p", true),
+            ("alt+meta+up", "alt+cmd+up", true),
+            ("meta+shift+up", "shift+cmd+up", true),
+            ("meta+shift+p", "ctrl+shift+p", false),
+            ("ctrl+alt+meta+k", "ctrl+alt+cmd+k", true),
+            ("meta+shift+delete", "shift+cmd+delete", true),
+            ("ctrl+shift+p", "Ctrl+Shift+P", true),
+            ("ctrl+shift+p", "ctrl+shift", true),
+            ("ctrl+k ctrl+s", "ctrl+k ctrl+s", true),
         ] {
             assert_eq!(
-                binding(written).keys_match_on(query, os),
+                binding(written).keys_match(query),
                 found,
-                "{os:?} {written}: {query}"
+                "{written}: {query}"
             );
-        }
-    }
-
-    #[test]
-    fn a_press_is_labelled_as_vscode_labels_it_on_each_os() {
-        for (os, written, label) in [
-            (Os::MacOs, "meta+shift+p", "⇧⌘P"),
-            (Os::Linux, "meta+a", "Super+A"),
-        ] {
-            let press = KeyMapPress::parse(written).unwrap().remove(0);
-            assert_eq!(press.label_on(os), label, "{os:?}: {written}");
         }
     }
 
