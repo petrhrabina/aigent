@@ -50,7 +50,8 @@ use app_types::{
 };
 use bridge::docs::PageInfo;
 use command::{
-    CommandExecuted, CommandKind, InternalCommand, LapceCommand, WindowCommand,
+    CommandExecuted, CommandKind, InternalCommand, LapceCommand,
+    LapceWorkbenchCommand, WindowCommand,
 };
 use common::CommonData;
 use db::LapceDb;
@@ -279,6 +280,28 @@ pub struct PaletteData {
     pub source_control: SourceControlData,
     pub common: Rc<CommonData>,
     left_diff_path: RwSignal<Option<PathBuf>>,
+    /// The message to the agent had the focus when the palette was opened, and gets it back.
+    from_agent: Rc<Cell<bool>>,
+}
+
+/// Whether the command says nothing of the focus, so what had it before the palette goes on.
+fn leaves_focus(content: &PaletteItemContent) -> bool {
+    let kind = match content {
+        PaletteItemContent::Command { cmd } => &cmd.kind,
+        PaletteItemContent::PaletteHelp { cmd } => {
+            return leaves_workbench_focus(cmd);
+        }
+        _ => return false,
+    };
+    matches!(kind, CommandKind::Workbench(cmd) if leaves_workbench_focus(cmd))
+}
+
+fn leaves_workbench_focus(cmd: &LapceWorkbenchCommand) -> bool {
+    use LapceWorkbenchCommand::*;
+    matches!(
+        cmd,
+        AgentSendQueuedNow | AgentStop | RefreshProjects | ShowBridgeStatus
+    )
 }
 
 /// A page as an item: found by its title, its route and its description.
@@ -395,6 +418,7 @@ impl PaletteData {
             source_control,
             common,
             left_diff_path,
+            from_agent: Rc::new(Cell::new(false)),
         };
 
         {
@@ -469,6 +493,10 @@ impl PaletteData {
 
     /// Start and focus the palette for the given kind.
     pub fn run(&self, kind: PaletteKind) {
+        let before = self.common.focus.get_untracked();
+        if before != Focus::Palette {
+            self.from_agent.set(before == Focus::Agent);
+        }
         self.common.focus.set(Focus::Palette);
         self.runs.start();
         let symbol = kind.symbol();
@@ -478,6 +506,15 @@ impl PaletteData {
         self.input_editor.cursor().update(|cursor| {
             cursor.set_insert(Selection::caret(symbol.len(), cursor.affinity()))
         });
+    }
+
+    /// What the focus goes back to when the palette is left without a choice.
+    pub(crate) fn focus_before(&self) -> Focus {
+        if self.from_agent.get() {
+            Focus::Agent
+        } else {
+            Focus::Workbench
+        }
     }
 
     /// Get the placeholder text to use in the palette input field.
@@ -1140,7 +1177,11 @@ impl PaletteData {
         let index = self.index.get_untracked();
         let items = self.filtered_items.get_untracked();
         if self.common.focus.get_untracked() == Focus::Palette {
-            self.common.focus.set(Focus::Workbench);
+            let focus = match items.get(index) {
+                Some(item) if !leaves_focus(&item.content) => Focus::Workbench,
+                _ => self.focus_before(),
+            };
+            self.common.focus.set(focus);
         }
         self.close();
         if let Some(item) = items.get(index) {

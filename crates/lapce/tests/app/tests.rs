@@ -143,6 +143,10 @@ pub const ALL: &[Test] = &[
         threads::an_older_message_is_written_anew,
     ),
     Test::headless_only(
+        "threads_the_message_has_the_keys_again_after_the_palette",
+        threads::the_message_has_the_keys_again_after_the_palette,
+    ),
+    Test::headless_only(
         "threads_a_plan_is_approved",
         threads::a_plan_is_approved,
     ),

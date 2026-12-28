@@ -97,6 +97,9 @@ and these commands are in the palette:
 | Agent: Toggle Steps | Opens or closes the steps of the turn that is looked at, which is the last one at the end. |
 | Agent: Toggle Background Tasks | Lists the subagents and commands that run, or closes the list. |
 
+When the palette is opened from the message and closed again, or runs a command that says nothing of
+the focus, such as "Agent: Stop", the message has the keys again.
+
 - In the message: Enter sends it, Shift+Enter breaks the line, Escape stops the turn that runs.
   Shift+Enter is the keymap `insert_new_line` with `when = "agent_focus"`; the condition
   `agent_focus` can be used for your own keymaps.
