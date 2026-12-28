@@ -164,6 +164,11 @@ impl Threads {
         }
     }
 
+    /// The threads that ended a turn the user has not seen.
+    pub(crate) fn unread(&self) -> RwSignal<HashSet<SessionId>> {
+        self.unread
+    }
+
     /// The user looks at the thread.
     pub(crate) fn seen(&self, id: &SessionId) {
         if self.unread.with_untracked(|unread| unread.contains(id)) {

@@ -5,15 +5,22 @@
 //! whose processes are the proxy's, and the proxy's notifications feed the model; the message is written in one of the app's editors, whose
 //! keys take the app's way through [`KeyPressFocus`].
 
-use std::{path::PathBuf, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+    path::PathBuf,
+    rc::Rc,
+};
 
 use agent_ui::{
     AcpBackend, AgentBackend, AgentEvent, AgentPanelData, AgentPanelOptions,
     AgentRequest, ThreadBackend,
 };
+use app_types::session::{AgentThreadsChange, LastThread};
 use bridge::Event;
 use command::{CommandExecuted, CommandKind, LapceCommand};
 use common::CommonData;
+use db::{LapceDb, stored};
 use editor::{EditorData, editors::Editors};
 use floem::{
     reactive::{Scope, SignalGet, SignalUpdate, SignalWith},
@@ -84,7 +91,12 @@ impl AgentData {
             Some(acp) => Rc::new(acp.clone()),
             None => Rc::new(bridge.clone()),
         };
-        let panel = AgentPanelData::new(cx, backend, AgentPanelOptions::new(folder));
+        let panel =
+            AgentPanelData::new(cx, backend, AgentPanelOptions::new(&folder));
+        // The sessions of an ACP agent end with it.
+        if uses_bridge {
+            keep_between_sessions(cx, &panel, folder);
+        }
         Self {
             panel,
             editor,
@@ -126,6 +138,46 @@ impl AgentData {
     pub(crate) fn stop_turn(&self) {
         self.panel.cancel();
     }
+}
+
+/// Shows the thread of the project at `folder` that was shown last, and stores what the user does
+/// with the threads from now on.
+fn keep_between_sessions(cx: Scope, panel: &AgentPanelData, folder: PathBuf) {
+    let db = LapceDb::global();
+    let threads = stored("the state of the agent's threads", db.get_agent_threads())
+        .unwrap_or_default();
+    let before: HashSet<_> = threads.unread.into_iter().map(Into::into).collect();
+    let unread = panel.unread();
+    unread.set(before.clone());
+    if let Some(last) = threads.last.get(&folder) {
+        panel.restore(last.id.clone().into(), last.title.clone());
+    }
+
+    let changed = db.clone();
+    let before = RefCell::new(before);
+    cx.create_effect(move |_| {
+        let now = unread.get();
+        let before = before.replace(now.clone());
+        for id in now.symmetric_difference(&before) {
+            changed.save_agent_threads(AgentThreadsChange::Unread {
+                id: id.to_string(),
+                unread: now.contains(id),
+            });
+        }
+    });
+    let last = panel.last;
+    let is_first = Cell::new(true);
+    cx.create_effect(move |_| {
+        let thread = last.get().map(|(id, title)| LastThread {
+            id: id.to_string(),
+            title,
+        });
+        // The first is the one that is stored.
+        if !is_first.replace(false) {
+            let cwd = folder.clone();
+            db.save_agent_threads(AgentThreadsChange::Last { cwd, thread });
+        }
+    });
 }
 
 /// The text as written so far. Tracked.

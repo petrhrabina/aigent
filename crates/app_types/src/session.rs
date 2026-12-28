@@ -1,7 +1,10 @@
 //! What is stored of a window tab between sessions: its splits, its editor tabs and their
 //! editors. The code that makes the live data from them is where that data is defined.
 
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::{BTreeSet, HashMap},
+    path::PathBuf,
+};
 
 use rpc::{disk::DiskStamp, plugin::VoltID};
 use serde::{Deserialize, Serialize};
@@ -62,6 +65,37 @@ pub struct EditorInfo {
 pub struct DiffEditorInfo {
     pub left_content: DocContent,
     pub right_content: DocContent,
+}
+
+/// What is stored of the threads of the Agent panel, for all projects together: the bridge has
+/// the threads, but not what the user did with them here.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentThreads {
+    /// The thread that was shown last, by the folder of its project.
+    pub last: HashMap<PathBuf, LastThread>,
+    /// The ids of those that ended a turn the user has not seen.
+    pub unread: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LastThread {
+    pub id: String,
+    pub title: String,
+}
+
+/// What changes in [`AgentThreads`]. More windows change them, each says only what it did.
+#[derive(Clone, Debug)]
+pub enum AgentThreadsChange {
+    /// The thread shown last in the project at `cwd`, or that there is none.
+    Last {
+        cwd: PathBuf,
+        thread: Option<LastThread>,
+    },
+    Unread {
+        id: String,
+        unread: bool,
+    },
 }
 
 #[derive(Clone, Serialize, Deserialize)]

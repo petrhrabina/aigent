@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use app_types::{
     doc::DocInfo,
     panel::{PanelOrder, StoredPanelOrder, kind::PanelKind},
-    session::WorkspaceInfo,
+    session::{AgentThreads, AgentThreadsChange, WorkspaceInfo},
     window::{AppInfo, WindowInfo},
     workspace::LapceWorkspace,
 };
@@ -23,6 +23,7 @@ pub const WINDOW: &str = "window";
 const WORKSPACE_INFO: &str = "workspace_info";
 const WORKSPACE_FILES: &str = "workspace_files";
 const PANEL_ORDERS: &str = "panel_orders";
+const AGENT_THREADS: &str = "agent_threads";
 const DISABLED_VOLTS: &str = "disabled_volts";
 const RECENT_WORKSPACES: &str = "recent_workspaces";
 
@@ -34,6 +35,7 @@ pub enum SaveEvent {
     DisabledVolts(Vec<VoltID>),
     WorkspaceDisabledVolts(Arc<LapceWorkspace>, Vec<VoltID>),
     PanelOrder(PanelOrder),
+    AgentThreads(AgentThreadsChange),
     /// Answered once every event sent before it is written.
     #[cfg(feature = "test-support")]
     Written(Sender<()>),
@@ -115,6 +117,10 @@ impl LapceDb {
                             let _ = reply.send(());
                             continue;
                         }
+                        SaveEvent::AgentThreads(change) => (
+                            "the state of the agent's threads",
+                            local_db.change_agent_threads(change),
+                        ),
                         SaveEvent::PanelOrder(order) => (
                             "the order of the panels",
                             local_db.insert_panel_orders(&order),
@@ -332,6 +338,41 @@ impl LapceDb {
         Ok(())
     }
 
+    /// What the user did with the threads of the agent.
+    pub fn get_agent_threads(&self) -> Result<AgentThreads> {
+        let threads = std::fs::read_to_string(self.folder.join(AGENT_THREADS))?;
+        Ok(serde_json::from_str(&threads)?)
+    }
+
+    pub fn save_agent_threads(&self, change: AgentThreadsChange) {
+        self.save(SaveEvent::AgentThreads(change));
+    }
+
+    /// Reads what is stored each time: another Aigent may have changed it.
+    fn change_agent_threads(&self, change: AgentThreadsChange) -> Result<()> {
+        let mut threads =
+            stored("the state of the agent's threads", self.get_agent_threads())
+                .unwrap_or_default();
+        match change {
+            AgentThreadsChange::Last { cwd, thread } => {
+                match thread {
+                    Some(thread) => threads.last.insert(cwd, thread),
+                    None => threads.last.remove(&cwd),
+                };
+            }
+            AgentThreadsChange::Unread { id, unread } => {
+                if unread {
+                    threads.unread.insert(id);
+                } else {
+                    threads.unread.remove(&id);
+                }
+            }
+        }
+        let threads = serde_json::to_string_pretty(&threads)?;
+        std::fs::write(self.folder.join(AGENT_THREADS), threads)?;
+        Ok(())
+    }
+
     pub fn save_doc_position(
         &self,
         workspace: &LapceWorkspace,
@@ -420,6 +461,7 @@ mod tests {
             StoredPanelOrder, default_panel_order, kind::PanelKind,
             position::PanelPosition,
         },
+        session::{AgentThreadsChange, LastThread},
         workspace::LapceWorkspace,
     };
     use crossbeam_channel::unbounded;
@@ -471,6 +513,39 @@ mod tests {
             .map(|panels| panels.len())
             .sum();
         assert_eq!(all, by_default, "each panel is there once");
+    }
+
+    #[test]
+    fn the_state_of_the_agents_threads_is_changed_one_by_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let db = db_in(folder.path());
+        let last = |id: &str| LastThread {
+            id: id.to_string(),
+            title: "a title".to_string(),
+        };
+        let shows = |cwd: &str, thread| AgentThreadsChange::Last {
+            cwd: cwd.into(),
+            thread,
+        };
+        let unread = |id: &str, unread| AgentThreadsChange::Unread {
+            id: id.to_string(),
+            unread,
+        };
+        for change in [
+            shows("/one", Some(last("a"))),
+            shows("/two", Some(last("b"))),
+            shows("/one", Some(last("c"))),
+            shows("/two", None),
+            unread("a", true),
+            unread("b", true),
+            unread("a", false),
+            unread("a", false),
+        ] {
+            db.change_agent_threads(change).unwrap();
+        }
+        let threads = db.get_agent_threads().unwrap();
+        assert_eq!(threads.last, [("/one".into(), last("c"))].into());
+        assert_eq!(threads.unread, ["b".to_string()].into());
     }
 
     /// The order of the panels as it was stored before the layout had a version: with the Agent

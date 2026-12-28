@@ -85,7 +85,9 @@ use crate::{
         location::{EditorLocation, EditorPosition},
     },
     editor_tab::{EditorTabChild, EditorTabChildExt, EditorTabData},
-    focus_target::{FocusTarget, focus_target_view, popup_focus_scope},
+    focus_target::{
+        FocusTarget, focus_target_view, page_focus_scope, popup_focus_scope,
+    },
     focus_text::focus_text,
     id::{EditorTabId, SplitId, WindowTabId},
     keyed_stack::keyed_stack,
@@ -1719,7 +1721,9 @@ fn editor_tab_content(
                 FocusTarget::EditorTabChild(target),
                 Role::Group,
                 move || name.clone(),
-            ),
+            )
+            .style(page_focus_scope)
+            .into_any(),
             None => child,
         };
         child.style(|s| s.size_full())

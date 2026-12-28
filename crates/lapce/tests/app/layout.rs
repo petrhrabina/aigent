@@ -264,7 +264,7 @@ pub fn a_popup_over_a_maximized_agent_leaves_it_maximized() {
 }
 
 /// Closes the window, does `between` and starts Lapce on the same profile.
-fn restarted(mut lapce: Lapce, between: impl FnOnce(&Fixture)) -> Lapce {
+pub fn restarted(mut lapce: Lapce, between: impl FnOnce(&Fixture)) -> Lapce {
     let fixture = lapce.fixture.clone();
     lapce.close_the_last_window_by_request();
     drop(lapce);

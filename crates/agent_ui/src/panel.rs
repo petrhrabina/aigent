@@ -7,6 +7,7 @@
 
 use std::{
     cell::RefCell,
+    collections::HashSet,
     path::{Path, PathBuf},
     rc::Rc,
     time::Duration,
@@ -97,6 +98,8 @@ pub struct AgentPanelData {
     pub renaming: RwSignal<Option<Thread>>,
     /// Whether the user can see the panel.
     pub shown: RwSignal<bool>,
+    /// The stored thread that was shown last and its title, to show it again after a restart.
+    pub last: RwSignal<Option<(SessionId, String)>>,
     pub(crate) threads: Threads,
     scope: Scope,
     options: Rc<AgentPanelOptions>,
@@ -131,6 +134,7 @@ impl AgentPanelData {
             menu_open: cx.create_rw_signal(false),
             renaming: cx.create_rw_signal(None),
             shown: cx.create_rw_signal(true),
+            last: cx.create_rw_signal(None),
             threads: Threads::new(cx),
             scope: cx,
             options: Rc::new(options),
@@ -145,6 +149,7 @@ impl AgentPanelData {
             })),
         };
         let seen = this.clone();
+        let (active, last) = (this.active, this.last);
         cx.enter(|| {
             Effect::new(move |_| {
                 if seen.shown.get()
@@ -152,7 +157,19 @@ impl AgentPanelData {
                 {
                     seen.threads.seen(&id);
                 }
-            })
+            });
+            // One without a title has no message, so it is not stored.
+            Effect::new(move |_| {
+                let thread = active.get();
+                if let Some(id) = thread.id.get()
+                    && let Some(title) = thread.title.get()
+                    && last.with_untracked(|last| {
+                        last.as_ref() != Some(&(id.clone(), title.clone()))
+                    })
+                {
+                    last.set(Some((id, title)));
+                }
+            });
         });
         this
     }
@@ -191,6 +208,19 @@ impl AgentPanelData {
         }
         let thread = self.add(self.options.cwd.clone(), None);
         self.show(thread);
+    }
+
+    /// Shows the stored thread `id` of the project with its title. It is loaded once the user
+    /// turns to it.
+    pub fn restore(&self, id: SessionId, title: String) {
+        let thread = self.add(self.options.cwd.clone(), Some(id));
+        thread.title.set(Some(title));
+        self.show(thread);
+    }
+
+    /// The threads that ended a turn the user has not seen.
+    pub fn unread(&self) -> RwSignal<HashSet<SessionId>> {
+        self.threads.unread()
     }
 
     /// Shows the stored thread `id` of the project at `cwd` and reads its history if that was
@@ -367,6 +397,12 @@ impl AgentPanelData {
                 return this.threads_failed(&archived.cwd, err);
             }
             this.threads.archived(&archived);
+            let is_last = this.last.with_untracked(|last| {
+                last.as_ref().is_some_and(|(id, _)| *id == archived.thread)
+            });
+            if is_last {
+                this.last.set(None);
+            }
             if let Some(thread) = this.find(&archived.thread) {
                 // The bridge has closed it.
                 thread.phase.set(ThreadPhase::Stored);

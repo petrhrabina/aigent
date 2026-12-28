@@ -821,3 +821,29 @@ fn archiving_the_shown_thread_shows_a_new_one() {
         "archive has closed it"
     );
 }
+
+#[test]
+fn the_thread_shown_last_is_told_and_shown_again() {
+    let fixture = Fixture::ready();
+    let last = || fixture.data.last.get();
+    assert_eq!(last(), None, "nothing was said in it");
+    assert!(fixture.data.send("hello"));
+    fixture.event(status(THREAD, "working", Some("hello")));
+    let hello = Some((THREAD.into(), "hello".to_string()));
+    assert_eq!(last(), hello);
+    fixture.finish("end_turn");
+    fixture.data.new_thread();
+    assert_eq!(last(), hello, "a new one is nothing to go back to");
+    fixture.data.archive_thread(Path::new(CWD), &THREAD.into());
+    fixture.backend.reply::<agent::Archive>(Ok(Done {}));
+    assert_eq!(last(), None);
+
+    let fixture = Fixture::new();
+    fixture.data.restore("old".into(), "an old one".to_string());
+    let thread = fixture.thread();
+    assert_eq!(thread.title.get().as_deref(), Some("an old one"));
+    assert_eq!(thread.phase.get(), ThreadPhase::Stored);
+    assert!(fixture.backend.waiting().is_empty());
+    fixture.data.focused();
+    assert_eq!(fixture.backend.waiting(), ["agent/load"]);
+}
