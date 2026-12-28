@@ -32,6 +32,14 @@ Co bylo při přestavbě Lapce na Aigent rozhodnuto bez uživatele, a proč. Co 
 - **Workflows se ptají jen před tím, co stojí peníze, něco zastaví, zapíše ven nebo nejde vrátit.** Příprava, archivace běhu a synchronizace boardu běží na jeden klik.
 - **Model a úsilí běhu jsou v panelu Workflows napevno.** Protokol je neposílá, jejich hodnoty jsou v `docs/bridge-protocol.md`.
 - **Agent se při ukončení aplikace jen požádá o konec.** Aplikace na něj nečeká.
+- **Projects nahradily Open Editors.** Sekce, její kód i nastavení `open-editors-visible` jsou pryč, otevřené soubory ukazují záložky. Starý klíč v nastavení se ignoruje.
+- **Projekt, který běží, má záložku okna.** Klik na projekt ji ukáže nebo založí. Záložky už uměly držet soubory, terminály a agenty na pozadí, takže nevznikl druhý způsob, jak mít víc projektů.
+- **Po startu běží jen projekt, který byl vidět.** Ostatní jsou v seznamu a spustí se kliknutím, i s otevřenými soubory. Dvacet projektů by jinak spustilo dvacet proxy.
+- **Open Folder už nenahradí projekt v záložce**, otevře další. Dřív by bez ptaní ukončil běžící agenty.
+- **Zavření záložky a odebrání projektu se ptá, jen když v něm agent pracuje nebo čeká.**
+- **Vlákna všech projektů vypisuje jeden bridge.** Kvůli tomu se bridge spustí hned po startu, Claude ne.
+- **Řádky a záložky se stavem nepulzují**, mají jen barvu a znak. Trvalá animace by pořád překreslovala okno.
+- **Systémové oznámení chybí.** Aigent zatím žádné posílat neumí.
 - **`.app` se podepisuje ad hoc**, tedy bez certifikátu. Pro vydání se zadá `CODESIGN_IDENTITY`.
 
 ## CI a postup

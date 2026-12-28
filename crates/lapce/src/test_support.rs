@@ -59,12 +59,12 @@ pub struct HeadlessLapce {
 }
 
 impl HeadlessLapce {
-    /// Starts Lapce on `workspace` with every Lapce folder under `profile`, and `flags`.
+    /// Starts Lapce on `workspace`, or with the windows of the last session, with every Lapce folder under `profile`, and `flags`.
     ///
     /// # Panics
     ///
     /// If this process already set another profile folder, or the database cannot be created.
-    pub fn start(profile: &Path, workspace: &Path, flags: Flags) -> Self {
+    pub fn start(profile: &Path, workspace: Option<&Path>, flags: Flags) -> Self {
         assert!(
             Directory::set_profile_dir(profile.to_path_buf())
                 || Directory::profile_dir().as_deref()
@@ -84,11 +84,14 @@ impl HeadlessLapce {
         let (app_data, app) = AppData::start(
             floem::Application::new_headless(floem::AppConfig::default()),
             db,
-            vec![PathObject {
-                path: workspace.to_path_buf(),
-                linecol: None,
-                is_dir: true,
-            }],
+            workspace
+                .map(|workspace| PathObject {
+                    path: workspace.to_path_buf(),
+                    linecol: None,
+                    is_dir: true,
+                })
+                .into_iter()
+                .collect(),
             Arc::new(Vec::new()),
             tracing_handle,
             watcher,

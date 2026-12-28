@@ -1,6 +1,5 @@
 //! The threads of the project, over the transcript, to open one, rename it or archive it.
 
-use bridge::agent::ThreadStatus;
 use chrono::{DateTime, Utc};
 use floem::{
     AnyView, IntoView, ParentView,
@@ -14,7 +13,11 @@ use super::{
     context::Cx,
     parts::{ButtonKind, dim_label, text_button, wrap},
 };
-use crate::{input::InputHandle, theme::AgentTheme, threads::ThreadInfo};
+use crate::{
+    input::InputHandle,
+    theme::AgentTheme,
+    threads::{ThreadInfo, ThreadState},
+};
 
 pub(crate) fn thread_menu(
     cx: &Cx,
@@ -115,12 +118,12 @@ fn state(
     info: &ThreadInfo,
     theme: &AgentTheme,
 ) -> (&'static str, &'static str, Color) {
-    match info.thread.status {
-        ThreadStatus::Failed => ("failed", "●", theme.error),
-        ThreadStatus::Waiting => ("waiting", "●", theme.warning),
-        ThreadStatus::Working => ("working", "●", theme.accent),
-        ThreadStatus::Idle if info.unread => ("unread", "●", theme.success),
-        ThreadStatus::Idle => ("idle", "", theme.dim_text),
+    match info.state() {
+        ThreadState::Failed => ("failed", "●", theme.error),
+        ThreadState::Waiting => ("waiting", "●", theme.warning),
+        ThreadState::Working => ("working", "●", theme.accent),
+        ThreadState::Unread => ("unread", "●", theme.success),
+        ThreadState::Idle => ("idle", "", theme.dim_text),
     }
 }
 
@@ -161,7 +164,7 @@ fn row(info: ThreadInfo, cx: &Cx) -> AnyView {
                 .apply_if(info.unread, |s| s.font_bold())
         })
     };
-    let time = dim_label(age(&thread.updated_at, Utc::now()), &theme)
+    let time = dim_label(thread_age(&thread.updated_at, Utc::now()), &theme)
         .style(|s| s.selectable(false).flex_shrink(0.0));
     let small = |name: &str, action: Box<dyn Fn()>| {
         let dim = theme.clone();
@@ -222,8 +225,8 @@ fn rename_row(input: &InputHandle, cx: &Cx) -> AnyView {
         .into_any()
 }
 
-/// How long ago `time` was, in a few characters.
-fn age(time: &str, now: DateTime<Utc>) -> String {
+/// How long before `now` a thread did something at `time`, in a few characters.
+pub fn thread_age(time: &str, now: DateTime<Utc>) -> String {
     let Ok(time) = DateTime::parse_from_rfc3339(time) else {
         return String::new();
     };
@@ -241,7 +244,7 @@ fn age(time: &str, now: DateTime<Utc>) -> String {
 mod tests {
     use chrono::{DateTime, Utc};
 
-    use super::age;
+    use super::thread_age;
 
     #[test]
     fn the_age_of_a_thread_is_short() {
@@ -257,7 +260,7 @@ mod tests {
             ("soon", ""),
         ];
         for (time, expected) in ages {
-            assert_eq!(age(time, now), expected, "{time}");
+            assert_eq!(thread_age(time, now), expected, "{time}");
         }
     }
 }

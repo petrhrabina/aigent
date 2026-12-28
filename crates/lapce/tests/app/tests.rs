@@ -9,7 +9,8 @@ use crate::{
         AGENT_WIDTH, CountingListener, Fixture, Lapce, WINDOW, bounds, count_nodes,
         find_node, has_node, logged, node_id, nodes, subtree,
     },
-    first_line, layout, line_errors, terminal, threads, workflows, wrapped,
+    first_line, layout, line_errors, projects, terminal, threads, workflows,
+    wrapped,
 };
 
 pub const ALL: &[Test] = &[
@@ -160,6 +161,54 @@ pub const ALL: &[Test] = &[
     Test::headless_only(
         "threads_the_last_thread_and_the_unread_ones_are_there_again_after_a_restart",
         threads::the_last_thread_and_the_unread_ones_are_there_again_after_a_restart,
+    ),
+    Test::headless_only(
+        "projects_the_threads_of_projects_that_do_not_run_are_listed",
+        projects::the_threads_of_projects_that_do_not_run_are_listed,
+    ),
+    Test::headless_only(
+        "projects_a_thread_of_another_project_is_opened_in_its_own_tab",
+        projects::a_thread_of_another_project_is_opened_in_its_own_tab,
+    ),
+    Test::headless_only(
+        "projects_an_agent_goes_on_while_another_project_is_shown",
+        projects::an_agent_goes_on_while_another_project_is_shown,
+    ),
+    Test::headless_only(
+        "projects_removing_a_project_asks_only_when_an_agent_works",
+        projects::removing_a_project_asks_only_when_an_agent_works,
+    ),
+    Test::headless_only(
+        "projects_threads_are_filtered_renamed_and_archived",
+        projects::threads_are_filtered_renamed_and_archived,
+    ),
+    Test::headless_only(
+        "projects_more_threads_are_shown_on_demand",
+        projects::more_threads_are_shown_on_demand,
+    ),
+    Test::headless_only(
+        "projects_projects_are_moved_folded_and_kept",
+        projects::projects_are_moved_folded_and_kept,
+    ),
+    Test::headless_only(
+        "projects_the_projects_are_resized_by_their_edge",
+        projects::the_projects_are_resized_by_their_edge,
+    ),
+    Test::headless_only(
+        "projects_only_the_shown_project_runs_after_a_restart",
+        projects::only_the_shown_project_runs_after_a_restart,
+    ),
+    Test::headless_only(
+        "projects_a_folder_that_is_opened_becomes_a_project",
+        projects::a_folder_that_is_opened_becomes_a_project,
+    ),
+    Test::headless_only(
+        "projects_the_title_bar_counts_the_changed_lines",
+        projects::the_title_bar_counts_the_changed_lines,
+    ),
+    Test::headless_only(
+        "projects_settings_with_the_open_editors_of_before_are_read",
+        projects::settings_with_the_open_editors_of_before_are_read,
     ),
     Test::headless_only(
         "workflows_a_run_is_started_followed_and_stopped",
@@ -653,10 +702,6 @@ pub const ALL: &[Test] = &[
         closing_one_of_two_splits_of_a_file_raises_no_diagnostic,
     ),
     Test::both(
-        "open_editors_follows_after_a_nested_split_has_closed",
-        open_editors_follows_after_a_nested_split_has_closed,
-    ),
-    Test::both(
         "closing_an_untitled_file_raises_no_diagnostic",
         closing_an_untitled_file_raises_no_diagnostic,
     ),
@@ -673,8 +718,8 @@ pub const ALL: &[Test] = &[
         opening_a_file_over_a_preview_tab_raises_no_diagnostic,
     ),
     Test::both(
-        "keyboard_shortcuts_taking_a_listed_preview_tab_raises_no_diagnostic",
-        keyboard_shortcuts_taking_a_listed_preview_tab_raises_no_diagnostic,
+        "keyboard_shortcuts_taking_a_preview_tab_raises_no_diagnostic",
+        keyboard_shortcuts_taking_a_preview_tab_raises_no_diagnostic,
     ),
     Test::both(
         "closing_an_edited_file_after_it_replaced_a_diff_preview_asks_to_save",
@@ -766,8 +811,8 @@ pub const ALL: &[Test] = &[
         "two_tests_in_parallel_each_see_their_own_settings",
         two_tests_in_parallel_each_see_their_own_settings,
     ),
-    Test::inner("inner_open_editors_shown", inner_open_editors_shown),
-    Test::inner("inner_open_editors_hidden", inner_open_editors_hidden),
+    Test::inner("inner_a_large_font", inner_a_large_font),
+    Test::inner("inner_a_small_font", inner_a_small_font),
     Test::both(
         "a_test_passes_with_home_empty_and_unwritable",
         a_test_passes_with_home_empty_and_unwritable,
@@ -1173,14 +1218,6 @@ pub const ALL: &[Test] = &[
     Test::headless_only(
         "an_update_of_100_diagnostics_with_the_problem_panel_shown_stays_within_its_work_budget",
         an_update_of_100_diagnostics_with_the_problem_panel_shown_stays_within_its_work_budget,
-    ),
-    Test::headless_only(
-        "each_open_editors_group_is_its_split_from_the_left",
-        each_open_editors_group_is_its_split_from_the_left,
-    ),
-    Test::headless_only(
-        "open_editors_follows_a_split_exchange",
-        open_editors_follows_a_split_exchange,
     ),
     Test::headless_only(
         "a_file_open_in_two_other_groups_opens_in_the_leftmost",
@@ -2611,31 +2648,6 @@ fn closing_a_confirmed_editor_tab_raises_no_diagnostic() {
     );
 }
 
-/// The settings that show the list of open editors, which is hidden by default.
-const OPEN_EDITORS_SHOWN: &str = "[ui]\nopen-editors-visible = true\n";
-
-fn open_editors_follows_after_a_nested_split_has_closed() {
-    let mut lapce = Lapce::start(two_files().settings(OPEN_EDITORS_SHOWN));
-    split_a_file(&mut lapce);
-    lapce.run_command("Split Horizontal");
-    let group = |n: u32| format!("Label value=\"Group {n}\"");
-    lapce.wait_for("three groups", |o| has_node(o, &group(3)));
-    close_focused_editor(&mut lapce);
-    close_focused_editor(&mut lapce);
-    let outline = lapce.snapshot();
-    assert!(
-        has_node(&outline, &group(1)) && !has_node(&outline, &group(2)),
-        "one group is left; outline:\n{outline}"
-    );
-    let rows =
-        |lapce: &mut Lapce| count_nodes(&lapce.snapshot(), "Label value=\"b.txt\"");
-    let before = rows(&mut lapce);
-    open_confirmed(&mut lapce, "b.txt");
-    lapce.settle();
-    // Its tab and its row in Open Editors.
-    assert!(rows(&mut lapce) >= before + 2, "Open Editors lists b.txt");
-}
-
 fn closing_one_of_two_splits_of_a_file_raises_no_diagnostic() {
     let mut lapce = Lapce::start(Fixture::new().file("a.txt", "alpha\n"));
     let label = "Label value=\"a.txt\"";
@@ -2727,10 +2739,10 @@ fn opening_a_file_over_a_preview_tab_raises_no_diagnostic() {
     );
 }
 
-/// Keyboard Shortcuts takes the preview tab of a file listed under Open Editors.
-fn keyboard_shortcuts_taking_a_listed_preview_tab_raises_no_diagnostic() {
+/// Keyboard Shortcuts takes the preview tab of a file.
+fn keyboard_shortcuts_taking_a_preview_tab_raises_no_diagnostic() {
     let fixture = Fixture::new().file("a.txt", "alpha\n");
-    let mut lapce = Lapce::start(fixture.settings(OPEN_EDITORS_SHOWN));
+    let mut lapce = Lapce::start(fixture);
     lapce.settle();
     lapce.click_node("Label value=\"a.txt\"");
     lapce.settle();
@@ -3227,33 +3239,37 @@ fn a_plugins_calls_are_not_in_the_log() {
     });
 }
 
-fn inner_open_editors_shown() {
-    open_editors_are_shown(true);
+fn inner_a_large_font() {
+    the_font_is_as_the_profile_says(20);
 }
 
-fn inner_open_editors_hidden() {
-    open_editors_are_shown(false);
+fn inner_a_small_font() {
+    the_font_is_as_the_profile_says(10);
 }
 
-fn open_editors_are_shown(shown: bool) {
-    let settings = format!("[ui]\nopen-editors-visible = {shown}\n");
-    let fixture = Fixture::new().file("a.txt", "alpha\n");
-    let mut lapce = Lapce::start(fixture.settings(&settings));
+/// The size of the font of the window tab.
+fn font_size(lapce: &Lapce) -> usize {
+    read_first_tab(lapce, |tab| {
+        use floem::reactive::SignalWith;
+        tab.common
+            .config
+            .with_untracked(|config| config.ui.font_size())
+    })
+}
+
+fn the_font_is_as_the_profile_says(size: usize) {
+    let settings = format!("[ui]\nfont-size = {size}\n");
+    let mut lapce = Lapce::start(two_files().settings(&settings));
     lapce.settle();
-    let outline = lapce.snapshot();
-    assert_eq!(
-        has_node(&outline, "Label value=\"Open Editors\""),
-        shown,
-        "as this profile says; outline:\n{outline}"
-    );
+    assert_eq!(font_size(&lapce), size);
 }
 
 fn two_tests_in_parallel_each_see_their_own_settings() {
-    let on = std::thread::spawn(|| crate::run_in_child("inner_open_editors_shown"));
-    let off =
-        std::thread::spawn(|| crate::run_in_child("inner_open_editors_hidden"));
-    let (on, off) = (on.join().unwrap(), off.join().unwrap());
-    assert!(on.is_ok() && off.is_ok(), "shown: {on:?}\nhidden: {off:?}");
+    let large = std::thread::spawn(|| crate::run_in_child("inner_a_large_font"));
+    let small = std::thread::spawn(|| crate::run_in_child("inner_a_small_font"));
+    let (large, small) = (large.join().unwrap(), small.join().unwrap());
+    let both = large.is_ok() && small.is_ok();
+    assert!(both, "large: {large:?}\nsmall: {small:?}");
 }
 
 fn inner_opens_a_file() {
@@ -3567,13 +3583,10 @@ fn an_automation_lapce_on_a_profile_in_use_opens_its_own_window_and_server() {
 
 /// Starts with a setting of the profile that shows, and changes another from the palette.
 fn with_a_setting_changed_from_the_palette() -> Lapce {
-    let mut lapce = Lapce::start(repository(false).settings(OPEN_EDITORS_SHOWN));
+    let settings = "[ui]\nfont-size = 17\n";
+    let mut lapce = Lapce::start(repository(false).settings(settings));
     lapce.settle();
-    let outline = lapce.snapshot();
-    assert!(
-        has_node(&outline, "Label value=\"Open Editors\""),
-        "shown by the profile's settings; outline:\n{outline}"
-    );
+    assert_eq!(font_size(&lapce), 17, "from the profile's settings");
     lapce.run_command("Reset Zoom");
     let settings = lapce.fixture.profile().join("config").join("settings.toml");
     lapce.wait_until("the scale in the profile's settings.toml", || {
@@ -4115,8 +4128,7 @@ fn a_settings_input_keeps_focus_across_a_save() {
     editor_on_a_txt(&mut lapce);
     lapce.run_command("Open Settings");
     let outline = lapce.snapshot();
-    let input = nodes(&outline)
-        .find(|node| node.starts_with("TextInput") && bounds(node).is_some())
+    let input = find_node(&outline, "TextInput \"Search Settings\"")
         .unwrap_or_else(|| panic!("a settings input; outline:\n{outline}"));
     let id = node_id(input).unwrap();
     lapce.click(id);
@@ -9933,57 +9945,6 @@ fn click_group(lapce: &mut Lapce, n: usize) {
     lapce.settle();
 }
 
-/// Open Editors lists "Group 1" to "Group n" top to bottom, and a click on a file row under
-/// "Group n" makes the group n-th from the left active.
-fn assert_open_editors_match_the_screen(lapce: &mut Lapce) {
-    let on_screen = groups_on_screen(lapce);
-    let outline = lapce.snapshot();
-    let labels: Vec<&str> = nodes(&outline)
-        .filter(|node| node.starts_with("Label value=\"Group "))
-        .collect();
-    let expected: Vec<String> = (1..=on_screen.len())
-        .map(|n| format!("Label value=\"Group {n}\""))
-        .collect();
-    assert!(
-        labels.len() == expected.len()
-            && labels
-                .iter()
-                .zip(&expected)
-                .all(|(label, e)| label.starts_with(e.as_str())),
-        "the groups are listed as {expected:?}; listed: {labels:?}"
-    );
-    for (n, (expected, _)) in on_screen.iter().enumerate() {
-        let group = format!("Label value=\"Group {}\"", n + 1);
-        let outline = lapce.snapshot();
-        let row = nodes(&outline)
-            .skip_while(|node| !node.starts_with(&group))
-            .skip(1)
-            .find(|node| node.starts_with("Label value=\""))
-            .unwrap_or_else(|| {
-                panic!("a file row under {group}; outline:\n{outline}")
-            });
-        let id = node_id(row).unwrap();
-        lapce.scroll_node_into_view(id);
-        lapce.settle();
-        let outline = lapce.snapshot();
-        let (x, y, w, h) = nodes(&outline)
-            .find(|node| node_id(node) == Some(id))
-            .and_then(bounds)
-            .unwrap_or_else(|| {
-                panic!("the row under {group} has bounds; outline:\n{outline}")
-            });
-        lapce.click_at(x + w / 2.0, y + h / 2.0);
-        lapce.settle();
-        assert_eq!(
-            active_group(lapce),
-            Some(*expected),
-            "clicking {row} under {group} makes the group {} from the left active; \
-             groups on screen: {on_screen:?}",
-            n + 1
-        );
-    }
-}
-
 /// a.txt split twice from the first group, so the groups are A | C | B by creation.
 fn three_groups(fixture: Fixture) -> Lapce {
     let mut lapce = Lapce::start(fixture.file("a.txt", "alpha\n"));
@@ -9995,27 +9956,6 @@ fn three_groups(fixture: Fixture) -> Lapce {
     lapce.settle();
     assert_eq!(groups_on_screen(&lapce).len(), 3, "three groups");
     lapce
-}
-
-fn each_open_editors_group_is_its_split_from_the_left() {
-    let mut lapce = three_groups(Fixture::new().settings(OPEN_EDITORS_SHOWN));
-    assert_open_editors_match_the_screen(&mut lapce);
-}
-
-fn open_editors_follows_a_split_exchange() {
-    let mut lapce = three_groups(Fixture::new().settings(OPEN_EDITORS_SHOWN));
-    assert_open_editors_match_the_screen(&mut lapce);
-    let before = groups_on_screen(&lapce);
-    click_group(&mut lapce, 0);
-    lapce.run_command("Split Exchange");
-    lapce.settle();
-    let after = groups_on_screen(&lapce);
-    assert_eq!(
-        (after[0].0, after[1].0),
-        (before[1].0, before[0].0),
-        "Split Exchange swaps the first two groups"
-    );
-    assert_open_editors_match_the_screen(&mut lapce);
 }
 
 /// Clicks `name` in the file explorer by the row's label: a row is as wide as the workspace's
@@ -13304,6 +13244,7 @@ fn a_window_tab_closed_while_dragged_moves_nothing() {
                 .window_command
                 .send(WindowCommand::CloseWorkspaceTab {
                     index: Some(DRAGGED),
+                    tab: None,
                 });
         });
         lapce.settle();

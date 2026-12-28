@@ -24,9 +24,9 @@ use app_types::{
     debug::RunDebugMode,
     editor_location::EditorLocation,
     editor_tab::EditorTabChild,
-    id::EditorTabId,
+    id::{EditorTabId, WindowTabId},
     split::{SplitDirection, SplitMoveDirection, TabCloseKind},
-    workspace::LapceWorkspace,
+    workspace::{LapceWorkspace, ShowThread},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -560,6 +560,16 @@ pub enum LapceWorkbenchCommand {
     #[strum(serialize = "agent_show_threads")]
     AgentShowThreads,
 
+    /// Shows the projects and their threads and gives them the keys.
+    #[strum(message = "Projects: Focus")]
+    #[strum(serialize = "focus_projects")]
+    FocusProjects,
+
+    /// Lists the threads of all projects anew.
+    #[strum(message = "Projects: Refresh")]
+    #[strum(serialize = "refresh_projects")]
+    RefreshProjects,
+
     /// Asks the agent to stop the turn that runs.
     #[strum(message = "Agent: Stop")]
     #[strum(serialize = "agent_stop")]
@@ -858,12 +868,29 @@ pub enum WindowCommand {
     SetWorkspace {
         workspace: LapceWorkspace,
     },
+    /// Closes the window tab at `index`, or the active one, after a question when an agent works
+    /// there. The one with the id `tab` is closed without one.
     CloseWorkspaceTab {
         index: Option<usize>,
+        tab: Option<WindowTabId>,
     },
     NewWorkspaceTab {
         workspace: LapceWorkspace,
         end: bool,
+    },
+    /// Shows the project at `path`: its tab, which is made if it does not run yet.
+    ShowProject {
+        path: PathBuf,
+        then: ShowThread,
+    },
+    /// Ends what runs in the project at `path` and closes its tab.
+    CloseProject {
+        path: PathBuf,
+    },
+    /// Ends the project at `path`, if it runs, and takes it off the list of the projects. Its
+    /// files stay.
+    RemoveProject {
+        path: PathBuf,
     },
     NextWorkspaceTab,
     PreviousWorkspaceTab,
