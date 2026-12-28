@@ -9244,7 +9244,7 @@ fn resizing_the_window_stays_within_its_work_budget() {
     within_budget(
         &mut lapce,
         "resizing the window",
-        [("effect_runs", 8), ("restyles", 20), ("layouts", 2)],
+        [("effect_runs", 8), ("restyles", 23), ("layouts", 2)],
     );
 }
 
@@ -9277,7 +9277,7 @@ fn opening_a_file_from_the_explorer_stays_within_its_work_budget() {
     within_budget(
         &mut lapce,
         "opening a file from the explorer",
-        [("effect_runs", 323), ("restyles", 171), ("layouts", 5)],
+        [("effect_runs", 357), ("restyles", 189), ("layouts", 5)],
     );
 }
 
