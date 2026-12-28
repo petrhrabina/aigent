@@ -9,7 +9,7 @@ use floem::{
 
 use super::{
     context::Cx,
-    parts::{ButtonKind, asked_button, dim_label},
+    parts::{ButtonKind, asked_button, dim_label, text_button},
 };
 use crate::transcript::{PermissionRequest, PermissionState, ToolCallEntry};
 
@@ -70,6 +70,16 @@ fn permission_parts(request: &PermissionRequest, cx: &Cx) -> Vec<AnyView> {
                 let is_yes = yes == Some(at);
                 views.push(permission_button(request, at + 1, option, is_yes, cx));
             }
+            let data = cx.data.clone();
+            let id = request.id;
+            let cancel = text_button(
+                "Cancel",
+                &theme,
+                ButtonKind::Plain,
+                || false,
+                move || data.dismiss_permission(id),
+            );
+            views.push(cancel.into_any());
             views
         }
         PermissionState::Selected(_) => {

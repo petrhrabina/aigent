@@ -9,8 +9,8 @@ use std::{
 };
 
 use agent_ui::{
-    AgentPanelConfig, AgentTheme, InputHandle, MarkdownArgs, MarkdownRenderer,
-    MessageKind, ThemeFn,
+    AgentPanelConfig, AgentTheme, FileEdit, InputHandle, MarkdownArgs,
+    MarkdownRenderer, MessageKind, ThemeFn,
 };
 use app_types::{
     editor_location::{EditorLocation, EditorPosition},
@@ -205,6 +205,9 @@ fn agent_panel(window_tab_data: &WindowTabData) -> impl View + use<> {
         });
     };
 
+    let folder = common.workspace.path.clone();
+    let main_split = window_tab_data.main_split.clone();
+    let app_config = config;
     let config = AgentPanelConfig {
         theme,
         input: Some(input(&agent, &agent.editor, message_editor)),
@@ -213,13 +216,19 @@ fn agent_panel(window_tab_data: &WindowTabData) -> impl View + use<> {
             config,
             window_tab_data.main_split.clone(),
         ),
-        open_path: Rc::new(open.clone()),
-        open_diff: Rc::new(move |path, _old, _new| {
-            tracing::debug!(
-                "showing the agent's diff of {} is not implemented, opening the file",
-                path.display()
-            );
-            open(path, None);
+        open_path: Rc::new(open),
+        open_diff: Rc::new(move |edit| {
+            let path = in_workspace(folder.as_deref(), &edit.path);
+            main_split.open_agent_edit(FileEdit {
+                path,
+                ..edit.clone()
+            });
+        }),
+        highlight: Rc::new(move |path, code| {
+            let language = LapceLanguage::from_path(path);
+            app_config
+                .with(|config| highlight_code(config, language, code))
+                .unwrap_or_default()
         }),
         copy: Rc::new(|text| {
             let mut clipboard = SystemClipboard::new();
@@ -381,18 +390,17 @@ fn markdown_theme(config: &LapceConfig, text: Color) -> MarkdownTheme {
     }
 }
 
-/// The colours of `code` in the language a fenced block names, from the app's syntax
+/// The colours of `code` in `language`, from the app's syntax
 /// highlighting: byte ranges with the colour of each. `None` for a language Lapce does not
 /// know or has no grammar for.
 fn highlight_code(
     config: &LapceConfig,
-    language: &str,
+    language: LapceLanguage,
     code: &str,
 ) -> Option<Vec<(Range<usize>, Color)>> {
-    let language = LapceLanguage::from_name(language)?;
     let mut syntax = Syntax::from_language(language);
     if let Err(err) = syntax.parse(0, Rope::from(code), None) {
-        tracing::debug!("no highlighting of a code block of a message: {err:?}");
+        tracing::debug!("no highlighting of code of the agent: {err:?}");
         return None;
     }
     let styles = syntax.styles?;
@@ -421,6 +429,7 @@ fn markdown_renderer(
                 main_split.follow_message_link(&target);
             })
             .highlight_code(move |language, code| {
+                let language = LapceLanguage::from_name(language)?;
                 highlight_code(&config.get(), language, code)
             })
             .copy_text(|text| {

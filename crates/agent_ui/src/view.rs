@@ -12,13 +12,23 @@
 //! | use of the account | `ProgressIndicator` | for example `Weekly limit: 72%, resets in 18h31m` |
 //! | what the thread runs with | `Button` | `Mode: Ask`, `Model: Opus`, `Effort: High` |
 //! | the choices of one of them | `ListBox` | `Mode`, `Model`, `Effort`, `Account`; its options are `ListBoxOption` |
-//! | buttons | `Button` | `New Thread`, `New Thread With Account`, `Send`, `Stop`, `Retry`, `Load Thread`, `Jump to Latest`, `Copy Message` |
+//! | buttons | `Button` | `New Thread`, `New Thread With Account`, `Send`, `Stop`, `Retry`, `Load Thread`, `Jump to Latest`, `Copy Message`, `Copy Your Message`, `Copy Whole Answer`, `Edit Message` |
 //! | transcript | `ScrollView` | `Transcript` |
 //! | entries | `Group` | `User message`, `Agent message`, `Thought`, `Plan`, `Question`, `Error`, `Turn ended: <reason>` |
 //! | tool call card | `Group` | `<title> (<status>)`, for example `Run tests (completed)` |
 //! | tool call header (toggles the details) | `Button` | `<title>` |
 //! | file location / diff in a tool call | `Button` | `Open <path>` / `Open diff <path>` |
-//! | permission option | `Button` | the option's name, for example `Yes` |
+//! | steps of a finished turn | `Button` | `3 steps` |
+//! | neighbouring reads | `Group`, `Button` | `2 files read, 1 search` |
+//! | output of a command | `ScrollView` | `Output` |
+//! | changed lines of an edit | `Group` | `Diff` |
+//! | files a turn has changed | `Group` | `2 files changed`; its buttons are `Changes of <path>` and `Open <path>` |
+//! | an earlier message is edited | `Group` | `Editing a message`, ended by the button `Cancel Edit` |
+//! | background tasks | `Group` | `Background`, opened by the button `Background: 1 subagent, 2 commands` |
+//! | one of them | `Button` | `Show <title>`, `Stop <title>` |
+//! | plan of the running turn | `Group` | `Plan of the turn`, opened by the button `Current: <entry>` |
+//! | what was not done | `Group` | `Notice`, closed by the button `Dismiss` |
+//! | permission option | `Button` | the option's name, for example `Yes`, and `Cancel` |
 //! | answered permission | `Label` (value) | `Allowed: <name>`, `Rejected: <name>`, `Permission request cancelled` |
 //! | option of a question | `Button` | its label |
 //! | the list of threads | `ScrollView` | `Threads`, opened by the button `Show Threads` |
@@ -28,19 +38,26 @@
 //!
 //! # The modules
 //!
-//! `header`, `banner`, `transcript`, `thread_menu` and `input_area` are the parts from top to
-//! bottom, `picker` is shown over the transcript, and each kind of entry has its module. None of them knows another one; what they share is in `context`
+//! `header`, `banner`, `transcript`, `thread_menu`, `bars`, `edit_bar` and `input_area` are the parts
+//! from top to bottom, `picker` is shown over the transcript, and each kind of entry has its module.
+//! None of them knows another one; what they share is in `context`
 //! and `parts`.
 
 mod banner;
+mod bars;
+mod changes;
 mod column;
 mod context;
 mod context_bar;
 mod default_input;
+mod diff;
+mod edit_bar;
 mod header;
+mod icons;
 mod images;
 mod input_area;
 mod messages;
+mod output;
 mod parts;
 mod permission;
 mod picker;
@@ -48,6 +65,8 @@ mod question;
 mod queue;
 mod quota;
 mod rows;
+mod steps;
+mod subagent;
 mod suggestions;
 mod thread_menu;
 mod tool_call;
@@ -64,20 +83,22 @@ use floem::{
 };
 
 pub use self::context::{
-    AgentPanelConfig, CopyText, MarkdownArgs, MarkdownRenderer, MessageKind,
-    OpenDiff, OpenPath,
+    AgentPanelConfig, CopyText, HighlightCode, MarkdownArgs, MarkdownRenderer,
+    MessageKind, OpenDiff, OpenPath,
 };
 pub use self::thread_menu::thread_age;
 use self::{
     banner::banner,
+    bars::bars,
     context::Cx,
     default_input::{default_input, default_title_input},
+    edit_bar::edit_bar,
     header::header,
     input_area::input_area,
     picker::picker,
     suggestions::suggestions,
     thread_menu::thread_menu,
-    transcript::{entry_view, transcript},
+    transcript::{item_view, transcript},
 };
 use crate::panel::AgentPanelData;
 
@@ -93,6 +114,7 @@ pub fn agent_panel(data: AgentPanelData, config: AgentPanelConfig) -> impl IntoV
         render_markdown,
         open_path,
         open_diff,
+        highlight,
         copy,
     } = config;
     let input = input.unwrap_or_else(|| default_input(&data, theme.clone()));
@@ -106,8 +128,9 @@ pub fn agent_panel(data: AgentPanelData, config: AgentPanelConfig) -> impl IntoV
         render_markdown,
         open_path,
         open_diff,
+        highlight,
         copy,
-        entry: entry_view,
+        item: item_view,
         is_nested: false,
     };
 
@@ -127,7 +150,14 @@ pub fn agent_panel(data: AgentPanelData, config: AgentPanelConfig) -> impl IntoV
         });
     let keys = data.clone();
     Stack::vertical()
-        .children((header(&cx), banner(&cx), content, input_area(&cx, input)))
+        .children((
+            header(&cx),
+            banner(&cx),
+            content,
+            bars(&cx),
+            edit_bar(&cx),
+            input_area(&cx, input),
+        ))
         .accessible_role(Role::Group)
         .accessible_label("Agent Panel")
         .on_event(listener::KeyDown, move |_, event: &KeyEvent| {

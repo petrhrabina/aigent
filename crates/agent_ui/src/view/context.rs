@@ -1,18 +1,20 @@
 //! What the host injects into the panel, and what the views share.
 
-use std::{path::Path, rc::Rc};
+use std::{ops::Range, path::Path, rc::Rc};
 
 use floem::{
     AnyView, Clipboard, IntoView,
+    peniko::Color,
     reactive::{ReadSignal, RwSignal, SignalGet},
     views::{Decorators, Label},
 };
 
 use crate::{
+    changes::FileEdit,
     input::InputHandle,
     panel::AgentPanelData,
     theme::{AgentTheme, ThemeFn},
-    transcript::Entry,
+    turns::Item,
 };
 
 /// Which message a Markdown renderer is asked to draw.
@@ -46,9 +48,12 @@ pub type MarkdownRenderer = Rc<dyn Fn(MarkdownArgs) -> AnyView>;
 /// Called when a file location of a tool call is clicked: path and line.
 pub type OpenPath = Rc<dyn Fn(&Path, Option<u32>)>;
 
-/// Called when a diff of a tool call is clicked: path, old text (`None`
-/// for a new file) and new text.
-pub type OpenDiff = Rc<dyn Fn(&Path, Option<&str>, &str)>;
+/// Called to show what the agent has changed in a file, before and after.
+pub type OpenDiff = Rc<dyn Fn(&FileEdit)>;
+
+/// Tells the colours of code: parts of the text, by bytes, of the file at
+/// the path. Called where signals are tracked.
+pub type HighlightCode = Rc<dyn Fn(&Path, &str) -> Vec<(Range<usize>, Color)>>;
 
 /// Called to put text on the clipboard.
 pub type CopyText = Rc<dyn Fn(&str)>;
@@ -68,6 +73,8 @@ pub struct AgentPanelConfig {
     pub open_path: OpenPath,
     /// Opens a diff view.
     pub open_diff: OpenDiff,
+    /// The syntax highlighting of the changed lines.
+    pub highlight: HighlightCode,
     /// Copies text to the clipboard.
     pub copy: CopyText,
 }
@@ -87,12 +94,13 @@ impl Default for AgentPanelConfig {
                     path.display()
                 );
             }),
-            open_diff: Rc::new(|path, _, _| {
+            open_diff: Rc::new(|edit| {
                 tracing::debug!(
                     "agent_ui: no open_diff callback for {}",
-                    path.display()
+                    edit.path.display()
                 );
             }),
+            highlight: Rc::new(|_, _| Vec::new()),
             copy: Rc::new(|text| {
                 if let Err(err) = Clipboard::set_contents(text.to_string()) {
                     tracing::warn!(
@@ -132,9 +140,10 @@ pub(crate) struct Cx {
     pub(crate) render_markdown: MarkdownRenderer,
     pub(crate) open_path: OpenPath,
     pub(crate) open_diff: OpenDiff,
+    pub(crate) highlight: HighlightCode,
     pub(crate) copy: CopyText,
-    /// Builds the view of an entry. It is here because an entry can have entries of its own.
-    pub(crate) entry: fn(Entry, &Cx) -> AnyView,
+    /// Builds the view of a row. It is here because an entry can have rows of its own.
+    pub(crate) item: fn(RwSignal<Item>, &Cx) -> AnyView,
     /// These are the entries of a subagent. What it asks is shown outside of them.
     pub(crate) is_nested: bool,
 }

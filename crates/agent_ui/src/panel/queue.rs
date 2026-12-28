@@ -24,8 +24,13 @@ impl AgentPanelData {
             text: Effect::untrack(|| (input.text)()),
             images: thread.unsent.images.get_untracked(),
         };
+        if let Some(editing) = thread.editing.get_untracked() {
+            // The input is cleared when the agent has gone back.
+            self.send_edit(editing, message);
+            return false;
+        }
         if thread.unsent.editing.with_untracked(Option::is_some) {
-            self.end_edit(Some(message));
+            self.end_queued_edit(Some(message));
             return true;
         }
         let asked = Effect::untrack(|| thread.first_asked());
@@ -113,6 +118,7 @@ impl AgentPanelData {
     /// the others.
     fn send_next(&self, thread: &ThreadData) {
         if thread.unsent.editing.with_untracked(Option::is_some)
+            || thread.editing.with_untracked(Option::is_some)
             || thread.unsent.queue.with_untracked(Vec::is_empty)
             || thread.turn.get_untracked() != TurnState::Idle
         {
@@ -192,8 +198,13 @@ impl AgentPanelData {
 
     /// Lets the user write the message of the queue again. What was written comes back after.
     pub(crate) fn edit_queued(&self, id: u64) {
-        self.end_edit(None);
+        self.end_queued_edit(None);
         let thread = self.thread();
+        // An older message that is written anew is left as it was.
+        self.cancel_edit();
+        if thread.editing.with_untracked(Option::is_some) {
+            return;
+        }
         let (Some(at), Some(input)) = (Self::place(&thread, id), self.input())
         else {
             return;
@@ -231,8 +242,9 @@ impl AgentPanelData {
         let is_empty = self
             .input()
             .is_some_and(|input| Effect::untrack(|| (input.text)()).is_empty());
-        let is_editing =
-            self.thread().unsent.editing.with_untracked(Option::is_some);
+        let thread = self.thread();
+        let is_editing = thread.unsent.editing.with_untracked(Option::is_some)
+            || thread.editing.with_untracked(Option::is_some);
         if is_empty && !down && !is_editing && self.edit_last_queued() {
             return true;
         }
@@ -241,7 +253,7 @@ impl AgentPanelData {
 
     /// Puts the message that is written again to its place in the queue: as it is now, or as it
     /// was without `message`. An empty one is removed. Returns whether there was one.
-    pub(crate) fn end_edit(&self, message: Option<Message>) -> bool {
+    pub(crate) fn end_queued_edit(&self, message: Option<Message>) -> bool {
         let thread = self.thread();
         let Some(editing) = thread.unsent.editing.get_untracked() else {
             return false;

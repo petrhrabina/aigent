@@ -6,14 +6,13 @@ use std::rc::Rc;
 use bridge::{Event, Notification};
 use common::CommonData;
 use editor::editors::Editors;
-use floem::reactive::{Scope, SignalWith};
+use floem::reactive::{Effect, Scope};
 use serde_json::Value;
 use workflow_ui::{Answer, Host, Introduced, Workflows, WorkflowsPanel};
 
 use crate::bridge::BridgeData;
 
 struct WindowTabHost {
-    common: Rc<CommonData>,
     bridge: BridgeData,
     /// Shows the page with a route.
     open_page: Box<dyn Fn(&str)>,
@@ -21,9 +20,7 @@ struct WindowTabHost {
 
 impl Host for WindowTabHost {
     fn is_set_up(&self) -> bool {
-        self.common
-            .config
-            .with(|config| config.bridge.bridge_command().is_some())
+        self.bridge.is_set_up()
     }
 
     fn introduce(&self, done: Introduced) {
@@ -36,10 +33,20 @@ impl Host for WindowTabHost {
     }
 
     fn open_page(&self, route: &str) -> Result<(), String> {
+        if Effect::untrack(|| self.bridge.offers("docs")) == Some(false) {
+            return Err("This project has no pages, so there is nothing to open. The page is \
+                        in the project Builders."
+                .to_string());
+        }
         // What is wrong with a page is said in its tab.
         (self.open_page)(route);
         Ok(())
     }
+}
+
+/// Whether the project can have workflows, as far as is known. Tracked.
+pub(crate) fn may_be_offered(bridge: &BridgeData) -> bool {
+    bridge.is_set_up() && bridge.offers("workflow") != Some(false)
 }
 
 /// The panel of a window tab. `open_page` shows the page with a route.
@@ -51,7 +58,6 @@ pub(crate) fn workflows_of_window_tab(
     open_page: impl Fn(&str) + 'static,
 ) -> WorkflowsPanel {
     let host = WindowTabHost {
-        common: common.clone(),
         bridge,
         open_page: Box::new(open_page),
     };

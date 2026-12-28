@@ -5,6 +5,8 @@
 //! [`bridge::Event`]s with [`AgentPanelData::handle_event`] and read the signals or
 //! [`ThreadData::snapshot`].
 
+mod edit;
+
 use std::{
     cell::RefCell,
     collections::{HashSet, VecDeque},
@@ -18,7 +20,7 @@ use bridge::{
     Ask, Event, Notification, RpcError,
     agent::{
         Archive, Cancel, Cancelled, Close, Load, Permission, Prompt, Question,
-        QuestionOutcome, Rename, Thread, Threads as ListThreads,
+        QuestionOutcome, Rename, StopTask, Thread, Threads as ListThreads,
     },
 };
 use floem::reactive::{
@@ -32,8 +34,9 @@ use crate::{
     message::Message,
     question::QuestionData,
     setup::{AgentStore, AskedOnce, Chosen, Setup},
-    thread::{Asked, ThreadData, ThreadKey, ThreadPhase},
+    thread::{Asked, Bar, ThreadData, ThreadKey, ThreadPhase},
     threads::{PanelKey, ThreadInfo, Threads},
+    transcript::ToolCallEntry,
 };
 
 mod compose;
@@ -728,7 +731,8 @@ impl AgentPanelData {
         true
     }
 
-    /// Key handling for Escape in the panel: closes the list, or cancels what the agent does.
+    /// Key handling for Escape in the panel: closes the list, leaves an older message as it is, or
+    /// cancels what the agent does.
     /// Returns `true` when it did something.
     pub fn on_escape(&self) -> bool {
         if self.renaming.get_untracked().is_some() {
@@ -746,7 +750,7 @@ impl AgentPanelData {
             self.menu_open.set(false);
             return true;
         }
-        if self.end_edit(None) {
+        if self.end_queued_edit(None) || self.cancel_edit() {
             return true;
         }
         if !Effect::untrack(|| self.thread().is_working()) {
@@ -852,6 +856,51 @@ impl AgentPanelData {
                 &QuestionOutcome::NotAnswered { outcome },
             );
         }
+    }
+
+    /// Answers that the user does not decide about the permission `id`, which ends the turn.
+    pub(crate) fn dismiss_permission(&self, id: u64) {
+        if self.all().iter().any(|thread| thread.withdraw(id)) {
+            let outcome = acp::PermissionOutcome::Cancelled;
+            answer::<Permission>(&*self.backend, id, &outcome);
+        }
+    }
+
+    // -- what runs -----------------------------------------------------------
+
+    /// Stops a subagent or a background task of the shown thread; the rest goes on.
+    pub(crate) fn stop_task(&self, tool: &ToolCallEntry) {
+        let thread = self.thread();
+        let Some(id) = thread.id.get_untracked() else {
+            return;
+        };
+        let stop = StopTask {
+            thread: id,
+            task: tool.task_id().to_string(),
+        };
+        request(&*self.backend, &stop, move |stopped| {
+            if let Err(err) = stopped {
+                let notice = format!("It was not stopped: {}", err.message);
+                thread.notice.try_update(|told| *told = Some(notice));
+            }
+        });
+    }
+
+    /// Opens or closes the steps of the turn the user looks at, which is the last one at the end
+    /// of the transcript.
+    pub fn toggle_steps(&self) {
+        self.thread().toggle_steps();
+    }
+
+    /// Lists what runs in the background, or closes the list.
+    pub fn toggle_tasks(&self) {
+        self.toggle_bar(Bar::Tasks);
+    }
+
+    pub(crate) fn toggle_bar(&self, bar: Bar) {
+        self.thread().open_bar.update(|open| {
+            *open = (*open != Some(bar)).then_some(bar);
+        });
     }
 
     // -- events --------------------------------------------------------------

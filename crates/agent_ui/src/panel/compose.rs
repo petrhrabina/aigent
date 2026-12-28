@@ -325,6 +325,9 @@ impl AgentPanelData {
             Some(input) => Effect::untrack(|| (input.text)()),
             None => thread.unsent.draft.get_untracked(),
         };
+        if let Some(editing) = thread.editing.get_untracked() {
+            text = editing.draft.text;
+        }
         let mut queue: Vec<_> = thread.unsent.queue.with_untracked(|queue| {
             queue.iter().map(|of| of.message.text.clone()).collect()
         });

@@ -1,5 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
+    cmp::Reverse,
     collections::HashMap,
     path::PathBuf,
     rc::Rc,
@@ -297,6 +298,20 @@ fn page_item(page: &PageInfo) -> PaletteItem {
         score: 0,
         indices: Vec::new(),
     }
+}
+
+/// Whether `input` names the page `content` by its route or the last part of it, and how deep the
+/// page is. A page comes before the ones below it, whose titles often repeat its name.
+fn page_place(content: &PaletteItemContent, input: &str) -> (bool, usize) {
+    let PaletteItemContent::Page { route, .. } = content else {
+        return (false, 0);
+    };
+    let input = input.trim().trim_start_matches('/').to_lowercase();
+    let route = route.to_lowercase();
+    let named = route
+        .strip_suffix(&input)
+        .is_some_and(|before| !input.is_empty() && before.ends_with('/'));
+    (named, route.matches('/').count())
 }
 
 impl std::fmt::Debug for PaletteData {
@@ -1543,12 +1558,9 @@ impl PaletteData {
             }
         }
 
-        filtered_items.sort_by(|a, b| {
-            let order = b.score.cmp(&a.score);
-            match order {
-                std::cmp::Ordering::Equal => a.filter_text.cmp(&b.filter_text),
-                _ => order,
-            }
+        filtered_items.sort_by_cached_key(|item| {
+            let (named, depth) = page_place(&item.content, input);
+            (!named, Reverse(item.score), depth, item.filter_text.clone())
         });
 
         if run_id.load(std::sync::atomic::Ordering::Acquire) != current_run_id {
@@ -1686,6 +1698,49 @@ mod tests {
                 .collect();
             let found: Vec<_> = found.into_iter().map(Some).collect();
             assert_eq!(letters, found, "{input:?} in {name:?}");
+        }
+    }
+
+    #[test]
+    fn a_page_named_by_its_route_comes_before_the_pages_below_it() {
+        let page = |(route, title): (&str, &str)| {
+            super::page_item(&bridge::docs::PageInfo {
+                route: route.to_string(),
+                title: title.to_string(),
+                description: None,
+                icon: None,
+                source: "/work/page.mdx".into(),
+                template: None,
+            })
+        };
+        let pages: im::Vector<_> = [
+            ("/tasks/NBO-1/context-1-a", "A of context NBO-1"),
+            ("/tasks/NBO-1/context-1", "context NBO-1"),
+            ("/tasks/NBO-1", "NBO-1 The title of a long task"),
+            ("/tasks", "Tasks"),
+        ]
+        .into_iter()
+        .map(page)
+        .collect();
+        let mut matcher = nucleo::Matcher::new(nucleo::Config::DEFAULT);
+        for (input, first) in [
+            ("nbo-1", "/tasks/NBO-1"),
+            ("tasks/NBO-1", "/tasks/NBO-1"),
+            ("/tasks/NBO-1/context-1", "/tasks/NBO-1/context-1"),
+            ("tasks", "/tasks"),
+        ] {
+            let found = super::PaletteData::filter_items(
+                Default::default(),
+                0,
+                input,
+                pages.clone(),
+                &mut matcher,
+            );
+            let found = found.unwrap();
+            let PaletteItemContent::Page { route, .. } = &found[0].content else {
+                panic!("{input:?}");
+            };
+            assert_eq!(route, first, "{input:?}");
         }
     }
 

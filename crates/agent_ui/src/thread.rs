@@ -5,8 +5,8 @@
 
 use std::{
     borrow::Cow,
-    cell::RefCell,
-    collections::HashMap,
+    cell::{Cell, RefCell},
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     rc::Rc,
     time::Duration,
@@ -15,24 +15,29 @@ use std::{
 use acp::{
     ContentBlock, ContentChunk, PermissionOutcome, PlanEntry, PromptResponse,
     SessionId, SessionUpdate, StopReason, ToolCall, ToolCallId, ToolCallUpdate,
-    ToolKind, UsageUpdate,
+    UsageUpdate,
 };
 use bridge::{
     RpcError,
     agent::{Options, Permission, Question, ThreadStatus},
 };
-use floem::reactive::{RwSignal, Scope, SignalGet, SignalUpdate, SignalWith};
+use floem::reactive::{
+    Effect, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith,
+};
 
 use crate::{
+    changes::{EditState, FileEdit, hunks_of},
     compose::Unsent,
     mention,
-    message::PromptImage,
+    message::{Message, PromptImage},
     question::{QuestionData, QuestionState},
     setup::Chosen,
+    tool::started_by,
     transcript::{
         EntryId, EntryKind, EntrySnapshot, Log, PermissionRequest, PermissionState,
-        Speaker, ToolCallEntry, UserEntry,
+        Speaker, ToolCallEntry, UserEntry, add_edits,
     },
+    turns::{Row, RowId, ScrollPlace, Shown, Turns, turn_of},
 };
 
 /// The error of the bridge for an account without a login.
@@ -77,13 +82,39 @@ pub enum TurnState {
     Running,
 }
 
-/// Where the transcript is scrolled to.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum ScrollPlace {
-    /// Its end, which it follows as it grows.
-    End,
-    /// The entry at the top, and how much of it is above.
-    At(EntryId, f64),
+/// What the next change of the transcript's heights is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Resize {
+    /// The user opens something. What shows stays, also at the end, which is not followed any
+    /// more.
+    Open,
+    /// The user closes something. When there is nothing more below, the end is followed again.
+    Close,
+    /// The user was brought to a row, which stays even at the end.
+    Reveal,
+}
+
+/// The lists over the message, of which one is open at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Bar {
+    /// What runs in the background.
+    Tasks,
+    /// The plan of the turn.
+    Plan,
+}
+
+/// An older message the user writes anew.
+#[derive(Debug, Clone)]
+pub(crate) struct Editing {
+    pub(crate) entry: EntryId,
+    /// What the bridge calls it.
+    pub(crate) message: String,
+    /// The message that was being written before.
+    pub(crate) draft: Message,
+    /// The agent is going back.
+    pub(crate) is_sent: bool,
+    /// Why it could not be sent.
+    pub(crate) problem: Option<String>,
 }
 
 /// What waits for the user.
@@ -95,8 +126,8 @@ pub(crate) enum Asked {
 
 struct ThreadState {
     tool_calls: HashMap<ToolCallId, ToolCallEntry>,
-    /// The plan entry of the running turn.
-    turn_plan: Option<RwSignal<Vec<PlanEntry>>>,
+    /// The background tasks, each with the tool call that has started it.
+    tasks: HashMap<ToolCallId, (RwSignal<ToolCall>, ToolCallEntry)>,
     /// Sent messages the bridge has not echoed yet, the oldest first.
     not_echoed: Vec<UserEntry>,
     /// The id of the message the bridge echoed last: a message of more blocks is echoed in more
@@ -150,6 +181,17 @@ pub struct ThreadData {
     /// What is written in it and was not sent.
     pub(crate) unsent: Unsent,
     pub(crate) place: RwSignal<ScrollPlace>,
+    pub(crate) resize: Rc<Cell<Option<Resize>>>,
+    /// The rows the user has opened.
+    pub(crate) open_rows: RwSignal<HashSet<RowId>>,
+    /// The subagents and background tasks that run, in the order they started.
+    pub(crate) tasks: RwSignal<Vec<ToolCallEntry>>,
+    /// The plan of the turn.
+    pub(crate) plan: RwSignal<Option<RwSignal<Vec<PlanEntry>>>>,
+    pub(crate) open_bar: RwSignal<Option<Bar>>,
+    pub(crate) editing: RwSignal<Option<Editing>>,
+    /// Something the user asked for that was not done, and why.
+    pub(crate) notice: RwSignal<Option<String>>,
     scope: Scope,
     state: Rc<RefCell<ThreadState>>,
 }
@@ -202,10 +244,17 @@ impl ThreadData {
             asked: scope.create_rw_signal(Vec::new()),
             unsent: Unsent::new(scope),
             place: scope.create_rw_signal(ScrollPlace::End),
+            resize: Rc::default(),
+            open_rows: scope.create_rw_signal(HashSet::new()),
+            tasks: scope.create_rw_signal(Vec::new()),
+            plan: scope.create_rw_signal(None),
+            open_bar: scope.create_rw_signal(None),
+            editing: scope.create_rw_signal(None),
+            notice: scope.create_rw_signal(None),
             scope,
             state: Rc::new(RefCell::new(ThreadState {
                 tool_calls: HashMap::new(),
-                turn_plan: None,
+                tasks: HashMap::new(),
                 not_echoed: Vec::new(),
                 echoed: None,
                 waiting: None,
@@ -277,9 +326,9 @@ impl ThreadData {
             let mut state = self.state.borrow_mut();
             state.skips_history = false;
             state.has_history |= result.is_ok();
-            state.turn_plan = None;
             state.waiting.take()
         };
+        self.forget_plan();
         self.log.end_history(result.is_ok());
         match result {
             Ok(_) => {
@@ -309,6 +358,7 @@ impl ThreadData {
         self.withdraw_all();
         self.end_turn();
         self.unsent.held.set(true);
+        self.tasks.set(Vec::new());
         if self.phase.get_untracked() == ThreadPhase::Open {
             self.status.set(ThreadStatus::Failed);
             self.runs.set(false);
@@ -325,6 +375,12 @@ impl ThreadData {
         self.runs.set(false);
         self.options.set(None);
         self.phase.set(ThreadPhase::Stored);
+    }
+
+    /// It goes on with another agent, which does not run yet.
+    pub(crate) fn agent_is_new(&self) {
+        self.wants_again();
+        self.runs.set(false);
     }
 
     /// The next agent has to be told what the user chose for this one.
@@ -363,11 +419,9 @@ impl ThreadData {
             block => block.as_text().map(str::to_string),
         });
         let user = self.log.push_sent(text.collect(), images);
-        {
-            let mut state = self.state.borrow_mut();
-            state.turn_plan = None;
-            state.not_echoed.push(user);
-        }
+        self.state.borrow_mut().not_echoed.push(user);
+        self.forget_plan();
+        self.notice.set(None);
         self.cancelling.set(false);
         self.turn.set(TurnState::Running);
         self.place.set(ScrollPlace::End);
@@ -407,6 +461,58 @@ impl ThreadData {
         self.state.borrow_mut().not_echoed.clear();
         self.cancelling.set(false);
         self.turn.set(TurnState::Idle);
+        // A subagent the turn waited for has ended with it.
+        self.tasks.update(|tasks| {
+            tasks.retain(|task| Effect::untrack(|| task.runs_in_background()))
+        });
+    }
+
+    fn forget_plan(&self) {
+        if self.plan.with_untracked(Option::is_some) {
+            self.plan.set(None);
+        }
+    }
+
+    /// The message that is edited was not sent because of `problem`.
+    pub(crate) fn edit_failed(&self, problem: &str) {
+        self.editing.update(|editing| {
+            if let Some(editing) = editing {
+                editing.is_sent = false;
+                editing.problem = Some(problem.to_string());
+            }
+        });
+    }
+
+    /// The agent has gone back to before the entry `from`: it and what came after are gone, and
+    /// what ran has ended.
+    pub(crate) fn forget_from(&self, from: EntryId) {
+        self.close_streams();
+        let removed = self.log.truncate(from);
+        let is_gone = |id: &ToolCallId| {
+            removed.iter().any(|entry| {
+                matches!(&entry.kind, EntryKind::ToolCall(tool)
+                    if tool.tool_call_id == *id)
+            })
+        };
+        {
+            let mut state = self.state.borrow_mut();
+            state.tool_calls.retain(|id, _| !is_gone(id));
+            state.tasks.clear();
+        }
+        self.tasks.set(Vec::new());
+        self.forget_plan();
+    }
+
+    /// All the agent has said in the turn that starts with the entry `turn`, as Markdown.
+    pub(crate) fn answer_of(&self, turn: EntryId) -> String {
+        self.log.entries.with_untracked(|entries| {
+            let turn = turn_of(entries, turn).unwrap_or_default();
+            let texts = entries[turn].iter().filter_map(|entry| match entry.kind {
+                EntryKind::Assistant(content) => Some(content.text.get_untracked()),
+                _ => None,
+            });
+            texts.collect::<Vec<_>>().join("\n\n")
+        })
     }
 
     // -- what the agent does -------------------------------------------------
@@ -444,25 +550,45 @@ impl ThreadData {
                 log.append(Speaker::Thought, chunk.message_id, &chunk.content)
             }
             SessionUpdate::ToolCall(call) => {
-                let known = self.tool_call(&call.tool_call_id);
-                match known {
-                    Some(entry) => entry.call.set(call),
+                if self.task_told(&call) {
+                    return;
+                }
+                match self.tool_call(&call.tool_call_id) {
+                    Some(entry) => {
+                        entry.call.set(call);
+                        self.note_task(&entry);
+                    }
                     None => {
-                        self.push_tool_call(&log, call);
+                        self.push_tool_call(&log, call, parent);
                     }
                 }
             }
             SessionUpdate::ToolCallUpdate(update) => {
-                self.apply_tool_update(&log, &update);
+                let task =
+                    self.state.borrow().tasks.get(&update.tool_call_id).cloned();
+                match task {
+                    Some((task, of)) => {
+                        task.update(|task| task.apply(&update));
+                        self.note_task(&of);
+                    }
+                    None => {
+                        self.apply_tool_update(&log, &update, parent);
+                    }
+                }
             }
             SessionUpdate::Plan(plan) => {
-                let known = self.state.borrow().turn_plan;
+                let known = match parent {
+                    None => self.plan.get_untracked(),
+                    Some(_) => log.plan(),
+                };
                 match known {
                     Some(signal) => signal.set(plan.entries),
                     None => {
                         let signal = self.scope.create_rw_signal(plan.entries);
-                        self.state.borrow_mut().turn_plan = Some(signal);
                         log.push(EntryKind::Plan(signal));
+                        if parent.is_none() {
+                            self.plan.set(Some(signal));
+                        }
                     }
                 }
             }
@@ -519,7 +645,7 @@ impl ThreadData {
         match sent {
             Some(sent) => sent.message_id.set(id),
             None => {
-                self.state.borrow_mut().turn_plan = None;
+                self.forget_plan();
                 let mut content = chunk.content;
                 if let ContentBlock::Text(text) = &mut content
                     && let Cow::Owned(linked) =
@@ -536,20 +662,51 @@ impl ThreadData {
         self.state.borrow().tool_calls.get(id).cloned()
     }
 
-    fn push_tool_call(&self, log: &Log, call: ToolCall) -> ToolCallEntry {
-        let entry = ToolCallEntry {
-            tool_call_id: call.tool_call_id.clone(),
-            call: self.scope.create_rw_signal(call),
-            permission: self.scope.create_rw_signal(None),
-            expanded: self.scope.create_rw_signal(false),
-            children: self.scope.create_rw_signal(None),
-        };
+    fn push_tool_call(
+        &self,
+        log: &Log,
+        call: ToolCall,
+        parent: Option<&ToolCallId>,
+    ) -> ToolCallEntry {
+        let entry = ToolCallEntry::new(self.scope, call, parent.cloned());
         self.state
             .borrow_mut()
             .tool_calls
             .insert(entry.tool_call_id.clone(), entry.clone());
         log.push(EntryKind::ToolCall(entry.clone()));
+        self.note_task(&entry);
         entry
+    }
+
+    /// Takes `call` as the background task of the tool call that has started it, which has a
+    /// row already. Returns whether it is one.
+    fn task_told(&self, call: &ToolCall) -> bool {
+        let of = started_by(call).map(ToolCallId::from);
+        let Some(of) = of.and_then(|of| self.tool_call(&of)) else {
+            return false;
+        };
+        let task = self.scope.create_rw_signal(call.clone());
+        self.state
+            .borrow_mut()
+            .tasks
+            .insert(call.tool_call_id.clone(), (task, of.clone()));
+        of.task.set(Some(task));
+        self.note_task(&of);
+        true
+    }
+
+    /// Keeps the list of what runs up to date with `entry`.
+    fn note_task(&self, entry: &ToolCallEntry) {
+        let runs = Effect::untrack(|| entry.is_task());
+        let is_it = |of: &ToolCallEntry| of.tool_call_id == entry.tool_call_id;
+        let is_listed = self.tasks.with_untracked(|tasks| tasks.iter().any(is_it));
+        match (runs, is_listed) {
+            (true, false) => self.tasks.update(|tasks| tasks.push(entry.clone())),
+            (false, true) => {
+                self.tasks.update(|tasks| tasks.retain(|of| !is_it(of)))
+            }
+            _ => {}
+        }
     }
 
     /// Merges `update` into its card, creating the card when the agent
@@ -558,9 +715,11 @@ impl ThreadData {
         &self,
         log: &Log,
         update: &ToolCallUpdate,
+        parent: Option<&ToolCallId>,
     ) -> ToolCallEntry {
         if let Some(entry) = self.tool_call(&update.tool_call_id) {
             entry.call.update(|call| call.apply(update));
+            self.note_task(&entry);
             return entry;
         }
         let mut call = ToolCall {
@@ -568,7 +727,7 @@ impl ThreadData {
             ..ToolCall::default()
         };
         call.apply(update);
-        self.push_tool_call(log, call)
+        self.push_tool_call(log, call, parent)
     }
 
     // -- what the agent asks -------------------------------------------------
@@ -581,19 +740,12 @@ impl ThreadData {
             ..
         } = permission;
         let log = self.log_of(parent.as_ref());
-        let entry = self.apply_tool_update(&log, &tool_call);
+        let entry = self.apply_tool_update(&log, &tool_call, parent.as_ref());
         entry.permission.set(Some(PermissionRequest {
             id,
             options,
             state: PermissionState::Pending,
         }));
-        // A plan is read before it is approved.
-        let is_plan = entry
-            .call
-            .with_untracked(|call| call.kind == ToolKind::SwitchMode);
-        if is_plan {
-            entry.expanded.set(true);
-        }
         if parent.is_some() {
             self.log.push(EntryKind::Asking(entry.clone()));
         }
@@ -704,6 +856,166 @@ impl ThreadData {
         for id in ids {
             self.withdraw(id);
         }
+    }
+
+    // -- what has changed ----------------------------------------------------
+
+    /// The change `edit` of `tool` with what the agent has changed in the file since.
+    pub(crate) fn with_later(
+        &self,
+        tool: &ToolCallEntry,
+        edit: FileEdit,
+    ) -> FileEdit {
+        let mut edits = Vec::new();
+        self.log
+            .entries
+            .with_untracked(|entries| add_edits(entries, &mut edits));
+        let last = edits.iter().rposition(|(id, _)| *id == tool.tool_call_id);
+        let later = last.map_or(0, |last| last + 1);
+        let later =
+            hunks_of(edits[later..].iter().map(|(_, edit)| edit), &edit.path);
+        FileEdit { later, ..edit }
+    }
+
+    /// The files the turn that starts with the entry `turn` has changed, in the order it came to
+    /// them.
+    pub(crate) fn changes_of(&self, turn: EntryId) -> Vec<FileEdit> {
+        let (mut edits, mut later) = (Vec::new(), Vec::new());
+        self.log.entries.with_untracked(|entries| {
+            if let Some(turn) = turn_of(entries, turn) {
+                add_edits(&entries[turn.clone()], &mut edits);
+                add_edits(&entries[turn.end..], &mut later);
+            }
+        });
+        let mut files: Vec<FileEdit> = Vec::new();
+        for (_, edit) in &edits {
+            let is_new = files.iter().all(|file| file.path != edit.path);
+            if edit.state == EditState::Done && is_new {
+                let of = |edits: &[(ToolCallId, FileEdit)]| {
+                    hunks_of(edits.iter().map(|(_, edit)| edit), &edit.path)
+                };
+                files.push(FileEdit {
+                    path: edit.path.clone(),
+                    hunks: of(&edits),
+                    later: of(&later),
+                    state: EditState::Done,
+                });
+            }
+        }
+        files
+    }
+
+    // -- what is shown -------------------------------------------------------
+
+    /// The transcript is about to grow or shrink because the user has opened or closed something.
+    pub(crate) fn resizes(&self, opens: bool) {
+        let what = if opens { Resize::Open } else { Resize::Close };
+        self.resize.set(Some(what));
+    }
+
+    /// Opens what the row `id` has closed, or closes it. What shows stays where it is.
+    pub(crate) fn toggle_row(&self, id: RowId) {
+        let is_open = self.open_rows.with_untracked(|open| open.contains(&id));
+        self.resizes(!is_open);
+        if !is_open {
+            self.open_rows.update(|open| {
+                open.insert(id);
+            });
+            return;
+        }
+        let is_inside = match id {
+            RowId::Steps(turn) => self.is_in_steps(turn),
+            _ => false,
+        };
+        Effect::batch(|| {
+            if is_inside {
+                self.place.set(ScrollPlace::At(id, 0.0));
+            }
+            self.open_rows.update(|open| {
+                open.remove(&id);
+            });
+        });
+    }
+
+    /// Whether a step of the turn that starts with `turn` is at the top of what shows.
+    fn is_in_steps(&self, turn: EntryId) -> bool {
+        let place = self.place.get_untracked();
+        let ScrollPlace::At(RowId::Entry(id) | RowId::Group(id), _) = place else {
+            return false;
+        };
+        self.log.entries.with_untracked(|entries| {
+            let at = entries.iter().rposition(|entry| entry.id == id);
+            let steps = turn_of(entries, turn);
+            at.zip(steps)
+                .is_some_and(|(at, turn)| turn.start < at && at + 1 < turn.end)
+        })
+    }
+
+    /// Opens or closes the steps of the turn the user looks at. Returns whether there is one.
+    pub(crate) fn toggle_steps(&self) -> bool {
+        let is_working = Effect::untrack(|| self.is_working());
+        let turn = self.log.entries.with_untracked(|entries| {
+            self.open_rows.with_untracked(|open| {
+                let how = Shown {
+                    open,
+                    is_working,
+                    is_nested: false,
+                };
+                let rows = Turns::default().rows(entries, &how);
+                let looks_at = match self.place.get_untracked() {
+                    ScrollPlace::End => None,
+                    ScrollPlace::At(id, _) => {
+                        rows.iter().position(|row| row.id == id)
+                    }
+                };
+                let is_steps =
+                    |row: &Row| matches!(row.id, RowId::Steps(_)).then_some(row.id);
+                let Some(at) = looks_at else {
+                    return rows.iter().rev().find_map(is_steps);
+                };
+                // The user may look at the message the steps come after, or at the steps.
+                let is_message =
+                    matches!(entries[rows[at].of.start].kind, EntryKind::User(_));
+                let up_to = if is_message { at + 1 } else { at };
+                let up_to = up_to.min(rows.len() - 1);
+                let before = rows[..=up_to].iter().rev().find_map(is_steps);
+                before.or_else(|| rows[up_to..].iter().find_map(is_steps))
+            })
+        });
+        if let Some(turn) = turn {
+            self.toggle_row(turn);
+        }
+        turn.is_some()
+    }
+
+    /// Shows the row of `tool`, or of the tool call whose subagent made it, and its content.
+    pub(crate) fn reveal(&self, tool: &ToolCallEntry) {
+        let mut shown = tool.clone();
+        shown.expanded.set(Some(true));
+        while let Some(parent) =
+            shown.parent.as_ref().and_then(|id| self.tool_call(id))
+        {
+            shown = parent;
+            shown.expanded.set(Some(true));
+        }
+        let found = self.log.entries.with_untracked(|entries| {
+            let at = entries.iter().rposition(|entry| {
+                matches!(&entry.kind, EntryKind::ToolCall(of)
+                    if of.tool_call_id == shown.tool_call_id)
+            })?;
+            let turn = turn_of(entries, entries[at].id)?;
+            Some((entries[at].id, entries[turn.start].id))
+        });
+        let Some((id, turn)) = found else {
+            return;
+        };
+        self.resize.set(Some(Resize::Reveal));
+        Effect::batch(|| {
+            self.open_rows.update(|open| {
+                open.insert(RowId::Steps(turn));
+            });
+            self.place.set(ScrollPlace::At(RowId::Entry(id), 0.0));
+        });
     }
 
     fn close_streams(&self) {

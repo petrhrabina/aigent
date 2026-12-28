@@ -3,11 +3,13 @@
 
 use agent_ui::{EntrySnapshot, ThreadPhase};
 use bridge::fake_bridge::script::Stored;
+use floem::reactive::SignalGet;
 
 use crate::{
     agent::{message, phase, prompt, says, transcript},
     driver::{Fixture, Lapce, has_node, logged},
     layout::restarted,
+    tests::{open_confirmed, read_first_tab},
 };
 
 const FAKE_BRIDGE: &str = env!("CARGO_BIN_EXE_lapce_fake_bridge");
@@ -91,8 +93,7 @@ pub fn a_permission_is_given_by_a_button_and_by_a_digit() {
     });
     lapce.click_node("Button \"Yes\"");
     lapce.wait_for("the agent has the answer", |o| {
-        says(o, "Agent message", "answer: allow")
-            && has_node(o, "Group \"npm publish (completed)\"")
+        says(o, "Agent message", "answer: allow") && has_node(o, "Button \"1 step\"")
     });
 
     prompt(&mut lapce, "+permission:subagent");
@@ -104,6 +105,123 @@ pub fn a_permission_is_given_by_a_button_and_by_a_digit() {
         says(o, "Agent message", "answer: reject") && !has_node(o, "Button \"No\"")
     });
     assert_eq!(message(&lapce), "", "the digit is not written");
+}
+
+pub fn a_run_is_folded_and_its_background_task_is_stopped() {
+    let mut lapce = start_ready();
+    let run = "+todo +read:a.rs +read:b.rs +tool +tool_fail +subagent \
+               +background:tool +until:go.txt +chunks:1";
+    prompt(&mut lapce, run);
+    lapce.wait_for("the run", |o| {
+        has_node(o, "Button \"2 files read\"")
+            && has_node(o, "Button \"Current: Write\"")
+            && has_node(o, "Button \"Background: 1 command\"")
+            && has_node(o, "Group \"npm run dev (in progress)\"")
+    });
+    std::fs::write(lapce.fixture.workspace().join("go.txt"), "").unwrap();
+    let outline = lapce.wait_for("the folded turn", |o| {
+        has_node(o, "Button \"6 steps\"") && has_node(o, "Label value=\"Ready\"")
+    });
+    assert!(!has_node(&outline, "Button \"2 files read\""), "{outline}");
+    assert!(says(&outline, "Agent message", "chunk 0"), "{outline}");
+
+    lapce.run_command("Agent: Toggle Background Tasks");
+    lapce.wait_for("the list", |o| has_node(o, "Button \"Stop npm run dev\""));
+    lapce.click_node("Button \"Stop npm run dev\"");
+    lapce.wait_for("nothing runs", |o| !has_node(o, "Button \"Background: "));
+    lapce.run_command("Agent: Toggle Steps");
+    lapce.wait_for("the steps", |o| has_node(o, "Button \"2 files read\""));
+}
+
+/// The texts of the diff editors, left and right, the oldest first.
+fn diffs(lapce: &Lapce) -> Vec<[String; 2]> {
+    read_first_tab(lapce, |tab| {
+        let diffs = tab.main_split.diff_editors.get_untracked();
+        let mut diffs: Vec<_> = diffs.iter().collect();
+        diffs.sort_by_key(|(id, _)| id.to_raw());
+        let text = |editor: &lapce::editor::EditorData| {
+            editor.doc().buffer.get_untracked().to_string()
+        };
+        let texts = diffs
+            .iter()
+            .map(|(_, diff)| [&diff.left, &diff.right].map(text));
+        texts.collect()
+    })
+}
+
+pub fn what_the_agent_has_changed_is_shown_as_a_diff() {
+    let mut lapce = Lapce::start(
+        fixture(|_| Stored::default()).file("a.rs", "fn a() {}\nfn b() {}\n"),
+    );
+    lapce.settle();
+    open_confirmed(&mut lapce, "a.rs");
+    open_ready(&mut lapce);
+    prompt(&mut lapce, "+edit:a.rs +chunks:1");
+    lapce.wait_for("the summary of the turn", |o| {
+        has_node(o, "Group \"1 file changed\"")
+    });
+    let is_reloaded = |lapce: &Lapce| {
+        let text = lapce.document_text("a.rs").unwrap_or_default();
+        text.contains("edited by")
+    };
+    lapce.wait_until_app("the open editor has the edit", is_reloaded);
+    let first = lapce.document_text("a.rs").unwrap();
+    lapce.click_node("Button \"Changes of a.rs\"");
+    lapce.wait_until_app("the diff", |lapce| diffs(lapce).len() == 1);
+    let before = "fn a() {}\nfn b() {}\n".to_string();
+    assert_eq!(diffs(&lapce), [[before.clone(), first.clone()]]);
+    lapce.wait_for("its tab", |o| has_node(o, "Label value=\"a.rs (Diff)\""));
+
+    // After another edit, the first is shown as it was.
+    lapce.run_command("Toggle Agent Focus");
+    prompt(&mut lapce, "+edit:a.rs");
+    let was = first.clone();
+    lapce.wait_until_app("the second edit", move |lapce| {
+        lapce.document_text("a.rs").is_some_and(|text| text != was)
+    });
+    lapce.run_command("Agent: Toggle Steps");
+    lapce.wait_for("the first edit", |o| {
+        o.matches("Button \"Open diff ").count() == 2
+    });
+    lapce.scroll_into_view("Button \"Open diff ");
+    lapce.click_node("Button \"Open diff ");
+    // It takes the place of the other in its tab, which nobody has kept.
+    lapce.wait_until_app("the second diff", move |lapce| {
+        diffs(lapce) == [[before.clone(), first.clone()]]
+    });
+    lapce.wait_for("the name of its tab", |o| {
+        has_node(o, "Label value=\"a.rs (Diff)\"")
+    });
+}
+
+pub fn an_older_message_is_written_anew() {
+    let mut lapce = start_ready();
+    for text in ["first", "second"] {
+        prompt(&mut lapce, text);
+        let answer = format!("You said: {text}");
+        lapce.wait_for("the answer", |o| {
+            says(o, "Agent message", &answer) && has_node(o, "Label value=\"Ready\"")
+        });
+    }
+    lapce.run_command("Agent: Edit Last Message");
+    lapce.wait_for("the edit", |o| has_node(o, "Group \"Editing a message\""));
+    assert_eq!(message(&lapce), "second");
+    lapce.press_key("Escape", &[]);
+    lapce.wait_for("no edit", |o| !has_node(o, "Group \"Editing a message\""));
+    assert_eq!(message(&lapce), "");
+
+    // The first one in the transcript.
+    lapce.click_node("Button \"Edit Message\"");
+    lapce.wait_for("the edit", |o| has_node(o, "Group \"Editing a message\""));
+    lapce.type_text(" again");
+    lapce.press_key("Enter", &[]);
+    let outline = lapce.wait_for("the answer to the new message", |o| {
+        says(o, "Agent message", "You said: first again")
+            && has_node(o, "Label value=\"Ready\"")
+    });
+    assert!(!outline.contains("You said: second"), "{outline}");
+    assert_eq!(transcript(&lapce).len(), 2);
+    assert_eq!(stored(&lapce).threads[0].history.len(), 2);
 }
 
 pub fn a_plan_is_approved() {
@@ -155,9 +273,13 @@ pub fn a_question_the_agent_takes_back_closes() {
     let mut lapce = start_ready();
     prompt(&mut lapce, "+withdraw");
     lapce.wait_for("the question is gone", |o| {
-        has_node(o, "Label value=\"Permission request cancelled\"")
+        has_node(o, "Button \"1 step\"")
             && !has_node(o, "Button \"Yes\"")
             && says(o, "Agent message", "never mind")
+    });
+    lapce.click_node("Button \"1 step\"");
+    lapce.wait_for("what became of it", |o| {
+        has_node(o, "Label value=\"Permission request cancelled\"")
     });
 }
 

@@ -396,3 +396,115 @@ fn a_new_thread_goes_on_with_what_was_written_in_the_last_one() {
     assert_eq!(fixture.input.get(), "a thought");
     assert_eq!(fixture.data.active.get().id.get(), Some(THREAD.into()));
 }
+
+/// Sends `text` and echoes it, which gives the message the id `id`, and ends the turn.
+fn say(fixture: &Fixture, text: &str, id: &str, reason: &str) {
+    fixture.enter(text);
+    let echo = update(THREAD, said_by_user(id, text));
+    fixture.data.handle_event(echo);
+    fixture.finish(reason);
+}
+
+fn rewound(fixture: &Fixture, thread: &str) -> agent::Rewind {
+    let thread = agent::Rewound {
+        thread: thread.into(),
+    };
+    fixture.backend.reply::<agent::Rewind>(Ok(thread))
+}
+
+#[test]
+fn the_queue_goes_on_after_an_older_message_that_was_written_anew() {
+    let fixture = Fixture::ready();
+    fixture.enter("one");
+    let echo = update(THREAD, said_by_user("m1", "one"));
+    fixture.data.handle_event(echo);
+    fixture.enter("two");
+    fixture.data.cancel();
+    fixture.finish("cancelled");
+    fixture.input.set("a draft".to_string());
+
+    fixture.data.edit_last_message();
+    assert_eq!(fixture.input.get(), "one");
+    fixture.data.send_first_queued_now();
+    assert!(!fixture.waits("agent/prompt"), "the queue waits");
+    fixture.enter("ONE");
+    assert_eq!(rewound(&fixture, THREAD).message, "m1");
+    assert_eq!(fixture.input.get(), "a draft");
+    assert_eq!(fixture.finish("end_turn"), "ONE");
+    assert_eq!(fixture.finish("end_turn"), "two");
+}
+
+#[test]
+fn an_older_message_comes_back_with_its_images_and_files() {
+    let fixture = Fixture::ready();
+    fixture.data.attach_image(image());
+    say(&fixture, "look", "m1", "end_turn");
+    fixture.data.attach_image(image());
+    fixture.data.edit_last_message();
+    assert!(fixture.data.on_escape());
+    assert_eq!(fixture.input.get(), "");
+
+    fixture.data.edit_last_message();
+    fixture.enter("look again");
+    rewound(&fixture, THREAD);
+    let prompt = fixture
+        .backend
+        .reply::<agent::Prompt>(Ok(finished("end_turn")));
+    assert_eq!(prompt.content.len(), 2);
+    assert_eq!(json!(prompt.content[0])["type"], "image");
+    // The image that was attached before is still there for the next one.
+    fixture.enter("next");
+    let next = fixture.backend.take::<agent::Prompt>().0;
+    assert_eq!(next.content.len(), 2);
+
+    let text = format!("read @{CWD}/a.rs#L2");
+    let fixture = Fixture::ready();
+    let echo = update(THREAD, said_by_user("m1", &text));
+    fixture.data.handle_event(echo);
+    fixture.data.edit_last_message();
+    assert_eq!(fixture.input.get(), "read @a.rs#L2");
+}
+
+#[test]
+fn a_queued_message_and_an_older_one_are_not_written_at_once() {
+    let fixture = Fixture::ready();
+    fixture.enter("one");
+    let echo = update(THREAD, said_by_user("m1", "one"));
+    fixture.data.handle_event(echo);
+    fixture.enter("two");
+    fixture.data.cancel();
+    fixture.finish("cancelled");
+
+    assert!(fixture.data.edit_last_queued());
+    assert_eq!(fixture.input.get(), "two");
+    fixture.data.edit_last_message();
+    assert_eq!(fixture.input.get(), "one");
+    assert!(fixture.data.edit_last_queued(), "it went back to the queue");
+    assert_eq!(fixture.input.get(), "two");
+    assert!(fixture.data.on_escape());
+    assert_eq!(fixture.input.get(), "");
+}
+
+#[test]
+fn the_agent_of_the_thread_an_edit_has_made_is_told_the_choices() {
+    let fixture = Fixture::ready();
+    fixture.data.choose(agent_ui::Setting::Mode, "plan");
+    let options = agent::Options {
+        mode: "plan".to_string(),
+        ..options()
+    };
+    let configured = || {
+        Ok(agent::Configured {
+            options: options.clone(),
+        })
+    };
+    fixture.backend.reply::<agent::Configure>(configured());
+    say(&fixture, "one", "m1", "end_turn");
+    fixture.data.edit_last_message();
+    fixture.enter("ONE");
+    rewound(&fixture, "s2");
+    assert!(!fixture.waits("agent/prompt"));
+    let told = fixture.backend.reply::<agent::Configure>(configured());
+    assert_eq!((told.thread, told.mode), ("s2".into(), Some("plan".into())));
+    assert_eq!(fixture.finish("end_turn"), "ONE");
+}

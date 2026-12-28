@@ -40,6 +40,7 @@ Co bylo při přestavbě Lapce na Aigent rozhodnuto bez uživatele, a proč. Co 
 - **Workflows se ptají jen před tím, co stojí peníze, něco zastaví, zapíše ven nebo nejde vrátit.** Příprava, archivace běhu a synchronizace boardu běží na jeden klik.
 - **Model a úsilí běhu jsou v panelu Workflows napevno.** Protokol je neposílá, jejich hodnoty jsou v `docs/bridge-protocol.md`.
 - **Agent se při ukončení aplikace jen požádá o konec.** Aplikace na něj nečeká.
+- **Při přepisování starší zprávy fronta čeká.** Rozepsaný text a obrázky se odloží a potom vrátí, fronta pokračuje až po odpovědi na novou zprávu.
 - **Projects nahradily Open Editors.** Sekce, její kód i nastavení `open-editors-visible` jsou pryč, otevřené soubory ukazují záložky. Starý klíč v nastavení se ignoruje.
 - **Projekt, který běží, má záložku okna.** Klik na projekt ji ukáže nebo založí. Záložky už uměly držet soubory, terminály a agenty na pozadí, takže nevznikl druhý způsob, jak mít víc projektů.
 - **Po startu běží jen projekt, který byl vidět.** Ostatní jsou v seznamu a spustí se kliknutím, i s otevřenými soubory. Dvacet projektů by jinak spustilo dvacet proxy.

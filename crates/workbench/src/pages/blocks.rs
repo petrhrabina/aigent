@@ -24,7 +24,7 @@ pub(crate) fn document(page: &docs::Page, audience: Audience) -> Document {
             blocks.push(title);
             let description = page.frontmatter.get("description");
             if let Some(description) = description.and_then(Value::as_str) {
-                blocks.push(PageBlock::Markdown(description.to_string()));
+                blocks.push(PageBlock::Markdown(escaped(description)));
             }
             blocks.extend(front_matter(&page.frontmatter, &SHOWN_IN_HEAD));
         }
@@ -40,7 +40,7 @@ fn escaped(text: &str) -> String {
         if c.is_ascii_punctuation() {
             escaped.push('\\');
         }
-        // A title is a line.
+        // It stays one paragraph.
         escaped.push(if c.is_control() { ' ' } else { c });
     }
     escaped
@@ -420,7 +420,8 @@ mod tests {
     }
 
     #[test]
-    fn the_title_is_shown_as_it_is_and_the_front_matter_as_a_table() {
+    fn the_title_and_description_are_shown_as_they_are_and_the_front_matter_as_a_table()
+     {
         let front_matter = json!({
             "title": "One *two*", "description": "Told **so**", "cost": 1.5,
             "state": "Review", "links": {"asana": "https://a.b/#c"},
@@ -434,7 +435,7 @@ mod tests {
         let humans = kinds(Audience::Humans);
         let [
             BlockKind::Heading(title),
-            BlockKind::Paragraph(_),
+            BlockKind::Paragraph(description),
             BlockKind::Metadata(metadata),
         ] = &humans[..]
         else {
@@ -442,6 +443,7 @@ mod tests {
         };
         assert_eq!(title.anchor, "one-two");
         assert_eq!(title.content, [markdown::Inline::Text("One *two*".into())]);
+        assert_eq!(description, &[markdown::Inline::Text("Told **so**".into())]);
         let value = |key: &str| {
             let entry = metadata.entries.iter().find(|entry| entry.key == key);
             entry.map(|entry| entry.value.clone())
