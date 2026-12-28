@@ -227,8 +227,8 @@ pub const ALL: &[Test] = &[
         workflows::the_filter_takes_what_is_typed,
     ),
     Test::headless_only(
-        "workflows_a_page_that_cannot_be_opened_is_explained",
-        workflows::a_page_that_cannot_be_opened_is_explained,
+        "workflows_a_task_opens_its_page",
+        workflows::a_task_opens_its_page,
     ),
     Test::headless_only(
         "workflows_a_project_without_workflows_has_no_panel",
@@ -2174,6 +2174,46 @@ pub const ALL: &[Test] = &[
     ),
     Test::headless_only("an_untitled_file_saved_once_and_deleted_is_marked_after_a_restart", an_untitled_file_saved_once_and_deleted_is_marked_after_a_restart),
     Test::headless_only("a_server_is_told_the_language_of_the_new_name", a_server_is_told_the_language_of_the_new_name),
+    Test::both(
+        "pages_a_page_opens_from_the_palette_and_its_links_lead_on_in_its_tab",
+        crate::pages::a_page_opens_from_the_palette_and_its_links_lead_on_in_its_tab,
+    ),
+    Test::both(
+        "pages_a_page_has_one_tab_and_a_link_can_have_its_own",
+        crate::pages::a_page_has_one_tab_and_a_link_can_have_its_own,
+    ),
+    Test::both(
+        "pages_end_with_their_tab_and_their_window",
+        crate::pages::pages_end_with_their_tab_and_their_window,
+    ),
+    Test::both(
+        "pages_an_open_page_follows_its_source",
+        crate::pages::an_open_page_follows_its_source,
+    ),
+    Test::both(
+        "pages_a_page_shows_what_agents_get_and_opens_its_source",
+        crate::pages::a_page_shows_what_agents_get_and_opens_its_source,
+    ),
+    Test::both(
+        "pages_an_action_of_a_page_asks_first_and_tells_what_went_wrong",
+        crate::pages::an_action_of_a_page_asks_first_and_tells_what_went_wrong,
+    ),
+    Test::both(
+        "pages_the_pages_panel_is_a_tree_of_routes",
+        crate::pages::the_pages_panel_is_a_tree_of_routes,
+    ),
+    Test::both(
+        "pages_a_page_that_cannot_be_shown_says_why",
+        crate::pages::a_page_that_cannot_be_shown_says_why,
+    ),
+    Test::both(
+        "pages_a_page_tells_when_the_bridge_has_ended",
+        crate::pages::a_page_tells_when_the_bridge_has_ended,
+    ),
+    Test::both(
+        "pages_a_document_leads_to_a_page_and_back",
+        crate::pages::a_document_leads_to_a_page_and_back,
+    ),
     Test::headless_only(
         "the_button_shows_and_hides_the_markdown_preview",
         crate::markdown_preview::the_button_shows_and_hides_the_markdown_preview,
@@ -2199,8 +2239,8 @@ pub const ALL: &[Test] = &[
         crate::markdown_preview::a_markdown_preview_renders_diagrams_and_reports_broken_ones,
     ),
     Test::headless_only(
-        "a_file_link_in_a_markdown_preview_opens_the_file",
-        crate::markdown_preview::a_file_link_in_a_markdown_preview_opens_the_file,
+        "a_link_to_a_document_shows_it_in_the_same_preview",
+        crate::markdown_preview::a_link_to_a_document_shows_it_in_the_same_preview,
     ),
     Test::headless_only(
         "no_markdown_preview_opens_for_another_kind_of_file",

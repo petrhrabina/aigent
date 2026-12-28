@@ -147,20 +147,24 @@ this is not a diagram at all
     assert!(outline.contains("missing picture"), "{outline}");
 }
 
-pub fn a_file_link_in_a_markdown_preview_opens_the_file() {
+pub fn a_link_to_a_document_shows_it_in_the_same_preview() {
     let mut lapce = Lapce::start(fixture());
     open_preview(&mut lapce, "Open Markdown Preview");
     lapce.wait_for("the link", |o| has_node(o, "Link \"link to other\""));
     lapce.click_node("Link \"link to other\"");
-    let outline =
-        lapce.wait_for("other.md in a tab", |o| has_node(o, "Tab \"other.md\""));
-    // The source of the other file, not a preview of it.
-    assert!(
-        has_node(&outline, "MultilineTextInput value=\"# Other Title\\n\""),
-        "{outline}"
-    );
-    assert!(!has_node(&outline, "Tab \"Preview other.md\""), "{outline}");
-    assert!(has_node(&outline, PREVIEW_TAB), "{outline}");
+    let outline = lapce.wait_for("other.md in the preview", |o| {
+        has_node(o, "Tab \"Preview other.md\"")
+            && has_node(o, "Heading \"Other Title\"")
+    });
+    assert!(!has_node(&outline, PREVIEW_TAB), "{outline}");
+    assert!(!has_node(&outline, "Tab \"other.md\""), "{outline}");
+
+    lapce.click_node("Button \"Back\"");
+    lapce.wait_for("a.md again", |o| {
+        has_node(o, PREVIEW_TAB) && has_node(o, "Heading \"Title One\"")
+    });
+    lapce.click_node("Button \"Forward\"");
+    lapce.wait_for("other.md again", |o| has_node(o, "Heading \"Other Title\""));
 }
 
 pub fn no_markdown_preview_opens_for_another_kind_of_file() {

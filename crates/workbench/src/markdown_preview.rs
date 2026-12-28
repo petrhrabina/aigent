@@ -1,14 +1,15 @@
 //! The Markdown preview: an editor tab that shows a Markdown document rendered, follows the
 //! document's buffer while it is edited and scrolls with its editor.
 //!
-//! The tab is [`EditorTabChild::MarkdownPreview`], bound to its document by a
-//! [`MarkdownPreviewSource`]. The rendering is `markdown_view`'s; what it needs from the
+//! The tab is [`EditorTabChild::MarkdownPreview`]. What it shows, a [`MarkdownPreviewSource`], is
+//! in its [`PreviewTab`], as links change it. A page of the project is
+//! [`crate::page_view`]'s. The rendering is `markdown_view`'s; what it needs from the
 //! application comes from [`crate::markdown_host`].
 
 use std::{
     cell::Cell,
+    path::PathBuf,
     rc::Rc,
-    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -22,25 +23,28 @@ use app_types::{
 use editor::{EditorData, doc::Doc};
 use floem::{
     IntoView, ParentView, Timer, View,
-    event::listener,
+    event::{EventPropagation, listener},
     kurbo::{Rect, Vec2},
-    reactive::{
-        Effect, Memo, ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate,
-        SignalWith,
-    },
+    reactive::{Effect, Memo, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
+    ui_events::pointer::PointerButton,
     views::{
-        Decorators, Stack,
+        Decorators, Empty, Stack,
         editor::{core::buffer::rope_text::RopeText, id::EditorId},
     },
 };
+use itertools::Itertools;
 use language::language::LapceLanguage;
+use markdown::LinkTarget;
 use markdown_view::{MarkdownScroll, markdown_view_with_scroll};
-use settings::{LapceConfig, color::LapceColor, icon::LapceIcons};
+use settings::{color::LapceColor, icon::LapceIcons};
 
 use crate::{
     editor_tab::{EditorTabChildViewInfo, EditorTabData},
     main_split::MainSplitData,
     markdown_host::{markdown_callbacks, markdown_theme},
+    page_view::page_view,
+    preview_bar::preview_bar,
+    preview_state::{PreviewTab, follow_history},
 };
 
 /// How long the preview waits after an edit before it renders the document again.
@@ -60,22 +64,36 @@ pub(crate) fn preview_source(
     let source = MarkdownPreviewSource::from_content(content)?;
     let by_extension = match &source {
         MarkdownPreviewSource::File(path) => is_markdown_path(path),
-        MarkdownPreviewSource::Scratch(_) => false,
+        MarkdownPreviewSource::Scratch(_) | MarkdownPreviewSource::Page(_) => false,
     };
     (by_extension || language == LapceLanguage::Markdown).then_some(source)
 }
 
+/// The longest title of a tab, in characters.
+const MAX_TITLE: usize = 40;
+
 /// The icon and the title of a preview's tab.
 pub(crate) fn tab_view_info(
-    source: MarkdownPreviewSource,
-    config: ReadSignal<Arc<LapceConfig>>,
+    main_split: MainSplitData,
+    id: MarkdownPreviewId,
 ) -> Memo<EditorTabChildViewInfo> {
     Memo::new(move |_| {
-        let config = config.get();
+        let config = main_split.common.config.get();
+        let title = main_split.preview_title(id);
+        let name = match title.char_indices().nth(MAX_TITLE) {
+            Some((end, _)) => format!("{}\u{2026}", title[..end].trim_end()),
+            None => title,
+        };
+        let icon = match main_split.previews.source(id) {
+            Some(MarkdownPreviewSource::Page(route)) => {
+                main_split.pages.icon(&route)
+            }
+            _ => LapceIcons::OPEN_PREVIEW,
+        };
         EditorTabChildViewInfo {
-            icon: config.ui_svg(LapceIcons::OPEN_PREVIEW),
+            icon: config.ui_svg(icon),
             color: Some(config.color(LapceColor::LAPCE_ICON_ACTIVE)),
-            name: source.title(),
+            name,
             path: None,
             confirmed: None,
             is_pristine: true,
@@ -94,25 +112,22 @@ impl MainSplitData {
             tracing::debug!("no active editor to open a markdown preview for");
             return;
         };
-        let doc = editor.doc();
-        let content = doc.content.get_untracked();
-        let language = doc.syntax().with_untracked(|syntax| syntax.language);
-        let Some(source) = preview_source(&content, language) else {
+        let source = Effect::untrack(|| self.preview_source_of(&editor));
+        let Some(source) = source else {
             tracing::debug!(
-                "the active editor shows no markdown document ({language:?}), no preview is opened"
+                "the active editor shows no markdown document, no preview is opened"
             );
             return;
         };
         self.previews.wanted(&source);
-        if let Some(existing) = self.markdown_preview_of(&source) {
-            self.focus_child(&existing);
+        if let Some(existing) = Effect::untrack(|| self.preview_tab(&source)) {
+            self.focus_child(&existing.child);
             return;
         }
         let Some(source_tab_id) = self.active_editor_tab.get_untracked() else {
             return;
         };
-        let child =
-            EditorTabChild::MarkdownPreview(MarkdownPreviewId::next(), source);
+        let child = self.previews.create(source);
         if to_the_side {
             self.add_markdown_preview_to_the_side(source_tab_id, child);
         } else if let Some(editor_tab) = self.editor_tab_of(source_tab_id) {
@@ -120,24 +135,10 @@ impl MainSplitData {
         }
     }
 
-    /// The open preview of `source`, if there is one.
-    fn markdown_preview_of(
+    pub(crate) fn editor_tab_of(
         &self,
-        source: &MarkdownPreviewSource,
-    ) -> Option<EditorTabChild> {
-        self.editor_tabs.with_untracked(|editor_tabs| {
-            editor_tabs.values().find_map(|editor_tab| {
-                editor_tab.with_untracked(|editor_tab| {
-                    editor_tab.children.iter().find_map(|(_, _, child)| {
-                        matches!(child, EditorTabChild::MarkdownPreview(_, of) if of == source)
-                            .then(|| child.clone())
-                    })
-                })
-            })
-        })
-    }
-
-    fn editor_tab_of(&self, id: EditorTabId) -> Option<RwSignal<EditorTabData>> {
+        id: EditorTabId,
+    ) -> Option<RwSignal<EditorTabData>> {
         self.editor_tabs
             .with_untracked(|editor_tabs| editor_tabs.get(&id).copied())
     }
@@ -164,53 +165,56 @@ impl MainSplitData {
             return;
         }
 
-        // A split shows a copy of the group's active tab, the source's editor, which the
-        // preview then takes the place of.
-        if self
-            .split(SplitDirection::Vertical, source_tab_id)
-            .is_none()
-        {
-            tracing::warn!("no split could be made for the markdown preview");
-            return;
+        if let Some(new_tab) = self.empty_group_beside(source_tab_id) {
+            add_tab_child(new_tab, preview);
+        }
+    }
+
+    /// Splits the tab group and returns the new one, which is empty and is to be filled at once.
+    pub(crate) fn empty_group_beside(
+        &self,
+        group: EditorTabId,
+    ) -> Option<RwSignal<EditorTabData>> {
+        let before = self
+            .editor_tabs
+            .with_untracked(|editor_tabs| editor_tabs.keys().copied().collect_vec());
+        if self.split(SplitDirection::Vertical, group).is_none() {
+            tracing::warn!("no split could be made beside a tab group");
+            return None;
         }
         let new_tab = self.editor_tabs.with_untracked(|editor_tabs| {
             editor_tabs
                 .iter()
-                .find(|(id, _)| !order.contains(id))
+                .find(|(id, _)| !before.contains(id))
                 .map(|(_, editor_tab)| *editor_tab)
         });
         let Some(new_tab) = new_tab else {
-            tracing::warn!("the split for the markdown preview has no tab group");
-            return;
+            tracing::warn!("the split has no tab group");
+            return None;
         };
-        let copies: Vec<EditorTabChild> = new_tab.with_untracked(|editor_tab| {
-            editor_tab
-                .children
-                .iter()
-                .map(|(_, _, child)| child.clone())
-                .collect()
-        });
-        new_tab.update(|editor_tab| {
-            editor_tab.children.clear();
-            editor_tab.active = 0;
-        });
-        add_tab_child(new_tab, preview);
-        for copy in copies {
+        // It has a copy of the tab in front of the group.
+        let copies = new_tab
+            .try_update(|editor_tab| {
+                editor_tab.active = 0;
+                std::mem::take(&mut editor_tab.children)
+            })
+            .unwrap_or_default();
+        for (_, _, copy) in copies {
             match copy {
                 EditorTabChild::Editor(editor_id) => self.remove_editor(editor_id),
-                other => {
-                    // The active editor's group has an editor in front.
-                    tracing::warn!(
-                        "the markdown preview took the place of {other:?} in its new split"
-                    );
-                }
+                EditorTabChild::MarkdownPreview(id) => self.previews.remove(id),
+                other => tracing::warn!("{other:?} was left out of a new split"),
             }
         }
+        Some(new_tab)
     }
 }
 
 /// Adds `child` to the tab group after its active tab and brings it to the front.
-fn add_tab_child(editor_tab: RwSignal<EditorTabData>, child: EditorTabChild) {
+pub(crate) fn add_tab_child(
+    editor_tab: RwSignal<EditorTabData>,
+    child: EditorTabChild,
+) {
     editor_tab.update(|editor_tab| {
         let at = if editor_tab.children.is_empty() {
             0
@@ -294,6 +298,7 @@ fn source_doc(
         MarkdownPreviewSource::Scratch(name) => main_split
             .scratch_docs
             .with(|scratch_docs| scratch_docs.get(name).cloned()),
+        MarkdownPreviewSource::Page(_) => None,
     }
 }
 
@@ -332,9 +337,96 @@ fn scroll_editor_to_line(editor: &EditorData, line: usize, line_height: f64) {
         .set(Some(Vec2::new(viewport.x0, row as f64 * line_height)));
 }
 
-/// The view of a Markdown preview tab.
+/// The view of a preview tab: a bar to find the way with, and the document or the page. The view
+/// of what the tab shows is built again when a link leads to something else.
 pub fn markdown_preview_view(
     main_split: MainSplitData,
+    id: MarkdownPreviewId,
+) -> impl View {
+    let config = main_split.common.config;
+    let Some(tab) = Effect::untrack(|| main_split.previews.tab(id)) else {
+        tracing::error!("a preview tab is shown that is not there");
+        return Empty::new().into_any();
+    };
+    let open_source = {
+        let main_split = main_split.clone();
+        move |path: PathBuf, line: Option<usize>| {
+            main_split.open_beside_preview(id, path, line)
+        }
+    };
+    let source = {
+        let tab = tab.clone();
+        Memo::new(move |_| tab.source())
+    };
+    let bar = {
+        let pages = main_split.pages.clone();
+        let main_split = main_split.clone();
+        preview_bar(
+            tab.clone(),
+            pages,
+            move || main_split.preview_title(id),
+            open_source.clone(),
+            config,
+        )
+    };
+    let step = tab.clone();
+    let content = Stack::new()
+        .children_from(
+            move || source.get(),
+            move |source| match source {
+                MarkdownPreviewSource::Page(route) => page_view(
+                    route,
+                    tab.clone(),
+                    main_split.pages.clone(),
+                    main_split.common.clone(),
+                    link_handler(&main_split, id),
+                    open_source.clone(),
+                )
+                .into_any(),
+                source => document_view(main_split.clone(), id, tab.clone(), source)
+                    .into_any(),
+            },
+        )
+        .style(|s| {
+            s.width_full()
+                .min_height(0.0)
+                .flex_grow(1.0f32)
+                .flex_basis(0.0)
+        });
+    Stack::new()
+        .children((bar, content))
+        .on_event(listener::PointerDown, move |_, event| {
+            let forward = match event.button {
+                Some(PointerButton::X1) => false,
+                Some(PointerButton::X2) => true,
+                _ => return EventPropagation::Continue,
+            };
+            step.step(forward);
+            EventPropagation::Stop
+        })
+        .style(move |s| {
+            s.size_full().flex_col().background(
+                config.with(|config| config.color(LapceColor::EDITOR_BACKGROUND)),
+            )
+        })
+        .debug_name("Markdown Preview")
+        .into_any()
+}
+
+/// Follows links of the preview `id`: in its tab, or in one of their own.
+fn link_handler(
+    main_split: &MainSplitData,
+    id: MarkdownPreviewId,
+) -> impl Fn(LinkTarget, bool) + Clone + 'static {
+    let main_split = main_split.clone();
+    move |target, apart| main_split.follow_preview_link(id, &target, apart)
+}
+
+/// The view of a Markdown document in the preview `id`.
+fn document_view(
+    main_split: MainSplitData,
+    id: MarkdownPreviewId,
+    tab: PreviewTab,
     source: MarkdownPreviewSource,
 ) -> impl View {
     let cx = Scope::current();
@@ -402,6 +494,13 @@ pub fn markdown_preview_view(
         &common,
         source.base_dir().map(|dir| dir.to_path_buf()),
     );
+    let callbacks = {
+        let follow = link_handler(&main_split, id);
+        let follow_apart = follow.clone();
+        callbacks
+            .on_link(move |target, _| follow(target, false))
+            .on_link_apart(move |target, _| follow_apart(target, true))
+    };
     let scroll = MarkdownScroll::new();
 
     // A line the preview could not scroll to before it was laid out.
@@ -456,6 +555,11 @@ pub fn markdown_preview_view(
             scroll_editor_to_line(&editor, line, line_height);
         });
     }
+    // After the effect above, whose first line is not where a link leads.
+    follow_history(&tab, source, &scroll, {
+        let pending_line = pending_line.clone();
+        move || pending_line.set(None)
+    });
 
     let preview = markdown_view_with_scroll(
         move || document.get(),
@@ -473,12 +577,7 @@ pub fn markdown_preview_view(
                 pending_line.set(None);
             }
         })
-        .style(move |s| {
-            s.size_full().background(
-                config.with(|config| config.color(LapceColor::EDITOR_BACKGROUND)),
-            )
-        })
-        .debug_name("Markdown Preview")
+        .style(|s| s.size_full())
 }
 
 #[cfg(test)]

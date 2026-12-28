@@ -26,7 +26,7 @@ use crate::{
     file_explorer::view::file_explorer_panel,
     panel::{
         call_hierarchy_view::show_hierarchy_panel, document_symbol::symbol_panel,
-        implementation_view::implementation_panel,
+        implementation_view::implementation_panel, pages_view::pages_panel,
         references_view::references_panel,
     },
     window_tab::WindowTabData,
@@ -471,6 +471,18 @@ fn panel_view(
                     implementation_panel(window_tab_data.clone(), position)
                         .into_any()
                 }
+                PanelKind::Pages => {
+                    let main_split = window_tab_data.main_split.clone();
+                    let panel = window_tab_data.panel.clone();
+                    pages_panel(
+                        main_split.pages.clone(),
+                        window_tab_data.common.clone(),
+                        move || panel.is_panel_shown(&PanelKind::Pages, true),
+                        main_split.active_page,
+                        move |route, apart| main_split.open_page(route, apart),
+                    )
+                    .into_any()
+                }
                 PanelKind::Workflows => {
                     let panel = window_tab_data.panel.clone();
                     let is_shown =
@@ -519,6 +531,7 @@ fn panel_picker(
             let window_tab_data = window_tab_data.clone();
             let tooltip = p.title();
             let icon = p.svg_name();
+            let pages = window_tab_data.main_split.pages.clone();
             let workflows = window_tab_data.workflows.workflows.clone();
             let is_active = {
                 let window_tab_data = window_tab_data.clone();
@@ -611,7 +624,9 @@ fn panel_picker(
                 )
                 .style(move |s| {
                     s.padding(6.0).apply_if(
-                        p == PanelKind::Workflows && !workflows.may_be_offered(),
+                        (p == PanelKind::Pages && !pages.may_have_pages())
+                            || (p == PanelKind::Workflows
+                                && !workflows.may_be_offered()),
                         |s| s.hide(),
                     )
                 })

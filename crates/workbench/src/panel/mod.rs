@@ -6,6 +6,7 @@ pub(crate) mod debug_view;
 pub mod document_symbol;
 pub(crate) mod global_search_view;
 pub mod implementation_view;
+pub(crate) mod pages_view;
 pub(crate) mod plugin_view;
 pub(crate) mod problem_view;
 pub(crate) mod references_view;

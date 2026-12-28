@@ -15,6 +15,8 @@ use crate::bridge::BridgeData;
 struct WindowTabHost {
     common: Rc<CommonData>,
     bridge: BridgeData,
+    /// Shows the page with a route.
+    open_page: Box<dyn Fn(&str)>,
 }
 
 impl Host for WindowTabHost {
@@ -34,26 +36,24 @@ impl Host for WindowTabHost {
     }
 
     fn open_page(&self, route: &str) -> Result<(), String> {
-        open_page(route)
+        // What is wrong with a page is said in its tab.
+        (self.open_page)(route);
+        Ok(())
     }
 }
 
-/// Opens the page with `route` in the centre.
-fn open_page(route: &str) -> Result<(), String> {
-    Err(format!(
-        "{route} cannot be opened: Aigent has no view of pages yet."
-    ))
-}
-
+/// The panel of a window tab. `open_page` shows the page with a route.
 pub(crate) fn workflows_of_window_tab(
     cx: Scope,
     bridge: BridgeData,
     editors: Editors,
     common: Rc<CommonData>,
+    open_page: impl Fn(&str) + 'static,
 ) -> WorkflowsPanel {
     let host = WindowTabHost {
         common: common.clone(),
         bridge,
+        open_page: Box::new(open_page),
     };
     WorkflowsPanel::new(cx, Workflows::new(cx, Rc::new(host)), editors, common)
 }

@@ -11,11 +11,11 @@ use std::{
 
 use agent_ui::{Answered, ThreadBackend};
 use bridge::{
-    Event, Initialize, Initialized, Method, PROTOCOL_VERSION, Program, Request,
-    RpcError,
+    Event, Initialize, Initialized, Method, Notification, PROTOCOL_VERSION, Program,
+    Request, RpcError, docs,
 };
 use common::CommonData;
-use floem::reactive::SignalGet;
+use floem::reactive::{RwSignal, SignalGet, SignalUpdate, SignalWith};
 use language::meta::VERSION;
 use serde::Deserialize;
 use serde_json::Value;
@@ -26,12 +26,21 @@ pub(crate) const TITLE: &str = "Bridge";
 /// Takes the answer to a request.
 type Done = Box<dyn FnOnce(Result<Value, RpcError>)>;
 
+/// Takes the pages that changed.
+type OnDocsChanged = Rc<dyn Fn(docs::Changed)>;
+
 /// Sends requests to the bridge and hands out what comes back.
 #[derive(Clone)]
 pub struct BridgeData {
     common: Rc<CommonData>,
     last_id: Rc<Cell<u64>>,
     waiting: Rc<RefCell<HashMap<u64, Done>>>,
+    /// What the bridge offers, as it said when it was last asked by [`Self::introduce`]; `None`
+    /// before that and after it has ended.
+    services: RwSignal<Option<Vec<String>>>,
+    /// How many times it has ended without being asked to.
+    pub(crate) ended: RwSignal<u32>,
+    on_docs_changed: Rc<RefCell<Option<OnDocsChanged>>>,
     /// Whether it has said something since it was started.
     runs: Rc<Cell<bool>>,
 }
@@ -48,11 +57,34 @@ impl BridgeData {
     /// The bridge of a window tab. It is started by the first request.
     pub(crate) fn new(common: Rc<CommonData>) -> Self {
         Self {
+            services: common.scope.create_rw_signal(None),
+            ended: common.scope.create_rw_signal(0),
             common,
             last_id: Rc::default(),
             waiting: Rc::default(),
+            on_docs_changed: Rc::default(),
             runs: Rc::default(),
         }
+    }
+
+    /// Whether the settings name a program for the bridge. Tracked.
+    pub(crate) fn is_set_up(&self) -> bool {
+        self.common
+            .config
+            .with(|config| config.bridge.bridge_command().is_some())
+    }
+
+    /// Whether the bridge offers `service`, `None` while that is not known. Tracked.
+    pub(crate) fn offers(&self, service: &str) -> Option<bool> {
+        self.services.with(|services| {
+            let services = services.as_ref()?;
+            Some(services.iter().any(|offered| offered == service))
+        })
+    }
+
+    /// Calls `handler` when pages have changed.
+    pub(crate) fn on_docs_changed(&self, handler: impl Fn(docs::Changed) + 'static) {
+        *self.on_docs_changed.borrow_mut() = Some(Rc::new(handler));
     }
 
     /// Whether the process runs, so a request does not have to start it.
@@ -137,7 +169,13 @@ impl BridgeData {
                 .clone()
                 .unwrap_or_else(|| PathBuf::from("/")),
         };
-        self.request(&hello, done);
+        let services = self.services;
+        self.request(&hello, move |info| {
+            if let Ok(info) = &info {
+                services.set(Some(info.services.clone()));
+            }
+            done(info)
+        });
     }
 
     /// Takes what came from the bridge, as the proxy tells it. What is no answer to a request
@@ -159,7 +197,20 @@ impl BridgeData {
                 }
                 None
             }
+            // The pages are of the whole window tab, no panel of its own takes them.
+            Event::Notification(notification) => match *notification {
+                Notification::DocsChanged(changed) => {
+                    let handler = self.on_docs_changed.borrow().clone();
+                    if let Some(handler) = handler {
+                        handler(changed);
+                    }
+                    None
+                }
+                other => Some(Event::Notification(Box::new(other))),
+            },
             Event::Exited { message } => {
+                self.services.set(None);
+                self.ended.update(|ended| *ended += 1);
                 self.common.show_error(TITLE, message.clone());
                 Some(Event::Exited { message })
             }

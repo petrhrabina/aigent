@@ -44,7 +44,8 @@ impl PaletteItem {
             PaletteItemContent::WorkspaceSymbol { name, .. } => {
                 parts(name.len(), 0..0)
             }
-            PaletteItemContent::Task { name, .. } => {
+            PaletteItemContent::Task { name, .. }
+            | PaletteItemContent::Page { title: name, .. } => {
                 parts(name.len(), name.len() + 1..len)
             }
             _ => (self.indices.clone(), Vec::new()),
@@ -91,6 +92,14 @@ pub enum PaletteItemContent {
     Task {
         name: String,
         desc: String,
+    },
+    /// A page of the project.
+    Page {
+        title: String,
+        /// The route, and the description behind it.
+        hint: String,
+        route: String,
+        icon: &'static str,
     },
     ColorTheme {
         name: String,

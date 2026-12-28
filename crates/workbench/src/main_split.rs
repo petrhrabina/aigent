@@ -6,6 +6,7 @@ use std::{
 };
 
 pub use app_types::{
+    markdown_preview::MarkdownPreviewSource,
     session::{SplitContentInfo, SplitInfo},
     split::{SplitDirection, SplitMoveDirection, TabCloseKind},
 };
@@ -43,6 +44,7 @@ use crate::editor_tab::EditorTabInfoExt;
 use crate::{
     code_lens::CodeLensData,
     editor_tab::{EditorTabChildSource, EditorTabData},
+    pages::PagesData,
     panel::implementation_view::ReferencesRoot,
     preview_state::PreviewState,
     window_tab::WindowTabData,
@@ -244,6 +246,9 @@ pub struct MainSplitData {
     pub(crate) tab_opened: Trigger,
     pub code_lens: RwSignal<CodeLensData>,
     pub(crate) previews: PreviewState,
+    pub(crate) pages: PagesData,
+    /// The route of the page in the active tab.
+    pub(crate) active_page: Memo<Option<String>>,
     pub common: Rc<CommonData>,
 }
 
@@ -307,7 +312,7 @@ impl MainSplitData {
         order
     }
 
-    pub fn new(cx: Scope, common: Rc<CommonData>) -> Self {
+    pub(crate) fn new(cx: Scope, pages: PagesData, common: Rc<CommonData>) -> Self {
         let splits = cx.create_rw_signal(im::HashMap::new());
         let active_editor_tab = cx.create_rw_signal(None);
         let editor_tabs: RwSignal<
@@ -364,6 +369,24 @@ impl MainSplitData {
             });
         }
 
+        let previews = PreviewState::new(cx);
+        // Here and not in the view that shows it: the tab groups end before the views do.
+        let active_page = cx.create_memo(move |_| {
+            let group = active_editor_tab.get()?;
+            let group = editor_tabs.with(|groups| groups.get(&group).copied())?;
+            let front = group.with(|group| {
+                let (_, _, front) = group.children.get(group.active)?;
+                Some(front.clone())
+            })?;
+            let EditorTabChild::MarkdownPreview(id) = front else {
+                return None;
+            };
+            match previews.source(id)? {
+                MarkdownPreviewSource::Page(route) => Some(route),
+                _ => None,
+            }
+        });
+
         let main_split = Self {
             scope: cx,
             root_split: SplitId::next(),
@@ -386,7 +409,9 @@ impl MainSplitData {
             common,
             references,
             implementations,
-            previews: PreviewState::new(cx),
+            previews,
+            pages,
+            active_page,
         };
         main_split.follow_with_preview();
         main_split
@@ -543,7 +568,7 @@ impl MainSplitData {
             EditorTabChild::ThemeColorSettings(_) => None,
             EditorTabChild::Keymap(_) => None,
             EditorTabChild::Volt(_, _) => None,
-            EditorTabChild::MarkdownPreview(_, _) => None,
+            EditorTabChild::MarkdownPreview(_) => None,
         }
     }
 
@@ -811,25 +836,16 @@ impl MainSplitData {
         editor_tab
     }
 
-    fn get_editor_tab_child(
-        &self,
-        source: EditorTabChildSource,
-        ignore_unconfirmed: bool,
-        same_editor_tab: bool,
-    ) -> EditorTabChild {
-        self.tab_opened.notify();
-        let config = self.common.config.get_untracked();
-
+    /// The tab group something is opened in: the active one, the first one when none is, and a
+    /// new one when there is none at all.
+    pub(crate) fn group_to_open_in(&self) -> RwSignal<EditorTabData> {
         let active_editor_tab_id = self.active_editor_tab.get_untracked();
         let editor_tabs = self.editor_tabs.get_untracked();
         let active_editor_tab = active_editor_tab_id
             .and_then(|id| editor_tabs.get(&id))
             .cloned();
 
-        let editors = self.editors;
-        let diff_editors = self.diff_editors.get_untracked();
-
-        let active_editor_tab = if let Some(editor_tab) = active_editor_tab {
+        if let Some(editor_tab) = active_editor_tab {
             editor_tab
         } else if editor_tabs.is_empty() {
             let editor_tab_id = EditorTabId::next();
@@ -856,7 +872,22 @@ impl MainSplitData {
                     .unwrap();
             self.active_editor_tab.set(Some(editor_tab_id));
             editor_tab
-        };
+        }
+    }
+
+    fn get_editor_tab_child(
+        &self,
+        source: EditorTabChildSource,
+        ignore_unconfirmed: bool,
+        same_editor_tab: bool,
+    ) -> EditorTabChild {
+        self.tab_opened.notify();
+        let config = self.common.config.get_untracked();
+
+        let editors = self.editors;
+        let diff_editors = self.diff_editors.get_untracked();
+        let active_editor_tab_id = self.active_editor_tab.get_untracked();
+        let active_editor_tab = self.group_to_open_in();
 
         let is_same_diff_editor =
             |diff_editor_id: &DiffEditorId, left: &Rc<Doc>, right: &Rc<Doc>| {
@@ -925,7 +956,7 @@ impl MainSplitData {
                         EditorTabChild::ThemeColorSettings(_) => true,
                         EditorTabChild::Keymap(_) => true,
                         EditorTabChild::Volt(_, _) => true,
-                        EditorTabChild::MarkdownPreview(_, _) => true,
+                        EditorTabChild::MarkdownPreview(_) => true,
                     };
 
                     if can_be_selected {
@@ -1184,7 +1215,7 @@ impl MainSplitData {
                         EditorTabChild::ThemeColorSettings(_) => {}
                         EditorTabChild::Keymap(_) => {}
                         EditorTabChild::Volt(_, _) => {}
-                        EditorTabChild::MarkdownPreview(_, _) => {}
+                        EditorTabChild::MarkdownPreview(_) => {}
                     }
                     (editor_tab_id, current_child.clone())
                 });
@@ -1257,7 +1288,7 @@ impl MainSplitData {
                 EditorTabChild::ThemeColorSettings(_) => {}
                 EditorTabChild::Keymap(_) => {}
                 EditorTabChild::Volt(_, _) => {}
-                EditorTabChild::MarkdownPreview(_, _) => {}
+                EditorTabChild::MarkdownPreview(id) => self.previews.remove(*id),
             }
 
             // Now loading the new child
@@ -1428,6 +1459,9 @@ impl MainSplitData {
     }
 
     pub fn jump_location_backward(&self, local: bool) {
+        if self.step_in_active_preview(false) {
+            return;
+        }
         let (locations, current_location) = if local {
             let active_editor_tab_id = self.active_editor_tab.get_untracked();
             let editor_tabs = self.editor_tabs.get_untracked();
@@ -1477,6 +1511,9 @@ impl MainSplitData {
     }
 
     pub fn jump_location_forward(&self, local: bool) {
+        if self.step_in_active_preview(true) {
+            return;
+        }
         let (locations, current_location) = if local {
             let active_editor_tab_id = self.active_editor_tab.get_untracked();
             let editor_tabs = self.editor_tabs.get_untracked();
@@ -1657,11 +1694,9 @@ impl MainSplitData {
             EditorTabChild::Volt(_, id) => {
                 EditorTabChild::Volt(VoltViewId::next(), id.to_owned())
             }
-            EditorTabChild::MarkdownPreview(_, source) => {
-                EditorTabChild::MarkdownPreview(
-                    app_types::id::MarkdownPreviewId::next(),
-                    source.to_owned(),
-                )
+            EditorTabChild::MarkdownPreview(id) => {
+                let source = Effect::untrack(|| self.previews.source(*id))?;
+                self.previews.create(source)
             }
         };
 
@@ -2000,7 +2035,7 @@ impl MainSplitData {
             EditorTabChild::ThemeColorSettings(_) => None,
             EditorTabChild::Keymap(_) => None,
             EditorTabChild::Volt(_, _) => None,
-            EditorTabChild::MarkdownPreview(_, _) => None,
+            EditorTabChild::MarkdownPreview(_) => None,
         }
     }
 
@@ -2235,9 +2270,7 @@ impl MainSplitData {
             EditorTabChild::ThemeColorSettings(_) => {}
             EditorTabChild::Keymap(_) => {}
             EditorTabChild::Volt(_, _) => {}
-            EditorTabChild::MarkdownPreview(_, source) => {
-                self.preview_closed(source);
-            }
+            EditorTabChild::MarkdownPreview(id) => self.preview_closed(id),
         }
 
         if editor_tab_children_len == 0 {
@@ -2932,7 +2965,7 @@ impl MainSplitData {
             EditorTabChild::ThemeColorSettings(_) => {}
             EditorTabChild::Keymap(_) => {}
             EditorTabChild::Volt(_, _) => {}
-            EditorTabChild::MarkdownPreview(_, _) => {}
+            EditorTabChild::MarkdownPreview(_) => {}
         }
         Some(())
     }

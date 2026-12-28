@@ -11,11 +11,17 @@
 //! | `+withdraw` | asks for a permission, takes it back and answers the request |
 //! | `+exit:CODE` | exits with CODE instead of an answer |
 //!
+//! With the argument `--docs FILE` it answers for the pages from that file, which it reads again
+//! for each request: `{"pages": [..], "render": {"/route": {"humans": Page, "agents": Page}},
+//! "answers": {"method": ..}}`. `agents` may be missing. An answer is `{"result": ..}`,
+//! `{"error": ..}`, or `"wait"`: the request is answered once the file says something else. When
+//! the file changes, it tells which pages did, as the real one does when a source changes.
+//!
 //! With the argument `--agent FILE` the service `agent` is not the examples but threads that
 //! can be talked to, see [`script`]. `--workflow FOLDER` gives the service `workflow` a state,
 //! see [`fake_workflow`](crate::fake_workflow).
 //!
-//! Other arguments: `--protocol N` is the version it says it speaks, `--exit CODE` makes it exit
+//! Other arguments: `--log FILE` gets each request as a line, `--protocol N` is the version it says it speaks, `--exit CODE` makes it exit
 //! when it is asked to initialize. The answer to `initialize` has the workspace it was given as
 //! the version of the server. `--services A,B` are the services it offers instead of all.
 //!
@@ -24,9 +30,10 @@
 
 use std::{
     collections::BTreeMap,
-    io::{BufRead, Stdin, stdin},
-    path::Path,
+    io::{BufRead, Stdin, Write, stdin},
+    path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use serde_json::{Value, json};
@@ -45,6 +52,9 @@ pub const EXIT_MARKER_TEXT: &str = "stopped: input ended\n";
 /// Runs the fake bridge over the standard streams. Returns the exit code.
 pub fn run(args: impl IntoIterator<Item = String>) -> i32 {
     let fake = Fake::new(args);
+    if let Some(docs) = fake.docs.clone() {
+        std::thread::spawn(move || tell_changes(&docs));
+    }
     while let Some(message) = fake.read() {
         if let Some(agent) = &fake.agent
             && agent.take(&message)
@@ -68,6 +78,8 @@ struct Fake {
     exit: Option<i32>,
     agent: Option<Arc<script::Agent>>,
     services: Vec<String>,
+    docs: Option<PathBuf>,
+    log: Option<PathBuf>,
     workflow: Option<World>,
     input: Stdin,
 }
@@ -80,6 +92,8 @@ impl Fake {
             exit: None,
             agent: None,
             services: ["agent", "docs", "workflow"].map(str::to_string).into(),
+            docs: None,
+            log: None,
             workflow: None,
             input: stdin(),
         };
@@ -95,6 +109,8 @@ impl Fake {
                 "--services" => {
                     fake.services = value.split(',').map(str::to_string).collect();
                 }
+                "--docs" => fake.docs = Some(value.into()),
+                "--log" => fake.log = Some(value.into()),
                 "--workflow" => {
                     fake.workflow = Some(World::new(value.into(), &fake.examples));
                 }
@@ -115,6 +131,19 @@ impl Fake {
     fn answer(&self, request: &Value) -> Result<(), i32> {
         let id = &request["id"];
         let method = request["method"].as_str().unwrap_or_default();
+        if let Some(log) = &self.log {
+            let mut log = std::fs::File::options()
+                .create(true)
+                .append(true)
+                .open(log)
+                .expect("the log");
+            writeln!(log, "{request}").expect("write the log");
+        }
+        if let Some(mut answer) = self.answer_from_docs(method, &request["params"]) {
+            answer["id"] = id.clone();
+            write(answer);
+            return Ok(());
+        }
         if let Some(world) = &self.workflow
             && let Some(answer) = world.answer(method, &request["params"])
         {
@@ -174,6 +203,41 @@ impl Fake {
         Ok(())
     }
 
+    /// The answer the file of the pages has, without its id.
+    fn answer_from_docs(&self, method: &str, params: &Value) -> Option<Value> {
+        let path = self.docs.as_ref()?;
+        loop {
+            let docs = read_docs(path);
+            match &docs["answers"][method] {
+                Value::Null => {}
+                Value::String(wait) if wait == "wait" => {
+                    std::thread::sleep(POLL);
+                    continue;
+                }
+                answer => return Some(answer.clone()),
+            }
+            return match method {
+                "docs/pages" => Some(json!({"result": {"pages": docs["pages"]}})),
+                "docs/render" => {
+                    let route = params["route"].as_str().unwrap_or_default();
+                    let audience = params["audience"].as_str().unwrap_or_default();
+                    let variants = &docs["render"][route];
+                    let page = match &variants[audience] {
+                        Value::Null => &variants["humans"],
+                        page => page,
+                    };
+                    Some(if page.is_null() {
+                        let message = format!("There is no page {route}");
+                        json!({"error": {"code": -32001, "message": message}})
+                    } else {
+                        json!({"result": {"page": page}})
+                    })
+                }
+                _ => None,
+            };
+        }
+    }
+
     /// The result of the example of `method`.
     fn example(&self, method: &str) -> Option<Value> {
         let example = self
@@ -191,6 +255,48 @@ impl Fake {
                 }));
             }
         }
+    }
+}
+
+/// How often the file of the pages is looked at.
+const POLL: Duration = Duration::from_millis(10);
+
+/// The file of the pages. A test writes it anew while this runs, so it can be half written.
+fn read_docs(path: &Path) -> Value {
+    loop {
+        let text = std::fs::read_to_string(path).expect("the file of the pages");
+        match serde_json::from_str(&text) {
+            Ok(docs) => return docs,
+            Err(_) => std::thread::sleep(POLL),
+        }
+    }
+}
+
+/// Tells which pages have changed whenever the file of the pages has.
+fn tell_changes(path: &Path) {
+    let mut last = read_docs(path);
+    loop {
+        std::thread::sleep(POLL);
+        let docs = read_docs(path);
+        let none = serde_json::Map::new();
+        let pages = |docs: &Value| docs["render"].as_object().cloned();
+        let (before, after) = (
+            pages(&last).unwrap_or(none.clone()),
+            pages(&docs).unwrap_or(none),
+        );
+        let routes: Vec<&String> = before
+            .keys()
+            .chain(after.keys().filter(|route| !before.contains_key(*route)))
+            .filter(|route| before.get(*route) != after.get(*route))
+            .collect();
+        let pages_changed = last["pages"] != docs["pages"];
+        if !routes.is_empty() || pages_changed {
+            write(json!({
+                "method": "docs/changed",
+                "params": {"routes": routes, "pagesChanged": pages_changed},
+            }));
+        }
+        last = docs;
     }
 }
 

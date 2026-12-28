@@ -228,6 +228,9 @@ Notifications from the bridge:
 | The app's end | `workbench` (`bridge.rs`) | `BridgeData::request` sends a request and calls a function with the answer, `BridgeData::handle_event` gets the rest and hands it to the feature it is about. |
 | The threads | `agent_ui` | The Agent panel, see [agent-panel.md](agent-panel.md). It answers what the bridge asks. |
 
+The service `docs` is shown as [pages](pages.md). `BridgeData` keeps the services the bridge said it
+offers until it ends.
+
 A request of the bridge gets an id of Aigent's own (`Event::Asked`), which is never used twice, also
 not after the bridge was started again; so a late answer reaches nobody it is not for. What the
 bridge takes back is an `Event::Withdrawn`. When the bridge ends, what it asked is forgotten.
@@ -252,7 +255,8 @@ A change takes effect the next time the bridge is started. An application starte
 has a short `PATH`: give `command` the full path of the program there.
 
 The tests never start the real bridge. They run a fake one (`bridge::fake_bridge`, built as
-`fake_bridge` and `lapce_fake_bridge` by the feature `test-support`) that answers with the examples.
+`fake_bridge` and `lapce_fake_bridge` by the feature `test-support`) that answers with the examples,
+or for `docs` from a file of the test (`--docs`).
 With `--agent FILE` it has threads that can be talked to and are kept in the file; a prompt says what
 the agent does (`+permission +chunks:3`), see `bridge::fake_bridge::script`.
 

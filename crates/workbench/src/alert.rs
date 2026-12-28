@@ -8,7 +8,7 @@ use floem::{
     ParentView, View,
     accesskit::Role,
     event::listener,
-    reactive::{ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate},
+    reactive::{ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
     style::{CursorStyle, Style, TextOverflow},
     text::{OverflowWrap, WordBreak},
     views::{Decorators, Label, Stack, Svg},
@@ -41,11 +41,19 @@ pub struct AlertBoxData {
 
 impl AlertBoxData {
     pub fn new(cx: Scope, common: Rc<CommonData>) -> Self {
+        let active = cx.create_rw_signal(false);
+        let buttons = cx.create_rw_signal(Vec::new());
+        // What waits for the answer in a button that was not chosen ends with the question.
+        cx.create_effect(move |_| {
+            if !active.get() && !buttons.with_untracked(Vec::is_empty) {
+                buttons.set(Vec::new());
+            }
+        });
         Self {
-            active: cx.create_rw_signal(false),
+            active,
             title: cx.create_rw_signal("".to_string()),
             msg: cx.create_rw_signal("".to_string()),
-            buttons: cx.create_rw_signal(Vec::new()),
+            buttons,
             config: common.config,
         }
     }

@@ -1432,6 +1432,43 @@ fn scrolling_by_the_user_is_reported_as_such() {
 }
 
 #[test]
+fn a_held_place_waits_for_the_document_and_ends_when_the_user_scrolls() {
+    let source = long_document();
+    let mut fixture = Fixture::new("", 600.0, 300.0);
+    fixture
+        .scroll
+        .hold(ScrollPlace::Anchor("target-heading".into()));
+    fixture.document.set(Rc::new(markdown::parse(&source)));
+    fixture.pump();
+    let line_of = |source: &str| {
+        let mut lines = source.lines();
+        lines.position(|line| line == "## Target heading").unwrap()
+    };
+    assert_eq!(fixture.scroll.first_visible_line(), line_of(&source));
+
+    // What comes above it does not push it away.
+    let longer = format!("{}\n{source}", "New paragraph.\n\n".repeat(20));
+    fixture.document.set(Rc::new(markdown::parse(&longer)));
+    fixture.pump();
+    assert_eq!(fixture.scroll.first_visible_line(), line_of(&longer));
+
+    // Past the window in which scroll events count as requested.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    fixture.harness.scroll_down(300.0, 150.0, -400.0);
+    fixture
+        .harness
+        .advance_clock(std::time::Duration::from_millis(500));
+    fixture.pump();
+    let offset = fixture.scroll.offset();
+    fixture.document.set(Rc::new(markdown::parse(&source)));
+    fixture.pump();
+    assert_ne!(fixture.scroll.first_visible_line(), line_of(&source));
+    fixture.scroll.hold(ScrollPlace::Offset(offset / 2.0));
+    fixture.pump();
+    assert!((fixture.scroll.offset() - offset / 2.0).abs() < 1.0);
+}
+
+#[test]
 fn anchor_links_and_footnote_references_scroll_the_document() {
     let source = long_document();
     let mut fixture = Fixture::new(&source, 600.0, 300.0);
