@@ -8,8 +8,11 @@
 //! |---|---|---|
 //! | whole panel | `Group` | `Agent Panel` |
 //! | state of the thread | `Label` (value) | `Not started`, `Not loaded`, `Starting…`, `Ready`, `Working…`, `Waiting for you`, `Stopping…`, `Failed`, `Stopped` |
-//! | context usage | `Label` (value) | for example `12k / 200k (6%)` |
-//! | buttons | `Button` | `New Thread`, `Send`, `Stop`, `Retry`, `Load Thread`, `Jump to Latest`, `Copy Message` |
+//! | context usage | `ProgressIndicator` | for example `Context: 12,000 / 200,000 tokens (6%)` |
+//! | use of the account | `ProgressIndicator` | for example `Weekly limit: 72%, resets in 18h31m` |
+//! | what the thread runs with | `Button` | `Mode: Ask`, `Model: Opus`, `Effort: High` |
+//! | the choices of one of them | `ListBox` | `Mode`, `Model`, `Effort`, `Account`; its options are `ListBoxOption` |
+//! | buttons | `Button` | `New Thread`, `New Thread With Account`, `Send`, `Stop`, `Retry`, `Load Thread`, `Jump to Latest`, `Copy Message` |
 //! | transcript | `ScrollView` | `Transcript` |
 //! | entries | `Group` | `User message`, `Agent message`, `Thought`, `Plan`, `Question`, `Error`, `Turn ended: <reason>` |
 //! | tool call card | `Group` | `<title> (<status>)`, for example `Run tests (completed)` |
@@ -25,20 +28,23 @@
 //!
 //! # The modules
 //!
-//! `header`, `banner`, `transcript`, `thread_menu` and `input_area` are the parts from top to bottom, and each
-//! kind of entry has its module. None of them knows another one; what they share is in `context`
+//! `header`, `banner`, `transcript`, `thread_menu` and `input_area` are the parts from top to
+//! bottom, `picker` is shown over the transcript, and each kind of entry has its module. None of them knows another one; what they share is in `context`
 //! and `parts`.
 
 mod banner;
 mod column;
 mod context;
+mod context_bar;
 mod default_input;
 mod header;
 mod input_area;
 mod messages;
 mod parts;
 mod permission;
+mod picker;
 mod question;
+mod quota;
 mod rows;
 mod thread_menu;
 mod tool_call;
@@ -65,6 +71,7 @@ use self::{
     default_input::{default_input, default_title_input},
     header::header,
     input_area::input_area,
+    picker::picker,
     thread_menu::thread_menu,
     transcript::{entry_view, transcript},
 };
@@ -101,7 +108,7 @@ pub fn agent_panel(data: AgentPanelData, config: AgentPanelConfig) -> impl IntoV
     };
 
     let content = Stack::new()
-        .children((transcript(&cx), thread_menu(&cx, title_input)))
+        .children((transcript(&cx), thread_menu(&cx, title_input), picker(&cx)))
         .style(|s| {
             s.flex_col()
                 .width_full()

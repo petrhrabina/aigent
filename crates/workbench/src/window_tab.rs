@@ -7,6 +7,7 @@ use std::{
     time::Instant,
 };
 
+use agent_ui::{Picker, Setting};
 use alacritty_terminal::vte::ansi::Handler;
 pub use app_types::focus::{DragContent, Focus};
 pub use common::CommonData;
@@ -1297,6 +1298,25 @@ impl WindowTabData {
             AgentShowThreads => {
                 self.focus_agent();
                 self.agent.panel.toggle_menu();
+            }
+            AgentNewThreadWithAccount => {
+                self.focus_agent();
+                self.agent.panel.toggle_picker(Picker::Profile);
+            }
+            AgentChangeMode => {
+                self.focus_agent();
+                let mode = Picker::Setting(Setting::Mode);
+                self.agent.panel.toggle_picker(mode);
+            }
+            AgentChangeModel => {
+                self.focus_agent();
+                let model = Picker::Setting(Setting::Model);
+                self.agent.panel.toggle_picker(model);
+            }
+            AgentChangeEffort => {
+                self.focus_agent();
+                let effort = Picker::Setting(Setting::Effort);
+                self.agent.panel.toggle_picker(effort);
             }
             FocusProjects => {
                 self.show_panel(PanelKind::FileExplorer);

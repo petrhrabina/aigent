@@ -113,6 +113,7 @@ Notifications from the bridge:
   stays open and the next request tries again.
 - `agent/rewind` to the first message makes a new thread, whose agent is not started.
 - `agent/stopTask` of a task that has ended is `-32002`.
+- `agent/configure` without a setting only starts the agent and tells its options.
 - An `agent/prompt` is echoed: each of its blocks comes back as a `user_message_chunk` with the
   `_meta.messageId` of the message, before anything else of the turn.
 - `_meta` of a tool call has `toolName`, the name the agent knows the tool by (`Bash`, `Edit`). That

@@ -2,13 +2,16 @@
 
 use floem::{
     IntoView, ParentView,
+    event::listener,
     reactive::SignalGet,
     views::{Decorators, Stack},
 };
 
 use super::{
     context::Cx,
+    context_bar::context_bar,
     parts::{ButtonKind, text_button, wrap},
+    quota::quota,
     toolbar::toolbar,
 };
 use crate::input::InputHandle;
@@ -26,10 +29,13 @@ pub(crate) fn input_area(cx: &Cx, input: InputHandle) -> impl IntoView + use<> {
             .background(theme.input_background)
     });
     let row = Stack::horizontal()
-        .children((toolbar(cx), send_and_stop(cx, input)))
+        .children((toolbar(cx), quota(cx), send_and_stop(cx, input)))
         .style(|s| s.flex_row().items_center().width_full().gap(8.0));
+    let data = cx.data.clone();
+    let input_view = input_view
+        .on_event_cont(listener::PointerDown, move |_, _| data.close_picker());
     Stack::vertical()
-        .children((input_view, row))
+        .children((context_bar(cx), input_view, row))
         .style(move |s| {
             let theme = theme();
             s.flex_col()

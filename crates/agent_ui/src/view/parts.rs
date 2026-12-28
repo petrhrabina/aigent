@@ -175,3 +175,21 @@ pub(crate) fn link_row(
         })
         .into_any()
 }
+
+/// What is shown over a part of the panel that is pointed at.
+pub(crate) fn tip(text: String, theme: &ThemeFn) -> Label {
+    let theme = theme.clone();
+    Label::new(text).style(move |s| {
+        let theme = theme();
+        s.padding_horiz(10.0)
+            .padding_vert(5.0)
+            .border(1.0)
+            .border_radius(6.0)
+            .border_color(theme.border)
+            .background(theme.tool_card_background)
+            .color(theme.text)
+            .font_size(theme.small_font_size)
+            .selectable(false)
+            .apply_opt(theme.font_family.clone(), |s, family| s.font_family(family))
+    })
+}

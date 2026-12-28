@@ -13,7 +13,9 @@ use sha2::{Digest, Sha256};
 use app_types::{
     doc::DocInfo,
     panel::{PanelOrder, StoredPanelOrder, kind::PanelKind},
-    session::{AgentThreads, AgentThreadsChange, ProjectsInfo, WorkspaceInfo},
+    session::{
+        AgentInfo, AgentThreads, AgentThreadsChange, ProjectsInfo, WorkspaceInfo,
+    },
     window::{AppInfo, WindowInfo},
     workspace::LapceWorkspace,
 };
@@ -26,6 +28,7 @@ const PANEL_ORDERS: &str = "panel_orders";
 const AGENT_THREADS: &str = "agent_threads";
 const PROJECTS: &str = "projects";
 const DISABLED_VOLTS: &str = "disabled_volts";
+const AGENT: &str = "agent";
 const RECENT_WORKSPACES: &str = "recent_workspaces";
 
 pub enum SaveEvent {
@@ -37,6 +40,7 @@ pub enum SaveEvent {
     WorkspaceDisabledVolts(Arc<LapceWorkspace>, Vec<VoltID>),
     PanelOrder(PanelOrder),
     AgentThreads(AgentThreadsChange),
+    Agent(AgentInfo),
     Projects(ProjectsInfo),
     /// Answered once every event sent before it is written.
     #[cfg(feature = "test-support")]
@@ -123,6 +127,9 @@ impl LapceDb {
                             "the state of the agent's threads",
                             local_db.change_agent_threads(change),
                         ),
+                        SaveEvent::Agent(info) => {
+                            ("the state of the agent", local_db.insert_agent(&info))
+                        }
                         SaveEvent::Projects(projects) => {
                             ("the projects", local_db.insert_projects(&projects))
                         }
@@ -313,6 +320,22 @@ impl LapceDb {
             info.size.height = 600.0;
         }
         Ok(info)
+    }
+
+    /// What the Agent panel keeps for all workspaces.
+    pub fn agent_info(&self) -> Result<AgentInfo> {
+        let info = std::fs::read_to_string(self.folder.join(AGENT))?;
+        Ok(serde_json::from_str(&info)?)
+    }
+
+    pub fn save_agent_info(&self, info: AgentInfo) {
+        self.save(SaveEvent::Agent(info));
+    }
+
+    fn insert_agent(&self, info: &AgentInfo) -> Result<()> {
+        let info = serde_json::to_string_pretty(info)?;
+        std::fs::write(self.folder.join(AGENT), info)?;
+        Ok(())
     }
 
     pub fn get_panel_orders(&self) -> Result<PanelOrder> {

@@ -27,6 +27,9 @@ Co bylo při přestavbě Lapce na Aigent rozhodnuto bez uživatele, a proč. Co 
 - **Odpověď vlastními slovy se na otázku agenta píše do zprávy**, karta nemá vlastní pole. Zpráva by stejně během otázky odejít nemohla. Povolení i odpovědi jde vybrat číslicí, dokud je zpráva prázdná.
 - **Uložené vlákno se načte bez spuštění Clauda**, ten se pustí až s první zprávou (`agent/load` se `start: false`).
 - **Poslední vlákno se po startu jen nabídne**, načte se po kliknutí do zprávy nebo tlačítkem. Bridge, který `start: false` nezná, by jinak pustil Clauda v každém okně.
+- **Volby modelu, effortu a režimu se mezi vlákny nepamatují.** Výchozí hodnoty má každý účet ve svém profilu, jako ve forku Zedu. Pamatuje se jen účet zvolený naposled.
+- **Zprávu Agent neodešle, když se před ní nepodaří nastavit zvolený režim nebo model.** Jinak by běžela s jinými právy, než uživatel chtěl.
+- **Kvóta se nezjišťuje, dokud neběží agent**, protože by ho dotaz spustil.
 - **Nepoužité nové vlákno se při přepnutí zavře**, aby po něm nezůstal běžet proces.
 - **Panel Workflows je v přepínači, dokud bridge neřekne, že workflow nenabízí.** Zjistit to předem by znamenalo spustit bridge v každém okně. Spustí ho až první zobrazení panelu.
 - **Workflows se ptají jen před tím, co stojí peníze, něco zastaví, zapíše ven nebo nejde vrátit.** Příprava, archivace běhu a synchronizace boardu běží na jeden klik.

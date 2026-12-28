@@ -17,7 +17,7 @@ use acp::{ContentBlock, PermissionOptionId, SessionId};
 use bridge::{
     Ask, Event, Notification, RpcError,
     agent::{
-        Archive, Cancel, Cancelled, Close, Load, New, Permission, Prompt, Question,
+        Archive, Cancel, Cancelled, Close, Load, Permission, Prompt, Question,
         QuestionOutcome, Rename, Thread, Threads as ListThreads,
     },
 };
@@ -29,9 +29,12 @@ use crate::{
     backend::{ThreadBackend, answer, request},
     input::InputHandle,
     question::QuestionData,
+    setup::{AgentStore, AskedOnce, Chosen, Setup},
     thread::{Asked, ThreadData, ThreadKey, ThreadPhase, TurnState},
     threads::{PanelKey, ThreadInfo, Threads},
 };
+
+mod setup;
 
 /// Default for [`AgentPanelOptions::coalesce`].
 const DEFAULT_COALESCE: Duration = Duration::from_millis(30);
@@ -54,6 +57,8 @@ pub struct AgentPanelOptions {
     /// interval. `None` writes every chunk at once: use it without a running
     /// floem application (the interval needs the application's timers).
     pub coalesce: Option<Duration>,
+    /// Keeps the choices of the user; `None` forgets them with the panel.
+    pub store: Option<Rc<dyn AgentStore>>,
     /// The threads of all projects, when more panels share them; `None` is for a panel alone.
     pub threads: Option<Threads>,
 }
@@ -64,6 +69,7 @@ impl AgentPanelOptions {
         Self {
             cwd: cwd.into(),
             coalesce: Some(DEFAULT_COALESCE),
+            store: None,
             threads: None,
         }
     }
@@ -86,6 +92,9 @@ struct Inner {
     stash: Vec<Event>,
     input: Option<InputHandle>,
     title_input: Option<InputHandle>,
+    asked: AskedOnce,
+    /// New threads that are opened once the accounts are known.
+    need_profiles: Vec<ThreadData>,
 }
 
 /// The model of the agent panel. Cheap to clone; all clones share the state.
@@ -104,6 +113,7 @@ pub struct AgentPanelData {
     /// The stored thread that was shown last and its title, to show it again after a restart.
     pub last: RwSignal<Option<(SessionId, String)>>,
     pub(crate) threads: Threads,
+    pub(crate) setup: Setup,
     key: PanelKey,
     scope: Scope,
     options: Rc<AgentPanelOptions>,
@@ -126,6 +136,7 @@ impl AgentPanelData {
         backend: Rc<dyn ThreadBackend>,
         options: AgentPanelOptions,
     ) -> Self {
+        let preferred = options.store.as_ref().and_then(|store| store.profile());
         let first = ThreadData::new(
             cx.create_child(),
             ThreadKey(0),
@@ -140,6 +151,7 @@ impl AgentPanelData {
             renaming: cx.create_rw_signal(None),
             shown: cx.create_rw_signal(true),
             last: cx.create_rw_signal(None),
+            setup: Setup::new(cx, preferred.clone()),
             threads,
             key: threads.panel(),
             scope: cx,
@@ -152,8 +164,11 @@ impl AgentPanelData {
                 stash: Vec::new(),
                 input: None,
                 title_input: None,
+                asked: AskedOnce::default(),
+                need_profiles: Vec::new(),
             })),
         };
+        this.thread().profile.set(preferred);
         let seen = this.clone();
         let (active, last) = (this.active, this.last);
         cx.enter(|| {
@@ -200,6 +215,12 @@ impl AgentPanelData {
         inner.open.iter().rfind(|thread| thread.is(id)).cloned()
     }
 
+    /// Whether `thread` was not closed meanwhile: its signals are gone soon after.
+    fn is_kept(&self, thread: &ThreadData) -> bool {
+        let inner = self.inner.borrow();
+        inner.open.iter().any(|open| open.key == thread.key)
+    }
+
     fn all(&self) -> Vec<ThreadData> {
         self.inner.borrow().open.clone()
     }
@@ -236,6 +257,7 @@ impl AgentPanelData {
             let thread = self.add(cwd.to_path_buf(), Some(id.clone()));
             if let Some(known) = self.threads.find(id) {
                 thread.title.set(Some(known.title));
+                thread.profile.set(known.profile);
                 thread.status.set(known.status);
             }
             thread
@@ -245,6 +267,10 @@ impl AgentPanelData {
     }
 
     fn add(&self, cwd: PathBuf, id: Option<SessionId>) -> ThreadData {
+        let account = match id {
+            None => Effect::untrack(|| self.setup.next_account()),
+            Some(_) => None,
+        };
         let mut inner = self.inner.borrow_mut();
         inner.last_key += 1;
         let thread = ThreadData::new(
@@ -255,6 +281,7 @@ impl AgentPanelData {
             self.options.coalesce,
         );
         inner.open.push(thread.clone());
+        thread.profile.set(account);
         thread
     }
 
@@ -263,6 +290,7 @@ impl AgentPanelData {
         if before.key == thread.key {
             return;
         }
+        self.close_picker();
         let input = self.input();
         if let Some(input) = &input {
             before.draft.set(Effect::untrack(|| (input.text)()));
@@ -322,6 +350,7 @@ impl AgentPanelData {
         let open = !self.menu_open.get_untracked();
         self.menu_open.set(open);
         self.renaming.set(None);
+        self.close_picker();
         if open {
             self.list_threads(&self.options.cwd, false);
         }
@@ -368,11 +397,13 @@ impl AgentPanelData {
             limit: Some(PAGE),
             cursor: project.next.filter(|_| more),
         };
-        let threads = self.threads;
+        let this = self.clone();
         let cwd = cwd.to_path_buf();
         request(&*self.backend, &list, move |page| {
             let is_listed = page.is_ok();
-            threads.listed(&cwd, !more, page.map_err(|err| err.message));
+            let page = page.map_err(|err| err.message);
+            this.threads.listed(&cwd, !more, page);
+            this.accounts_listed();
             then(is_listed);
         });
     }
@@ -490,6 +521,7 @@ impl AgentPanelData {
             return;
         }
         thread.opening();
+        self.ask_profiles();
         let this = self.clone();
         let opening = thread.clone();
         let cwd = thread.cwd.to_path_buf();
@@ -505,18 +537,7 @@ impl AgentPanelData {
                     this.opened(&opening, opened);
                 });
             }
-            None => {
-                let new = New {
-                    cwd,
-                    profile: None,
-                    model: None,
-                    effort: None,
-                    mode: None,
-                };
-                request(&*self.backend, &new, move |opened| {
-                    this.opened(&opening, opened);
-                });
-            }
+            None => self.open_new(thread),
         }
     }
 
@@ -525,7 +546,7 @@ impl AgentPanelData {
         thread: &ThreadData,
         opened: Result<bridge::agent::Opened, RpcError>,
     ) {
-        if !self.all().iter().any(|open| open.key == thread.key) {
+        if !self.is_kept(thread) {
             tracing::debug!("agent_ui: a closed thread was opened");
             return;
         }
@@ -533,12 +554,30 @@ impl AgentPanelData {
             thread.id.set(Some(opened.thread));
             opened.options
         });
+        let known = options.as_ref().ok().cloned().flatten();
+        let is_open = options.is_ok();
         let waiting = thread.opened(options);
+        self.want_account(thread);
+        let wants_options = thread.wants_options.get_untracked() && known.is_none();
+        thread.wants_options.set(false);
+        if let Some(options) = known {
+            self.options_known(thread, options);
+        }
         if let Some(content) = waiting {
             self.prompt(thread, content);
         } else if self.thread().key != thread.key && Self::is_unused(thread) {
             // It was left meanwhile.
             self.close(thread);
+        } else if !is_open {
+            if self.thread().key == thread.key {
+                self.close_picker();
+            }
+        } else if wants_options {
+            self.start_agent(thread);
+        } else if thread.runs.get_untracked()
+            && !thread.wanted.with_untracked(Chosen::is_empty)
+        {
+            self.tell_wanted(thread);
         }
         let stash = std::mem::take(&mut self.inner.borrow_mut().stash);
         for event in stash {
@@ -572,6 +611,11 @@ impl AgentPanelData {
     }
 
     fn prompt(&self, thread: &ThreadData, content: Vec<ContentBlock>) {
+        let of = thread.clone();
+        self.configured(thread, move |this| this.send_prompt(&of, content));
+    }
+
+    fn send_prompt(&self, thread: &ThreadData, content: Vec<ContentBlock>) {
         let Some(id) = thread.id.get_untracked() else {
             return;
         };
@@ -583,20 +627,20 @@ impl AgentPanelData {
         let thread = thread.clone();
         let sent = prompt.clone();
         request(&*self.backend, &prompt, move |result| {
-            if !this.all().iter().any(|open| open.key == thread.key) {
+            if !this.is_kept(&thread) {
                 return;
             }
             let is_closed = matches!(&result, Err(err) if err.code == NOT_OPEN);
             if is_closed && thread.options.with_untracked(Option::is_some) {
                 // The bridge was started again since. It is loaded once: a thread that is
                 // still not open then is told as an error.
-                thread.options.set(None);
-                thread.phase.set(ThreadPhase::Stored);
+                thread.reopens();
                 thread.wait_for_open(sent.content);
                 this.ensure_open(&thread);
                 return;
             }
             thread.turn_ended(result);
+            this.quota_used(&thread);
         });
     }
 
@@ -674,6 +718,9 @@ impl AgentPanelData {
         if shift {
             return false;
         }
+        if self.pick_current() {
+            return true;
+        }
         self.submit();
         true
     }
@@ -683,6 +730,10 @@ impl AgentPanelData {
     pub fn on_escape(&self) -> bool {
         if self.renaming.get_untracked().is_some() {
             self.end_rename(false);
+            return true;
+        }
+        if self.setup.picking.with_untracked(Option::is_some) {
+            self.close_picker();
             return true;
         }
         if self.menu_open.get_untracked() {
@@ -699,6 +750,7 @@ impl AgentPanelData {
     /// Key handling for what is written in the input: while the agent asks and no message is
     /// written, a digit picks the option with that number. Returns `true` when it did.
     pub fn on_text(&self, text: &str) -> bool {
+        self.close_picker();
         let Some(number) = text.parse::<usize>().ok().filter(|_| text.len() == 1)
         else {
             return false;
@@ -824,6 +876,7 @@ impl AgentPanelData {
                 for thread in self.all() {
                     thread.lost(message);
                 }
+                self.inner.borrow_mut().asked = AskedOnce::default();
                 return self.threads.lost(self.key);
             }
             Event::Response { .. } => return,
@@ -878,7 +931,7 @@ impl AgentPanelData {
             }
             Notification::AgentOptions(changed) => {
                 if let Some(thread) = thread {
-                    thread.options.set(Some(changed.options));
+                    self.options_known(&thread, changed.options);
                 }
             }
             Notification::DocsChanged(_)
