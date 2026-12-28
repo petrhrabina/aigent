@@ -1,0 +1,10 @@
+{
+  "method": "workflow/saveExample",
+  "kind": "request",
+  "from": "aigent",
+  "params": {
+    "run": "run-6",
+    "draft": "draft-1"
+  },
+  "result": {}
+}
