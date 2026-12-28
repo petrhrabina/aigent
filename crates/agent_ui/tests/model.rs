@@ -5,10 +5,13 @@ mod common;
 
 use std::{path::Path, rc::Rc};
 
-use acp::{PlanEntryStatus, StopReason, ToolCallContent, ToolCallStatus, ToolKind};
 use agent_ui::{
     AgentPanelData, AgentPanelOptions, EntrySnapshot, InputHandle, PermissionState,
     ThreadData, ThreadPhase, ThreadState, Threads, TurnState,
+};
+use bridge::session::{
+    ContentBlock, PlanEntryStatus, StopReason, ToolCallContent, ToolCallStatus,
+    ToolKind,
 };
 use bridge::{Done, Event, RpcError, agent};
 use common::*;
@@ -149,7 +152,7 @@ fn a_message_waits_until_its_thread_is_open() {
     fixture.backend.reply::<agent::New>(Ok(opened(THREAD)));
     let (prompt, done) = fixture.backend.take::<agent::Prompt>();
     assert_eq!(prompt.thread, THREAD.into());
-    assert_eq!(prompt.content, ["hello".into()]);
+    assert_eq!(prompt.content, [ContentBlock::text("hello")]);
     done(Ok(json!(finished("end_turn"))));
     assert_eq!(fixture.thread().turn.get(), TurnState::Idle);
 }
@@ -746,7 +749,7 @@ fn a_thread_the_bridge_does_not_have_open_is_loaded_once() {
     };
     fixture.backend.reply::<agent::Load>(Ok(loaded));
     let again = fixture.backend.reply::<agent::Prompt>(Err(not_open()));
-    assert_eq!(again.content, ["hello".into()]);
+    assert_eq!(again.content, [ContentBlock::text("hello")]);
     assert!(fixture.backend.waiting().is_empty());
     assert_eq!(fixture.thread().turn.get(), TurnState::Idle);
     assert_eq!(fixture.snapshot().len(), 2);

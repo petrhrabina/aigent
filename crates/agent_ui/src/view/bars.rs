@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use acp::{PlanEntry, PlanEntryStatus};
+use bridge::session::{PlanEntry, PlanEntryStatus};
 use floem::{
     AnyView, IntoView, ParentView,
     accesskit::Role,

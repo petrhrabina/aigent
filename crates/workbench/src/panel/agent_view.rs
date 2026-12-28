@@ -9,14 +9,14 @@ use std::{
 };
 
 use agent_ui::{
-    AgentPanelConfig, AgentTheme, FileEdit, InputHandle, MarkdownArgs,
+    AgentPanelConfig, AgentTheme, BridgeHelp, FileEdit, InputHandle, MarkdownArgs,
     MarkdownRenderer, MessageKind, ThemeFn,
 };
 use app_types::{
     editor_location::{EditorLocation, EditorPosition},
     focus::{DragContent, Focus},
 };
-use command::InternalCommand;
+use command::{InternalCommand, LapceWorkbenchCommand};
 
 use editor::{
     EditorData, first_line::keep_first_line, text_input::TextInputBuilder,
@@ -66,6 +66,11 @@ use crate::{
 const INPUT_PADDING: (f64, f64) = (8.0, 6.0);
 /// The height of the message's box.
 const INPUT_HEIGHT: f32 = 84.0;
+
+/// The settings of the bridge, for the one who has none yet.
+const BRIDGE_SETTINGS: &str = r#"[bridge]
+command = "bun"
+args = ["~/code/ade/builders/packages/bridge/src/main.ts"]"#;
 
 /// The agent's column, between the left panels and the centre. It is as wide as
 /// [`Columns`](super::columns::Columns) says, or has the centre's place.
@@ -163,11 +168,16 @@ fn agent_panel(window_tab_data: &WindowTabData) -> impl View + use<> {
     let config = common.config;
     let focus = common.focus;
     let internal_command = common.internal_command;
+    let workbench_command = common.workbench_command;
     let workspace = common.workspace.path.clone();
 
     {
         let panel = agent.panel.clone();
+        let bridge = agent.bridge.clone();
+        let has_bridge = Memo::new(move |_| bridge.is_set_up());
         Effect::new(move |_| {
+            // The bridge may be set up while the message has the focus.
+            has_bridge.track();
             // Another thread may be shown while the message has the focus.
             panel.active.track();
             if focus.get() == Focus::Agent {
@@ -233,6 +243,12 @@ fn agent_panel(window_tab_data: &WindowTabData) -> impl View + use<> {
         copy: Rc::new(|text| {
             let mut clipboard = SystemClipboard::new();
             clipboard.put_string(text);
+        }),
+        bridge_help: Some(BridgeHelp {
+            settings: BRIDGE_SETTINGS.to_string(),
+            open_settings: Rc::new(move || {
+                workbench_command.send(LapceWorkbenchCommand::OpenSettingsFile)
+            }),
         }),
     };
 

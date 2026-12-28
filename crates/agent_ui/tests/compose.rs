@@ -7,11 +7,11 @@ use std::{
     rc::Rc,
 };
 
-use acp::{ContentBlock, StopReason};
 use agent_ui::{
     AgentPanelData, AgentPanelOptions, AgentStore, Draft, EntrySnapshot,
     InputHandle, PromptImage, TurnState, prepare_pixels,
 };
+use bridge::session::{ContentBlock, StopReason};
 use bridge::{Done, Event, RpcError, agent};
 use common::*;
 use floem::reactive::{RwSignal, Scope, SignalGet, SignalUpdate};

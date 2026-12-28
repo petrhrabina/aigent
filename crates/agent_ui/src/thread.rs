@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use acp::{
+use bridge::session::{
     ContentBlock, ContentChunk, PermissionOutcome, PlanEntry, PromptResponse,
     SessionId, SessionUpdate, StopReason, ToolCall, ToolCallId, ToolCallUpdate,
     UsageUpdate,
@@ -592,16 +592,7 @@ impl ThreadData {
                     }
                 }
             }
-            SessionUpdate::SessionInfoUpdate(info) => {
-                if info.title.is_some() {
-                    self.title.set(info.title);
-                }
-            }
-            // The bridge tells them as the options of the thread.
-            SessionUpdate::AvailableCommandsUpdate(_)
-            | SessionUpdate::CurrentModeUpdate(_)
-            | SessionUpdate::ConfigOptionUpdate(_)
-            | SessionUpdate::UsageUpdate(_) => {}
+            SessionUpdate::UsageUpdate(_) => {}
             SessionUpdate::Unknown(value) => {
                 tracing::debug!(
                     "agent_ui: ignoring unknown update {:?}",
@@ -760,7 +751,8 @@ impl ThreadData {
                 name.is_some_and(|name| name == QUESTION_TOOL)
                     && !matches!(
                         call.status,
-                        acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed
+                        bridge::session::ToolCallStatus::Completed
+                            | bridge::session::ToolCallStatus::Failed
                     )
             }),
             _ => false,
@@ -799,7 +791,7 @@ impl ThreadData {
     pub(crate) fn decide(
         &self,
         id: u64,
-        option: &acp::PermissionOptionId,
+        option: &bridge::session::PermissionOptionId,
     ) -> Option<PermissionOutcome> {
         let known = self.asked.with_untracked(|asked| {
             asked.iter().any(|(of, asked)| match asked {

@@ -411,7 +411,10 @@ fn an_older_message_is_written_anew() {
     panel.settle();
     let (prompt, _) = panel.backend.take::<agent::Prompt>();
     assert_eq!(prompt.thread, "s2".into());
-    assert_eq!(prompt.content, ["another".into()]);
+    assert_eq!(
+        prompt.content,
+        [bridge::session::ContentBlock::text("another")]
+    );
     assert_eq!(panel.input.get(), "a draft");
     assert!(panel.has(Role::Label, "answer to first"));
     assert!(!panel.has(Role::Label, "answer to second"));

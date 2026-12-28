@@ -392,7 +392,6 @@ pub fn a_thread_goes_on_after_the_bridge_has_crashed() {
 
 pub fn a_bridge_that_is_not_there_is_told_in_the_panel() {
     let fixture = Fixture::new()
-        .settings("[agent]\nbackend = 'bridge'\n")
         .settings("[bridge]\ncommand = 'no-such-bridge-program-xyz'\n");
     let mut lapce = Lapce::start(fixture);
     lapce.settle();
@@ -401,6 +400,27 @@ pub fn a_bridge_that_is_not_there_is_told_in_the_panel() {
         has_node(o, "Label value=\"Failed\"") && has_node(o, "Button \"Retry\"")
     });
     assert!(outline.contains("no-such-bridge-program-xyz"), "{outline}");
+    let is_failed = |lapce: &Lapce| {
+        matches!(
+            phase(lapce),
+            ThreadPhase::Failed { message }
+                if message.contains("could not start the bridge `no-such-bridge-program-xyz`")
+        )
+    };
+    assert!(is_failed(&lapce), "{:?}", phase(&lapce));
+
+    // Trying again asks the proxy once more, which fails the same way. More than one request
+    // may try to start it.
+    let failures = |lapce: &Lapce| {
+        logged(lapce.fixture.profile())
+            .matches("could not start the bridge `no-such-bridge-program-xyz`")
+            .count()
+    };
+    let before = failures(&lapce);
+    lapce.click_node("Button \"Retry\"");
+    lapce.wait_until_app("the second failed start", move |lapce| {
+        failures(lapce) > before && is_failed(lapce)
+    });
 }
 
 pub fn the_last_thread_and_the_unread_ones_are_there_again_after_a_restart() {

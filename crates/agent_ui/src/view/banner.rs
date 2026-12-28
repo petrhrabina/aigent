@@ -59,12 +59,17 @@ pub(crate) fn banner(cx: &Cx) -> impl IntoView + use<> {
     let active = data.active;
     let theme = cx.theme.clone();
     let build_theme = theme.clone();
+    let backend = data.clone();
     let current = move || {
+        // Then `no_bridge` says what to do.
+        if !backend.is_set_up() {
+            return None;
+        }
         let thread = active.get();
         banner_for(thread.phase.get(), thread.id.get().is_some())
     };
     Stack::vertical()
-        .children_from(current, move |banner| {
+        .children_from(current.clone(), move |banner| {
             let Some(banner) = banner else {
                 return Vec::new();
             };

@@ -66,6 +66,28 @@ mod tests {
         assert_eq!(blank.bridge_command(), None);
     }
 
+    /// Older versions had them for another way to the agent.
+    #[test]
+    fn the_settings_of_an_agent_are_ignored() {
+        let config = config_with(
+            r#"
+            [agent]
+            backend = "acp"
+            command = "claude-agent-acp"
+            args = ["--x"]
+
+            [agent.env]
+            KEY = "VALUE"
+
+            [bridge]
+            command = "bun"
+            "#,
+        );
+        let command = config.bridge_command().unwrap();
+        assert_eq!(command.program, PathBuf::from("bun"));
+        assert!(command.args.is_empty() && command.env.is_empty());
+    }
+
     #[test]
     fn the_command_its_arguments_and_environment_come_from_the_settings() {
         let config = config_with(

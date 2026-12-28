@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use acp::{ToolCall, ToolCallContent, ToolCallStatus};
+use bridge::session::{ToolCall, ToolCallContent, ToolCallStatus};
 
 /// A changed part of a file.
 #[derive(Debug, Clone, PartialEq, Eq)]

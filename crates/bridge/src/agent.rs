@@ -3,7 +3,7 @@
 
 use std::{collections::BTreeMap, path::PathBuf};
 
-use acp::{
+use crate::session::{
     ContentBlock, PermissionOption, PermissionOutcome, PromptResponse, SessionId,
     SessionUpdate, ToolCallId, ToolCallUpdate,
 };

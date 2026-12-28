@@ -1,6 +1,6 @@
 //! The buttons by which the user decides about a permission request.
 
-use acp::{PermissionOption, PermissionOptionKind};
+use bridge::session::{PermissionOption, PermissionOptionKind};
 use floem::{
     AnyView, IntoView, ParentView,
     reactive::{SignalGet, SignalWith},

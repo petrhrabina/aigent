@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use acp::{PromptResponse, StopReason};
+use bridge::session::{PromptResponse, StopReason};
 use bridge::{
     RpcError,
     agent::{Choice, New, Options, Profiles, Usage},
@@ -25,6 +25,9 @@ impl AgentPanelData {
 
     /// Shows the choices of `what`, or hides them when they are shown.
     pub fn toggle_picker(&self, what: Picker) {
+        if !self.can_start() {
+            return;
+        }
         let picking = self.setup.picking;
         if picking.get_untracked().is_some_and(|of| of.what == what) {
             return picking.set(None);
@@ -299,7 +302,6 @@ impl AgentPanelData {
                     Ok(PromptResponse {
                         stop_reason: StopReason::Cancelled,
                         usage: None,
-                        meta: None,
                     }),
                 );
             }

@@ -1,7 +1,7 @@
 //! Sending messages, and those that wait until the turn before them has ended.
 
-use acp::{PromptResponse, StopReason};
 use bridge::RpcError;
+use bridge::session::{PromptResponse, StopReason};
 use floem::reactive::{Effect, SignalGet, SignalUpdate, SignalWith};
 
 use super::AgentPanelData;
@@ -64,13 +64,16 @@ impl AgentPanelData {
     }
 
     /// Sends `message` in `thread`, which is opened for it if it is not open. Returns `false`,
-    /// doing nothing, when it is empty or a turn runs.
+    /// doing nothing, when it is empty, a turn runs or there is no bridge.
     pub(super) fn send_message(
         &self,
         thread: &ThreadData,
         message: Message,
     ) -> bool {
-        if message.is_empty() || thread.turn.get_untracked() != TurnState::Idle {
+        if message.is_empty()
+            || thread.turn.get_untracked() != TurnState::Idle
+            || !self.can_start()
+        {
             return false;
         }
         if let Some(store) =
@@ -121,6 +124,7 @@ impl AgentPanelData {
             || thread.editing.with_untracked(Option::is_some)
             || thread.unsent.queue.with_untracked(Vec::is_empty)
             || thread.turn.get_untracked() != TurnState::Idle
+            || !self.can_start()
         {
             return;
         }

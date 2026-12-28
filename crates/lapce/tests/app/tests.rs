@@ -91,12 +91,12 @@ pub const ALL: &[Test] = &[
         agent::a_new_thread_empties_the_transcript,
     ),
     Test::headless_only(
-        "agent_panel_an_agent_that_crashes_is_told_and_a_new_thread_starts_it_again",
-        agent::an_agent_that_crashes_is_told_and_a_new_thread_starts_it_again,
+        "agent_panel_a_bridge_that_crashes_is_told_and_a_new_thread_starts_it_again",
+        agent::a_bridge_that_crashes_is_told_and_a_new_thread_starts_it_again,
     ),
     Test::headless_only(
-        "agent_panel_an_agent_that_is_not_installed_is_told_in_the_panel",
-        agent::an_agent_that_is_not_installed_is_told_in_the_panel,
+        "agent_panel_without_a_bridge_the_panel_says_how_to_set_it_up",
+        agent::without_a_bridge_the_panel_says_how_to_set_it_up,
     ),
     Test::headless_only(
         "agent_panel_a_file_the_agent_writes_is_shown_in_its_open_editor",
@@ -107,12 +107,12 @@ pub const ALL: &[Test] = &[
         agent::a_file_a_tool_call_names_is_opened_from_its_card,
     ),
     Test::headless_only(
-        "agent_panel_closing_the_window_stops_the_agent",
-        agent::closing_the_window_stops_the_agent,
+        "agent_panel_closing_the_window_stops_the_bridge",
+        agent::closing_the_window_stops_the_bridge,
     ),
     Test::headless_only(
-        "agent_panel_quitting_stops_the_agent",
-        agent::quitting_stops_the_agent,
+        "agent_panel_quitting_stops_the_bridge",
+        agent::quitting_stops_the_bridge,
     ),
     Test::headless_only(
         "bridge_its_status_starts_the_bridge_which_stops_with_the_window",

@@ -12,16 +12,14 @@ A crate may depend on crates of its own layer and of the layers below, never on 
 | Crate | Layer | Job | Internal deps |
 | --- | --- | --- | --- |
 | `jsonrpc` | 0 backend | JSON-RPC with a child process over its standard streams: the process and its group, the pipes, the requests of both sides. | none |
-| `acp` | 0 backend | The client of the Agent Client Protocol: sessions, turns, permissions and their types. | `jsonrpc` |
-| `agent` | 0 backend | The coding agent without UI: the requests and events between the Agent panel and the owner of the agent (`AgentRequest`, `AgentEvent`), and `LocalBackend`, which runs the agent. See `docs/agent-panel.md`. | `acp` |
-| `bridge` | 0 backend | The protocol between Aigent and the bridge, the process that runs what Rust cannot, and `Client`, which runs that process. See `docs/bridge-protocol.md`. | `acp`, `jsonrpc` |
-| `rpc` | 0 backend | The messages between the app, the proxy and the plugins. | `agent`, `bridge` |
+| `bridge` | 0 backend | The protocol between Aigent and the bridge, the process that runs what Rust cannot, and `Client`, which runs that process. `session` has the types of what a thread says and asks. See `docs/bridge-protocol.md`. | `jsonrpc` |
+| `rpc` | 0 backend | The messages between the app, the proxy and the plugins. | `bridge` |
 | `language` | 0 backend | Buffers, syntax, directories, build metadata. | `rpc` |
-| `proxy` | 0 backend | The backend of a window tab, on a thread of its own: files, language servers, plugins, terminals, the agent, the bridge. | `acp`, `agent`, `bridge`, `language`, `rpc` |
+| `proxy` | 0 backend | The backend of a window tab, on a thread of its own: files, language servers, plugins, terminals, the bridge. | `bridge`, `language`, `rpc` |
 | `app_types` | 1 foundation | Plain data the UI crates share: ids, panel kinds and positions, split enums, `Focus`, `DragContent`, editor locations, `DocContent`, the stored session types (`*Info`), workspaces, breakpoints, icon names, `HoverData`, the `tracing` and `Listener` re-exports, and `answer`, which logs a request to the proxy that got no answer. No views. | `language`, `rpc` |
 | `text_util` | 1 foundation | Fuzzy matching (`fuzzy`) and snippets (`snippet`). No UI. | none |
 | `find` | 1 foundation | The search state of an editor. | `language` |
-| `settings` | 2 base UI | `LapceConfig`, colours, themes, icon themes, SVGs, the settings watcher. Was the `config` module. | `agent`, `app_types`, `bridge`, `language`, `proxy`, `rpc` |
+| `settings` | 2 base UI | `LapceConfig`, colours, themes, icon themes, SVGs, the settings watcher. Was the `config` module. | `app_types`, `bridge`, `language`, `proxy`, `rpc` |
 | `command` | 2 base UI | `LapceCommand`, `CommandKind`, `LapceWorkbenchCommand`, `InternalCommand`, `WindowCommand`. | `app_types`, `language`, `rpc` |
 | `keypress` | 2 base UI | Key presses, the keymaps, conditions, `KeyPressFocus`, with the keymap fixtures. | `app_types`, `command`, `language`, `settings` |
 | `ui` | 2 base UI | Small shared widgets and styles: icon buttons, tooltip, checkbox, `focus_text`, `focus_target`, `keyed_stack`, `measure`, `pointer`, `viewport`, `wave`, `web_link`, `dispose_after_update`. | `app_types`, `command`, `rpc`, `settings` |
@@ -31,11 +29,11 @@ A crate may depend on crates of its own layer and of the layers below, never on 
 | `db` | 3 domain | What is stored between sessions (`LapceDb`). | `app_types`, `language`, `rpc` |
 | `debugger` | 3 domain | Run and debug processes, DAP data. Was the `debug` module. | `app_types`, `command`, `common`, `rpc` |
 | `editor` | 3 domain | `Doc`, `EditorData`, `Editors`, the editor views, diffs, diagnostics, text inputs. | `app_types`, `command`, `common`, `completion`, `db`, `find`, `keypress`, `language`, `rpc`, `settings`, `text_util`, `ui` |
-| `agent_ui` | 3 domain | The Agent panel's model and views, written without the app: threads over the protocol of the bridge, with an adapter for an ACP agent. | `acp`, `agent`, `bridge`, `text_util` |
+| `agent_ui` | 3 domain | The Agent panel's model and views, written without the app: threads over the protocol of the bridge. | `bridge`, `text_util` |
 | `markdown_view` | 3 domain | Markdown as floem views. | `markdown`, `math`, `mermaid` |
 | `terminal_view` | 3 domain | The terminals of a window tab, their data and views. | `app_types`, `command`, `common`, `debugger`, `editor`, `keypress`, `language`, `rpc`, `settings`, `terminal`, `ui` |
 | `workflow_ui` | 3 domain | The Workflows panel: its model, which asks the bridge through the trait `Host`, and its views. See `docs/workflows-panel.md`. | `app_types`, `bridge`, `command`, `common`, `editor`, `keypress`, `language`, `settings`, `ui` |
-| `workbench` | 4 shell | The window tab: main split, editor tabs, panels, palette, file explorer, source control, plugins, settings and keymap views, status and title bars, the Agent panel, the projects, the requests to the bridge, the proxy glue. | `acp`, `agent_ui`, `app_types`, `bridge`, `command`, `common`, `completion`, `db`, `debugger`, `editor`, `find`, `keypress`, `language`, `markdown`, `markdown_view`, `proxy`, `rpc`, `settings`, `terminal`, `terminal_view`, `text_util`, `ui`, `workflow_ui` |
+| `workbench` | 4 shell | The window tab: main split, editor tabs, panels, palette, file explorer, source control, plugins, settings and keymap views, status and title bars, the Agent panel, the projects, the requests to the bridge, the proxy glue. | `agent_ui`, `app_types`, `bridge`, `command`, `common`, `completion`, `db`, `debugger`, `editor`, `find`, `keypress`, `language`, `markdown`, `markdown_view`, `proxy`, `rpc`, `settings`, `terminal`, `terminal_view`, `text_util`, `ui`, `workflow_ui` |
 | `lapce` | 5 app | `app.rs` (start-up, windows, the top-level views), `window.rs`, the app-level database methods, `test_support.rs`, the binary and the UI tests. | `workbench` and every crate `workbench` depends on |
 
 ## The rules

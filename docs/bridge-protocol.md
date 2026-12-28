@@ -103,7 +103,9 @@ Notifications from the bridge:
   efforts has `efforts: []` and no `effort`.
 - `ContentBlock`, `toolCall`, the `options` of a permission and `update` have the shape of the Agent
   Client Protocol, version 1, `session/update` included (`sessionUpdate` names the kind). The panel
-  already draws them. A user message carries its id in `_meta.messageId`, it is the `message` of
+  draws text, images, `resource_link` and `diff`, and reads the updates `user_message_chunk`,
+  `agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan` and
+  `usage_update` (`bridge::session`); others are ignored. A user message carries its id in `_meta.messageId`, it is the `message` of
   `agent/rewind`. A background task is a tool call with `_meta.background: true`.
 - `agent/load` with `start: false` only reads the history. The agent of the thread is started by the
   first `agent/prompt` or `agent/configure`, or by an `agent/rewind` to a later message than the

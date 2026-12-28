@@ -1,6 +1,8 @@
 //! What a tool call is, read from what the agent tells about it.
 
-use acp::{ContentBlock, ToolCall, ToolCallContent, ToolCallStatus, ToolKind};
+use bridge::session::{
+    ContentBlock, ToolCall, ToolCallContent, ToolCallStatus, ToolKind,
+};
 use serde_json::Value;
 
 /// How a tool call is shown.
@@ -98,13 +100,6 @@ pub(crate) fn text_of(block: &ContentBlock) -> String {
     match block {
         ContentBlock::Text(text) => text.text.clone(),
         ContentBlock::ResourceLink(link) => link.uri.clone(),
-        ContentBlock::Resource(resource) => {
-            let resource = &resource.resource;
-            resource
-                .text
-                .clone()
-                .unwrap_or_else(|| resource.uri.clone())
-        }
         other => format!("[{}]", other.kind().unwrap_or("content")),
     }
 }
@@ -138,7 +133,7 @@ fn unfenced(text: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use acp::ToolCall;
+    use bridge::session::ToolCall;
     use serde_json::json;
 
     use super::{ToolClass, class_of, output_of};

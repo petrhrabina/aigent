@@ -15,8 +15,8 @@
                 "terminal": {
                     "$ref": "#/definitions/Terminal"
                 },
-                "agent": {
-                    "$ref": "#/definitions/Agent"
+                "bridge": {
+                    "$ref": "#/definitions/Bridge"
                 },
                 "ui": {
                     "$ref": "#/definitions/UI"
@@ -314,18 +314,18 @@
             "required": [],
             "title": "Terminal"
         },
-        "Agent": {
+        "Bridge": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
                 "command": {
                     "type": "string",
-                    "description": "The program the Agent panel starts: an ACP agent. A name is looked up in PATH, a path may start with ~.",
-                    "default": "claude-agent-acp"
+                    "description": "The program that runs the bridge of Builders, such as bun. Empty means that the bridge is not set up. A name is looked up in PATH, a path may start with ~.",
+                    "default": ""
                 },
                 "args": {
                     "type": "array",
-                    "description": "The arguments of the program.",
+                    "description": "The arguments of the program. One may start with ~.",
                     "items": {
                         "type": "string"
                     },
@@ -341,7 +341,7 @@
                 }
             },
             "required": [],
-            "title": "Agent"
+            "title": "Bridge"
         },
         "UI": {
             "type": "object",

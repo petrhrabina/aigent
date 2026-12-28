@@ -48,21 +48,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "acp"
-version = "0.1.0"
-dependencies = [
- "acp",
- "crossbeam-channel",
- "jsonrpc",
- "parking_lot",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
- "tracing 0.2.0",
- "tracing-core 0.2.0",
-]
-
-[[package]]
 name = "addr2line"
 version = "0.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -93,24 +78,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
-name = "agent"
-version = "0.4.6"
-dependencies = [
- "acp",
- "agent",
- "crossbeam-channel",
- "serde",
- "serde_json",
- "tempfile",
- "tracing 0.2.0",
-]
-
-[[package]]
 name = "agent_ui"
 version = "0.1.0"
 dependencies = [
- "acp",
- "agent",
  "agent_ui",
  "base64 0.21.7",
  "bridge",
@@ -508,7 +478,6 @@ dependencies = [
 name = "bridge"
 version = "0.4.6"
 dependencies = [
- "acp",
  "bridge",
  "crossbeam-channel",
  "jsonrpc",
@@ -3619,7 +3588,6 @@ dependencies = [
 name = "lapce"
 version = "0.4.6"
 dependencies = [
- "acp",
  "agent_ui",
  "anyhow",
  "app_types",
@@ -5509,8 +5477,6 @@ checksum = "45f10e75d83c7aec79a6aa46f897075890e156b105eebe51cfa0abce51af025f"
 name = "proxy"
 version = "0.4.6"
 dependencies = [
- "acp",
- "agent",
  "anyhow",
  "bridge",
  "buffer",
@@ -6175,8 +6141,6 @@ dependencies = [
 name = "rpc"
 version = "0.4.6"
 dependencies = [
- "acp",
- "agent",
  "anyhow",
  "bridge",
  "crossbeam-channel",
@@ -6540,7 +6504,6 @@ dependencies = [
 name = "settings"
 version = "0.4.6"
 dependencies = [
- "agent",
  "alacritty_terminal",
  "app_types",
  "bridge",
@@ -9591,7 +9554,6 @@ name = "workbench"
 version = "0.4.6"
 dependencies = [
  "Inflector",
- "acp",
  "agent_ui",
  "alacritty_terminal",
  "anyhow",

@@ -47,7 +47,6 @@ use rpc::{
 };
 
 use crate::{
-    agent::AgentHost,
     bridge::BridgeHost,
     quiet_paths::when_quiet,
     watcher::{FileWatcher, Notify, WatchToken},
@@ -69,8 +68,6 @@ pub struct Dispatcher {
     /// it has the answer to the rename.
     renamed: HashMap<PathBuf, PathBuf>,
     terminals: HashMap<TermId, TerminalSender>,
-    /// The coding agent of the workspace, for the Agent panel.
-    agent: AgentHost,
     /// The process that does what Aigent cannot do in Rust.
     bridge: BridgeHost,
     file_watcher: FileWatcher,
@@ -156,7 +153,6 @@ impl ProxyHandler for Dispatcher {
                 for sender in self.terminals.values() {
                     sender.send(Msg::Shutdown);
                 }
-                self.agent.shutdown();
                 self.bridge.shutdown();
                 self.proxy_rpc.shutdown();
             }
@@ -246,9 +242,6 @@ impl ProxyHandler for Dispatcher {
                     .send(command, request, self.workspace.as_deref());
             }
             BridgeAnswer { id, answer } => self.bridge.answer(id, answer),
-            AgentRequest { request } => {
-                self.agent.handle(request, self.workspace.as_deref());
-            }
             DapStart {
                 config,
                 breakpoints,
@@ -1356,7 +1349,6 @@ impl Dispatcher {
             PluginCatalogRpcHandler::new(core_rpc.clone(), proxy_rpc.clone());
 
         let file_watcher = FileWatcher::new();
-        let agent = AgentHost::new(core_rpc.clone());
         let bridge = BridgeHost::new(core_rpc.clone());
 
         Self {
@@ -1368,7 +1360,6 @@ impl Dispatcher {
             awaited_in: HashMap::new(),
             renamed: HashMap::new(),
             terminals: HashMap::new(),
-            agent,
             bridge,
             file_watcher,
             last_diff: Default::default(),

@@ -1,38 +1,34 @@
-//! The agent panel in a window of its own, wired to an agent that runs as a
-//! child process.
+//! The agent panel in a window of its own, over a bridge that runs as a child process.
 //!
 //! ```text
-//! cargo run -p agent_ui --example panel -- [--cwd <dir>] [--light] [<agent-program> [agent args...]]
+//! cargo run -p agent_ui --example panel -- [--cwd <dir>] [--light] [<bridge> [its arguments...]]
 //! ```
 //!
-//! Without an agent program the scriptable fake agent of the `acp` crate is
-//! used (this same executable, started with `--fake-agent`). Its prompts are
-//! scripts: try `+thought:2 +chunks:5 +tool +permission +plan`, `+forever`
-//! (then Stop or Escape), `+crash`, or any plain text. To talk to a real
-//! agent pass its command, for example `-- claude-agent-acp`.
+//! Without a program the fake bridge of the `bridge` crate is used (this same executable, started
+//! with `--fake-bridge`), which talks to no service. Its prompts are scripts: try
+//! `+thought +chunks:5 +tool +permission +todo`, `+hold` (then Stop or Escape), `+exit:3`, or any
+//! plain text. A real bridge starts Claude.
 //!
-//! Log output goes to stderr; set `RUST_LOG`-like filtering with the
-//! `AGENT_UI_LOG` environment variable (`debug`, `info`, `warn`; default
-//! `info`).
+//! Log output goes to stderr; set the least level with the `AGENT_UI_LOG` environment variable
+//! (`debug`, `info`, `warn`; default `info`).
+
+#[allow(dead_code)]
+#[path = "../tests/common/live.rs"]
+mod live;
 
 use std::{cell::RefCell, path::PathBuf, process::ExitCode, rc::Rc};
 
-use acp::AgentCommand;
 use agent_ui::{
-    AcpBackend, AgentBackend, AgentPanelConfig, AgentPanelData, AgentPanelOptions,
-    AgentTheme, LocalBackend, agent_panel, ui_event_sender,
+    AgentPanelConfig, AgentPanelData, AgentPanelOptions, AgentTheme, agent_panel,
 };
-use floem::{
-    Application, IntoView,
-    reactive::Scope,
-    views::{Decorators, Label},
-    window::WindowConfig,
-};
+use bridge::Command;
+use floem::{Application, IntoView, reactive::Scope, window::WindowConfig};
+use live::{LiveBridge, ui_events};
 
-const FAKE_AGENT_FLAG: &str = "--fake-agent";
+const FAKE_BRIDGE_FLAG: &str = "--fake-bridge";
 
 struct Args {
-    command: AgentCommand,
+    command: Command,
     cwd: PathBuf,
     light: bool,
 }
@@ -49,11 +45,11 @@ fn parse_args() -> Result<Args, String> {
         }
     }
     let command = match args.next() {
-        Some(program) => AgentCommand::new(program).args(args),
+        Some(program) => Command::new(program).args(args),
         None => {
             let this = std::env::current_exe()
                 .map_err(|err| format!("cannot find this executable: {err}"))?;
-            AgentCommand::new(this).arg(FAKE_AGENT_FLAG)
+            Command::new(this).args([FAKE_BRIDGE_FLAG, "--agent", ""])
         }
     };
     let cwd = match cwd {
@@ -83,33 +79,22 @@ fn init_logging() {
 }
 
 fn app_view(args: Args) -> impl IntoView {
-    // The backend that runs the agent needs the model to deliver events to, so it goes through a
-    // slot.
-    let slot: Rc<RefCell<Option<LocalBackend>>> = Rc::default();
-    let requests = slot.clone();
-    let threads = AcpBackend::new(
-        Rc::new(move |request| match requests.borrow().as_ref() {
-            Some(backend) => backend.send(request),
-            None => tracing::error!("no backend for {request:?}"),
-        }),
-        args.cwd.clone(),
-    );
+    // The events need the model, which needs the bridge, so it goes through a slot.
+    let slot: Rc<RefCell<Option<(Rc<LiveBridge>, AgentPanelData)>>> = Rc::default();
+    let live = slot.clone();
+    let emit = ui_events(move |event| {
+        let live = live.borrow().clone();
+        if let Some((bridge, data)) = live {
+            bridge.handle_event(event, &data);
+        }
+    });
+    let bridge = Rc::new(LiveBridge::new(args.command, args.cwd.clone(), emit));
     let data = AgentPanelData::new(
         Scope::current(),
-        Rc::new(threads.clone()),
+        bridge.clone(),
         AgentPanelOptions::new(args.cwd),
     );
-
-    let events = data.clone();
-    let sender = ui_event_sender(move |event| threads.handle_event(event, &events));
-    match LocalBackend::spawn(args.command, move |event| sender.send(event)) {
-        Ok(backend) => *slot.borrow_mut() = Some(backend),
-        Err(err) => {
-            return Label::new(format!("Could not start the backend thread: {err}"))
-                .style(|s| s.padding(20.0))
-                .into_any();
-        }
-    }
+    *slot.borrow_mut() = Some((bridge, data.clone()));
     data.start();
 
     let theme = if args.light {
@@ -133,19 +118,12 @@ fn app_view(args: Args) -> impl IntoView {
         }),
         ..AgentPanelConfig::default()
     };
-    agent_panel(data, config).into_any()
+    agent_panel(data, config)
 }
 
 fn main() -> ExitCode {
-    if std::env::args().nth(1).as_deref() == Some(FAKE_AGENT_FLAG) {
-        let config =
-            acp::fake_agent::Config::from_env_and_args(std::env::args().skip(2));
-        let code = acp::fake_agent::run(
-            std::io::stdin(),
-            std::io::stdout(),
-            std::io::stderr(),
-            config,
-        );
+    if std::env::args().nth(1).as_deref() == Some(FAKE_BRIDGE_FLAG) {
+        let code = bridge::fake_bridge::run(std::env::args().skip(2));
         return ExitCode::from(u8::try_from(code).unwrap_or(1));
     }
 
@@ -155,7 +133,7 @@ fn main() -> ExitCode {
         Err(err) => {
             eprintln!("error: {err}");
             eprintln!(
-                "usage: panel [--cwd <dir>] [--light] [<agent-program> [agent args...]]"
+                "usage: panel [--cwd <dir>] [--light] [<bridge> [its arguments...]]"
             );
             return ExitCode::from(2);
         }

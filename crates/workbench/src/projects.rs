@@ -11,7 +11,6 @@ use std::{
     rc::Rc,
 };
 
-use acp::SessionId;
 use agent_ui::{AgentPanelData, ThreadInfo, ThreadState, Threads};
 use app_types::{
     id::WindowTabId,
@@ -19,6 +18,7 @@ use app_types::{
     session::{AgentThreadsChange, ProjectInfo, ProjectsInfo},
     workspace::project_folder,
 };
+use bridge::session::SessionId;
 use command::WindowCommand;
 use db::{LapceDb, stored};
 use floem::{
@@ -268,7 +268,7 @@ impl ProjectsData {
         tab: Option<WindowTabId>,
     ) -> Option<AgentPanelData> {
         self.open.with_untracked(|open| {
-            let with_bridge = || open.iter().filter(|of| of.agent.uses_bridge());
+            let with_bridge = || open.iter().filter(|of| of.agent.has_bridge());
             open.iter()
                 .find(|of| of.path == path)
                 .or_else(|| with_bridge().find(|of| of.agent.bridge_runs()))
@@ -282,7 +282,7 @@ impl ProjectsData {
     /// started.
     pub(crate) fn list_threads(&self, tab: Option<WindowTabId>, anew: bool) {
         let lister = self.open.with_untracked(|open| {
-            let with_bridge = || open.iter().filter(|of| of.agent.uses_bridge());
+            let with_bridge = || open.iter().filter(|of| of.agent.has_bridge());
             with_bridge()
                 .find(|of| of.agent.bridge_runs())
                 .or_else(|| with_bridge().find(|of| Some(of.tab) == tab))

@@ -6,8 +6,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use acp::SessionId;
 use bridge::agent::{Archive, StatusChanged, Thread, ThreadList, ThreadStatus};
+use bridge::session::SessionId;
 use floem::reactive::{RwSignal, Scope, SignalGet, SignalUpdate, SignalWith};
 
 /// What a list says about a thread. The later in this order, the more it needs the user, so the

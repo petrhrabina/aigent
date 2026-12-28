@@ -2194,9 +2194,6 @@ impl WindowTabData {
                     self.common.focus.set(Focus::Workbench);
                 }
             }
-            CoreNotification::AgentEvent { event } => {
-                self.agent.acp_event(event.clone());
-            }
             CoreNotification::BridgeEvent { event } => {
                 crate::workflows::handle_event(&self.workflows.workflows, event);
                 if let Some(event) = self.bridge.handle_event(event.clone()) {

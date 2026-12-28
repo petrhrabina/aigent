@@ -13,7 +13,6 @@ name = "workbench"
 path = "src/workbench.rs"
 
 [dependencies]
-acp                = { workspace = true }
 agent_ui           = { workspace = true }
 markdown_view      = { workspace = true }
 alacritty_terminal = { workspace = true }

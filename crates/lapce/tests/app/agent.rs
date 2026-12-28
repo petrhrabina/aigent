@@ -1,9 +1,13 @@
-//! The Agent panel, with the fake agent of the `acp` crate in place of a real one: its process
-//! is started by the proxy as a real agent's is, and talks to no service.
+//! The Agent panel, with the fake bridge of the `bridge` crate in place of the real one: its
+//! process is started by the proxy as the real one's is, and talks to no service.
 //!
 //! The panel's parts are found by the accessible names `agent_ui`'s views give them.
 
 use agent_ui::{EntrySnapshot, ThreadPhase};
+use bridge::fake_bridge::{
+    EXIT_MARKER_ENV, EXIT_MARKER_TEXT,
+    script::{Stored, WRITTEN_TEXT},
+};
 use floem::reactive::SignalGet;
 
 use crate::{
@@ -12,20 +16,13 @@ use crate::{
         logged,
     },
     tests::{open_confirmed, read_first_tab},
+    threads,
 };
 
-/// The fake agent, built with the tests.
-const FAKE_AGENT: &str = env!("CARGO_BIN_EXE_lapce_fake_agent");
-
-/// Settings that make `command` the agent.
-fn agent_settings(command: &str) -> String {
-    format!("[agent]\ncommand = '{command}'\n")
-}
+const FAKE_BRIDGE: &str = env!("CARGO_BIN_EXE_lapce_fake_bridge");
 
 pub fn fixture() -> Fixture {
-    Fixture::new()
-        .file("notes.txt", "before the agent\n")
-        .settings(&agent_settings(FAKE_AGENT))
+    threads::fixture(|_| Stored::default()).file("notes.txt", "before the agent\n")
 }
 
 /// Focuses the message by its command and waits until the agent is ready for a prompt.
@@ -37,7 +34,7 @@ fn open_ready(lapce: &mut Lapce) {
     });
 }
 
-/// Starts Lapce with the fake agent and its panel open and ready.
+/// Starts Lapce with the fake bridge and its panel open and ready.
 fn start_ready() -> Lapce {
     let mut lapce = Lapce::start(fixture());
     open_ready(&mut lapce);
@@ -177,17 +174,14 @@ pub fn a_tool_call_of_the_agent_shows_a_card_with_how_it_ended() {
     let mut lapce = start_ready();
     prompt(&mut lapce, "+tool");
     let outline = lapce.wait_for("the completed tool call", |o| {
-        has_node(o, "Group \"Edit /tmp/demo.txt (completed)\"")
+        has_node(o, "Group \"npm test (completed)\"")
             && has_node(o, "Label value=\"Ready\"")
     });
-    assert!(
-        has_node(&outline, "Button \"Edit /tmp/demo.txt\""),
-        "{outline}"
-    );
+    assert!(has_node(&outline, "Button \"npm test\""), "{outline}");
 
     prompt(&mut lapce, "+tool_fail");
     lapce.wait_for("the failed tool call", |o| {
-        has_node(o, "Group \"Edit /tmp/demo.txt (failed)\"")
+        has_node(o, "Group \"npm test (failed)\"")
     });
 }
 
@@ -195,36 +189,34 @@ pub fn a_permission_the_agent_asks_for_is_given_by_its_button() {
     let mut lapce = start_ready();
     prompt(&mut lapce, "+permission");
     let outline = lapce.wait_for("the options of the permission request", |o| {
-        has_node(o, "Button \"Allow\"") && has_node(o, "Button \"Reject\"")
+        has_node(o, "Button \"Yes\"") && has_node(o, "Button \"No\"")
     });
-    assert!(has_node(&outline, "Button \"Always allow\""), "{outline}");
-    assert!(has_node(&outline, "Button \"Never allow\""), "{outline}");
+    assert!(has_node(&outline, "Button \"Always\""), "{outline}");
     assert!(
         has_node(&outline, "Label value=\"Waiting for you\""),
         "{outline}"
     );
 
-    lapce.scroll_into_view("Button \"Allow\"");
-    lapce.click_node("Button \"Allow\"");
+    lapce.scroll_into_view("Button \"Yes\"");
+    lapce.click_node("Button \"Yes\"");
     lapce.wait_for("the request is answered and the turn ends", |o| {
         has_node(o, "Button \"1 step\"") && has_node(o, "Label value=\"Ready\"")
     });
     lapce.click_node("Button \"1 step\"");
     let outline = lapce.wait_for("the tool call among the steps", |o| {
-        has_node(o, "Label value=\"Allowed: Allow\"")
+        has_node(o, "Label value=\"Allowed: Yes\"")
     });
-    assert!(!has_node(&outline, "Button \"Allow\""), "{outline}");
+    assert!(!has_node(&outline, "Button \"Yes\""), "{outline}");
     assert!(
-        has_node(&outline, "Group \"Run `rm -rf build` (completed)\""),
+        has_node(&outline, "Group \"npm publish (completed)\""),
         "{outline}"
     );
-    assert!(outline.contains("permission:allow"), "{outline}");
+    assert!(outline.contains("answer: allow"), "{outline}");
 }
 
-/// Sends a prompt whose answer never ends and waits for it to run.
+/// Sends a prompt whose turn never ends and waits for it to run.
 fn prompt_forever(lapce: &mut Lapce) {
-    // A piece each 200 ms: Lapce is at rest in between, so the waits can look at it.
-    prompt(lapce, "+forever:200");
+    prompt(lapce, "+chunks:1 +hold");
     lapce.wait_for("the turn runs and can be stopped", |o| {
         has_node(o, "Button \"Stop\"") && has_node(o, "Label value=\"Working…\"")
     });
@@ -236,7 +228,7 @@ fn prompt_forever(lapce: &mut Lapce) {
             .advance_clock(std::time::Duration::from_millis(100))
     });
     lapce.wait_for("the answer so far is shown while the turn runs", |o| {
-        o.contains("Label value=\"tick 0") && has_node(o, "Button \"Stop\"")
+        o.contains("Label value=\"chunk 0") && has_node(o, "Button \"Stop\"")
     });
 }
 
@@ -317,9 +309,9 @@ pub fn a_new_thread_empties_the_transcript() {
     });
 }
 
-pub fn an_agent_that_crashes_is_told_and_a_new_thread_starts_it_again() {
+pub fn a_bridge_that_crashes_is_told_and_a_new_thread_starts_it_again() {
     let mut lapce = start_ready();
-    prompt(&mut lapce, "+chunks:1 +crash");
+    prompt(&mut lapce, "+chunks:1 +exit:3");
     let outline = lapce.wait_for("the crash is shown", |o| {
         has_node(o, "Label value=\"Stopped\"") && has_node(o, "Group \"Error\"")
     });
@@ -341,36 +333,52 @@ pub fn an_agent_that_crashes_is_told_and_a_new_thread_starts_it_again() {
     });
 }
 
-pub fn an_agent_that_is_not_installed_is_told_in_the_panel() {
-    let fixture =
-        Fixture::new().settings(&agent_settings("no-such-agent-program-xyz"));
-    let mut lapce = Lapce::start(fixture);
+pub fn without_a_bridge_the_panel_says_how_to_set_it_up() {
+    let mut lapce = Lapce::start(Fixture::new());
     lapce.settle();
     lapce.run_command("Toggle Agent Focus");
-    let outline = lapce.wait_for("the failed start is shown", |o| {
-        has_node(o, "Label value=\"Failed\"") && has_node(o, "Button \"Retry\"")
+    let outline = lapce.wait_for("what to do", |o| {
+        has_node(o, "Group \"No Bridge\"")
+            && o.contains("[bridge]")
+            && has_node(o, "Button \"Copy Bridge Settings\"")
     });
-    assert!(outline.contains("no-such-agent-program-xyz"), "{outline}");
-    let ThreadPhase::Failed { message } = phase(&lapce) else {
-        panic!("{:?}", phase(&lapce));
-    };
     assert!(
-        message.starts_with("could not start `no-such-agent-program-xyz`"),
-        "{message}"
+        has_node(&outline, "Label value=\"Not started\""),
+        "{outline}"
     );
+    let (x, _, width, _) = find_node(&outline, "Label value=\"It is a part of")
+        .and_then(bounds)
+        .unwrap_or_else(|| panic!("no advice:\n{outline}"));
+    assert!(
+        x + width <= 250.0 + AGENT_WIDTH,
+        "it is wrapped:\n{outline}"
+    );
+    prompt(&mut lapce, "hello");
+    lapce.settle();
+    assert_eq!(message(&lapce), "hello", "it is not lost");
+    assert_eq!(phase(&lapce), ThreadPhase::New);
 
-    // Trying again fails the same way: the button asks the proxy once more.
-    lapce.click_node("Button \"Retry\"");
-    lapce.wait_for("the second failed start is shown", |o| {
-        has_node(o, "Label value=\"Failed\"") && has_node(o, "Button \"Retry\"")
+    lapce.click_node("Button \"Open Settings File\"");
+    lapce.wait_for("the settings file", |o| {
+        has_node(o, "Tab \"settings.toml\"")
     });
-    let log = logged(lapce.fixture.profile());
-    assert_eq!(
-        log.matches("could not start `no-such-agent-program-xyz`")
-            .count(),
-        2,
-        "each start is logged once, at WARN:\n{log}"
-    );
+
+    // Once the settings are there, the panel goes on by itself.
+    lapce.run_command("Toggle Agent Focus");
+    let file = lapce.fixture.profile().join("config/settings.toml");
+    let old = std::fs::read_to_string(&file).unwrap_or_default();
+    let bridge =
+        format!("[bridge]\ncommand = '{FAKE_BRIDGE}'\nargs = ['--agent', '']\n");
+    std::fs::write(&file, format!("{old}\n{bridge}")).unwrap();
+    // Headless, the app does not watch the file.
+    read_first_tab(&lapce, |tab| tab.reload_config());
+    lapce.wait_for("the thread is open", |o| {
+        has_node(o, "Label value=\"Ready\"") && !has_node(o, "Group \"No Bridge\"")
+    });
+    lapce.press_key("Enter", &[]);
+    lapce.wait_for("the answer", |o| {
+        says(o, "Agent message", "You said: hello")
+    });
 }
 
 pub fn a_file_the_agent_writes_is_shown_in_its_open_editor() {
@@ -388,8 +396,7 @@ pub fn a_file_the_agent_writes_is_shown_in_its_open_editor() {
             && has_node(o, "Label value=\"Ready\"")
     });
     lapce.wait_until_app("the open editor has the agent's text", |lapce| {
-        lapce.document_text("notes.txt").as_deref()
-            == Some(acp::fake_agent::WRITTEN_TEXT)
+        lapce.document_text("notes.txt").as_deref() == Some(WRITTEN_TEXT)
     });
     let outline = lapce.snapshot();
     assert!(
@@ -419,57 +426,53 @@ pub fn a_file_a_tool_call_names_is_opened_from_its_card() {
     lapce.scroll_into_view("Button \"Open diff ");
     lapce.click_node("Button \"Open diff ");
     lapce.wait_until_app("the file of the diff is open in an editor", |lapce| {
-        lapce.document_text("made.txt").as_deref()
-            == Some(acp::fake_agent::WRITTEN_TEXT)
+        lapce.document_text("made.txt").as_deref() == Some(WRITTEN_TEXT)
     });
     lapce.wait_for("the file has a tab", |o| {
         has_node(o, "Label value=\"made.txt\"")
     });
 }
 
-/// Lapce with a running agent, and the file that agent writes when it leaves as asked.
-fn with_an_agent_that_tells_of_its_stop() -> (Lapce, std::path::PathBuf) {
+/// Lapce with a running bridge, and the file it writes when it leaves as asked.
+fn with_a_bridge_that_tells_of_its_stop() -> (Lapce, std::path::PathBuf) {
     let fixture = fixture();
-    let marker = fixture.profile().join("agent-stopped");
+    let marker = fixture.profile().join("bridge-stopped");
     let fixture = fixture.settings(&format!(
-        "[agent.env]\n{} = '{}'\n",
-        acp::fake_agent::EXIT_MARKER_ENV,
+        "[bridge.env]\n{} = '{}'\n",
+        EXIT_MARKER_ENV,
         marker.display()
     ));
     let mut lapce = Lapce::start(fixture);
     open_ready(&mut lapce);
-    assert!(!marker.exists(), "the agent runs");
+    assert!(!marker.exists(), "the bridge runs");
     (lapce, marker)
 }
 
-/// Waits until the agent has left because its input ended, and Lapce has logged that.
+/// Waits until the bridge has left because its input ended, and Lapce has logged that.
 fn wait_for_the_asked_stop(lapce: &mut Lapce, marker: &std::path::Path) {
-    // The agent writes the marker when its input ends, which is how it is asked to stop: an
-    // agent that is killed, or left behind, writes none.
+    // The bridge writes the marker when its input ends, which is how it is asked to stop: one
+    // that is killed, or left behind, writes none.
     let stopped = marker.to_path_buf();
-    lapce.wait_until("the agent leaves as asked", move || stopped.exists());
-    assert_eq!(
-        std::fs::read_to_string(marker).unwrap(),
-        acp::fake_agent::EXIT_MARKER_TEXT
-    );
+    lapce.wait_until("the bridge leaves as asked", move || stopped.exists());
+    assert_eq!(std::fs::read_to_string(marker).unwrap(), EXIT_MARKER_TEXT);
     let profile = lapce.fixture.profile().to_path_buf();
-    lapce.wait_until("the stop of the agent is logged", || {
+    lapce.wait_until("the stop of the bridge is logged", || {
         let log = logged(&profile);
-        log.contains("stopping the agent, the workspace closes")
-            && log.contains("acp: agent stopped (exit code 0)")
+        log.contains("stopping the bridge, the workspace closes")
+            && log.contains("bridge: bridge stopped (exit code 0)")
     });
 }
 
-pub fn closing_the_window_stops_the_agent() {
-    let (mut lapce, marker) = with_an_agent_that_tells_of_its_stop();
+pub fn closing_the_window_stops_the_bridge() {
+    let (mut lapce, marker) = with_a_bridge_that_tells_of_its_stop();
     lapce.close_the_last_window_by_request();
     wait_for_the_asked_stop(&mut lapce, &marker);
 }
 
 /// A quit keeps the windows for the next start and closes none of them as a close does. Where
 /// Lapce ends with its last window, as on Linux, closing that window is a quit too.
-pub fn quitting_stops_the_agent() {
-    let (mut lapce, marker) = with_an_agent_that_tells_of_its_stop();
+pub fn quitting_stops_the_bridge() {
+    let (mut lapce, marker) = with_a_bridge_that_tells_of_its_stop();
     lapce.press_command_key("p", &["shift"]);
     lapce.settle();
     lapce.type_keys("Quit Editor");

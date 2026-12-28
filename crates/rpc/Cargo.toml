@@ -13,7 +13,6 @@ name = "rpc"
 path = "src/rpc.rs"
 
 [dependencies]
-agent             = { workspace = true }
 anyhow            = { workspace = true }
 bridge            = { workspace = true }
 crossbeam-channel = { workspace = true }
@@ -32,5 +31,3 @@ git = "https://github.com/dragazo/human-sort"
 rev = "1e74db1e09e8194ba88ad983723cf6f8b0c365da"
 
 [dev-dependencies]
-# The types of the agent's events, to build them in the tests.
-acp = { workspace = true }

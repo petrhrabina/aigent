@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use acp::{
+use bridge::session::{
     ContentBlock, PermissionOption, PermissionOptionId, PlanEntry, StopReason,
     ToolCall, ToolCallId,
 };
@@ -645,15 +645,10 @@ fn chunk_text(content: &ContentBlock) -> String {
     match content {
         ContentBlock::Text(text) => text.text.clone(),
         ContentBlock::Image(_) => "[image]".to_string(),
-        ContentBlock::Audio(_) => "[audio]".to_string(),
         ContentBlock::ResourceLink(link) => {
             let name = link.title.as_deref().unwrap_or(&link.name);
             format!("[{name}]({})", link.uri)
         }
-        ContentBlock::Resource(resource) => match &resource.resource.text {
-            Some(text) => text.clone(),
-            None => format!("[{}]", resource.resource.uri),
-        },
         ContentBlock::Unknown(_) => "[unsupported content]".to_string(),
     }
 }

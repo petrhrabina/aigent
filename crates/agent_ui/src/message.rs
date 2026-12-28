@@ -2,8 +2,8 @@
 
 use std::{io::Cursor, path::Path, rc::Rc};
 
-use acp::{ContentBlock, MediaContent};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use bridge::session::{ContentBlock, MediaContent};
 use image::{DynamicImage, ImageFormat, imageops::FilterType};
 
 use crate::mention;

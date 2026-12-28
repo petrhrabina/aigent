@@ -30,7 +30,6 @@ use self::{
 };
 use app_types::workspace::LapceWorkspace;
 
-pub mod agent;
 pub mod bridge;
 pub mod color;
 pub mod color_theme;
@@ -104,8 +103,6 @@ pub struct LapceConfig {
     pub ui: UIConfig,
     pub editor: EditorConfig,
     pub terminal: TerminalConfig,
-    /// The Agent panel's settings.
-    pub agent: agent::AgentConfig,
     /// The program that does what Aigent cannot do in Rust.
     pub bridge: bridge::BridgeConfig,
     #[serde(default)]
@@ -314,7 +311,6 @@ impl LapceConfig {
                 self.editor = new.editor;
                 self.terminal = new.terminal;
                 self.terminal.get_indexed_colors();
-                self.agent = new.agent;
                 self.bridge = new.bridge;
 
                 self.color_theme = new.color_theme;

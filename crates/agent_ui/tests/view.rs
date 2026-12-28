@@ -14,12 +14,15 @@ use std::{
 };
 
 use agent_ui::{
-    AcpBackend, AgentPanelConfig, AgentPanelData, AgentPanelOptions, EditState,
+    AgentPanelConfig, AgentPanelData, AgentPanelOptions, BridgeHelp, EditState,
     EntrySnapshot, FileEdit, Hunk, InputHandle, MarkdownArgs, TurnState,
     agent_panel,
 };
 use bridge::{Done, Event, RpcError, agent};
-use common::*;
+use common::{
+    live::{LiveBridge, ui_events},
+    *,
+};
 use floem::{
     IntoView, ViewId,
     accessibility::tree_update,
@@ -57,6 +60,8 @@ struct Calls {
     /// How often code was highlighted.
     highlighted: Cell<usize>,
     copied: RefCell<Vec<String>>,
+    /// How often the settings were opened.
+    settings: Cell<usize>,
 }
 
 /// What the window's view function hands back to the test.
@@ -75,16 +80,17 @@ struct Panel {
 impl Panel {
     /// The panel with an input that is just a signal.
     fn new() -> Self {
-        Self::build(true)
+        Self::build(true, None)
     }
 
-    fn build(scripted_input: bool) -> Self {
+    fn build(scripted_input: bool, set_up: Option<RwSignal<bool>>) -> Self {
         register_fonts();
         let calls = Rc::new(Calls::default());
         let built: Built = Rc::default();
         let slot = built.clone();
         let recorder = calls.clone();
         let backend = common::recorder();
+        *backend.set_up.borrow_mut() = set_up;
         let requests = backend.clone();
         let harness = HeadlessHarness::open(
             move |_| {
@@ -98,6 +104,7 @@ impl Panel {
                     (recorder.clone(), recorder.clone(), recorder.clone());
                 let rendered = recorder.clone();
                 let highlighted = recorder.clone();
+                let settings = recorder.clone();
                 let config = AgentPanelConfig {
                     render_markdown: Rc::new(
                         move |MarkdownArgs { text, .. }| {
@@ -122,6 +129,12 @@ impl Panel {
                     }),
                     copy: Rc::new(move |text| {
                         copied.copied.borrow_mut().push(text.to_string())
+                    }),
+                    bridge_help: Some(BridgeHelp {
+                        settings: "[bridge]".to_string(),
+                        open_settings: Rc::new(move || {
+                            settings.settings.set(settings.settings.get() + 1)
+                        }),
                     }),
                     ..AgentPanelConfig::default()
                 };
@@ -280,7 +293,10 @@ fn a_new_thread_waits_for_the_first_message() {
     panel.backend.reply::<agent::New>(Ok(opened(THREAD)));
     panel.settle();
     let (prompt, _) = panel.backend.take::<agent::Prompt>();
-    assert_eq!(prompt.content, ["explain this".into()]);
+    assert_eq!(
+        prompt.content,
+        [bridge::session::ContentBlock::text("explain this")]
+    );
     assert!(panel.has(Role::Label, "Working…"));
     for button in ["Mode: Ask", "Model: Opus", "Effort: High"] {
         assert!(panel.has(Role::Button, button), "{button}");
@@ -1016,7 +1032,7 @@ fn transcript_follows_the_end_until_the_user_scrolls_up() {
 
 #[test]
 fn default_input_sends_on_enter_and_breaks_the_line_on_shift_enter() {
-    let mut panel = Panel::build(false);
+    let mut panel = Panel::build(false, None);
     panel.make_ready();
     let input = panel
         .nodes()
@@ -1052,42 +1068,62 @@ fn default_input_sends_on_enter_and_breaks_the_line_on_shift_enter() {
     panel.backend.reply::<agent::Cancel>(Ok(Done {}));
 }
 
-/// The whole stack of an ACP agent: views, model, [`agent_ui::LocalBackend`] on its own
-/// thread and the fake agent process, with events crossing into the UI
-/// thread the way they do in an application.
 #[test]
-fn end_to_end_with_the_local_backend_and_the_fake_agent() {
-    use agent_ui::{AgentBackend, LocalBackend, ui_event_sender};
+fn without_a_bridge_the_panel_says_what_to_do() {
+    let set_up = RwSignal::new(false);
+    let mut panel = Panel::build(true, Some(set_up));
+    assert!(panel.has(Role::Group, "No Bridge"));
+    panel.click(Role::Button, "Copy Bridge Settings");
+    assert_eq!(*panel.calls.copied.borrow(), ["[bridge]"]);
+    panel.click(Role::Button, "Open Settings File");
+    assert_eq!(panel.calls.settings.get(), 1);
 
+    // Nothing is sent, and what is written stays.
+    panel.data.focused();
+    panel.input.set("hello".into());
+    panel.settle();
+    panel.click(Role::Button, "Send");
+    assert!(panel.backend.waiting().is_empty());
+    assert_eq!(panel.input.get(), "hello");
+    assert!(panel.data.active.get().snapshot().is_empty());
+
+    set_up.set(true);
+    panel.settle();
+    assert!(!panel.has(Role::Group, "No Bridge"));
+    panel.click(Role::Button, "Send");
+    assert_eq!(
+        panel.backend.waiting(),
+        [<agent::New as bridge::Method>::NAME]
+    );
+    assert_eq!(panel.input.get(), "");
+}
+
+/// The whole stack: views, model, the client of the bridge on its own threads and the fake bridge
+/// as a process, with events crossing into the UI thread the way they do in an application.
+#[test]
+fn end_to_end_with_the_fake_bridge() {
     register_fonts();
     let built: Built = Rc::default();
     let slot = built.clone();
     let harness = HeadlessHarness::open(
         move |_| {
-            let backend_slot: Rc<RefCell<Option<LocalBackend>>> = Rc::default();
-            let requests = backend_slot.clone();
-            let threads = AcpBackend::new(
-                Rc::new(move |request| {
-                    if let Some(backend) = requests.borrow().as_ref() {
-                        backend.send(request);
-                    }
-                }),
-                std::env::temp_dir(),
-            );
+            let live: Rc<RefCell<Option<(Rc<LiveBridge>, AgentPanelData)>>> =
+                Rc::default();
+            let events = live.clone();
+            let emit = ui_events(move |event| {
+                let (bridge, data) = events.borrow().clone().expect("a panel");
+                bridge.handle_event(event, &data);
+            });
+            let program = env!("CARGO_BIN_EXE_agent_ui_fake_bridge");
+            let command = bridge::Command::new(program).args(["--agent", ""]);
+            let cwd = std::env::temp_dir();
+            let bridge = Rc::new(LiveBridge::new(command, cwd.clone(), emit));
             let data = AgentPanelData::new(
                 Scope::current(),
-                Rc::new(threads.clone()),
-                AgentPanelOptions::new(std::env::temp_dir()),
+                bridge.clone(),
+                AgentPanelOptions::new(cwd),
             );
-            let events = data.clone();
-            let sender =
-                ui_event_sender(move |event| threads.handle_event(event, &events));
-            let command =
-                acp::AgentCommand::new(env!("CARGO_BIN_EXE_agent_ui_fake_agent"));
-            *backend_slot.borrow_mut() = Some(
-                LocalBackend::spawn(command, move |event| sender.send(event))
-                    .expect("backend thread"),
-            );
+            *live.borrow_mut() = Some((bridge, data.clone()));
             let input = RwSignal::new(String::new());
             let config = AgentPanelConfig {
                 input: Some(InputHandle::from_signal(input)),
@@ -1107,7 +1143,7 @@ fn end_to_end_with_the_local_backend_and_the_fake_agent() {
         input,
     };
 
-    // Lets the UI thread take what the backend thread has sent so far.
+    // Lets the UI thread take what the threads of the client have sent so far.
     fn until(panel: &mut Panel, what: &str, done: impl Fn(&Panel) -> bool) {
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         loop {
@@ -1131,25 +1167,25 @@ fn end_to_end_with_the_local_backend_and_the_fake_agent() {
 
     panel
         .input
-        .set("+thought:1 +chunks:3 +tool +permission +plan".into());
+        .set("+thought +chunks:3 +tool +permission +todo".into());
     panel.settle();
     panel.click(Role::Button, "Send");
     until(&mut panel, "permission is asked for", |panel| {
-        panel.has(Role::Button, "Allow")
+        panel.has(Role::Button, "Yes")
     });
     assert!(panel.has(Role::Label, "Waiting for you"));
     assert!(panel.has(Role::Button, "Stop"));
-    assert!(panel.has(Role::Group, "Edit /tmp/demo.txt (completed)"));
-    assert!(panel.has(Role::Group, "Run `rm -rf build` (pending)"));
+    assert!(panel.has(Role::Group, "npm test (completed)"));
+    assert!(panel.has(Role::Group, "npm publish (pending)"));
 
-    panel.click(Role::Button, "Allow");
+    panel.click(Role::Button, "Yes");
     until(&mut panel, "the turn has ended", |panel| {
         panel.has(Role::Label, "Ready")
     });
-    assert!(panel.has(Role::Label, "Allowed: Allow"));
-    assert!(panel.has(Role::Group, "Run `rm -rf build` (completed)"));
+    assert!(panel.has(Role::Label, "Allowed: Yes"));
+    assert!(panel.has(Role::Group, "npm publish (completed)"));
     assert!(panel.has(Role::Label, "chunk 0chunk 1chunk 2"));
-    assert!(panel.has(Role::Label, "pending 0pending 1pending 2permission:allow"));
+    assert!(panel.has(Role::Label, "answer: allow"));
     assert!(panel.has(Role::Group, "Plan"));
     assert!(panel.has(Role::Button, "Send"));
 }

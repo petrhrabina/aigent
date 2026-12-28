@@ -58,6 +58,16 @@ pub type HighlightCode = Rc<dyn Fn(&Path, &str) -> Vec<(Range<usize>, Color)>>;
 /// Called to put text on the clipboard.
 pub type CopyText = Rc<dyn Fn(&str)>;
 
+/// What the panel tells the user to do while there is no bridge, see
+/// [`ThreadBackend::is_set_up`](crate::ThreadBackend::is_set_up).
+#[derive(Clone)]
+pub struct BridgeHelp {
+    /// What to write into the settings file.
+    pub settings: String,
+    /// Opens that file.
+    pub open_settings: Rc<dyn Fn()>,
+}
+
 /// What the host injects into the panel view.
 #[derive(Clone)]
 pub struct AgentPanelConfig {
@@ -77,6 +87,8 @@ pub struct AgentPanelConfig {
     pub highlight: HighlightCode,
     /// Copies text to the clipboard.
     pub copy: CopyText,
+    /// How the bridge is set up; `None` only says that it is not.
+    pub bridge_help: Option<BridgeHelp>,
 }
 
 impl Default for AgentPanelConfig {
@@ -108,6 +120,7 @@ impl Default for AgentPanelConfig {
                     );
                 }
             }),
+            bridge_help: None,
         }
     }
 }

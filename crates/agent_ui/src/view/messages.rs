@@ -1,6 +1,6 @@
 //! The entries that are text: messages, thoughts, the plan, ends and errors.
 
-use acp::{PlanEntry, PlanEntryPriority, PlanEntryStatus, StopReason};
+use bridge::session::{PlanEntry, PlanEntryPriority, PlanEntryStatus, StopReason};
 use floem::{
     AnyView, IntoView, ParentView,
     accesskit::Role,

@@ -1,7 +1,7 @@
 //! The types against the examples of the contract: each example is read and written again
 //! without a loss.
 
-use acp::{SessionUpdate, ToolCallContent};
+use bridge::session::{SessionUpdate, ToolCallContent};
 use bridge::{
     Initialize, Method, Notification, RpcError, agent, docs, fake_bridge::examples,
     workflow,

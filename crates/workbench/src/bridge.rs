@@ -220,6 +220,10 @@ impl BridgeData {
 }
 
 impl ThreadBackend for BridgeData {
+    fn is_set_up(&self) -> bool {
+        BridgeData::is_set_up(self)
+    }
+
     fn request(&self, method: &'static str, params: Value, done: Answered) {
         self.request_by_name(method, params, done);
     }

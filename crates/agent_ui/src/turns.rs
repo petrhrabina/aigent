@@ -8,7 +8,7 @@ use std::{
     rc::Rc,
 };
 
-use acp::{ToolCallContent, ToolCallStatus};
+use bridge::session::{ToolCallContent, ToolCallStatus};
 use floem::reactive::SignalWith;
 
 use crate::{
@@ -384,7 +384,7 @@ pub(crate) fn mend(
 mod tests {
     use std::collections::HashSet;
 
-    use acp::{ContentBlock, ToolCall, ToolCallId, ToolKind};
+    use bridge::session::{ContentBlock, ToolCall, ToolCallId, ToolKind};
     use floem::reactive::Scope;
 
     use super::{Mend, Row, RowId, ScrollPlace, Shown, Turns, mend, turn_of};

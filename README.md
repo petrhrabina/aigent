@@ -26,7 +26,7 @@ Aigent is written in pure Rust, with a UI in [Floem](https://github.com/lapce/fl
 * Plugins can be written in programming languages that can compile to the [WASI](https://wasi.dev/) format (C, Rust, [AssemblyScript](https://www.assemblyscript.org/))
 * Built-in terminal, so you can execute commands in your workspace, without leaving Aigent.
 * Tasks: the play button and the command `Run Task` list the tasks of your `Taskfile.yml` and run the chosen one in a terminal ([Task](https://taskfile.dev) has to be installed)
-* Agent panel: a chat with a coding agent that works in the open workspace, over the [Agent Client Protocol](https://agentclientprotocol.com) ([docs/agent-panel.md](docs/agent-panel.md))
+* Agent panel: a chat with a coding agent that works in the open workspace, through the bridge of [Builders](https://github.com/petrhrabina/builders) ([docs/agent-panel.md](docs/agent-panel.md))
 * Markdown preview with Mermaid diagrams ([docs/markdown-preview.md](docs/markdown-preview.md))
 
 ## Installation

@@ -1,6 +1,6 @@
 //! What a subagent was asked, did and reports, inside of the tool call that runs it.
 
-use acp::ToolCall;
+use bridge::session::ToolCall;
 use floem::{
     AnyView, IntoView, ParentView,
     reactive::{Memo, RwSignal, SignalGet, SignalUpdate, SignalWith},

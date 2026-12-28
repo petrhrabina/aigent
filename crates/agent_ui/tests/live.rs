@@ -1,8 +1,10 @@
-//! An agent that speaks the Agent Client Protocol behind the panel's model: [`AcpBackend`] with
-//! [`LocalBackend`] and the scriptable fake agent, real processes and pipes, no views.
+//! The panel's model over a bridge that runs: the client of the bridge and the fake one, real
+//! processes and pipes, no views.
 //!
-//! Nothing here sleeps: each test applies events as they arrive until the
-//! model is in the state it waits for, with a generous upper bound.
+//! Nothing here sleeps: each test applies events as they arrive until the model is in the state
+//! it waits for, with a generous upper bound.
+
+mod common;
 
 use std::{
     path::Path,
@@ -10,77 +12,63 @@ use std::{
     time::{Duration, Instant},
 };
 
-use acp::{AgentCommand, ConnectionOptions, StopReason, ToolCallStatus};
 use agent_ui::{
-    AcpBackend, AgentBackend, AgentEvent, AgentPanelData, AgentPanelOptions,
-    EntrySnapshot, LocalBackend, LocalBackendOptions, PermissionRequest,
+    AgentPanelData, AgentPanelOptions, EntrySnapshot, PermissionRequest,
     PermissionState, ThreadData, ThreadPhase, TurnState,
 };
+use bridge::{
+    Command, Event,
+    session::{StopReason, ToolCallStatus},
+};
+use common::live::LiveBridge;
 use crossbeam_channel::{Receiver, unbounded};
 use floem::reactive::{Scope, SignalGet};
 
-/// Upper bound for anything that should happen "immediately". Never reached
-/// when the tests pass.
+/// Upper bound for anything that should happen "immediately". Never reached when the tests pass.
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-fn fake_agent() -> AgentCommand {
-    AgentCommand::new(env!("CARGO_BIN_EXE_agent_ui_fake_agent"))
+fn fake_bridge() -> Command {
+    let program = env!("CARGO_BIN_EXE_agent_ui_fake_bridge");
+    Command::new(program).args(["--agent", ""])
 }
 
-/// A model wired to a [`LocalBackend`]; events are applied by [`Live::until`].
+/// A model with a bridge; events are applied by [`Live::until`].
 struct Live {
     data: AgentPanelData,
-    threads: AcpBackend,
-    events: Receiver<AgentEvent>,
+    bridge: Rc<LiveBridge>,
+    events: Receiver<Event>,
     scope: Scope,
 }
 
 impl Drop for Live {
     fn drop(&mut self) {
-        // Dropping the model drops the last backend handle, which shuts the
-        // agent down.
         self.scope.dispose();
     }
 }
 
 impl Live {
-    fn new(command: AgentCommand) -> Self {
+    fn new(command: Command) -> Self {
         let (sender, events) = unbounded();
-        let options = LocalBackendOptions {
-            connection: ConnectionOptions {
-                shutdown_grace: Duration::from_millis(200),
-                ..ConnectionOptions::default()
-            },
-            ..LocalBackendOptions::default()
-        };
-        let backend = LocalBackend::spawn_with(command, options, move |event| {
+        let cwd = std::env::temp_dir();
+        let bridge = Rc::new(LiveBridge::new(command, cwd.clone(), move |event| {
             // The test is over when the receiver is gone.
             let _ = sender.send(event);
-        })
-        .expect("backend thread");
+        }));
         let scope = Scope::new();
-        let threads = AcpBackend::new(
-            Rc::new(move |request| backend.send(request)),
-            std::env::temp_dir(),
-        );
-        let data = AgentPanelData::new(
-            scope,
-            Rc::new(threads.clone()),
-            AgentPanelOptions::new(std::env::temp_dir()).immediate(),
-        );
+        let options = AgentPanelOptions::new(cwd).immediate();
         Self {
-            data,
-            threads,
+            data: AgentPanelData::new(scope, bridge.clone(), options),
+            bridge,
             events,
             scope,
         }
     }
 
-    /// A model whose agent has started and has a session.
+    /// A model whose thread is open.
     fn ready() -> Self {
-        let mut live = Self::new(fake_agent());
+        let mut live = Self::new(fake_bridge());
         live.data.start();
-        live.until("the agent is ready", |thread| {
+        live.until("the thread is open", |thread| {
             thread.phase.get() == ThreadPhase::Open
         });
         live
@@ -101,7 +89,7 @@ impl Live {
                     self.thread().snapshot()
                 )
             });
-            self.threads.handle_event(event, &self.data);
+            self.bridge.handle_event(event, &self.data);
         }
     }
 
@@ -126,8 +114,9 @@ impl Live {
     }
 }
 
+/// The last permission that was asked for.
 fn permission(thread: &ThreadData) -> Option<PermissionRequest> {
-    let mut entries = thread.snapshot().into_iter();
+    let mut entries = thread.snapshot().into_iter().rev();
     entries.find_map(|entry| match entry {
         EntrySnapshot::ToolCall { permission, .. } => permission,
         _ => None,
@@ -145,18 +134,14 @@ fn assistant_text(snapshot: &[EntrySnapshot]) -> String {
 }
 
 #[test]
-fn a_thread_is_a_session_of_the_agent() {
+fn a_turn_is_told_piece_by_piece() {
     let mut live = Live::ready();
-    let thread = live.thread();
-    assert_eq!(thread.id.get().unwrap().as_str(), "fake-session-1");
-    assert_eq!(thread.options.get().unwrap().modes.len(), 2);
-
-    let snapshot = live.turn("+thought:2 +chunks:3 +plan");
+    let snapshot = live.turn("+thought +chunks:3 +todo");
     assert_eq!(snapshot.len(), 4, "{snapshot:#?}");
     assert_eq!(assistant_text(&snapshot), "chunk 0chunk 1chunk 2");
     assert_eq!(
-        thread.title.get().as_deref(),
-        Some("+thought:2 +chunks:3 +plan"),
+        live.thread().title.get().as_deref(),
+        Some("+thought +chunks:3 +todo"),
         "the first message is the title"
     );
     let snapshot = live.turn("and again");
@@ -165,12 +150,12 @@ fn a_thread_is_a_session_of_the_agent() {
 }
 
 #[test]
-fn what_the_agent_tells_of_a_session_is_the_options_of_its_thread() {
+fn a_thread_has_options_and_tells_its_usage() {
     let mut live = Live::ready();
-    live.turn("+updates +unknown_update +chunks:1");
     let options = live.thread().options.get().unwrap();
-    assert_eq!(options.commands.len(), 2);
-    assert_eq!(options.mode, "plan");
+    assert_eq!((options.modes.len(), options.commands.len()), (4, 2));
+    assert_eq!(options.mode, "default");
+    live.turn("+usage:10");
     assert!(live.thread().usage.get().is_some());
 }
 
@@ -183,24 +168,23 @@ fn a_permission_is_given_or_refused() {
         let mut live = Live::ready();
         assert!(live.data.send("+permission"));
         let request = live.until_permission();
-        assert_eq!(request.options.len(), 4);
+        assert_eq!(request.options.len(), 3);
         assert!(live.data.decide(request.id, option.into()));
         let snapshot = live.until_idle();
         let EntrySnapshot::ToolCall { call, .. } = &snapshot[1] else {
             panic!("not a tool call: {snapshot:#?}");
         };
         assert_eq!(call.status, ended);
-        let text = assistant_text(&snapshot);
-        assert!(text.ends_with(&format!("permission:{option}")), "{text}");
+        assert_eq!(assistant_text(&snapshot), format!("answer: {option}"));
     }
 }
 
 #[test]
-fn a_turn_is_cancelled_while_it_streams_and_while_it_asks() {
+fn a_turn_is_cancelled_while_it_works_and_while_it_asks() {
     let mut live = Live::ready();
-    assert!(live.data.send("+forever"));
+    assert!(live.data.send("+chunks:4 +hold"));
     live.until("some text has streamed", |thread| {
-        assistant_text(&thread.snapshot()).contains("tick 3")
+        assistant_text(&thread.snapshot()).contains("chunk 3")
     });
     assert!(live.data.on_escape());
     let cancelled = EntrySnapshot::TurnEnd(StopReason::Cancelled);
@@ -216,20 +200,18 @@ fn a_turn_is_cancelled_while_it_streams_and_while_it_asks() {
 }
 
 #[test]
-fn a_prompt_error_leaves_the_thread_usable() {
+fn a_failed_turn_leaves_the_thread_usable() {
     let mut live = Live::ready();
-    let snapshot = live.turn("+chunks:1 +error");
+    let snapshot = live.turn("+chunks:1 +fail");
     let Some(EntrySnapshot::Error(message)) = snapshot.last() else {
         panic!("not an error: {snapshot:#?}");
     };
-    assert!(message.contains("scripted failure"), "{message}");
-    let snapshot = live.turn("+stop:max_tokens");
-    let marker = EntrySnapshot::TurnEnd(StopReason::MaxTokens);
-    assert_eq!(snapshot.last(), Some(&marker));
+    assert!(message.contains("Claude is overloaded"), "{message}");
+    assert!(assistant_text(&live.turn("go on")).ends_with("You said: go on"));
 }
 
 #[test]
-fn an_agent_has_several_threads() {
+fn a_bridge_has_several_threads() {
     let mut live = Live::ready();
     live.turn("the first");
     let first = live.thread();
@@ -239,28 +221,23 @@ fn an_agent_has_several_threads() {
     assert_ne!(live.thread().id.get(), first.id.get());
 
     let cwd = std::env::temp_dir();
-    live.data.list_threads(&cwd, false);
-    assert_eq!(live.data.threads_of(&cwd).len(), 2);
-    live.data.open_thread(&cwd, &first.id.get().unwrap());
+    let data = live.data.clone();
+    data.list_threads(&cwd, false);
+    live.until("they are listed", |_| data.threads_of(&cwd).len() == 2);
+    data.open_thread(&cwd, &first.id.get().unwrap());
     assert_eq!(live.turn("and more").len(), 4);
 }
 
 #[test]
-fn an_agent_that_crashes_forgets_its_threads_and_a_new_one_starts_it_again() {
+fn a_bridge_that_crashes_ends_its_threads_and_a_new_one_starts_it_again() {
     let mut live = Live::ready();
-    assert!(live.data.send("+chunks:2 +crash"));
-    live.until("the agent has exited", |thread| {
+    assert!(live.data.send("+chunks:2 +exit:3"));
+    live.until("the bridge has ended", |thread| {
         matches!(thread.phase.get(), ThreadPhase::Lost { .. })
     });
     let snapshot = live.thread().snapshot();
     assert_eq!(assistant_text(&snapshot), "chunk 0chunk 1");
     assert!(matches!(snapshot[2], EntrySnapshot::Error(_)));
-
-    let snapshot = live.turn("anyone there?");
-    let Some(EntrySnapshot::Error(message)) = snapshot.last() else {
-        panic!("not an error: {snapshot:#?}");
-    };
-    assert!(message.contains("does not remember"), "{message}");
 
     live.data.new_thread();
     let snapshot = live.turn("+chunks:1");
@@ -268,10 +245,10 @@ fn an_agent_that_crashes_forgets_its_threads_and_a_new_one_starts_it_again() {
 }
 
 #[test]
-fn an_agent_that_cannot_be_started_fails_the_thread() {
+fn a_bridge_that_cannot_be_started_fails_the_thread() {
     let commands = [
-        AgentCommand::new("/nonexistent/agent_ui-no-such-agent"),
-        fake_agent().args(["--on-start", "+exit:7"]),
+        Command::new("/nonexistent/agent_ui-no-such-bridge"),
+        fake_bridge().args(["--exit", "7"]),
     ];
     for command in commands {
         let mut live = Live::new(command);

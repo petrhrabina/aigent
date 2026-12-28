@@ -7,8 +7,8 @@ use std::{
 };
 
 use crate::compose::Draft;
-use acp::SessionId;
 use bridge::agent::{Choice, Configure, Options, ProfileList, UsageWindow};
+use bridge::session::SessionId;
 use floem::reactive::{RwSignal, Scope, SignalGet, SignalWith};
 
 /// How often the use of the account is asked for without a turn: other programs use it too.

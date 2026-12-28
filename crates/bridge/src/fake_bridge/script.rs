@@ -12,6 +12,7 @@
 //! | `+tool_fail` | one that fails |
 //! | `+read:NAME` | a file that is read |
 //! | `+edit:FILE` | puts another first line into the file in the folder of the thread |
+//! | `+write:FILE` | writes [`WRITTEN_TEXT`] to the file in the folder of the thread |
 //! | `+todo` | a plan of three entries |
 //! | `+permission` | asks whether a command may run, and says `answer: ` and the option |
 //! | `+permission:subagent` | the same of a tool call in a subagent |
@@ -47,6 +48,9 @@ use super::output::write;
 
 /// How often a turn that waits looks whether it may go on.
 const LOOK: Duration = Duration::from_millis(10);
+
+/// What `+write` writes.
+pub const WRITTEN_TEXT: &str = "written by the agent\n";
 
 /// What is in the file.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -654,6 +658,7 @@ impl Turn<'_> {
             }
             "hold" => self.wait(|| false),
             "edit" => self.edit(&self.file(value)),
+            "write" => self.write(&self.file(value)),
             "until" => {
                 let file = self.file(value);
                 self.wait(|| file.exists());
@@ -689,6 +694,24 @@ impl Turn<'_> {
         self.tell(json!({
             "sessionUpdate": "tool_call_update", "toolCallId": id,
             "status": "completed", "locations": [{"path": file, "line": 1}],
+        }));
+    }
+
+    fn write(&self, file: &Path) {
+        let id = self.call_id();
+        let old = std::fs::read_to_string(file).ok();
+        std::fs::write(file, WRITTEN_TEXT).expect("the file to write");
+        self.tell(json!({
+            "sessionUpdate": "tool_call", "toolCallId": id,
+            "title": format!("Write {}", file.display()), "kind": "edit",
+            "status": "in_progress", "_meta": {"toolName": "Write"},
+            "locations": [{"path": file}], "content": [
+                {"type": "diff", "path": file, "oldText": old, "newText": WRITTEN_TEXT},
+            ],
+        }));
+        self.tell(json!({
+            "sessionUpdate": "tool_call_update", "toolCallId": id,
+            "status": "completed",
         }));
     }
 

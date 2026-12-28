@@ -1,4 +1,5 @@
-//! The bridge of the workspace: the proxy owns its process, like the agent's.
+//! The bridge of the workspace: the proxy owns its process, like the terminals', so it ends
+//! with them.
 //!
 //! The app sends requests; the first one starts the bridge, and so does the first one after it
 //! ended. [`bridge::Client`] does that on threads of its own and never blocks the dispatcher.
@@ -9,8 +10,6 @@ use std::path::{Path, PathBuf};
 use bridge::{Client, Command, Event, Launch, Program, Request, RpcError};
 use rpc::core::CoreRpcHandler;
 use serde_json::Value;
-
-use crate::agent::{expand_home, home_dir};
 
 /// The bridge of a workspace and the way its events take to the app.
 pub(crate) struct BridgeHost {
@@ -105,6 +104,24 @@ fn launch_here(
     Launch { command, workspace }
 }
 
+/// The home directory of the user the proxy runs as.
+fn home_dir() -> Option<PathBuf> {
+    directories::UserDirs::new().map(|dirs| dirs.home_dir().to_path_buf())
+}
+
+/// `~` and `~/rest` as the home directory and a path in it. Any other path stays as it is: a
+/// bare name is looked up in `PATH` when the program is started.
+fn expand_home(program: &Path, home: Option<&Path>) -> PathBuf {
+    let Some(home) = home else {
+        return program.to_path_buf();
+    };
+    match program.strip_prefix("~") {
+        Ok(rest) if rest.as_os_str().is_empty() => home.to_path_buf(),
+        Ok(rest) => home.join(rest),
+        Err(_) => program.to_path_buf(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -118,8 +135,26 @@ mod tests {
         proxy::{ProxyHandler, ProxyNotification, ProxyRpcHandler},
     };
 
-    use super::launch_here;
+    use super::{expand_home, launch_here};
     use crate::dispatch::Dispatcher;
+
+    #[test]
+    fn a_tilde_in_the_program_is_the_home_directory() {
+        let home = Some(Path::new("/home/me"));
+        let expanded = |program: &str| expand_home(Path::new(program), home);
+        assert_eq!(expanded("~/bin/bun"), PathBuf::from("/home/me/bin/bun"));
+        assert_eq!(expanded("~"), PathBuf::from("/home/me"));
+        // A name is left for the lookup in `PATH`, and so is all that only looks like home.
+        assert_eq!(expanded("bun"), PathBuf::from("bun"));
+        assert_eq!(expanded("/opt/bun"), PathBuf::from("/opt/bun"));
+        assert_eq!(expanded("~other/bun"), PathBuf::from("~other/bun"));
+        assert_eq!(expanded("bin/~/bun"), PathBuf::from("bin/~/bun"));
+        assert_eq!(
+            expand_home(Path::new("~/bun"), None),
+            PathBuf::from("~/bun"),
+            "without a home directory the path is tried as written"
+        );
+    }
 
     #[test]
     fn the_bridge_starts_in_the_workspace_or_at_home() {

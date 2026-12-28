@@ -2,10 +2,13 @@
 
 #![allow(dead_code)]
 
+pub mod live;
+
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
 
 use agent_ui::{AgentStore, Answered, Draft, ThreadBackend};
 use bridge::{Event, Method, Notification, RpcError, agent};
+use floem::reactive::{RwSignal, SignalGet};
 use serde_json::{Value, json};
 
 pub const CWD: &str = "/work/project";
@@ -22,9 +25,15 @@ pub struct Recorder {
     pub windows: RefCell<Option<Vec<agent::UsageWindow>>>,
     /// The accounts whose use was asked for.
     pub used: RefCell<Vec<Option<String>>>,
+    /// Whether there is a bridge; without the signal there is.
+    pub set_up: RefCell<Option<RwSignal<bool>>>,
 }
 
 impl ThreadBackend for Recorder {
+    fn is_set_up(&self) -> bool {
+        self.set_up.borrow().is_none_or(|set_up| set_up.get())
+    }
+
     fn request(&self, method: &'static str, params: Value, done: Answered) {
         let not_found = || RpcError::new(RpcError::METHOD_NOT_FOUND, "not there");
         match method {
@@ -170,11 +179,10 @@ pub fn opened(thread: &str) -> agent::Opened {
     }
 }
 
-pub fn finished(reason: &str) -> acp::PromptResponse {
-    acp::PromptResponse {
+pub fn finished(reason: &str) -> bridge::session::PromptResponse {
+    bridge::session::PromptResponse {
         stop_reason: reason.into(),
         usage: None,
-        meta: None,
     }
 }
 

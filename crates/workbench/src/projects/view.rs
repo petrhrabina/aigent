@@ -167,7 +167,9 @@ pub(crate) fn projects_section<F: Fn() -> bool + 'static>(
 
     {
         let data = section.data.clone();
-        let is_shown = Memo::new(move |_| is_shown());
+        let bridge = agent.bridge.clone();
+        // They are listed also once the bridge is set up.
+        let is_shown = Memo::new(move |_| is_shown() && bridge.is_set_up());
         Effect::new(move |_| {
             if is_shown.get() {
                 Effect::untrack(|| data.list_threads(Some(tab), false));

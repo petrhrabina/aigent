@@ -5,9 +5,8 @@ threads, which run at once. A thread is a session of Claude Code: one that was s
 terminal can be continued here and the other way round.
 
 The panel speaks one protocol, the service `agent` of the [bridge](bridge-protocol.md). The bridge
-is a process that runs the Claude Agent SDK. An agent that speaks the
-[Agent Client Protocol](https://agentclientprotocol.com) (ACP), such as `claude-agent-acp`, is put
-behind the same protocol by an adapter, until the bridge does all it did.
+is a process that runs the Claude Agent SDK. Without one in the settings the panel says how to
+[set it up](#settings).
 
 ## How the pieces connect
 
@@ -37,15 +36,6 @@ sequenceDiagram
     B-->>P: agent/status idle, the answer to agent/prompt
 ```
 
-An ACP agent has a longer way, all of which goes away with it:
-
-| Piece | Crate | Job |
-| --- | --- | --- |
-| The adapter | `agent_ui` (`acp_backend.rs`) | Makes the sessions of the agent look like threads of the bridge. |
-| The messages | `agent` | `AgentRequest` and `AgentEvent`: plain serializable data, carried by `ProxyNotification::AgentRequest` and `CoreNotification::AgentEvent`. |
-| The owner of the agent | `proxy` (`agent.rs`) | `AgentHost`: one `agent::LocalBackend` per workspace. |
-| The protocol | `acp` | The client: sessions, turns, permissions. The bridge uses its types. |
-
 Details worth knowing:
 
 - **The command is a setting, so the app sends it.** The proxy has no settings. It decides two
@@ -63,12 +53,12 @@ Details worth knowing:
 - **The last thread is there again after a restart.** It is offered with its title, and loaded when
   the message gets the focus or by the button Load Thread. Which thread was shown last in a project and
   which ones are unread is stored by Aigent (`AgentThreads`, the file `agent_threads` of the database),
-  for all projects together. The threads of an ACP agent end with it, so nothing is stored of them.
+  for all projects together.
 - **A thread that was opened and not used is closed** when another one is shown, so it leaves no
   process behind.
 - **After the bridge has ended** its threads say so and keep their transcripts. The next message
   starts the bridge, loads the thread and goes on. The history that comes with that is dropped: it is
-  here already. An ACP agent forgets its sessions, so there a new thread is needed.
+  here already.
 - **The processes stop with the workspace.** When the window tab closes, the proxy closes their
   input. One that has not left after a grace period is killed with its process group.
 - **Files the agent changes** are picked up by the file watcher: an open file without unsaved
@@ -169,8 +159,6 @@ Send on the right. A model without efforts has no button for them.
   the thread there. The numbers are asked for when an agent starts, after a turn (once a minute at
   most) and every five minutes, and never when it would start an agent.
 
-An ACP agent has only its modes there, and they cannot be changed.
-
 ## Going back to a message
 
 The pencil on a message puts its text into the input. Enter sends it in place of the old one: the agent
@@ -238,48 +226,23 @@ as the open files, is kept.
 
 ## Settings
 
-```toml
-[agent]
-# What runs the agent: "bridge" or "acp". Empty, the default, is the bridge when bridge.command is
-# set, else the program below.
-backend = ""
-# The ACP agent to start. A name is looked up in PATH; a path may start with ~.
-command = "claude-agent-acp"
-# Its arguments.
-args = []
+The agent runs in the bridge, which is set up in the settings file:
 
-# Environment variables added to those Aigent has.
-[agent.env]
-# KEY = "VALUE"
+```toml
+[bridge]
+command = "bun"
+args = ["~/code/ade/builders/packages/bridge/src/main.ts"]
 ```
 
-The settings of the bridge are in [bridge-protocol.md](bridge-protocol.md). `agent.backend` and
-`agent.command` are also in the Settings tab; `args` and `env` are edited in the settings file. A
-workspace can have its own values in `.lapce/settings.toml`. A change of `backend` takes effect in a
-new window tab, one of the rest the next time the agent is started.
+Until `bridge.command` is set, the panel shows this text with a button that copies it and one that
+opens the settings file. Nothing is started then, and a message that is sent stays in the input.
+Once the file is saved the panel goes on by itself. More about these settings, and about the `PATH`
+of an Aigent started from the macOS Dock, is in [bridge-protocol.md](bridge-protocol.md).
 
-The lookup in `PATH` uses the `PATH` of the proxy's process, changed by `agent.env` if that
-sets it. An Aigent started from the macOS Dock has a short `PATH`: give `agent.command` the full
-path of the program there, or set `PATH` in `agent.env`.
+The settings `[agent]` of older versions are ignored.
 
-## Running against the real adapter
-
-The adapter is built by the sibling project `~/code/ade/claude-acp`, into its `dist-bin`
-folder.
-
-- `task run -- ~/code/some-project` builds and starts Aigent with that folder first in `PATH`,
-  so the default `agent.command` finds the adapter.
-- Or set the command in the settings:
-
-  ```toml
-  [agent]
-  command = "~/code/ade/claude-acp/dist-bin/claude-agent-acp"
-  ```
-
-Then open the panel with "Toggle Agent Focus". The real adapter uses your Claude account and
-its quota. The tests never start it: they run a fake agent (`acp::fake_agent`, built as
-`lapce_fake_agent` by the `test-support` feature of `lapce`) that answers by a script in the
-prompt and talks to no service.
+The real bridge uses your Claude account and its quota. The tests never start it, nor a real agent:
+the fake one (`bridge::fake_bridge`) answers by a script in the prompt and talks to no service.
 
 ## The crate `agent_ui`
 
@@ -300,11 +263,12 @@ views do not know each other, so the parts of the panel can be changed side by s
 | `mention`, `message` | Files named in a text; a text with images. |
 | `setup`, `panel/setup` | What a thread runs with: the choices, what waits for the agent, the accounts and their use. |
 | `question` | What the user picked for the questions of the agent. |
-| `backend`, `acp_backend` | The seam to the bridge, and the ACP agent behind it. |
+| `backend` | The seam to the bridge. |
 
 | View (`view/`) | What it shows |
 | --- | --- |
 | `header`, `thread_menu` | The title, account and state; the list of threads. |
+| `no_bridge` | How to set the bridge up, while there is none. |
 | `banner` | Why the thread cannot be talked to as it is. |
 | `transcript` | The scrolled rows; `item_view` picks the view of a row. |
 | `messages`, `tool_call`, `permission`, `question` | The kinds of entries. |
@@ -347,14 +311,15 @@ to lay out:
 ## Tests
 
 - `cargo test -p agent_ui`: the model (`tests/setup.rs` for what a thread runs with, `tests/compose.rs` for writing) and the views without Aigent. The bridge is a recorder
-  (`tests/common`): the test takes the requests and answers them. `tests/acp_backend.rs` runs the fake
-  ACP agent.
-- `cargo test -p acp -p agent -p bridge`: the clients.
-- `cargo test -p rpc agent`, `cargo test -p proxy --lib agent`, `cargo test -p settings --lib
-  agent`: the messages, the proxy's part and the settings.
+  (`tests/common`): the test takes the requests and answers them. `tests/live.rs` runs the fake
+  bridge as a process.
+- `cargo test -p bridge`: the messages and the client of the bridge.
+- `cargo test -p proxy --lib bridge`, `cargo test -p settings --lib bridge`: the proxy's part and the
+  settings.
 - `cargo test -p lapce --features test-support --test app -- threads_`: threads in the headless app
   over the fake bridge, whose agent does what the prompt says (`bridge::fake_bridge::script`); with
-  `agent_panel`, an ACP agent; with `layout_`, the column. The headless app's clock stands still, so
+  `agent_panel`, one thread, the files it writes and the end of the processes; with `layout_`, the
+  column. The headless app's clock stands still, so
   a test that wants to see text while it streams moves the clock (`advance_clock`).
 
 The tests never start the real bridge or a real agent.

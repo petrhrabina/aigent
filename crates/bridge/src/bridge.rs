@@ -8,8 +8,7 @@
 //!   after it ended. All that happens comes back as [`Event`]s, in order. What the bridge
 //!   asks is an [`Event::Asked`], answered by [`Client::answer`].
 //!
-//! What a thread says and asks has the shape of the Agent Client Protocol, so those types are
-//! the crate `acp`'s.
+//! What a thread says and asks is in [`session`]. It has the shape of the Agent Client Protocol.
 
 pub mod agent;
 mod client;
@@ -20,6 +19,8 @@ pub mod fake_bridge;
 pub mod fake_workflow;
 mod method;
 mod protocol;
+pub mod session;
+mod wire;
 pub mod workflow;
 
 pub use client::{Client, Launch};

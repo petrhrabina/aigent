@@ -1,4 +1,4 @@
-//! The panel's way to the threads: the service `agent` of the bridge, or what looks like it.
+//! The panel's way to the threads: the service `agent` of the bridge.
 //!
 //! The panel speaks the protocol of `docs/bridge-protocol.md` and nothing else. It sends requests
 //! through a [`ThreadBackend`] and is told the rest with [`bridge::Event`]s.
@@ -13,6 +13,12 @@ pub type Answered = Box<dyn FnOnce(Result<Value, RpcError>)>;
 /// Carries the panel's requests to who can do them. Calls must not wait: the panel makes them on
 /// the UI thread.
 pub trait ThreadBackend {
+    /// Whether the settings say how to start the bridge. Without that the panel sends nothing
+    /// that needs an agent and tells the user what to do. Reactive.
+    fn is_set_up(&self) -> bool {
+        true
+    }
+
     /// Sends the request `method` and calls `done` with the answer, exactly once, maybe before
     /// this returns. What was told before the answer has been handled by then.
     fn request(&self, method: &'static str, params: Value, done: Answered);

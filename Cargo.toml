@@ -17,8 +17,6 @@ ignored = ["strum"]
 
 [workspace.dependencies]
 # workspace member crates
-acp             = { path = "crates/acp" }
-agent           = { path = "crates/agent" }
 agent_ui        = { path = "crates/agent_ui" }
 app_types       = { path = "crates/app_types" }
 bridge          = { path = "crates/bridge" }

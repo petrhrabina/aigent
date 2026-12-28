@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use acp::{ContentBlock, ResourceLink};
+use bridge::session::{ContentBlock, ResourceLink};
 use url::Url;
 
 /// A file or a folder named in a text.
@@ -310,7 +310,7 @@ pub(crate) fn short_path(path: &Path, cwd: &Path, is_folder: bool) -> String {
 mod tests {
     use std::path::Path;
 
-    use acp::ContentBlock;
+    use bridge::session::ContentBlock;
 
     use super::{
         Typed, as_written, blocks, from_history, linked, mentioned, short_path,

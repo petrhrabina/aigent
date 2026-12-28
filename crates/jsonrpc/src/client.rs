@@ -4,7 +4,6 @@ use std::{
     collections::HashMap,
     fmt,
     io::{BufReader, Read, Write},
-    marker::PhantomData,
     sync::{
         Arc, Weak,
         atomic::{AtomicBool, Ordering},
@@ -15,7 +14,7 @@ use std::{
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded, unbounded};
 use parking_lot::{Condvar, Mutex};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -49,9 +48,6 @@ pub trait Handler: Send + Sync + 'static {
 
     /// The peer tells something. `params` is `null` when there were none.
     fn notification(&self, method: String, params: Value);
-
-    /// The peer wrote a line to its standard error. It is logged already.
-    fn stderr(&self, _line: String) {}
 
     /// The connection is over, called exactly once. For a process it is the last call:
     /// everything it wrote before it died has been handed over. `status` is `None` for a
@@ -441,8 +437,8 @@ fn reader_loop(shared: Arc<Shared>, reader: Box<dyn Read + Send>, done: Sender<(
     shared.begin_termination();
 }
 
-fn stderr_loop(shared: Arc<Shared>, stderr: Box<dyn Read + Send>, done: Sender<()>) {
-    let Peer { log, noun } = shared.peer;
+fn stderr_loop(peer: Peer, stderr: Box<dyn Read + Send>, done: Sender<()>) {
+    let Peer { log, noun } = peer;
     let mut reader = BufReader::new(stderr);
     let mut buf = Vec::new();
     loop {
@@ -451,15 +447,11 @@ fn stderr_loop(shared: Arc<Shared>, stderr: Box<dyn Read + Send>, done: Sender<(
                 let line = String::from_utf8_lossy(&buf);
                 let line = line.trim_end_matches('\r');
                 tracing::warn!("{log}: {noun} stderr: {line}");
-                shared.handler.stderr(line.to_string());
             }
             Ok(Line::Oversized(len)) => {
                 tracing::warn!(
                     "{log}: {noun} stderr: <line of {len} bytes skipped>"
                 );
-                shared
-                    .handler
-                    .stderr(format!("<line of {len} bytes skipped>"));
             }
             Ok(Line::Eof) => break,
             Err(err) => {
@@ -647,9 +639,8 @@ impl Client {
             spawn_thread(peer, "reader", move || {
                 reader_loop(s, Box::new(pipes.stdout), done)
             })?;
-            let s = shared.clone();
             spawn_thread(peer, "stderr", move || {
-                stderr_loop(s, Box::new(pipes.stderr), done_tx)
+                stderr_loop(peer, Box::new(pipes.stderr), done_tx)
             })?;
             let s = shared.clone();
             let p = process.clone();
@@ -728,43 +719,6 @@ impl Client {
         self.shared().state.lock().closed
     }
 
-    /// Sends a request and returns a handle for its response.
-    ///
-    /// The call itself never fails: errors (including a closed connection)
-    /// are reported by the returned [`PendingResponse`], as `E`.
-    pub fn request<P, R, E>(&self, method: &str, params: &P) -> PendingResponse<R, E>
-    where
-        P: Serialize + ?Sized,
-    {
-        let (sender, receiver) = bounded(1);
-        let peer = self.shared().peer;
-        let answer = move |result| {
-            if sender.send(result).is_err() {
-                // The caller dropped its `PendingResponse`: it does not
-                // want the result, so there is nobody to tell.
-                tracing::debug!("{peer}: response arrived for a dropped handle");
-            }
-        };
-        match serde_json::to_value(params) {
-            Ok(params) => {
-                let late = answer.clone();
-                if self.request_with(method, params, answer).is_err() {
-                    late(Err(RpcError::connection_closed(peer)));
-                }
-            }
-            Err(err) => answer(Err(RpcError::new(
-                RpcError::INVALID_MESSAGE,
-                format!("could not serialise parameters of `{method}`: {err}"),
-            ))),
-        }
-        PendingResponse {
-            receiver,
-            peer,
-            method: method.to_string(),
-            marker: PhantomData,
-        }
-    }
-
     /// Sends a request and calls `done` with the answer, on the thread that reads, or with
     /// an error when the connection ends first. `done` must not wait.
     ///
@@ -776,26 +730,6 @@ impl Client {
         done: impl FnOnce(Result<Value, RpcError>) + Send + 'static,
     ) -> Result<(), Error> {
         self.shared().start_request(method, params, Box::new(done))
-    }
-
-    /// Sends a notification.
-    pub fn notify<P>(&self, method: &str, params: &P) -> Result<(), Error>
-    where
-        P: Serialize + ?Sized,
-    {
-        let params =
-            serde_json::to_value(params).map_err(|source| Error::Serialize {
-                method: method.to_string(),
-                source,
-            })?;
-        let state = self.shared().state.lock();
-        if state.closed {
-            return Err(Error::Closed);
-        }
-        self.shared().send_line(
-            &json!({"jsonrpc": "2.0", "method": method, "params": params}),
-        );
-        Ok(())
     }
 
     /// Ends the connection: closes the peer's stdin so it can exit cleanly,
@@ -820,80 +754,5 @@ impl Client {
             }
         }
         true
-    }
-}
-
-/// The response to a request that is on its way.
-///
-/// Dropping the handle is fine; the response is then discarded.
-#[must_use = "the request has been sent; wait for the response or drop it explicitly"]
-pub struct PendingResponse<R, E = Error> {
-    receiver: Receiver<Result<Value, RpcError>>,
-    peer: Peer,
-    method: String,
-    marker: PhantomData<fn() -> (R, E)>,
-}
-
-impl<R, E> fmt::Debug for PendingResponse<R, E> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PendingResponse")
-            .field("method", &self.method)
-            .finish()
-    }
-}
-
-impl<R: DeserializeOwned, E: From<Error>> PendingResponse<R, E> {
-    /// Blocks until the peer answers or the connection ends. Never hangs on
-    /// a dead peer: a closed connection yields [`Error::Closed`].
-    pub fn wait(self) -> Result<R, E> {
-        let result = match self.receiver.recv() {
-            Ok(result) => result,
-            // The sender lives in the pending map until it is resolved, so
-            // this only happens if the connection state was torn down.
-            Err(_) => Err(RpcError::connection_closed(self.peer)),
-        };
-        self.decode(result)
-    }
-
-    /// Like [`PendingResponse::wait`], giving up with [`Error::Timeout`]
-    /// after `timeout`. A response that arrives later is discarded.
-    pub fn wait_timeout(self, timeout: Duration) -> Result<R, E> {
-        let result = match self.receiver.recv_timeout(timeout) {
-            Ok(result) => result,
-            Err(RecvTimeoutError::Timeout) => {
-                return Err(E::from(Error::Timeout {
-                    method: self.method,
-                }));
-            }
-            Err(RecvTimeoutError::Disconnected) => {
-                Err(RpcError::connection_closed(self.peer))
-            }
-        };
-        self.decode(result)
-    }
-
-    fn decode(self, result: Result<Value, RpcError>) -> Result<R, E> {
-        let value = result.map_err(Error::from)?;
-        // Peers answer methods without a result with `null` or `{}`.
-        R::deserialize(&value).map_err(|source| {
-            E::from(Error::InvalidResponse {
-                method: self.method,
-                source,
-            })
-        })
-    }
-}
-
-impl<R, E> PendingResponse<R, E> {
-    /// The name of the method that was called.
-    pub fn method(&self) -> &str {
-        &self.method
-    }
-
-    /// Converts the handle into the underlying channel, for use in a
-    /// `crossbeam_channel::select!`. It yields exactly one message: the raw
-    /// JSON result or the error.
-    pub fn into_receiver(self) -> Receiver<Result<Value, RpcError>> {
-        self.receiver
     }
 }

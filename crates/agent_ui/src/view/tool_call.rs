@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use acp::{ToolCall, ToolCallContent, ToolCallStatus, ToolKind};
+use bridge::session::{ToolCall, ToolCallContent, ToolCallStatus, ToolKind};
 use floem::{
     AnyView, IntoView, ParentView,
     accesskit::Role,
@@ -398,10 +398,6 @@ fn other_details(
             }
             // They are shown by file.
             ToolCallContent::Diff(_) => {}
-            ToolCallContent::Terminal(terminal) => views.push(
-                dim_label(format!("Terminal {}", terminal.terminal_id), &cx.theme)
-                    .into_any(),
-            ),
             ToolCallContent::Unknown(value) => {
                 tracing::debug!(
                     "agent_ui: not showing unknown tool call content {:?}",

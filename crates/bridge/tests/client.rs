@@ -185,7 +185,7 @@ fn turn(bridge: &Bridge, id: u64, thread: &str, text: &str) -> Vec<Event> {
         id,
         &agent::Prompt {
             thread: thread.into(),
-            content: vec![acp::ContentBlock::text(text)],
+            content: vec![bridge::session::ContentBlock::text(text)],
         },
     );
     let mut events = Vec::new();

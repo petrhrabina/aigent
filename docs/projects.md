@@ -85,8 +85,7 @@ included. A click shows Source Control. A file that was only moved counts for no
   bridge lists.
 - **Nothing is polled.** The threads are listed once, when the section is shown first, and by Refresh.
   After that the bridges tell what changes.
-- An agent that speaks the Agent Client Protocol knows only its own threads. With one, only projects
-  that run have threads here.
+- Without a bridge in the settings no threads are listed. They are once it is there.
 - The list, its order, what is folded and the height of the section are in the file `projects` of the
   database, for all windows.
 

@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-use acp::{ContentBlock, PermissionOptionId, SessionId};
+use bridge::session::{ContentBlock, PermissionOptionId, SessionId};
 use bridge::{
     Ask, Event, Notification, RpcError,
     agent::{
@@ -535,6 +535,15 @@ impl AgentPanelData {
 
     // -- the thread that is shown --------------------------------------------
 
+    /// Whether the settings say how to start the bridge. Reactive.
+    pub(crate) fn is_set_up(&self) -> bool {
+        self.backend.is_set_up()
+    }
+
+    fn can_start(&self) -> bool {
+        Effect::untrack(|| self.is_set_up())
+    }
+
     /// Makes the shown thread ready to be talked to, if it is not: starts the bridge and the
     /// agent, or reads the history of a stored thread.
     pub fn start(&self) {
@@ -554,6 +563,9 @@ impl AgentPanelData {
     }
 
     fn ensure_open(&self, thread: &ThreadData) {
+        if !self.can_start() {
+            return;
+        }
         if matches!(
             thread.phase.get_untracked(),
             ThreadPhase::Opening | ThreadPhase::Open
@@ -629,7 +641,7 @@ impl AgentPanelData {
     }
 
     /// Sends `text` as the next message of the shown thread, which is opened for it if it is
-    /// not open. Returns `false`, doing nothing, when the text is blank or a turn runs.
+    /// not open. Returns `false`, doing nothing, when the text is blank, a turn runs or there is no bridge.
     pub fn send(&self, text: &str) -> bool {
         let message = Message {
             text: text.to_string(),
@@ -861,7 +873,7 @@ impl AgentPanelData {
     /// Answers that the user does not decide about the permission `id`, which ends the turn.
     pub(crate) fn dismiss_permission(&self, id: u64) {
         if self.all().iter().any(|thread| thread.withdraw(id)) {
-            let outcome = acp::PermissionOutcome::Cancelled;
+            let outcome = bridge::session::PermissionOutcome::Cancelled;
             answer::<Permission>(&*self.backend, id, &outcome);
         }
     }
@@ -954,7 +966,7 @@ impl AgentPanelData {
                 }
                 // Nobody will ever answer it: do not leave the agent waiting.
                 (None, Ask::Permission(_)) => {
-                    let outcome = acp::PermissionOutcome::Cancelled;
+                    let outcome = bridge::session::PermissionOutcome::Cancelled;
                     answer::<Permission>(&*self.backend, id, &outcome);
                 }
                 (None, Ask::Question(_)) => {

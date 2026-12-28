@@ -1,16 +1,13 @@
 //! The Agent panel of a window tab: the chat with the coding agent of the workspace.
 //!
 //! The model and the views are the crate `agent_ui`'s. Here they are joined to the app: the
-//! model's requests go to the bridge, or to an agent that speaks the Agent Client Protocol,
-//! whose processes are the proxy's, and the proxy's notifications feed the model; the message is written in one of the app's editors, whose
-//! keys take the app's way through [`KeyPressFocus`].
+//! model's requests go to the bridge, whose process is the proxy's, and the proxy's
+//! notifications feed the model; the message is written in one of the app's editors, whose keys
+//! take the app's way through [`KeyPressFocus`].
 
 use std::{cell::Cell, ops::Range, path::PathBuf, rc::Rc};
 
-use agent_ui::{
-    AcpBackend, AgentBackend, AgentEvent, AgentPanelData, AgentPanelOptions,
-    AgentRequest, ThreadBackend, Threads,
-};
+use agent_ui::{AgentPanelData, AgentPanelOptions, Threads};
 use app_types::{
     session::{AgentThreadsChange, LastThread},
     workspace::project_folder,
@@ -21,7 +18,7 @@ use common::CommonData;
 use db::{LapceDb, stored};
 use editor::{EditorData, editors::Editors};
 use floem::{
-    reactive::{Scope, SignalGet, SignalUpdate, SignalWith},
+    reactive::{Effect, Scope, SignalGet, SignalUpdate, SignalWith},
     ui_events::keyboard::Modifiers,
     views::editor::core::cursor::CursorAffinity,
 };
@@ -48,9 +45,7 @@ pub struct AgentData {
     pub editor: EditorData,
     /// The editor of another title of a thread.
     pub(crate) title_editor: EditorData,
-    /// The agent, when it is one that speaks the Agent Client Protocol.
-    acp: Option<AcpBackend>,
-    bridge: BridgeData,
+    pub(crate) bridge: BridgeData,
     /// The folder of the project.
     pub(crate) folder: PathBuf,
     /// What the parts of the window tab share.
@@ -68,20 +63,6 @@ impl AgentData {
     ) -> Self {
         let editor = editors.make_local(cx, common.clone());
         let title_editor = editors.make_local(cx, common.clone());
-        let proxy = common.proxy.clone();
-        let config = common.config;
-        // The command is a setting, so it is read here and goes with the start: the proxy,
-        // which may run on another machine, has no settings.
-        let agent: Rc<dyn AgentBackend> = Rc::new(move |request: AgentRequest| {
-            let request = match request {
-                AgentRequest::Start(start) => {
-                    let command = config.get_untracked().agent.agent_command();
-                    AgentRequest::Start(start.with_command(command))
-                }
-                other => other,
-            };
-            proxy.agent_request(request);
-        });
         // A thread belongs to the project whose path it has, letter by letter, so it is written
         // one way: without a slash at the end.
         let folder = common
@@ -91,42 +72,27 @@ impl AgentData {
             .or_else(std::env::home_dir)
             .unwrap_or_else(|| PathBuf::from("/"));
         let folder = project_folder(&folder);
-        let uses_bridge = {
-            let config = config.get_untracked();
-            let is_set_up = config.bridge.bridge_command().is_some();
-            config.agent.uses_bridge(is_set_up)
-        };
-        let acp = (!uses_bridge).then(|| AcpBackend::new(agent, folder.clone()));
-        let backend: Rc<dyn ThreadBackend> = match &acp {
-            Some(acp) => Rc::new(acp.clone()),
-            None => Rc::new(bridge.clone()),
-        };
         let options = AgentPanelOptions {
             threads: Some(threads),
             store: Some(Rc::new(Store::new(common.workspace.clone()))),
             ..AgentPanelOptions::new(&folder)
         };
-        let panel = AgentPanelData::new(cx, backend, options);
-        // The sessions of an ACP agent end with it.
-        if uses_bridge {
-            keep_between_sessions(cx, &panel, folder.clone());
-        }
+        let panel = AgentPanelData::new(cx, Rc::new(bridge.clone()), options);
+        keep_between_sessions(cx, &panel, folder.clone());
         panel.set_files(list_files(&common));
         Self {
             panel,
             folder,
             editor,
             title_editor,
-            acp,
             bridge: bridge.clone(),
             common,
         }
     }
 
-    /// Whether the threads are the bridge's, which knows those of every project. An agent that
-    /// speaks the Agent Client Protocol knows only its own.
-    pub(crate) fn uses_bridge(&self) -> bool {
-        self.acp.is_none()
+    /// Whether there is a bridge, which knows the threads of every project.
+    pub(crate) fn has_bridge(&self) -> bool {
+        Effect::untrack(|| self.bridge.is_set_up())
     }
 
     /// Whether the bridge runs, see [`BridgeData::runs`].
@@ -143,18 +109,9 @@ impl AgentData {
         }
     }
 
-    /// Applies what an agent that speaks the Agent Client Protocol did, as the proxy tells it.
-    pub(crate) fn acp_event(&self, event: AgentEvent) {
-        if let Some(acp) = &self.acp {
-            acp.handle_event(event, &self.panel);
-        }
-    }
-
     /// Applies what the bridge told or asked, as the proxy tells it.
     pub(crate) fn bridge_event(&self, event: Event) {
-        if self.acp.is_none() {
-            self.panel.handle_event(event);
-        }
+        self.panel.handle_event(event);
     }
 
     /// Starts a new conversation with an empty transcript.

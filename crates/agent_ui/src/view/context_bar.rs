@@ -1,6 +1,6 @@
 //! How much of the context window the thread uses, as a thin bar above the message.
 
-use acp::UsageUpdate;
+use bridge::session::UsageUpdate;
 use floem::{
     IntoView, ParentView,
     accesskit::Role,
@@ -99,7 +99,7 @@ pub(crate) fn context_bar(cx: &Cx) -> impl IntoView + use<> {
 
 #[cfg(test)]
 mod tests {
-    use acp::UsageUpdate;
+    use bridge::session::UsageUpdate;
 
     use super::{color, percent, text};
     use crate::theme::AgentTheme;

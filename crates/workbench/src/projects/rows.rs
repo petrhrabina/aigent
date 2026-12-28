@@ -5,9 +5,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use acp::SessionId;
 use agent_ui::{ProjectThreads, ThreadInfo, ThreadState};
 use app_types::session::ProjectInfo;
+use bridge::session::SessionId;
 
 /// How many threads of a project are shown until the user asks for more.
 pub(crate) const SHOWN: usize = 5;

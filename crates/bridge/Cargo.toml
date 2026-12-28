@@ -18,7 +18,6 @@ doctest = false
 test-support = []
 
 [dependencies]
-acp               = { workspace = true }
 crossbeam-channel = { workspace = true }
 jsonrpc           = { workspace = true }
 parking_lot       = { workspace = true }

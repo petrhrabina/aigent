@@ -8,6 +8,7 @@
 //! |---|---|---|
 //! | whole panel | `Group` | `Agent Panel` |
 //! | state of the thread | `Label` (value) | `Not started`, `Not loaded`, `Starting…`, `Ready`, `Working…`, `Waiting for you`, `Stopping…`, `Failed`, `Stopped` |
+//! | what to do without a bridge | `Group` | `No Bridge`, with the buttons `Copy Bridge Settings` and `Open Settings File` |
 //! | context usage | `ProgressIndicator` | for example `Context: 12,000 / 200,000 tokens (6%)` |
 //! | use of the account | `ProgressIndicator` | for example `Weekly limit: 72%, resets in 18h31m` |
 //! | what the thread runs with | `Button` | `Mode: Ask`, `Model: Opus`, `Effort: High` |
@@ -38,7 +39,7 @@
 //!
 //! # The modules
 //!
-//! `header`, `banner`, `transcript`, `thread_menu`, `bars`, `edit_bar` and `input_area` are the parts
+//! `header`, `no_bridge`, `banner`, `transcript`, `thread_menu`, `bars`, `edit_bar` and `input_area` are the parts
 //! from top to bottom, `picker` is shown over the transcript, and each kind of entry has its module.
 //! None of them knows another one; what they share is in `context`
 //! and `parts`.
@@ -57,6 +58,7 @@ mod icons;
 mod images;
 mod input_area;
 mod messages;
+mod no_bridge;
 mod output;
 mod parts;
 mod permission;
@@ -83,8 +85,8 @@ use floem::{
 };
 
 pub use self::context::{
-    AgentPanelConfig, CopyText, HighlightCode, MarkdownArgs, MarkdownRenderer,
-    MessageKind, OpenDiff, OpenPath,
+    AgentPanelConfig, BridgeHelp, CopyText, HighlightCode, MarkdownArgs,
+    MarkdownRenderer, MessageKind, OpenDiff, OpenPath,
 };
 pub use self::thread_menu::thread_age;
 use self::{
@@ -95,6 +97,7 @@ use self::{
     edit_bar::edit_bar,
     header::header,
     input_area::input_area,
+    no_bridge::no_bridge,
     picker::picker,
     suggestions::suggestions,
     thread_menu::thread_menu,
@@ -116,6 +119,7 @@ pub fn agent_panel(data: AgentPanelData, config: AgentPanelConfig) -> impl IntoV
         open_diff,
         highlight,
         copy,
+        bridge_help,
     } = config;
     let input = input.unwrap_or_else(|| default_input(&data, theme.clone()));
     data.set_input(input.clone());
@@ -152,6 +156,7 @@ pub fn agent_panel(data: AgentPanelData, config: AgentPanelConfig) -> impl IntoV
     Stack::vertical()
         .children((
             header(&cx),
+            no_bridge(&cx, bridge_help),
             banner(&cx),
             content,
             bars(&cx),

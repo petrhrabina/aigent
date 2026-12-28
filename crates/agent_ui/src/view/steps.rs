@@ -1,6 +1,6 @@
 //! The rows that stand for more entries: the steps of a finished turn, and neighbouring reads.
 
-use acp::ToolKind;
+use bridge::session::ToolKind;
 use floem::{
     AnyView, IntoView, ParentView,
     accesskit::Role,
@@ -170,7 +170,7 @@ pub(crate) fn group_view(
 
 #[cfg(test)]
 mod tests {
-    use acp::ToolKind;
+    use bridge::session::ToolKind;
 
     use super::group_name;
 

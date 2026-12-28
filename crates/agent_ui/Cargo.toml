@@ -11,13 +11,11 @@ path    = "src/agent_ui.rs"
 doctest = false
 
 [features]
-# Builds the `agent_ui_fake_agent` binary (the scriptable fake agent of the
-# `acp` crate) that this crate's tests talk to. Never enabled in normal builds.
-test-support = ["acp/test-support", "agent/test-support"]
+# Builds the `agent_ui_fake_bridge` binary (the fake bridge of the `bridge` crate) that this
+# crate's tests talk to. Never enabled in normal builds.
+test-support = ["bridge/test-support"]
 
 [dependencies]
-acp               = { workspace = true }
-agent             = { workspace = true }
 base64            = { version = "0.21.7" }
 bridge            = { workspace = true }
 chrono            = { workspace = true }
@@ -31,12 +29,12 @@ url               = { workspace = true }
 
 [dev-dependencies]
 # Turns `test-support` on for this crate's own tests and examples, so that a
-# plain `cargo test -p agent_ui` builds the fake agent binary too.
+# plain `cargo test -p agent_ui` builds the fake bridge too.
 agent_ui           = { path = ".", features = ["test-support"] }
 tracing-subscriber = { workspace = true }
 crossbeam-channel = { workspace = true }
 
 [[bin]]
-name              = "agent_ui_fake_agent"
-path              = "src/bin/agent_ui_fake_agent.rs"
+name              = "agent_ui_fake_bridge"
+path              = "src/bin/agent_ui_fake_bridge.rs"
 required-features = ["test-support"]

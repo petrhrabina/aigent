@@ -33,8 +33,8 @@ use common::CommonData;
 use editor::{editors::Editors, text_input::TextInputBuilder};
 use keypress::KeyPressFocus;
 use settings::{
-    DropdownInfo, LapceConfig, agent::AgentConfig, bridge::BridgeConfig,
-    color::LapceColor, core::CoreConfig, editor::EditorConfig, icon::LapceIcons,
+    DropdownInfo, LapceConfig, bridge::BridgeConfig, color::LapceColor,
+    core::CoreConfig, editor::EditorConfig, icon::LapceIcons,
     terminal::TerminalConfig, ui::UIConfig,
 };
 use ui::{
@@ -178,12 +178,6 @@ impl SettingsData {
                     &TerminalConfig::FIELDS[..],
                     &TerminalConfig::DESCS[..],
                     into_settings_map(&config.terminal),
-                ),
-                (
-                    "Agent",
-                    &AgentConfig::FIELDS[..],
-                    &AgentConfig::DESCS[..],
-                    into_settings_map(&config.agent),
                 ),
                 (
                     "Bridge",
