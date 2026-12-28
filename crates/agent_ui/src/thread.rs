@@ -368,9 +368,9 @@ impl ThreadData {
                 }
                 self.end_turn();
                 self.unsent.held.set(true);
-                self.phase.set(ThreadPhase::Failed {
-                    message: reason(&err),
-                });
+                let message = reason(&err);
+                tracing::warn!(target: "aigent::shown", title = "Agent", "{message}");
+                self.phase.set(ThreadPhase::Failed { message });
                 None
             }
         }
@@ -430,6 +430,7 @@ impl ThreadData {
 
     /// Tells in the transcript that something the user wanted was not done.
     pub(crate) fn failed(&self, message: String) {
+        tracing::warn!(target: "aigent::shown", title = "Agent", "{message}");
         self.log.push(EntryKind::Error(message));
     }
 

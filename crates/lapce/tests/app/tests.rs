@@ -343,6 +343,22 @@ pub const ALL: &[Test] = &[
         crate::servers::a_state_that_is_a_warning_is_no_error,
     ),
     Test::headless_only(
+        "errors_an_error_the_user_sees_tells_what_there_was",
+        crate::errors::an_error_the_user_sees_tells_what_there_was,
+    ),
+    Test::headless_only(
+        "errors_an_error_in_the_log_is_told_once_while_it_repeats",
+        crate::errors::an_error_in_the_log_is_told_once_while_it_repeats,
+    ),
+    Test::headless_only(
+        "errors_an_agent_that_does_not_start_is_an_error",
+        crate::errors::an_agent_that_does_not_start_is_an_error,
+    ),
+    Test::headless_only(
+        "errors_the_journal_is_opened_by_a_command",
+        crate::errors::the_journal_is_opened_by_a_command,
+    ),
+    Test::headless_only(
         "layout_the_agent_is_hidden_by_what_shows_it",
         crate::toggles::the_agent_is_hidden_by_what_shows_it,
     ),
@@ -15898,6 +15914,11 @@ fn a_panic_of_a_normally_started_lapce_leaves_its_backtrace() {
     let (version, target) = (language::meta::VERSION, language::meta::TARGET);
     assert_eq!(build, format!("Aigent {version} for {target}"));
     let file = lapce.files()[0].display().to_string();
+    let errors = crate::errors::journal(lapce.profile.path());
+    let panics: Vec<_> = errors.iter().filter(|it| it["kind"] == "panic").collect();
+    assert_eq!(panics.len(), 1, "{errors:?}");
+    let message = panics[0]["message"].as_str().unwrap();
+    assert!(message.contains("a test's panic") && message.contains(&file));
     assert!(notice.contains("a test's panic"), "{notice}");
     assert!(notice.contains(&file), "{notice}");
     assert!(!notice.contains("closed"), "{notice}");

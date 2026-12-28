@@ -3,6 +3,7 @@ use tracing::level_filters::LevelFilter;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{filter::Targets, reload::Handle};
 
+use super::errors;
 use crate::tracing::*;
 
 #[inline(always)]
@@ -39,7 +40,9 @@ pub(crate) fn logging() -> (Handle<Targets>, Option<WorkerGuard>) {
             Default::default()
         });
 
-    let registry = tracing_subscriber::registry();
+    let registry = tracing_subscriber::registry().with(
+        errors::Journal::start().with_filter(errors::targets(DEBUG_LOGGED_CRATES)),
+    );
     if let Some(log_file) = log_file {
         let file_layer = tracing_subscriber::fmt::subscriber()
             .with_ansi(false)

@@ -6,6 +6,7 @@
 - Příkazy vypíše `task`, aplikaci spustí `task run`.
 - Uživatel vidí jméno Aigent. V kódu zůstává Lapce: crate `lapce`, typy `Lapce…`, proměnné `LAPCE_*`, klíče barev `lapce.*`, složka `.lapce` v projektu a rozhraní pluginů.
 - Kód a komentáře piš anglicky.
+- Chyby za běhu jsou v deníku JSONL se stavem oken a posledními akcemi, vypíše je `task errors`. Popis: [docs/errors.md](docs/errors.md).
 - Chybu nejdřív potvrď testem, který kvůli ní padá, a teprve pak oprav kód. V PR napiš, který test to je.
 - UI test selže, když aplikace zaloguje ERROR, který test neočekává. Chyby nezamlčuj, loguj je.
 - Každé tlačítko má tooltip, který řekne, co udělá: `.does(…)`. Hlídá to `task lint:structure`.

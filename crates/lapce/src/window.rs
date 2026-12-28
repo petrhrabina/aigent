@@ -20,7 +20,7 @@ use floem::{
 };
 
 use crate::{
-    app::AppCommand,
+    app::{AppCommand, state::of_tab},
     command::{InternalCommand, WindowCommand},
     config::LapceConfig,
     db::{LapceDb, LapceDbExt},
@@ -389,6 +389,7 @@ impl WindowData {
     }
 
     pub fn run_window_command(&self, cmd: WindowCommand) {
+        tracing::debug!(target: "aigent::action", "{}", cmd.told());
         match cmd {
             WindowCommand::SetWorkspace { workspace } => {
                 save_as_recent(&workspace);
@@ -505,6 +506,21 @@ impl WindowData {
         } else {
             false
         }
+    }
+
+    /// The window for the journal of errors. Call it where nothing is tracked.
+    pub(crate) fn state(&self) -> serde_json::Value {
+        let info = self.info();
+        let tabs = self.window_tabs.get();
+        let tabs = tabs.iter().map(|(_, tab)| of_tab(tab));
+        serde_json::json!({
+            "id": format!("{:?}", self.window_id),
+            "size": info.size,
+            "position": info.pos,
+            "has_focus": self.focused.get(),
+            "active_tab": info.tabs.active_tab,
+            "tabs": tabs.collect::<Vec<_>>(),
+        })
     }
 
     pub fn info(&self) -> WindowInfo {

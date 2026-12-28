@@ -132,10 +132,12 @@ use crate::{
 const DEFAULT_WINDOW_SIZE: Size = Size::new(1280.0, 800.0);
 
 pub mod crash;
+mod errors;
 mod grammars;
 #[cfg(test)]
 mod layering;
 pub(crate) mod logging;
+pub(crate) mod state;
 
 #[derive(Parser)]
 #[clap(name = "Aigent")]
@@ -206,6 +208,13 @@ pub struct AppData {
     pub projects: ProjectsData,
 }
 
+/// The views under the pointer by their names, the innermost first.
+fn pressed_on(cx: &floem::event::EventCx) -> String {
+    let path = cx.hit_path.iter().flat_map(|path| path.iter().rev());
+    let names = path.map(|id| id.owning_id().debug_name()).take(6);
+    names.collect::<Vec<_>>().join(" < ")
+}
+
 fn is_tab(event: &KeyboardEvent) -> bool {
     event.key == Key::Named(NamedKey::Tab)
         && (event.modifiers - Modifiers::SHIFT).is_empty()
@@ -219,6 +228,18 @@ fn clicks(event: &KeyboardEvent) -> bool {
 }
 
 impl AppData {
+    /// The windows for the journal of errors. Nothing is tracked.
+    fn state(&self) -> serde_json::Value {
+        Effect::untrack(|| {
+            let windows = self.windows.get();
+            serde_json::json!({
+                "windows": windows.values().map(WindowData::state).collect::<Vec<_>>(),
+                "colour_theme": self.config.get().core.color_theme,
+                "scale": self.window_scale.get(),
+            })
+        })
+    }
+
     pub fn reload_config(&self) {
         let config =
             LapceConfig::load(&LapceWorkspace::default(), &[], &self.plugin_paths);
@@ -274,6 +295,23 @@ impl AppData {
             plugin_paths,
             projects: ProjectsData::new(scope),
         };
+        {
+            let app_data = app_data.clone();
+            let (ask, asked) = channel::<std::sync::mpsc::SyncSender<_>>();
+            errors::ask_with(move |answer| {
+                // The windows are gone when it fails, and so nobody answers.
+                let _ = ask.send(answer);
+            });
+            let asked = ChannelSignal::new(asked);
+            scope.enter(|| {
+                Effect::new(move |_| {
+                    if let Some(answer) = asked.get() {
+                        // It may have waited long enough.
+                        let _ = answer.send(app_data.state());
+                    }
+                });
+            });
+        }
         let app = app_data.create_windows(app, db.clone(), paths);
         {
             let app_data = app_data.clone();
@@ -760,6 +798,21 @@ impl AppData {
         let complete_window_data = window_data.clone();
 
         tip::with_tips(view)
+            .on_event_with_config(
+                listener::PointerDown,
+                EventCallbackConfig {
+                    phases: Phases::CAPTURE | Phases::TARGET,
+                },
+                |cx, pressed| {
+                    tracing::debug!(
+                        target: errors::ACTION,
+                        "press on {} at {:?}",
+                        pressed_on(cx),
+                        pressed.state.logical_point()
+                    );
+                    EventPropagation::Continue
+                },
+            )
             .window_scale(move || window_scale.get())
             .style(|s| s.focusable())
             .on_event_stop(listener::KeyDown, move |cx, key_event| {

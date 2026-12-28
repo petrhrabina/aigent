@@ -14,6 +14,7 @@ mod caret;
 mod colours;
 mod diff;
 mod driver;
+mod errors;
 mod first_line;
 mod language_server;
 mod layout;
