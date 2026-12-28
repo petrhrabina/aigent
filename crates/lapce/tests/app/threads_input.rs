@@ -14,7 +14,7 @@ use crate::{
 };
 
 /// An image of 32×24 orange points.
-fn png() -> Vec<u8> {
+pub fn png() -> Vec<u8> {
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(&mut bytes, 32, 24);
     encoder.set_color(png::ColorType::Rgb);
@@ -28,7 +28,7 @@ fn png() -> Vec<u8> {
 const MESSAGE: &str = "MultilineTextInput \"Message the agent\"";
 
 /// Drops the files on the message.
-fn drop_on_message(lapce: &mut Lapce, paths: Vec<PathBuf>) {
+pub fn drop_on_message(lapce: &mut Lapce, paths: Vec<PathBuf>) {
     let (x, y, ..) = lapce.node_bounds(MESSAGE);
     let (window, _) = lapce.proxies().remove(0);
     lapce.with_headless(move |lapce| {

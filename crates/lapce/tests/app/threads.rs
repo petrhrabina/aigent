@@ -134,7 +134,7 @@ pub fn a_run_is_folded_and_its_background_task_is_stopped() {
 }
 
 /// The texts of the diff editors, left and right, the oldest first.
-fn diffs(lapce: &Lapce) -> Vec<[String; 2]> {
+pub fn diffs(lapce: &Lapce) -> Vec<[String; 2]> {
     read_first_tab(lapce, |tab| {
         let diffs = tab.main_split.diff_editors.get_untracked();
         let mut diffs: Vec<_> = diffs.iter().collect();
@@ -222,6 +222,29 @@ pub fn an_older_message_is_written_anew() {
     assert!(!outline.contains("You said: second"), "{outline}");
     assert_eq!(transcript(&lapce).len(), 2);
     assert_eq!(stored(&lapce).threads[0].history.len(), 2);
+}
+
+pub fn the_message_has_the_keys_again_after_the_palette() {
+    let mut lapce = start_ready();
+    open_confirmed(&mut lapce, "notes.txt");
+    let before = lapce.document_text("notes.txt");
+    lapce.run_command("Toggle Agent Focus");
+    lapce.press_command_key("p", &["shift"]);
+    lapce.settle();
+    lapce.press_key("Escape", &[]);
+    lapce.settle();
+    lapce.type_text("+hold");
+    lapce.settle();
+    assert_eq!(message(&lapce), "+hold");
+    lapce.press_key("Enter", &[]);
+    lapce.wait_for("the turn", |o| has_node(o, "Label value=\"Working…\""));
+    lapce.run_command("Agent: Stop");
+    lapce.wait_for("its end", |o| has_node(o, "Label value=\"Ready\""));
+    prompt(&mut lapce, "go on");
+    lapce.wait_for("the answer", |o| {
+        says(o, "Agent message", "You said: go on")
+    });
+    assert_eq!(lapce.document_text("notes.txt"), before);
 }
 
 pub fn a_plan_is_approved() {
