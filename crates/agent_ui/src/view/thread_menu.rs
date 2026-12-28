@@ -194,7 +194,13 @@ fn row(info: ThreadInfo, cx: &Cx) -> AnyView {
     };
     let about = Stack::horizontal()
         .children((time, rename, archive))
-        .style(|s| s.flex_row().items_center().flex_shrink(0.0).gap(4.0));
+        .style(|s| {
+            s.flex_row()
+                .flex_wrap(FlexWrap::Wrap)
+                .items_center()
+                .min_width(0.0)
+                .gap(4.0)
+        });
     let active = data.active;
     let row_theme = theme.clone();
     Stack::horizontal()

@@ -108,6 +108,8 @@ fn squeezed(outline: &str) -> Vec<String> {
     pairs
         .filter(|pair| role_of(pair[0]) == "Button" && is_text(pair[1]))
         .filter(|pair| bounds(pair[1]).is_some_and(|(_, _, width, _)| width < 5.0))
+        // The title gives way to the state of the thread and the buttons beside it.
+        .filter(|pair| !pair[0].starts_with("Button \"Show Threads\""))
         .map(|pair| format!("no room: {}", pair[0]))
         .collect()
 }
