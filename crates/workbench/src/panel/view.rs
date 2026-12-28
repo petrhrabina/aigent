@@ -171,19 +171,6 @@ impl PanelBuilder {
         )
     }
 
-    /// Add a view to the panel with a custom height that is only used when the panel is open
-    /// and a custom style applied to the overall header+section-content
-    pub(crate) fn add_height_style(
-        self,
-        name: &'static str,
-        height: impl Into<LengthAuto>,
-        view: impl View + 'static,
-        open: RwSignal<bool>,
-        style: impl Fn(Style) -> Style + 'static,
-    ) -> Self {
-        self.add_general(name, Some(height.into()), view, open, style)
-    }
-
     /// Build the panel into a view
     pub fn build(self) -> impl View {
         Stack::new().children(self.views).style(move |s| {

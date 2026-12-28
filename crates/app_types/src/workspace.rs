@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +14,22 @@ impl LapceWorkspace {
         let name = path.file_name().unwrap_or(path.as_os_str());
         Some(name.to_string_lossy().to_string())
     }
+}
+
+/// The folder of a project written the one way its threads are found by, letter by letter:
+/// without a slash at the end.
+pub fn project_folder(path: &Path) -> PathBuf {
+    path.components().collect()
+}
+
+/// What the agent's column shows once the project it is of is shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ShowThread {
+    /// What it showed before.
+    Last,
+    New,
+    /// The thread with this id.
+    Stored(String),
 }
 
 /// The name of the folder that the state of the workspace is stored in. `Local` is from the time

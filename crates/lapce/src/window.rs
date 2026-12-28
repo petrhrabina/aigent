@@ -1,4 +1,14 @@
-use std::{path::PathBuf, rc::Rc, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+};
+
+use agent_ui::AgentPanelData;
+use app_types::{
+    alert::AlertButton,
+    workspace::{ShowThread, project_folder},
+};
 
 pub use app_types::window::{TabsInfo, WindowInfo};
 pub use common::WindowCommonData;
@@ -6,7 +16,7 @@ use floem::{
     ViewId,
     peniko::kurbo::{Point, Size},
     reactive::{Memo, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
-    window::WindowId,
+    window::{Window, WindowId},
 };
 
 use crate::{
@@ -21,6 +31,7 @@ use crate::{
     window_tab::WindowTabData,
     workspace::LapceWorkspace,
 };
+use workbench::projects::{OpenProject, ProjectsData};
 
 /// `WindowData` is the application model for a top-level window.
 ///
@@ -48,13 +59,19 @@ pub struct WindowData {
     pub config: RwSignal<Arc<LapceConfig>>,
     pub ime_enabled: RwSignal<bool>,
     pub common: Rc<WindowCommonData>,
+    /// Whether the window has the focus of the system.
+    pub(crate) focused: RwSignal<bool>,
+    pub(crate) projects: ProjectsData,
 }
+
+/// What an alert does when the user agrees.
+type Agreed = Rc<dyn Fn()>;
 
 impl WindowData {
     /// Ends the proxies of the window's tabs, with their plugins, terminals and file watchers.
     pub(crate) fn shutdown_proxies(&self) {
         for (_, tab) in self.window_tabs.get_untracked() {
-            tab.proxy.shutdown();
+            tab.shutdown();
         }
     }
 
@@ -65,6 +82,7 @@ impl WindowData {
         window_scale: RwSignal<f64>,
         extra_plugin_paths: Arc<Vec<PathBuf>>,
         app_command: Listener<AppCommand>,
+        projects: ProjectsData,
     ) -> Self {
         let cx = Scope::new();
         let config =
@@ -104,26 +122,15 @@ impl WindowData {
             extra_plugin_paths,
         });
 
-        for w in info.tabs.workspaces {
-            let window_tab =
-                Rc::new(WindowTabData::new(cx, Arc::new(w), common.clone()));
-            window_tabs.update(|window_tabs| {
-                window_tabs.push_back((cx.create_rw_signal(0), window_tab));
-            });
+        // Only the project that is shown runs from the start: a proxy, plugins and maybe an agent
+        // for each of the others would cost a lot. They are in the list and start when shown.
+        for path in info.tabs.workspaces.iter().filter_map(|w| w.path.as_ref()) {
+            projects.add(path);
         }
+        let shown = info.tabs.workspaces.get(active);
+        let shown = shown.or(info.tabs.workspaces.last()).cloned();
 
-        if window_tabs.with_untracked(|window_tabs| window_tabs.is_empty()) {
-            let window_tab = Rc::new(WindowTabData::new(
-                cx,
-                Arc::new(LapceWorkspace::default()),
-                common.clone(),
-            ));
-            window_tabs.update(|window_tabs| {
-                window_tabs.push_back((cx.create_rw_signal(0), window_tab));
-            });
-        }
-
-        let active = cx.create_rw_signal(active);
+        let active = cx.create_rw_signal(0);
         let position = cx.create_rw_signal(info.pos);
 
         let window_data = Self {
@@ -139,7 +146,11 @@ impl WindowData {
             config,
             ime_enabled: cx.create_rw_signal(false),
             common,
+            focused: cx.create_rw_signal(true),
+            projects,
         };
+        let first = window_data.new_tab(shown.unwrap_or_default());
+        window_tabs.update(|tabs| tabs.push_back(first));
 
         {
             let window_data = window_data.clone();
@@ -158,10 +169,208 @@ impl WindowData {
                         .internal_command
                         .send(InternalCommand::ResetBlinkCursor);
                 }
-            })
+            });
+
+            let focused = window_data.focused;
+            cx.create_effect(move |_| {
+                let (active, focused) = (active.get(), focused.get());
+                let tabs = window_tabs.get();
+                for (at, (_, tab)) in tabs.iter().enumerate() {
+                    let is_active = at == active.min(tabs.len() - 1);
+                    let in_front = is_active && focused;
+                    if tab.in_front.get_untracked() != in_front {
+                        tab.in_front.set(in_front);
+                    }
+                }
+            });
         }
 
         window_data
+    }
+
+    /// A window tab for `workspace`, which the projects know of.
+    fn new_tab(
+        &self,
+        workspace: LapceWorkspace,
+    ) -> (RwSignal<usize>, Rc<WindowTabData>) {
+        let path = workspace.path.as_deref().map(project_folder);
+        let tab = Rc::new(WindowTabData::new(
+            self.scope,
+            Arc::new(workspace),
+            self.common.clone(),
+            self.projects.clone(),
+        ));
+        if let Some(path) = path {
+            self.projects.opened(OpenProject {
+                tab: tab.window_tab_id,
+                path,
+                window: self.window_id,
+                window_command: self.common.window_command,
+                agent: tab.agent.clone(),
+            });
+        }
+        (self.scope.create_rw_signal(0), tab)
+    }
+
+    /// Shows the project at `path`: its tab in this window or in another one, or a new tab, which
+    /// takes the place of an active one without a folder.
+    fn show_project(&self, path: &Path, then: ShowThread) {
+        let path = project_folder(path);
+        let tabs = self.projects.tabs_of(&path);
+        let here = tabs.iter().find(|of| of.window == self.window_id);
+        if let Some(open) = here {
+            let window_tabs = self.window_tabs.get_untracked();
+            let at = window_tabs
+                .iter()
+                .position(|(_, tab)| tab.window_tab_id == open.tab);
+            if let Some(at) = at {
+                self.active.set(at);
+                window_tabs[at].1.show_thread(then);
+            }
+            return;
+        }
+        if let Some(open) = tabs.first() {
+            // Two agents of one thread would write into one history.
+            Window::from(open.window).focus();
+            let command = WindowCommand::ShowProject { path, then };
+            open.window_command.send(command);
+            return;
+        }
+        let is_missing = !path.is_dir();
+        self.projects.set_missing(&path, is_missing);
+        if is_missing {
+            if let Some(tab) = self.active_window_tab() {
+                let message = format!("The folder {} is not there.", path.display());
+                tab.common.show_error("Projects", message);
+            }
+            return;
+        }
+        let workspace = LapceWorkspace {
+            path: Some(path),
+            last_open: 0,
+        };
+        save_as_recent(&workspace);
+        let is_empty = self
+            .active_window_tab()
+            .is_some_and(|tab| tab.workspace.path.is_none());
+        if is_empty {
+            self.replace_active(workspace);
+        } else {
+            let tab = self.new_tab(workspace);
+            self.window_tabs.update(|tabs| tabs.push_back(tab));
+            let last = self.window_tabs.with_untracked(|tabs| tabs.len() - 1);
+            self.active.set(last);
+        }
+        if let Some(tab) = self.active_window_tab() {
+            tab.show_thread(then);
+        }
+    }
+
+    /// Puts a tab for `workspace` in the place of the active one, which ends.
+    fn replace_active(&self, workspace: LapceWorkspace) {
+        let active = self.active.get_untracked();
+        let tabs = self.window_tabs.get_untracked();
+        let Some(active) = tabs.len().checked_sub(1).map(|last| last.min(active))
+        else {
+            let tab = self.new_tab(workspace);
+            return self.window_tabs.update(|tabs| tabs.push_back(tab));
+        };
+        let old = &tabs[active].1;
+        if let Err(err) = LapceDb::global().insert_window_tab(old.clone()) {
+            tracing::warn!(
+                "the state of a workspace that is left could not be saved: {err:#}"
+            );
+        }
+        old.shutdown();
+        let tab = self.new_tab(workspace);
+        self.window_tabs.update(|tabs| {
+            tabs.set(active, tab);
+        });
+    }
+
+    /// Closes the window tab. The last one of a window becomes one without a folder.
+    fn close_tab(&self, tab: WindowTabId) {
+        let tabs = self.window_tabs.get_untracked();
+        let Some(index) = tabs.iter().position(|(_, of)| of.window_tab_id == tab)
+        else {
+            return;
+        };
+        if tabs.len() < 2 {
+            self.replace_active(LapceWorkspace::default());
+            return;
+        }
+        let closed = tabs[index].1.clone();
+        closed.shutdown();
+        self.window_tabs.update(|tabs| {
+            tabs.remove(index);
+        });
+        if let Err(err) = LapceDb::global().save_window_tab(closed) {
+            tracing::error!("the state of a closed workspace is not saved: {err:#}");
+        }
+        let active = self.active.get_untracked();
+        let last = tabs.len() - 2;
+        if active > index {
+            self.active.set(active - 1);
+        } else if active > last {
+            self.active.set(last);
+        }
+    }
+
+    /// Does `end`, which ends the agents of `panels`. When some of them do something the user is
+    /// asked before, with `question` and `button`.
+    fn end_agents(
+        &self,
+        panels: &[AgentPanelData],
+        question: &str,
+        button: &str,
+        end: Agreed,
+    ) {
+        let working: usize = panels.iter().map(AgentPanelData::working).sum();
+        let Some(tab) = self.active_window_tab().filter(|_| working > 0) else {
+            return end();
+        };
+        let agents = match working {
+            1 => "An agent still works or waits for you".to_string(),
+            many => format!("{many} agents still work or wait for you"),
+        };
+        let asked = tab.alert_data.active;
+        let agree = AlertButton {
+            text: button.to_string(),
+            action: Rc::new(move || {
+                asked.set(false);
+                end();
+            }),
+        };
+        let message = format!("{agents}. They would be stopped.");
+        tab.show_alert(question.to_string(), message, vec![agree]);
+    }
+
+    /// Closes the window tabs of the project at `path`, in whichever window, and takes it off the
+    /// list if it is to be `forgotten`. Asks before if an agent works there.
+    fn end_project(&self, path: &Path, forgotten: bool) {
+        let path = project_folder(path);
+        let open = self.projects.tabs_of(&path);
+        let panels: Vec<_> = open.iter().map(|of| of.agent.panel.clone()).collect();
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        let name = name.to_string_lossy();
+        let (question, button) = match forgotten {
+            true => (format!("Remove {name} from Projects?"), "Remove"),
+            false => (format!("Close {name}?"), "Close"),
+        };
+        let this = self.clone();
+        let end = move || {
+            if forgotten {
+                this.projects.forget(&path);
+            }
+            for open in &open {
+                let command = WindowCommand::CloseWorkspaceTab {
+                    index: None,
+                    tab: Some(open.tab),
+                };
+                open.window_command.send(command);
+            }
+        };
+        self.end_agents(&panels, &question, button, Rc::new(end));
     }
 
     pub fn reload_config(&self) {
@@ -180,105 +389,55 @@ impl WindowData {
     pub fn run_window_command(&self, cmd: WindowCommand) {
         match cmd {
             WindowCommand::SetWorkspace { workspace } => {
-                let db = LapceDb::global();
-                if let Err(err) = db.update_recent_workspace(&workspace) {
-                    tracing::error!("the recent workspaces are not saved: {err:#}");
-                }
-
-                let active = self.active.get_untracked();
-                self.window_tabs.with_untracked(|window_tabs| {
-                    if !window_tabs.is_empty() {
-                        let active = window_tabs.len().saturating_sub(1).min(active);
-                        if let Err(err) =
-                            db.insert_window_tab(window_tabs[active].1.clone())
-                        {
-                            tracing::warn!(
-                                "the state of a workspace that is left could not \
-                                 be saved: {err:#}"
-                            );
-                        }
-                    }
-                });
-
-                let window_tab = Rc::new(WindowTabData::new(
-                    self.scope,
-                    Arc::new(workspace),
-                    self.common.clone(),
-                ));
-                self.window_tabs.update(|window_tabs| {
-                    if window_tabs.is_empty() {
-                        window_tabs
-                            .push_back((self.scope.create_rw_signal(0), window_tab));
-                    } else {
-                        let active = window_tabs.len().saturating_sub(1).min(active);
-                        let (_, old_window_tab) = window_tabs.set(
-                            active,
-                            (self.scope.create_rw_signal(0), window_tab),
-                        );
-                        old_window_tab.proxy.shutdown();
-                    }
-                })
+                save_as_recent(&workspace);
+                self.replace_active(workspace);
             }
+            WindowCommand::ShowProject { path, then } => {
+                self.show_project(&path, then);
+            }
+            WindowCommand::CloseProject { path } => self.end_project(&path, false),
+            WindowCommand::RemoveProject { path } => self.end_project(&path, true),
             WindowCommand::NewWorkspaceTab { workspace, end } => {
-                let db = LapceDb::global();
-                if let Err(err) = db.update_recent_workspace(&workspace) {
-                    tracing::error!("the recent workspaces are not saved: {err:#}");
-                }
-
-                let window_tab = Rc::new(WindowTabData::new(
-                    self.scope,
-                    Arc::new(workspace),
-                    self.common.clone(),
-                ));
+                save_as_recent(&workspace);
+                let window_tab = self.new_tab(workspace);
                 let active = self.active.get_untracked();
                 let active = self
                     .window_tabs
                     .try_update(|tabs| {
-                        if end || tabs.is_empty() {
-                            tabs.push_back((
-                                self.scope.create_rw_signal(0),
-                                window_tab,
-                            ));
-                            tabs.len() - 1
+                        let index = if end {
+                            tabs.len()
                         } else {
-                            let index = tabs.len().min(active + 1);
-                            tabs.insert(
-                                index,
-                                (self.scope.create_rw_signal(0), window_tab),
-                            );
-                            index
-                        }
+                            tabs.len().min(active + 1)
+                        };
+                        tabs.insert(index, window_tab);
+                        index
                     })
                     .unwrap();
                 self.active.set(active);
             }
-            WindowCommand::CloseWorkspaceTab { index } => {
-                let active = self.active.get_untracked();
-                let index = index.unwrap_or(active);
-                self.window_tabs.update(|window_tabs| {
-                    if window_tabs.len() < 2 {
-                        return;
-                    }
-
-                    if index < window_tabs.len() {
-                        let (_, old_window_tab) = window_tabs.remove(index);
-                        old_window_tab.proxy.shutdown();
-                        let db = LapceDb::global();
-                        if let Err(err) = db.save_window_tab(old_window_tab) {
-                            tracing::error!(
-                                "the state of a closed workspace is not saved: \
-                                 {err:#}"
-                            );
-                        }
-                    }
-                });
-
-                let tabs_len = self.window_tabs.with_untracked(|tabs| tabs.len());
-
-                if active > index && active > 0 {
-                    self.active.set(active - 1);
-                } else if active >= tabs_len.saturating_sub(1) {
-                    self.active.set(tabs_len.saturating_sub(1));
+            // One the user has agreed to close.
+            WindowCommand::CloseWorkspaceTab { tab: Some(tab), .. } => {
+                self.close_tab(tab);
+            }
+            WindowCommand::CloseWorkspaceTab { index, tab: None } => {
+                let index = index.unwrap_or(self.active.get_untracked());
+                let tabs = self.window_tabs.get_untracked();
+                if tabs.len() < 2 {
+                    return;
+                }
+                if let Some((_, tab)) = tabs.get(index) {
+                    let name = tab.workspace.display();
+                    let name = name.unwrap_or_else(|| "New Tab".to_string());
+                    let (this, id) = (self.clone(), tab.window_tab_id);
+                    self.end_agents(
+                        std::slice::from_ref(&tab.agent.panel),
+                        &format!("Close {name}?"),
+                        "Close",
+                        Rc::new(move || {
+                            this.close_tab(id);
+                            this.app_command.send(AppCommand::SaveApp);
+                        }),
+                    );
                 }
             }
             WindowCommand::NextWorkspaceTab => {
@@ -408,5 +567,12 @@ impl WindowData {
             tabs.insert(to_index, tab);
         });
         self.active.set(to_index);
+    }
+}
+
+/// Makes `workspace` the one that was used last, if it has a folder.
+fn save_as_recent(workspace: &LapceWorkspace) {
+    if let Err(err) = LapceDb::global().update_recent_workspace(workspace) {
+        tracing::error!("the recent workspaces are not saved: {err:#}");
     }
 }

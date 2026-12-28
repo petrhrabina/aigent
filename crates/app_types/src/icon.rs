@@ -32,6 +32,8 @@ impl LapceIcons {
     pub const LIGHTBULB: &'static str = "lightbulb";
     pub const EXTENSIONS: &'static str = "extensions";
     pub const KEYBOARD: &'static str = "keyboard";
+    pub const REFRESH: &'static str = "refresh";
+    pub const THREAD_WAITING: &'static str = "thread.waiting";
     pub const OPEN_PREVIEW: &'static str = "open_preview";
     pub const BREADCRUMB_SEPARATOR: &'static str = "breadcrumb_separator";
     pub const SYMBOL_COLOR: &'static str = "symbol_color";

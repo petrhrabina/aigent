@@ -9536,6 +9536,7 @@ name = "workbench"
 version = "0.4.6"
 dependencies = [
  "Inflector",
+ "acp",
  "agent_ui",
  "alacritty_terminal",
  "anyhow",

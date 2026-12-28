@@ -206,10 +206,9 @@ Where the next features go:
   back to a message): `view/transcript.rs`, `view/tool_call.rs`, `view/messages.rs` and
   `transcript.rs`. A background task is a tool call with `_meta.background`, the id for `agent/rewind`
   is `UserEntry::message_id`.
-- **Threads outside of the panel** (a Projects panel): `AgentPanelData` has `list_threads`,
-  `threads_of`, `open_thread`, `new_thread`, `rename_thread` and `archive_thread`. All but
-  `new_thread` take the folder of any project. `ThreadInfo` has the status and whether the thread
-  is unread.
+- **Threads outside of the panel** are in the [Projects panel](projects.md). `AgentPanelData` has
+  `list_threads`, `threads_of`, `open_thread`, `new_thread`, `rename_thread` and `archive_thread`. All
+  but `new_thread` take the folder of any project. The panels of all window tabs share one `Threads`.
 
 ## Long threads
 

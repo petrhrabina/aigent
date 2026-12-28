@@ -8,7 +8,11 @@ use indexmap::IndexMap;
 use language::{
     cursor::CursorAffinity, editor::EditType, mode::Mode, selection::Selection,
 };
-use rpc::{RpcError, proxy::ProxyResponse, source_control::FileDiff};
+use rpc::{
+    RpcError,
+    proxy::ProxyResponse,
+    source_control::{FileDiff, LineCounts},
+};
 
 use command::{CommandExecuted, CommandKind};
 use common::CommonData;
@@ -19,6 +23,8 @@ use keypress::{KeyPressFocus, condition::Condition};
 pub struct SourceControlData {
     // VCS modified files & whether they should be included in the next commit
     pub file_diffs: RwSignal<IndexMap<PathBuf, (FileDiff, bool)>>,
+    /// How many lines the changes add and remove.
+    pub(crate) lines: RwSignal<LineCounts>,
     pub branch: RwSignal<String>,
     pub branches: RwSignal<im::Vector<String>>,
     pub tags: RwSignal<im::Vector<String>>,
@@ -73,6 +79,7 @@ impl SourceControlData {
     pub fn new(cx: Scope, editors: Editors, common: Rc<CommonData>) -> Self {
         Self {
             file_diffs: cx.create_rw_signal(IndexMap::new()),
+            lines: cx.create_rw_signal(LineCounts::default()),
             branch: cx.create_rw_signal("".to_string()),
             branches: cx.create_rw_signal(im::Vector::new()),
             tags: cx.create_rw_signal(im::Vector::new()),

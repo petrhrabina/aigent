@@ -68,6 +68,11 @@ pub use ui::widgets::{
 
 use crate::editor_container::editor_container_view;
 pub use crate::title::window_menu;
+use agent_ui::ThreadState;
+use app_types::workspace::project_folder;
+use ui::spinner::spinner;
+use workbench::projects::{ProjectsData, state_color, state_name};
+
 use crate::{
     about, alert,
     code_action::CodeActionStatus,
@@ -194,6 +199,8 @@ pub struct AppData {
     pub config: RwSignal<Arc<LapceConfig>>,
     /// Paths to extra plugins to load
     pub plugin_paths: Arc<Vec<PathBuf>>,
+    /// The projects, which all windows show.
+    pub projects: ProjectsData,
 }
 
 impl AppData {
@@ -250,6 +257,7 @@ impl AppData {
             tracing_handle,
             config: scope.create_rw_signal(Arc::new(config)),
             plugin_paths,
+            projects: ProjectsData::new(scope),
         };
         let app = app_data.create_windows(app, db.clone(), paths);
         {
@@ -526,6 +534,7 @@ impl AppData {
             self.window_scale,
             self.plugin_paths.clone(),
             self.app_command,
+            self.projects.clone(),
         );
 
         {
@@ -3644,6 +3653,8 @@ fn workspace_tab_header(window_data: WindowData) -> impl View {
     let window_maximized = window_data.common.window_maximized;
     let num_window_tabs = window_data.num_window_tabs;
     let window_command = window_data.common.window_command;
+    let projects = window_data.projects.clone();
+    let focused = window_data.focused;
 
     let tab_width = Memo::new(move |_| {
         let window_control_width = if !cfg!(target_os = "macos")
@@ -3672,6 +3683,25 @@ fn workspace_tab_header(window_data: WindowData) -> impl View {
         let window_tab_id = tab.window_tab_id;
         let drag_over_left = RwSignal::new(None);
         let window_data = local_window_data.clone();
+        let title =
+            workspace_title(&tab.workspace).unwrap_or_else(|| "New Tab".to_string());
+        let state = {
+            let projects = projects.clone();
+            let path = tab.workspace.path.as_deref().map(project_folder);
+            Memo::new(move |_| {
+                path.as_deref()
+                    .map_or(ThreadState::Idle, |path| projects.state(path))
+            })
+        };
+        let is_working = move || state.get() == ThreadState::Working;
+        // What does not go on by itself is said by a line under the title.
+        let line = move || {
+            let state = state.get();
+            (state != ThreadState::Working)
+                .then(|| state_color(&config.get(), state))
+                .flatten()
+        };
+        let name = title.clone();
         Stack::new()
             .children((
                 Stack::new()
@@ -3680,13 +3710,23 @@ fn workspace_tab_header(window_data: WindowData) -> impl View {
                             .children((
                                 Stack::new()
                                     .children((
-                                        Label::new(
-                                            workspace_title(&tab.workspace)
-                                                .unwrap_or_else(|| {
-                                                    String::from("New Tab")
-                                                }),
+                                        spinner(
+                                            move || focused.get() && is_working(),
+                                            move || {
+                                                config.get().color(
+                                                    LapceColor::LAPCE_ICON_ACTIVE,
+                                                )
+                                            },
                                         )
-                                        .style(|s| {
+                                        .style(move |s| {
+                                            s.size(12.0, 12.0)
+                                                .margin_left(10.0)
+                                                .flex_shrink(0.0f32)
+                                                .apply_if(!is_working(), |s| {
+                                                    s.hide()
+                                                })
+                                        }),
+                                        Label::new(title).style(|s| {
                                             s.margin_left(10.0)
                                                 .min_width(0.0)
                                                 .flex_basis(0.0)
@@ -3703,6 +3743,7 @@ fn workspace_tab_header(window_data: WindowData) -> impl View {
                                                     window_data.run_window_command(
                                         WindowCommand::CloseWorkspaceTab {
                                             index: Some(index.get_untracked()),
+                                            tab: None,
                                         },
                                     );
                                                 },
@@ -3793,14 +3834,23 @@ fn workspace_tab_header(window_data: WindowData) -> impl View {
                                 Stack::new()
                                     .children(Empty::new().style(move |s| {
                                         s.size_full()
-                            .apply_if(active.get() == index.get(), |s| {
-                                s.border_bottom(2.0)
-                            })
-                            .border_color(
-                                config
+                                            .apply_if(
+                                                active.get() == index.get()
+                                                    || line().is_some(),
+                                                |s| s.border_bottom(2.0),
+                                            )
+                                            .apply_opt(line(), |s, color| {
+                                                s.background(
+                                                    color.multiply_alpha(0.12),
+                                                )
+                                            })
+                                            .border_color(line().unwrap_or_else(
+                                                || {
+                                                    config
                                     .get()
-                                    .color(LapceColor::LAPCE_TAB_ACTIVE_UNDERLINE),
-                            )
+                                    .color(LapceColor::LAPCE_TAB_ACTIVE_UNDERLINE)
+                                                },
+                                            ))
                                     }))
                                     .style(move |s| {
                                         s.position(Position::Absolute)
@@ -3874,6 +3924,11 @@ fn workspace_tab_header(window_data: WindowData) -> impl View {
                         .apply_if(drag_over_left.get().is_none(), move |s| s.hide())
                 }),
             ))
+            .semantics(move |node| {
+                node.set_role(Role::Tab);
+                node.set_label(format!("{name} ({})", state_name(state.get())));
+                node.set_selected(active.get() == index.get());
+            })
             .style(move |s| s.height_full().width(tab_width.get() as f32))
     };
 
@@ -3984,6 +4039,7 @@ fn window(window_data: WindowData) -> impl View {
     };
     let active = move || active.get();
     let window_focus = RwSignal::new(false);
+    let focused = window_data.focused;
     let ime_enabled = window_data.ime_enabled;
     let window_maximized = window_data.common.window_maximized;
 
@@ -4013,6 +4069,10 @@ fn window(window_data: WindowData) -> impl View {
     })
     .on_event_cont(listener::WindowGainedFocus, move |_, _| {
         window_focus.set(true);
+        focused.set(true);
+    })
+    .on_event_cont(listener::WindowLostFocus, move |_, _| {
+        focused.set(false);
     })
     .on_event_cont(listener::WindowMaximizeChanged, move |_, maximized| {
         window_maximized.set(*maximized);

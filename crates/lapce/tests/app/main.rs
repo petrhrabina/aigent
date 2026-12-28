@@ -17,6 +17,7 @@ mod language_server;
 mod layout;
 mod line_errors;
 mod markdown_preview;
+mod projects;
 mod terminal;
 mod tests;
 mod threads;
