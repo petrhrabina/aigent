@@ -8,7 +8,7 @@
 //! the other, which keeps them in order for scrolling to an anchor.
 
 use crate::{
-    Document,
+    Document, autolink,
     model::{
         Action, Alignment, Block, BlockKind, Chart, Details, Inline, List, ListItem,
         SourceSpan, Table, TableCell, TableRow, Tree, TreeNode, has_image,
@@ -174,6 +174,7 @@ impl Builder {
     /// The blocks of Markdown source, moved to where its text is in the page.
     fn markdown(&mut self, text: &str) -> Vec<Block> {
         let (mut blocks, anchors, lines) = parse_blocks(text);
+        autolink::link_blocks(&mut blocks);
         for block in &mut blocks {
             block.move_by(self.offset, self.line);
         }
@@ -281,6 +282,7 @@ fn inline(text: &str) -> Vec<Inline> {
             inlines.remove(0);
         }
     }
+    autolink::link_inlines(&mut inlines);
     inlines
 }
 
