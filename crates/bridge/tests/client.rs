@@ -3,11 +3,13 @@
 use std::{path::PathBuf, time::Duration};
 
 use bridge::{
-    Client, Command, Event, Initialize, Initialized, Launch, Method, Notification,
-    PROTOCOL_VERSION, Program, Request, RpcError, agent, docs, fake_bridge,
+    Ask, Client, Command, Event, Initialize, Initialized, Launch, Method,
+    Notification, PROTOCOL_VERSION, Program, Request, RpcError, agent, docs,
+    fake_bridge,
 };
 use crossbeam_channel::{Receiver, unbounded};
 use serde::Deserialize;
+use serde_json::json;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -128,23 +130,137 @@ fn a_request_of_the_bridge_is_answered_and_an_error_of_it_is_passed_on() {
     // The fake answers with the answer it got.
     let request = Request::new(1, &thread("+ask")).unwrap();
     bridge.client.send(bridge.launch.clone(), request);
+    let Event::Asked { id, question } = bridge.next() else {
+        panic!("a question");
+    };
+    let Ask::Permission(permission) = question else {
+        panic!("a permission");
+    };
+    assert_eq!(permission.options.len(), 3);
+    let outcome = json!({"outcome": "selected", "optionId": "reject"});
+    bridge.client.answer(id, Ok(outcome.clone()));
+    // Answered already, so this one goes nowhere.
+    bridge
+        .client
+        .answer(id, Ok(json!({"outcome": "cancelled"})));
     let Event::Response { result, .. } = bridge.next() else {
         panic!("an answer");
     };
     let got = result.unwrap();
     assert_eq!(got["id"], "ask");
-    assert_eq!(got["error"]["code"], RpcError::METHOD_NOT_FOUND);
+    assert_eq!(got["result"], outcome);
 
     let request = Request {
         id: 2,
         method: "agent/unheardOf".to_string(),
-        params: serde_json::json!({}),
+        params: json!({}),
     };
     bridge.client.send(bridge.launch.clone(), request);
     let Event::Response { id: 2, result } = bridge.next() else {
         panic!("an answer");
     };
     assert_eq!(result.unwrap_err().code, RpcError::METHOD_NOT_FOUND);
+}
+
+#[test]
+fn a_request_the_bridge_takes_back_is_withdrawn() {
+    let bridge = fake(&[]);
+    bridge.send(1, &thread("+withdraw"));
+    let Event::Asked { id, .. } = bridge.next() else {
+        panic!("a question");
+    };
+    assert_eq!(bridge.next(), Event::Withdrawn { id });
+    bridge.answer::<agent::Close>(1).unwrap();
+    // It is too late, which does no harm.
+    bridge
+        .client
+        .answer(id, Ok(json!({"outcome": "cancelled"})));
+    bridge.profiles(2);
+}
+
+/// Sends `text` to the thread and gathers what comes until the turn ends. A question is given
+/// `answers` in turn.
+fn turn(bridge: &Bridge, id: u64, thread: &str, text: &str) -> Vec<Event> {
+    bridge.send(
+        id,
+        &agent::Prompt {
+            thread: thread.into(),
+            content: vec![acp::ContentBlock::text(text)],
+        },
+    );
+    let mut events = Vec::new();
+    loop {
+        let event = bridge.next();
+        if let Event::Asked { id, question } = &event {
+            let answer = match question {
+                Ask::Permission(_) => {
+                    json!({"outcome": "selected", "optionId": "allow"})
+                }
+                Ask::Question(_) => json!({"answers": {"Which currency?": "CZK"}}),
+            };
+            bridge.client.answer(*id, Ok(answer));
+        }
+        let done = matches!(&event, Event::Response { id: of, .. } if *of == id);
+        events.push(event);
+        if done {
+            return events;
+        }
+    }
+}
+
+#[test]
+fn a_scripted_thread_is_talked_to_and_kept_for_the_next_bridge() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("threads.json");
+    let args = ["--agent", file.to_str().unwrap()];
+    let new = agent::New {
+        cwd: PathBuf::from("/work"),
+        profile: None,
+        model: Some("haiku".to_string()),
+        effort: None,
+        mode: None,
+    };
+    let bridge = fake(&args);
+    bridge.send(1, &new);
+    let opened = bridge.answer::<agent::New>(1).unwrap();
+    assert_eq!(opened.options.unwrap().model, "haiku");
+    let id = opened.thread.as_str().to_string();
+    let events = turn(&bridge, 2, &id, "+tool +permission +question");
+    let asked = events
+        .iter()
+        .filter(|event| matches!(event, Event::Asked { .. }))
+        .count();
+    assert_eq!(asked, 2);
+    let said = format!("{events:?}");
+    assert!(said.contains("answer: allow"), "{said}");
+    assert!(said.contains("CZK"), "{said}");
+    drop(bridge);
+
+    let bridge = fake(&args);
+    bridge.send(
+        1,
+        &agent::Load {
+            cwd: PathBuf::from("/work"),
+            thread: opened.thread.clone(),
+            start: Some(false),
+        },
+    );
+    let mut history = 0;
+    let loaded = loop {
+        match bridge.next() {
+            Event::Notification(_) => history += 1,
+            Event::Response { result, .. } => break result.unwrap(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(history > 5, "{history}");
+    assert_eq!(loaded.get("options"), None, "its agent was not started");
+    let events = turn(&bridge, 2, &id, "hello");
+    let told = events.iter().any(|event| {
+        matches!(event, Event::Notification(told)
+            if matches!(**told, Notification::AgentOptions(_)))
+    });
+    assert!(told, "the options are told when the agent starts");
 }
 
 #[test]

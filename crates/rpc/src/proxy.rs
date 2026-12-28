@@ -362,6 +362,11 @@ pub enum ProxyNotification {
         command: Command,
         request: Request,
     },
+    /// The answer to what the bridge asked with [`bridge::Event::Asked`], under its id.
+    BridgeAnswer {
+        id: u64,
+        answer: serde_json::Value,
+    },
     DapStart {
         config: RunDebugConfig,
         breakpoints: HashMap<PathBuf, Vec<SourceBreakpoint>>,
@@ -820,6 +825,11 @@ impl ProxyRpcHandler {
     /// run.
     pub fn bridge_request(&self, command: Command, request: Request) {
         self.notification(ProxyNotification::BridgeRequest { command, request });
+    }
+
+    /// Answers what the bridge asked under `id`.
+    pub fn bridge_answer(&self, id: u64, answer: serde_json::Value) {
+        self.notification(ProxyNotification::BridgeAnswer { id, answer });
     }
 
     pub fn terminal_close(&self, term_id: TermId) {

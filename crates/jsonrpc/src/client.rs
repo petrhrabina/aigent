@@ -518,6 +518,11 @@ pub struct Responder {
 }
 
 impl Responder {
+    /// The id the peer gave its request, by which it can take it back.
+    pub fn id(&self) -> &Value {
+        self.id.as_ref().unwrap_or(&Value::Null)
+    }
+
     /// Answers the request.
     pub fn respond(mut self, result: Result<Value, RpcError>) {
         self.send(result);

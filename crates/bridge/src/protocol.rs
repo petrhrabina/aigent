@@ -65,6 +65,16 @@ pub enum Notification {
     WorkflowChanged(workflow::Changed),
 }
 
+/// What the bridge asks of the user.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "method", content = "params")]
+pub enum Ask {
+    #[serde(rename = "agent/permission")]
+    Permission(Box<agent::Permission>),
+    #[serde(rename = "agent/question")]
+    Question(agent::Question),
+}
+
 /// A request on its way to the bridge.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Request {
@@ -96,8 +106,19 @@ pub enum Event {
         result: Result<Value, RpcError>,
     },
     Notification(Box<Notification>),
-    /// The bridge has ended and nobody asked it to; `message` is for the user. The next request
-    /// starts it again.
+    /// The bridge asks. [`Client::answer`](crate::Client::answer) with the same `id` answers;
+    /// it may take as long as it needs. The ids are never used twice, also not after the bridge
+    /// was started again.
+    Asked {
+        id: u64,
+        question: Ask,
+    },
+    /// The bridge does not need the answer to `id` any more.
+    Withdrawn {
+        id: u64,
+    },
+    /// The bridge has ended and nobody asked it to; `message` is for the user. What it asked is
+    /// withdrawn with that. The next request starts it again.
     Exited {
         message: String,
     },

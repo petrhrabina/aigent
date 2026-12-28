@@ -11,7 +11,8 @@
       "kind": "execute",
       "status": "in_progress",
       "_meta": {
-        "background": true
+        "background": true,
+        "toolCall": "toolu_03"
       }
     }
   }

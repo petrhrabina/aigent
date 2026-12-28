@@ -5,7 +5,8 @@
 //!   struct of its parameters that implements [`Method`]; [`Notification`] has every
 //!   notification.
 //! * [`Client`] runs the process: the first [`Request`] starts it, and so does the first one
-//!   after it ended. All that happens comes back as [`Event`]s, in order.
+//!   after it ended. All that happens comes back as [`Event`]s, in order. What the bridge
+//!   asks is an [`Event::Asked`], answered by [`Client::answer`].
 //!
 //! What a thread says and asks has the shape of the Agent Client Protocol, so those types are
 //! the crate `acp`'s.
@@ -23,5 +24,6 @@ pub use client::{Client, Launch};
 pub use jsonrpc::{Command, RpcError};
 pub use method::{Done, Method};
 pub use protocol::{
-    Event, Initialize, Initialized, Notification, PROTOCOL_VERSION, Program, Request,
+    Ask, Event, Initialize, Initialized, Notification, PROTOCOL_VERSION, Program,
+    Request,
 };

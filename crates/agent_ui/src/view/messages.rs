@@ -1,0 +1,228 @@
+//! The entries that are text: messages, thoughts, the plan, ends and errors.
+
+use acp::{PlanEntry, PlanEntryPriority, PlanEntryStatus, StopReason};
+use floem::{
+    AnyView, IntoView, ParentView,
+    accesskit::Role,
+    reactive::{RwSignal, SignalGet, SignalUpdate, SignalWith},
+    views::{Button, Decorators, Label, Stack},
+};
+
+use super::{
+    context::{Cx, MessageKind},
+    parts::{ButtonKind, button_style, card_style, text_button, wrap},
+};
+use crate::{
+    theme::ThemeFn,
+    transcript::{StreamedText, ThoughtEntry},
+};
+
+pub(crate) fn user_message(content: StreamedText, cx: &Cx) -> impl IntoView + use<> {
+    let theme = cx.theme.clone();
+    wrap(cx.markdown(content.text, MessageKind::User))
+        .accessible_role(Role::Group)
+        .accessible_label("User message")
+        .style(move |s| {
+            let theme = theme();
+            s.width_full()
+                .min_width(0.0)
+                .padding(8.0)
+                .border(1.0)
+                .border_radius(6.0)
+                .border_color(theme.user_message_border)
+                .background(theme.user_message_background)
+                .color(theme.user_message_foreground)
+        })
+}
+
+pub(crate) fn assistant_message(
+    content: StreamedText,
+    cx: &Cx,
+) -> impl IntoView + use<> {
+    let copy = cx.copy.clone();
+    let text = content.text;
+    let streaming = content.streaming;
+    let copy_button = text_button(
+        "Copy Message",
+        &cx.theme,
+        ButtonKind::Ghost,
+        || false,
+        move || text.with_untracked(|text| copy(text)),
+    );
+    let theme = cx.theme.clone();
+    let copy_row = wrap(copy_button).style(move |s| {
+        let theme = theme();
+        s.font_size(theme.small_font_size)
+            .apply_if(streaming.get(), |s| s.hide())
+    });
+    Stack::vertical()
+        .children((cx.markdown(text, MessageKind::Assistant), copy_row))
+        .accessible_role(Role::Group)
+        .accessible_label("Agent message")
+        .style(|s| {
+            s.flex_col()
+                .items_start()
+                .width_full()
+                .min_width(0.0)
+                .gap(2.0)
+        })
+}
+
+pub(crate) fn thought_view(thought: ThoughtEntry, cx: &Cx) -> impl IntoView + use<> {
+    let theme = cx.theme.clone();
+    let collapsed = thought.collapsed;
+    let streaming = thought.content.streaming;
+
+    let header_theme = theme.clone();
+    let header = Button::new()
+        .children(Label::new(move || {
+            let arrow = if collapsed.get() { "▸" } else { "▾" };
+            if streaming.get() {
+                format!("{arrow} Thinking…")
+            } else {
+                format!("{arrow} Thought")
+            }
+        }))
+        .semantics(move |node| {
+            node.set_label("Thought");
+            node.set_expanded(!collapsed.get());
+        })
+        .on_click(move |_| collapsed.update(|collapsed| *collapsed = !*collapsed))
+        .style(move |s| {
+            let theme = header_theme();
+            button_style(s, &theme, ButtonKind::Ghost, false)
+                .padding_horiz(0.0)
+                .padding_vert(0.0)
+                .color(theme.dim_text)
+                .font_size(theme.small_font_size)
+        });
+
+    let body_theme = theme.clone();
+    let body = wrap(cx.markdown(thought.content.text, MessageKind::Thought)).style(
+        move |s| {
+            let theme = body_theme();
+            s.width_full()
+                .min_width(0.0)
+                .padding_left(10.0)
+                .border_left(2.0)
+                .border_color(theme.border)
+                .font_size(theme.small_font_size)
+                .apply_if(collapsed.get(), |s| s.hide())
+        },
+    );
+
+    Stack::vertical()
+        .children((header, body))
+        .accessible_role(Role::Group)
+        .accessible_label("Thought")
+        .style(|s| {
+            s.flex_col()
+                .items_start()
+                .width_full()
+                .min_width(0.0)
+                .gap(4.0)
+        })
+}
+
+pub(crate) fn plan_view(
+    plan: RwSignal<Vec<PlanEntry>>,
+    cx: &Cx,
+) -> impl IntoView + use<> {
+    let theme = cx.theme.clone();
+    let row_theme = theme.clone();
+    let title = Label::new("Plan").style(|s| s.font_bold().selectable(false));
+    let rows = Stack::vertical()
+        .children_from(
+            move || plan.get(),
+            move |entries| {
+                entries
+                    .into_iter()
+                    .map(|entry| plan_row(entry, &row_theme))
+                    .collect::<Vec<_>>()
+            },
+        )
+        .style(|s| s.flex_col().width_full().min_width(0.0).gap(2.0));
+    Stack::vertical()
+        .children((title, rows))
+        .accessible_role(Role::Group)
+        .accessible_label("Plan")
+        .style(move |s| card_style(s, &theme()))
+}
+
+fn plan_row(entry: PlanEntry, theme: &ThemeFn) -> AnyView {
+    let glyph = match entry.status {
+        PlanEntryStatus::Pending => "○",
+        PlanEntryStatus::InProgress => "●",
+        PlanEntryStatus::Completed => "✓",
+        PlanEntryStatus::Other(_) => "•",
+    };
+    let priority = match &entry.priority {
+        PlanEntryPriority::High => " (high)",
+        PlanEntryPriority::Low => " (low)",
+        PlanEntryPriority::Medium | PlanEntryPriority::Other(_) => "",
+    };
+    let status = entry.status.clone();
+    let theme = theme.clone();
+    Label::new(format!("{glyph} {}{priority}", entry.content))
+        .style(move |s| {
+            let theme = theme();
+            let color = match status {
+                PlanEntryStatus::Completed => theme.dim_text,
+                PlanEntryStatus::InProgress => theme.accent,
+                _ => theme.text,
+            };
+            s.color(color).text_wrap().min_width(0.0).max_width_full()
+        })
+        .into_any()
+}
+
+/// Text of the marker that ends a turn which did not end normally.
+pub(crate) fn turn_end_text(reason: &StopReason) -> String {
+    let reason = match reason {
+        StopReason::EndTurn => "finished",
+        StopReason::MaxTokens => "the token limit was reached",
+        StopReason::MaxTurnRequests => "the request limit of the turn was reached",
+        StopReason::Refusal => "the model refused to continue",
+        StopReason::Cancelled => "cancelled",
+        StopReason::Other(other) => other,
+    };
+    format!("Turn ended: {reason}")
+}
+
+pub(crate) fn turn_end_view(reason: &StopReason, cx: &Cx) -> impl IntoView + use<> {
+    let text = turn_end_text(reason);
+    let warn = !matches!(reason, StopReason::Cancelled | StopReason::EndTurn);
+    let theme = cx.theme.clone();
+    wrap(Label::new(text.clone()).style(move |s| {
+        let theme = theme();
+        s.color(if warn { theme.warning } else { theme.dim_text })
+            .font_size(theme.small_font_size)
+            .text_wrap()
+            .min_width(0.0)
+    }))
+    .accessible_role(Role::Group)
+    .accessible_label(text)
+    .style(|s| s.width_full().min_width(0.0))
+}
+
+pub(crate) fn error_view(message: String, cx: &Cx) -> impl IntoView + use<> {
+    let theme = cx.theme.clone();
+    let border = cx.theme.clone();
+    wrap(Label::new(message).style(move |s| {
+        s.color(theme().error)
+            .text_wrap()
+            .min_width(0.0)
+            .max_width_full()
+    }))
+    .accessible_role(Role::Group)
+    .accessible_label("Error")
+    .style(move |s| {
+        let theme = border();
+        s.width_full()
+            .min_width(0.0)
+            .padding(8.0)
+            .border(1.0)
+            .border_radius(6.0)
+            .border_color(theme.error)
+    })
+}

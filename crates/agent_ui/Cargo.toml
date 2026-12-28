@@ -18,7 +18,10 @@ test-support = ["acp/test-support", "agent/test-support"]
 [dependencies]
 acp               = { workspace = true }
 agent             = { workspace = true }
+bridge            = { workspace = true }
+chrono            = { workspace = true }
 floem             = { workspace = true }
+serde             = { workspace = true }
 serde_json        = { workspace = true }
 tracing           = { workspace = true }
 

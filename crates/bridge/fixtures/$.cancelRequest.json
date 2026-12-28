@@ -1,0 +1,8 @@
+{
+  "method": "$/cancelRequest",
+  "kind": "notification",
+  "from": "bridge",
+  "params": {
+    "id": 7
+  }
+}

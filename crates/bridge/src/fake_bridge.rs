@@ -8,10 +8,14 @@
 //! | --- | --- |
 //! | `+notify` | sends each notification of the examples, and one no version knows |
 //! | `+ask` | asks for a permission and answers the request with what came back |
+//! | `+withdraw` | asks for a permission, takes it back and answers the request |
 //! | `+exit:CODE` | exits with CODE instead of an answer |
 //!
-//! Arguments: `--protocol N` is the version it says it speaks, `--exit CODE` makes it exit when
-//! it is asked to initialize. The answer to `initialize` has the workspace it was given as
+//! With the argument `--agent FILE` the service `agent` is not the examples but threads that
+//! can be talked to, see [`script`].
+//!
+//! Other arguments: `--protocol N` is the version it says it speaks, `--exit CODE` makes it exit
+//! when it is asked to initialize. The answer to `initialize` has the workspace it was given as
 //! the version of the server.
 //!
 //! When its input ends it writes [`EXIT_MARKER_TEXT`] to the file named by the environment
@@ -19,11 +23,17 @@
 
 use std::{
     collections::BTreeMap,
-    io::{BufRead, Stdin, Write, stdin, stdout},
+    io::{BufRead, Stdin, stdin},
     path::Path,
+    sync::Arc,
 };
 
 use serde_json::{Value, json};
+
+mod output;
+pub mod script;
+
+use output::write;
 
 /// Environment variable with the path of the file written when the input ends.
 pub const EXIT_MARKER_ENV: &str = "FAKE_BRIDGE_EXIT_MARKER";
@@ -34,6 +44,11 @@ pub const EXIT_MARKER_TEXT: &str = "stopped: input ended\n";
 pub fn run(args: impl IntoIterator<Item = String>) -> i32 {
     let fake = Fake::new(args);
     while let Some(message) = fake.read() {
+        if let Some(agent) = &fake.agent
+            && agent.take(&message)
+        {
+            continue;
+        }
         if let Err(code) = fake.answer(&message) {
             return code;
         }
@@ -49,6 +64,7 @@ struct Fake {
     examples: BTreeMap<String, Value>,
     protocol: u32,
     exit: Option<i32>,
+    agent: Option<Arc<script::Agent>>,
     input: Stdin,
 }
 
@@ -58,6 +74,7 @@ impl Fake {
             examples: examples(),
             protocol: crate::PROTOCOL_VERSION,
             exit: None,
+            agent: None,
             input: stdin(),
         };
         let mut args = args.into_iter();
@@ -66,6 +83,9 @@ impl Fake {
             match arg.as_str() {
                 "--protocol" => fake.protocol = value.parse().expect("a version"),
                 "--exit" => fake.exit = Some(value.parse().expect("a code")),
+                "--agent" => {
+                    fake.agent = Some(script::Agent::new(Path::new(&value)));
+                }
                 other => panic!("unknown argument {other}"),
             }
         }
@@ -77,13 +97,6 @@ impl Fake {
         let mut line = String::new();
         let read = self.input.lock().read_line(&mut line).expect("read");
         (read > 0).then(|| serde_json::from_str(&line).expect("a message"))
-    }
-
-    fn write(&self, mut message: Value) {
-        message["jsonrpc"] = json!("2.0");
-        let mut out = stdout().lock();
-        writeln!(out, "{message}").expect("write");
-        out.flush().expect("flush");
     }
 
     /// Answers a request; the error is the code to exit with.
@@ -110,17 +123,27 @@ impl Fake {
             }
             "+ask" => {
                 let ask = &self.examples["agent.permission.json"];
-                self.write(json!({
+                write(json!({
                     "id": "ask", "method": ask["method"], "params": ask["params"],
                 }));
                 self.read()
+            }
+            "+withdraw" => {
+                let ask = &self.examples["agent.permission.json"];
+                write(json!({
+                    "id": "back", "method": ask["method"], "params": ask["params"],
+                }));
+                write(json!({
+                    "method": "$/cancelRequest", "params": {"id": "back"},
+                }));
+                self.example(method)
             }
             thread => match thread.strip_prefix("+exit:") {
                 Some(code) => return Err(code.parse().expect("a code")),
                 None => self.example(method),
             },
         };
-        self.write(match result {
+        write(match result {
             Some(result) => json!({"id": id, "result": result}),
             None => json!({
                 "id": id,
@@ -139,10 +162,10 @@ impl Fake {
     }
 
     fn notify(&self) {
-        self.write(json!({"method": "agent/unheardOf", "params": {}}));
+        write(json!({"method": "agent/unheardOf", "params": {}}));
         for example in self.examples.values() {
             if example["kind"] == "notification" {
-                self.write(json!({
+                write(json!({
                     "method": example["method"], "params": example["params"],
                 }));
             }

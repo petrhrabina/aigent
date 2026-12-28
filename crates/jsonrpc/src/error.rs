@@ -30,7 +30,7 @@ impl RpcError {
     /// JSON-RPC: internal error.
     pub const INTERNAL_ERROR: i64 = -32603;
     /// ACP: the agent wants `authenticate` first.
-    pub const AUTH_REQUIRED: i64 = -32000;
+    pub(crate) const AUTH_REQUIRED: i64 = -32000;
     /// Local, never on the wire: the connection ended (the peer exited, pipe
     /// broke or the client shut down) before the response arrived.
     pub const CONNECTION_CLOSED: i64 = -1;

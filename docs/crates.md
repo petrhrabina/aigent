@@ -31,7 +31,7 @@ A crate may depend on crates of its own layer and of the layers below, never on 
 | `db` | 3 domain | What is stored between sessions (`LapceDb`). | `app_types`, `language`, `rpc` |
 | `debugger` | 3 domain | Run and debug processes, DAP data. Was the `debug` module. | `app_types`, `command`, `common`, `rpc` |
 | `editor` | 3 domain | `Doc`, `EditorData`, `Editors`, the editor views, diffs, diagnostics, text inputs. | `app_types`, `command`, `common`, `completion`, `db`, `find`, `keypress`, `language`, `rpc`, `settings`, `text_util`, `ui` |
-| `agent_ui` | 3 domain | The Agent panel's model and views, written without the app. | `acp`, `agent` |
+| `agent_ui` | 3 domain | The Agent panel's model and views, written without the app: threads over the protocol of the bridge, with an adapter for an ACP agent. | `acp`, `agent`, `bridge` |
 | `markdown_view` | 3 domain | Markdown as floem views. | `markdown`, `math`, `mermaid` |
 | `terminal_view` | 3 domain | The terminals of a window tab, their data and views. | `app_types`, `command`, `common`, `debugger`, `editor`, `keypress`, `language`, `rpc`, `settings`, `terminal`, `ui` |
 | `workbench` | 4 shell | The window tab: main split, editor tabs, panels, palette, file explorer, source control, plugins, settings and keymap views, status and title bars, the Agent panel, the requests to the bridge, the proxy glue. | `agent_ui`, `app_types`, `bridge`, `command`, `common`, `completion`, `db`, `debugger`, `editor`, `find`, `keypress`, `language`, `markdown`, `markdown_view`, `proxy`, `rpc`, `settings`, `terminal`, `terminal_view`, `text_util`, `ui` |

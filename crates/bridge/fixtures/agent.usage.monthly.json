@@ -1,0 +1,19 @@
+{
+  "method": "agent/usage",
+  "kind": "request",
+  "from": "aigent",
+  "params": {
+    "profile": "company"
+  },
+  "result": {
+    "windows": [
+      {
+        "kind": "monthly_cap",
+        "usedPercent": 50,
+        "used": 1246.86,
+        "limit": 2500,
+        "currency": "USD"
+      }
+    ]
+  }
+}
