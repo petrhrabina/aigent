@@ -521,7 +521,6 @@ fn what_a_thread_runs_with_is_changed() {
     lapce.wait_for("the efforts", |o| has_node(o, "ListBox \"Effort\""));
     lapce.click_node("ListBoxOption \"High\"");
     lapce.wait_for("the effort", |o| has_node(o, "Button \"Effort: High\""));
-    lapce.run_command("Toggle Agent Focus");
     prompt(&mut lapce, "+edit:notes.txt +chunks:1");
     lapce.wait_for("the edit without a question", |o| {
         says(o, "Agent message", "chunk 0")
@@ -535,7 +534,6 @@ fn what_a_thread_runs_with_is_changed() {
         has_node(o, "Button \"Model: Stand-in Haiku\"")
             && !has_node(o, "Button \"Effort")
     });
-    lapce.run_command("Toggle Agent Focus");
     talk(&mut lapce, "hello", "You said: hello");
     let file = stored(&lapce, "claude").remove(0);
     let text = std::fs::read_to_string(file).unwrap();
@@ -621,7 +619,6 @@ fn a_thread_goes_on_after_a_restart() {
     });
     let after = shown(&lapce);
     assert!(before.ends_with(&after), "{before:?}\n{after:?}");
-    lapce.run_command("Toggle Agent Focus");
     talk(&mut lapce, "after", "You said: after");
     assert_eq!(stored(&lapce, "claude").len(), 1, "it is the same thread");
 }
