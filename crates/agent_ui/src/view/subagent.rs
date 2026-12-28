@@ -138,7 +138,7 @@ fn rows_view(tool: &ToolCallEntry, log: &Log, cx: &Cx) -> impl IntoView + use<> 
                 let how = Shown {
                     open,
                     is_working,
-                    hides_plan: false,
+                    is_nested: true,
                 };
                 Turns::default().rows(entries, &how)
             })

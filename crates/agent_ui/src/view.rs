@@ -18,6 +18,8 @@
 //! | steps of a finished turn | `Button` | `3 steps` |
 //! | neighbouring reads | `Group`, `Button` | `2 files read, 1 search` |
 //! | output of a command | `ScrollView` | `Output` |
+//! | changed lines of an edit | `Group` | `Diff` |
+//! | files a turn has changed | `Group` | `2 files changed`; its buttons are `Changes of <path>` and `Open <path>` |
 //! | background tasks | `Group` | `Background`, opened by the button `Background: 1 subagent, 2 commands` |
 //! | one of them | `Button` | `Show <title>`, `Stop <title>` |
 //! | plan of the running turn | `Group` | `Plan of the turn`, opened by the button `Current: <entry>` |
@@ -38,9 +40,11 @@
 
 mod banner;
 mod bars;
+mod changes;
 mod column;
 mod context;
 mod default_input;
+mod diff;
 mod header;
 mod icons;
 mod input_area;
@@ -67,8 +71,8 @@ use floem::{
 };
 
 pub use self::context::{
-    AgentPanelConfig, CopyText, MarkdownArgs, MarkdownRenderer, MessageKind,
-    OpenDiff, OpenPath,
+    AgentPanelConfig, CopyText, HighlightCode, MarkdownArgs, MarkdownRenderer,
+    MessageKind, OpenDiff, OpenPath,
 };
 use self::{
     banner::banner,
@@ -94,6 +98,7 @@ pub fn agent_panel(data: AgentPanelData, config: AgentPanelConfig) -> impl IntoV
         render_markdown,
         open_path,
         open_diff,
+        highlight,
         copy,
     } = config;
     let input = input.unwrap_or_else(|| default_input(&data, theme.clone()));
@@ -107,6 +112,7 @@ pub fn agent_panel(data: AgentPanelData, config: AgentPanelConfig) -> impl IntoV
         render_markdown,
         open_path,
         open_diff,
+        highlight,
         copy,
         item: item_view,
         is_nested: false,

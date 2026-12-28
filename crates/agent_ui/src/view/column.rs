@@ -34,6 +34,8 @@ const KEPT: usize = 20;
 /// How near the end counts as the end.
 const NEAR_END: f64 = 4.0;
 
+type ItemOf = Rc<dyn Fn(&Row) -> Option<Item>>;
+
 /// What a column shows.
 pub(crate) struct Source {
     pub(crate) rows: RwSignal<Rc<Vec<Row>>>,
@@ -44,7 +46,7 @@ pub(crate) struct Source {
     /// What the next change of the heights is for.
     pub(crate) resize: Rc<Cell<Option<Resize>>>,
     /// What a row shows, when it is still there.
-    pub(crate) item: Rc<dyn Fn(&Row) -> Option<Item>>,
+    pub(crate) item: ItemOf,
 }
 
 /// The rows of `source` in a scroll view, which shows its place and tells it. `build` makes the

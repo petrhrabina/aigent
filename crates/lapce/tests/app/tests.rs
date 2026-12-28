@@ -134,6 +134,10 @@ pub const ALL: &[Test] = &[
         threads::a_run_is_folded_and_its_background_task_is_stopped,
     ),
     Test::headless_only(
+        "threads_what_the_agent_has_changed_is_shown_as_a_diff",
+        threads::what_the_agent_has_changed_is_shown_as_a_diff,
+    ),
+    Test::headless_only(
         "threads_a_plan_is_approved",
         threads::a_plan_is_approved,
     ),

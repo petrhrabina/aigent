@@ -366,6 +366,79 @@ fn a_permission_shows_all_that_will_run_and_can_be_cancelled() {
     assert!(panel.has(Role::Label, "Permission request cancelled"));
 }
 
+fn edited(id: &str, path: &str, old: &str, new: &str) -> Value {
+    json!({
+        "sessionUpdate": "tool_call", "toolCallId": id, "title": format!("Edit {path}"),
+        "kind": "edit", "status": "completed", "content": [
+            {"type": "diff", "path": path, "oldText": old, "newText": new},
+        ],
+    })
+}
+
+#[test]
+fn a_turn_ends_with_the_files_it_has_changed() {
+    let mut panel = Panel::running();
+    let (a, b) = ("/work/project/src/a.rs", "/work/project/b.rs");
+    panel.update(edited("1", a, "one", "two\nmore"));
+    panel.update(edited("2", b, "x", "y"));
+    panel.update(agent("s"));
+    let inner = edited("3", a, "two", "three");
+    panel.data.handle_event(update_in(THREAD, "s", inner));
+    let mut failed = edited("4", "/work/project/c.rs", "x", "y");
+    failed["status"] = json!("failed");
+    panel.update(failed);
+    panel.update(message("done"));
+    panel.settle();
+    assert!(!panel.has(Role::Group, "2 files changed"), "it still runs");
+
+    panel.finish("end_turn");
+    assert!(
+        panel.has(Role::Group, "2 files changed"),
+        "{:#?}",
+        panel.names()
+    );
+    assert!(panel.has(Role::Label, "+4"), "of both files");
+    panel.click(Role::Button, "Open b.rs");
+    assert_eq!(panel.calls.opened.borrow()[0].0, PathBuf::from(b));
+    panel.click(Role::Button, "Changes of src/a.rs");
+    let news = |hunks: &[Hunk]| {
+        let news = hunks.iter().map(|hunk| hunk.new.clone());
+        news.collect::<Vec<_>>()
+    };
+    let shown = panel.calls.diffs.borrow()[0].clone();
+    assert_eq!(news(&shown.hunks), ["two\nmore", "three"]);
+    assert!(shown.later.is_empty());
+
+    // What comes later is told, so that the text of this turn can be made.
+    assert!(panel.data.send("more"));
+    panel.update(edited("5", a, "three", "four"));
+    panel.settle();
+    panel.click(Role::Button, "Changes of src/a.rs");
+    let shown = panel.calls.diffs.borrow()[1].clone();
+    assert_eq!(news(&shown.hunks), ["two\nmore", "three"]);
+    assert_eq!(news(&shown.later), ["four"]);
+}
+
+/// A great edit is closed, and opened it shows its start.
+#[test]
+fn a_great_edit_costs_little() {
+    let mut panel = Panel::running();
+    let text = |name: &str| {
+        let lines = (0..6000).map(|line| format!("{name} {line}\n"));
+        lines.collect::<String>()
+    };
+    panel.update(edited("1", "/tmp/a.rs", &text("old"), &text("new")));
+    panel.settle();
+    assert!(!panel.has(Role::Group, "Diff"));
+    assert!(panel.has(Role::Label, "+6000"));
+    assert!(panel.has(Role::Label, "−6000"));
+    assert_eq!(panel.calls.highlighted.get(), 0);
+    let before = panel.nodes().len();
+    panel.click(Role::Button, "Edit /tmp/a.rs");
+    assert!(panel.has(Role::Label, "… 11800 more lines"));
+    assert!(panel.nodes().len() < before + 20);
+}
+
 /// The work for a thread of folded turns is that for what is near the viewport.
 #[test]
 fn thousands_of_folded_turns_build_only_what_is_near() {

@@ -6,6 +6,9 @@ pub(crate) const SEARCH: &str =
     include_str!("../../../../icons/codicons/search.svg");
 pub(crate) const FILE: &str = include_str!("../../../../icons/codicons/file.svg");
 pub(crate) const EDIT: &str = include_str!("../../../../icons/codicons/edit.svg");
+pub(crate) const DIFF: &str = include_str!("../../../../icons/codicons/diff.svg");
+pub(crate) const OPEN_FILE: &str =
+    include_str!("../../../../icons/codicons/go-to-file.svg");
 pub(crate) const PLAN: &str =
     include_str!("../../../../icons/codicons/arrow-swap.svg");
 pub(crate) const AGENT: &str =

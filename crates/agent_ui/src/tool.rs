@@ -76,6 +76,23 @@ pub(crate) fn description_of(call: &ToolCall) -> Option<&str> {
     input(call, "description")
 }
 
+/// The most lines of an edit that is shown without being asked for.
+const SHORT_EDIT: usize = 24;
+
+/// Whether it changes only a few lines, which are read at a glance.
+pub(crate) fn is_short_edit(call: &ToolCall) -> bool {
+    let diffs = call.content.iter().filter_map(|content| match content {
+        ToolCallContent::Diff(diff) => Some(diff),
+        _ => None,
+    });
+    let lines = diffs.map(|diff| {
+        let old = diff.old_text.as_deref().unwrap_or_default();
+        old.lines().count() + diff.new_text.lines().count()
+    });
+    let lines: usize = lines.sum();
+    class_of(call) == ToolClass::Edit && (1..=SHORT_EDIT).contains(&lines)
+}
+
 /// The text of a block of a tool call's content.
 pub(crate) fn text_of(block: &ContentBlock) -> String {
     match block {

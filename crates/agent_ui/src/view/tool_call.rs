@@ -7,12 +7,13 @@ use acp::{ToolCall, ToolCallContent, ToolCallStatus, ToolKind};
 use floem::{
     AnyView, IntoView, ParentView,
     accesskit::Role,
-    reactive::{RwSignal, SignalGet, SignalUpdate, SignalWith},
+    reactive::{Memo, RwSignal, SignalGet, SignalUpdate, SignalWith},
     views::{Button, Decorators, Label, Stack},
 };
 
 use super::{
     context::{Cx, MessageKind},
+    diff::{counts_view, diff_view},
     icons,
     output::output_view,
     parts::{
@@ -23,6 +24,7 @@ use super::{
     subagent::subagent_view,
 };
 use crate::{
+    changes::{FileEdit, counts, edits_of},
     tool::{
         ToolClass, class_of, command_of, description_of, output_of, text_of,
         tool_name,
@@ -105,7 +107,7 @@ pub(crate) fn tool_mark(tool: &ToolCallEntry, cx: &Cx) -> impl IntoView + use<> 
     let since = tool.since;
     let theme = cx.theme.clone();
     let of = tool.clone();
-    let mark = floem::reactive::Memo::new(move |_| {
+    let mark = Memo::new(move |_| {
         // What waits for the user does not run.
         if of.is_asking() {
             Mark::None
@@ -248,6 +250,7 @@ fn tool_line(tool: &ToolCallEntry, cx: &Cx) -> impl IntoView + use<> {
     Stack::horizontal()
         .children((
             line,
+            edit_parts(tool, cx),
             tool_mark(tool, cx),
             stop_button(tool, cx),
             chevron(move || open.is_open(), &theme),
@@ -259,6 +262,45 @@ fn tool_line(tool: &ToolCallEntry, cx: &Cx) -> impl IntoView + use<> {
                 .min_width(0.0)
                 .gap(6.0)
         })
+}
+
+/// The counts of an edit and the button that shows it whole.
+fn edit_parts(tool: &ToolCallEntry, cx: &Cx) -> impl IntoView + use<> {
+    let call = tool.call;
+    let edits = Memo::new(move |_| call.with(edits_of));
+    let tool = tool.clone();
+    let cx = cx.clone();
+    Stack::horizontal()
+        .children_from(
+            move || edits.get(),
+            move |edits| {
+                if edits.is_empty() {
+                    return Vec::new();
+                }
+                let hunks = edits.iter().flat_map(|edit| &edit.hunks);
+                let mut views = vec![counts_view(counts(hunks), &cx.theme)];
+                if let [edit] = &edits[..] {
+                    let name = format!("Open diff {}", edit.path.display());
+                    let open = open_edit(&tool, edit, &cx);
+                    let button = icon_button(icons::DIFF, name, &cx.theme, open);
+                    views.push(button.into_any());
+                }
+                views
+            },
+        )
+        .style(|s| s.flex_row().items_center().flex_shrink(0.0).gap(6.0))
+}
+
+/// What shows the whole of `edit`.
+fn open_edit(
+    tool: &ToolCallEntry,
+    edit: &FileEdit,
+    cx: &Cx,
+) -> impl Fn() + 'static + use<> {
+    let thread = cx.data.active.get_untracked();
+    let open_diff = cx.open_diff.clone();
+    let (tool, edit) = (tool.clone(), edit.clone());
+    move || open_diff(&thread.with_later(&tool, edit.clone()))
 }
 
 fn tool_details(
@@ -273,7 +315,7 @@ fn tool_details(
         ToolClass::Agent => Vec::new(),
         _ => {
             let has_subagent = tool.children.with_untracked(Option::is_some);
-            other_details(call, has_subagent, cx)
+            other_details(tool, call, has_subagent, cx)
         }
     }
 }
@@ -302,14 +344,25 @@ fn command_details(call: &ToolCall, is_asking: bool, cx: &Cx) -> Vec<AnyView> {
     views
 }
 
-fn other_details(call: &ToolCall, has_subagent: bool, cx: &Cx) -> Vec<AnyView> {
+fn other_details(
+    tool: &ToolCallEntry,
+    call: &ToolCall,
+    has_subagent: bool,
+    cx: &Cx,
+) -> Vec<AnyView> {
     let mut views = Vec::new();
-    for location in &call.locations {
+    let thread = cx.data.active.get_untracked();
+    for (at, location) in call.locations.iter().enumerate() {
         let path: PathBuf = location.path.clone();
+        // An edit names its file for each part.
+        if call.locations[..at].iter().any(|of| of.path == path) {
+            continue;
+        }
         let line = location.line;
+        let name = path.strip_prefix(&thread.cwd).unwrap_or(&path).display();
         let text = match line {
-            Some(line) => format!("{}:{line}", path.display()),
-            None => path.display().to_string(),
+            Some(line) => format!("{name}:{line}"),
+            None => name.to_string(),
         };
         let open_path = cx.open_path.clone();
         views.push(link_row(
@@ -343,27 +396,8 @@ fn other_details(call: &ToolCall, has_subagent: bool, cx: &Cx) -> Vec<AnyView> {
                     views.push(cx.markdown(RwSignal::new(text), kind));
                 }
             }
-            ToolCallContent::Diff(diff) => {
-                let diff = diff.clone();
-                let open_diff = cx.open_diff.clone();
-                let what = if diff.old_text.is_some() {
-                    "Diff"
-                } else {
-                    "New file"
-                };
-                views.push(link_row(
-                    format!("{what}: {}", diff.path.display()),
-                    format!("Open diff {}", diff.path.display()),
-                    &cx.theme,
-                    move || {
-                        open_diff(
-                            &diff.path,
-                            diff.old_text.as_deref(),
-                            &diff.new_text,
-                        )
-                    },
-                ));
-            }
+            // They are shown by file.
+            ToolCallContent::Diff(_) => {}
             ToolCallContent::Terminal(terminal) => views.push(
                 dim_label(format!("Terminal {}", terminal.terminal_id), &cx.theme)
                     .into_any(),
@@ -375,6 +409,16 @@ fn other_details(call: &ToolCall, has_subagent: bool, cx: &Cx) -> Vec<AnyView> {
                 );
             }
         }
+    }
+    let edits = edits_of(call);
+    let is_one = edits.len() == 1;
+    for edit in edits {
+        if !is_one {
+            let name = format!("Open diff {}", edit.path.display());
+            let text = edit.path.display().to_string();
+            views.push(link_row(text, name, &cx.theme, open_edit(tool, &edit, cx)));
+        }
+        views.push(diff_view(&edit.path, &edit.hunks, cx).into_any());
     }
     if call.content.is_empty()
         && let Some(input) = &call.raw_input

@@ -16,8 +16,9 @@ use floem::{
 };
 
 use crate::{
+    changes::{FileEdit, edits_of},
     question::{QuestionData, QuestionState},
-    tool::{ToolClass, class_of, is_background, is_running},
+    tool::{ToolClass, class_of, is_background, is_running, is_short_edit},
 };
 
 /// Stable identifier of an entry, unique within a thread.
@@ -164,6 +165,19 @@ impl ToolCallEntry {
         )
     }
 
+    /// What it has changed and then what its subagent has, by tool call and file.
+    pub(crate) fn add_edits(&self, edits: &mut Vec<(ToolCallId, FileEdit)>) {
+        let own = self.call.with_untracked(edits_of);
+        let own = own.into_iter();
+        edits.extend(own.map(|edit| (self.tool_call_id.clone(), edit)));
+        self.children.with_untracked(|children| {
+            if let Some(log) = children {
+                log.entries
+                    .with_untracked(|entries| add_edits(entries, edits));
+            }
+        });
+    }
+
     /// Whether it waits for the user. Reactive.
     pub(crate) fn is_asking(&self) -> bool {
         self.permission.with(|permission| {
@@ -175,7 +189,17 @@ impl ToolCallEntry {
 
     /// Whether its content shows: as the user left it, or when it is to be read. Reactive.
     pub(crate) fn is_open(&self) -> bool {
-        self.is_asking() || self.expanded.get().unwrap_or(false)
+        let as_it_is = || self.call.with(is_short_edit);
+        self.is_asking() || self.expanded.get().unwrap_or_else(as_it_is)
+    }
+}
+
+/// Adds what the tool calls among `entries` have changed, in their order.
+pub(crate) fn add_edits(entries: &[Entry], edits: &mut Vec<(ToolCallId, FileEdit)>) {
+    for entry in entries {
+        if let EntryKind::ToolCall(tool) = &entry.kind {
+            tool.add_edits(edits);
+        }
     }
 }
 

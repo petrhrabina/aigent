@@ -25,11 +25,12 @@ use floem::reactive::{
 };
 
 use crate::{
+    changes::{EditState, FileEdit, hunks_of},
     question::{QuestionData, QuestionState},
     tool::started_by,
     transcript::{
         EntryId, EntryKind, EntrySnapshot, Log, PermissionRequest, PermissionState,
-        Speaker, ToolCallEntry, UserEntry,
+        Speaker, ToolCallEntry, UserEntry, add_edits,
     },
     turns::{Row, RowId, ScrollPlace, Shown, Turns, turn_of},
 };
@@ -732,6 +733,53 @@ impl ThreadData {
         }
     }
 
+    // -- what has changed ----------------------------------------------------
+
+    /// The change `edit` of `tool` with what the agent has changed in the file since.
+    pub(crate) fn with_later(
+        &self,
+        tool: &ToolCallEntry,
+        edit: FileEdit,
+    ) -> FileEdit {
+        let mut edits = Vec::new();
+        self.log
+            .entries
+            .with_untracked(|entries| add_edits(entries, &mut edits));
+        let last = edits.iter().rposition(|(id, _)| *id == tool.tool_call_id);
+        let later = last.map_or(0, |last| last + 1);
+        let later =
+            hunks_of(edits[later..].iter().map(|(_, edit)| edit), &edit.path);
+        FileEdit { later, ..edit }
+    }
+
+    /// The files the turn that starts with the entry `turn` has changed, in the order it came to
+    /// them.
+    pub(crate) fn changes_of(&self, turn: EntryId) -> Vec<FileEdit> {
+        let (mut edits, mut later) = (Vec::new(), Vec::new());
+        self.log.entries.with_untracked(|entries| {
+            if let Some(turn) = turn_of(entries, turn) {
+                add_edits(&entries[turn.clone()], &mut edits);
+                add_edits(&entries[turn.end..], &mut later);
+            }
+        });
+        let mut files: Vec<FileEdit> = Vec::new();
+        for (_, edit) in &edits {
+            let is_new = files.iter().all(|file| file.path != edit.path);
+            if edit.state == EditState::Done && is_new {
+                let of = |edits: &[(ToolCallId, FileEdit)]| {
+                    hunks_of(edits.iter().map(|(_, edit)| edit), &edit.path)
+                };
+                files.push(FileEdit {
+                    path: edit.path.clone(),
+                    hunks: of(&edits),
+                    later: of(&later),
+                    state: EditState::Done,
+                });
+            }
+        }
+        files
+    }
+
     // -- what is shown -------------------------------------------------------
 
     /// The transcript is about to grow or shrink because the user has opened or closed something.
@@ -786,7 +834,7 @@ impl ThreadData {
                 let how = Shown {
                     open,
                     is_working,
-                    hides_plan: true,
+                    is_nested: false,
                 };
                 let rows = Turns::default().rows(entries, &how);
                 let looks_at = match self.place.get_untracked() {

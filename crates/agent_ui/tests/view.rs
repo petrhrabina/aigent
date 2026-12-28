@@ -14,8 +14,9 @@ use std::{
 };
 
 use agent_ui::{
-    AcpBackend, AgentPanelConfig, AgentPanelData, AgentPanelOptions, EntrySnapshot,
-    InputHandle, MarkdownArgs, TurnState, agent_panel,
+    AcpBackend, AgentPanelConfig, AgentPanelData, AgentPanelOptions, EditState,
+    EntrySnapshot, FileEdit, Hunk, InputHandle, MarkdownArgs, TurnState,
+    agent_panel,
 };
 use bridge::{Done, Event, RpcError, agent};
 use common::*;
@@ -52,7 +53,9 @@ struct Calls {
     /// How often the text of a message was rendered.
     rendered: Cell<usize>,
     opened: RefCell<Vec<(PathBuf, Option<u32>)>>,
-    diffs: RefCell<Vec<(PathBuf, Option<String>, String)>>,
+    diffs: RefCell<Vec<FileEdit>>,
+    /// How often code was highlighted.
+    highlighted: Cell<usize>,
     copied: RefCell<Vec<String>>,
 }
 
@@ -94,6 +97,7 @@ impl Panel {
                 let (opened, diffs, copied) =
                     (recorder.clone(), recorder.clone(), recorder.clone());
                 let rendered = recorder.clone();
+                let highlighted = recorder.clone();
                 let config = AgentPanelConfig {
                     render_markdown: Rc::new(
                         move |MarkdownArgs { text, .. }| {
@@ -107,12 +111,14 @@ impl Panel {
                     open_path: Rc::new(move |path, line| {
                         opened.opened.borrow_mut().push((path.to_path_buf(), line))
                     }),
-                    open_diff: Rc::new(move |path, old, new| {
-                        diffs.diffs.borrow_mut().push((
-                            path.to_path_buf(),
-                            old.map(str::to_string),
-                            new.to_string(),
-                        ))
+                    open_diff: Rc::new(move |edit| {
+                        diffs.diffs.borrow_mut().push(edit.clone())
+                    }),
+                    highlight: Rc::new(move |_, code| {
+                        highlighted
+                            .highlighted
+                            .set(highlighted.highlighted.get() + 1);
+                        vec![(0..code.len().min(3), floem::peniko::Color::BLACK)]
                     }),
                     copy: Rc::new(move |text| {
                         copied.copied.borrow_mut().push(text.to_string())
@@ -390,9 +396,10 @@ fn tool_card_is_named_by_title_and_status_and_opens_its_files() {
     panel.settle();
     assert!(panel.has(Role::Group, "Edit /tmp/demo.txt (completed)"));
 
-    // The header toggles the details.
-    panel.click(Role::Button, "Edit /tmp/demo.txt");
+    // A short edit is open.
     assert!(panel.has(Role::Label, "edited 1 line"));
+    assert!(panel.has(Role::Label, "- old"));
+    assert!(panel.has(Role::Label, "+ new"));
 
     panel.click(Role::Button, "Open /tmp/demo.txt");
     assert_eq!(
@@ -402,13 +409,19 @@ fn tool_card_is_named_by_title_and_status_and_opens_its_files() {
     panel.click(Role::Button, "Open diff /tmp/demo.txt");
     assert_eq!(
         *panel.calls.diffs.borrow(),
-        [(
-            PathBuf::from("/tmp/demo.txt"),
-            Some("old\n".to_string()),
-            "new\n".to_string()
-        )]
+        [FileEdit {
+            path: PathBuf::from("/tmp/demo.txt"),
+            hunks: vec![Hunk {
+                old: Some("old\n".to_string()),
+                new: "new\n".to_string(),
+                line: Some(12),
+            }],
+            later: Vec::new(),
+            state: EditState::Done,
+        }]
     );
 
+    // The header toggles the details.
     panel.click(Role::Button, "Edit /tmp/demo.txt");
     assert!(!panel.has(Role::Label, "edited 1 line"), "collapsed again");
 }

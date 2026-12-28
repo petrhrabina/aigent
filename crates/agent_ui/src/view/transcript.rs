@@ -9,6 +9,7 @@ use floem::{
 };
 
 use super::{
+    changes::changes_view,
     column::{Source, row_scroll},
     context::Cx,
     messages::{
@@ -61,7 +62,7 @@ fn rows_of(thread: &ThreadData) -> RwSignal<Rc<Vec<Row>>> {
                 let how = Shown {
                     open,
                     is_working,
-                    hides_plan: true,
+                    is_nested: false,
                 };
                 let now = turns.borrow_mut().rows(entries, &how);
                 let place = thread.place.get_untracked();
@@ -159,6 +160,7 @@ pub(crate) fn item_view(item: RwSignal<Item>, cx: &Cx) -> AnyView {
                     Item::Group { id, tools, is_open } => {
                         group_view(id, tools, is_open, &cx)
                     }
+                    Item::Changes { turn, .. } => changes_view(turn, &cx).into_any(),
                 }]
             },
         )

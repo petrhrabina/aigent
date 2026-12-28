@@ -1,10 +1,12 @@
 use std::{
     cmp::Ordering,
     collections::VecDeque,
+    hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
     rc::Rc,
 };
 
+use agent_ui::{EditState, FileEdit};
 pub use app_types::{
     session::{SplitContentInfo, SplitInfo},
     split::{SplitDirection, SplitMoveDirection, TabCloseKind},
@@ -51,6 +53,7 @@ use crate::{
 use app_types::{
     alert::AlertButton,
     answer::{log_no_answer, log_request_error},
+    doc::DocHistory,
     editor_tab::EditorTabChild,
     focus::Focus,
     id::{
@@ -772,6 +775,55 @@ impl MainSplitData {
         if doc.content.with_untracked(is_head) && !is_shown() {
             dispose_after_update(doc.scope);
         }
+    }
+
+    /// Shows a file before and after an edit of the agent. The file itself is the right side when
+    /// nothing has changed since. When others have changed it, only the changed parts are shown.
+    pub(crate) fn open_agent_edit(&self, edit: FileEdit) {
+        let (file, _) = self.get_doc(edit.path.clone(), None);
+        let this = self.clone();
+        let doc = file.clone();
+        file.when_loaded(self.scope, move || {
+            let now = doc.buffer.with_untracked(|buffer| buffer.to_string());
+            let sides = edit.sides(&now);
+            let is_now = edit.state == EditState::Done
+                && sides.as_ref().is_some_and(|[_, after]| *after == now);
+            let [before, after] = sides.unwrap_or_else(|| edit.parts());
+            let left = this.agent_side(&edit.path, "before the agent", &before);
+            let right = if is_now {
+                doc
+            } else {
+                this.agent_side(&edit.path, "after the agent", &after)
+            };
+            this.get_editor_tab_child(
+                EditorTabChildSource::DiffEditor {
+                    left: left.clone(),
+                    right: right.clone(),
+                },
+                false,
+                false,
+            );
+            // A diff that was open already has its own.
+            this.let_go_of_head(&left);
+            this.let_go_of_head(&right);
+        });
+    }
+
+    /// The text of a side of [`MainSplitData::open_agent_edit`], which cannot be changed.
+    fn agent_side(&self, path: &Path, when: &str, text: &str) -> Rc<Doc> {
+        // The same text is the same version, by which a diff that is open is found.
+        let mut hash = DefaultHasher::new();
+        text.hash(&mut hash);
+        let version = format!("{when}, {:08x}", hash.finish() as u32);
+        let content = DocContent::History(DocHistory {
+            path: path.to_path_buf(),
+            version,
+        });
+        let scope = self.scope.create_child();
+        let doc =
+            Doc::new_history(scope, content, self.editors, self.common.clone());
+        doc.init_content(Rope::from(text));
+        Rc::new(doc)
     }
 
     pub(crate) fn open_diff_files(&self, left_path: PathBuf, right_path: PathBuf) {

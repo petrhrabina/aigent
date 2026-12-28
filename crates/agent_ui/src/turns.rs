@@ -8,6 +8,7 @@ use std::{
     rc::Rc,
 };
 
+use acp::{ToolCallContent, ToolCallStatus};
 use floem::reactive::SignalWith;
 
 use crate::{
@@ -25,6 +26,8 @@ pub(crate) enum RowId {
     Steps(EntryId),
     /// Reads and searches.
     Group(EntryId),
+    /// The files a turn has changed.
+    Changes(EntryId),
 }
 
 /// Where the transcript is scrolled to.
@@ -72,6 +75,8 @@ struct Shape {
     steps: Option<usize>,
     /// Neighbouring reads and searches.
     groups: Vec<Range<usize>>,
+    /// It has changed files.
+    has_changes: bool,
 }
 
 /// Makes the rows. It remembers the turns that are over, so that a message at the end of
@@ -87,8 +92,9 @@ pub(crate) struct Shown<'a> {
     pub(crate) open: &'a HashSet<RowId>,
     /// The agent works, so the last turn is not over.
     pub(crate) is_working: bool,
-    /// The plan of the turn that runs is shown elsewhere.
-    pub(crate) hides_plan: bool,
+    /// These are of a subagent. The thread's own turns tell which files they have changed when
+    /// they are over, and the plan of the one that runs is shown elsewhere.
+    pub(crate) is_nested: bool,
 }
 
 impl Turns {
@@ -148,10 +154,13 @@ impl Turns {
                 continue;
             }
             let is_plan = matches!(entries[at].kind, EntryKind::Plan(_));
-            if !(is_plan && is_running && shown.hides_plan) {
+            if !(is_plan && is_running && !shown.is_nested) {
                 rows.push(Row::of_entry(entries, at));
             }
             at += 1;
+        }
+        if shape.has_changes && !is_running && !shown.is_nested {
+            rows.push(Row::new(RowId::Changes(entries[from].id), turn));
         }
     }
 
@@ -169,6 +178,7 @@ impl Turns {
             len: turn.len(),
             steps: steps(turn),
             groups: groups(turn),
+            has_changes: turn.iter().any(changes),
         });
         if !is_last {
             self.known.insert(first, shape.clone());
@@ -209,6 +219,25 @@ fn steps(turn: &[Entry]) -> Option<usize> {
     (matches!(last.kind, EntryKind::Assistant(_)) && steps > 0).then_some(steps)
 }
 
+/// Whether the entry is a tool call that has changed a file, or a subagent that has.
+fn changes(entry: &Entry) -> bool {
+    let EntryKind::ToolCall(tool) = &entry.kind else {
+        return false;
+    };
+    let has_changed = tool.call.with_untracked(|call| {
+        let mut content = call.content.iter();
+        call.status == ToolCallStatus::Completed
+            && content.any(|content| matches!(content, ToolCallContent::Diff(_)))
+    });
+    has_changed
+        || tool.children.with_untracked(|children| {
+            children.as_ref().is_some_and(|log| {
+                log.entries
+                    .with_untracked(|entries| entries.iter().any(changes))
+            })
+        })
+}
+
 fn groups(turn: &[Entry]) -> Vec<Range<usize>> {
     let mut groups: Vec<Range<usize>> = Vec::new();
     for (at, entry) in turn.iter().enumerate() {
@@ -244,6 +273,11 @@ pub(crate) enum Item {
         tools: Vec<ToolCallEntry>,
         is_open: bool,
     },
+    Changes {
+        turn: EntryId,
+        /// How long the turn is.
+        len: usize,
+    },
 }
 
 impl Item {
@@ -266,6 +300,10 @@ impl Item {
                     })
                     .collect(),
                 is_open,
+            },
+            RowId::Changes(turn) => Self::Changes {
+                turn,
+                len: of.len(),
             },
         })
     }
@@ -290,6 +328,9 @@ impl Item {
                     ..
                 },
             ) => tools.len() == other.len() && is_open == other_open,
+            (Self::Changes { len, .. }, Self::Changes { len: other, .. }) => {
+                len == other
+            }
             _ => false,
         }
     }
@@ -316,8 +357,15 @@ pub(crate) fn mend(
     if rows.iter().any(|of| of.id == row) {
         return None;
     }
-    let (RowId::Entry(id) | RowId::Group(id) | RowId::Steps(id)) = row;
-    let at = entries.iter().rposition(|entry| entry.id == id)?;
+    let (RowId::Entry(id)
+    | RowId::Group(id)
+    | RowId::Steps(id)
+    | RowId::Changes(id)) = row;
+    let at = match row {
+        // The turn works again: its last entry.
+        RowId::Changes(_) => turn_of(entries, id)?.end - 1,
+        _ => entries.iter().rposition(|entry| entry.id == id)?,
+    };
     // The steps row of a turn that works again: what comes after the message of the user.
     let at = if row == RowId::Steps(id) { at + 1 } else { at };
     for of in rows {
@@ -379,6 +427,7 @@ mod tests {
             RowId::Steps(_) if row.is_open => format!("v{}", row.steps),
             RowId::Steps(_) => format!(">{}", row.steps),
             RowId::Group(_) => format!("R{}", row.of.len()),
+            RowId::Changes(_) => "!".to_string(),
             RowId::Entry(id) => {
                 assert_eq!(entries[row.of.start].id, id);
                 script[row.of.clone()].to_string()
@@ -394,7 +443,7 @@ mod tests {
         let how = Shown {
             open: &open,
             is_working,
-            hides_plan: false,
+            is_nested: true,
         };
         let mut turns = Turns::default();
         let rows = turns.rows(&entries, &how);
@@ -436,7 +485,7 @@ mod tests {
             let how = Shown {
                 open: &none,
                 is_working,
-                hides_plan: false,
+                is_nested: true,
             };
             Turns::default().rows(&entries, &how)
         };

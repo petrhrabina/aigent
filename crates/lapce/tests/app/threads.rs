@@ -3,11 +3,13 @@
 
 use agent_ui::{EntrySnapshot, ThreadPhase};
 use bridge::fake_bridge::script::Stored;
+use floem::reactive::SignalGet;
 
 use crate::{
     agent::{message, phase, prompt, says, transcript},
     driver::{Fixture, Lapce, has_node, logged},
     layout::restarted,
+    tests::{open_confirmed, read_first_tab},
 };
 
 const FAKE_BRIDGE: &str = env!("CARGO_BIN_EXE_lapce_fake_bridge");
@@ -124,6 +126,67 @@ pub fn a_run_is_folded_and_its_background_task_is_stopped() {
     lapce.wait_for("the steps", |o| has_node(o, "Button \"2 files read\""));
 }
 
+/// The texts of the diff editors, left and right, the oldest first.
+fn diffs(lapce: &Lapce) -> Vec<[String; 2]> {
+    read_first_tab(lapce, |tab| {
+        let diffs = tab.main_split.diff_editors.get_untracked();
+        let mut diffs: Vec<_> = diffs.iter().collect();
+        diffs.sort_by_key(|(id, _)| id.to_raw());
+        let text = |editor: &lapce::editor::EditorData| {
+            editor.doc().buffer.get_untracked().to_string()
+        };
+        let texts = diffs
+            .iter()
+            .map(|(_, diff)| [&diff.left, &diff.right].map(text));
+        texts.collect()
+    })
+}
+
+pub fn what_the_agent_has_changed_is_shown_as_a_diff() {
+    let mut lapce = Lapce::start(
+        fixture(|_| Stored::default()).file("a.rs", "fn a() {}\nfn b() {}\n"),
+    );
+    lapce.settle();
+    open_confirmed(&mut lapce, "a.rs");
+    open_ready(&mut lapce);
+    prompt(&mut lapce, "+edit:a.rs +chunks:1");
+    lapce.wait_for("the summary of the turn", |o| {
+        has_node(o, "Group \"1 file changed\"")
+    });
+    let is_reloaded = |lapce: &Lapce| {
+        let text = lapce.document_text("a.rs").unwrap_or_default();
+        text.contains("edited by")
+    };
+    lapce.wait_until_app("the open editor has the edit", is_reloaded);
+    let first = lapce.document_text("a.rs").unwrap();
+    lapce.click_node("Button \"Changes of a.rs\"");
+    lapce.wait_until_app("the diff", |lapce| diffs(lapce).len() == 1);
+    let before = "fn a() {}\nfn b() {}\n".to_string();
+    assert_eq!(diffs(&lapce), [[before.clone(), first.clone()]]);
+    lapce.wait_for("its tab", |o| has_node(o, "Label value=\"a.rs (Diff)\""));
+
+    // After another edit, the first is shown as it was.
+    lapce.run_command("Toggle Agent Focus");
+    prompt(&mut lapce, "+edit:a.rs");
+    let was = first.clone();
+    lapce.wait_until_app("the second edit", move |lapce| {
+        lapce.document_text("a.rs").is_some_and(|text| text != was)
+    });
+    lapce.run_command("Agent: Toggle Steps");
+    lapce.wait_for("the first edit", |o| {
+        o.matches("Button \"Open diff ").count() == 2
+    });
+    lapce.scroll_into_view("Button \"Open diff ");
+    lapce.click_node("Button \"Open diff ");
+    // It takes the place of the other in its tab, which nobody has kept.
+    lapce.wait_until_app("the second diff", move |lapce| {
+        diffs(lapce) == [[before.clone(), first.clone()]]
+    });
+    lapce.wait_for("the name of its tab", |o| {
+        has_node(o, "Label value=\"a.rs (Diff)\"")
+    });
+}
+
 pub fn a_plan_is_approved() {
     let mut lapce = start_ready();
     prompt(&mut lapce, "+plan");
@@ -173,9 +236,13 @@ pub fn a_question_the_agent_takes_back_closes() {
     let mut lapce = start_ready();
     prompt(&mut lapce, "+withdraw");
     lapce.wait_for("the question is gone", |o| {
-        has_node(o, "Label value=\"Permission request cancelled\"")
+        has_node(o, "Button \"1 step\"")
             && !has_node(o, "Button \"Yes\"")
             && says(o, "Agent message", "never mind")
+    });
+    lapce.click_node("Button \"1 step\"");
+    lapce.wait_for("what became of it", |o| {
+        has_node(o, "Label value=\"Permission request cancelled\"")
     });
 }
 

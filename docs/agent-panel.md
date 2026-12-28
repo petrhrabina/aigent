@@ -120,6 +120,14 @@ and these commands are in the palette:
   failed one has a red mark. A click shows the whole command and its output: the last 500 lines in a
   box that scrolls, with the colours of the terminal.
 - **Reads, searches and fetched pages** that follow each other are one line, `3 files read, 1 search`.
+- **An edit** has the counts of its lines and, when it is short, the changed lines with the colours of
+  their syntax; a long one is closed, and opened it shows 200 lines. A finished turn ends with the
+  files it has changed, subagents included.
+- **"Open diff"**, and a click on a changed file, shows the file before and after in the diff editor.
+  The agent tells only the changed parts, so the text before is made from the text now, by taking back
+  that edit and all the agent has made since (`changes.rs`). The right side is the file itself when
+  nothing came after. When somebody else has changed the same lines, only the parts are compared.
+  These texts are not stored: after a restart the open diff compares the file with the last commit.
 - **A subagent** has all it said and did inside of its tool call, folded when it is done, so its
   report is there once. Its prompt is closed.
 - **The bars over the message** list what runs in the background, subagents first, and the plan of the
@@ -203,6 +211,7 @@ views do not know each other, so the parts of the panel can be changed side by s
 | `thread` | `ThreadData`: one thread as signals. Applies what its agent tells and asks: `update`, `status_changed`, `permission_asked`, `question_asked`. |
 | `threads` | The lists of the threads of the projects, by the folder of any project, with unread ones. |
 | `turns` | The rows the transcript shows of its entries: folded turns, groups of reads. |
+| `changes` | What the edits have changed: the lines, and a file before and after. |
 | `tool` | What a tool call is: its class, command and output. |
 | `transcript` | The entries (`EntryKind`) and `Log`, which makes them grow. A subagent has a `Log` of its own in its tool call. |
 | `question` | What the user picked for the questions of the agent. |
@@ -214,7 +223,8 @@ views do not know each other, so the parts of the panel can be changed side by s
 | `banner` | Why the thread cannot be talked to as it is. |
 | `transcript` | The scrolled rows; `item_view` picks the view of a row. |
 | `messages`, `tool_call`, `permission`, `question` | The kinds of entries. |
-| `steps`, `subagent`, `output` | The rows that stand for more entries; the inside of a tool call. |
+| `steps`, `changes` | The rows that stand for more entries: steps, reads, changed files. |
+| `subagent`, `output`, `diff` | The inside of a tool call. |
 | `bars` | Background tasks, the plan of the turn, and why something was not done. |
 | `input_area` | The message with Send and Stop. |
 | `toolbar` | The row under the message: what the thread runs with. |
@@ -230,7 +240,7 @@ Where the next features go:
   thread goes to `ensure_open`.
 - **What is written** (mentions, commands, a queue, images): `view/input_area.rs`, `input.rs` and
   `AgentPanelData::submit` and `send`. The commands are in `ThreadData::options`.
-- **Diffs and going back to a message**: `view/tool_call.rs` and `view/messages.rs`. The id for
+- **Going back to a message**: `view/messages.rs`. The id for
   `agent/rewind` is `UserEntry::message_id`.
 - **What opens or closes in the transcript** calls `ThreadData::resizes` before, so that what shows
   does not move.
@@ -274,7 +284,8 @@ The tests never start the real bridge or a real agent.
 - **No choice of the model, effort, mode or profile**, no slash commands, mentions or attachments. The
   model has what the bridge says about them; the toolbar only names what the thread runs with.
 - **No queue.** A message cannot be sent while a turn runs.
-- **No diff view for the agent's edits.** "Open diff" on a tool call opens the file.
+- **A file that was overwritten looks like a new one** in a thread that was loaded: the history does not
+  say what was there.
 - **The agent reads and writes files itself.** It does not see unsaved changes of an open file.
 - **No authentication flow.** An agent that needs a login has to be logged in outside Aigent.
 - **Quitting Aigent does not wait for the agent.** Closing a window tab stops the processes as
