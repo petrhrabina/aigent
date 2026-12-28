@@ -428,6 +428,57 @@ pub fn an_action_of_a_page_asks_first_and_tells_what_went_wrong() {
     assert_eq!(project.requests("agent/prompt"), 0);
 }
 
+pub fn a_page_saves_a_comment_as_an_example() {
+    const METHOD: &str = "workflow/saveExample";
+    const REFUSAL: &str = "The draft is not approved";
+    let mut project = Project::new();
+    project.answers = json!({
+        METHOD: {"error": {"code": -32002, "message": REFUSAL}},
+    });
+    let page = |project: &Project| {
+        project.server(json!([
+            {"type": "action", "label": "Save as example", "method": METHOD,
+             "params": {"run": "run-6", "draft": "draft-1"}},
+        ]))
+    };
+    project.write(page(&project));
+    let mut lapce = project.start();
+    open_page(&mut lapce, "server");
+    let button = "Button \"Save as example\"";
+    lapce.wait_for("the page", |o| has_node(o, button));
+    lapce.scroll_into_view(button);
+    lapce.settle();
+    lapce.click_node(button);
+    let outline = lapce.wait_for("the refusal", |o| o.contains(REFUSAL));
+    let top = |node: &str| {
+        let (_, y, _, height) = find_node(&outline, node)
+            .and_then(bounds)
+            .unwrap_or_else(|| panic!("no {node}:\n{outline}"));
+        (y, y + height)
+    };
+    let (_, under_button) = top(button);
+    let (refusal, _) = top(&format!("Alert value=\"{REFUSAL}"));
+    assert!(
+        (0.0..30.0).contains(&(refusal - under_button)),
+        "it is told at the button:\n{outline}"
+    );
+    let log = std::fs::read_to_string(&project.log).unwrap();
+    let request = log.lines().find(|line| line.contains(METHOD)).unwrap();
+    let request: Value = serde_json::from_str(request).unwrap();
+    assert_eq!(
+        request["params"],
+        json!({"run": "run-6", "draft": "draft-1"})
+    );
+
+    project.answers = json!({METHOD: {"result": {}}});
+    project.write(page(&project));
+    lapce.click_node(button);
+    lapce.wait_for("no refusal", |o| {
+        has_node(o, button) && !o.contains(REFUSAL)
+    });
+    assert_eq!(project.requests(METHOD), 2);
+}
+
 pub fn the_pages_panel_is_a_tree_of_routes() {
     let project = Project::new();
     let mut lapce = project.start();

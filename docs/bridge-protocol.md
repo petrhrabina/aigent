@@ -193,6 +193,7 @@ A run lives in the server of Builders and outlives the window. The bridge connec
 | `workflow/drafts` | `{ run }` | `{ drafts: Draft[] }` |
 | `workflow/approveDraft` | `{ run, draft, approved, message? }` | `{ draft: Draft }` |
 | `workflow/sendDrafts` | `{ run, count? }` | `{ sent }`, the number of drafts sent; writes to the outside world |
+| `workflow/saveExample` | `{ run, draft }` | `{}`; the comment is kept as an example of the team's voice for later runs |
 
 Notifications from the bridge:
 
@@ -218,6 +219,9 @@ Notifications from the bridge:
 - An empty `message` of `workflow/approveDraft` brings back the text of the agent.
 - `count` of `workflow/sendDrafts` is the number the user confirmed. When there are more or fewer
   approved drafts by then, nothing is sent.
+- `workflow/saveExample` keeps the current text of an approved draft, sent or not. A draft that is not
+  approved is refused with `-32002`, an unknown one with `-32001`. It works only for the last run that
+  is not archived. Saving the same text again changes nothing. Pages call it with an `action`.
 
 ## In Aigent
 
