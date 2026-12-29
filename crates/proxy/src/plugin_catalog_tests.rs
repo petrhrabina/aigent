@@ -1439,7 +1439,7 @@ fn a_theme_uninstalled_during_its_update_stays_away() {
     go_on.send(()).unwrap();
     assert_eq!(update.join().unwrap().unwrap(), None);
     let left = list(&Directory::plugins_directory().unwrap());
-    assert_eq!(left, [PathBuf::new(); 0]);
+    assert!(left.is_empty(), "{left:?}");
 }
 
 /// The catalog hears of a plugin when it has started, which can be after it was turned off.
