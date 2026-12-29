@@ -7,7 +7,6 @@ use std::rc::Rc;
 use alacritty_terminal::index::Side;
 use alacritty_terminal::vte::ansi::CursorShape;
 use domain::TerminalSize;
-use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
 use terminal::Spot;
 
@@ -89,19 +88,21 @@ fn prepaint(
     window: &mut Window,
     cx: &mut App,
 ) -> Ready {
-    let theme = cx.theme();
-    let size = theme.mono_font_size;
+    let settings = view.read(cx).settings(cx);
+    let (family, size) = settings.terminal_font();
+    let size = px(size);
     let plain = Font {
         // One character is one cell, also in a font that joins `->`.
         features: FontFeatures::disable_ligatures(),
-        ..font(theme.mono_font_family.clone())
+        ..font(SharedString::from(family.to_string()))
     };
     let palette = Palette::of(cx);
     let text_system = window.text_system().clone();
     let font_id = text_system.resolve_font(&plain);
-    // The height of the font and no more, or the lines of a frame would not join.
+    // The height of the font and by default no more, or the lines of a frame would not join.
     let height =
         text_system.ascent(font_id, size) + text_system.descent(font_id, size).abs();
+    let height = height * settings.terminal.line_height as f32;
     let width = text_system.ch_advance(font_id, size);
     let place = Place {
         origin: bounds.origin,

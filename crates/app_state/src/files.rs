@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use document::{Document, DocumentState, NotSaved, Wish};
+use document::{Document, DocumentState, NotSaved, SaveDue, Wish};
 use domain::{BackendError, Result, Thread, Worktree, WorktreeLoss};
 use futures::future::join_all;
 use gpui_kit::{AppContext, Context, Entity, Task};
@@ -56,6 +56,7 @@ impl AppState {
                             let mut document =
                                 Document::new(backend, cwd, path, opened);
                             this.known_diagnostics.give_to(&mut document, cx);
+                            document.set_autosave(this.autosave(), cx);
                             document
                         })
                     });
@@ -79,6 +80,7 @@ impl AppState {
         let document = self.loadable("open_document", document, cx);
         let watch = document.ready().map(|document| {
             let (of_state, of_wish) = (tab.clone(), tab.clone());
+            let of_save = tab.clone();
             [
                 cx.subscribe(document, move |this, _, state: &DocumentState, cx| {
                     if let Some(file) = this.data.files.get_mut(&of_state) {
@@ -88,6 +90,15 @@ impl AppState {
                 }),
                 cx.subscribe(document, move |this, document, wish: &Wish, cx| {
                     this.on_wish(&of_wish, &document, wish, cx);
+                }),
+                // Nobody has asked for it, so it does not change the text under the user's hand.
+                cx.subscribe(document, move |this, _, _: &SaveDue, cx| {
+                    tracing::debug!(
+                        path = of_save.path,
+                        "a file is saved by itself"
+                    );
+                    let tabs = vec![of_save.clone()];
+                    this.save_documents(tabs, false, cx).detach();
                 }),
             ]
         });
@@ -176,7 +187,16 @@ impl AppState {
         tabs: Vec<EditorTab>,
         cx: &mut Context<Self>,
     ) -> Task<Option<EditorTab>> {
-        let formats = self.data.formats_on_save;
+        self.save_documents(tabs, self.data.settings.editor.format_on_save, cx)
+    }
+
+    /// As [`Self::save_tabs`], `formats` says whether the texts are formatted first.
+    fn save_documents(
+        &mut self,
+        tabs: Vec<EditorTab>,
+        formats: bool,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<EditorTab>> {
         let drafts = tabs.iter().filter_map(|tab| match tab.kind {
             TabKind::Workflow(number) => Some((tab.clone(), number)),
             _ => None,
@@ -269,22 +289,6 @@ impl AppState {
         .detach();
     }
 
-    /// Whether each save formats the file first.
-    pub fn toggle_format_on_save(&mut self, cx: &mut Context<Self>) {
-        let formats = !self.data.formats_on_save;
-        self.data.formats_on_save = formats;
-        self.note("toggle format on save", formats);
-        let (title, message) = match formats {
-            true => (
-                "Files are formatted on save",
-                "Those whose language server can do it.",
-            ),
-            false => ("Files are saved as they are", "Nothing formats them."),
-        };
-        self.show(NoticeLevel::Success, title, message.into(), cx);
-        self.changed(cx);
-    }
-
     // The answers to a trouble with the disk, for the file of the selected tab
 
     /// Writes the text over what is on the disk.
@@ -341,6 +345,14 @@ impl AppState {
             self.leave(Leaving::Window, cx);
         }
         is_safe
+    }
+
+    /// Ends the application: closes its only window, as [`Self::close_window`] can.
+    pub fn quit(&mut self, cx: &mut Context<Self>) {
+        self.note("quit", "");
+        if self.close_window(cx) {
+            cx.emit(CloseWindow);
+        }
     }
 
     /// Does what closes files or ends threads, once nothing would be lost by it: a save under way ends

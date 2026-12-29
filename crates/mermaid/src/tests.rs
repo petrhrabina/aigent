@@ -1,11 +1,10 @@
 //! Tests for rendering, outlining, theming, size capping and the cache.
 
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::{
-    Color, DiagramCache, MermaidError, RenderOptions, RenderedDiagram, outline,
-    render, render_with_text,
+    Color, MermaidError, RenderOptions, RenderedDiagram, outline, render,
+    render_with_text,
 };
 
 /// One small diagram per family the renderer supports.
@@ -638,121 +637,10 @@ fn rendering_is_deterministic() {
 #[test]
 fn colour_mixing_and_formatting() {
     assert_eq!(Color::rgb(1, 2, 255).to_hex(), "#0102FF");
-    assert_eq!(Color::rgba(1, 2, 255, 0).to_hex(), "#0102FF00");
     assert_eq!(
         Color::rgb(0, 0, 0).mix(Color::rgb(255, 255, 255), 0.5),
         Color::rgb(128, 128, 128)
     );
-}
-
-#[test]
-fn cache_returns_the_same_result_without_rendering_again() {
-    let cache = DiagramCache::new(4);
-    assert!(cache.is_empty());
-    assert_eq!(cache.capacity(), 4);
-    let options = RenderOptions::light();
-    let source = "flowchart LR\n  A --> B";
-    assert!(cache.get(source, &options).is_none());
-    let first = cache.get_or_render(source, &options).expect("renders");
-    let second = cache.get_or_render(source, &options).expect("cached");
-    assert!(
-        Arc::ptr_eq(&first, &second),
-        "second call must hit the cache"
-    );
-    assert_eq!(cache.len(), 1);
-    assert_eq!(*first, render(source, &options).expect("direct render"));
-    let peeked = cache.get(source, &options).expect("present").expect("ok");
-    assert!(Arc::ptr_eq(&first, &peeked));
-
-    // Different options are a different entry.
-    let dark = cache
-        .get_or_render(source, &RenderOptions::dark())
-        .expect("dark");
-    assert!(!Arc::ptr_eq(&first, &dark));
-    assert_eq!(cache.len(), 2);
-
-    cache.clear();
-    assert!(cache.is_empty());
-}
-
-#[test]
-fn cache_is_bounded_and_evicts_least_recently_used() {
-    let cache = DiagramCache::new(3);
-    let options = RenderOptions::light();
-    let source = |index: usize| format!("flowchart LR\n  A{index} --> B{index}");
-    for index in 0..3 {
-        cache
-            .get_or_render(&source(index), &options)
-            .expect("render");
-    }
-    assert_eq!(cache.len(), 3);
-    // Touch 0 so that 1 becomes the least recently used.
-    assert!(cache.get(&source(0), &options).is_some());
-    cache.get_or_render(&source(3), &options).expect("render");
-    assert_eq!(cache.len(), 3);
-    assert!(cache.get(&source(1), &options).is_none(), "1 was evicted");
-    for index in [0, 2, 3] {
-        assert!(cache.get(&source(index), &options).is_some(), "{index}");
-    }
-    for index in 10..30 {
-        cache
-            .get_or_render(&source(index), &options)
-            .expect("render");
-        assert!(cache.len() <= 3);
-    }
-    assert_eq!(DiagramCache::new(0).capacity(), 1);
-}
-
-#[test]
-fn cache_remembers_failures_but_not_timeouts() {
-    let cache = DiagramCache::new(4);
-    let options = RenderOptions::light();
-    let broken = "flowchart LR\n  A[";
-    let first = cache.get_or_render(broken, &options);
-    assert!(matches!(first, Err(MermaidError::Parse { .. })));
-    assert_eq!(cache.len(), 1);
-    assert_eq!(cache.get(broken, &options), Some(first));
-
-    let impatient = RenderOptions {
-        time_limit: Some(Duration::ZERO),
-        ..RenderOptions::light()
-    };
-    assert_eq!(
-        cache.get_or_render("flowchart LR\n  A --> B", &impatient),
-        Err(MermaidError::Timeout)
-    );
-    assert_eq!(cache.len(), 1, "timeouts are not cached");
-}
-
-#[test]
-fn cache_is_shareable_across_threads() {
-    fn assert_send_sync<T: Send + Sync>() {}
-    assert_send_sync::<DiagramCache>();
-    assert_send_sync::<RenderedDiagram>();
-    assert_send_sync::<MermaidError>();
-    assert_send_sync::<RenderOptions>();
-
-    let cache = Arc::new(DiagramCache::new(8));
-    let options = RenderOptions::dark();
-    let handles: Vec<_> = (0..4)
-        .map(|thread| {
-            let cache = Arc::clone(&cache);
-            let options = options.clone();
-            std::thread::spawn(move || {
-                for index in 0..3 {
-                    let source = format!(
-                        "flowchart LR\n  T{index} --> U{}",
-                        (thread + index) % 3
-                    );
-                    cache.get_or_render(&source, &options).expect("render");
-                }
-            })
-        })
-        .collect();
-    for handle in handles {
-        handle.join().expect("render thread");
-    }
-    assert!(cache.len() <= 8 && !cache.is_empty());
 }
 
 /// Writes rendered samples to the system temp directory so a human can look

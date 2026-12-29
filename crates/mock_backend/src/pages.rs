@@ -182,7 +182,7 @@ impl Pages {
         Ok(events(library.set_templates(templates)))
     }
 
-    pub fn write_rows(
+    pub(crate) fn write_rows(
         &self,
         scope: &PageScope,
         kind: &str,

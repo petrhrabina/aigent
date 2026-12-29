@@ -16,13 +16,11 @@ use floem_rope::{Rope, find::is_multiline_regex};
 use grep_matcher::{LineTerminator, Matcher};
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, sinks};
-use ignore::{WalkBuilder, overrides::OverrideBuilder};
+use ignore::{
+    WalkBuilder,
+    gitignore::{Gitignore, GitignoreBuilder},
+};
 use rpc::proxy::{FoundFile, FoundLine, SearchEnd};
-
-/// What no list of files shows: the folders of version control and the files of systems. It is the
-/// default of the setting `files-exclude`, which phase 11 of `docs/plan.md` reads.
-pub const LEFT_OUT: [&str; 6] =
-    [".git", ".svn", ".hg", "CVS", ".DS_Store", "Thumbs.db"];
 
 /// A search with more matches ends. Nobody reads so many, and they have to fit in the memory.
 const MOST_MATCHES: usize = 10_000;
@@ -44,14 +42,42 @@ const LONG_MATCH: usize = 1_000;
 
 /// The files under the folder in the order of their names, without those that git ignores. The
 /// hidden ones are there, projects have their settings in them.
-pub(crate) fn files(folder: &Path) -> impl Iterator<Item = PathBuf> + use<> {
-    walk(folder, None)
+pub(crate) fn files(
+    folder: &Path,
+    left_out: &[String],
+) -> impl Iterator<Item = PathBuf> + use<> {
+    walk(folder, left_out, None)
         .filter_map(walked)
         .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
         .map(ignore::DirEntry::into_path)
 }
 
-fn walk(folder: &Path, largest: Option<u64>) -> ignore::Walk {
+/// What the user wants to see in no list of files.
+pub struct LeftOut(Gitignore);
+
+impl LeftOut {
+    /// The patterns are as in a `.gitignore` in the folder. One that is none is left out of them.
+    pub fn new(folder: &Path, patterns: &[String]) -> Self {
+        let mut rules = GitignoreBuilder::new(folder);
+        for pattern in patterns {
+            if let Err(err) = rules.add_line(None, pattern) {
+                tracing::warn!(
+                    "a pattern of files that are left out is wrong: {err:#}"
+                );
+            }
+        }
+        Self(rules.build().unwrap_or_else(|err| {
+            tracing::warn!("no files of {folder:?} are left out: {err:#}");
+            Gitignore::empty()
+        }))
+    }
+
+    pub fn has(&self, path: &Path, is_folder: bool) -> bool {
+        self.0.matched(path, is_folder).is_ignore()
+    }
+}
+
+fn walk(folder: &Path, left_out: &[String], largest: Option<u64>) -> ignore::Walk {
     // The rules above the folder hold when it is a part of a repository. Elsewhere they are of
     // something else: a `.gitignore` of the home folder can leave out all that is in it.
     let is_in_repository = folder.ancestors().any(|it| it.join(".git").exists());
@@ -59,20 +85,18 @@ fn walk(folder: &Path, largest: Option<u64>) -> ignore::Walk {
     walk.hidden(false)
         .parents(is_in_repository)
         .require_git(false)
-        .max_filesize(largest)
         .sort_by_file_name(|a, b| a.cmp(b));
-    let mut left_out = OverrideBuilder::new(folder);
-    let added = LEFT_OUT
-        .iter()
-        .try_for_each(|name| left_out.add(&format!("!{name}")).map(|_| ()));
-    match added.and_then(|()| left_out.build()) {
-        Ok(left_out) => {
-            walk.overrides(left_out);
+    let left_out = LeftOut::new(folder, left_out);
+    walk.filter_entry(move |entry| {
+        let is_folder = entry.file_type().is_some_and(|kind| kind.is_dir());
+        if entry.depth() == 0 {
+            return true;
         }
-        Err(err) => {
-            tracing::warn!("the files of {folder:?} have those of git too: {err:#}");
-        }
-    }
+        // The walk has a limit of its own, but with that it asks nobody else about a file.
+        let is_large = |most| entry.metadata().is_ok_and(|it| it.len() > most);
+        let is_large = !is_folder && largest.is_some_and(is_large);
+        !is_large && !left_out.has(entry.path(), is_folder)
+    });
     walk.build()
 }
 
@@ -124,6 +148,7 @@ pub(crate) struct Query {
     pub case_sensitive: bool,
     pub whole_word: bool,
     pub is_regex: bool,
+    pub left_out: Vec<String>,
 }
 
 /// The query ready to be searched for.
@@ -329,7 +354,7 @@ pub(crate) fn run(
     let mut batch = Vec::new();
     let mut told: Option<Instant> = None;
     let mut left = MOST_MATCHES;
-    let entries = folder.map(|it| walk(it, Some(LARGEST_FILE)));
+    let entries = folder.map(|it| walk(it, &query.left_out, Some(LARGEST_FILE)));
     for entry in entries.into_iter().flatten() {
         if is_over() {
             return;
@@ -370,6 +395,7 @@ mod tests {
             case_sensitive: true,
             whole_word: false,
             is_regex: false,
+            left_out: vec![".git".to_string()],
         }
     }
 
@@ -691,7 +717,7 @@ mod tests {
             found(&query("needle"), path),
             [".github/ci.yml", "app/main.rs"]
         );
-        let all: Vec<_> = files(path)
+        let all: Vec<_> = files(path, &[".git".to_string()])
             .map(|it| it.strip_prefix(path).unwrap().to_str().unwrap().to_string())
             .collect();
         assert_eq!(
@@ -714,6 +740,42 @@ mod tests {
             found(&query("needle"), &path.join("app")),
             ["logs/b.log", "main.rs"]
         );
+    }
+
+    #[test]
+    fn the_user_says_what_is_left_out() {
+        let folder =
+            folder(&[("a.txt", "x"), ("b.log", "x"), ("docs/out/c.txt", "x")]);
+        let left = |patterns: &[&str]| -> Vec<_> {
+            let patterns: Vec<_> =
+                patterns.iter().map(ToString::to_string).collect();
+            let path = |it: FoundFile| {
+                let path = it.path.strip_prefix(folder.path()).unwrap();
+                path.to_str().unwrap().to_string()
+            };
+            let query = Query {
+                left_out: patterns.clone(),
+                ..query("x")
+            };
+            let told = told(&query, folder.path(), &HashMap::new());
+            let found: Vec<_> =
+                told.into_iter().flat_map(|(it, _)| it).map(path).collect();
+            let listed = files(folder.path(), &patterns);
+            let listed: Vec<_> = listed.collect();
+            assert_eq!(
+                listed.len(),
+                found.len(),
+                "{patterns:?} {listed:?} {found:?}"
+            );
+            found
+        };
+        assert_eq!(left(&[]), ["a.txt", "b.log", "docs/out/c.txt"]);
+        assert_eq!(left(&["*.log", "/docs/out"]), ["a.txt"]);
+        // A pattern that is none does not take the others with it.
+        assert_eq!(left(&["a[", "out"]), ["a.txt", "b.log"]);
+        let rules = LeftOut::new(folder.path(), &["out/".to_string()]);
+        let out = folder.path().join("docs/out");
+        assert!(rules.has(&out, true) && !rules.has(&out, false));
     }
 
     #[test]

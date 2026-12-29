@@ -1,10 +1,10 @@
 # Aigent
 
 - Editor kódu s terminálem v Rustu, fork [lapce/lapce](https://github.com/lapce/lapce) (Apache 2.0).
-- Okno se přepisuje z Floemu na gpui-kit podle [docs/plan.md](docs/plan.md). Okno běží nad skutečnými workspaces, zatím umí upravit a uložit jejich soubory, hledat v nich, stav gitu a rozhovor s Claudem, zbytek přibývá po fázích. Starý kód i jeho dokumentace jsou v tagu `floem-final`: `git show floem-final:crates/…`.
+- Okno se přepisuje z Floemu na gpui-kit podle [docs/plan.md](docs/plan.md). Okno běží nad skutečnými workspaces, umí upravit a uložit jejich soubory, hledat v nich, stav gitu, terminály, stránky, workflows a rozhovor s Claudem. Starý kód i jeho dokumentace jsou v tagu `floem-final`: `git show floem-final:crates/…`.
 - Kód je v `crates/`. Mapa crates a pravidla závislostí: [docs/crates.md](docs/crates.md).
 - `sidecar/` je crate `claude-agent` nad Claude Agent SDK, uvnitř s malým programem v TypeScriptu: [sidecar/README.md](sidecar/README.md). Bez `sidecar/dist` se workspace nepřeloží: úlohy Tasku si ho vyrobí samy, před samotným `cargo` pusť `task sidecar:build`. Placené `sidecar:e2e`, `sidecar:chat` a `sidecar:workflow` pouští jen uživatel.
-- Výchozí nastavení a klávesy jsou v `defaults/`.
+- Výchozí nastavení a klávesy jsou v `defaults/`, uživatelovy v `~/.aigent/settings.toml` a `keymap.toml`, motivy v `~/.aigent/themes`: [docs/settings.md](docs/settings.md).
 - Příkazy vypíše `task`, aplikaci spustí `task run`. `Taskfile.yml` má jen úlohy aplikace a sdílené proměnné, ostatní úlohy jsou podle tématu v `taskfiles/`.
 - Uživatel vidí jméno Aigent. V kódu zůstává Lapce: typy `Lapce…`, proměnné `LAPCE_*` (nová je `AIGENT_HOME`, složka místo `~/.aigent`), složka `.lapce` v projektu a rozhraní pluginů.
 - Aigent je aplikace jen pro macOS. Větev podle systému smí být jen tam, kde bez ní nejde překlad nebo test. Hlídá to `task checks:lint:structure`.
@@ -12,8 +12,8 @@
 - Chybu nejdřív potvrď testem, který kvůli ní padá, a teprve pak oprav kód. V commitu napiš, který test to je.
 - Chyby nezamlčuj: žádné `.ok()`, `let _ =` ani `unwrap_or_default()` nad `Result` bez záznamu.
 - Log každého běhu a deník problémů jsou v `~/.aigent/logs`. `task errors` vypíše problémy posledního běhu, `task errors -- 3` celý třetí od konce: co uživatel dělal, co předcházelo, stav a řetěz příčin. Když v souboru běhu chybí poslední řádek „the run ended“, aplikace spadla.
-- Každé tlačítko má tooltip, který řekne, co udělá. Pravidlo, které to hlídá, je do fáze 11 vypnuté.
-- `pub` má v knihovně jen to, co čte jiný crate, jinak `pub(crate)`. Moduly netvoří kruhy. Hlídá to `task checks:lint:structure`, starší nálezy v `xtask/baseline.txt` a exporty, které četlo jen staré okno, v `xtask/unread.txt` se smí jen ubírat.
+- Každé tlačítko má tooltip, který řekne, co udělá. Hlídá to `task checks:lint:structure`.
+- `pub` má v knihovně jen to, co čte jiný crate, jinak `pub(crate)`. Moduly netvoří kruhy. Hlídá to `task checks:lint:structure`, starší nálezy v `xtask/baseline.txt` se smí jen ubírat.
 - Kód hlídá jediný hook, před commitem: `task checks:commit` opraví formát a otestuje, co mohla změna rozbít. `task checks:full`, tedy všechny kontroly zdarma i dlouhé náhodné testy, se pouští jen po velkém celku práce. `task checks:build` před vydáním pouští uživatel, agent jen na jeho výslovný pokyn. Druhy testů a kam který patří: [docs/testing.md](docs/testing.md).
 - Než rozdělíš crate, podívej se na `task crates:analyze` (co ušetří překlad) a `task crates:exports` (co patří jinam).
 
@@ -27,12 +27,12 @@
 | Thread | rozhovor s Claudem. Řadí se podle složky (`cwd`), odkaz na projekt platí, jen když složka není žádný worktree |
 | Agent | agent uvnitř workflow, řídí ho program |
 | Draft workflow | `WorkflowDraft`: workflow otevřené v editoru, žije jako jeho záložka (`TabKind::Workflow`) |
-| `View` | co ukazuje záložka stránky: přehled, projekt, stránka dokumentace (`Page`), workflow, problémy |
+| `View` | co ukazuje záložka stránky: přehled, projekt, stránka dokumentace (`Page`), workflow, problémy, nastavení |
 
 - **Tok dat:** views (`sidebar`, `thread_view`, …) stav jen čtou a volají akce `AppState`, ten volá `domain::Backend`. O sobě navzájem nevědí, skládá je `workbench`.
 - **Nová data:** metoda v `Backend`, `Slot` a pole v `Data` (`app_state/src/data.rs`), načtení v `loading.rs`, odpověď v `mock_backend` a v `backend`. Data nové části okna patří pod `Feature`. Co backend neumí, se v okně neukazuje: views se ptají `AppState::offers`. Co se mění samo, je `BackendEvent` a obsluha v `AppState::on_event`.
 - **Nová akce:** metoda v `app_state/src/actions.rs` nebo `code.rs`, začíná `note`, aby byla v deníku.
-- **Nový příkaz:** akce a klávesa ve `workbench/src/actions.rs`, obsluha ve `Workbench::with_actions`, položka v `palette.rs`. Kdy nemá co dělat, říká `actions::is_offered`: pak není v paletě a klávesa nic neudělá.
+- **Nový příkaz:** akce a řádek v `commands()` ve `workbench/src/actions.rs`, obsluha ve `Workbench::with_actions`, klávesa v `defaults/keymap.toml` (v kódu se neváže žádná). Kdy nemá co dělat, říká `actions::is_offered`: pak není v paletě a klávesa nic neudělá.
 - **Střed** má jeden pruh záložek, první je vždy stránka a zavřít nejde. Thread není stránka: je v panelu vpravo a jeho záložka ve status baru.
 - **Otevřený soubor** je `Document` (crate `document`) a žije tak dlouho jako jeho záložka. Sám ví, co je neuložené a co je jinak na disku. Views čtou `DocumentState` z `AppState::file_of`, tlačítka volají akce v `app_state/src/files.rs`.
 - **Co zavírá soubory** (záložka, přepnutí nebo odebrání workspace, worktree, okno), jde přes `AppState::leave`. Ten se napřed zeptá na neuložené, a když tím skončí Claude (okno, odebrání workspace), i na threads, kde pracuje, a na běžící workflows. Jinou cestou se záložka souboru ani okno zavřít nesmí.
@@ -40,7 +40,9 @@
 - **Běh workflow** začíná v okně jen přes `AppState::ask_to_start`, dialog řekne nejvyšší cenu. Vstup ani výstup kroku nepatří do logu.
 - **Kořen** (`root`) je worktree nebo hlavní složka, nad kterou pracují nástroje, a následuje otevřený thread. Záložka souboru si drží vlastní `cwd`.
 - **Nový jazyk** je řádek v `language/src/table.rs`, jiná tabulka není. Gramatiky, které nejsou přeložené v kitu, stáhne `grammars` s prvním souborem, který je potřebuje.
-- **Nový příkaz editoru** patří do `workbench/src/editor.rs`: jméno v paletě, klávesa a kdy má co dělat.
+- **Nový příkaz editoru** patří do `workbench/src/editor.rs`: jméno v paletě a kdy má co dělat.
+- **Nové nastavení** je pole v `settings/src/model.rs`, řádek v `SETTINGS` (`table.rs`), výchozí hodnota v `defaults/settings.toml` a řádek ve schématu `extra/schemas/settings.json`. Okno nastavení se z tabulky kreslí samo. Views čtou `AppState::settings`, mění je jen `AppState::set_setting`.
+- **Písmo a barvy** dává `ui::wear` podle nastavení. Barvu ber z `cx.theme()`, ikonu souboru z `ui::file_icon`.
 - **Kit:** GPUI jen přes `gpui_kit::*`, žádný jiný crate nad GPUI. Dokumentace kitu není přesná, platí zdrojáky v `~/.cargo/registry/src/*/gpui-component-1.2.0`. Z kódu Zedu nic nekopíruj, je pod GPL.
 - **Co má přežít restart** (místo okna, panely, poslední workspace), patří do `Layout` (`app_state/src/layout.rs`), uloží se samo.
 - **V klidu se okno nekreslí.** Hlídá to `expect_rest` v testech okna.

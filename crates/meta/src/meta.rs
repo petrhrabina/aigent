@@ -2,6 +2,6 @@
 //! this crate, and what depends on it, is built again when `HEAD` moves. What does not depend on
 //! the commit is in `release_channel`.
 
-pub use release_channel::{NAME, RELEASE, ReleaseType};
+pub use release_channel::NAME;
 
 include!(concat!(env!("OUT_DIR"), "/meta.rs"));

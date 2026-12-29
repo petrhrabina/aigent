@@ -1,0 +1,202 @@
+//! The settings with their types. Their defaults are in `defaults/settings.toml`.
+
+use std::sync::LazyLock;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::plain;
+
+/// The font of the system, by the name that the kit has for it.
+const SYSTEM_FONT: &str = ".SystemUIFont";
+
+/// Smaller letters would only make a terminal of thousands of columns.
+const SMALLEST_FONT: f64 = 4.;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Settings {
+    pub window: WindowSettings,
+    pub editor: EditorSettings,
+    pub terminal: TerminalSettings,
+    pub files: FileSettings,
+    pub claude: ClaudeSettings,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct WindowSettings {
+    pub theme: ThemeChoice,
+    pub dark_theme: String,
+    pub light_theme: String,
+    font_family: String,
+    font_size: f64,
+    pub zoom: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThemeChoice {
+    Dark,
+    Light,
+    /// As the system has it now.
+    System,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct EditorSettings {
+    font_family: String,
+    font_size: f64,
+    pub line_height: f64,
+    pub tab_width: usize,
+    pub wrap: bool,
+    pub show_whitespace: bool,
+    pub indent_guides: bool,
+    pub line_numbers: bool,
+    pub scroll_beyond_last_line: bool,
+    pub close_brackets: bool,
+    pub format_on_save: bool,
+    /// In milliseconds, zero is never.
+    pub autosave_delay: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct TerminalSettings {
+    font_family: String,
+    font_size: f64,
+    pub line_height: f64,
+    /// Empty is the login shell of the user.
+    pub shell: String,
+    pub shell_arguments: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct FileSettings {
+    /// Patterns as in `.gitignore`.
+    pub left_out: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct ClaudeSettings {
+    /// Empty is the one that is found.
+    pub program: String,
+}
+
+/// The default settings. The file is a part of the program, so a mistake in it is found by the tests.
+pub(crate) static DEFAULTS: LazyLock<Settings> = LazyLock::new(|| {
+    let values = plain::values(include_str!("../../../defaults/settings.toml"));
+    let values = values.expect("the default settings are TOML");
+    serde_json::from_value(values).expect("the default settings are whole")
+});
+
+impl Default for Settings {
+    fn default() -> Self {
+        DEFAULTS.clone()
+    }
+}
+
+impl Settings {
+    /// All of them by their sections, as they are in the file.
+    pub fn values(&self) -> Value {
+        serde_json::to_value(self).expect("the settings are plain data")
+    }
+
+    /// The same settings with one of them changed, `None` is its default. An error says what the value
+    /// has to be.
+    pub fn with(&self, key: &str, value: Option<&Value>) -> Result<Self, String> {
+        let setting = crate::Setting::find(key)
+            .ok_or_else(|| format!("there is no setting {key}"))?;
+        let value = value.cloned().unwrap_or_else(|| setting.default_value());
+        setting.check(&value)?;
+        let mut values = self.values();
+        setting.put(&mut values, value);
+        serde_json::from_value(values).map_err(|error| error.to_string())
+    }
+
+    /// The keys of those that are not as by default.
+    pub fn different(&self) -> impl Iterator<Item = &'static str> + use<> {
+        let values = self.values();
+        let settings = crate::SETTINGS.iter();
+        let different = settings.filter(move |it| {
+            !it.is_default(it.value(&values).unwrap_or(&Value::Null))
+        });
+        different.map(|it| it.key)
+    }
+
+    /// The family and the size of the letters of the window.
+    pub fn window_font(&self) -> (&str, f32) {
+        let WindowSettings {
+            font_family: family,
+            font_size: size,
+            ..
+        } = &self.window;
+        (or(family, SYSTEM_FONT), self.zoomed(*size))
+    }
+
+    pub fn editor_font(&self) -> (&str, f32) {
+        let own = &self.editor.font_family;
+        let family = or(own, &DEFAULTS.editor.font_family);
+        (family, self.zoomed(self.editor.font_size))
+    }
+
+    /// Without its own it has the font of the editor.
+    pub fn terminal_font(&self) -> (&str, f32) {
+        let (family, _) = self.editor_font();
+        let size = match self.terminal.font_size {
+            0. => self.editor.font_size,
+            size => size.max(SMALLEST_FONT),
+        };
+        (or(&self.terminal.font_family, family), self.zoomed(size))
+    }
+
+    fn zoomed(&self, size: f64) -> f32 {
+        (size * self.window.zoom) as f32
+    }
+}
+
+fn or<'a>(own: &'a str, other: &'a str) -> &'a str {
+    match own.trim() {
+        "" => other,
+        own => own,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_font_that_is_not_set_is_that_of_the_editor_or_the_system() {
+        let set = |settings: Settings, key: &str, value: Value| {
+            settings.with(key, Some(&value)).unwrap()
+        };
+        let settings = Settings::default();
+        assert_eq!(settings.window_font(), (SYSTEM_FONT, 16.));
+        assert_eq!(settings.terminal_font(), settings.editor_font());
+        let settings = set(settings, "editor.font-family", json!("Fira Code"));
+        let settings = set(settings, "editor.font-size", json!(20));
+        assert_eq!(settings.terminal_font(), ("Fira Code", 20.));
+        let settings = set(settings, "terminal.font-size", json!(10));
+        let settings = set(settings, "window.zoom", json!(1.5));
+        assert_eq!(settings.terminal_font(), ("Fira Code", 15.));
+        assert_eq!(settings.editor_font().1, 30.);
+        assert_eq!(settings.window_font().1, 24.);
+    }
+
+    #[test]
+    fn one_setting_is_changed_and_taken_back() {
+        let settings = Settings::default();
+        let wrapped = settings.with("editor.wrap", Some(&json!(true))).unwrap();
+        assert!(wrapped.editor.wrap);
+        assert_eq!(wrapped.different().collect::<Vec<_>>(), ["editor.wrap"]);
+        assert_eq!(wrapped.with("editor.wrap", None).unwrap(), settings);
+        assert!(settings.with("editor.wrap", Some(&json!("yes"))).is_err());
+        assert!(settings.with("editor.nothing", None).is_err());
+    }
+}

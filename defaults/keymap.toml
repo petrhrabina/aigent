@@ -1,0 +1,413 @@
+# The default keys, all that Aigent adds to those of the kit. The user has ~/.aigent/keymap.toml of
+# the same shape, which comes over these: docs/settings.md. A later row wins over an earlier one.
+
+# Everywhere in the window.
+
+[[keys]]
+key    = "cmd-q"
+action = "aigent::Quit"
+
+[[keys]]
+key    = "cmd-shift-w"
+action = "aigent::CloseWindow"
+
+[[keys]]
+key    = "cmd-h"
+action = "aigent::HideAigent"
+
+[[keys]]
+key    = "cmd-alt-h"
+action = "aigent::HideOthers"
+
+[[keys]]
+key    = "cmd-m"
+action = "aigent::Minimize"
+
+[[keys]]
+key    = "cmd-,"
+action = "aigent::OpenSettings"
+
+[[keys]]
+key    = "cmd-k cmd-s"
+action = "aigent::OpenKeymapFile"
+
+[[keys]]
+key    = "cmd-="
+action = "aigent::ZoomIn"
+
+[[keys]]
+key    = "cmd-+"
+action = "aigent::ZoomIn"
+
+[[keys]]
+key    = "cmd--"
+action = "aigent::ZoomOut"
+
+[[keys]]
+key    = "cmd-0"
+action = "aigent::ZoomReset"
+
+[[keys]]
+key    = "cmd-p"
+action = "aigent::OpenPalette"
+
+[[keys]]
+key    = "cmd-shift-p"
+action = "aigent::OpenCommands"
+
+[[keys]]
+key    = "ctrl--"
+action = "aigent::GoBack"
+
+[[keys]]
+key    = "ctrl-shift--"
+action = "aigent::GoForward"
+
+[[keys]]
+key    = "cmd-b"
+action = "aigent::ToggleSidebar"
+
+[[keys]]
+key    = "cmd-j"
+action = "aigent::ToggleBottom"
+
+[[keys]]
+key    = "cmd-alt-b"
+action = "aigent::ToggleThreadPanel"
+
+[[keys]]
+key    = "cmd-n"
+action = "aigent::NewThread"
+
+[[keys]]
+key    = "cmd-shift-n"
+action = "aigent::NewProject"
+
+[[keys]]
+key    = "cmd-s"
+action = "aigent::Save"
+
+[[keys]]
+key    = "cmd-alt-s"
+action = "aigent::SaveAll"
+
+[[keys]]
+key    = "cmd-w"
+action = "aigent::CloseTab"
+
+[[keys]]
+key    = "cmd-shift-]"
+action = "aigent::NextTab"
+
+[[keys]]
+key    = "cmd-shift-["
+action = "aigent::PreviousTab"
+
+[[keys]]
+key    = "ctrl-tab"
+action = "aigent::NextTab"
+
+[[keys]]
+key    = "ctrl-shift-tab"
+action = "aigent::PreviousTab"
+
+[[keys]]
+key    = "cmd-shift-e"
+action = "aigent::ShowExplorer"
+
+[[keys]]
+key    = "cmd-shift-f"
+action = "aigent::ShowSearch"
+
+[[keys]]
+key    = "ctrl-shift-g"
+action = "aigent::ShowChanges"
+
+[[keys]]
+key    = "cmd-shift-m"
+action = "aigent::ShowProblems"
+
+[[keys]]
+key    = "cmd-k cmd-r"
+action = "aigent::RestartServers"
+
+[[keys]]
+key    = "f7"
+action = "aigent::NextChange"
+
+[[keys]]
+key    = "shift-f7"
+action = "aigent::PreviousChange"
+
+[[keys]]
+key    = "alt-f5"
+action = "aigent::NextChange"
+
+[[keys]]
+key    = "alt-shift-f5"
+action = "aigent::PreviousChange"
+
+[[keys]]
+key    = "ctrl-shift-`"
+action = "terminal::NewTerminal"
+
+# They work from the whole window, the editor gets the focus first. In a terminal cmd-t opens another one.
+
+[[keys]]
+key    = "cmd-f"
+action = "input::Search"
+
+[[keys]]
+key    = "ctrl-g"
+action = "aigent::GoToLine"
+
+[[keys]]
+key    = "cmd-shift-o"
+action = "aigent::GoToSymbol"
+
+[[keys]]
+key    = "cmd-t"
+action = "aigent::GoToProjectSymbol"
+
+# In the editor of a file. The usual ones of a text, such as cmd-c and cmd-z, are of the kit.
+
+[[keys]]
+key     = "cmd-/"
+action  = "input::ToggleComments"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "alt-up"
+action  = "input::MoveLineUp"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "alt-down"
+action  = "input::MoveLineDown"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "alt-shift-up"
+action  = "input::CopyLineUp"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "alt-shift-down"
+action  = "input::CopyLineDown"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "cmd-shift-k"
+action  = "input::DeleteLine"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "cmd-d"
+action  = "input::SelectNextOccurrence"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "cmd-shift-l"
+action  = "input::SelectAllOccurrences"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "cmd-y"
+action  = "input::Redo"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "cmd-alt-f"
+action  = "input::Replace"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "cmd-alt-["
+action  = "aigent::Fold"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "cmd-alt-]"
+action  = "aigent::Unfold"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "cmd-k cmd-0"
+action  = "aigent::FoldAll"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "cmd-k cmd-j"
+action  = "aigent::UnfoldAll"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "f12"
+action  = "input::GoToDefinition"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "shift-f12"
+action  = "aigent::FindReferences"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "cmd-f12"
+action  = "aigent::GoToImplementation"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "cmd-k cmd-t"
+action  = "aigent::GoToTypeDefinition"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "alt-shift-f"
+action  = "aigent::FormatFile"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "cmd-k cmd-f"
+action  = "aigent::FormatSelection"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "f2"
+action  = "input::Rename"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "cmd-."
+action  = "input::ToggleCodeActions"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "cmd-k cmd-i"
+action  = "input::ShowHover"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "ctrl-space"
+action  = "input::ShowCompletions"
+context = "Input && mode == editor"
+
+[[keys]]
+key     = "cmd-shift-space"
+action  = "input::ShowSignatureHelp"
+context = "Input && mode == editor"
+
+# Where Claude asks about something.
+
+[[keys]]
+key     = "cmd-y"
+action  = "thread::AllowRequest"
+context = "ThreadRequest"
+
+[[keys]]
+key     = "cmd-shift-y"
+action  = "thread::AllowRequestAlways"
+context = "ThreadRequest"
+
+[[keys]]
+key     = "cmd-alt-y"
+action  = "thread::DenyRequest"
+context = "ThreadRequest"
+
+# In a terminal.
+
+[[keys]]
+key     = "cmd-t"
+action  = "terminal::NewTerminal"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-d"
+action  = "terminal::SplitTerminalRight"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-shift-d"
+action  = "terminal::SplitTerminalDown"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-w"
+action  = "terminal::CloseTerminal"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-shift-]"
+action  = "terminal::NextTerminal"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-shift-["
+action  = "terminal::PreviousTerminal"
+context = "Terminal"
+
+[[keys]]
+key     = "ctrl-tab"
+action  = "terminal::NextTerminal"
+context = "Terminal"
+
+[[keys]]
+key     = "ctrl-shift-tab"
+action  = "terminal::PreviousTerminal"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-c"
+action  = "terminal::Copy"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-v"
+action  = "terminal::Paste"
+context = "Terminal"
+
+# These do something elsewhere, in a terminal they belong to the program in it.
+
+[[keys]]
+key     = "tab"
+action  = "none"
+context = "Terminal"
+
+[[keys]]
+key     = "shift-tab"
+action  = "none"
+context = "Terminal"
+
+[[keys]]
+key     = "ctrl--"
+action  = "none"
+context = "Terminal"
+
+[[keys]]
+key     = "ctrl-shift--"
+action  = "none"
+context = "Terminal"
+
+[[keys]]
+key     = "ctrl-g"
+action  = "none"
+context = "Terminal"
+
+[[keys]]
+key     = "f7"
+action  = "none"
+context = "Terminal"
+
+[[keys]]
+key     = "shift-f7"
+action  = "none"
+context = "Terminal"
+
+[[keys]]
+key     = "alt-f5"
+action  = "none"
+context = "Terminal"
+
+[[keys]]
+key     = "alt-shift-f5"
+action  = "none"
+context = "Terminal"

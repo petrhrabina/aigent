@@ -8,16 +8,16 @@ use gpui_kit::component::{
     TitleBar,
     button::{Button, ButtonVariants},
     h_flex,
-    kbd::Kbd,
     menu::{DropdownMenu, PopupMenuItem},
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::actions::{
-    GoBack, GoForward, OpenExtensions, OpenPalette, OpenSettings, OpenThemes,
+    GoBack, GoForward, OpenKeymapFile, OpenPalette, OpenSettings, OpenThemes,
     ToggleSidebar,
 };
+use crate::keymap;
 use crate::place::bounds_for;
 
 const NAME: &str = "Aigent";
@@ -48,6 +48,7 @@ pub fn window_options(place: Option<&WindowPlace>, cx: &App) -> WindowOptions {
 /// palette, on the right the tasks of the Taskfile and the menu of the application.
 pub(crate) fn title_bar(
     state: &Entity<AppState>,
+    window: &Window,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let data = state.read(cx);
@@ -112,7 +113,7 @@ pub(crate) fn title_bar(
                 .min_w_0()
                 .justify_center()
                 .px_3()
-                .child(palette_field(state, cx)),
+                .child(palette_field(state, window, cx)),
         )
         .child(
             h_flex()
@@ -131,7 +132,11 @@ pub(crate) fn title_bar(
 
 /// The field in the middle of the bar: where the user is, and the key of the palette. A click opens
 /// it as its key does.
-fn palette_field(state: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
+fn palette_field(
+    state: &Entity<AppState>,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement + use<> {
     let data = state.read(cx);
     let theme = cx.theme();
     let workspace = data.workspace.as_ref().map(|it| it.name.clone());
@@ -160,11 +165,9 @@ fn palette_field(state: &Entity<AppState>, cx: &App) -> impl IntoElement + use<>
         .hover(|this| this.border_color(theme.ring))
         .child(Icon::new(IconName::Search).xsmall())
         .child(div().flex_1().min_w_0().truncate().child(place))
-        .child(
-            Kbd::new(
-                Keystroke::parse("cmd-p").expect("the key of the palette is valid"),
-            )
-            .appearance(false),
+        .children(
+            keymap::key_of(&OpenPalette, None, window)
+                .map(|it| it.appearance(false)),
         )
         // A press in the bar would begin to move the window.
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
@@ -197,8 +200,7 @@ fn run_menu(state: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
         })
 }
 
-/// The menu of the application. The items open nothing yet, but they have an action and are in the
-/// palette too.
+/// How the application is set up, the same is in its menu and in the palette.
 fn app_menu() -> impl IntoElement {
     Button::new("app-menu")
         .ghost()
@@ -208,6 +210,6 @@ fn app_menu() -> impl IntoElement {
         .dropdown_menu_with_anchor(Anchor::TopRight, |menu, _, _| {
             menu.menu("Settings", Box::new(OpenSettings))
                 .menu("Themes", Box::new(OpenThemes))
-                .menu("Extensions", Box::new(OpenExtensions))
+                .menu("Keymap File", Box::new(OpenKeymapFile))
         })
 }

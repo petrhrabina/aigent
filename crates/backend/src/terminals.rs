@@ -20,6 +20,7 @@ use futures::channel::mpsc::unbounded;
 use rpc::proxy::ProxyNotification;
 use rpc::terminal::{TermId, TerminalProfile};
 use serde::Deserialize;
+use settings::TerminalSettings;
 
 use crate::handle::{Line, Use};
 use crate::terminal_output::{Running, Shell, Terminals};
@@ -62,7 +63,12 @@ impl ShellSettings {
         }
     }
 
-    pub(crate) fn profile(&self, terminal: &NewTerminal) -> TerminalProfile {
+    /// What is to run. The shell that the user has chosen in the settings goes before their login shell.
+    pub(crate) fn profile(
+        &self,
+        terminal: &NewTerminal,
+        chosen: &TerminalSettings,
+    ) -> TerminalProfile {
         let (program, arguments, folder) = match &terminal.task {
             Some(task) => (&self.task, vec![task.clone()], terminal.cwd.as_path()),
             None => {
@@ -73,7 +79,11 @@ impl ShellSettings {
                         &terminal.cwd
                     }
                 };
-                (&self.program, self.arguments.clone(), folder.as_path())
+                let (program, arguments) = match chosen.shell.trim() {
+                    "" => (&self.program, &self.arguments),
+                    _ => (&chosen.shell, &chosen.shell_arguments),
+                };
+                (program, arguments.clone(), folder.as_path())
             }
         };
         TerminalProfile {

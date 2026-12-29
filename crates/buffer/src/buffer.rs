@@ -112,15 +112,6 @@ impl Buffer {
         }
     }
 
-    /// Goes on as the file at `path`, whose name can be that of another language.
-    pub fn set_path(&mut self, path: PathBuf) {
-        self.language_id = language_id_from_path(&path).unwrap_or("");
-        if let Some((copy, _)) = &mut self.kept {
-            copy.goes_beside(&path);
-        }
-        self.path = path;
-    }
-
     fn can_write_over(&self, on_disk: &DiskStamp, over: &Overwrite) -> bool {
         *on_disk == DiskStamp::NoFile
             || *on_disk == self.text_from
@@ -945,28 +936,5 @@ mod tests {
         assert!(links.join("a.txt").is_symlink());
         assert_eq!(std::fs::read_dir(&real).unwrap().count(), 1);
         assert_eq!(std::fs::read_dir(&links).unwrap().count(), 1);
-    }
-
-    #[test]
-    fn a_kept_copy_goes_after_its_folder_is_renamed() {
-        let folder = tempfile::tempdir().unwrap();
-        let (old, new) = (folder.path().join("old"), folder.path().join("new"));
-        std::fs::create_dir(&old).unwrap();
-        let mut buffer = a_broken_save(&old.join("a.txt"));
-        std::fs::rename(&old, &new).unwrap();
-        buffer.set_path(new.join("a.txt"));
-        assert_eq!(beside(&new).len(), 1);
-        assert_eq!(save(&mut buffer, &Overwrite::Nothing), Saved::Written);
-        assert!(beside(&new).is_empty());
-        // The file alone gets another name, and its copy keeps its own.
-        WRITES_LEFT.set(Some(4));
-        assert!(matches!(
-            save(&mut buffer, &Overwrite::Nothing),
-            Saved::Broken(_)
-        ));
-        std::fs::rename(new.join("a.txt"), new.join("z.txt")).unwrap();
-        buffer.set_path(new.join("z.txt"));
-        assert_eq!(save(&mut buffer, &Overwrite::Nothing), Saved::Written);
-        assert_eq!(beside(&new), ["z.txt"]);
     }
 }

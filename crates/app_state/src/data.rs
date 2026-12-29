@@ -17,6 +17,7 @@ use futures::channel::oneshot;
 use gpui_kit::{Entity, Subscription, Task};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use settings::{Configuration, Settings};
 use terminal::Terminal;
 
 use crate::code_data::{CodeProblems, Places, SymbolsOf};
@@ -41,6 +42,7 @@ pub enum View {
     },
     Workflow(WorkflowId),
     Problems,
+    Settings,
 }
 
 /// What the sidebar shows between its header and its footer.
@@ -126,7 +128,7 @@ pub struct OpenFile {
     pub state: DocumentState,
     /// The load, and then the watch of the document. Both end with the tab.
     pub(crate) _opening: Option<Task<()>>,
-    pub(crate) _watch: Option<[Subscription; 2]>,
+    pub(crate) _watch: Option<[Subscription; 3]>,
     /// Those who wait for the end of the load.
     pub(crate) waiting: Vec<oneshot::Sender<()>>,
 }
@@ -334,6 +336,12 @@ pub struct SymbolSearch {
 
 #[derive(Default)]
 pub struct Data {
+    /// What holds now. A change in the window is here before it is in the file.
+    pub settings: Arc<Settings>,
+    /// The files of the settings and the keys, as the backend has read them the last time.
+    pub configuration: Arc<Configuration>,
+    /// What is wrong in the files that the user writes by hand, by what they are called.
+    pub mistakes: BTreeMap<&'static str, Vec<String>>,
     pub workspaces: Loadable<Vec<Workspace>>,
     pub profiles: Loadable<Vec<Profile>>,
     pub projects: Loadable<Vec<Project>>,
@@ -403,8 +411,6 @@ pub struct Data {
     pub server_works: Vec<ServerWork>,
     pub places: Places,
     pub symbols: SymbolSearch,
-    /// Each save formats the file first, when a language server can do it.
-    pub formats_on_save: bool,
     pub search_query: SearchQuery,
     pub search: TextSearch,
     /// The terminals of all workspaces, in the order they were opened.
@@ -471,6 +477,7 @@ impl Data {
                 .or_else(|| self.shown_run().map(|it| it.workflow.name.clone()))
                 .unwrap_or_else(|| "Workflow".into()),
             View::Problems => "Problems".into(),
+            View::Settings => "Settings".into(),
         }
     }
 
@@ -599,6 +606,18 @@ impl Data {
     pub fn has_unsaved_files(&self) -> bool {
         self.files.values().any(|it| it.state.is_unsaved)
             || self.workflow_drafts.values().any(WorkflowDraft::is_unsaved)
+    }
+
+    /// The whole path of the file in the selected tab. A diff of all changes has none.
+    pub fn active_path(&self) -> Option<PathBuf> {
+        let tab = self.active_tab().filter(|it| it.path != EditorTab::ALL)?;
+        Some(tab.cwd.join(&tab.path))
+    }
+
+    /// The open thread, when Claude works in it.
+    pub fn working_thread(&self) -> Option<&ThreadId> {
+        let thread = self.find_thread(self.shown_thread()?)?;
+        (thread.status == ThreadStatus::Working).then_some(&thread.id)
     }
 
     pub fn find_terminal(&self, id: &TerminalId) -> Option<&OpenTerminal> {
@@ -816,7 +835,7 @@ impl Data {
             "search": self.search.summary(),
             "code_problems": [self.code_problems.errors, self.code_problems.warnings],
             "places": self.places.count,
-            "formats_on_save": self.formats_on_save,
+            "settings": self.settings.different().collect::<Vec<_>>(),
             "history": [self.back.len(), self.forward.len()],
             "workflow_drafts": self.workflow_drafts.values()
                 .map(|it| format!("{:?}, unsaved: {}", it.workflow, it.is_unsaved()))

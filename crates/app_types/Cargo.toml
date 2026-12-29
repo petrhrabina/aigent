@@ -16,6 +16,3 @@ path = "src/app_types.rs"
 lsp-types = { workspace = true }
 rpc       = { workspace = true }
 tracing   = { workspace = true }
-url       = { workspace = true }
-
-percent-encoding = { version = "2.3.1" }

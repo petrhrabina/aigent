@@ -14,7 +14,7 @@ use workbench::actions::{GoBack, GoForward, ShowProblems};
 use super::*;
 
 /// The window over files in Rust, with the first of them open. Nothing runs in the workspace.
-fn open_files(
+pub(super) fn open_files(
     name: &str,
     files: &[(&str, &str)],
     cx: &mut TestAppContext,
@@ -33,14 +33,14 @@ fn open_files(
 
 impl Test {
     /// Lets all the pauses before the questions pass.
-    fn pass_a_while(&self, cx: &mut TestAppContext) {
+    pub(super) fn pass_a_while(&self, cx: &mut TestAppContext) {
         for _ in 0..12 {
             cx.executor().advance_clock(Duration::from_millis(100));
             self.draw(cx);
         }
     }
 
-    fn editor(&self, cx: &mut TestAppContext) -> Entity<EditorState> {
+    pub(super) fn editor(&self, cx: &mut TestAppContext) -> Entity<EditorState> {
         let document = self.read(cx, |state| {
             let file = state.active_file().unwrap();
             file.document.ready().unwrap().clone()
@@ -79,7 +79,7 @@ impl Test {
         (path, at.line as usize + 1, at.character as usize + 1)
     }
 
-    fn go_to(&self, line: usize, column: usize, cx: &mut TestAppContext) {
+    pub(super) fn go_to(&self, line: usize, column: usize, cx: &mut TestAppContext) {
         self.act(cx, |state, cx| state.go_to_line(line, column, cx));
         let editor = self.editor(cx);
         cx.update_window(self.window, |_, window, cx| {

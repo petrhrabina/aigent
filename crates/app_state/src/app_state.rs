@@ -7,6 +7,7 @@ mod actions;
 mod changes;
 mod code;
 mod code_data;
+mod configuration;
 mod conversation;
 mod data;
 mod definition;
@@ -112,6 +113,8 @@ pub struct AppState {
     kept_layout: Layout,
     /// The pause before the layout is saved.
     saving_layout: Option<Task<()>>,
+    /// The settings that are on their way to their file.
+    unwritten: configuration::Unwritten,
     file_list: search::FileList,
     /// The folders that the backend knows the window works over.
     told_folders: Vec<PathBuf>,
@@ -189,6 +192,7 @@ impl AppState {
             is_travelling: false,
             kept_layout: layout,
             saving_layout: None,
+            unwritten: configuration::Unwritten::default(),
             file_list: search::FileList::default(),
             told_folders: Vec::new(),
             is_search_seen: false,
@@ -196,6 +200,8 @@ impl AppState {
         if !state.backend.offers(Feature::Terminals) {
             state.data.is_bottom_open = false;
         }
+        state.data.configuration = state.backend.configuration();
+        state.data.settings = Arc::new(state.data.configuration.settings.clone());
         // Without a query there is nothing to find, the results are empty at once.
         state.data.found_files = Loadable::Ready(Vec::new());
         state.reload(Slot::Workspaces, cx);

@@ -14,7 +14,11 @@ pub(crate) fn file_paths(
     cwd: &Path,
 ) -> Result<Listing<String>> {
     let what = format!("The files of {}", cwd.display());
-    let answer = backend.ask(cwd, |proxy| proxy.request(ProxyRequest::GetFiles {}));
+    let answer = backend.ask(cwd, |proxy| {
+        proxy.request(ProxyRequest::GetFiles {
+            left_out: backend.left_out(),
+        })
+    });
     let items = match answer? {
         Ok(ProxyResponse::GetFilesResponse { items }) => items,
         Ok(_) => return Err(no_answer(&what, NoAnswer::Unexpected)),
@@ -48,6 +52,7 @@ pub(crate) fn start(
         case_sensitive: query.is_case_sensitive,
         whole_word: query.is_whole_word,
         is_regex: query.is_regex,
+        left_out: backend.left_out(),
     };
     match backend.ask(cwd, |proxy| proxy.request(request))? {
         Ok(_) => Ok(()),

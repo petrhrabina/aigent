@@ -1,74 +1,39 @@
+# The default settings. Those of the user are in ~/.aigent/settings.toml, which needs only what is
+# to be different. What each of them does is in docs/settings.md.
 #:schema ../extra/schemas/settings.json
 
-[core]
-file-explorer-double-click = false
-auto-reload-plugin = false
-shortcuts-by-position = false
+[window]
+theme       = "dark"          # dark, light, or system
+dark-theme  = "One Dark"
+light-theme = "Default Light"
+font-family = ""              # that of the system
+font-size   = 16
+zoom        = 1.0
 
 [editor]
-font-family = "Fira Code"
-font-size = 13
-line-height = 1.5
-smart-tab = true
-tab-width = 4
-show-bread-crumbs = true
+font-family             = "Menlo"
+font-size               = 13
+line-height             = 1.5     # times the size of the font
+tab-width               = 4       # of the character of a tab
+wrap                    = false
+show-whitespace         = false
+indent-guides           = true
+line-numbers            = true
 scroll-beyond-last-line = true
-cursor-surrounding-lines = 1
-wrap-style = "editor-width"
-wrap-width = 600                                             # px
-sticky-header = true
-completion-width = 600
-completion-item-show-detail = false
-auto-closing-matching-pairs = true
-auto-surround = true
-hover-delay = 300                                            # ms
-format-on-save = false
-highlight-matching-brackets = true
-highlight-scope-lines = false
-autosave-interval = 0
-normalize-line-endings = true
-enable-inlay-hints = true
-inlay-hint-font-family = ""
-inlay-hint-font-size = 0
-enable-error-lens = true
-only-render-error-styling = true
-error-lens-end-of-line = true
-error-lens-font-size = 0
-error-lens-multiline = false
-enable-completion-lens = false
-enable-inline-completion = true
-completion-lens-font-family = ""
-completion-lens-font-size = 0
-blink-interval = 500                                         # ms
-multicursor-case-sensitive = true
-multicursor-whole-words = true
-render-whitespace = "none"
-show-indent-guide = true
-atomic-soft-tabs = false
-double-click = "single"
-bracket-pair-colorization = false
-bracket-colorization-limit = 30000
-files-exclude = "**/{.git,.svn,.hg,CVS,.DS_Store,Thumbs.db}" # Glob patterns
+close-brackets          = true
+format-on-save          = false
+autosave-delay          = 0       # ms after the last letter, 0 never
 
 [terminal]
-font-family = ""
-font-size = 0
-line-height = 0
+font-family     = ""     # that of the editor
+font-size       = 0      # that of the editor
+line-height     = 1.0    # times the height of the font
+shell           = ""     # the login shell of the user
+shell-arguments = ["-l"]
 
-[terminal.default-profile]
-macos = "default"
+[files]
+# As in .gitignore. The tree, the list of files and the search do not have them.
+left-out = [".git", ".svn", ".hg", "CVS", ".DS_Store", "Thumbs.db"]
 
-[terminal.profiles]
-default = {}
-
-# [terminal.profiles.example]
-# command     = "cargo"
-# arguments   = ["run"]
-# environment = { "KEY" = "VALUE" }
-# workdir     = "/home/user"
-
-[ui]
-scale = +1.0
-font-family = ""
-font-size = 13
-trim-search-results-whitespace = true
+[claude]
+program = "" # it is looked for

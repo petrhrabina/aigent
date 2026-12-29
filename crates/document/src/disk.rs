@@ -243,7 +243,7 @@ impl Document {
         cx.notify();
     }
 
-    fn is_composing(&self, cx: &App) -> bool {
+    pub(crate) fn is_composing(&self, cx: &App) -> bool {
         let editor = self.editor.as_ref();
         editor.is_some_and(|(editor, _)| editor.read(cx).is_composing())
     }

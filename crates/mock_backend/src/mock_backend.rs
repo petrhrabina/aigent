@@ -4,6 +4,7 @@
 
 mod chat;
 mod code;
+mod configuration;
 mod conversation;
 mod documents;
 mod files;
@@ -35,6 +36,7 @@ use domain::{
 use futures::channel::mpsc::UnboundedReceiver;
 use language::{Grammar, Language};
 use serde_json::Value;
+use settings::Configuration;
 use simulation::{Simulation, written};
 use workflow::Checker;
 
@@ -114,6 +116,7 @@ pub struct MockBackend {
     documents: Documents,
     pages: Pages,
     checker: Checker,
+    configuration: configuration::Files,
 }
 
 impl MockBackend {
@@ -129,6 +132,7 @@ impl MockBackend {
             documents: Documents::default(),
             pages: Pages::default(),
             checker: Checker::default(),
+            configuration: configuration::Files::default(),
         }
     }
 
@@ -208,6 +212,25 @@ impl MockBackend {
         let events = self.pages.write_rows(scope, kind, rows)?;
         events.iter().for_each(|event| self.send(event));
         Ok(())
+    }
+
+    /// Writes `settings.toml` as the user does in another program.
+    pub fn write_settings(&self, text: &str) {
+        if self.configuration.write(Some(text), None) {
+            self.send(&BackendEvent::ConfigurationChanged);
+        }
+    }
+
+    /// Writes `keymap.toml` as the user does in another program.
+    pub fn write_keys(&self, text: &str) {
+        if self.configuration.write(None, Some(text)) {
+            self.send(&BackendEvent::ConfigurationChanged);
+        }
+    }
+
+    /// The text of `settings.toml`.
+    pub fn settings_file(&self) -> String {
+        self.configuration.settings()
     }
 
     /// Writes a file as another program does, `None` removes it. An open document is told of it.
@@ -812,6 +835,17 @@ impl Backend for MockBackend {
     fn set_ui_state(&self, key: &str, value: &Value) -> Result<()> {
         let mut data = self.answer();
         data.ui_state.insert(key.to_string(), value.clone());
+        Ok(())
+    }
+
+    fn configuration(&self) -> Arc<Configuration> {
+        self.configuration.now()
+    }
+
+    fn set_setting(&self, key: &str, value: Option<&Value>) -> Result<()> {
+        if self.configuration.set(key, value)? {
+            self.send(&BackendEvent::ConfigurationChanged);
+        }
         Ok(())
     }
 

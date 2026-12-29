@@ -56,12 +56,12 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
 
     let mut cx = HeadlessAppContext::with_platform(
         platform::current_platform(true).text_system(),
-        Arc::new(assets::AllAssets),
+        Arc::new(ui::Assets),
         platform::current_headless_renderer,
     );
     cx.update(|cx| {
         init(cx);
-        ui::apply_theme(cx);
+        ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let view = cx.update(|cx| cx.new(|_| PageView::default()));

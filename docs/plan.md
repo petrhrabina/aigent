@@ -995,6 +995,16 @@ náhodné testy se 100 tisíci vstupy).
 - každá akce z palety má popisek a jde jí přiřadit klávesa,
 - `task build` projde včetně všech pravidel `xtask`.
 
+**Stav: hotovo 29. 12. 2026.** Větev `rewrite/settings`. Rozhodnutí jsou v [decisions.md](decisions.md), jak
+se co nastaví, v [settings.md](settings.md).
+
+- **Ověřeno testem:** hodnota uživatele nad výchozí, změna obou souborů v otevřeném okně (i na skutečném
+  disku), rozbitý soubor, zápis s komentáři, odebraná a změněná klávesa, popisek a klávesa každého příkazu,
+  motiv ze složky a jeho změna, ikony, `cmd-q` s neuloženým textem, automatické uložení, klid okna.
+- **Neověřeno:** nabídka macOS, skrytí a minimalizace okna a otevření ve Finderu na skutečném systému,
+  přepnutí systému mezi světlým a tmavým vzhledem.
+- **Jinak, než plán čekal:** formát `keymap.toml` je nový, psaný pro GPUI. Starý měl jiná jména akcí i podmínky.
+
 ## 7. Cílový stav
 
 Přepis je hotový, když platí všechno z tohoto seznamu.

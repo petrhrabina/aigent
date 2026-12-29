@@ -144,6 +144,7 @@ impl AppState {
         }
         match event {
             BackendEvent::WorkspacesChanged => self.reload(Slot::Workspaces, cx),
+            BackendEvent::ConfigurationChanged => self.configuration_changed(cx),
             BackendEvent::WorktreesChanged { cwd } => {
                 let workspace = self.data.workspace.as_ref();
                 let mut worktrees = self.data.worktrees.items().iter();

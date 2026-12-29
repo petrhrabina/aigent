@@ -1,5 +1,4 @@
-//! The commands of the editor: which of them has a key, what the palette calls them, and when they
-//! have something to do. The editor of the kit handles most of them itself.
+//! The commands of the editor: what the palette calls them, and when they have something to do. The editor of the kit handles most of them itself.
 
 use app_state::{AppState, OpenFile};
 use domain::Relation;
@@ -254,45 +253,6 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState) -> Option<bool> 
             Needs::Actions => can.acts && can_edit,
         }
     }))
-}
-
-/// The keys of the old application for what has none in the kit. They hold only in the editor.
-pub(crate) fn bind_keys(cx: &mut App) {
-    const EDITOR: Option<&str> = Some("Input && mode == editor");
-    cx.bind_keys([
-        KeyBinding::new("cmd-/", ToggleComments, EDITOR),
-        KeyBinding::new("alt-up", MoveLineUp, EDITOR),
-        KeyBinding::new("alt-down", MoveLineDown, EDITOR),
-        KeyBinding::new("alt-shift-up", CopyLineUp, EDITOR),
-        KeyBinding::new("alt-shift-down", CopyLineDown, EDITOR),
-        KeyBinding::new("cmd-shift-k", DeleteLine, EDITOR),
-        KeyBinding::new("cmd-d", SelectNextOccurrence, EDITOR),
-        KeyBinding::new("cmd-shift-l", SelectAllOccurrences, EDITOR),
-        KeyBinding::new("cmd-y", Redo, EDITOR),
-        // The old application had no key for these.
-        KeyBinding::new("cmd-alt-f", Replace, EDITOR),
-        KeyBinding::new("cmd-alt-[", Fold, EDITOR),
-        KeyBinding::new("cmd-alt-]", Unfold, EDITOR),
-        KeyBinding::new("cmd-k cmd-0", FoldAll, EDITOR),
-        KeyBinding::new("cmd-k cmd-j", UnfoldAll, EDITOR),
-        KeyBinding::new("f12", GoToDefinition, EDITOR),
-        KeyBinding::new("shift-f12", FindReferences, EDITOR),
-        KeyBinding::new("cmd-f12", GoToImplementation, EDITOR),
-        KeyBinding::new("cmd-k cmd-t", GoToTypeDefinition, EDITOR),
-        KeyBinding::new("alt-shift-f", FormatFile, EDITOR),
-        KeyBinding::new("cmd-k cmd-f", FormatSelection, EDITOR),
-        KeyBinding::new("f2", Rename, EDITOR),
-        KeyBinding::new("cmd-.", ToggleCodeActions, EDITOR),
-        KeyBinding::new("cmd-k cmd-i", ShowHover, EDITOR),
-        KeyBinding::new("ctrl-space", ShowCompletions, EDITOR),
-        KeyBinding::new("cmd-shift-space", ShowSignatureHelp, EDITOR),
-        // From the whole window: the editor gets the focus first.
-        KeyBinding::new("cmd-f", Search, None),
-        KeyBinding::new("ctrl-g", GoToLine, None),
-        KeyBinding::new("cmd-shift-o", GoToSymbol, None),
-        // In a terminal the same key opens another one.
-        KeyBinding::new("cmd-t", GoToProjectSymbol, None),
-    ]);
 }
 
 impl Workbench {

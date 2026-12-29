@@ -15,9 +15,6 @@ links        = "release_channel"
 name = "release_channel"
 path = "src/release_channel.rs"
 
-[dependencies]
-strum_macros = { workspace = true }
-
 [features]
 default      = []
 distribution = []

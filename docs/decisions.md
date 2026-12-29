@@ -423,3 +423,21 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
 - **Worktree, kde běží workflow, nejde odebrat**, dokud se běh nezastaví. Agent by přišel o složku uprostřed placené práce.
 - **`Verdict` a role agentů jsou pryč**, engine je nemá odkud vzít. Prompt v detailu agenta je ten, který Claude opravdu dostal.
 - **`mock_backend` kontroluje workflows stejným kódem jako engine** (`workflow::Checker`), jen stránky v kontextu agenta nehledá. Běhy si vymýšlí. Zamítnuto: vlastní zjednodušená kontrola, testy okna by zkoušely něco jiného než aplikace.
+- **Nastavení je tabulka `SETTINGS` v crate `settings`** (klíč, název, popis, druh, meze). Kreslí se z ní okno, kontroluje soubor a hlídá schéma. Zamítnuto: pole okna psaná ručně, rozešla by se se souborem.
+- **Soubor se čte hodnotu po hodnotě.** Chybná se ohlásí s řádkem a drží svou poslední dobrou hodnotu, ostatní platí. Text, který není TOML, nechá v platnosti všechno a okno do něj nic nezapíše. Zamítnuto: odmítnout celý soubor kvůli jednomu překlepu.
+- **Nastavení a klávesy jdou přes `Backend`**, soubory sleduje a zapisuje on. Okno i testy tak vidí totéž nad `mock_backend` i nad diskem. Zamítnuto: číst je v okně, čtení disku by běželo ve vlákně UI a testy by potřebovaly skutečné soubory.
+- **Změna v okně platí hned a do souboru jde za 400 ms**, číslo se píše po číslicích. Co ještě čeká, se dopíše při konci aplikace.
+- **Crate `config` a `structdesc` se nevrátily**, stačí `serde` a `toml_edit`, který umí změnit jednu hodnotu a nechat komentáře.
+- **Vynechaná nastavení starého okna:** velikosti a barvy jeho částí, ikonový motiv, modální editor, našeptávání a inlay hints, blikání kurzoru, profily terminálu, aktualizace a nastavení pluginů. V novém okně je nic neposlouchá.
+- **`format_on_save` z rozložení okna se nepřevádí.** Kdo ho měl zapnutý, zapne ho znovu. Zamítnuto: převod, který by jednou zapsal do souboru uživatele něco, o co neřekl.
+- **Automatické uložení je ve výchozím stavu vypnuté, neformátuje** a neuloží soubor, který se mezitím změnil na disku, nebo když se právě skládá znak. Formátování by měnilo text pod rukou.
+- **Výchozí klávesy jsou jen v `defaults/keymap.toml`** a váže je jedno místo (`workbench/src/keymap.rs`): klávesy kitu, výchozí, uživatelovy. Po změně se naváží všechny znovu. Zamítnuto: vázat je dál v kódu jednotlivých views, odebraná klávesa by se tam vrátila a nebylo by vidět, co platí.
+- **Klávesa bez `context` platí všude i nad výchozí klávesou s místem**, tak to má GPUI. Odebrání (`-akce`) platí také jen v zadaném místě, nebo všude.
+- **Klávesa se kontroluje proti seznamu jmen.** GPUI vezme za klávesu každé slovo a překlep by jen nic nedělal.
+- **Nastavení je stránka ve středu, ne zvláštní okno.** Aplikace má jedno okno a šipky zpět a vpřed ho umí opustit. Zamítnuto: dialog, nebyl by vedle něj vidět výsledek změny.
+- **Písmo je vždy z nastavení, i když ho motiv má.** Jinak by nebylo jasné, co změna písma udělá.
+- **Výchozí motiv zůstal One Dark**, podle systému se okno řídí, až když to uživatel zvolí.
+- **Ikony souborů jsou ze Seti UI** (MIT), 74 obrázků přímo v programu, v barvách motivu. Zamítnuto: Material Icon Theme (vlastní barvy a přes tisíc souborů) a ikony Zedu (GPL). Jazyk bez obrázku má list s kódem z Lucide.
+- **Pravidlo `button-tooltip` hlídá tlačítka kitu a `Role::Button`**, ne každé `on_click`. Řádky seznamů a karty by jinak musely mít tooltip, který jen opakuje jejich text.
+- **`xtask/unread.txt` zmizel i s kódem, který v něm byl:** požadavky proxy na založení, přejmenování, zkopírování a zahození souborů, `git show HEAD:`, stav starého stromu, RPC přes stdio, snippety, mezipaměť diagramů, režim bez sítě. Kdyby je něco znovu potřebovalo, jsou v tagu `floem-final`. Debugger pluginů, `lsp` a ikony pluginů v `plugin_host` zůstaly, čte je sám `plugin_host`.
+- **Příkazy mimo rozsah:** hierarchie volání, větve a adresa na serveru, náhled Markdownu, víc oken a jejich záložek, nový soubor (chybí Uložit jako), inlay hints, instalace do `PATH`, debugger, složky pluginů a gramatik, editor kláves a barev.

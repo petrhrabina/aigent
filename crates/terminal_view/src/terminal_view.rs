@@ -7,6 +7,8 @@ mod keys;
 mod panels;
 mod screen;
 
+use std::sync::Arc;
+
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::selection::SelectionType;
 use app_state::AppState;
@@ -17,9 +19,10 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{
     BasePanel, Panel, PanelEvent, PanelInfo, PanelState,
 };
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, input, v_flex};
 use gpui_kit::*;
 use serde_json::json;
+use settings::Settings;
 use terminal::{Phase, Terminal, TerminalEvent};
 
 use keys::{keys_for, scroll_for, wheel_keys};
@@ -54,37 +57,6 @@ const PANEL: &str = "terminal";
 /// A longer title is cut.
 const TITLE_WIDTH: Pixels = px(200.);
 
-/// Registers the keys. Is called once at the start.
-pub fn init(cx: &mut App) {
-    const TERMINAL: Option<&str> = Some(CONTEXT);
-    cx.bind_keys([
-        KeyBinding::new("ctrl-shift-`", NewTerminal, None),
-        KeyBinding::new("cmd-t", NewTerminal, TERMINAL),
-        KeyBinding::new("cmd-d", SplitTerminalRight, TERMINAL),
-        KeyBinding::new("cmd-shift-d", SplitTerminalDown, TERMINAL),
-        KeyBinding::new("cmd-w", CloseTerminal, TERMINAL),
-        KeyBinding::new("cmd-shift-]", NextTerminal, TERMINAL),
-        KeyBinding::new("cmd-shift-[", PreviousTerminal, TERMINAL),
-        KeyBinding::new("ctrl-tab", NextTerminal, TERMINAL),
-        KeyBinding::new("ctrl-shift-tab", PreviousTerminal, TERMINAL),
-        KeyBinding::new("cmd-c", Copy, TERMINAL),
-        KeyBinding::new("cmd-v", Paste, TERMINAL),
-    ]);
-    // These do something elsewhere in the window, here they belong to the program.
-    let given_up = [
-        "tab",
-        "shift-tab",
-        "ctrl--",
-        "ctrl-shift--",
-        "ctrl-g",
-        "f7",
-        "shift-f7",
-        "alt-f5",
-        "alt-shift-f5",
-    ];
-    cx.bind_keys(given_up.map(|key| KeyBinding::new(key, NoAction, TERMINAL)));
-}
-
 pub struct TerminalView {
     state: Entity<AppState>,
     id: TerminalId,
@@ -101,6 +73,10 @@ pub struct TerminalView {
 }
 
 impl TerminalView {
+    pub(crate) fn settings(&self, cx: &App) -> Arc<Settings> {
+        self.state.read(cx).settings.clone()
+    }
+
     fn new(
         state: Entity<AppState>,
         id: TerminalId,
@@ -195,14 +171,14 @@ impl TerminalView {
         cx.stop_propagation();
     }
 
-    fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+    fn copy(&mut self, cx: &mut Context<Self>) {
         let selected = self.terminal.read(cx).screen().selected();
         if let Some(text) = selected {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
 
-    fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+    fn paste(&mut self, cx: &mut Context<Self>) {
         let text = cx.read_from_clipboard().and_then(|item| item.text());
         if let Some(text) = text {
             self.terminal.update(cx, |it, cx| it.paste(&text, cx));
@@ -349,8 +325,11 @@ impl Render for TerminalView {
             .size_full()
             .key_context(CONTEXT)
             .track_focus(&self.focus)
-            .on_action(cx.listener(Self::copy))
-            .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
+            .on_action(cx.listener(|this, _: &Paste, _, cx| this.paste(cx)))
+            // The menu of the application has one Copy and Paste for all, that of the text fields.
+            .on_action(cx.listener(|this, _: &input::Copy, _, cx| this.copy(cx)))
+            .on_action(cx.listener(|this, _: &input::Paste, _, cx| this.paste(cx)))
             .on_key_down(cx.listener(Self::on_key))
             .child(
                 div()

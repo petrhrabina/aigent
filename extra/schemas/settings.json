@@ -1,271 +1,165 @@
 {
-    "$schema": "http://json-schema.org/draft-06/schema#",
-    "$ref": "#/definitions/Settings",
-    "definitions": {
-        "Settings": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "core": {
-                    "$ref": "#/definitions/Core"
-                },
-                "editor": {
-                    "$ref": "#/definitions/Editor"
-                },
-                "terminal": {
-                    "$ref": "#/definitions/Terminal"
-                },
-                "ui": {
-                    "$ref": "#/definitions/UI"
-                }
-            },
-            "required": [],
-            "title": "Settings"
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Settings of Aigent",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "window": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "theme": {
+          "description": "The dark one, the light one, or by the system.",
+          "type": "string",
+          "enum": [
+            "dark",
+            "light",
+            "system"
+          ]
         },
-        "Core": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "file-explorer-double-click": {
-                    "type": "boolean"
-                },
-                "auto-reload-plugin": {
-                    "type": "boolean"
-                },
-                "shortcuts-by-position": {
-                    "type": "boolean"
-                }
-            },
-            "required": [],
-            "title": "Core"
+        "dark-theme": {
+          "description": "Your own ones are in ~/.aigent/themes.",
+          "type": "string"
         },
-        "Editor": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "font-family": {
-                    "type": "string"
-                },
-                "font-size": {
-                    "type": "integer"
-                },
-                "line-height": {
-                    "type": "number"
-                },
-                "smart-tab": {
-                    "type": "boolean"
-                },
-                "tab-width": {
-                    "type": "integer"
-                },
-                "show-bread-crumbs": {
-                    "type": "boolean"
-                },
-                "scroll-beyond-last-line": {
-                    "type": "boolean"
-                },
-                "cursor-surrounding-lines": {
-                    "type": "integer"
-                },
-                "wrap-style": {
-                    "type": "string",
-                    "enum": [
-                        "none",
-                        "editor-width",
-                        "wrap-width"
-                    ]
-                },
-                "wrap-width": {
-                    "type": "integer"
-                },
-                "sticky-header": {
-                    "type": "boolean"
-                },
-                "completion-width": {
-                    "type": "integer"
-                },
-                "completion-item-show-detail": {
-                    "type": "boolean"
-                },
-                "auto-closing-matching-pairs": {
-                    "type": "boolean"
-                },
-                "auto-surround": {
-                    "type": "boolean"
-                },
-                "hover-delay": {
-                    "type": "integer"
-                },
-                "format-on-save": {
-                    "type": "boolean"
-                },
-                "highlight-matching-brackets": {
-                    "type": "boolean"
-                },
-                "highlight-scope-lines": {
-                    "type": "boolean"
-                },
-                "autosave-interval": {
-                    "type": "integer"
-                },
-                "normalize-line-endings": {
-                    "type": "boolean"
-                },
-                "enable-inlay-hints": {
-                    "type": "boolean"
-                },
-                "inlay-hint-font-family": {
-                    "type": "string"
-                },
-                "inlay-hint-font-size": {
-                    "type": "integer"
-                },
-                "enable-error-lens": {
-                    "type": "boolean"
-                },
-                "only-render-error-styling": {
-                    "type": "boolean"
-                },
-                "error-lens-end-of-line": {
-                    "type": "boolean"
-                },
-                "error-lens-font-size": {
-                    "type": "integer"
-                },
-                "error-lens-multiline": {
-                    "type": "boolean"
-                },
-                "enable-completion-lens": {
-                    "type": "boolean"
-                },
-                "enable-inline-completion": {
-                    "type": "boolean"
-                },
-                "completion-lens-font-family": {
-                    "type": "string"
-                },
-                "completion-lens-font-size": {
-                    "type": "integer"
-                },
-                "blink-interval": {
-                    "type": "integer"
-                },
-                "multicursor-case-sensitive": {
-                    "type": "boolean"
-                },
-                "multicursor-whole-words": {
-                    "type": "boolean"
-                },
-                "render-whitespace": {
-                    "type": "string",
-                    "enum": [
-                        "none",
-                        "all",
-                        "boundary",
-                        "trailing"
-                    ]
-                },
-                "show-indent-guide": {
-                    "type": "boolean"
-                },
-                "atomic-soft-tabs": {
-                    "type": "boolean"
-                },
-                "double-click": {
-                    "type": "string",
-                    "enum": [
-                        "single",
-                        "file",
-                        "all"
-                    ]
-                },
-                "bracket-pair-colorization": {
-                    "type": "boolean"
-                },
-                "bracket-colorization-limit": {
-                    "type": "integer"
-                },
-                "files-exclude": {
-                    "type": "string"
-                }
-            },
-            "required": [],
-            "title": "Editor"
+        "light-theme": {
+          "description": "Your own ones are in ~/.aigent/themes.",
+          "type": "string"
         },
-        "Terminal": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "font-family": {
-                    "type": "string"
-                },
-                "font-size": {
-                    "type": "integer"
-                },
-                "line-height": {
-                    "type": "number"
-                },
-                "default-profile": {
-                    "type": "object",
-                    "description": "The name of the profile a new terminal has, by the system: macos.",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                },
-                "profiles": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "$ref": "#/definitions/TerminalProfile"
-                    }
-                }
-            },
-            "required": [],
-            "title": "Terminal"
+        "font-family": {
+          "description": "Of all but code. Empty is that of the system.",
+          "type": "string"
         },
-        "UI": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "scale": {
-                    "type": "number"
-                },
-                "font-family": {
-                    "type": "string"
-                },
-                "font-size": {
-                    "type": "integer"
-                },
-                "trim-search-results-whitespace": {
-                    "type": "boolean"
-                }
-            },
-            "required": [],
-            "title": "UI"
+        "font-size": {
+          "description": "The other sizes in the window go with it.",
+          "type": "number",
+          "minimum": 8,
+          "maximum": 32
         },
-        "TerminalProfile": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "command": {
-                    "type": "string"
-                },
-                "arguments": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "workdir": {
-                    "type": "string"
-                },
-                "environment": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                }
-            },
-            "title": "TerminalProfile"
+        "zoom": {
+          "description": "How many times larger all the letters are, those of code too.",
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 3
         }
+      }
+    },
+    "editor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "font-family": {
+          "description": "Of code in the whole window.",
+          "type": "string"
+        },
+        "font-size": {
+          "description": "Of code in the whole window.",
+          "type": "number",
+          "minimum": 6,
+          "maximum": 72
+        },
+        "line-height": {
+          "description": "Times the size of the font.",
+          "type": "number",
+          "minimum": 1,
+          "maximum": 3
+        },
+        "tab-width": {
+          "description": "Of the character of a tab. What the key Tab writes is seen from the file.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "wrap": {
+          "description": "They go on below in place of beyond the edge.",
+          "type": "boolean"
+        },
+        "show-whitespace": {
+          "description": "Marks in the place of spaces and tabs.",
+          "type": "boolean"
+        },
+        "indent-guides": {
+          "description": "Lines that join what is indented the same.",
+          "type": "boolean"
+        },
+        "line-numbers": {
+          "description": "Next to the text.",
+          "type": "boolean"
+        },
+        "scroll-beyond-last-line": {
+          "description": "The end of a file can be in the middle of the window.",
+          "type": "boolean"
+        },
+        "close-brackets": {
+          "description": "A bracket or a quote is written with its other half.",
+          "type": "boolean"
+        },
+        "format-on-save": {
+          "description": "By the language server, when it can do it.",
+          "type": "boolean"
+        },
+        "autosave-delay": {
+          "description": "Milliseconds after the last letter, 0 is never. It does not format, and it never writes over what another program has written.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 600000
+        }
+      }
+    },
+    "terminal": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "font-family": {
+          "description": "Empty is that of the editor.",
+          "type": "string"
+        },
+        "font-size": {
+          "description": "0 is that of the editor.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 72
+        },
+        "line-height": {
+          "description": "Times the height of the font. With more than 1 the lines of frames do not join.",
+          "type": "number",
+          "minimum": 1,
+          "maximum": 2
+        },
+        "shell": {
+          "description": "The program of new terminals. Empty is your login shell.",
+          "type": "string"
+        },
+        "shell-arguments": {
+          "description": "Between spaces. They are for the shell above, your login shell has its own.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "left-out": {
+          "description": "What the tree, the list of files and the search do not have, as in .gitignore, between spaces.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "claude": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "program": {
+          "description": "The full path of the program. Empty is the one that is found. It holds from the next start of Aigent when Claude runs already.",
+          "type": "string"
+        }
+      }
     }
+  }
 }

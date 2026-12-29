@@ -115,14 +115,6 @@ impl KeptCopy {
         }
     }
 
-    /// The file is at `path` now, and has taken the copy along if its folder was renamed.
-    pub(crate) fn goes_beside(&mut self, path: &Path) {
-        let moved = path.with_file_name(self.path.file_name().unwrap_or_default());
-        if !self.path.exists() && moved.exists() {
-            self.path = moved;
-        }
-    }
-
     /// Removes the copy, but not what another program has made of it.
     pub fn remove(self) {
         match stamp(&self.path) {

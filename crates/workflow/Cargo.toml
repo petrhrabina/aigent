@@ -13,7 +13,6 @@ name = "workflow"
 path = "src/workflow.rs"
 
 [dependencies]
-anyhow           = { workspace = true }
 futures          = { workspace = true }
 jiff             = { workspace = true }
 jsonschema       = { workspace = true }

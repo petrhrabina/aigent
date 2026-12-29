@@ -41,6 +41,8 @@ proxy           = { path = "crates/proxy" }
 pty             = { path = "crates/pty" }
 release_channel = { path = "crates/release_channel" }
 rpc             = { path = "crates/rpc" }
+settings        = { path = "crates/settings" }
+settings_view   = { path = "crates/settings_view" }
 sidebar         = { path = "crates/sidebar" }
 store           = { path = "crates/store" }
 terminal        = { path = "crates/terminal" }
@@ -61,14 +63,12 @@ flate2             = { version = "1.0" }
 futures            = { version = "0.3" }
 git2               = { version = "0.21.0", features = ["vendored-openssl", "vendored-libgit2"] }
 globset            = { version = "0.4.14" }
-itertools          = { version = "0.12.1" }
 jiff               = { version = "1.1" }
 jsonschema         = { version = "0.68", default-features = false }
 # The parser of gpui-kit, so this is its version.
 markdown           = { version = "1.0" }
 notify             = { version = "5.2.0", features = ["serde"] }
 objc2              = { version = "0.6" }
-once_cell          = { version = "1.19" }
 parking_lot        = { version = "0.12.5" }
 percent-encoding   = { version = "2.3" }
 proptest           = { version = "1.12", default-features = false, features = ["std"] }
@@ -80,12 +80,11 @@ serde              = { version = "1.0" }
 serde_json         = { version = "1.0" }
 serde_json_path    = { version = "0.7" }
 similar            = { version = "2.7" }
-strum_macros       = { version = "0.28" }
 tar                = { version = "0.4" }
 tempfile           = { version = "3.10.1" }
 thiserror          = { version = "1.0" }
 toml               = { version = "*" }
-toml_edit          = { version = "0.20.2", features = ["serde"] }
+toml_edit          = { version = "0.22" }
 tracing            = { version = "0.1" }
 tracing-log        = { version = "0.2" }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std", "tracing-log"] }

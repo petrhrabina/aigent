@@ -40,7 +40,7 @@ pub enum Source {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Language {
     /// The name in the kit, for one whose grammar is not compiled there.
-    id: &'static str,
+    pub id: &'static str,
     /// The name for the user.
     pub name: &'static str,
     /// Names of files, without regard to the case.

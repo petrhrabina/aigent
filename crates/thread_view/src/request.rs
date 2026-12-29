@@ -49,14 +49,6 @@ actions!(
     ]
 );
 
-pub(crate) fn init(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("cmd-y", AllowRequest, Some(CONTEXT)),
-        KeyBinding::new("cmd-shift-y", AllowRequestAlways, Some(CONTEXT)),
-        KeyBinding::new("cmd-alt-y", DenyRequest, Some(CONTEXT)),
-    ]);
-}
-
 pub(crate) struct RequestView {
     state: Entity<AppState>,
     thread: ThreadId,

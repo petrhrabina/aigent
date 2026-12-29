@@ -465,7 +465,6 @@ pub enum DapRpc {
     HostEvent(DapEvent),
     Stop,
     Restart(HashMap<PathBuf, Vec<SourceBreakpoint>>),
-    Shutdown,
     Disconnected,
 }
 
@@ -536,12 +535,6 @@ impl DapRpcHandler {
                 }
                 DapRpc::Restart(breakpoints) => {
                     dap_client.restart(breakpoints);
-                }
-                DapRpc::Shutdown => {
-                    if let Some(term_id) = dap_client.term_id {
-                        dap_client.plugin_rpc.proxy_rpc.terminal_close(term_id);
-                    }
-                    return;
                 }
                 DapRpc::Disconnected => {
                     dap_client.disconnected = true;
@@ -678,7 +671,7 @@ impl DapRpcHandler {
         }
     }
 
-    pub fn launch(&self, config: &RunDebugConfig) -> Result<()> {
+    pub(crate) fn launch(&self, config: &RunDebugConfig) -> Result<()> {
         let params = serde_json::json!({
             "program": config.program,
             "args": config.args,
@@ -795,7 +788,10 @@ impl DapRpcHandler {
         Ok(resp)
     }
 
-    pub fn stack_trace(&self, thread_id: ThreadId) -> Result<StackTraceResponse> {
+    pub(crate) fn stack_trace(
+        &self,
+        thread_id: ThreadId,
+    ) -> Result<StackTraceResponse> {
         let params = StackTraceArguments {
             thread_id,
             ..Default::default()

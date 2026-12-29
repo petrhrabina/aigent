@@ -35,12 +35,12 @@ impl Workbench {
         let files = state.tabs.iter().enumerate().map(|(ix, tab)| {
             let closing = self.state.clone();
             let icon = match tab.kind {
-                TabKind::File => IconName::File,
-                TabKind::Diff => IconName::FileDiff,
-                TabKind::Edit(_) => IconName::FilePen,
-                TabKind::Workflow(_) => IconName::Workflow,
+                TabKind::File => ui::file_icon(&tab.path, cx),
+                TabKind::Diff => Icon::new(IconName::FileDiff),
+                TabKind::Edit(_) => Icon::new(IconName::FilePen),
+                TabKind::Workflow(_) => Icon::new(IconName::Workflow),
             };
-            let icon = Icon::new(icon).xsmall();
+            let icon = icon.xsmall();
             let file = state.file_of(tab).map(|it| it.state.clone());
             let file = file.unwrap_or_default();
             let draft = match tab.kind {
@@ -119,6 +119,7 @@ impl Workbench {
             View::Page { .. } => self.page.draw(&self.state, cx),
             View::Workflow(_) => self.workflow.clone().into_any_element(),
             View::Problems => self.problems.clone().into_any_element(),
+            View::Settings => self.settings.clone().into_any_element(),
         };
         div()
             .id("page-tab")
@@ -306,5 +307,6 @@ fn page_icon(view: &View) -> IconName {
         View::Page { .. } => IconName::BookOpen,
         View::Workflow(_) => IconName::Workflow,
         View::Problems => IconName::TriangleAlert,
+        View::Settings => IconName::Settings,
     }
 }

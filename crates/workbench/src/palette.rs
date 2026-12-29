@@ -1,7 +1,7 @@
 //! The palette. The first character of the query selects the mode: none finds a file, `>` a
 //! command, `@` a thread, `:` a workspace or a project, `/` a task, `#` a text in files, `+` a line
-//! of the open file, `=` a symbol of it, `%` a symbol of the whole project, and `?` lists the
-//! modes.
+//! of the open file, `=` a symbol of it, `%` a symbol of the whole project, `*` a theme, and `?` lists
+//! the modes.
 //!
 //! `Command` of the library draws the field and the list. It can filter only by the whole query
 //! with its prefix, so the filter is here and the library gets a finished list.
@@ -16,19 +16,14 @@ use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::{
     ActiveTheme, Icon, Sizable,
     command::{Command, CommandGroup, CommandItem, CommandState},
-    h_flex,
-    kbd::Kbd,
-    v_flex,
+    h_flex, v_flex,
 };
 use gpui_kit::*;
-use terminal_view::{
-    CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, SplitTerminalDown,
-    SplitTerminalRight,
-};
 
-use crate::actions::*;
-use crate::changes::{self, path_of};
-use crate::editor::{self, GoToLine, GoToProjectSymbol, GoToSymbol};
+use crate::actions::{self, OpenPalette, is_offered};
+use crate::changes::path_of;
+use crate::editor::{GoToLine, GoToProjectSymbol, GoToSymbol};
+use crate::keymap;
 
 const WIDTH: Pixels = px(560.);
 
@@ -52,11 +47,13 @@ pub enum Mode {
     Symbols,
     /// Of the whole project.
     AllSymbols,
+    /// The one that is gone through is seen on the window at once.
+    Themes,
     Help,
 }
 
 impl Mode {
-    const PREFIXED: [(Mode, &str); 9] = [
+    const PREFIXED: [(Mode, &str); 10] = [
         (Mode::Commands, ">"),
         (Mode::Threads, "@"),
         (Mode::Places, ":"),
@@ -65,6 +62,7 @@ impl Mode {
         (Mode::Line, "+"),
         (Mode::Symbols, "="),
         (Mode::AllSymbols, "%"),
+        (Mode::Themes, "*"),
         (Mode::Help, "?"),
     ];
 
@@ -99,6 +97,7 @@ impl Mode {
             Mode::Threads => Feature::Threads,
             Mode::Tasks => Feature::Tasks,
             Mode::Text => Feature::TextSearch,
+            Mode::Themes => Feature::Settings,
             Mode::Line => return is_offered(&GoToLine, state),
             Mode::Symbols => return is_offered(&GoToSymbol, state),
             Mode::AllSymbols => return is_offered(&GoToProjectSymbol, state),
@@ -124,6 +123,7 @@ impl Mode {
             Mode::AllSymbols => {
                 ("project symbols", "Go to a symbol of the whole project")
             }
+            Mode::Themes => ("themes", "Change the theme"),
             Mode::Help => ("help", "Show these modes"),
         }
     }
@@ -168,7 +168,18 @@ enum Run {
     State(Rc<Change>),
     /// Writes the prefix of a mode into the field and leaves the palette open.
     Prefix(&'static str),
+    Theme(ThemeRow),
 }
+
+/// A theme by its name.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ThemeRow {
+    pub name: SharedString,
+    pub is_dark: bool,
+}
+
+/// The user goes through the themes and is at this one.
+pub(crate) type Previewed = Rc<dyn Fn(&ThemeRow, &mut App)>;
 
 type Item = (CommandItem, Run);
 
@@ -179,20 +190,28 @@ pub(crate) struct Palette {
     /// What is shown in place of an empty list.
     empty: &'static str,
     placeholder: String,
+    /// Where the user was, the keys of the commands are those that hold there.
+    focus: Option<FocusHandle>,
 }
 
 impl Palette {
-    pub fn new(state: &AppState, query: &str, cx: &App) -> Self {
+    pub fn new(
+        state: &AppState,
+        query: &str,
+        focus: Option<FocusHandle>,
+        cx: &App,
+    ) -> Self {
         let mut palette = Self {
             groups: Vec::new(),
             runs: Vec::new(),
             empty: "Nothing matches",
             placeholder: Mode::placeholder(state),
+            focus,
         };
         let (mode, rest) = Mode::of(query, state);
         let words = Words::new(rest);
         match mode {
-            Mode::Files => palette.files(state, rest),
+            Mode::Files => palette.files(state, rest, cx),
             Mode::Commands => palette.commands(state, &words),
             Mode::Threads => palette.threads(state, &words, cx),
             Mode::Places => palette.places(state, &words),
@@ -200,6 +219,7 @@ impl Palette {
             Mode::Text => palette.text(state, rest.trim()),
             Mode::Line => palette.line(state, rest.trim(), cx),
             Mode::Symbols | Mode::AllSymbols => palette.symbols(state, rest.trim()),
+            Mode::Themes => palette.themes(state, &words, cx),
             Mode::Help => palette.help(state),
         }
         palette
@@ -221,10 +241,10 @@ impl Palette {
 
     /// Without a query the open tabs and the files that were open, the last seen first. With one the
     /// files of the folder that is worked over, `main.rs:12:5` goes to a place in them.
-    fn files(&mut self, state: &AppState, query: &str) {
+    fn files(&mut self, state: &AppState, query: &str, cx: &App) {
         let (path, place) = place_in(query);
         if path.is_empty() {
-            return self.recent(state);
+            return self.recent(state, cx);
         }
         self.empty = match &state.found_files {
             Loadable::Loading => "Searching…",
@@ -239,7 +259,7 @@ impl Palette {
             };
             item(
                 label,
-                Icon::new(IconName::File),
+                ui::file_icon(path, cx),
                 move |state, cx| match place {
                     Some(place) => state.open_match(clicked.clone(), place, 0, cx),
                     None => state.open_file(clicked.clone(), cx),
@@ -249,7 +269,7 @@ impl Palette {
         self.group("Files", files);
     }
 
-    fn recent(&mut self, state: &AppState) {
+    fn recent(&mut self, state: &AppState, cx: &App) {
         self.empty = "Type a part of the path of a file";
         let recent = &state.recent_tabs;
         let mut open: Vec<_> = state.tabs.iter().enumerate().collect();
@@ -260,19 +280,24 @@ impl Palette {
         });
         let open = open.into_iter().map(|(ix, tab)| {
             let (icon, label) = match tab.kind {
-                TabKind::File => (IconName::File, tab.path.clone()),
-                TabKind::Diff => {
-                    (IconName::FileDiff, format!("{}  ·  diff", path_of(tab)))
-                }
-                TabKind::Edit(_) => {
-                    (IconName::FilePen, format!("{}  ·  by Claude", tab.path))
-                }
+                TabKind::File => (ui::file_icon(&tab.path, cx), tab.path.clone()),
+                TabKind::Diff => (
+                    Icon::new(IconName::FileDiff),
+                    format!("{}  ·  diff", path_of(tab)),
+                ),
+                TabKind::Edit(_) => (
+                    Icon::new(IconName::FilePen),
+                    format!("{}  ·  by Claude", tab.path),
+                ),
                 TabKind::Workflow(_) => {
                     let name = state.tab_name(tab);
-                    (IconName::Workflow, format!("{name}  ·  workflow"))
+                    (
+                        Icon::new(IconName::Workflow),
+                        format!("{name}  ·  workflow"),
+                    )
                 }
             };
-            item(label, Icon::new(icon), move |state, cx| {
+            item(label, icon, move |state, cx| {
                 state.select_tab(ix, cx);
             })
         });
@@ -286,147 +311,34 @@ impl Palette {
         };
         let closed = recent.iter().filter(is_closed).map(|tab| {
             let path = tab.path.clone();
-            item(path.clone(), Icon::new(IconName::File), move |state, cx| {
+            item(path.clone(), ui::file_icon(&path, cx), move |state, cx| {
                 state.open_file(path.clone(), cx)
             })
         });
         self.group("Recent files", closed);
     }
 
+    /// The theme that is highlighted after another word was written. The list tells only of a step in it.
+    pub(crate) fn first_theme(&self) -> Option<&ThemeRow> {
+        match self.runs.first()?.first()? {
+            Run::Theme(row) => Some(row),
+            _ => None,
+        }
+    }
+
     fn commands(&mut self, state: &AppState, words: &Words) {
-        let commands: [(&'static str, IconName, Box<dyn Action>); 36] = [
-            ("New Thread", IconName::Plus, Box::new(NewThread)),
-            ("New Project", IconName::Layers, Box::new(NewProject)),
-            (
-                "New Terminal",
-                IconName::SquareTerminal,
-                Box::new(NewTerminal),
-            ),
-            (
-                "Split Terminal Right",
-                IconName::SquareSplitHorizontal,
-                Box::new(SplitTerminalRight),
-            ),
-            (
-                "Split Terminal Down",
-                IconName::SquareSplitVertical,
-                Box::new(SplitTerminalDown),
-            ),
-            (
-                "Next Terminal",
-                IconName::ArrowRight,
-                Box::new(NextTerminal),
-            ),
-            (
-                "Previous Terminal",
-                IconName::ArrowLeft,
-                Box::new(PreviousTerminal),
-            ),
-            ("Close Terminal", IconName::X, Box::new(CloseTerminal)),
-            (
-                "Show Overview",
-                IconName::LayoutDashboard,
-                Box::new(ShowOverview),
-            ),
-            ("Show Explorer", IconName::Folder, Box::new(ShowExplorer)),
-            ("Search in Files", IconName::Search, Box::new(ShowSearch)),
-            ("Show Changes", IconName::GitCompare, Box::new(ShowChanges)),
-            ("Show Pages", IconName::BookOpen, Box::new(ShowPages)),
-            (
-                "Show Workflows",
-                IconName::Workflow,
-                Box::new(ShowWorkflows),
-            ),
-            (
-                "Show Problems",
-                IconName::TriangleAlert,
-                Box::new(ShowProblems),
-            ),
-            (
-                "Restart Language Servers",
-                IconName::RotateCw,
-                Box::new(RestartServers),
-            ),
-            (
-                "Toggle Format on Save",
-                IconName::Save,
-                Box::new(ToggleFormatOnSave),
-            ),
-            (
-                "Toggle Sidebar",
-                IconName::PanelLeft,
-                Box::new(ToggleSidebar),
-            ),
-            (
-                "Toggle Terminal",
-                IconName::PanelBottom,
-                Box::new(ToggleBottom),
-            ),
-            (
-                "Toggle Thread Panel",
-                IconName::PanelRight,
-                Box::new(ToggleThreadPanel),
-            ),
-            (
-                "Go to Workspace",
-                IconName::FolderGit2,
-                Box::new(OpenPlaces),
-            ),
-            (
-                "Add Workspace",
-                IconName::FolderPlus,
-                Box::new(AddWorkspace),
-            ),
-            (
-                "Rename Workspace",
-                IconName::Pencil,
-                Box::new(RenameWorkspace),
-            ),
-            (
-                "Remove Workspace from the List",
-                IconName::Minus,
-                Box::new(RemoveWorkspace),
-            ),
-            (
-                "Move Workspace Up",
-                IconName::ArrowUp,
-                Box::new(MoveWorkspaceUp),
-            ),
-            (
-                "Move Workspace Down",
-                IconName::ArrowDown,
-                Box::new(MoveWorkspaceDown),
-            ),
-            ("Save File", IconName::Save, Box::new(Save)),
-            ("Save All Files", IconName::SaveAll, Box::new(SaveAll)),
-            ("Close Tab", IconName::X, Box::new(CloseTab)),
-            ("Go to File", IconName::File, Box::new(OpenPalette)),
-            (
-                "Go to Thread",
-                IconName::MessagesSquare,
-                Box::new(OpenThreads),
-            ),
-            ("Go Back", IconName::ArrowLeft, Box::new(GoBack)),
-            ("Go Forward", IconName::ArrowRight, Box::new(GoForward)),
-            ("Open Settings", IconName::Settings, Box::new(OpenSettings)),
-            ("Open Themes", IconName::Palette, Box::new(OpenThemes)),
-            (
-                "Open Extensions",
-                IconName::Puzzle,
-                Box::new(OpenExtensions),
-            ),
-        ];
-        let commands = commands
+        let focus = self.focus.clone();
+        let commands = actions::commands()
             .into_iter()
-            .chain(editor::commands())
-            .chain(changes::commands())
             .filter(|(label, ..)| words.are_in(label))
             .filter(|(.., action)| match action.partial_eq(&OpenPalette) {
                 // Its key opens the palette all the same, only in another mode.
                 true => Mode::Files.is_offered(state),
                 false => is_offered(action.as_ref(), state),
             })
-            .map(|(label, icon, action)| command(label, icon, action));
+            .map(|(label, icon, action)| {
+                command(label, icon, action, focus.clone())
+            });
         self.group("Commands", commands);
         self.empty = "No command matches";
     }
@@ -626,6 +538,38 @@ impl Palette {
         self.group("Symbols", symbols.collect::<Vec<_>>());
     }
 
+    /// The one that is on is the first, so that nothing changes before the user goes on.
+    fn themes(&mut self, state: &AppState, words: &Words, cx: &App) {
+        self.empty = "No theme matches";
+        let on = [true, false].map(|is_dark| {
+            let window = &state.settings.window;
+            match is_dark {
+                true => window.dark_theme.clone(),
+                false => window.light_theme.clone(),
+            }
+        });
+        let is_dark_now = ui::is_dark(&state.settings, cx);
+        for is_dark in [is_dark_now, !is_dark_now] {
+            let on = on[usize::from(!is_dark)].as_str();
+            let mut names = ui::theme_names(is_dark, cx);
+            names.sort_by_key(|name| name.as_ref() != on);
+            let names = names.into_iter().filter(|name| words.are_in(name));
+            let rows = names.map(|name| {
+                let icon = match is_dark {
+                    true => IconName::Moon,
+                    false => IconName::Sun,
+                };
+                let item = CommandItem::new()
+                    .label(name.clone())
+                    .icon(Icon::new(icon))
+                    .checked(is_dark == is_dark_now && name.as_ref() == on);
+                (item, Run::Theme(ThemeRow { name, is_dark }))
+            });
+            let label = if is_dark { "Dark" } else { "Light" };
+            self.group(label, rows.collect::<Vec<_>>());
+        }
+    }
+
     fn help(&mut self, state: &AppState) {
         let modes = Mode::offered(state).filter(|(mode, _)| *mode != Mode::Help);
         let modes = modes.map(|(mode, prefix)| {
@@ -649,10 +593,12 @@ impl Palette {
         state: &Entity<AppState>,
         close: Close,
         changed: Changed,
+        previewed: Previewed,
         cx: &App,
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
-        let (state, runs, empty) = (state.clone(), self.runs, self.empty);
+        let (state, runs, empty) = (state.clone(), Rc::new(self.runs), self.empty);
+        let selectable = runs.clone();
         let (confirmed, cancelled, clicked_out) =
             (close.clone(), close.clone(), close);
         let (prefixed, escaped) = (command.clone(), command.clone());
@@ -673,6 +619,13 @@ impl Palette {
                     .child(empty)
             })
             .on_query(move |query, window, cx| changed(query, window, cx))
+            .on_select(move |index, _, cx| {
+                let group = selectable.get(index.section);
+                if let Some(Run::Theme(row)) = group.and_then(|it| it.get(index.row))
+                {
+                    previewed(row, cx);
+                }
+            })
             .on_confirm(move |index, window, cx| {
                 let Some(run) =
                     runs.get(index.section).and_then(|it| it.get(index.row))
@@ -695,6 +648,14 @@ impl Palette {
                         window.dispatch_action(action.boxed_clone(), cx)
                     }
                     Run::State(run) => state.update(cx, |state, cx| run(state, cx)),
+                    Run::Theme(row) => state.update(cx, |state, cx| {
+                        state.choose_theme(
+                            row.name.to_string(),
+                            row.is_dark,
+                            ui::is_dark(&state.settings, cx),
+                            cx,
+                        );
+                    }),
                     Run::Prefix(_) => {}
                 }
             });
@@ -788,7 +749,12 @@ fn item(
 
 /// The row of a command with its key. It is drawn here: for an item with an action the library
 /// would run the action itself, before the palette is closed.
-fn command(label: &'static str, icon: IconName, action: Box<dyn Action>) -> Item {
+fn command(
+    label: &'static str,
+    icon: IconName,
+    action: Box<dyn Action>,
+    focus: Option<FocusHandle>,
+) -> Item {
     let shown = action.boxed_clone();
     let item = CommandItem::new().label(label).child(move |window, _| {
         h_flex()
@@ -797,7 +763,7 @@ fn command(label: &'static str, icon: IconName, action: Box<dyn Action>) -> Item
             .child(Icon::new(icon).size_4())
             .child(label)
             .child(div().flex_1())
-            .children(Kbd::binding_for_action(shown.as_ref(), None, window))
+            .children(keymap::key_of(shown.as_ref(), focus.as_ref(), window))
     });
     (item, Run::Action(action))
 }
@@ -835,6 +801,7 @@ mod tests {
         assert_eq!(Mode::parse("+12:3"), (Mode::Line, "12:3"));
         assert_eq!(Mode::parse("=new"), (Mode::Symbols, "new"));
         assert_eq!(Mode::parse("%new"), (Mode::AllSymbols, "new"));
+        assert_eq!(Mode::parse("*one"), (Mode::Themes, "one"));
         assert_eq!(Mode::parse("?"), (Mode::Help, ""));
         for (mode, prefix) in Mode::PREFIXED {
             assert_eq!(mode.prefix(), prefix);

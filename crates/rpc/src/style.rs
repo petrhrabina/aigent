@@ -1,8 +1,6 @@
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-
-pub type LineStyles = HashMap<usize, Arc<Vec<LineStyle>>>;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct LineStyle {

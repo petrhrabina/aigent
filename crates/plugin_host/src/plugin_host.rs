@@ -1,6 +1,6 @@
 mod abilities;
 pub mod catalog;
-pub mod dap;
+pub(crate) mod dap;
 mod document_change;
 mod given;
 pub mod lsp;
@@ -1792,7 +1792,7 @@ fn not_a_file_uri(path: &Path) -> RpcError {
     }
 }
 
-pub fn volt_icon(volt: &VoltMetadata) -> Option<Vec<u8>> {
+pub(crate) fn volt_icon(volt: &VoltMetadata) -> Option<Vec<u8>> {
     let dir = volt.dir.as_ref()?;
     let icon = dir.join(volt.icon.as_ref()?);
     match std::fs::read(&icon) {

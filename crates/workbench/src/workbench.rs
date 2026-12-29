@@ -5,10 +5,13 @@ pub mod actions;
 mod center;
 pub mod changes;
 pub mod editor;
+mod keymap;
+mod menu;
 mod page;
 mod palette;
 mod place;
 mod question;
+mod setup;
 mod status_bar;
 mod thread_panel;
 mod title_bar;
@@ -37,6 +40,7 @@ use gpui_kit::*;
 use overview::Overview;
 use problems_view::ProblemsView;
 use project_view::ProjectView;
+use settings_view::SettingsView;
 use sidebar::SidebarPanel;
 use terminal_view::{
     CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, SplitTerminalDown,
@@ -49,6 +53,7 @@ use actions::*;
 use editor::{GoToLine, GoToProjectSymbol, GoToSymbol};
 use palette::{Mode, Palette};
 
+pub use setup::{command_keys, set_version};
 pub use title_bar::window_options;
 
 /// The default height of the bottom panel and the default width of the panel of a thread.
@@ -66,11 +71,11 @@ const SEARCH_DELAY: Duration = Duration::from_millis(200);
 /// at rest.
 const BLINKING: Duration = Duration::from_secs(10);
 
-/// Registers the keys of the window and stills its caret. Is called once at the start.
+/// Binds the default keys, makes the menu of the application and stills the caret. Is called once at the
+/// start, after `ui::init`.
 pub fn init(cx: &mut App) {
     actions::init(cx);
-    terminal_view::init(cx);
-    thread_view::init(cx);
+    keymap::init(cx);
     let blink = CursorBlink::default().with_idle_timeout(BLINKING);
     Theme::update(cx, |theme| theme.cursor_blink = blink);
 }
@@ -91,6 +96,8 @@ pub struct Workbench {
     diff: Entity<DiffView>,
     terminals: Entity<TerminalPanels>,
     problems: Entity<ProblemsView>,
+    settings: Entity<SettingsView>,
+    setup: setup::Setup,
     /// The open palette. A new one each time it opens, so that it begins with an empty query.
     palette: Option<Entity<CommandState>>,
     /// What had the focus before the palette, such as the editor. It gets it back.
@@ -116,6 +123,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe_in(&state, window, |this, state, window, cx| {
+            this.follow_settings(cx);
             this.page.follow(&state, window, cx);
             this.ask(window, cx);
             this.ask_to_throw_away(window, cx);
@@ -163,7 +171,10 @@ impl Workbench {
         // start.
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        Self {
+        let commands = setup::command_keys;
+        let settings =
+            cx.new(|cx| SettingsView::new(state.clone(), commands, window, cx));
+        let mut this = Self {
             focus,
             sidebar: cx.new(|cx| SidebarPanel::new(state.clone(), window, cx)),
             overview: cx.new(|cx| Overview::new(state.clone(), cx)),
@@ -177,6 +188,8 @@ impl Workbench {
             diff: cx.new(|cx| DiffView::new(state.clone(), cx)),
             terminals: cx.new(|cx| TerminalPanels::new(state.clone(), window, cx)),
             problems: cx.new(|cx| ProblemsView::new(state.clone(), window, cx)),
+            settings,
+            setup: setup::Setup::default(),
             palette: None,
             focus_before: None,
             palette_search: None,
@@ -186,7 +199,9 @@ impl Workbench {
             thread_scroll: ScrollHandle::new(),
             revealed: (None, 0),
             state,
-        }
+        };
+        this.set_up(window, cx);
+        this
     }
 
     /// Opens the palette, `prefix` selects a mode in it at once.
@@ -216,6 +231,7 @@ impl Workbench {
         if self.palette.take().is_some() {
             self.palette_search = None;
             self.has_threads = false;
+            self.end_preview(cx);
             self.state.update(cx, |state, cx| {
                 state.stop_finding_files(cx);
                 state.stop_finding_symbols(cx);
@@ -235,6 +251,11 @@ impl Workbench {
         self.palette_threads(query, cx);
         self.palette_files(query, cx);
         self.palette_symbols(query, cx);
+        let palette = Palette::new(self.state.read(cx), query, None, cx);
+        match palette.first_theme().cloned() {
+            Some(row) => self.preview_theme(&row, cx),
+            None => self.end_preview(cx),
+        }
         self.palette_search = (mode == Mode::Text).then(|| {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(SEARCH_DELAY).await;
@@ -309,11 +330,6 @@ impl Workbench {
         self.revealed = now;
     }
 
-    /// The items of the menu of the application open nothing yet, they are only written down.
-    fn not_ready(&mut self, what: &str, cx: &mut Context<Self>) {
-        self.state.read(cx).note("menu", what);
-    }
-
     fn open_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
         self.state
             .update(cx, |state, cx| state.open_panel(panel, cx));
@@ -369,15 +385,6 @@ impl Workbench {
                 )
             };
         }
-        macro_rules! prepared_action {
-            ($root:expr, $action:ty, $what:expr) => {
-                self.on::<$action>(
-                    $root,
-                    |this, _, cx| this.not_ready($what, cx),
-                    cx,
-                )
-            };
-        }
         let root = state_action!(root, GoBack, go_back);
         let root = state_action!(root, GoForward, go_forward);
         let root = state_action!(root, ToggleSidebar, toggle_sidebar);
@@ -402,9 +409,10 @@ impl Workbench {
         let root = state_action!(root, ToggleFormatOnSave, toggle_format_on_save);
         let root = self.with_editor_actions(root, cx);
         let root = self.with_change_actions(root, cx);
-        let root = prepared_action!(root, OpenSettings, "Settings");
-        let root = prepared_action!(root, OpenThemes, "Themes");
-        let root = prepared_action!(root, OpenExtensions, "Extensions");
+        let root = self.with_setup_actions(root, cx);
+        let root = palette_action!(root, OpenThemes, Mode::Themes);
+        let root = palette_action!(root, OpenTasks, Mode::Tasks);
+        let root = palette_action!(root, OpenHelp, Mode::Help);
 
         let root = self.on::<OpenPalette>(
             root,
@@ -643,12 +651,18 @@ impl Render for Workbench {
             let changed: palette::Changed = Rc::new(move |query, _, cx| {
                 changing.update(cx, |this, cx| this.palette_changed(query, cx));
             });
+            let previewing = cx.entity();
+            let previewed: palette::Previewed = Rc::new(move |row, cx| {
+                previewing.update(cx, |this, cx| this.preview_theme(row, cx));
+            });
             let query = command.read(cx).query(cx);
-            Palette::new(state, &query, cx).render(
+            let focus = self.focus_before.clone();
+            Palette::new(state, &query, focus, cx).render(
                 command,
                 &self.state,
                 close,
                 changed,
+                previewed,
                 cx,
             )
         });
@@ -692,7 +706,7 @@ impl Render for Workbench {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground);
         self.with_actions(root, cx)
-            .child(title_bar::title_bar(&self.state, cx))
+            .child(title_bar::title_bar(&self.state, window, cx))
             .child(
                 h_flex()
                     .w_full()
