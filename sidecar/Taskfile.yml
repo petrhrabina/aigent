@@ -108,36 +108,15 @@ tasks:
     cmd: cargo test --package claude-agent --test paid -- --ignored --nocapture --test-threads 1
 
   mutants:
-    desc: 'ZADARMO, desítky minut: vkládá do kopie repozitáře chyby a hledá ty, které testy nezachytí'
-    cmds:
-      - task: mutants:rust
-      - task: mutants:ts
-
-  mutants:rust:
-    desc: 'ZADARMO, desítky minut: jen crate, task sidecar:mutants:rust -- -f tool.rs vezme jeden soubor'
+    desc: 'ZADARMO, desítky minut: rozbíjí kopii TypeScriptu, task sidecar:mutants -- --mutate src/rpc.ts vezme jeden soubor'
     summary: |
-      Zvlášť od test:mutants: testy crate potřebují i dist a node_modules, které do své kopie cargo-mutants nevezme.
-    deps: [mutants:copy]
+      Vypíše chyby, které testy nezachytily (Stryker). Crate rozbíjí task test:mutants -- -p claude-agent
+    deps: [install]
     dir: var/mutants
-    cmd: cargo mutants --in-place --no-config --package claude-agent --timeout 40 {{.CLI_ARGS}}
-
-  mutants:ts:
-    desc: 'ZADARMO, desítky minut: jen TypeScript, task sidecar:mutants:ts -- --mutate src/rpc.ts vezme jeden soubor'
-    deps: [mutants:copy]
-    dir: var/mutants/sidecar
-    cmd: bunx --package @stryker-mutator/core@10.3.0 stryker run {{.CLI_ARGS}}
-
-  mutants:copy:
-    internal: true
-    run: once
-    deps: [build]
-    # Celý repozitář, protože crate patří do jeho workspace.
     cmds:
-      - mkdir -p var/mutants
-      - >-
-        rsync -a --delete --exclude /.git --exclude /.task --exclude /.claude --exclude /target --exclude /mutants.out
-        --exclude /xtask/target --exclude /sidecar/node_modules --exclude /sidecar/var ../ var/mutants/
-      - ln -sfn {{.TASKFILE_DIR}}/node_modules var/mutants/sidecar/node_modules
+      - rsync -a --delete --exclude /node_modules --exclude /var --exclude /dist --exclude /crate {{.TASKFILE_DIR}}/ ./
+      - ln -sfn {{.TASKFILE_DIR}}/node_modules node_modules
+      - bunx --package @stryker-mutator/core@10.3.0 stryker run {{.CLI_ARGS}}
 
   checks:transcripts:
     desc: 'ZADARMO: ověří typy na všech rozhovorech uložených v tomhle počítači, obsah nevypisuje'

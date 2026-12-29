@@ -62,9 +62,6 @@ tasks:
       Příprava trvá asi 3 minuty, každé rozbití 5 až 40 sekund. Co se vynechává, je v .cargo/mutants.toml.
       Výsledky jsou v target/mutants/mutants.out. „Timeout“ nevadí: rozbitý kód uvázl, takže by si ho testy všimly.
     deps: [':sidecar:build']
-    env:
-      # Kopie, ve které se kód rozbíjí, nemá soubory mimo git.
-      CLAUDE_AGENT_SIDECAR: '{{.ROOT_DIR}}/sidecar/dist/sidecar.zst'
     preconditions:
       - sh: command -v cargo-mutants
         msg: '{{.MISSING_TOOL}}'

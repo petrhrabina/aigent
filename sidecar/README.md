@@ -197,7 +197,7 @@ Sidecar se překládá volbou `--aot` rovnou do strojového kódu, bez ní start
 | `task sidecar:checks:merge` | testy protokolu proti sestavenému sidecaru, testy crate a jejich pokrytí | zadarmo |
 | `task test -- -p claude-agent` | jen testy crate | zadarmo |
 | `task sidecar:phcs` | společné kontroly z balíčku `@ph/phcs` | zadarmo |
-| `task sidecar:mutants` | vkládá do kopie repozitáře drobné chyby a vypíše ty, které testy nezachytily, trvá desítky minut; části jsou `sidecar:mutants:rust` a `sidecar:mutants:ts` | zadarmo |
+| `task test:mutants -- -p claude-agent`, `task sidecar:mutants` | vkládá do kopie crate a TypeScriptu drobné chyby a vypíše ty, které testy nezachytily, trvá desítky minut | zadarmo |
 | `task sidecar:checks:transcripts` | typy na všech rozhovorech uložených v tomhle počítači, vypíše jen počty a místa chyb | zadarmo |
 | `task sidecar:e2e` | skutečný Claude přes sidecar i crate, model `haiku`, effort `low` | placené |
 

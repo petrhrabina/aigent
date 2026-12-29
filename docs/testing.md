@@ -65,7 +65,7 @@ Obojí předchozí a k tomu:
 | `test:miri` | chyby paměti v `unsafe` kódu | je asi stokrát pomalejší |
 | `test:mutants` | samotné testy: rozbije změněné řádky a hlásí ty, u kterých žádný test nespadl | trvá i přes půl hodiny |
 
-Mutace berou řádky změněné od `BASE`, tedy od posledního vydání: `task checks:build BASE=<commit nebo tag>`. Složku `sidecar/` vynechávají, její testy potřebují i soubory mimo git. Má vlastní úlohu `task sidecar:mutants`, na desítky minut a jen ručně.
+Mutace berou řádky změněné od `BASE`, tedy od posledního vydání: `task checks:build BASE=<commit nebo tag>`. TypeScript v `sidecar/` rozbíjí `task sidecar:mutants`, na desítky minut a jen ručně.
 
 ## Kam patří nový test
 

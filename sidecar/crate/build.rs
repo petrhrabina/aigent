@@ -1,23 +1,18 @@
 //! Hands the compiled sidecar over to `src/program.rs`. `task sidecar:build` in the root of Aigent
 //! makes it.
-//!
-//! `CLAUDE_AGENT_SIDECAR` is the path of one made elsewhere, for a copy of the repository without
-//! the files that are not in git.
 
 use std::{
     env, fs,
     hash::{DefaultHasher, Hash, Hasher},
-    path::{Path, PathBuf},
+    path::Path,
     time::SystemTime,
 };
 
 fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let packed = env::var_os("CLAUDE_AGENT_SIDECAR")
-        .map_or_else(|| root.join("dist/sidecar.zst"), PathBuf::from);
+    let packed = root.join("dist/sidecar.zst");
     let sources = root.join("src");
 
-    println!("cargo::rerun-if-env-changed=CLAUDE_AGENT_SIDECAR");
     println!("cargo::rerun-if-changed={}", packed.display());
     println!("cargo::rerun-if-changed={}", sources.display());
 
