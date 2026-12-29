@@ -822,7 +822,7 @@ editor šablon v aplikaci.
 
 **Kroky**
 
-1. Proxy: čítač zrušení patří dispatcheru, výsledky chodí po dávkách jako události, strop shod
+1. (*hotovo, kroky 1 až 4*) Proxy: čítač zrušení patří dispatcheru, výsledky chodí po dávkách jako události, strop shod
    s příznakem „je toho víc“.
 2. Panel hledání nad událostmi: prodleva 200 ms, velikost písmen, celé slovo, regex.
 3. Paleta bez předpony: soubory kořene (seznam načtený jednou a obnovovaný událostmi
@@ -836,6 +836,9 @@ editor šablon v aplikaci.
 - testy proxy: dávky, strop, zrušení jen vlastního hledání,
 - test okna: výsledek otevře soubor na řádku,
 - hledání v repozitáři Aigentu ukáže první výsledky dřív, než doběhne.
+
+**Stav: hotovo 29. 12. 2026.** Větev `rewrite/search`. Rozhodnutí a naměřené časy jsou na konci
+`docs/decisions.md`.
 
 ### Fáze 9: LSP
 

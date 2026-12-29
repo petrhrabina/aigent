@@ -1,7 +1,7 @@
 # Aigent
 
 - Editor kódu s terminálem v Rustu, fork [lapce/lapce](https://github.com/lapce/lapce) (Apache 2.0).
-- Okno se přepisuje z Floemu na gpui-kit podle [docs/plan.md](docs/plan.md). Okno běží nad skutečnými workspaces, zatím umí upravit a uložit jejich soubory, stav gitu a rozhovor s Claudem, zbytek přibývá po fázích. Starý kód i jeho dokumentace jsou v tagu `floem-final`: `git show floem-final:crates/…`.
+- Okno se přepisuje z Floemu na gpui-kit podle [docs/plan.md](docs/plan.md). Okno běží nad skutečnými workspaces, zatím umí upravit a uložit jejich soubory, hledat v nich, stav gitu a rozhovor s Claudem, zbytek přibývá po fázích. Starý kód i jeho dokumentace jsou v tagu `floem-final`: `git show floem-final:crates/…`.
 - Kód je v `crates/`. Mapa crates a pravidla závislostí: [docs/crates.md](docs/crates.md).
 - `sidecar/` je crate `claude-agent` nad Claude Agent SDK, uvnitř s malým programem v TypeScriptu: [sidecar/README.md](sidecar/README.md). Bez `sidecar/dist` se workspace nepřeloží: úlohy Tasku si ho vyrobí samy, před samotným `cargo` pusť `task sidecar:build`. Placené `sidecar:e2e`, `sidecar:chat` a `sidecar:workflow` pouští jen uživatel.
 - Výchozí nastavení a klávesy jsou v `defaults/`.
