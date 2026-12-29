@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use app_state::{AppState, Panel, Slot, TabKind, View};
 use diagnostics::{Capture, capture};
-use domain::{ProjectId, State, ThreadId, ThreadStatus, WorkflowId};
+use domain::{BackendEvent, ProjectId, State, ThreadId, ThreadStatus, WorkflowId};
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use mock_backend::MockBackend;
 
@@ -259,7 +259,7 @@ fn tools_follow_the_opened_thread_and_tabs_keep_their_folder(
     let branch = |cx: &TestAppContext| {
         test.read(cx, |state| state.git.ready().unwrap().branch.clone())
     };
-    assert_eq!(branch(cx), "macos-only");
+    assert_eq!(branch(cx).as_deref(), Some("macos-only"));
     test.act(cx, |state, cx| state.open_file("README.md".into(), cx));
 
     let worktree = test.read(cx, |state| state.worktrees.items()[0].clone());
@@ -269,7 +269,7 @@ fn tools_follow_the_opened_thread_and_tabs_keep_their_folder(
         assert_eq!(state.cwd(), Some(worktree.cwd.clone()));
         assert_eq!(state.git.ready().unwrap().changes.len(), 4);
     });
-    assert_eq!(branch(cx), "remove-acp");
+    assert_eq!(branch(cx).as_deref(), Some("remove-acp"));
     test.act(cx, |state, cx| {
         state.open_diff("docs/agent-panel.md".into(), cx)
     });
@@ -291,7 +291,7 @@ fn tools_follow_the_opened_thread_and_tabs_keep_their_folder(
     });
 
     test.act(cx, |state, cx| state.select_root(None, cx));
-    assert_eq!(branch(cx), "macos-only");
+    assert_eq!(branch(cx).as_deref(), Some("macos-only"));
     test.capture.expect_errors(&[]);
 }
 
@@ -570,4 +570,52 @@ fn files_are_found_by_a_part_of_their_path(cx: &mut TestAppContext) {
     test.act(cx, |state, cx| state.find_files(String::new(), cx));
     assert!(found(cx).is_empty());
     test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn an_event_loads_only_what_is_in_use(cx: &mut TestAppContext) {
+    let test = start("state-events", cx);
+    let main = test.read(cx, |state| state.cwd()).unwrap();
+    // How many times the backend was asked, by the log of the run.
+    let calls = |operation: &str| {
+        let log = std::fs::read_to_string(test.capture.diagnostics.run_file());
+        let done = format!("{operation} is done");
+        log.unwrap()
+            .lines()
+            .filter(|line| line.contains(&done))
+            .count()
+    };
+    let send = |cx: &mut TestAppContext, event: BackendEvent| {
+        test.backend.send(&event);
+        cx.run_until_parked();
+    };
+    let version = |cx: &TestAppContext| test.read(cx, |state| state.files_version);
+    let git = calls("git_status");
+
+    // The tools work over the main folder, another one is loaded when they are switched to it.
+    let other = test.read(cx, |state| state.worktrees.items()[0].cwd.clone());
+    send(cx, BackendEvent::GitChanged { cwd: other.clone() });
+    send(cx, BackendEvent::FilesChanged { cwd: other });
+    assert_eq!((calls("git_status"), version(cx)), (git, 0));
+
+    send(cx, BackendEvent::GitChanged { cwd: main.clone() });
+    assert_eq!((calls("git_status"), version(cx)), (git + 1, 0));
+    // Nothing is searched for, so nothing is searched again.
+    send(cx, BackendEvent::FilesChanged { cwd: main.clone() });
+    assert_eq!((calls("search_files"), version(cx)), (0, 1));
+    test.act(cx, |state, cx| state.find_files("theme".into(), cx));
+    send(cx, BackendEvent::FilesChanged { cwd: main.clone() });
+    assert_eq!((calls("search_files"), version(cx)), (2, 2));
+
+    // Nobody listens once the window is closed, and that is no error.
+    let Test {
+        capture,
+        backend,
+        state,
+    } = test;
+    drop(state);
+    cx.run_until_parked();
+    backend.send(&BackendEvent::GitChanged { cwd: main });
+    cx.run_until_parked();
+    capture.expect_errors(&[]);
 }

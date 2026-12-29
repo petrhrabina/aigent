@@ -652,7 +652,9 @@ fn changed_file_opens_its_diff_and_the_tab_closes(cx: &mut TestAppContext) {
     });
     test.click("diff-unified", cx);
     test.click(("stage", 0usize), cx);
-    assert!(test.read(cx, |state| state.git.ready().unwrap().changes[0].staged));
+    assert!(test.read(cx, |state| {
+        state.git.ready().unwrap().changes[0].is_staged()
+    }));
 
     test.act(cx, |state, cx| state.open_file("README.md".into(), cx));
     test.click(("close-tab", 1usize), cx);

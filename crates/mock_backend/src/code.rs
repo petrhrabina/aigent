@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use domain::{
-    Change, ChangeKind, Diagnostic, GitStatus, Severity, Terminal, TerminalColor,
-    TerminalId, TerminalLine, added_file_patch,
+    Change, ChangeKind, Diagnostic, GitStatus, LineCounts, Severity, Terminal,
+    TerminalColor, TerminalId, TerminalLine, added_file_patch,
 };
 
 /// An edit by which the working copy differs from the last commit. The numbers of lines are from
@@ -31,7 +31,7 @@ pub(crate) struct Repo {
 impl Repo {
     pub fn status(&self) -> GitStatus {
         GitStatus {
-            branch: self.branch.clone(),
+            branch: Some(self.branch.clone()),
             changes: self.changes.iter().map(|(it, _)| it.clone()).collect(),
         }
     }
@@ -79,9 +79,8 @@ pub fn modified(path: &str, text: &str, edits: &[Edit]) -> (Change, String) {
     let change = Change {
         path: path.to_string(),
         kind: ChangeKind::Modified,
-        staged: false,
-        added,
-        removed,
+        staged: Some(false),
+        lines: Some(LineCounts { added, removed }),
     };
     (change, patch)
 }
@@ -90,9 +89,11 @@ pub fn added(path: &str, text: &str) -> (Change, String) {
     let change = Change {
         path: path.to_string(),
         kind: ChangeKind::Added,
-        staged: false,
-        added: text.lines().count(),
-        removed: 0,
+        staged: Some(false),
+        lines: Some(LineCounts {
+            added: text.lines().count(),
+            removed: 0,
+        }),
     };
     (change, added_file_patch(path, text))
 }
@@ -108,9 +109,11 @@ pub fn deleted(path: &str, text: &str) -> (Change, String) {
     let change = Change {
         path: path.to_string(),
         kind: ChangeKind::Deleted,
-        staged: false,
-        added: 0,
-        removed: count,
+        staged: Some(false),
+        lines: Some(LineCounts {
+            added: 0,
+            removed: count,
+        }),
     };
     (change, patch)
 }
@@ -212,7 +215,7 @@ fn git_status(branch: &str, changes: &[Change]) -> Vec<TerminalLine> {
         return lines;
     }
     for change in changes {
-        let (color, word) = match (change.staged, change.kind) {
+        let (color, word) = match (change.is_staged(), change.kind) {
             (true, ChangeKind::Modified) => (TerminalColor::Green, "modified:   "),
             (true, ChangeKind::Added) => (TerminalColor::Green, "new file:   "),
             (true, ChangeKind::Deleted) => (TerminalColor::Green, "deleted:    "),
@@ -251,7 +254,13 @@ mod tests {
             },
         ];
         let (change, patch) = modified("a.txt", text, &edits);
-        assert_eq!((change.added, change.removed), (2, 3));
+        assert_eq!(
+            change.lines,
+            Some(LineCounts {
+                added: 2,
+                removed: 3
+            })
+        );
         assert!(patch.contains(
             "@@ -1,5 +1,4 @@\n one\n-2\n+two\n+three\n-gone\n-too\n four\n"
         ));

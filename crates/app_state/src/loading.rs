@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use diagnostics::BACKEND;
 use domain::{
-    Backend, BackendError, ErrorKind, Listing, Result, Run, State, Thread,
-    ThreadDetail, ThreadStatus,
+    Backend, BackendError, BackendEvent, ErrorKind, Feature, Listing, Result, Run,
+    State, Thread, ThreadDetail, ThreadStatus,
 };
 use gpui_kit::{AppContext, Context, Task};
 
@@ -17,11 +17,13 @@ use crate::{AppState, NoticeLevel, update};
 /// A slower call is written down as a warning.
 const SLOW: Duration = Duration::from_millis(500);
 
+// These three polls are for `mock_backend`, whose threads and runs go on without telling. With the
+// real ones, in phases 3 and 10 of `docs/plan.md`, events come instead.
+
 /// How often the state of a workflow is read while it runs.
 const TICK: Duration = Duration::from_millis(200);
 
-/// The pause between reads of a conversation Claude is writing to. The real one will send its
-/// changes itself.
+/// The pause between reads of a conversation Claude is writing to.
 const CHAT_TICK: Duration = Duration::from_millis(50);
 
 /// How often the list of threads is read while one of them works.
@@ -50,6 +52,29 @@ pub enum Slot {
     /// The contents of the selected tab of a file or a diff.
     File,
     Diff,
+}
+
+impl Slot {
+    /// What the backend has to offer for the data to be loaded.
+    fn feature(self) -> Option<Feature> {
+        Some(match self {
+            // Every backend has them.
+            Self::Workspaces => return None,
+            Self::Profiles => Feature::Profiles,
+            Self::Projects | Self::Worktrees => Feature::Projects,
+            Self::Threads | Self::Thread => Feature::Threads,
+            Self::Workflows | Self::Runs => Feature::Workflows,
+            Self::Page | Self::Context => Feature::Pages,
+            Self::Git => Feature::Git,
+            Self::Tasks => Feature::Tasks,
+            Self::CodeProblems => Feature::Diagnostics,
+            Self::Search => Feature::TextSearch,
+            Self::FoundFiles => Feature::FileSearch,
+            Self::Terminals => Feature::Terminals,
+            Self::File => Feature::Files,
+            Self::Diff => Feature::Changes,
+        })
+    }
 }
 
 /// Calls the backend and writes down what was called, how long it took and how it ended. `is_quiet`
@@ -93,13 +118,36 @@ fn log_error(operation: &str, error: &BackendError) {
         ErrorKind::Refused => {
             tracing::warn!(target: BACKEND, error = cause, "{operation} was refused");
         }
-        ErrorKind::NotFound | ErrorKind::Failed => {
+        // The window is not to ask for what is not offered, so it is a fault of ours.
+        ErrorKind::NotFound | ErrorKind::NotOffered | ErrorKind::Failed => {
             tracing::error!(target: BACKEND, error = cause, "{operation} failed");
         }
     }
 }
 
 impl AppState {
+    /// Loads again what the event says is another now. Only what somebody has in sight, the rest is
+    /// loaded when it is shown.
+    pub(crate) fn on_event(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
+        let shown = self.data.cwd();
+        match event {
+            BackendEvent::FilesChanged { cwd } if Some(&cwd) == shown.as_ref() => {
+                // The trees of files load themselves, they see by it that they are old.
+                self.data.files_version += 1;
+                if !self.data.file_query.is_empty() {
+                    self.reload(Slot::FoundFiles, cx);
+                }
+                self.changed(cx);
+            }
+            BackendEvent::GitChanged { cwd } if Some(&cwd) == shown.as_ref() => {
+                self.reload(Slot::Git, cx);
+            }
+            // Of a folder that the tools do not work over. When they are switched to it,
+            // everything is loaded anew.
+            BackendEvent::FilesChanged { .. } | BackendEvent::GitChanged { .. } => {}
+        }
+    }
+
     /// Loads the data again by what is selected now.
     pub fn reload(&mut self, slot: Slot, cx: &mut Context<Self>) {
         let workspace = self.data.workspace.as_ref().map(|it| it.id.clone());
@@ -311,7 +359,8 @@ impl AppState {
         }
     }
 
-    /// Starts a call in the background and hands its result back to the main thread.
+    /// Starts a call in the background and hands its result back to the main thread. What the
+    /// backend does not offer is not asked for, `done` gets that error at once.
     #[allow(clippy::too_many_arguments)]
     fn load<T: Send + 'static>(
         &mut self,
@@ -323,6 +372,11 @@ impl AppState {
         done: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        if slot.feature().is_some_and(|it| !self.backend.offers(it)) {
+            done(self, Err(BackendError::not_offered(operation)), cx);
+            self.changed(cx);
+            return;
+        }
         let backend = self.backend.clone();
         let task = cx.spawn(async move |this, cx| {
             let result = cx
@@ -393,7 +447,10 @@ impl AppState {
         match result {
             Ok(value) => Loadable::Ready(value),
             Err(error) => {
-                self.report(&format!("Cannot load: {operation}"), &error, cx);
+                // That something is not offered is no news for the user.
+                if error.kind != ErrorKind::NotOffered {
+                    self.report(&format!("Cannot load: {operation}"), &error, cx);
+                }
                 Loadable::Failed(error)
             }
         }

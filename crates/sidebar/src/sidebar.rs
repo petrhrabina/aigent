@@ -58,6 +58,8 @@ pub struct SidebarPanel {
     shown: (Option<Workspace>, Option<ProjectId>),
     /// The folder whose files the Explorer shows.
     shown_cwd: Option<PathBuf>,
+    /// The number of the change of files that the Explorer was last loaded after.
+    shown_files: usize,
     /// Which lists show only archived items.
     archived: HashSet<List>,
 }
@@ -103,6 +105,7 @@ impl SidebarPanel {
             search: cx.new(|cx| SearchPanel::new(state.clone(), window, cx)),
             changes: cx.new(|cx| ChangesPanel::new(state.clone(), window, cx)),
             shown_cwd: None,
+            shown_files: 0,
             state,
             file_explorer,
             pages,
@@ -123,6 +126,7 @@ impl SidebarPanel {
 
         // The Explorer follows the selected worktree, not only the workspace.
         let cwd = state.cwd();
+        let files_version = state.files_version;
         if self.shown_cwd != cwd {
             let files = FileExplorerSource {
                 backend: backend.clone(),
@@ -131,6 +135,7 @@ impl SidebarPanel {
             self.file_explorer
                 .update(cx, |tree, cx| tree.set_source(Arc::new(files), cx));
             self.shown_cwd = cwd;
+            self.shown_files = files_version;
         }
         if self.shown.0 != shown.0 {
             self.archived.clear();
@@ -166,6 +171,12 @@ impl SidebarPanel {
         if let Some((_, tree)) = self.open_tree(cx)
             && self.shown.0.is_some()
         {
+            let is_old =
+                tree == self.file_explorer && self.shown_files != files_version;
+            if is_old {
+                self.shown_files = files_version;
+                tree.update(cx, |tree, cx| tree.refresh(cx));
+            }
             tree.update(cx, |tree, cx| tree.open(cx));
         }
         cx.notify();

@@ -10,7 +10,8 @@ mod tools;
 pub use error::{failed, loading, message};
 pub use form::{Field, confirm, open_form};
 pub use format::{
-    agent_color, ago, dollars, seconds, short_number, tokens, tool_color, verdict,
+    agent_color, ago, branch_name, dollars, seconds, short_number, tokens,
+    tool_color, verdict,
 };
 pub use status::{row, run_status, section, thread_icon};
 pub use theme::apply_theme;

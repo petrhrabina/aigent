@@ -1,7 +1,7 @@
 //! The changes against the last commit: the message, the commit and the list of files.
 
 use app_state::{AppState, Loadable, Slot};
-use domain::{Change, ChangeKind};
+use domain::{Change, ChangeKind, LineCounts};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, Sizable,
@@ -13,7 +13,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use ui::{failed, loading, message};
+use ui::{branch_name, failed, loading, message};
 
 pub struct ChangesPanel {
     state: Entity<AppState>,
@@ -99,18 +99,18 @@ impl ChangesPanel {
             .rounded(theme.radius)
             .cursor_pointer()
             .hover(|this| this.bg(theme.sidebar_accent))
-            .child(
-                Checkbox::new(("stage", ix))
-                    .checked(change.staged)
-                    .on_click(move |is_staged, _, cx| {
+            .children(change.staged.map(|is_staged| {
+                Checkbox::new(("stage", ix)).checked(is_staged).on_click(
+                    move |is_staged, _, cx| {
                         // A click would open the diff as well.
                         cx.stop_propagation();
                         let (path, is_staged) = (staged_path.clone(), *is_staged);
                         staged_state.update(cx, |state, cx| {
                             state.set_staged(path, is_staged, cx)
                         });
-                    }),
-            )
+                    },
+                )
+            }))
             .child(
                 div()
                     .flex_shrink_0()
@@ -128,19 +128,19 @@ impl ChangesPanel {
                     .text_color(theme.muted_foreground)
                     .child(folder),
             )
-            .child(
+            .children(change.lines.map(|LineCounts { added, removed }| {
                 h_flex()
                     .gap_1()
                     .text_xs()
-                    .when(change.added > 0, |this| {
-                        let added = format!("+{}", change.added);
+                    .when(added > 0, |this| {
+                        let added = format!("+{added}");
                         this.child(div().text_color(theme.success).child(added))
                     })
-                    .when(change.removed > 0, |this| {
-                        let removed = format!("−{}", change.removed);
+                    .when(removed > 0, |this| {
+                        let removed = format!("−{removed}");
                         this.child(div().text_color(theme.danger).child(removed))
-                    }),
-            )
+                    })
+            }))
             .child(div().w_3().text_xs().text_color(color).child(letter))
             .on_click(move |_, _, cx| {
                 open_state
@@ -166,7 +166,7 @@ impl Render for ChangesPanel {
             }
             Loadable::Ready(git) => git,
         };
-        let staged = git.changes.iter().filter(|it| it.staged).count();
+        let staged = git.changes.iter().filter(|it| it.is_staged()).count();
         let has_message = !self.message.read(cx).value().trim().is_empty();
         let is_busy = self.committing.is_some();
         let label = match staged {
@@ -185,7 +185,7 @@ impl Render for ChangesPanel {
                     .gap_2()
                     .text_sm()
                     .child(Icon::new(assets::IconName::GitBranch).small())
-                    .child(div().truncate().child(git.branch.clone())),
+                    .child(div().truncate().child(branch_name(git))),
             )
             .child(
                 div()

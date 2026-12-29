@@ -11,3 +11,6 @@ publish      = { workspace = true }
 [lib]
 name = "domain"
 path = "src/domain.rs"
+
+[dependencies]
+futures = { workspace = true }

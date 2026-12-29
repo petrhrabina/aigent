@@ -17,12 +17,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use domain::{
-    Backend, BackendError, Change, ChatOptions, Diagnostic, FileEntry, FileMatches,
-    GitStatus, Listing, NewProject, NewRun, NewThread, Page, PageScope, Profile,
-    ProfileId, Project, ProjectId, Result, Run, RunId, SearchQuery, State, TaskInfo,
-    Terminal, TerminalId, Thread, ThreadDetail, ThreadId, ThreadStatus, Workflow,
-    Workspace, WorkspaceId, Worktree, WorktreeId, main_thread, parse_taskfile,
+    Backend, BackendError, BackendEvent, Change, ChatOptions, Diagnostic,
+    EventSender, Feature, FileEntry, FileMatches, GitStatus, Listing, NewProject,
+    NewRun, NewThread, Page, PageScope, Profile, ProfileId, Project, ProjectId,
+    Result, Run, RunId, SearchQuery, State, TaskInfo, Terminal, TerminalId, Thread,
+    ThreadDetail, ThreadId, ThreadStatus, Workflow, Workspace, WorkspaceId,
+    Worktree, WorktreeId, main_thread, parse_taskfile,
 };
+use futures::channel::mpsc::UnboundedReceiver;
 use simulation::Simulation;
 
 use chat::{Chat, Clock};
@@ -77,6 +79,7 @@ pub struct MockBackend {
     origin: SystemTime,
     /// How far tests and previews have moved the time forward.
     skipped: Mutex<Duration>,
+    events: EventSender,
 }
 
 impl MockBackend {
@@ -88,6 +91,7 @@ impl MockBackend {
             created: Instant::now(),
             origin: SystemTime::now() - HISTORY,
             skipped: Mutex::default(),
+            events: EventSender::default(),
         }
     }
 
@@ -103,6 +107,18 @@ impl MockBackend {
             .skipped
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) += time;
+    }
+
+    /// Says that something has changed outside of the application, which the world does not do by
+    /// itself.
+    pub fn send(&self, event: &BackendEvent) {
+        self.events.send(event);
+    }
+
+    fn git_changed(&self, cwd: &Path) {
+        self.send(&BackendEvent::GitChanged {
+            cwd: cwd.to_path_buf(),
+        });
     }
 
     /// A panic in one call must not break all the others.
@@ -218,7 +234,7 @@ impl MockBackend {
         let mut data = self.data();
         let id = TerminalId::new(data.new_id("terminal"));
         let repo = data.repo(cwd);
-        let (branch, changes) = (repo.branch, repo.changes);
+        let (branch, changes) = (repo.branch.unwrap_or_default(), repo.changes);
         let mut terminal = code::new_terminal(id, cwd, &branch, None);
         for command in commands {
             code::write(&mut terminal, &branch, command, &changes);
@@ -474,7 +490,7 @@ impl Data {
         match self.repos.get(cwd) {
             Some(repo) => repo.status(),
             None => GitStatus {
-                branch: "main".to_string(),
+                branch: Some("main".to_string()),
                 changes: Vec::new(),
             },
         }
@@ -531,6 +547,14 @@ fn checked_name<'a>(name: &'a str, what: &str) -> Result<&'a str> {
 impl Backend for MockBackend {
     fn name(&self) -> &'static str {
         "mock"
+    }
+
+    fn offers(&self, _: Feature) -> bool {
+        true
+    }
+
+    fn events(&self) -> UnboundedReceiver<BackendEvent> {
+        self.events.subscribe()
     }
 
     fn workspaces(&self) -> Result<Listing<Workspace>> {
@@ -971,7 +995,8 @@ impl Backend for MockBackend {
     }
 
     fn set_staged(&self, cwd: &Path, path: &str, is_staged: bool) -> Result<()> {
-        self.answer().change_mut(cwd, path)?.0.staged = is_staged;
+        self.answer().change_mut(cwd, path)?.0.staged = Some(is_staged);
+        self.git_changed(cwd);
         Ok(())
     }
 
@@ -979,11 +1004,14 @@ impl Backend for MockBackend {
         checked_name(message, "A commit")?;
         let mut data = self.answer();
         let repo = data.repos.get_mut(cwd);
-        let repo = repo.filter(|repo| repo.changes.iter().any(|(it, _)| it.staged));
+        let repo =
+            repo.filter(|repo| repo.changes.iter().any(|(it, _)| it.is_staged()));
         let Some(repo) = repo else {
             return Err(BackendError::refused("Nothing is staged for the commit"));
         };
-        repo.changes.retain(|(change, _)| !change.staged);
+        repo.changes.retain(|(change, _)| !change.is_staged());
+        drop(data);
+        self.git_changed(cwd);
         Ok(())
     }
 
@@ -1025,7 +1053,7 @@ impl Backend for MockBackend {
         data.workspace(workspace)?;
         data.check_folder(cwd)?;
         let id = TerminalId::new(data.new_id("terminal"));
-        let branch = data.repo(cwd).branch;
+        let branch = data.repo(cwd).branch.unwrap_or_default();
         let terminal = code::new_terminal(id.clone(), cwd, &branch, task);
         data.terminals.push((workspace.clone(), terminal));
         Ok(id)
@@ -1044,7 +1072,7 @@ impl Backend for MockBackend {
         let repo = data.repo(&cwd);
         code::write(
             data.terminal_mut(terminal)?,
-            &repo.branch,
+            &repo.branch.unwrap_or_default(),
             line,
             &repo.changes,
         );
