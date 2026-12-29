@@ -103,6 +103,36 @@ pub(crate) fn parameters(name: &str, input: &Value) -> String {
     texts.collect::<Vec<_>>().join("\n")
 }
 
+/// What a tool would do, for the user who has to decide about it: the file and what changes in it, or all
+/// that it is called with. Nothing is left out.
+pub(crate) fn proposed(name: &str, input: &Value) -> String {
+    let file = input["file_path"].as_str();
+    let changes = |edit: &Value| {
+        let part = |sign: &str, name: &str| {
+            let lines = edit[name].as_str().unwrap_or_default().lines();
+            lines.map(|it| format!("{sign} {it}")).collect::<Vec<_>>()
+        };
+        let mut lines = [part("-", "old_string"), part("+", "new_string")].concat();
+        if edit["replace_all"] == Value::Bool(true) {
+            lines.push("(everywhere in the file)".to_string());
+        }
+        lines.join("\n")
+    };
+    match (name, file) {
+        ("Edit", Some(file)) => format!("{file}\n{}", changes(input)),
+        ("MultiEdit", Some(file)) => {
+            let edits = input["edits"].as_array().into_iter().flatten();
+            let edits = edits.map(changes).collect::<Vec<_>>();
+            format!("{file}\n{}", edits.join("\n\n"))
+        }
+        ("Write", Some(file)) => {
+            let content = input["content"].as_str().unwrap_or_default();
+            format!("{file}, its whole text:\n{content}")
+        }
+        _ => parameters(name, input),
+    }
+}
+
 /// The text to show of what the tool has returned, and its language.
 pub(super) fn output(tool: &ToolUse, text: &str) -> (String, String) {
     let text = without_reminders(text);
@@ -208,6 +238,31 @@ mod tests {
                 (tool.subject.as_str(), tool.input.as_str()),
                 (subject, text)
             );
+        }
+    }
+
+    #[test]
+    fn a_change_of_a_file_is_shown_as_what_goes_and_what_comes() {
+        for (name, input, expected) in [
+            (
+                "Edit",
+                json!({ "file_path": "/a.rs", "old_string": "1\n2", "new_string": "3" }),
+                "/a.rs\n- 1\n- 2\n+ 3",
+            ),
+            (
+                "Edit",
+                json!({ "file_path": "/a.rs", "old_string": "1", "new_string": "", "replace_all": true }),
+                "/a.rs\n- 1\n(everywhere in the file)",
+            ),
+            (
+                "Write",
+                json!({ "file_path": "/a.rs", "content": "1\n2" }),
+                "/a.rs, its whole text:\n1\n2",
+            ),
+            ("Bash", json!({ "command": "ls", "timeout": 5 }), "ls"),
+            ("Edit", json!({ "new": 1 }), "new: 1"),
+        ] {
+            assert_eq!(proposed(name, &input), expected);
         }
     }
 

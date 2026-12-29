@@ -431,7 +431,7 @@ fn plus_creates_a_thread_and_the_message_is_answered(cx: &mut TestAppContext) {
     let queue = |cx: &TestAppContext| {
         test.read(cx, |state| {
             let detail = state.thread.ready().unwrap();
-            detail.chat.as_ref().unwrap().queue.len()
+            detail.chat.as_ref().unwrap().queue.messages.len()
         })
     };
     assert_eq!(queue(cx), 1);
@@ -473,10 +473,10 @@ fn waiting_thread_goes_on_after_yes(cx: &mut TestAppContext) {
             state.thread.ready().unwrap().chat.clone().unwrap()
         })
     };
-    assert_eq!(chat(cx).options.mode, Mode::Manual);
-    assert!(chat(cx).request.is_some());
+    assert_eq!(chat(cx).options.mode, Mode::Ask);
+    assert_eq!(chat(cx).requests.len(), 1);
     test.click("allow", cx);
-    assert!(chat(cx).request.is_none());
+    assert!(chat(cx).requests.is_empty());
     test.pass(cx);
     assert_eq!(
         test.read(cx, |state| state.thread.ready().unwrap().thread.status),

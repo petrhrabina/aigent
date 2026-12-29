@@ -22,10 +22,10 @@ use std::time::Duration;
 use std::{env, fs, io};
 
 use domain::{
-    Backend, BackendError, BackendEvent, ChatOptions, Diagnostic, DocumentCopy,
-    DocumentOrigin, DocumentText, EventSender, Feature, FileEntry, FileMatches,
-    GitStatus, Listing, NewProject, NewRun, NewThread, OpenedDocument, Page,
-    PageScope, Profile, ProfileId, Project, ProjectId, Result, Run, RunId,
+    Backend, BackendError, BackendEvent, ChatOption, Decision, Diagnostic,
+    DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature, FileEntry,
+    FileMatches, GitStatus, Listing, NewProject, NewRun, NewThread, OpenedDocument,
+    Page, PageScope, Profile, ProfileId, Project, ProjectId, Result, Run, RunId,
     SearchQuery, TaskInfo, Terminal, TerminalId, Thread, ThreadDetail, ThreadId,
     Workflow, Workspace, WorkspaceId, Worktree, WorktreeId, checked_name,
     folder_name,
@@ -459,22 +459,33 @@ impl Backend for LocalBackend {
         self.threads("stop thread")?.stop(id)
     }
 
-    fn answer_permission(
+    fn answer_request(
         &self,
         id: &ThreadId,
         request: &str,
-        is_allowed: bool,
+        decision: &Decision,
     ) -> Result<()> {
-        self.threads("answer permission")?
-            .answer(id, request, is_allowed)
+        self.threads("answer Claude")?.answer(id, request, decision)
     }
 
-    fn set_chat_options(&self, _: &ThreadId, _: ChatOptions) -> Result<()> {
-        not_offered("change options of a thread")
+    fn set_chat_option(&self, id: &ThreadId, option: &ChatOption) -> Result<()> {
+        self.threads("change options of a thread")?
+            .set_option(id, option)
     }
 
-    fn take_queued(&self, _: &ThreadId, _: usize) -> Result<String> {
-        not_offered("edit queued message")
+    fn take_queued(&self, id: &ThreadId, message: u64) -> Result<String> {
+        self.threads("take a queued message")?
+            .take_queued(id, message)
+    }
+
+    fn raise_queued(&self, id: &ThreadId, message: u64) -> Result<()> {
+        self.threads("move a queued message")?
+            .raise_queued(id, message)
+    }
+
+    fn send_queued(&self, id: &ThreadId, message: u64) -> Result<()> {
+        self.threads("send a queued message")?
+            .send_queued(id, message)
     }
 
     fn pages(&self, _: &PageScope, _: &str) -> Result<Listing<Page>> {

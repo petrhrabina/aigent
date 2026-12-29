@@ -63,6 +63,7 @@ const BLINKING: Duration = Duration::from_secs(10);
 /// Registers the keys of the window and stills its caret. Is called once at the start.
 pub fn init(cx: &mut App) {
     actions::init(cx);
+    thread_view::init(cx);
     let blink = CursorBlink::default().with_idle_timeout(BLINKING);
     Theme::update(cx, |theme| theme.cursor_blink = blink);
 }

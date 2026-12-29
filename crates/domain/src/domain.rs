@@ -5,6 +5,7 @@
 //! worktree is a place where the project is worked on, it comes and goes.
 
 mod backend;
+mod chat;
 mod code;
 mod document;
 mod error;
@@ -15,6 +16,11 @@ mod workflow;
 mod workspace;
 
 pub use backend::{Backend, Feature, Listing, NewProject, NewRun, NewThread};
+pub use chat::{
+    Chat, ChatOption, ChatOptions, Choice, ClaudeState, ContextUse, Decision, Grant,
+    Mode, Model, Permission, Question, Queue, Queued, Request, RequestKind,
+    begins_anew,
+};
 pub use code::{
     Change, ChangeKind, Diagnostic, FileMatches, GitStatus, LineCounts, LineMatch,
     SearchQuery, Severity, TaskInfo, Terminal, TerminalColor, TerminalLine,
@@ -27,11 +33,7 @@ pub use document::{
 };
 pub use error::{BackendError, ErrorKind, Result};
 pub use event::{BackendEvent, EventSender};
-pub use thread::{
-    Chat, ChatOptions, ClaudeState, ContextUse, Effort, Mode, Model,
-    PermissionRequest, Place, Thread, ThreadDetail, ThreadStatus, main_thread,
-    place,
-};
+pub use thread::{Place, Thread, ThreadDetail, ThreadStatus, main_thread, place};
 pub use transcript::{
     Item, ItemContent, Outcome, Subagent, ToolState, ToolUse, TurnEnd,
 };

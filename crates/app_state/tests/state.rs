@@ -1142,6 +1142,37 @@ fn the_end_of_the_window_asks_about_the_threads_of_all_workspaces(
     test.capture.expect_errors(&[]);
 }
 
+#[gpui_kit::test]
+fn a_command_that_begins_anew_opens_a_new_thread(cx: &mut TestAppContext) {
+    let test = start("state-clear", cx);
+    test.act(cx, |state, cx| state.create_thread(cx));
+    let old = test.read(cx, |state| state.shown_thread().cloned().unwrap());
+    let send = |thread: &ThreadId, text: &str, cx: &mut TestAppContext| {
+        let (thread, text) = (thread.clone(), text.to_string());
+        test.act(cx, |state, cx| {
+            state.send_message(thread, text, cx).detach()
+        });
+    };
+    send(&old, "Fix it", cx);
+    test.act(cx, |state, cx| {
+        state.keep_draft(old.clone(), "/clear".into(), cx);
+    });
+    let count =
+        |cx: &TestAppContext| test.read(cx, |state| state.threads.items().len());
+    let before = count(cx);
+    send(&old, "/clear", cx);
+    let new = test.read(cx, |state| state.shown_thread().cloned().unwrap());
+    assert_ne!(new, old);
+    assert_eq!(count(cx), before + 1);
+    let detail = test.backend.thread(&old).unwrap();
+    let is_command = |it: &std::sync::Arc<domain::Item>| {
+        it.content == domain::ItemContent::User("/clear".into())
+    };
+    assert!(!detail.items.iter().any(is_command));
+    assert_eq!(detail.draft, "");
+    test.capture.expect_errors(&[]);
+}
+
 const LAYOUT: &str = "layout";
 
 #[gpui_kit::test]

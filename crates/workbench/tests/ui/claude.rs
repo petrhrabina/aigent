@@ -8,8 +8,12 @@ use std::path::PathBuf;
 use app_state::{Notice, NoticeLevel};
 use backend::{ClaudeSettings, LocalBackend};
 use diagnostics::capture_all_threads;
-use domain::{Backend as _, ClaudeState, Item, ItemContent, ThreadDetail};
+use domain::{
+    Backend as _, Chat, ClaudeState, Decision, Item, ItemContent, Mode, RequestKind,
+    ThreadDetail,
+};
 use gpui_kit::Window;
+use serde_json::json;
 
 use super::*;
 use crate::conversations::{Conversations, Said, uuid};
@@ -68,6 +72,50 @@ impl World {
 impl Test<LocalBackend> {
     fn detail(&self, cx: &TestAppContext) -> ThreadDetail {
         self.read(cx, |state| state.thread.ready().unwrap().clone())
+    }
+
+    fn chat(&self, cx: &TestAppContext) -> Chat {
+        self.detail(cx).chat.unwrap()
+    }
+
+    /// The texts of the queue of the open thread.
+    fn queue(&self, cx: &TestAppContext) -> Vec<String> {
+        let queue = self.chat(cx).queue;
+        queue.messages.into_iter().map(|it| it.text).collect()
+    }
+
+    /// Lets the stand-in ask for these and waits until the first is drawn.
+    async fn ask_for(&self, requests: serde_json::Value, cx: &mut TestAppContext) {
+        let count = requests.as_array().unwrap().len();
+        self.send(&format!("ask {requests}"), cx);
+        self.wait_for(cx, |_, state| {
+            let chat = state.thread.ready().and_then(|it| it.chat.as_ref());
+            chat.is_some_and(|it| it.requests.len() == count)
+        })
+        .await;
+        self.draw(cx);
+    }
+
+    /// What Claude Code got as answers to all that it asked about in the last turn.
+    async fn decisions(&self, cx: &mut TestAppContext) -> serde_json::Value {
+        self.wait_for_status(ThreadStatus::Idle, cx).await;
+        serde_json::from_str(self.answers(cx).last().unwrap()).unwrap()
+    }
+
+    /// Says yes to the only request of a thread that may not be open.
+    fn allow(&self, thread: &ThreadId) {
+        let chat = self.backend.thread(thread).unwrap().chat.unwrap();
+        self.backend
+            .answer_request(thread, &chat.requests[0].id, &Decision::Allow)
+            .unwrap();
+    }
+
+    /// Opens a menu of the composer and clicks on the item.
+    fn choose(&self, button: &'static str, item: &str, cx: &mut TestAppContext) {
+        self.click(button, cx);
+        self.click_label(item, cx);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        self.draw(cx);
     }
 
     /// What Claude has said in the open thread.
@@ -151,7 +199,7 @@ async fn claude_answers_and_the_window_rests_with_its_session(
     // The session is ready before the first message.
     assert_eq!(world.starts(), 1);
     // What the backend cannot do yet has no buttons.
-    for hidden in ["mode", "model", "effort", "new-project", "move-thread"] {
+    for hidden in ["new-project", "move-thread"] {
         assert_eq!(test.count(hidden, cx), 0, "{hidden}");
     }
 
@@ -178,9 +226,15 @@ async fn a_permission_is_given_or_refused_by_the_buttons(cx: &mut TestAppContext
     test.click("new-thread", cx);
     test.send(r#"use Bash {"command":"ls src"}"#, cx);
     test.wait_for_status(ThreadStatus::Waiting, cx).await;
-    let request = test.detail(cx).chat.unwrap().request.unwrap();
-    assert_eq!(request.tool, "Bash");
-    assert!(request.input.contains("ls src"), "{request:?}");
+    let request = test.chat(cx).requests.remove(0);
+    let RequestKind::Permission(asked) = &request.kind else {
+        panic!("{request:?}")
+    };
+    assert_eq!(
+        (asked.tool.as_str(), asked.input.as_str()),
+        ("Bash", "ls src")
+    );
+    assert_eq!(test.count("allow-always", cx), 0, "nothing was suggested");
     test.click("allow", cx);
     test.wait_for_status(ThreadStatus::Idle, cx).await;
     assert_eq!(test.answers(cx), ["Bash: used"]);
@@ -214,15 +268,19 @@ async fn an_answer_is_seen_as_it_is_written_and_escape_stops_it(
     .await;
     test.draw(cx);
 
-    // Without a queue the next message waits in the field.
+    // The next message waits in the queue. After a stop it waits on until the user sends it.
     test.send("echo later", cx);
-    assert_eq!(test.count("send-message", cx), 0);
+    assert_eq!(test.queue(cx), ["echo later"]);
+    assert_eq!(test.count("queue", cx), 1);
     assert_eq!(test.count("stop-thread", cx), 1);
     test.press("escape", cx);
     test.wait_for_status(ThreadStatus::Idle, cx).await;
     let is_stopped = |it: &Arc<Item>| it.content == ItemContent::Stopped;
     assert!(test.detail(cx).items.iter().any(is_stopped));
-    test.press("enter", cx);
+    assert_eq!(test.queue(cx), ["echo later"]);
+    assert!(test.chat(cx).queue.held.is_some());
+    test.expect_rest(cx);
+    test.click(("send-queued", 0usize), cx);
     test.wait_for(cx, |_, state| {
         let detail = state.thread.ready().unwrap();
         answers(&detail.items)
@@ -356,10 +414,7 @@ async fn a_thread_works_on_while_another_is_open(cx: &mut TestAppContext) {
     test.act(cx, |state, cx| state.close_thread_panel(cx));
     assert_eq!(status(cx), ThreadStatus::Waiting);
     assert_eq!(test.read(cx, |state| state.busy_threads(None).len()), 1);
-    let request = test.backend.thread(&id).unwrap().chat.unwrap().request;
-    test.backend
-        .answer_permission(&id, &request.unwrap().id, true)
-        .unwrap();
+    test.allow(&id);
     test.wait_for(cx, |_, state| {
         let thread = state.find_thread(&id).unwrap();
         thread.status == ThreadStatus::Idle && thread.unread
@@ -376,10 +431,7 @@ async fn a_thread_works_on_while_another_is_open(cx: &mut TestAppContext) {
     test.wait_for_status(ThreadStatus::Waiting, cx).await;
     test.act(cx, |state, cx| state.add_workspace(shop, cx));
     assert!(test.read(cx, |state| state.find_thread(&id).is_none()));
-    let request = test.backend.thread(&id).unwrap().chat.unwrap().request;
-    test.backend
-        .answer_permission(&id, &request.unwrap().id, true)
-        .unwrap();
+    test.allow(&id);
     test.wait_for(cx, |_, _| notices.borrow().len() == 2).await;
     assert_eq!(notices.borrow()[1], done(", in app"));
 
@@ -477,5 +529,339 @@ fn of_many_threads_only_the_last_used_have_a_tab(cx: &mut TestAppContext) {
     assert_eq!(test.answers(cx), ["It is fixed"]);
     assert_eq!(test.count(tab(50), cx), 1);
     assert_eq!(test.read(cx, |state| state.threads_without_tab()), 39);
+    test.capture.expect_errors(&[]);
+}
+
+fn bash(command: &str) -> serde_json::Value {
+    json!({ "tool_name": "Bash", "input": { "command": command } })
+}
+
+#[gpui_kit::test]
+async fn permissions_are_answered_by_the_keys_one_after_another(
+    cx: &mut TestAppContext,
+) {
+    let world = World::new();
+    let test = world.open("claude-permission-keys", cx);
+    test.click("new-thread", cx);
+    let mut for_good = bash("two");
+    for_good["permission_suggestions"] = json!([
+        { "type": "addRules", "behavior": "allow", "destination": "localSettings",
+          "rules": [{ "toolName": "Bash", "ruleContent": "two" }] },
+    ]);
+    let mut careful = bash("four");
+    careful["default_to_no"] = json!(true);
+    let asked = json!([bash("one"), for_good.clone(), bash("three"), careful]);
+    test.ask_for(asked, cx).await;
+    assert_eq!(test.count("other-requests", cx), 1);
+    assert_eq!(test.count("request-grants", cx), 0);
+    test.expect_rest(cx);
+    // The cursor stays in the message, the keys work from there. This one is not offered for good.
+    test.press("cmd-shift-y", cx);
+    assert_eq!(test.chat(cx).requests.len(), 4);
+    test.press("cmd-y", cx);
+    assert_eq!(test.chat(cx).requests.len(), 3);
+    assert_eq!(test.count("request-grants", cx), 1);
+    test.press("cmd-shift-y", cx);
+    test.click_label("Reason", cx);
+    test.write("Use four", cx);
+    test.press("enter", cx);
+    assert_eq!(test.chat(cx).requests.len(), 1);
+    assert_eq!(test.count("other-requests", cx), 0);
+    // This one needs care, so no key allows it.
+    test.press("cmd-y", cx);
+    assert_eq!(test.chat(cx).requests.len(), 1);
+    test.press("cmd-alt-y", cx);
+    let decisions = test.decisions(cx).await;
+    let behaviors: Vec<_> = (0..4).map(|ix| &decisions[ix]["behavior"]).collect();
+    assert_eq!(behaviors, ["allow", "allow", "deny", "deny"]);
+    assert_eq!(
+        decisions[1]["updatedPermissions"],
+        for_good["permission_suggestions"]
+    );
+    assert_eq!(decisions[2]["message"], "Use four");
+    // The field of the reason is gone, the cursor is in the message again.
+    test.send("echo hi", cx);
+    test.wait_for(cx, |_, state| {
+        let detail = state.thread.ready().unwrap();
+        answers(&detail.items).last().is_some_and(|it| it == "hi")
+    })
+    .await;
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn a_reason_that_is_written_belongs_to_its_request(cx: &mut TestAppContext) {
+    let world = World::new();
+    let test = world.open("claude-reason", cx);
+    test.click("new-thread", cx);
+    test.ask_for(json!([bash("one"), bash("two")]), cx).await;
+    test.click_label("Reason", cx);
+    test.write("Not one", cx);
+    // Somebody else has answered the first one meanwhile.
+    let thread = test.detail(cx).thread.id;
+    test.allow(&thread);
+    test.wait_for(cx, |_, state| {
+        let chat = state.thread.ready().unwrap().chat.as_ref().unwrap();
+        chat.requests.len() == 1
+    })
+    .await;
+    test.draw(cx);
+    test.press("cmd-alt-y", cx);
+    let decisions = test.decisions(cx).await;
+    assert_eq!(decisions[1]["behavior"], "deny");
+    let told = decisions[1]["message"].as_str().unwrap();
+    assert!(!told.contains("Not one"), "{told}");
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn questions_of_claude_are_answered_in_a_form(cx: &mut TestAppContext) {
+    let world = World::new();
+    let test = world.open("claude-questions", cx);
+    test.click("new-thread", cx);
+    let question = |text: &str, is_multiple: bool| {
+        json!({
+            "question": text, "header": "Look", "multiSelect": is_multiple,
+            "options": [
+                { "label": "Red", "description": "Warm" },
+                { "label": "Blue", "description": "Cold" },
+            ],
+        })
+    };
+    let questions = json!([
+        question("Which?", false),
+        question("Which ones?", true),
+        question("Why?", false),
+    ]);
+    let asked = json!([
+        { "tool_name": "AskUserQuestion", "input": { "questions": questions } },
+    ]);
+    test.ask_for(asked.clone(), cx).await;
+    assert_eq!(test.count("request-questions", cx), 1);
+    assert_eq!(test.count("allow", cx), 0, "a plain yes is no answer");
+    test.expect_rest(cx);
+    // A digit chooses, once the key has moved the cursor there. The form goes on by itself after a
+    // single choice.
+    let pause = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        test.draw(cx);
+    };
+    test.press("cmd-y", cx);
+    test.press("2", cx);
+    pause(cx);
+    assert_eq!(test.count("previous-question", cx), 1);
+    test.press("1", cx);
+    test.press("2", cx);
+    pause(cx);
+    test.click("next-question", cx);
+    // The last one has an answer of one's own.
+    test.click_label("An answer of your own", cx);
+    test.write("I like it", cx);
+    assert_eq!(
+        test.chat(cx).requests.len(),
+        1,
+        "not sent before the button"
+    );
+    test.click("send-answers", cx);
+    let decisions = test.decisions(cx).await;
+    assert_eq!(
+        decisions[0]["updatedInput"]["answers"],
+        json!({ "Which?": "Blue", "Which ones?": "Red, Blue", "Why?": "I like it" })
+    );
+
+    test.ask_for(asked, cx).await;
+    test.click("reject", cx);
+    let decisions = test.decisions(cx).await;
+    assert_eq!(decisions[0]["behavior"], "deny");
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn a_plan_is_returned_with_a_note_and_then_approved(cx: &mut TestAppContext) {
+    let world = World::new();
+    let test = world.open("claude-plan", cx);
+    test.click("new-thread", cx);
+    test.choose("mode", Mode::Plan.name(), cx);
+    assert_eq!(test.chat(cx).options.mode, Mode::Plan);
+    let plan = json!([
+        { "tool_name": "ExitPlanMode", "input": { "plan": "# Plan\n\n1. **Do** it" } },
+    ]);
+    test.ask_for(plan.clone(), cx).await;
+    assert_eq!(test.count("request-plan", cx), 1);
+    test.expect_rest(cx);
+    test.click_label("Reason", cx);
+    test.write("Test it too", cx);
+    test.click("reject", cx);
+    let decisions = test.decisions(cx).await;
+    assert_eq!(decisions[0]["message"], "Test it too");
+    assert_eq!(test.chat(cx).options.mode, Mode::Plan);
+
+    test.ask_for(plan, cx).await;
+    test.click("allow", cx);
+    let decisions = test.decisions(cx).await;
+    assert_eq!(decisions[0]["behavior"], "allow");
+    // Claude has ended the mode and the window follows.
+    test.wait_for(cx, |_, state| {
+        let chat = state.thread.ready().unwrap().chat.as_ref().unwrap();
+        chat.options.mode == Mode::Ask
+    })
+    .await;
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn the_choices_come_from_claude_and_hold_after_a_restart(
+    cx: &mut TestAppContext,
+) {
+    let world = World::new();
+    let models = json!({ "models": [
+        { "value": "default", "displayName": "Default (recommended)", "description": "Good",
+          "supportedEffortLevels": ["low", "high"] },
+        { "value": "swift", "displayName": "Swift", "description": "Fast",
+          "supportedEffortLevels": ["low", "xhigh"] },
+        { "value": "refused", "displayName": "Refused", "description": "Not for you" },
+    ] });
+    let settings = || {
+        let mut settings = world.settings();
+        let models = models.to_string().into();
+        settings.env.push(("STAND_IN_ABOUT".into(), models));
+        settings
+    };
+    let capture = capture_all_threads("claude-choices");
+    let test = world.open_with(capture, settings(), cx);
+    test.click("new-thread", cx);
+    // They are known once Claude has started.
+    test.wait_for(cx, |_, state| {
+        let chat = state.thread.ready().and_then(|it| it.chat.as_ref());
+        chat.is_some_and(|it| it.models.len() == 3)
+    })
+    .await;
+    test.draw(cx);
+    test.choose("model", "Swift", cx);
+    test.choose("effort", "Extra high", cx);
+    test.choose("mode", Mode::AcceptEdits.name(), cx);
+    let options = test.chat(cx).options;
+    assert_eq!(options.model.as_deref(), Some("swift"));
+    assert_eq!(options.effort.as_deref(), Some("xhigh"));
+    assert_eq!(options.mode, Mode::AcceptEdits);
+    // Claude says no to this one, so nothing has changed.
+    test.choose("model", "Refused", cx);
+    assert_eq!(test.chat(cx).options, options);
+    test.ask("echo hi", cx).await;
+    // It is known after a turn how full the context is.
+    test.wait_for(cx, |window, _| is_there(window, "context-bar"))
+        .await;
+    assert_eq!(test.count("context", cx), 1);
+    test.expect_rest(cx);
+    let id = test.detail(cx).thread.id;
+    // The stand-in stores no conversation, the draft is what keeps the thread. It is saved after a pause.
+    test.write("kept", cx);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    test.draw(cx);
+    let capture = close(test, cx);
+
+    let test = world.open_with(capture, settings(), cx);
+    assert_eq!(test.detail(cx).thread.id, id);
+    assert_eq!(test.chat(cx).options, options);
+    for (flag, value) in [
+        ("model", "swift"),
+        ("effort", "xhigh"),
+        ("permission-mode", "acceptEdits"),
+    ] {
+        test.click_label("Message", cx);
+        test.press("cmd-a", cx);
+        test.ask(&format!("flag {flag}"), cx).await;
+        assert_eq!(test.answers(cx).last().unwrap(), value);
+    }
+    // The refusal is a word to the user and no fault of the application.
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn the_queue_is_edited_and_waits_after_a_restart(cx: &mut TestAppContext) {
+    let world = World::new();
+    let test = world.open("claude-queue", cx);
+    test.click("new-thread", cx);
+    test.ask("echo hi", cx).await;
+    test.ask_for(json!([bash("one")]), cx).await;
+    for text in ["echo one", "echo two", "echo three"] {
+        test.send(text, cx);
+    }
+    test.click(("raise-queued", 2usize), cx);
+    assert_eq!(test.queue(cx), ["echo one", "echo three", "echo two"]);
+    test.click(("remove-queued", 0usize), cx);
+    assert_eq!(test.queue(cx), ["echo three", "echo two"]);
+    // Back in the field it can be changed.
+    test.click(("edit-queued", 0usize), cx);
+    assert_eq!(test.queue(cx), ["echo two"]);
+    test.write(" and four", cx);
+    test.press("enter", cx);
+    assert_eq!(test.queue(cx), ["echo two", "echo three and four"]);
+    test.expect_rest(cx);
+    // The pause before the draft and the queue are saved.
+    cx.executor().advance_clock(Duration::from_secs(2));
+    test.draw(cx);
+    let starts = world.starts();
+    let capture = close(test, cx);
+
+    let test = world.open_with(capture, world.settings(), cx);
+    assert_eq!(test.queue(cx), ["echo two", "echo three and four"]);
+    assert!(test.chat(cx).queue.held.is_some());
+    assert_eq!(world.starts(), starts, "nothing is sent by itself");
+    test.click(("send-queued", 0usize), cx);
+    test.wait_for(cx, |_, state| {
+        let detail = state.thread.ready().unwrap();
+        let last = answers(&detail.items).pop();
+        last.is_some_and(|it| it == "three and four")
+    })
+    .await;
+    assert_eq!(test.queue(cx), [] as [&str; 0]);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn the_window_asks_before_it_ends_a_working_claude(cx: &mut TestAppContext) {
+    let world = World::new();
+    let test = world.open("claude-close", cx);
+    test.click("new-thread", cx);
+    test.ask("echo hi", cx).await;
+    test.click("new-thread", cx);
+    test.ask_for(json!([bash("one")]), cx).await;
+    let id = test.detail(cx).thread.id;
+    // The thread that has finished is not named.
+    assert!(!test.close_window(cx));
+    test.draw(cx);
+    let named = test.read(cx, |state| state.question.clone().unwrap().threads);
+    let named: Vec<_> = named.into_iter().map(|it| it.id).collect();
+    assert_eq!(named, [id]);
+    assert_eq!(test.count("save-files", cx), 0);
+    test.click("cancel-close", cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    test.draw(cx);
+    assert_eq!(cx.windows().len(), 1);
+    assert_eq!(test.detail(cx).thread.status, ThreadStatus::Waiting);
+
+    assert!(!test.close_window(cx));
+    test.draw(cx);
+    cx.update_window(test.window, |_, window, cx| window.click("end-threads", cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 0);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn clear_opens_a_new_thread(cx: &mut TestAppContext) {
+    let world = World::new();
+    let test = world.open("claude-clear", cx);
+    test.click("new-thread", cx);
+    test.ask("echo hi", cx).await;
+    let old = test.detail(cx).thread.id;
+    test.send("/clear", cx);
+    assert_ne!(test.detail(cx).thread.id, old);
+    assert_eq!(test.detail(cx).items.len(), 0);
+    test.ask("echo there", cx).await;
+    test.click(tab_id("thread-tab", &old), cx);
+    assert_eq!(test.answers(cx), ["hi"]);
     test.capture.expect_errors(&[]);
 }

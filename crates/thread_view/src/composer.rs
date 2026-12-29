@@ -1,29 +1,30 @@
-//! The bottom of a conversation: the question about a permission, the queue, the message and the
-//! options of Claude.
+//! The bottom of a conversation: what Claude asks, the queue, the message and the options of Claude.
 
 use domain::{
-    BackendError, Chat, ChatOptions, ClaudeState, ContextUse, Effort, Feature, Mode,
-    Model, PermissionRequest, ThreadId,
+    BackendError, Chat, ChatOption, ChatOptions, ClaudeState, Mode, Model, ThreadId,
 };
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
-    ActiveTheme, Icon, IconName, Sizable, StyledExt,
+    ActiveTheme, Icon, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
     input::{Escape, Textarea},
     menu::{DropdownMenu, PopupMenuItem},
-    progress::Progress,
-    tooltip::Tooltip,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use ui::{failed, message, short_number};
+use ui::{failed, message};
 
-use crate::ThreadView;
+use crate::{ThreadView, context};
 
-/// How high a request for a permission can be, a longer one scrolls.
-const REQUEST_HEIGHT: Pixels = px(240.);
+/// One item of a menu with the options of Claude.
+struct Choice {
+    name: String,
+    description: String,
+    is_chosen: bool,
+    option: ChatOption,
+}
 
 impl ThreadView {
     pub(crate) fn composer(
@@ -32,8 +33,12 @@ impl ThreadView {
         chat: &Chat,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        let is_busy = self.is_working || chat.request.is_some();
-        let has_controls = self.state.read(cx).offers(Feature::ThreadControls);
+        let is_busy = self.is_working || !chat.requests.is_empty();
+        // In sight all the time: Claude changes files or runs commands without a question.
+        let border = match chat.options.mode.is_free() {
+            true => cx.theme().warning,
+            false => cx.theme().border,
+        };
         v_flex()
             .w_full()
             .flex_shrink_0()
@@ -47,12 +52,13 @@ impl ThreadView {
             }))
             .children(self.claude_state(thread, &chat.claude, cx))
             .children(
-                chat.request
+                chat.note
                     .as_ref()
-                    .map(|request| self.permission(thread, request, cx)),
+                    .map(|note| warning("claude-note", note, cx)),
             )
+            .children(self.request.clone())
             .children(
-                (!chat.queue.is_empty())
+                (!chat.queue.messages.is_empty())
                     .then(|| self.queue(&chat.queue, is_busy, cx)),
             )
             .child(
@@ -60,130 +66,212 @@ impl ThreadView {
                     .w_full()
                     .rounded(cx.theme().radius)
                     .border_1()
-                    .border_color(cx.theme().border)
+                    .border_color(border)
                     .bg(cx.theme().secondary)
                     .overflow_hidden()
-                    .children(has_controls.then(|| context_bar(chat.context, cx)))
+                    .children(
+                        chat.context.as_ref().and_then(|it| context::bar(it, cx)),
+                    )
                     .child(
                         Textarea::new(&self.input)
                             .appearance(false)
                             .bordered(false)
                             .aria_label("Message"),
                     )
-                    .child(self.toolbar(
-                        thread,
-                        has_controls.then_some(chat.options),
-                        chat.claude == ClaudeState::Starting,
-                        is_busy,
-                        cx,
-                    )),
+                    .child(self.toolbar(thread, chat, is_busy, cx)),
             )
     }
 
-    /// The mode is on the left, the model, the effort and the send button on the right. Without
-    /// `options` there is nothing to choose, only a word of what Claude may do.
+    /// The mode is on the left, the context, the model, the effort and the send button on the right.
     fn toolbar(
         &self,
         thread: &ThreadId,
-        options: Option<ChatOptions>,
-        is_starting: bool,
+        chat: &Chat,
         is_busy: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let has_text = !self.input.read(cx).value().trim().is_empty();
-        let can_send = self.can_send(cx);
-        let mode = match options {
-            Some(options) => self.choice(
-                thread,
-                ("mode", "Mode", Anchor::BottomLeft),
-                None,
-                (Mode::ALL, options.mode, Mode::name),
-                move |mode| ChatOptions { mode, ..options },
-            ),
-            None if is_starting => message("Claude is starting…", cx),
-            None if !can_send => message("Claude has to finish first", cx),
-            None => message("Asks before edits and commands", cx),
+        let options = &chat.options;
+        let model = model_of(options, &chat.models);
+        let is_starting = chat.claude == ClaudeState::Starting;
+        h_flex()
+            .w_full()
+            .justify_between()
+            .p_2()
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(self.mode(thread, options.mode, model, cx))
+                    .children(is_starting.then(|| message("Starting…", cx))),
+            )
+            .child(
+                h_flex()
+                    .gap_1()
+                    .children(
+                        chat.context.as_ref().map(|it| context::number(it, cx)),
+                    )
+                    .child(self.model(thread, options, chat))
+                    .children(self.effort(thread, options, model))
+                    .when(is_busy, |this| {
+                        this.child(
+                            Button::new("stop-thread")
+                                .small()
+                                .danger()
+                                .icon(assets::IconName::Square)
+                                .tooltip("Stop (Escape)")
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.stop(cx)),
+                                ),
+                        )
+                    })
+                    // While Claude works the button is an extra one, so it is shown only with a
+                    // text.
+                    .when(!is_busy || has_text, |this| {
+                        this.child(
+                            Button::new("send-message")
+                                .small()
+                                .when(has_text, |this| this.primary())
+                                .icon(assets::IconName::SendHorizontal)
+                                .tooltip(if is_busy {
+                                    "Send after this answer (Enter)"
+                                } else {
+                                    "Send (Enter)"
+                                })
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.send(window, cx);
+                                })),
+                        )
+                    }),
+            )
+    }
+
+    fn mode(
+        &self,
+        thread: &ThreadId,
+        mode: Mode,
+        model: Option<&Model>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let has_auto = model.is_some_and(|it| it.has_auto);
+        let offered = Mode::OFFERED.into_iter();
+        let offered =
+            offered.filter(|it| *it != Mode::Auto || has_auto || mode == Mode::Auto);
+        let choices = offered.map(|it| Choice {
+            name: it.name().to_string(),
+            description: it.description().to_string(),
+            is_chosen: it == mode,
+            option: ChatOption::Mode(it),
+        });
+        let button = Button::new("mode")
+            .label(mode.name())
+            .tooltip(format!("{}: {}", mode.name(), mode.description()))
+            .when(mode.is_free(), |this| {
+                this.icon(
+                    Icon::new(assets::IconName::TriangleAlert)
+                        .text_color(cx.theme().warning),
+                )
+                .text_color(cx.theme().warning)
+            });
+        self.menu(button, thread, choices.collect(), Anchor::BottomLeft)
+    }
+
+    fn model(
+        &self,
+        thread: &ThreadId,
+        options: &ChatOptions,
+        chat: &Chat,
+    ) -> impl IntoElement + use<> {
+        let chosen = options.model.as_deref().unwrap_or(Model::DEFAULT);
+        let known = chat.models.iter().find(|it| it.value == chosen);
+        let name = known.map_or(chosen, |it| short(&it.name));
+        let name = match chosen {
+            Model::DEFAULT => "Default".to_string(),
+            _ => name.to_string(),
         };
-        h_flex().w_full().justify_between().p_2().child(mode).child(
-            h_flex()
-                .gap_1()
-                .children(options.map(|options| {
-                    self.choice(
-                        thread,
-                        ("model", "Model", Anchor::BottomRight),
-                        None,
-                        (Model::ALL, options.model, Model::name),
-                        move |model| ChatOptions { model, ..options },
-                    )
-                }))
-                .children(options.map(|options| {
-                    self.choice(
-                        thread,
-                        ("effort", "Effort", Anchor::BottomRight),
-                        Some(Icon::new(assets::IconName::Lightbulb)),
-                        (Effort::ALL, options.effort, Effort::name),
-                        move |effort| ChatOptions { effort, ..options },
-                    )
-                }))
-                .when(is_busy, |this| {
-                    this.child(
-                        Button::new("stop-thread")
-                            .small()
-                            .danger()
-                            .icon(assets::IconName::Square)
-                            .tooltip("Stop (Escape)")
-                            .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
-                    )
-                })
-                // While Claude works the button is an extra one, so it is shown only with a
-                // text.
-                .when(can_send && (!is_busy || has_text), |this| {
-                    this.child(
-                        Button::new("send-message")
-                            .small()
-                            .when(has_text, |this| this.primary())
-                            .icon(assets::IconName::SendHorizontal)
-                            .tooltip(if is_busy {
-                                "Send after this answer (Enter)"
-                            } else {
-                                "Send (Enter)"
-                            })
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.send(window, cx);
-                            })),
-                    )
-                }),
-        )
+        let does = match (known, chat.models.is_empty()) {
+            (Some(model), _) => format!("Model: {}", model.description),
+            (None, true) => {
+                "Model: Claude says what there is when it starts".to_string()
+            }
+            (None, false) => format!("Model: {chosen}"),
+        };
+        let choices = chat.models.iter().map(|it| Choice {
+            name: it.name.clone(),
+            description: it.description.clone(),
+            is_chosen: it.value == chosen,
+            option: ChatOption::Model(
+                (it.value != Model::DEFAULT).then(|| it.value.clone()),
+            ),
+        });
+        let button = Button::new("model").label(name).tooltip(does);
+        self.menu(button, thread, choices.collect(), Anchor::BottomRight)
+    }
+
+    /// `None` when the model has no efforts to choose from.
+    fn effort(
+        &self,
+        thread: &ThreadId,
+        options: &ChatOptions,
+        model: Option<&Model>,
+    ) -> Option<impl IntoElement + use<>> {
+        let efforts = &model.filter(|it| !it.efforts.is_empty())?.efforts;
+        let own = Choice {
+            name: "Default".to_string(),
+            description: "As the model or the settings of Claude Code say"
+                .to_string(),
+            is_chosen: options.effort.is_none(),
+            option: ChatOption::Effort(None),
+        };
+        let choices = efforts.iter().map(|it| Choice {
+            name: effort_name(it),
+            description: String::new(),
+            is_chosen: options.effort.as_ref() == Some(it),
+            option: ChatOption::Effort(Some(it.clone())),
+        });
+        let choices = std::iter::once(own).chain(choices).collect();
+        let name = options.effort.as_deref();
+        let button = Button::new("effort")
+            .icon(Icon::new(assets::IconName::Lightbulb))
+            .label(name.map_or("Default".to_string(), effort_name))
+            .tooltip("Effort: how much Claude thinks");
+        Some(self.menu(button, thread, choices, Anchor::BottomRight))
     }
 
     /// A button with a menu of one option of Claude.
-    fn choice<T: Copy + PartialEq + 'static>(
+    fn menu(
         &self,
+        button: Button,
         thread: &ThreadId,
-        (id, tooltip, anchor): (&'static str, &'static str, Anchor),
-        icon: Option<Icon>,
-        (all, current, name): (&'static [T], T, fn(T) -> &'static str),
-        select: impl Fn(T) -> ChatOptions + Copy + 'static,
-    ) -> AnyElement {
+        choices: Vec<Choice>,
+        anchor: Anchor,
+    ) -> impl IntoElement + use<> {
         let (state, thread) = (self.state.clone(), thread.clone());
-        Button::new(id)
+        button
             .small()
             .ghost()
-            .when_some(icon, |this, icon| this.icon(icon))
-            .label(name(current))
-            .tooltip(tooltip)
             .dropdown_caret(true)
             .dropdown_menu_with_anchor(anchor, move |menu, _, _| {
-                all.iter().fold(menu, |menu, &item| {
+                choices.iter().fold(menu, |menu, choice| {
                     let (state, thread) = (state.clone(), thread.clone());
+                    let option = choice.option.clone();
+                    let (name, about) =
+                        (choice.name.clone(), choice.description.clone());
+                    let item = PopupMenuItem::element(move |_, cx| {
+                        v_flex()
+                            .py_1()
+                            .child(name.clone())
+                            .when(!about.is_empty(), |this| {
+                                this.child(message(about.clone(), cx))
+                            })
+                    });
                     menu.item(
-                        PopupMenuItem::new(name(item))
-                            .checked(item == current)
+                        item.accessibility_label(choice.name.clone())
+                            .checked(choice.is_chosen)
                             .on_click(move |_, _, cx| {
                                 state.update(cx, |state, cx| {
-                                    state.set_chat_options(
+                                    state.set_chat_option(
                                         thread.clone(),
-                                        select(item),
+                                        option.clone(),
                                         cx,
                                     );
                                 });
@@ -191,7 +279,6 @@ impl ThreadView {
                     )
                 })
             })
-            .into_any_element()
     }
 
     /// What the user should know about the Claude of the thread: that it did not start and why, or that
@@ -204,19 +291,7 @@ impl ThreadView {
     ) -> Option<AnyElement> {
         match claude {
             ClaudeState::Off | ClaudeState::Starting | ClaudeState::Ready => None,
-            ClaudeState::Held(why) => Some(
-                h_flex()
-                    .id("claude-held")
-                    .test_support()
-                    .gap_2()
-                    .items_start()
-                    .text_color(cx.theme().warning)
-                    .child(
-                        Icon::new(assets::IconName::TriangleAlert).xsmall().mt_1(),
-                    )
-                    .child(message(why.clone(), cx))
-                    .into_any_element(),
-            ),
+            ClaudeState::Held(why) => Some(warning("claude-held", why, cx)),
             ClaudeState::Failed(error) => Some(self.not_started(thread, error)),
         }
     }
@@ -227,141 +302,48 @@ impl ThreadView {
             state.update(cx, |state, cx| state.start_thread(thread.clone(), cx));
         })
     }
+}
 
-    /// The question of Claude whether it may use a tool.
-    fn permission(
-        &self,
-        thread: &ThreadId,
-        request: &PermissionRequest,
-        cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let answer = |is_allowed: bool| {
-            let (state, thread, id) =
-                (self.state.clone(), thread.clone(), request.id.clone());
-            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                state.update(cx, |state, cx| {
-                    state.answer_permission(
-                        thread.clone(),
-                        id.clone(),
-                        is_allowed,
-                        cx,
-                    );
-                });
-            }
-        };
-        card(cx)
-            .child(
-                v_flex()
-                    .gap_1()
-                    .px_3()
-                    .py_2()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_medium()
-                            .child(format!("Allow {}?", request.tool)),
-                    )
-                    // All of it can be read before the answer, however long it is.
-                    .child(
-                        div()
-                            .id(SharedString::from(format!(
-                                "request-{}",
-                                request.id
-                            )))
-                            .test_support()
-                            .max_h(REQUEST_HEIGHT)
-                            .overflow_y_scroll()
-                            .text_sm()
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .child(request.input.clone()),
-                    )
-                    .child(message(
-                        format!("Working directory: {}", request.cwd.display()),
-                        cx,
-                    )),
-            )
-            .child(
-                h_flex()
-                    .justify_end()
-                    .gap_2()
-                    .p_2()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        Button::new("allow")
-                            .small()
-                            .outline()
-                            .icon(
-                                Icon::new(IconName::Check)
-                                    .text_color(cx.theme().success),
-                            )
-                            .label("Yes")
-                            .tooltip("Allow it this once")
-                            .on_click(answer(true)),
-                    )
-                    .child(
-                        Button::new("reject")
-                            .small()
-                            .outline()
-                            .icon(
-                                Icon::new(IconName::Close)
-                                    .text_color(cx.theme().danger),
-                            )
-                            .label("No")
-                            .tooltip("Do not allow it, Claude goes on without it")
-                            .on_click(answer(false)),
-                    )
-                    .child(
-                        Button::new("cancel-turn")
-                            .small()
-                            .outline()
-                            .label("Cancel")
-                            .tooltip("Do not allow it and stop Claude (Escape)")
-                            .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
-                    ),
-            )
-    }
+fn model_of<'a>(options: &ChatOptions, models: &'a [Model]) -> Option<&'a Model> {
+    let chosen = options.model.as_deref().unwrap_or(Model::DEFAULT);
+    models.iter().find(|it| it.value == chosen)
+}
 
-    /// The messages that wait for the end of the answer.
-    fn queue(
-        &self,
-        queue: &[String],
-        is_busy: bool,
-        cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let title = if is_busy {
-            "Queued, sent after this answer"
-        } else {
-            "Queued, sent after your next message"
-        };
-        card(cx)
-            .px_3()
-            .py_2()
-            .gap_1()
-            .child(message(title, cx))
-            .children(queue.iter().enumerate().map(|(ix, text)| {
-                h_flex()
-                    .gap_2()
-                    .child(
-                        div().flex_1().min_w_0().truncate().text_sm().child(
-                            text.lines().next().unwrap_or_default().to_string(),
-                        ),
-                    )
-                    .child(
-                        Button::new(("edit-queued", ix))
-                            .xsmall()
-                            .ghost()
-                            .icon(assets::IconName::Pencil)
-                            .tooltip("Take back and edit")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.take_queued(ix, window, cx);
-                            })),
-                    )
-            }))
+/// The name without a remark in brackets, such as that it is recommended.
+fn short(name: &str) -> &str {
+    name.split(" (").next().unwrap_or(name)
+}
+
+fn effort_name(effort: &str) -> String {
+    match effort {
+        "xhigh" => "Extra high".to_string(),
+        effort => {
+            let mut letters = effort.chars();
+            let first = letters.next().map(|it| it.to_uppercase().to_string());
+            first.unwrap_or_default() + letters.as_str()
+        }
     }
 }
 
-fn card(cx: &App) -> Div {
+/// Something about the Claude of the thread that the user should not miss.
+fn warning(id: &'static str, text: &str, cx: &App) -> AnyElement {
+    h_flex()
+        .id(id)
+        .test_support()
+        .gap_2()
+        .items_start()
+        .text_color(cx.theme().warning)
+        .child(Icon::new(assets::IconName::TriangleAlert).xsmall().mt_1())
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .child(message(text.to_string(), cx)),
+        )
+        .into_any_element()
+}
+
+pub(crate) fn card(cx: &App) -> Div {
     v_flex()
         .w_full()
         .rounded(cx.theme().radius)
@@ -370,29 +352,16 @@ fn card(cx: &App) -> Div {
         .bg(cx.theme().muted)
 }
 
-/// A thin bar that shows how full the context is, the numbers are in the tooltip.
-fn context_bar(context: ContextUse, cx: &App) -> impl IntoElement + use<> {
-    let percent = context.used as f32 / context.max.max(1) as f32 * 100.;
-    let color = match percent {
-        100.0.. => cx.theme().danger,
-        80.0.. => cx.theme().warning,
-        _ => cx.theme().info,
-    };
-    let text = format!(
-        "Context: {} / {} tokens ({percent:.0}%)",
-        short_number(context.used),
-        short_number(context.max)
-    );
-    div()
-        .id("context")
-        .w_full()
-        .px_3()
-        .pt_2()
-        .child(
-            Progress::new("context-bar")
-                .xsmall()
-                .color(color)
-                .value(percent),
-        )
-        .tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+#[cfg(test)]
+mod tests {
+    use super::{effort_name, short};
+
+    #[test]
+    fn names_from_claude_are_made_short_for_a_button() {
+        assert_eq!(short("Default (recommended)"), "Default");
+        assert_eq!(short("Opus"), "Opus");
+        assert_eq!(effort_name("low"), "Low");
+        assert_eq!(effort_name("xhigh"), "Extra high");
+        assert_eq!(effort_name(""), "");
+    }
 }

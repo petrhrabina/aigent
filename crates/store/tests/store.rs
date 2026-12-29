@@ -267,6 +267,8 @@ fn meta(thread: &str, workspace: &WorkspaceId, cwd: &str) -> ThreadMeta {
         created: Some(
             SystemTime::UNIX_EPOCH + Duration::from_millis(1_700_000_000_123),
         ),
+        options: Some(json!({ "model": "opus" })),
+        queue: vec!["And \"then\"".into(), "🦭".into()],
     }
 }
 
@@ -302,6 +304,12 @@ fn what_is_known_of_a_thread_outlives_a_restart_and_its_workspace() {
 
     // One that says nothing has no record.
     first.draft.clear();
+    store.set_thread_meta(&first).unwrap();
+    assert_eq!(known()[0], first);
+    first.options = None;
+    store.set_thread_meta(&first).unwrap();
+    assert_eq!(known()[0], first);
+    first.queue.clear();
     for _ in 0..2 {
         store.set_thread_meta(&first).unwrap();
         assert_eq!(known().len(), 1);

@@ -161,7 +161,6 @@ impl AppState {
                 Feature::Profiles | Feature::Settings => true,
                 Feature::Projects
                 | Feature::Threads
-                | Feature::ThreadControls
                 | Feature::Pages
                 | Feature::Workflows
                 | Feature::Terminals => self.data.workspace.is_some(),

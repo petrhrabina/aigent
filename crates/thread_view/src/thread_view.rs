@@ -1,19 +1,24 @@
 //! A conversation with a thread: the transcript, the message and the options of Claude.
 
 mod composer;
+mod context;
 mod diagram;
 mod formula;
 mod item;
 mod markdown;
 mod output;
 mod pictures;
+mod queue;
+mod request;
 mod rows;
 mod transcript;
 
 use std::collections::HashMap;
 
 use app_state::{AppState, Loadable, MessageReturned, Slot, TranscriptChanged};
-use domain::{Feature, Place, Thread, ThreadId, ThreadStatus, place};
+use domain::{
+    Feature, Place, Result, Thread, ThreadDetail, ThreadId, ThreadStatus, place,
+};
 use gpui_kit::component::{
     Icon, Sizable,
     button::{Button, ButtonVariants},
@@ -26,7 +31,13 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use ui::{Field, failed, loading, message, open_form};
 
+use request::{AllowRequest, AllowRequestAlways, CONTEXT, DenyRequest, RequestView};
 use transcript::Transcript;
+
+/// The keys of a request. Is called once, before the first window.
+pub fn init(cx: &mut App) {
+    request::init(cx);
+}
 
 pub struct ThreadView {
     state: Entity<AppState>,
@@ -40,6 +51,8 @@ pub struct ThreadView {
     /// conversation.
     wants_focus: bool,
     is_working: bool,
+    /// What Claude asks about.
+    request: Option<Entity<RequestView>>,
     /// The draft that the backend has kept is not in the field yet.
     wants_draft: bool,
     /// The messages being written to the other threads, those that were shown here.
@@ -97,6 +110,7 @@ impl ThreadView {
             is_shown: false,
             wants_focus: false,
             is_working: false,
+            request: None,
             wants_draft: false,
             drafts: HashMap::new(),
         }
@@ -134,6 +148,7 @@ impl ThreadView {
             self.input
                 .update(cx, |input, cx| input.set_value(draft, window, cx));
         }
+        self.update_request(detail.as_ref(), window, cx);
         if has_chat && std::mem::take(&mut self.wants_focus) {
             self.input.update(cx, |input, cx| input.focus(window, cx));
         }
@@ -145,6 +160,40 @@ impl ThreadView {
             None => transcript.clear(cx),
         });
         cx.notify();
+    }
+
+    /// Shows the first of what Claude asks about. One that is shown already stays, with the answer that is
+    /// being written.
+    fn update_request(
+        &mut self,
+        detail: Option<&ThreadDetail>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let requests = detail.and_then(|it| {
+            let requests = &it.chat.as_ref()?.requests;
+            Some((&it.thread.id, requests.first()?, requests.len() - 1))
+        });
+        let shown = self.request.as_ref();
+        if let (Some(shown), Some((thread, first, others))) = (shown, requests)
+            && shown.read(cx).is_of(thread, first)
+        {
+            shown.update(cx, |view, cx| view.set_others(others, cx));
+            return;
+        }
+        // In a field that is gone no key would work.
+        if shown.is_some_and(|it| it.read(cx).has_focus(window, cx)) {
+            self.wants_focus = true;
+        }
+        self.request = requests.map(|(thread, first, others)| {
+            let (state, thread) = (self.state.clone(), thread.clone());
+            let first = first.clone();
+            cx.new(|cx| {
+                let mut view = RequestView::new(state, thread, first, window, cx);
+                view.set_others(others, cx);
+                view
+            })
+        });
     }
 
     fn show_thread(
@@ -177,10 +226,6 @@ impl ThreadView {
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Without a queue the message waits in the field until Claude finishes.
-        if !self.can_send(cx) {
-            return;
-        }
         let text = self.input.read(cx).value().to_string();
         let Some(thread) = self.thread.clone().filter(|_| !text.trim().is_empty())
         else {
@@ -201,16 +246,6 @@ impl ThreadView {
         .detach();
     }
 
-    /// Whether a message can go now: Claude does nothing, or there is a queue for it.
-    pub(crate) fn can_send(&self, cx: &App) -> bool {
-        let state = self.state.read(cx);
-        let detail = state.thread.ready();
-        let status = detail.map(|it| it.thread.status);
-        let is_busy =
-            matches!(status, Some(ThreadStatus::Working | ThreadStatus::Waiting));
-        !is_busy || state.offers(Feature::ThreadControls)
-    }
-
     fn stop(&mut self, cx: &mut Context<Self>) {
         if let Some(thread) = self.thread.clone() {
             self.state
@@ -218,18 +253,29 @@ impl ThreadView {
         }
     }
 
-    fn take_queued(
+    /// Asks for a change of the queue of the shown thread.
+    pub(crate) fn change_queue(
+        &self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut AppState, ThreadId, &mut Context<AppState>),
+    ) {
+        if let Some(thread) = self.thread.clone() {
+            self.state.update(cx, |state, cx| change(state, thread, cx));
+        }
+    }
+
+    pub(crate) fn edit_queued(
         &mut self,
-        index: usize,
+        message: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(thread) = self.thread.clone() else {
             return;
         };
-        let taken = self
-            .state
-            .update(cx, |state, cx| state.take_queued(thread.clone(), index, cx));
+        let taken: Task<Result<String>> = self.state.update(cx, |state, cx| {
+            state.take_queued(thread.clone(), message, cx)
+        });
         cx.spawn_in(window, async move |this, cx| {
             // `AppState` has already shown the error, and the message stayed in the queue.
             if let Ok(text) = taken.await {
@@ -261,13 +307,14 @@ impl ThreadView {
         };
         if is_shown {
             self.input.update(cx, |input, cx| {
-                input.set_value(text, window, cx);
+                // Written and not set, so that the cursor is at its end. The field tells of it, which keeps
+                // the draft.
+                input.set_value("", window, cx);
+                input.insert(text, window, cx);
                 if has_panel {
                     input.focus(window, cx);
                 }
             });
-            // The field does not tell of a text that the user has not typed.
-            self.keep_draft(cx);
         } else {
             self.drafts.insert(thread.clone(), text.clone().into());
             self.state
@@ -446,9 +493,23 @@ impl Render for ThreadView {
             Loadable::Ready(detail) => detail,
         };
 
+        let request = self.request.clone();
         v_flex()
             .size_full()
             .gap_3()
+            .when_some(request, |this, request| {
+                let (always, no) = (request.clone(), request.clone());
+                this.key_context(CONTEXT)
+                    .on_action(move |_: &AllowRequest, window, cx| {
+                        request.update(cx, |it, cx| it.allow(true, window, cx));
+                    })
+                    .on_action(move |_: &AllowRequestAlways, _, cx| {
+                        always.update(cx, |it, cx| it.allow_always(true, cx));
+                    })
+                    .on_action(move |_: &DenyRequest, _, cx| {
+                        no.update(cx, |it, cx| it.deny(cx));
+                    })
+            })
             .child(
                 div()
                     .w_full()

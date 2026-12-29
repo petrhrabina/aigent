@@ -170,6 +170,11 @@ impl TranscriptReader {
         self.items.take_changed()
     }
 
+    /// The user has written the message `id` that ends the answer which is being written.
+    pub(crate) fn cut(&mut self, id: &str, time: SystemTime) {
+        self.stop(ItemId::new(format!("{id}/cut")), Some(time));
+    }
+
     /// The message `id` was not taken by Claude after all, so it is not a part of the conversation.
     pub(crate) fn take_back(&mut self, id: &str) {
         let id = ItemId::new(id);

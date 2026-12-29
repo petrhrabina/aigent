@@ -19,9 +19,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use domain::{
-    Backend, BackendError, BackendEvent, Change, ChatOptions, CopyError, Diagnostic,
-    DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature, FileEntry,
-    FileMatches, GitStatus, Item, Listing, NewProject, NewRun, NewThread,
+    Backend, BackendError, BackendEvent, Change, ChatOption, CopyError, Decision,
+    Diagnostic, DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature,
+    FileEntry, FileMatches, GitStatus, Item, Listing, NewProject, NewRun, NewThread,
     OpenedDocument, Page, PageScope, Profile, ProfileId, Project, ProjectId, Result,
     Run, RunId, Saved, SearchQuery, State, TaskInfo, Terminal, TerminalId, Thread,
     ThreadDetail, ThreadId, ThreadStatus, Workflow, Workspace, WorkspaceId,
@@ -945,13 +945,13 @@ impl Backend for MockBackend {
         self.change_chat(id, Chat::stop)
     }
 
-    fn answer_permission(
+    fn answer_request(
         &self,
         id: &ThreadId,
         request: &str,
-        is_allowed: bool,
+        decision: &Decision,
     ) -> Result<()> {
-        self.change_chat(id, |chat, clock| chat.answer(request, is_allowed, clock))
+        self.change_chat(id, |chat, clock| chat.answer(request, decision, clock))
     }
 
     fn watch_thread(&self, id: Option<&ThreadId>) {
@@ -983,15 +983,23 @@ impl Backend for MockBackend {
         threads
     }
 
-    fn set_chat_options(&self, id: &ThreadId, options: ChatOptions) -> Result<()> {
+    fn set_chat_option(&self, id: &ThreadId, option: &ChatOption) -> Result<()> {
         self.change_chat(id, |chat, clock| {
-            chat.set_options(options, clock);
+            chat.set_option(option.clone(), clock);
             Ok(())
         })
     }
 
-    fn take_queued(&self, id: &ThreadId, index: usize) -> Result<String> {
-        self.change_chat(id, |chat, _| chat.take_queued(index))
+    fn take_queued(&self, id: &ThreadId, message: u64) -> Result<String> {
+        self.change_chat(id, |chat, _| chat.take_queued(message))
+    }
+
+    fn raise_queued(&self, id: &ThreadId, message: u64) -> Result<()> {
+        self.change_chat(id, |chat, _| chat.raise_queued(message))
+    }
+
+    fn send_queued(&self, id: &ThreadId, message: u64) -> Result<()> {
+        self.change_chat(id, |chat, clock| chat.send_queued(message, clock))
     }
 
     fn rename_thread(&self, id: &ThreadId, title: &str) -> Result<()> {
