@@ -41,33 +41,27 @@ impl LapceConfig {
     /// The default settings with those of the user over them, and with those of `workspace` over
     /// both.
     pub fn load(workspace: &LapceWorkspace) -> Self {
-        Self::merge_config(workspace)
+        let of_workspace = workspace
+            .path
+            .as_ref()
+            .map(|path| path.join("./.lapce/settings.toml"));
+        Self::of_files(Self::settings_file().into_iter().chain(of_workspace))
+    }
+
+    /// The default settings with those of `files` over them, a later one over those before it.
+    fn of_files(files: impl IntoIterator<Item = PathBuf>) -> Self {
+        files
+            .into_iter()
+            .fold(DEFAULT_CONFIG.clone(), |config, path| {
+                Self::add_settings_file(config, &path)
+            })
             .try_deserialize()
             .unwrap_or_else(|error| {
                 tracing::warn!(
                     "the settings are not understood, the defaults are used: {error}"
                 );
-                Self::defaults()
+                DEFAULT_CONFIG.clone().try_deserialize().expect("Failed to deserialize default config, this likely indicates a missing or misnamed field in settings.toml")
             })
-    }
-
-    fn defaults() -> Self {
-        DEFAULT_CONFIG.clone().try_deserialize().expect("Failed to deserialize default config, this likely indicates a missing or misnamed field in settings.toml")
-    }
-
-    fn merge_config(workspace: &LapceWorkspace) -> config::Config {
-        let mut config = DEFAULT_CONFIG.clone();
-
-        if let Some(path) = Self::settings_file() {
-            config = Self::add_settings_file(config, &path);
-        }
-
-        if let Some(path) = workspace.path.as_ref() {
-            let path = path.join("./.lapce/settings.toml");
-            config = Self::add_settings_file(config, &path);
-        }
-
-        config
     }
 
     /// `config` with the settings of the file at `path` over it, if there is one.
@@ -259,12 +253,11 @@ mod file_tests {
 
     #[test]
     fn a_settings_file_lies_over_the_defaults() {
-        let load = |name: &str, content: &str| -> LapceConfig {
+        let load = |name: &str, content: &str| {
             let path = file(name, content);
-            let config =
-                LapceConfig::add_settings_file(DEFAULT_CONFIG.clone(), &path);
+            let config = LapceConfig::of_files([path.clone()]);
             std::fs::remove_file(path).unwrap();
-            config.try_deserialize().unwrap()
+            config
         };
         let config = load(
             "over",
@@ -273,8 +266,15 @@ mod file_tests {
         assert_eq!(config.editor.render_whitespace, RenderWhitespace::Trailing);
         assert_eq!(config.editor.font_family, "Fira Code");
         assert_eq!(config.plugins["a-plugin"]["key"], 1);
-        let config = load("mistaken", "[editor\n");
-        assert_eq!(config.editor.render_whitespace, RenderWhitespace::None);
+        for (name, content) in [
+            ("no-toml", "[editor\n"),
+            (
+                "other-type",
+                "[editor]\nfont-family = \"x\"\nsmart-tab = \"x\"\n",
+            ),
+        ] {
+            assert_eq!(load(name, content).editor.font_family, "Fira Code");
+        }
     }
 
     /// A file with a mistake in it was replaced by one that had only the changed setting.
@@ -330,6 +330,18 @@ mod file_tests {
         )
         .unwrap();
         assert_eq!(written, expected);
+
+        // They are loaded from there, and those of the open folder lie over them.
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir(folder.path().join(".lapce")).unwrap();
+        let path = folder.path().join(".lapce/settings.toml");
+        std::fs::write(path, "terminal.font-size = 20\n").unwrap();
+        let config = LapceConfig::load(&LapceWorkspace {
+            path: Some(folder.path().to_path_buf()),
+        });
+        assert_eq!(config.terminal.font_family, "b");
+        assert_eq!(config.terminal.font_size, 20);
+        assert_eq!(config.editor.font_family, "Fira Code");
     }
 
     /// In a child, as the folder of the profile is one for the whole process.
