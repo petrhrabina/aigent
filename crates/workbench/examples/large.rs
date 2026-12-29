@@ -6,6 +6,8 @@
 //! A step is what the thread of the window does. What waits for another thread in the application is
 //! counted on its own, as *after*.
 //!
+//! The names that begin with `diff` are diffs of large files. LONG in `diff_view` comes from them.
+//!
 //! `cargo run --release -p workbench --example large [-- part of a name]`
 
 use std::cell::RefCell;
@@ -19,6 +21,7 @@ use app_state::{AppState, Layout};
 use backend::LocalBackend;
 use domain::Backend;
 use gpui_kit::component::RopeExt as _;
+use gpui_kit::component::diff::{DiffFile, DiffState};
 use gpui_kit::component::input::{EditorState, Redo, Undo};
 use gpui_kit::*;
 use store::Store;
@@ -185,6 +188,101 @@ fn open(folder: &Path) -> Bench {
     Bench { cx, window, state }
 }
 
+/// The diffs of a file with this many lines: every tenth line is another one, or all of them are new.
+const DIFFS: [(&str, usize, bool); 6] = [
+    ("diff-10k", 10_000, false),
+    ("diff-50k", 50_000, false),
+    ("diff-100k", 100_000, false),
+    ("diff-300k", 300_000, false),
+    ("diff-new-100k", 100_000, true),
+    ("diff-new-300k", 300_000, true),
+];
+
+/// Opens the diffs, scrolls them, and lets the file change on the disk while they are open.
+fn diffs(bench: &mut Bench, cwd: &Path, wanted: &str) {
+    let repository = git2::Repository::init(cwd).expect("a new repository");
+    for (name, count, is_new) in DIFFS {
+        if !name.contains(wanted) {
+            continue;
+        }
+        println!("{name}: {count} lines");
+        let text = |round: usize| {
+            let lines = (0..count).map(|ix| match ix % 10 {
+                0 if round > 0 => format!("    let value_{ix} = from({round});\n"),
+                _ => format!("    let value_{ix} = from(\"{ix}\");\n"),
+            });
+            lines.collect::<String>()
+        };
+        let file = format!("{name}.rs");
+        if !is_new {
+            fs::write(cwd.join(&file), text(0)).expect("the file is written");
+            let mut index = repository.index().expect("the index");
+            index.add_path(Path::new(&file)).expect("it is there");
+            let tree = index.write_tree().expect("the tree");
+            index.write().expect("the index is written");
+            let tree = repository.find_tree(tree).expect("the tree");
+            let who = git2::Signature::now("Bench", "bench@example.invalid");
+            let who = who.expect("a name");
+            let head = repository.head().ok().and_then(|it| it.target());
+            let head = head.map(|id| repository.find_commit(id).expect("it"));
+            let parents: Vec<_> = head.iter().collect();
+            repository
+                .commit(Some("HEAD"), &who, &who, name, &tree, &parents)
+                .expect("the commit");
+        }
+        let state = bench.state.clone();
+        for round in 1..=3 {
+            fs::write(cwd.join(&file), text(round)).expect("the file is written");
+            let started = Instant::now();
+            bench.in_window(|_, cx| {
+                state.update(cx, |state, cx| state.open_diff(file.clone(), cx));
+            });
+            bench.cx.run_until_parked();
+            let read = started.elapsed();
+            let started = Instant::now();
+            bench.frame();
+            println!(
+                "  round {round}: all {:.0} ms, frame {:.1} ms",
+                ms(read),
+                ms(started.elapsed()),
+            );
+            bench.cx.run_until_parked();
+        }
+        // What of it the thread of the window does.
+        let patch = bench.in_window(|_, cx| {
+            let patch = state.read(cx).active_diff().and_then(|it| it.ready());
+            patch.expect("the diff is loaded").text.clone()
+        });
+        let parse = || DiffFile::parse(&patch).expect("a patch");
+        let started = Instant::now();
+        let files = parse();
+        let parsed = started.elapsed();
+        let next = parse();
+        let (made, renewed) = bench.in_window(|_, cx| {
+            let started = Instant::now();
+            let diff = cx.new(|cx| DiffState::new(files, cx));
+            let made = started.elapsed();
+            let started = Instant::now();
+            diff.update(cx, |diff, cx| diff.set_files(next, cx));
+            (made, started.elapsed())
+        });
+        println!(
+            "  {} lines of a patch: parse {:.0} ms, first {:.0} ms, next {:.0} ms",
+            patch.lines().count(),
+            ms(parsed),
+            ms(made),
+            ms(renewed),
+        );
+        bench.measure("next change", 20, |window, cx, _| {
+            window.dispatch_keystroke(key("f7"), cx);
+        });
+        bench.in_window(|_, cx| {
+            state.update(cx, |state, cx| state.close_tab(0, cx));
+        });
+        bench.cx.run_until_parked();
+    }
+}
+
 fn main() {
     let folder = tempfile::tempdir().expect("a temporary folder");
     paths::Directory::set_home(folder.path().join("home"))
@@ -192,6 +290,7 @@ fn main() {
     fs::create_dir(folder.path().join("files")).expect("a new folder");
     let mut bench = open(folder.path());
     let wanted = env::args().nth(1).unwrap_or_default();
+    diffs(&mut bench, &folder.path().join("files"), &wanted);
     for (name, text) in files() {
         if !name.contains(&wanted) {
             continue;

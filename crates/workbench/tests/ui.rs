@@ -2,6 +2,8 @@
 //! stand-in for Claude Code. Each test fails when an
 //! error was written that it did not expect.
 
+#[path = "ui/changes.rs"]
+mod changes;
 #[path = "ui/claude.rs"]
 mod claude;
 #[path = "../../backend/tests/support/conversations.rs"]

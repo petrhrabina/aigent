@@ -49,20 +49,12 @@ struct Shown {
 }
 
 enum Content {
-    Diff(Entity<DiffState>, Place),
+    /// With the languages whose grammars were not here yet.
+    Diff(Entity<DiffState>, Vec<&'static Language>),
     /// With the number of its lines.
     Long(usize),
     /// The library does not understand the patch.
     Broken(String),
-}
-
-/// How the diff is looked at.
-#[derive(Default)]
-struct Place {
-    /// The line at the top before anybody has scrolled.
-    first: Option<DiffLinePosition>,
-    /// The languages whose grammars were not here yet.
-    without_colours: Vec<&'static Language>,
 }
 
 impl DiffView {
@@ -149,48 +141,21 @@ impl DiffView {
                 let (files, without_colours) = with_languages(files);
                 let before = self.shown.remove(&tab).map(|it| it.content);
                 match before {
-                    Some(Content::Diff(diff, place)) => {
-                        let first = place.first;
-                        let is_moved = diff
-                            .update(cx, |diff, cx| renew(diff, files, &first, cx));
-                        let place = Place {
-                            // At the top the first line can be another one now.
-                            first: first.filter(|_| is_moved),
-                            without_colours,
-                        };
-                        Content::Diff(diff, place)
+                    Some(Content::Diff(diff, _)) => {
+                        diff.update(cx, |diff, cx| renew(diff, files, cx));
+                        Content::Diff(diff, without_colours)
                     }
                     _ => {
                         let mode = self.mode;
                         let diff =
                             cx.new(|cx| DiffState::new(files, cx).with_mode(mode));
-                        // The first frame says which line is at the top.
-                        cx.observe(&diff, |this, diff, cx| {
-                            this.know_first(&diff, cx);
-                        })
-                        .detach();
-                        let place = Place {
-                            first: None,
-                            without_colours,
-                        };
-                        Content::Diff(diff, place)
+                        Content::Diff(diff, without_colours)
                     }
                 }
             }
         };
         self.shown.insert(tab, Shown { patch, content });
         cx.notify();
-    }
-
-    fn know_first(&mut self, of: &Entity<DiffState>, cx: &mut Context<Self>) {
-        for shown in self.shown.values_mut() {
-            if let Content::Diff(diff, place) = &mut shown.content
-                && diff == of
-                && place.first.is_none()
-            {
-                place.first = top_line(diff.read(cx));
-            }
-        }
     }
 
     pub fn mode(&self) -> DiffMode {
@@ -224,12 +189,6 @@ impl DiffView {
                 false => diff.previous_change(cx),
             });
         }
-    }
-
-    /// The line at the top of the selected diff, for tests.
-    pub fn top(&self, cx: &App) -> Option<(DiffSide, usize)> {
-        let top = top_line(self.diff(cx)?.read(cx))?;
-        Some((top.side(), top.line()))
     }
 
     fn show_long(&mut self, cx: &mut Context<Self>) {
@@ -319,12 +278,10 @@ impl DiffView {
 impl Shown {
     /// The grammars that have come since are used from now on.
     fn take_colours(&mut self, cx: &mut Context<DiffView>) {
-        if let Content::Diff(diff, place) = &mut self.content {
-            let count = place.without_colours.len();
-            place
-                .without_colours
-                .retain(|language| !document::has_grammar(language));
-            if place.without_colours.len() < count {
+        if let Content::Diff(diff, without_colours) = &mut self.content {
+            let count = without_colours.len();
+            without_colours.retain(|language| !document::has_grammar(language));
+            if without_colours.len() < count {
                 diff.update(cx, DiffState::clear_syntax_highlighter);
             }
         }
@@ -367,34 +324,22 @@ fn with_languages(files: Vec<DiffFile>) -> (Vec<DiffFile>, Vec<&'static Language
     (files.collect(), without)
 }
 
-/// Gives the diff other files and keeps what is at the top in its place. Returns whether it is anywhere
-/// but at the top of the whole diff, where the first change belongs.
-fn renew(
-    diff: &mut DiffState,
-    files: Vec<DiffFile>,
-    first: &Option<DiffLinePosition>,
-    cx: &mut Context<DiffState>,
-) -> bool {
-    let top = top_line(diff).filter(|top| Some(top) != first.as_ref());
-    let place = top.and_then(|top| {
-        let of = |files: &[DiffFile]| {
-            let file = files.iter().find(|it| it.path() == top.path())?;
-            let lines = file.source_lines();
-            let lines = lines.filter(|(place, _)| place.side() == top.side());
-            let lines = lines.map(|(place, text)| (place.line(), text.clone()));
-            Some(lines.collect::<Vec<_>>())
-        };
-        let line = lines::moved_line(&of(diff.files())?, &of(&files)?, top.line())?;
-        Some(DiffLinePosition::new(top.path().clone(), top.side(), line))
-    });
+/// Gives the diff other files and keeps the line at the top in its place. Only at the start of the diff
+/// it stays there, so that a change which comes before all the others is seen.
+fn renew(diff: &mut DiffState, files: Vec<DiffFile>, cx: &mut Context<DiffState>) {
+    let place = match is_at_start(diff) {
+        true => None,
+        false => top_line(diff).and_then(|top| {
+            let old = lines_of(diff.files(), top.path(), top.side())?;
+            let new = lines_of(&files, top.path(), top.side())?;
+            let line = lines::moved_line(&old, &new, top.line())?;
+            Some(DiffLinePosition::new(top.path().clone(), top.side(), line))
+        }),
+    };
     // The library goes to the top and folds all again.
     diff.set_files(files, cx);
-    match place {
-        Some(place) => {
-            diff.scroll_to_line(place, cx);
-            true
-        }
-        None => false,
+    if let Some(place) = place {
+        diff.scroll_to_line(place, cx);
     }
 }
 
@@ -402,6 +347,38 @@ fn renew(
 fn top_line(diff: &DiffState) -> Option<DiffLinePosition> {
     let new = diff.top_visible_line(DiffSide::Modified);
     new.or_else(|| diff.top_visible_line(DiffSide::Original))
+}
+
+/// Whether nothing that is changed is above the line at the top.
+fn is_at_start(diff: &DiffState) -> bool {
+    let Some(first) = diff.files().first() else {
+        return true;
+    };
+    let of = |side| lines_of(diff.files(), first.path(), side).unwrap_or_default();
+    let (old, new) = (of(DiffSide::Original), of(DiffSide::Modified));
+    let same = old.iter().zip(&new).take_while(|(old, new)| old.1 == new.1);
+    let same = same.count();
+    let is_first = |side, lines: &[(usize, SharedString)]| {
+        diff.top_visible_line(side).is_none_or(|top| {
+            let changed = lines.get(same).map(|(line, _)| *line);
+            top.path() == first.path()
+                && changed.is_none_or(|changed| top.line() <= changed)
+        })
+    };
+    is_first(DiffSide::Original, &old) && is_first(DiffSide::Modified, &new)
+}
+
+/// The numbers and the texts of the lines that one side of a file has in the patch.
+fn lines_of(
+    files: &[DiffFile],
+    path: &str,
+    side: DiffSide,
+) -> Option<Vec<(usize, SharedString)>> {
+    let file = files.iter().find(|it| it.path() == path)?;
+    let lines = file.source_lines();
+    let lines = lines.filter(|(place, _)| place.side() == side);
+    let lines = lines.map(|(place, text)| (place.line(), text.clone()));
+    Some(lines.collect())
 }
 
 impl Render for DiffView {
