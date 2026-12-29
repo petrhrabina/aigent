@@ -81,8 +81,7 @@ impl Workbench {
         let tabs = data.thread_tabs().into_iter().map(|thread| {
             let project = data.project_of(thread).map(|it| it.name.clone());
             let is_shown = data.shown_thread() == Some(&thread.id);
-            let is_unseen = data.unseen.contains(&thread.id);
-            thread_tab(thread, project, is_shown, is_unseen, &self.state, cx)
+            thread_tab(thread, project, is_shown, &self.state, cx)
         });
         let retrying = self.state.clone();
         let failed = data.threads.error().map(|error| {
@@ -147,7 +146,6 @@ fn thread_tab(
     thread: &Thread,
     project: Option<String>,
     is_shown: bool,
-    is_unseen: bool,
     state: &Entity<AppState>,
     cx: &App,
 ) -> impl IntoElement + use<> {
@@ -155,7 +153,7 @@ fn thread_tab(
     let mark = match thread.status {
         ThreadStatus::Waiting => Some(theme.warning),
         ThreadStatus::Failed => Some(theme.danger),
-        ThreadStatus::Idle if is_unseen => Some(theme.success.opacity(0.45)),
+        ThreadStatus::Idle if thread.unread => Some(theme.success.opacity(0.45)),
         ThreadStatus::Idle | ThreadStatus::Working => None,
     };
     let is_working = thread.status == ThreadStatus::Working;
@@ -197,7 +195,7 @@ fn thread_tab(
                 .ghost()
                 .xsmall()
                 .icon(IconName::Archive)
-                .tooltip("Archive")
+                .tooltip("Archive the thread")
                 .flex_shrink_0()
                 .on_click(move |_, _, cx| {
                     // A click would open the thread as well.

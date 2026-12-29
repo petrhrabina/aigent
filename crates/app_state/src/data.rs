@@ -1,6 +1,6 @@
 //! The data of the application and questions about them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -257,9 +257,10 @@ pub struct Data {
     pub is_thread_open: bool,
     /// The contents of the selected thread.
     pub thread: Loadable<ThreadDetail>,
-    /// The threads that finished while the user was not looking at them. Opening one removes the
-    /// mark.
-    pub unseen: HashSet<ThreadId>,
+    /// The id of the thread that was in the panel last, in the last run too. `None` when it was closed.
+    pub(crate) last_thread: Option<String>,
+    /// The threads of the other workspaces, as they were when the palette was opened.
+    pub threads_elsewhere: Vec<(Workspace, Vec<Thread>)>,
 
     /// The contents of the open page.
     pub page: Loadable<String>,
@@ -520,7 +521,7 @@ impl Data {
             "bottom_open": self.is_bottom_open,
             "thread": self.selected_thread.as_ref().map(ThreadId::as_str),
             "thread_open": self.is_thread_open,
-            "unseen": self.unseen.len(),
+            "unread": self.threads.items().iter().filter(|it| it.unread).count(),
             "root": self.root.as_ref().map(WorktreeId::as_str),
             "tabs": self.tabs.iter().map(|it| format!("{:?} {}", it.kind, it.path)).collect::<Vec<_>>(),
             "tab": self.tab,

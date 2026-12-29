@@ -22,16 +22,6 @@ impl AppState {
         self.reload(Slot::Threads, cx);
     }
 
-    /// Closes the panel of the thread and forgets what was in it.
-    pub(crate) fn forget_thread(&mut self) {
-        self.data.selected_thread = None;
-        self.data.is_thread_open = false;
-        self.data.thread = Loadable::Loading;
-        self.data.unseen.clear();
-        self.loads.remove(&Slot::Thread);
-        self.chat_ticker = None;
-    }
-
     /// Shows a page. That selects its tab too, or the change would not be seen behind a file.
     pub(crate) fn set_view(&mut self, view: View) {
         self.data.view = view;
@@ -269,15 +259,13 @@ impl AppState {
         if let Some(cwd) = self.data.find_thread(&thread).map(|it| it.cwd.clone()) {
             self.follow(&cwd, cx);
         }
-        self.select_thread(thread, cx);
-    }
-
-    fn select_thread(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
-        // What the user opened, they have seen.
-        self.data.unseen.remove(&thread);
-        self.data.selected_thread = Some(thread);
-        self.data.is_thread_open = true;
-        self.reload(Slot::Thread, cx);
+        let mut threads = self.data.threads.items().iter();
+        let is_archived = threads.any(|it| it.id == thread && it.archived);
+        self.select_thread(thread.clone(), cx);
+        // The first message need not wait then. An archived one is opened to be read.
+        if !is_archived {
+            self.start_thread(thread, cx);
+        }
     }
 
     /// A click on the tab of a thread: opens it, and closes the panel when it is already open.
@@ -292,9 +280,7 @@ impl AppState {
     /// The thread stays selected, next time the panel shows it again.
     pub fn close_thread_panel(&mut self, cx: &mut Context<Self>) {
         self.note("close thread panel", "");
-        self.data.is_thread_open = false;
-        // A conversation that is not seen need not be read. The list still watches its state.
-        self.chat_ticker = None;
+        self.hide_thread();
         self.changed(cx);
     }
 
@@ -330,11 +316,10 @@ impl AppState {
 
     /// Opens a thread the backend has just returned. It need not be in the list yet.
     fn show_thread(&mut self, thread: Thread, cx: &mut Context<Self>) {
-        if self.data.find_thread(&thread.id).is_none() {
-            self.reload(Slot::Threads, cx);
-        }
+        self.put_thread(&thread);
         self.follow(&thread.cwd, cx);
-        self.select_thread(thread.id, cx);
+        self.select_thread(thread.id.clone(), cx);
+        self.start_thread(thread.id, cx);
     }
 
     /// Makes a thread in the main folder of the workspace and opens it in the panel. It cannot be
@@ -376,14 +361,15 @@ impl AppState {
         self.change(title, operation, params, call, reload, cx)
     }
 
-    /// The text of the message is in the log too, the answer could not be repeated without it.
+    /// The text of the message is private, so the log has only its length.
     pub fn send_message(
         &mut self,
         thread: ThreadId,
         text: String,
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
-        self.note("send message", format!("{thread}: {text}"));
+        self.note("send message", format!("{thread}, {} bytes", text.len()));
+        self.drop_draft(&thread);
         self.change_chat(
             "The message was not sent",
             "send_message",
@@ -408,6 +394,7 @@ impl AppState {
     pub fn answer_permission(
         &mut self,
         thread: ThreadId,
+        request: String,
         is_allowed: bool,
         cx: &mut Context<Self>,
     ) {
@@ -416,7 +403,7 @@ impl AppState {
             "The answer was not sent",
             "answer_permission",
             format!("{thread}, {is_allowed}"),
-            move |backend| backend.answer_permission(&thread, is_allowed),
+            move |backend| backend.answer_permission(&thread, &request, is_allowed),
             cx,
         )
         .detach();
@@ -457,6 +444,24 @@ impl AppState {
     }
 
     // The archive and moving
+
+    /// The backend tells of the new name by an event.
+    pub fn rename_thread(
+        &mut self,
+        thread: ThreadId,
+        title: String,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
+        self.note("rename thread", &thread);
+        self.change(
+            "The thread was not renamed",
+            "rename_thread",
+            thread.to_string(),
+            move |backend| backend.rename_thread(&thread, &title),
+            |_, (), _| {},
+            cx,
+        )
+    }
 
     pub fn set_thread_archived(
         &mut self,

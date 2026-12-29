@@ -8,7 +8,7 @@ use std::{
     io::{self, IsTerminal, Read},
     os::unix::ffi::OsStrExt,
     process::{Command, Stdio},
-    sync::mpsc,
+    sync::{Arc, OnceLock, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -26,19 +26,38 @@ const OF_SHELL: [&str; 4] = ["_", "SHLVL", "PWD", "OLDPWD"];
 
 type Variables = Vec<(OsString, OsString)>;
 
+/// Is set once the environment is the one for the programs that Aigent starts. Whoever starts one waits
+/// for it on a background thread, which takes [`LIMIT`] at most.
+pub(crate) type Known = Arc<OnceLock<()>>;
+
 /// Takes the environment over in the background. A start from a terminal has it already. When it
 /// cannot be had, the environment stays as it is, and the log says why.
-pub(crate) fn load(cx: &mut App) {
+pub(crate) fn load(cx: &mut App) -> Known {
     if io::stdin().is_terminal() {
-        return;
+        return Known::new(OnceLock::from(()));
     }
     let Some(shell) = env::var_os("SHELL") else {
         tracing::warn!("SHELL is not set, the environment stays that of the system");
-        return;
+        return Known::new(OnceLock::from(()));
     };
+    load_from(shell, LIMIT, cx)
+}
+
+fn load_from(shell: OsString, limit: Duration, cx: &mut App) -> Known {
+    let known = Known::default();
     let started = Instant::now();
-    let reading = cx.background_spawn(async move { read(&shell, LIMIT) });
-    cx.spawn(async move |_| match reading.await {
+    let reading = cx.background_spawn(async move { read(&shell, limit) });
+    let setting = known.clone();
+    cx.spawn(async move |_| {
+        take_over(reading.await, started);
+        setting.get_or_init(|| ());
+    })
+    .detach();
+    known
+}
+
+fn take_over(read: io::Result<Variables>, started: Instant) {
+    match read {
         Ok(variables) => {
             let changed = apply(variables);
             let elapsed_ms = started.elapsed().as_millis();
@@ -49,8 +68,7 @@ pub(crate) fn load(cx: &mut App) {
             error = &error as &dyn Error,
             "the login shell gave no environment, it stays that of the system"
         ),
-    })
-    .detach();
+    }
 }
 
 /// Runs the login shell and reads what it hands to the programs it starts.
@@ -121,6 +139,8 @@ fn apply(variables: Variables) -> usize {
 mod tests {
     use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
 
+    use gpui_kit::TestAppContext;
+
     use super::*;
 
     /// A shell that does what a profile could, and then what it was asked for.
@@ -147,6 +167,23 @@ mod tests {
         assert_eq!(value(&variables, "LINES_OF").unwrap(), "a\nB=c");
         assert_eq!(value(&variables, "NOT"), None);
         assert_eq!(value(&variables, "B"), None);
+    }
+
+    /// A program that waits for the environment starts also when there is none.
+    #[gpui_kit::test]
+    fn the_environment_is_known_once_the_shell_has_ended(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        for (number, profile) in ["export AIGENT_TEST_SHELL=1", "exit 3"]
+            .into_iter()
+            .enumerate()
+        {
+            let shell = shell(&folder, profile).into_os_string();
+            let known = cx.update(|cx| load_from(shell, LIMIT, cx));
+            assert_eq!(known.get(), None, "{number}");
+            cx.run_until_parked();
+            assert_eq!(known.get(), Some(&()), "{number}");
+        }
+        assert_eq!(env::var("AIGENT_TEST_SHELL").unwrap(), "1");
     }
 
     #[test]

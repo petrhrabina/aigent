@@ -3,7 +3,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use domain::{BackendError, Result, Workspace, WorkspaceId};
+use domain::{BackendError, Result, ThreadStatus, Workspace, WorkspaceId};
 use gpui_kit::{Context, PathPromptOptions, Task};
 
 use crate::data::{Leaving, Loadable, Panel, View};
@@ -183,13 +183,30 @@ impl AppState {
         )
     }
 
-    /// Takes the workspace out of the list. Its folder stays, so only unsaved files are asked about.
+    /// Takes the workspace out of the list. Its folder and its threads stay on the disk, so only unsaved
+    /// files are asked about. While Claude works in it, it is refused: the answer would be cut off.
     pub fn remove_workspace(
         &mut self,
         workspace: WorkspaceId,
         cx: &mut Context<Self>,
     ) {
         self.note("remove workspace", &workspace);
+        let mut busy = self.busy_threads(Some(&workspace));
+        // What runs in the background, such as a server, is given up with the workspace.
+        busy.retain(|it| {
+            matches!(it.status, ThreadStatus::Working | ThreadStatus::Waiting)
+        });
+        if !busy.is_empty() {
+            let threads = match busy.len() {
+                1 => "a thread".to_string(),
+                count => format!("{count} threads"),
+            };
+            let error = BackendError::refused(format!(
+                "Claude works in {threads} of the workspace, stop it first"
+            ));
+            self.report("The workspace was not removed", &error, cx);
+            return;
+        }
         self.leave(Leaving::RemovedWorkspace(workspace), cx);
     }
 
@@ -207,7 +224,8 @@ impl AppState {
                 this.show(
                     NoticeLevel::Success,
                     "The workspace was removed",
-                    "Its folder stays on the disk as it was.".into(),
+                    "Its folder and its threads stay on the disk as they were."
+                        .into(),
                     cx,
                 );
             },

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use domain::{Backend, Item, Result, ThreadDetail, ThreadId, ThreadStatus};
+use domain::{Backend, Item, Result, ThreadDetail, ThreadId};
 use gpui_kit::{AppContext, Context, EventEmitter};
 
 use crate::data::Loadable;
@@ -112,20 +112,16 @@ impl AppState {
 
     fn set_thread(&mut self, result: Result<ThreadDetail>, cx: &mut Context<Self>) {
         if let Ok(detail) = &result {
-            self.update_listed_thread(&detail.thread, cx);
+            self.put_thread(&detail.thread);
         }
         self.data.thread = self.loadable("thread", result, cx);
         self.follow_on(cx);
     }
 
-    /// The threads of `mock_backend` go on without telling, so a working one is read again and again.
-    /// The real one says `ThreadChanged`.
+    /// What has changed during the read is read once more.
     fn follow_on(&mut self, cx: &mut Context<Self>) {
-        let detail = self.data.thread.ready();
-        let is_working =
-            detail.is_some_and(|it| it.thread.status == ThreadStatus::Working);
         self.chat_ticker = None;
-        if is_working || self.is_thread_stale {
+        if self.is_thread_stale {
             self.follow_thread(cx);
         }
     }

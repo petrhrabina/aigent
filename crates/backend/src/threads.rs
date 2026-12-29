@@ -1,0 +1,784 @@
+//! The threads: conversations of Claude Code, of which this has the state, the transcript and the
+//! running Claude of those that are open. The text of a message is in no log.
+//!
+//! Every method may wait for Claude, but `watch` and `busy`, which the thread of the window calls.
+
+mod keeper;
+mod talk;
+
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::{Arc, Weak};
+use std::thread;
+use std::time::{Duration, SystemTime};
+
+use claude_agent::{
+    Conversation, Error, Event, Events, Message, Options, Page, PermissionMode,
+    SystemPrompt,
+};
+use crossbeam_channel::Sender;
+use domain::{
+    BackendError, BackendEvent, ClaudeState, ErrorKind, EventSender, Listing,
+    Profile, Result, Thread, ThreadDetail, ThreadId, ThreadStatus, WorkspaceId,
+    checked_name,
+};
+use futures::executor::block_on_stream;
+use futures::future::try_join_all;
+use parking_lot::Mutex;
+use serde_json::json;
+use store::{Store, ThreadMeta};
+use uuid::Uuid;
+
+use crate::claude::{Account, ClaudeSettings, Fault, within};
+use crate::transcript::TranscriptReader;
+use talk::{NEW_THREAD, State, Talk};
+
+/// How long a list and a stored conversation may take, also a big one on a busy computer.
+const READING: Duration = Duration::from_secs(60);
+
+/// How long Claude Code may start. It starts the servers of the person's settings too.
+const OPENING: Duration = Duration::from_secs(60);
+
+/// How long the smaller calls may take.
+const CALL: Duration = Duration::from_secs(20);
+
+/// How long Claude may take to stop. Then it is closed, a stop has to work always.
+const STOPPING: Duration = Duration::from_secs(5);
+
+pub(crate) struct Threads {
+    shared: Arc<Shared>,
+}
+
+struct Shared {
+    account: Account,
+    store: Store,
+    events: EventSender,
+    /// All that the window was told about.
+    talks: Mutex<HashMap<ThreadId, Arc<Talk>>>,
+    /// The one in sight.
+    watched: Mutex<Option<ThreadId>>,
+    /// Wakes the keeper.
+    keeper: Sender<()>,
+    /// For the threads that must not keep it alive.
+    this: Weak<Shared>,
+}
+
+impl Threads {
+    /// Starts nothing of Claude yet.
+    pub fn new(
+        settings: ClaudeSettings,
+        store: Store,
+        events: EventSender,
+    ) -> Result<Self> {
+        let (keeper, woken) = crossbeam_channel::unbounded();
+        let shared = Arc::new_cyclic(|this| Shared {
+            account: Account::new(settings),
+            store,
+            events,
+            talks: Mutex::default(),
+            watched: Mutex::default(),
+            keeper,
+            this: this.clone(),
+        });
+        keeper::start(Arc::downgrade(&shared), woken).map_err(|error| {
+            BackendError::failed("The threads cannot be used", error)
+        })?;
+        Ok(Self { shared })
+    }
+
+    pub fn profile(&self) -> Profile {
+        self.shared.account.profile()
+    }
+
+    /// The threads of the workspace over the folder `cwd`, also those of the other worktrees of its
+    /// repository, the last used first.
+    pub fn list(
+        &self,
+        workspace: &WorkspaceId,
+        cwd: &Path,
+    ) -> Result<Listing<Thread>> {
+        let folder = cwd.to_path_buf();
+        let stored = self.shared.account.call(READING, move |claude| {
+            let conversations = claude.conversations(folder.clone());
+            async move { conversations.list(Page::default()).await }
+        });
+        let stored = stored.map_err(|it| it.told("The threads cannot be loaded"))?;
+        let metas = self.shared.store.thread_metas()?;
+        self.shared.take_over(workspace, cwd, &stored, metas);
+        let talks = self.shared.talks_of(workspace);
+        let mut threads: Vec<_> = talks
+            .iter()
+            .map(|it| it.state.lock().thread.clone())
+            .collect();
+        threads.sort_by_key(|it| Reverse(it.modified));
+        Ok(threads.into())
+    }
+
+    /// The conversation, read from the disk when nobody has opened it yet. Claude does not start.
+    pub fn detail(&self, id: &ThreadId) -> Result<ThreadDetail> {
+        let talk = self.shared.talk(id)?;
+        self.shared.read(&talk)?;
+        Ok(talk.state.lock().detail())
+    }
+
+    /// A new thread in the folder. One that nobody has written anything to is given again, so that they
+    /// do not pile up.
+    pub fn create(&self, workspace: &WorkspaceId, cwd: &Path) -> Thread {
+        for talk in self.shared.talks_of(workspace) {
+            let state = talk.state.lock();
+            if state.is_blank() && !state.thread.archived && state.thread.cwd == cwd
+            {
+                return state.thread.clone();
+            }
+        }
+        let now = SystemTime::now();
+        // Claude Code takes the id over, so the thread keeps it for ever.
+        let id = ThreadId::new(Uuid::new_v4().to_string());
+        let thread = Thread {
+            title: NEW_THREAD.to_string(),
+            created: now,
+            modified: now,
+            ..self.shared.blank(id, cwd)
+        };
+        self.shared.add(workspace, thread.clone(), true);
+        thread
+    }
+
+    pub fn rename(&self, id: &ThreadId, title: &str) -> Result<()> {
+        let title = checked_name(title, "A thread")?.to_string();
+        let talk = self.shared.talk(id)?;
+        if !talk.state.lock().is_new {
+            self.shared.store_title(id, &title)?;
+        }
+        self.shared.change(&talk, |state| {
+            state.title_to_give = state.is_new.then(|| title.clone());
+            state.thread.title = title;
+        });
+        Ok(())
+    }
+
+    /// Hides the thread, or takes it back. Its Claude is closed.
+    pub fn set_archived(&self, id: &ThreadId, is_archived: bool) -> Result<()> {
+        let talk = self.shared.talk(id)?;
+        let (is_new, is_blank, is_busy) = {
+            let state = talk.state.lock();
+            (state.is_new, state.is_blank(), state.is_busy())
+        };
+        if is_archived && is_busy {
+            return Err(BackendError::refused(
+                "Claude works in the thread, stop it first",
+            ));
+        }
+        if !is_new {
+            let conversation = id.to_string();
+            let done = self.shared.account.call(CALL, move |claude| {
+                let (conversations, id) =
+                    (claude.conversations(None), conversation.clone());
+                async move {
+                    match is_archived {
+                        true => conversations.archive(&id).await,
+                        false => conversations.unarchive(&id).await,
+                    }
+                }
+            });
+            done.map_err(|it| {
+                self.shared.gone_or(id, it, "The archive was not changed")
+            })?;
+        }
+        let session = self.shared.change(&talk, |state| {
+            state.thread.archived = is_archived;
+            is_archived.then(|| state.put_away()).flatten()
+        });
+        drop(session);
+        // There is nothing in it to be found by again.
+        if is_blank && is_archived {
+            self.shared.talks.lock().remove(id);
+        }
+        Ok(())
+    }
+
+    pub fn watch(&self, id: Option<&ThreadId>) {
+        *self.shared.watched.lock() = id.cloned();
+        self.shared.wake_keeper();
+    }
+
+    pub fn start(&self, id: &ThreadId) -> Result<()> {
+        let talk = self.shared.talk(id)?;
+        self.shared.open(&talk)
+    }
+
+    pub fn set_draft(&self, id: &ThreadId, text: &str) -> Result<()> {
+        let talk = self.shared.talk(id)?;
+        self.shared.change(&talk, |state| {
+            state.is_unsaved |= state.draft != text;
+            state.draft = text.to_string();
+        });
+        Ok(())
+    }
+
+    pub fn busy(&self) -> Vec<(WorkspaceId, Thread)> {
+        let talks: Vec<_> = self.shared.talks.lock().values().cloned().collect();
+        let busy = talks.iter().filter_map(|talk| {
+            let state = talk.state.lock();
+            state
+                .has_work()
+                .then(|| (state.workspace.clone(), state.thread.clone()))
+        });
+        busy.collect()
+    }
+
+    pub fn send(&self, id: &ThreadId, text: &str) -> Result<()> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(BackendError::refused("The message is empty"));
+        }
+        let talk = self.shared.talk(id)?;
+        self.shared.change(&talk, |state| {
+            if state.is_busy() {
+                return Err(BackendError::refused(
+                    "Claude is still answering, send the message when it has finished",
+                ));
+            }
+            state.is_cancelled = false;
+            state.sending = Some(text.to_string());
+            // It was kept while it was being written.
+            if state.draft.trim() == text {
+                state.draft.clear();
+            }
+            state.is_unsaved = true;
+            Ok(())
+        })?;
+        let sent = self.shared.deliver(&talk, text);
+        if sent.is_err() {
+            self.shared.change(&talk, State::not_sent);
+        }
+        sent
+    }
+
+    pub fn stop(&self, id: &ThreadId) -> Result<()> {
+        let talk = self.shared.talk(id)?;
+        let session = self.shared.change(&talk, |state| {
+            if !state.is_busy() {
+                return Err(BackendError::refused(
+                    "The thread has already finished",
+                ));
+            }
+            state.is_cancelled = state.sending.is_some();
+            Ok(state.session.clone().filter(|_| state.sending.is_none()))
+        })?;
+        let Some(session) = session else {
+            return Ok(());
+        };
+        let stopped = within(STOPPING, async move { session.interrupt().await });
+        if let Err(error) = stopped {
+            tracing::warn!(
+                thread = id.as_str(),
+                error = &error as &dyn std::error::Error,
+                "Claude did not stop, so it is closed"
+            );
+            let (returned, session) = self
+                .shared
+                .change(&talk, |state| (state.close(None), state.put_away()));
+            drop(session);
+            self.shared.give_back(&talk, returned);
+        }
+        Ok(())
+    }
+
+    pub fn answer(
+        &self,
+        id: &ThreadId,
+        request: &str,
+        is_allowed: bool,
+    ) -> Result<()> {
+        let talk = self.shared.talk(id)?;
+        self.shared.change(&talk, |state| {
+            let mut permissions = state.permissions.iter();
+            let index = permissions.position(|it| it.id.to_string() == request);
+            let Some(permission) = index.and_then(|it| state.permissions.remove(it))
+            else {
+                return Err(BackendError::refused(
+                    "Claude does not ask for it any more",
+                ));
+            };
+            match is_allowed {
+                true => permission.allow(),
+                false => permission.deny(talk::NOT_ALLOWED),
+            }
+            Ok(())
+        })
+    }
+
+    /// Ends every Claude of a workspace that was removed. The conversations stay on the disk, and what
+    /// was being written stays in the store for when the folder comes back.
+    pub fn forget(&self, workspace: &WorkspaceId) {
+        for talk in self.shared.talks_of(workspace) {
+            self.shared.talks.lock().remove(&talk.id);
+            let session = talk.state.lock().put_away();
+            drop(session);
+        }
+    }
+}
+
+impl Shared {
+    fn wake_keeper(&self) {
+        if self.keeper.send(()).is_err() {
+            tracing::error!("the thread that closes idle conversations has ended");
+        }
+    }
+
+    fn talk(&self, id: &ThreadId) -> Result<Arc<Talk>> {
+        let known = self.talks.lock().get(id).cloned();
+        known.ok_or_else(|| BackendError::not_found(format!("The thread {id}")))
+    }
+
+    fn talks_of(&self, workspace: &WorkspaceId) -> Vec<Arc<Talk>> {
+        let mut talks: Vec<_> = self.talks.lock().values().cloned().collect();
+        talks.retain(|it| it.state.lock().workspace == *workspace);
+        talks
+    }
+
+    fn add(
+        &self,
+        workspace: &WorkspaceId,
+        thread: Thread,
+        is_new: bool,
+    ) -> Arc<Talk> {
+        let talk = Arc::new(Talk::new(workspace.clone(), thread, is_new));
+        self.talks.lock().insert(talk.id.clone(), talk.clone());
+        talk
+    }
+
+    fn blank(&self, id: ThreadId, cwd: &Path) -> Thread {
+        Thread {
+            id,
+            profile: domain::ProfileId::new(crate::claude::PROFILE),
+            title: String::new(),
+            cwd: cwd.to_path_buf(),
+            project: None,
+            status: ThreadStatus::Idle,
+            created: SystemTime::UNIX_EPOCH,
+            modified: SystemTime::UNIX_EPOCH,
+            archived: false,
+            unread: false,
+        }
+    }
+
+    /// Changes the state of a thread and tells what has changed by it. The only way to change one that
+    /// the window knows.
+    fn change<T>(&self, talk: &Talk, change: impl FnOnce(&mut State) -> T) -> T {
+        let is_watched = self.watched.lock().as_ref() == Some(&talk.id);
+        let mut state = talk.state.lock();
+        let before = state.thread.clone();
+        let had_work = state.has_work();
+        let result = change(&mut state);
+
+        state.thread.status = state.status();
+        let is_over = |it| matches!(it, ThreadStatus::Idle | ThreadStatus::Failed);
+        if !is_over(before.status) && is_over(state.thread.status) && !is_watched {
+            state.thread.unread = true;
+            state.is_unsaved = true;
+        }
+        // Sent under the lock, so that they come in the order of the changes.
+        self.events.send(&BackendEvent::ThreadChanged {
+            thread: talk.id.clone(),
+        });
+        if state.thread != before {
+            self.events.send(&BackendEvent::ThreadListed {
+                workspace: state.workspace.clone(),
+                thread: state.thread.clone(),
+                was: before.status,
+            });
+        }
+        let is_unsaved = std::mem::take(&mut state.is_unsaved);
+        let may_rest = had_work && !state.has_work();
+        drop(state);
+
+        if is_unsaved {
+            self.save(talk);
+        }
+        if may_rest {
+            self.wake_keeper();
+        }
+        result
+    }
+
+    fn save(&self, talk: &Talk) {
+        let _saving = talk.saving.lock();
+        let meta = talk.state.lock().meta();
+        if let Err(error) = self.store.set_thread_meta(&meta) {
+            tracing::error!(
+                thread = talk.id.as_str(),
+                error = &error as &dyn std::error::Error,
+                "the draft and the state of a thread are not saved"
+            );
+        }
+    }
+
+    /// Puts what is on the disk together with what is known of the threads that are open.
+    fn take_over(
+        &self,
+        workspace: &WorkspaceId,
+        cwd: &Path,
+        stored: &[Conversation],
+        metas: Vec<ThreadMeta>,
+    ) {
+        let mut metas: HashMap<_, _> = metas
+            .into_iter()
+            .map(|it| (it.thread.clone(), it))
+            .collect();
+        let mut found = HashSet::new();
+        for conversation in stored {
+            let id = ThreadId::new(&conversation.session_id);
+            found.insert(id.clone());
+            let known = self.talks.lock().get(&id).cloned();
+            let talk = known.unwrap_or_else(|| {
+                let cwd = conversation.cwd.as_deref().unwrap_or(cwd);
+                let mut thread = self.blank(id.clone(), cwd);
+                thread.title = NEW_THREAD.to_string();
+                let meta = metas.remove(&id);
+                thread.unread = meta.as_ref().is_some_and(|it| it.unread);
+                let talk = self.add(workspace, thread, false);
+                talk.state.lock().draft =
+                    meta.map(|it| it.draft).unwrap_or_default();
+                talk
+            });
+            let mut state = talk.state.lock();
+            // What Claude does now is known sooner here than on the disk.
+            if !state.is_busy() {
+                state.learn(conversation);
+            }
+        }
+
+        // What was written to a thread that has no conversation, never had one or lost it.
+        metas.retain(|id, it| {
+            let is_here = it.cwd == cwd || it.workspace.as_ref() == Some(workspace);
+            is_here && !found.contains(id) && !self.talks.lock().contains_key(id)
+        });
+        for (id, meta) in metas {
+            if meta.draft.is_empty() {
+                if let Err(error) = self.store.remove_thread_meta(&id) {
+                    tracing::warn!(
+                        error = &error as &dyn std::error::Error,
+                        "the record of a deleted thread stays"
+                    );
+                }
+                continue;
+            }
+            let time = meta.created.unwrap_or_else(SystemTime::now);
+            let mut thread = self.blank(id, &meta.cwd);
+            thread.title = NEW_THREAD.to_string();
+            (thread.created, thread.modified) = (time, time);
+            let talk = self.add(workspace, thread, true);
+            talk.state.lock().draft = meta.draft;
+        }
+
+        // Those that somebody has deleted meanwhile, such as Claude Code after a month.
+        self.talks.lock().retain(|id, talk| {
+            let state = talk.state.lock();
+            state.workspace != *workspace
+                || state.is_new
+                || state.session.is_some()
+                || state.is_busy()
+                || found.contains(id)
+        });
+    }
+
+    /// Reads the stored conversation, when it was not read yet.
+    fn read(&self, talk: &Talk) -> Result<()> {
+        let _reading = talk.reading.lock();
+        {
+            let mut state = talk.state.lock();
+            if state.reader.is_some() {
+                return Ok(());
+            }
+            if state.is_new {
+                state.reader = Some(TranscriptReader::default());
+                return Ok(());
+            }
+        }
+        let id = talk.id.to_string();
+        let read = self.account.call(READING, move |claude| {
+            let (conversations, id) = (claude.conversations(None), id.clone());
+            async move {
+                let messages = conversations.messages(&id, Page::default()).await?;
+                let agents = conversations.subagents(&id).await?;
+                let agents = agents.iter().map(|agent| {
+                    conversations.subagent_messages(&id, agent, Page::default())
+                });
+                Ok((messages, try_join_all(agents).await?))
+            }
+        });
+        let (messages, agents) = read.map_err(|it| {
+            self.gone_or(&talk.id, it, "The conversation cannot be read")
+        })?;
+        let reader = transcript(&messages, agents);
+        talk.state.lock().reader = Some(reader);
+        // Nobody may be looking at it any more.
+        self.wake_keeper();
+        Ok(())
+    }
+
+    /// Starts Claude for the thread, when it does not run.
+    fn open(&self, talk: &Arc<Talk>) -> Result<()> {
+        let _opening = talk.opening.lock();
+        if talk.state.lock().session.is_some() {
+            return Ok(());
+        }
+        self.change(talk, |state| state.claude = ClaudeState::Starting);
+        // First the history: once Claude runs, it writes to the same file.
+        let opened = self.read(talk).and_then(|()| self.open_session(talk));
+        if let Err(error) = &opened {
+            self.change(talk, |state| {
+                state.claude = ClaudeState::Failed(error.clone());
+            });
+        }
+        opened
+    }
+
+    fn open_session(&self, talk: &Arc<Talk>) -> Result<()> {
+        let (cwd, is_new) = {
+            let state = talk.state.lock();
+            (state.thread.cwd.clone(), state.is_new)
+        };
+        if !cwd.is_dir() {
+            return Err(BackendError::refused(format!(
+                "The folder {} is not on the disk, Claude has nowhere to work",
+                cwd.display()
+            )));
+        }
+        // A new one that has ended soon need not be on the disk, though it was started already.
+        let stored = self.stored(&talk.id);
+        let stored = stored.map_err(|it| it.told("Claude cannot start"))?;
+        if stored.is_none() && !is_new {
+            return Err(gone());
+        }
+        let id = talk.id.to_string();
+        let mut options = Options {
+            cwd: Some(cwd),
+            system_prompt: Some(SystemPrompt::ClaudeCode { append: None }),
+            include_partial_messages: true,
+            asks_permission: true,
+            // Not that of the settings, which can let Claude change files without a word.
+            permission_mode: Some(PermissionMode::Default),
+            ..Options::default()
+        };
+        options
+            .other
+            .insert("forwardSubagentText".into(), json!(true));
+        match stored {
+            Some(_) => options.resume = Some(id),
+            None => {
+                options.other.insert("sessionId".into(), json!(id));
+            }
+        }
+        let opened = self.account.call(OPENING, move |claude| {
+            let options = options.clone();
+            async move { claude.open(options).await }
+        });
+        let (session, events, _about) =
+            opened.map_err(|it| it.told("Claude cannot start"))?;
+        let number = self.change(talk, |state| {
+            state.session = Some(Arc::new(session));
+            state.session_number += 1;
+            state.is_used = false;
+            state.claude = ClaudeState::Ready;
+            state.session_number
+        });
+        // Each one has a thread that waits for what its Claude says, and ends with it.
+        let (shared, talk) = (self.this.clone(), Arc::downgrade(talk));
+        let listening = thread::Builder::new()
+            .name("a thread of Claude".into())
+            .spawn(move || listen(&shared, &talk, number, events));
+        listening.map_err(|error| {
+            BackendError::failed("Claude cannot be listened to", error)
+        })?;
+        // The user can be elsewhere already.
+        self.wake_keeper();
+        Ok(())
+    }
+
+    fn deliver(&self, talk: &Arc<Talk>, text: &str) -> Result<()> {
+        let mut is_repeated = false;
+        loop {
+            self.open(talk)?;
+            let _order = talk.order.lock();
+            let (session, is_cancelled) = {
+                let state = talk.state.lock();
+                (state.session.clone(), state.is_cancelled)
+            };
+            if is_cancelled {
+                return Err(BackendError::refused(
+                    "It was stopped before it was sent",
+                ));
+            }
+            let sent = match session {
+                Some(session) => {
+                    let text = text.to_string();
+                    within(CALL, async move { session.send(text).await })
+                }
+                None => Err(Error::Ended.into()),
+            };
+            let error = match sent {
+                Ok(id) => {
+                    let text = text.to_string();
+                    self.change(talk, |state| state.sent(id, text));
+                    return Ok(());
+                }
+                Err(error) => error,
+            };
+            // It has ended since the last message. Late, it could still take the message, so it is
+            // closed as well.
+            let session = self.change(talk, State::put_away);
+            drop(session);
+            if is_repeated || matches!(error, Fault::Late(_)) {
+                return Err(error.told("The message was not sent"));
+            }
+            is_repeated = true;
+        }
+    }
+
+    /// Hands over what Claude has said in the session with this number.
+    fn hear(&self, talk: &Talk, number: u64, event: Event) {
+        let is_end = matches!(event, Event::Message(Message::Result(_)));
+        if let Event::Closed(Some(error)) = &event {
+            tracing::warn!(thread = talk.id.as_str(), error, "Claude has ended");
+        }
+        {
+            let _order = talk.order.lock();
+            let returned = self.change(talk, |state| {
+                (state.session_number == number)
+                    .then(|| state.hear(event))
+                    .flatten()
+            });
+            self.give_back(talk, returned);
+        }
+        if is_end {
+            self.refresh(talk);
+        }
+    }
+
+    /// The text of a message that Claude has not taken goes back to the user.
+    fn give_back(&self, talk: &Talk, text: Option<String>) {
+        if let Some(text) = text {
+            let thread = talk.id.clone();
+            self.events
+                .send(&BackendEvent::MessageReturned { thread, text });
+        }
+    }
+
+    /// Claude Code names a conversation by itself, and only it knows how.
+    fn refresh(&self, talk: &Talk) {
+        let stored = match self.stored(&talk.id) {
+            Ok(Some(stored)) => stored,
+            Ok(None) => return,
+            Err(error) => {
+                tracing::warn!(
+                    thread = talk.id.as_str(),
+                    error = &error as &dyn std::error::Error,
+                    "the name of the thread is not known"
+                );
+                return;
+            }
+        };
+        let title = talk.state.lock().title_to_give.take();
+        if let Some(title) = &title
+            && let Err(error) = self.store_title(&talk.id, title)
+        {
+            tracing::error!(
+                thread = talk.id.as_str(),
+                error = &error as &dyn std::error::Error,
+                "the thread did not get its name"
+            );
+        }
+        self.change(talk, |state| {
+            // The time of the file is that of the last message, which is known here already.
+            let modified = state.thread.modified;
+            state.is_unsaved |= state.is_new;
+            state.learn(&stored);
+            state.thread.modified = modified;
+            if let Some(title) = title {
+                state.thread.title = title;
+            }
+        });
+    }
+
+    fn stored(
+        &self,
+        id: &ThreadId,
+    ) -> std::result::Result<Option<Conversation>, Fault> {
+        let id = id.to_string();
+        self.account.call(CALL, move |claude| {
+            let (conversations, id) = (claude.conversations(None), id.clone());
+            async move { conversations.get(&id).await }
+        })
+    }
+
+    fn store_title(&self, id: &ThreadId, title: &str) -> Result<()> {
+        let (conversation, title) = (id.to_string(), title.to_string());
+        let done = self.account.call(CALL, move |claude| {
+            let conversations = claude.conversations(None);
+            let (id, title) = (conversation.clone(), title.clone());
+            async move { conversations.rename(&id, &title).await }
+        });
+        done.map_err(|it| self.gone_or(id, it, "The thread was not renamed"))
+    }
+
+    /// The error of a call over a stored conversation. Most often it fails because somebody has deleted
+    /// it, which the SDK says in many ways.
+    fn gone_or(&self, id: &ThreadId, fault: Fault, what: &str) -> BackendError {
+        let is_refused = matches!(fault, Fault::Claude(Error::Refused(_)));
+        if is_refused && matches!(self.stored(id), Ok(None)) {
+            return gone();
+        }
+        fault.told(what)
+    }
+}
+
+fn gone() -> BackendError {
+    BackendError::new(
+        ErrorKind::NotFound,
+        "The conversation is no longer on the disk. Start a new thread",
+    )
+}
+
+/// Runs on a thread of its own until the session or the backend ends.
+fn listen(shared: &Weak<Shared>, talk: &Weak<Talk>, number: u64, events: Events) {
+    for event in block_on_stream(events) {
+        let (Some(shared), Some(talk)) = (shared.upgrade(), talk.upgrade()) else {
+            return;
+        };
+        shared.hear(&talk, number, event);
+    }
+}
+
+/// The transcript of a stored conversation and of its subagents.
+fn transcript(
+    messages: &[Message],
+    mut agents: Vec<Vec<Message>>,
+) -> TranscriptReader {
+    let mut reader = TranscriptReader::stored(messages);
+    // The place of one inside of another is known only after that one, and they come in no order.
+    loop {
+        let before = agents.len();
+        agents.retain(|agent| {
+            let has_place = reader.place_of_subagent(agent).is_some();
+            if has_place {
+                reader.read_subagent(agent);
+            }
+            !has_place
+        });
+        if agents.is_empty() || agents.len() == before {
+            break;
+        }
+    }
+    if !agents.is_empty() {
+        // Claude Code uses them for its own work too, such as for a compaction.
+        tracing::debug!(
+            count = agents.len(),
+            "subagents without a call are left out"
+        );
+    }
+    reader
+}

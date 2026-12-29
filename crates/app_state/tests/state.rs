@@ -68,6 +68,14 @@ impl Test {
         self.act(cx, |state, cx| state.select_workspace(workspace, cx));
     }
 
+    /// Stops the threads of the mock world, a workspace where Claude works cannot be removed.
+    fn stop_threads(&self, cx: &mut TestAppContext) {
+        for (_, thread) in self.backend.busy_threads() {
+            self.backend.stop_thread(&thread.id).unwrap();
+        }
+        cx.run_until_parked();
+    }
+
     fn project(&self, name: &str, cx: &TestAppContext) -> ProjectId {
         self.read(cx, |state| {
             let project = state.projects.items().iter().find(|it| it.name == name);
@@ -263,7 +271,9 @@ fn answer_is_read_until_it_ends_and_a_failure_is_written(cx: &mut TestAppContext
     pass(cx);
     assert_eq!(status(cx), ThreadStatus::Idle);
     // It finished before the user's eyes, so it has no mark.
-    assert!(test.read(cx, |state| state.unseen.is_empty()));
+    assert!(test.read(cx, |state| {
+        state.threads.items().iter().all(|it| !it.unread)
+    }));
     test.capture.expect_errors(&[]);
 
     send("Now fail", cx);
@@ -703,6 +713,7 @@ fn another_workspace_waits_for_the_answer(cx: &mut TestAppContext) {
     assert_eq!(test.read(cx, |state| state.tab), Some(0));
 
     // Removing another one closes nothing, removing this one does.
+    test.stop_threads(cx);
     let remove = |index: usize, cx: &mut TestAppContext| {
         let id = test.read(cx, |state| state.workspaces.items()[index].id.clone());
         test.act(cx, |state, cx| state.remove_workspace(id, cx));
@@ -808,7 +819,7 @@ fn thread_that_finished_unseen_is_marked_until_it_is_opened(
         idle.unwrap().id.clone()
     });
     let is_unseen = |id: &ThreadId, cx: &TestAppContext| {
-        test.read(cx, |state| state.unseen.contains(id))
+        test.read(cx, |state| state.find_thread(id).unwrap().unread)
     };
 
     let sent = thread.clone();
@@ -1043,6 +1054,7 @@ fn workspaces_are_added_renamed_moved_and_removed(cx: &mut TestAppContext) {
         "aigent* builders phpilot zed-fork gpui"
     );
     test.act(cx, |state, cx| state.open_file("README.md".into(), cx));
+    test.stop_threads(cx);
     for _ in 0..5 {
         let id = test.read(cx, |state| state.workspace.clone().unwrap().id);
         test.act(cx, |state, cx| state.remove_workspace(id, cx));
@@ -1054,6 +1066,30 @@ fn workspaces_are_added_renamed_moved_and_removed(cx: &mut TestAppContext) {
     // The mock world has a workspace whose threads fail on the first load.
     test.capture
         .expect_errors(&["The threads cannot be loaded"]);
+}
+
+#[gpui_kit::test]
+fn a_workspace_where_claude_works_is_not_removed(cx: &mut TestAppContext) {
+    let test = start("state-remove-busy", cx);
+    let id = test.read(cx, |state| state.workspace.clone().unwrap().id);
+    let busy = |cx: &TestAppContext| {
+        test.read(cx, |state| state.busy_threads(Some(&id)).len())
+    };
+    assert_ne!(busy(cx), 0);
+    let remove = |cx: &mut TestAppContext| {
+        let id = id.clone();
+        test.act(cx, |state, cx| state.remove_workspace(id, cx));
+    };
+    remove(cx);
+    assert!(workspaces(&test, cx).starts_with("aigent*"));
+    assert_ne!(busy(cx), 0, "nothing was stopped by it");
+
+    test.stop_threads(cx);
+    assert_eq!(busy(cx), 0);
+    remove(cx);
+    assert!(!workspaces(&test, cx).contains("aigent"));
+    // It is a word to the user and no fault of the application.
+    test.capture.expect_errors(&[]);
 }
 
 const LAYOUT: &str = "layout";

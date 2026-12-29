@@ -1,7 +1,7 @@
 //! The start of Aigent: turns the log on, opens the database and then the window.
 //!
-//! The window waits only for the database. The environment of the login shell comes later, whoever
-//! starts a program needs it, and nothing does yet.
+//! The window waits only for the database. The environment of the login shell comes later, and Claude
+//! Code, the first program that needs it, waits for it.
 
 mod crash;
 mod environment;
@@ -11,9 +11,10 @@ mod quit;
 use std::{env, error::Error, io, sync::Arc};
 
 use app_state::{AppState, Layout};
-use backend::LocalBackend;
+use backend::{ClaudeSettings, LocalBackend};
 use diagnostics::Diagnostics;
 use domain::{Backend, BackendError};
+use environment::Known;
 use gpui_kit::*;
 use paths::Directory;
 use serde_json::json;
@@ -43,8 +44,8 @@ pub fn run() {
         match log {
             Ok(diagnostics) => {
                 println!("Log: {}", diagnostics.run_file().display());
-                environment::load(cx);
-                start(diagnostics, cx);
+                let environment = environment::load(cx);
+                start(diagnostics, environment, cx);
             }
             // Without the log the errors would be lost, so nothing else starts.
             Err(error) => {
@@ -66,8 +67,8 @@ fn start_log() -> io::Result<Diagnostics> {
 }
 
 /// Opens the database in the background, and the window once it is open.
-fn start(diagnostics: Diagnostics, cx: &mut App) {
-    let opening = cx.background_spawn(async { open_backend() });
+fn start(diagnostics: Diagnostics, environment: Known, cx: &mut App) {
+    let opening = cx.background_spawn(async { open_backend(environment) });
     cx.spawn(async move |cx| {
         let opened = opening.await;
         cx.update(|cx| match opened {
@@ -86,11 +87,15 @@ fn start(diagnostics: Diagnostics, cx: &mut App) {
     .detach();
 }
 
-fn open_backend() -> domain::Result<(Arc<dyn Backend>, Layout)> {
+fn open_backend(environment: Known) -> domain::Result<(Arc<dyn Backend>, Layout)> {
     let path = Directory::database_path().map_err(|error| {
         BackendError::failed("The home folder of Aigent cannot be used", error)
     })?;
     let backend = LocalBackend::new(Store::open(&path)?);
+    let backend = backend.with_claude(ClaudeSettings {
+        environment,
+        ..ClaudeSettings::default()
+    })?;
     let layout = Layout::load(&backend);
     Ok((Arc::new(backend), layout))
 }
@@ -109,8 +114,8 @@ fn open(
     cx.on_app_quit({
         let state = state.clone();
         move |cx| {
-            // The window can be closed within the pause before its layout is saved.
-            let saved = state.update(cx, AppState::save_layout);
+            // The window can be closed within the pause before its layout or a draft is saved.
+            let saved = state.update(cx, AppState::save_waiting);
             let diagnostics = diagnostics.clone();
             async move {
                 saved.await;

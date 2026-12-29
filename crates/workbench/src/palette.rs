@@ -340,7 +340,8 @@ impl Palette {
         self.empty = "No command matches";
     }
 
-    /// First the open ones, then the archived ones, in both the last used first.
+    /// Those of the workspace, first the open ones, then the archived ones, and after them those of the
+    /// other workspaces. In each group the last used is the first.
     fn threads(&mut self, state: &AppState, words: &Words, cx: &App) {
         self.empty = match &state.threads {
             Loadable::Loading => "Loading…",
@@ -371,6 +372,22 @@ impl Palette {
                     )
                 })
             });
+            self.group(label, threads.collect::<Vec<_>>());
+        }
+        for (workspace, threads) in &state.threads_elsewhere {
+            let threads = threads.iter().filter(|it| words.are_in(&it.title));
+            let threads = threads.map(|thread| {
+                let label = match thread.archived {
+                    true => format!("{}  ·  archived", thread.title),
+                    false => thread.title.clone(),
+                };
+                let (workspace, id) = (workspace.clone(), thread.id.clone());
+                let icon = ui::thread_icon(thread.status, cx);
+                item(label, icon, move |state, cx| {
+                    state.open_thread_in(workspace.clone(), id.clone(), cx);
+                })
+            });
+            let label = format!("Threads in {}", workspace.name);
             self.group(label, threads.collect::<Vec<_>>());
         }
     }

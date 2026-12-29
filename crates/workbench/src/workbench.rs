@@ -87,6 +87,8 @@ pub struct Workbench {
     focus_before: Option<FocusHandle>,
     /// The wait of the palette for the next letter, a new one takes its place and that ends it.
     palette_search: Option<Task<()>>,
+    /// The palette is in the mode of threads.
+    has_threads: bool,
     /// The question that is shown, and its dialog.
     question: Option<(Question, DialogId)>,
     /// The scroll of the tabs of threads in the status bar.
@@ -146,6 +148,7 @@ impl Workbench {
             palette: None,
             focus_before: None,
             palette_search: None,
+            has_threads: false,
             question: None,
             thread_scroll: ScrollHandle::new(),
             revealed: (None, 0),
@@ -170,12 +173,14 @@ impl Workbench {
             palette.focus(window, cx);
         });
         self.palette = Some(palette);
+        self.palette_threads(prefix, cx);
         cx.notify();
     }
 
     fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.take().is_some() {
             self.palette_search = None;
+            self.has_threads = false;
             // The results of the search for files belonged to the palette alone.
             self.state.update(cx, |state, cx| {
                 if !state.file_query.is_empty() {
@@ -193,6 +198,7 @@ impl Workbench {
     /// for the next letter.
     fn palette_changed(&mut self, query: &str, cx: &mut Context<Self>) {
         let (mode, _) = Mode::of(query, self.state.read(cx));
+        self.palette_threads(query, cx);
         self.palette_search = matches!(mode, Mode::Files | Mode::Text).then(|| {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(SEARCH_DELAY).await;
@@ -200,6 +206,17 @@ impl Workbench {
             })
         });
         cx.notify();
+    }
+
+    /// The threads of the other workspaces are read when the mode with them begins.
+    fn palette_threads(&mut self, query: &str, cx: &mut Context<Self>) {
+        let (mode, _) = Mode::of(query, self.state.read(cx));
+        let had_threads =
+            std::mem::replace(&mut self.has_threads, mode == Mode::Threads);
+        if self.has_threads && !had_threads {
+            self.state
+                .update(cx, |state, cx| state.load_threads_elsewhere(cx));
+        }
     }
 
     fn palette_search(&mut self, cx: &mut Context<Self>) {

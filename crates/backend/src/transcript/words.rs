@@ -90,6 +90,29 @@ pub(super) fn without_reminders(text: &str) -> String {
     left.trim_end().to_string()
 }
 
+/// An error of the API with what the user can do about it, when that is known. `kind` is the one that
+/// Claude Code gives it, a stored conversation has only the text.
+pub(super) fn with_advice(text: String, kind: Option<&str>) -> String {
+    let is_login = matches!(
+        kind,
+        Some("authentication_failed" | "oauth_org_not_allowed")
+    ) || text.contains("/login");
+    let is_network = ["Unable to connect", "Connection error"]
+        .iter()
+        .any(|it| text.contains(it));
+    let advice = match (is_login, is_network) {
+        (true, _) => {
+            "Run `claude` in a terminal, log in with `/login`, and send the message again."
+        }
+        (_, true) => "Check the network and send the message again.",
+        _ => return text,
+    };
+    match text.trim() {
+        "" => advice.to_string(),
+        text => format!("{text}\n{advice}"),
+    }
+}
+
 /// A picture or a document that the window does not show yet.
 pub(super) fn placeholder(block: &Value) -> String {
     format!("[{}]", block["type"].as_str().unwrap_or("unknown"))
@@ -148,6 +171,24 @@ mod tests {
         ] {
             assert_eq!(meaning(text), expected, "{text}");
         }
+    }
+
+    #[test]
+    fn an_error_says_what_to_do_when_it_is_known() {
+        let advised = |text: &str, kind| with_advice(text.to_string(), kind);
+        for (text, kind) in [
+            ("Invalid API key", Some("authentication_failed")),
+            ("Not logged in · Please run /login", None),
+        ] {
+            let advised = advised(text, kind);
+            assert!(advised.starts_with(text), "{advised}");
+            assert!(advised.contains("`claude` in a terminal"), "{advised}");
+        }
+        let network = "API Error: Unable to connect to API (ConnectionRefused)";
+        assert!(advised(network, Some("unknown")).contains("Check the network"));
+        assert_eq!(advised("Overloaded", Some("overloaded")), "Overloaded");
+        // Nothing was said, such as a placeholder of Claude Code.
+        assert_eq!(advised("", None), "");
     }
 
     #[test]

@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use domain::{
-    BackendError, ChatOptions, ContextUse, Item, ItemContent, ItemId, Mode, Outcome,
-    Result, ThreadStatus, ToolState, ToolUse,
+    BackendError, ChatOptions, ClaudeState, ContextUse, Item, ItemContent, ItemId,
+    Mode, Outcome, Result, ThreadStatus, ToolState, ToolUse,
 };
 
 use crate::conversation::{self, Step};
@@ -257,11 +257,18 @@ impl Chat {
         Ok(())
     }
 
-    pub fn answer(&mut self, is_allowed: bool, clock: Clock) -> Result<()> {
+    pub fn answer(
+        &mut self,
+        request: &str,
+        is_allowed: bool,
+        clock: Clock,
+    ) -> Result<()> {
         let mode = self.options.mode;
+        let is_asked = request == self.request_id();
         let Some((turn, mut tool)) = self
             .turn
             .as_mut()
+            .filter(|_| is_asked)
             .and_then(|turn| turn.asks(mode).cloned().map(|tool| (turn, tool)))
         else {
             return Err(BackendError::refused(
@@ -279,6 +286,11 @@ impl Chat {
         tool.state = ToolState::Failed;
         self.add(ItemContent::Tool(tool), clock.time(clock.now));
         Ok(())
+    }
+
+    /// A step can ask only once, so its place in the conversation is enough.
+    fn request_id(&self) -> String {
+        format!("request-{}", self.done.len())
     }
 
     pub(crate) fn set_options(&mut self, options: ChatOptions, clock: Clock) {
@@ -341,13 +353,13 @@ impl Chat {
                 max: CONTEXT_MAX,
             },
             request: asked.map(|tool| domain::PermissionRequest {
-                command: match tool.name.as_str() {
-                    "Bash" => tool.input.clone(),
-                    name => format!("{name} {}", tool.input),
-                },
+                id: self.request_id(),
+                tool: tool.name.clone(),
+                input: tool.input.clone(),
                 cwd: cwd.to_path_buf(),
             }),
             queue: self.queue.clone(),
+            claude: ClaudeState::Ready,
         }
     }
 }

@@ -28,8 +28,9 @@ pub use document::{
 pub use error::{BackendError, ErrorKind, Result};
 pub use event::{BackendEvent, EventSender};
 pub use thread::{
-    Chat, ChatOptions, ContextUse, Effort, Mode, Model, PermissionRequest, Place,
-    Thread, ThreadDetail, ThreadStatus, main_thread, place,
+    Chat, ChatOptions, ClaudeState, ContextUse, Effort, Mode, Model,
+    PermissionRequest, Place, Thread, ThreadDetail, ThreadStatus, main_thread,
+    place,
 };
 pub use transcript::{
     Item, ItemContent, Outcome, Subagent, ToolState, ToolUse, TurnEnd,
