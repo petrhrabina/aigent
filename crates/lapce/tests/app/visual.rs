@@ -76,8 +76,7 @@ fn start(fixture: Fixture, scene: &str, (theme, suffix): Theme) -> Lapce {
         .at_the_same_place(&format!("{scene}-{suffix}"))
         .settings(&format!(
             "[core]\ncolor-theme = \"{theme}\"\n\
-             [ui]\nfont-family = \"DejaVu Sans\"\n\
-             [editor]\nfont-family = \"DejaVu Sans Mono\"\n"
+             [ui]\nfont-family = \"DejaVu Sans\"\n"
         ));
     let lapce = Lapce::start(fixture);
     lapce.with_app(|_| {

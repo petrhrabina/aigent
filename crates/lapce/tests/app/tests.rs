@@ -10635,7 +10635,7 @@ fn settings_controls_keep_their_widths_where_they_fit() {
     assert!(w >= 400.0, "the list is at its 400 px cap: {w}");
     let input = nodes
         .iter()
-        .find(|node| node.starts_with("TextInput value=\"monospace\""))
+        .find(|node| node.starts_with("TextInput value=\"Fira Code\""))
         .and_then(|node| bounds(node))
         .expect("the editor font family input");
     assert!(

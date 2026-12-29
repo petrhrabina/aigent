@@ -4097,22 +4097,32 @@ pub(crate) fn register_vendored_fonts() {
     {
         use floem::text::FONT_CONTEXT;
 
-        const FONT_DEJAVU_SANS_REGULAR: &[u8] = include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../extra/fonts/DejaVu/DejaVuSans.ttf"
-        ));
-        const FONT_DEJAVU_SANS_MONO_REGULAR: &[u8] = include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../extra/fonts/DejaVu/DejaVuSansMono.ttf"
-        ));
+        // Fira Code is the default font of the editor and the terminal. It has no italic.
+        const FONTS: [&[u8]; 4] = [
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../extra/fonts/FiraCode/FiraCode-Regular.ttf"
+            )),
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../extra/fonts/FiraCode/FiraCode-Bold.ttf"
+            )),
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../extra/fonts/DejaVu/DejaVuSans.ttf"
+            )),
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../extra/fonts/DejaVu/DejaVuSansMono.ttf"
+            )),
+        ];
 
         let mut font_cx = FONT_CONTEXT.lock();
-        font_cx
-            .collection
-            .register_fonts(FONT_DEJAVU_SANS_REGULAR.to_vec().into(), None);
-        font_cx
-            .collection
-            .register_fonts(FONT_DEJAVU_SANS_MONO_REGULAR.to_vec().into(), None);
+        for font in FONTS {
+            font_cx
+                .collection
+                .register_fonts(font.to_vec().into(), None);
+        }
     }
 }
 
@@ -4625,4 +4635,22 @@ fn tab_secondary_click(
             })
         });
     Window::current().show_context_menu(menu, None);
+}
+
+#[cfg(all(test, feature = "vendored-fonts"))]
+mod font_tests {
+    use floem::text::FONT_CONTEXT;
+
+    use super::register_vendored_fonts;
+
+    /// On a system without it another font would take its place, and nothing would tell.
+    #[test]
+    fn aigent_brings_the_default_font_of_the_editor() {
+        register_vendored_fonts();
+        let settings: toml::Table =
+            toml::from_str(include_str!("../../../defaults/settings.toml")).unwrap();
+        let family = settings["editor"]["font-family"].as_str().unwrap();
+        let known = FONT_CONTEXT.lock().collection.family_id(family);
+        assert!(known.is_some(), "{family}");
+    }
 }
