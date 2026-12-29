@@ -69,6 +69,8 @@ pub struct AppState {
     known_diagnostics: KnownDiagnostics,
     /// Waiting for saves before files are closed.
     leaving: Option<Task<()>>,
+    /// The threads that the user has agreed to end, so that they are not asked about again.
+    given_up: HashSet<ThreadId>,
     /// A move back or forward is under way, so the change of the place is not kept in the history.
     is_travelling: bool,
     /// The layout that was saved last or waits for it.
@@ -132,6 +134,7 @@ impl AppState {
             known_problems: HashSet::new(),
             known_diagnostics: KnownDiagnostics::default(),
             leaving: None,
+            given_up: HashSet::new(),
             is_travelling: false,
             kept_layout: layout,
             saving_layout: None,

@@ -182,11 +182,13 @@ pub(crate) enum Leaving {
     Window,
 }
 
-/// Texts would be lost, so the user is asked first.
+/// Texts or the work of Claude would be lost, so the user is asked first.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Question {
     /// The paths of the files.
     pub files: Vec<String>,
+    /// The threads whose Claude would end in the middle of something.
+    pub threads: Vec<Thread>,
     pub(crate) leaving: Leaving,
     /// The numbers of the texts that the answer is about.
     pub(crate) asked: Vec<(EditorTab, u64)>,

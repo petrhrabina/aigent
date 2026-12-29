@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use document::{Document, DocumentState, NotSaved};
-use domain::{BackendError, Result};
+use domain::{BackendError, Result, Thread};
 use futures::future::join_all;
 use gpui_kit::{AppContext, Context, Entity, Task};
 
@@ -13,7 +13,7 @@ use crate::data::{
 use crate::loading::observe;
 use crate::{AppState, NoticeLevel, update};
 
-/// The files of the window are safe, so it can be closed.
+/// Nothing of the window would be lost any more, so it can be closed.
 #[derive(Clone, Copy, Debug)]
 pub struct CloseWindow;
 
@@ -246,15 +246,16 @@ impl AppState {
     pub fn close_window(&mut self, cx: &mut Context<Self>) -> bool {
         self.note("close window", "");
         let is_safe = self.at_risk(&Leaving::Window, cx).is_empty()
-            && self.saving(&Leaving::Window, cx).is_empty();
+            && self.saving(&Leaving::Window, cx).is_empty()
+            && self.ended_by(&Leaving::Window).is_empty();
         if !is_safe {
             self.leave(Leaving::Window, cx);
         }
         is_safe
     }
 
-    /// Does what closes files, once none of their texts would be lost by it: a save under way ends
-    /// first, and the user is asked about the unsaved ones.
+    /// Does what closes files or ends threads, once nothing would be lost by it: a save under way ends
+    /// first, and the user is asked about the unsaved files and about the threads where Claude works.
     pub(crate) fn leave(&mut self, leaving: Leaving, cx: &mut Context<Self>) {
         if self.data.question.is_some() || self.leaving.is_some() {
             tracing::debug!(?leaving, "another question waits for its answer");
@@ -273,13 +274,17 @@ impl AppState {
             return;
         }
         let asked = self.at_risk(&leaving, cx);
-        if asked.is_empty() {
+        let threads = self.ended_by(&leaving);
+        if asked.is_empty() && threads.is_empty() {
             return self.go(leaving, cx);
         }
         let files = asked.iter().map(|(tab, _)| tab.path.clone()).collect();
-        self.note("asked about unsaved files", format!("{files:?}"));
+        // The names of the threads are private.
+        let detail = format!("{files:?}, {} threads", threads.len());
+        self.note("asked about what would be lost", detail);
         self.data.question = Some(Question {
             files,
+            threads,
             leaving,
             asked,
         });
@@ -291,14 +296,22 @@ impl AppState {
         let Some(question) = self.data.question.take() else {
             return;
         };
-        self.note("answer about unsaved files", format!("{answer:?}"));
-        let Question { leaving, asked, .. } = question;
+        self.note("answer about what would be lost", format!("{answer:?}"));
+        let Question {
+            leaving,
+            asked,
+            threads,
+            ..
+        } = question;
+        self.given_up.extend(threads.into_iter().map(|it| it.id));
         match answer {
-            Answer::Cancel => {}
+            Answer::Cancel => self.given_up.clear(),
             Answer::Discard => {
                 // What has become unsaved since was not on the list.
                 let now = self.at_risk(&leaving, cx);
-                match now.iter().all(|it| asked.contains(it)) {
+                let is_same = now.iter().all(|it| asked.contains(it))
+                    && self.ended_by(&leaving).is_empty();
+                match is_same {
                     true => self.go(leaving, cx),
                     false => self.leave(leaving, cx),
                 }
@@ -312,7 +325,10 @@ impl AppState {
                         this.leaving = None;
                         match failed {
                             // It stays open and the user sees why.
-                            Some(tab) => this.select(&tab, cx),
+                            Some(tab) => {
+                                this.given_up.clear();
+                                this.select(&tab, cx);
+                            }
                             None => this.leave(leaving, cx),
                         }
                     });
@@ -357,6 +373,21 @@ impl AppState {
         at_risk.collect()
     }
 
+    /// The threads whose Claude it ends in the middle of something, but for those the user has given up.
+    fn ended_by(&self, leaving: &Leaving) -> Vec<Thread> {
+        let mut threads = match leaving {
+            Leaving::Window => self.busy_threads(None),
+            Leaving::RemovedWorkspace(id) => self.busy_threads(Some(id)),
+            // Claude goes on when the window shows something else.
+            Leaving::Tab(_)
+            | Leaving::Workspace(_)
+            | Leaving::RemovedWorktree(_) => Vec::new(),
+        };
+        threads.retain(|it| !self.given_up.contains(&it.id));
+        threads.sort_by_key(|it| it.created);
+        threads
+    }
+
     /// The ends of the saves that are under way.
     fn saving(
         &self,
@@ -388,6 +419,7 @@ impl AppState {
                 cx.emit(CloseWindow);
             }
             Leaving::RemovedWorkspace(ref id) => {
+                self.given_up.clear();
                 let id = id.clone();
                 self.close_given_up(&leaving, cx);
                 self.forget_workspace(id, cx);

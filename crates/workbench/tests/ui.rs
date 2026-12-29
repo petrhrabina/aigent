@@ -959,10 +959,7 @@ fn workspaces_are_managed_from_the_switcher_and_the_palette(
     // Claude works in it, which would be lost.
     run("remove workspace", cx);
     assert!(names(cx).contains("builders"));
-    for (_, thread) in test.backend.busy_threads() {
-        test.backend.stop_thread(&thread.id).unwrap();
-    }
-    run("remove workspace", cx);
+    test.click("end-threads", cx);
     assert_eq!(names(cx), "aigent phpilot zed-fork gpui Shop");
     test.capture.expect_errors(&[]);
 }
