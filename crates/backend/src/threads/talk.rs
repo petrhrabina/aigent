@@ -163,7 +163,7 @@ impl State {
 
     /// Whether Claude is in the middle of a turn. A subagent in the background can ask for something after
     /// its end, then a message need not wait.
-    pub fn is_in_turn(&self) -> bool {
+    pub(crate) fn is_in_turn(&self) -> bool {
         self.is_working || self.sending.is_some()
     }
 
@@ -317,14 +317,14 @@ impl State {
         self.last_queued
     }
 
-    pub fn enqueue(&mut self, text: String) {
+    pub(crate) fn enqueue(&mut self, text: String) {
         let id = self.next_id();
         self.queue.push_back(Queued { id, text });
         self.is_unsaved = true;
     }
 
     /// The queue as it was at the end of the last run. It waits, the user need not remember it.
-    pub fn restore_queue(&mut self, texts: Vec<String>) {
+    pub(crate) fn restore_queue(&mut self, texts: Vec<String>) {
         for text in texts {
             self.enqueue(text);
         }
@@ -339,7 +339,7 @@ impl State {
         }
     }
 
-    pub fn place_in_queue(&self, id: u64) -> Option<usize> {
+    pub(crate) fn place_in_queue(&self, id: u64) -> Option<usize> {
         self.queue.iter().position(|it| it.id == id)
     }
 
@@ -353,7 +353,7 @@ impl State {
     }
 
     /// The message whose turn has come: Claude has finished and nothing holds the queue.
-    pub fn begin_next(&mut self) -> Option<String> {
+    pub(crate) fn begin_next(&mut self) -> Option<String> {
         if self.is_in_turn() || self.held.is_some() {
             return None;
         }
@@ -375,7 +375,7 @@ impl State {
     }
 
     /// Claude works in this mode now. It ends the one of plans by itself, for example.
-    pub fn mode_is(&mut self, mode: Mode) {
+    pub(crate) fn mode_is(&mut self, mode: Mode) {
         self.mode = Some(mode);
         // What was allowed until the end of this Claude is not allowed to the next one.
         if self.granted != Some(mode) && self.options.mode != mode {
@@ -496,7 +496,7 @@ impl State {
     }
 
     /// Each answer says how much of the conversation Claude has read for it.
-    pub fn learn_use(&mut self, message: &Message) {
+    pub(crate) fn learn_use(&mut self, message: &Message) {
         if let Message::Assistant(Assistant {
             message,
             parent_tool_use_id: None,

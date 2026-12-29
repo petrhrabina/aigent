@@ -78,14 +78,14 @@ impl Asked {
     }
 
     /// The mode that holds until the end of its Claude when the user allows it for good.
-    pub fn granted_mode(&self) -> Option<Mode> {
+    pub(crate) fn granted_mode(&self) -> Option<Mode> {
         let mut suggestions = self.permission.suggestions.iter();
         let mode = suggestions.find_map(|it| it["mode"].as_str())?;
         mode_named(mode)
     }
 
     /// Whether the answer is one to this kind of a question.
-    pub fn takes(&self, decision: &Decision) -> bool {
+    pub(crate) fn takes(&self, decision: &Decision) -> bool {
         match (&self.request.kind, decision) {
             (_, Decision::Deny(_)) => true,
             (RequestKind::Questions(questions), Decision::Answers(answers)) => {

@@ -7,6 +7,7 @@ mod code;
 mod conversation;
 mod documents;
 mod files;
+mod git;
 mod pages;
 mod samples;
 mod simulation;
@@ -19,12 +20,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use domain::{
-    Backend, BackendError, BackendEvent, Change, ChatOption, CopyError, Decision,
+    Backend, BackendError, BackendEvent, ChatOption, CopyError, Decision,
     Diagnostic, DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature,
     FileEntry, FileMatches, GitStatus, Item, Listing, NewProject, NewRun, NewThread,
-    OpenedDocument, Page, PageScope, Profile, ProfileId, Project, ProjectId, Result,
-    Run, RunId, Saved, SearchQuery, State, TaskInfo, Terminal, TerminalId, Thread,
-    ThreadDetail, ThreadId, ThreadStatus, Workflow, Workspace, WorkspaceId,
+    OpenedDocument, Page, PageScope, Patch, Profile, ProfileId, Project, ProjectId,
+    Result, Run, RunId, Saved, SearchQuery, State, TaskInfo, Terminal, TerminalId,
+    Thread, ThreadDetail, ThreadId, ThreadStatus, Workflow, Workspace, WorkspaceId,
     Worktree, WorktreeId, checked_name, folder_name, main_thread, parse_taskfile,
 };
 use futures::channel::mpsc::UnboundedReceiver;
@@ -33,7 +34,6 @@ use serde_json::Value;
 use simulation::Simulation;
 
 use chat::{Chat, Clock};
-use code::Repo;
 use documents::Documents;
 use files::Files;
 use pages::MockPage;
@@ -69,14 +69,15 @@ struct Data {
     pages: HashMap<PageScope, Vec<MockPage>>,
     /// The files by the main folder of a workspace, its worktrees have the same ones.
     files: Vec<(PathBuf, &'static Files)>,
-    /// Git by the folder, of the main one and of each worktree.
-    repos: HashMap<PathBuf, Repo>,
+    /// The branch by the folder, of the main one and of each worktree.
+    branches: HashMap<PathBuf, String>,
     terminals: Vec<(WorkspaceId, Terminal)>,
     /// Diagnostics by the main folder of a workspace.
     diagnostics: Vec<(PathBuf, Vec<Diagnostic>)>,
     runs: Vec<RunRecord>,
     ui_state: HashMap<String, Value>,
     damaged_threads: HashMap<WorkspaceId, String>,
+    next_commit: Option<BackendError>,
     /// The workspaces whose next load of threads fails.
     failing_threads: HashSet<WorkspaceId>,
     next_id: usize,
@@ -147,11 +148,27 @@ impl MockBackend {
 
     /// Writes a file as another program does, `None` removes it. An open document is told of it.
     pub fn write_file(&self, cwd: &Path, path: &str, text: Option<&str>) {
-        self.documents.write(cwd, path, text);
+        // The world does not know all files, one it does not know is new.
+        let files = self.data().files_in(cwd);
+        let committed = match files.and_then(|files| files.text(path)) {
+            Ok(text) => Some(text),
+            Err(_) => None,
+        };
+        self.documents.write(cwd, path, text, committed);
+        self.file_changed(cwd, path);
+        self.git_changed(cwd);
+    }
+
+    fn file_changed(&self, cwd: &Path, path: &str) {
         self.send(&BackendEvent::DocumentFileChanged {
             cwd: cwd.to_path_buf(),
             path: path.to_string(),
         });
+    }
+
+    /// Makes the next commit fail, as a hook of the repository can.
+    pub fn refuse_next_commit(&self, refusal: BackendError) {
+        self.data().next_commit = Some(refusal);
     }
 
     /// The text of a file that was opened or written.
@@ -165,9 +182,9 @@ impl MockBackend {
     }
 
     fn git_changed(&self, cwd: &Path) {
-        self.send(&BackendEvent::GitChanged {
-            cwd: cwd.to_path_buf(),
-        });
+        let cwd = cwd.to_path_buf();
+        self.send(&BackendEvent::GitChanged { cwd: cwd.clone() });
+        self.send(&BackendEvent::PatchesChanged { cwd });
     }
 
     /// A panic in one call must not break all the others.
@@ -295,13 +312,18 @@ impl MockBackend {
 
     fn set_branch(&self, cwd: &Path, branch: &str) {
         let mut data = self.data();
-        data.repos.entry(cwd.to_path_buf()).or_default().branch = branch.to_string();
+        data.branches.insert(cwd.to_path_buf(), branch.to_string());
     }
 
-    fn add_change(&self, cwd: &Path, change: (Change, String)) {
-        let mut data = self.data();
-        let repo = data.repos.entry(cwd.to_path_buf()).or_default();
-        repo.changes.push(change);
+    /// A file whose text is `now` and was `committed` in the last commit.
+    fn add_change(
+        &self,
+        cwd: &Path,
+        path: &str,
+        committed: Option<String>,
+        now: Option<&str>,
+    ) {
+        self.documents.write(cwd, path, now, committed);
     }
 
     fn set_diagnostics(&self, cwd: &Path, diagnostics: Vec<Diagnostic>) {
@@ -313,8 +335,7 @@ impl MockBackend {
     fn add_terminal(&self, workspace: &WorkspaceId, cwd: &Path, commands: &[&str]) {
         let mut data = self.data();
         let id = TerminalId::new(data.new_id("terminal"));
-        let repo = data.repo(cwd);
-        let (branch, changes) = (repo.branch.unwrap_or_default(), repo.changes);
+        let (branch, changes) = (data.branch(cwd), self.documents.changes(cwd));
         let mut terminal = code::new_terminal(id, cwd, &branch, None);
         for command in commands {
             code::write(&mut terminal, &branch, command, &changes);
@@ -343,8 +364,8 @@ impl MockBackend {
         let main =
             main.unwrap_or_else(|error| panic!("the worktree {branch}: {error}"));
         let cwd = format!("{main}/.claude/worktrees/{branch}");
-        data.repos.entry(PathBuf::from(&cwd)).or_default().branch =
-            branch.to_string();
+        data.branches
+            .insert(PathBuf::from(&cwd), branch.to_string());
         let id = WorktreeId::new(data.new_id("worktree"));
         data.worktrees.push(Worktree {
             id,
@@ -580,29 +601,10 @@ impl Data {
             })
     }
 
-    /// The branch and the changes of a folder. One the world knows nothing about is clean and on
-    /// `main`.
-    fn repo(&self, cwd: &Path) -> GitStatus {
-        match self.repos.get(cwd) {
-            Some(repo) => repo.status(),
-            None => GitStatus {
-                branch: Some("main".to_string()),
-                changes: Vec::new(),
-            },
-        }
-    }
-
-    fn change_mut(
-        &mut self,
-        cwd: &Path,
-        path: &str,
-    ) -> Result<&mut (Change, String)> {
-        let repo = self.repos.get_mut(cwd);
-        let change = repo.and_then(|repo| {
-            repo.changes.iter_mut().find(|(it, _)| it.path == path)
-        });
-        change
-            .ok_or_else(|| BackendError::not_found(format!("The change of {path}")))
+    /// A folder the world knows nothing about is on `main`.
+    fn branch(&self, cwd: &Path) -> String {
+        let branch = self.branches.get(cwd);
+        branch.cloned().unwrap_or_else(|| "main".to_string())
     }
 
     fn terminal_mut(&mut self, id: &TerminalId) -> Result<&mut Terminal> {
@@ -1221,32 +1223,47 @@ impl Backend for MockBackend {
     fn git_status(&self, cwd: &Path) -> Result<GitStatus> {
         let data = self.answer();
         data.check_folder(cwd)?;
-        Ok(data.repo(cwd))
+        Ok(GitStatus {
+            branch: Some(data.branch(cwd)),
+            changes: self.documents.changes(cwd),
+            ..GitStatus::default()
+        })
     }
 
-    fn diff(&self, cwd: &Path, path: &str) -> Result<String> {
-        let mut data = self.answer();
-        data.check_folder(cwd)?;
-        Ok(data.change_mut(cwd, path)?.1.clone())
+    fn diff(&self, cwd: &Path, path: Option<&str>) -> Result<Patch> {
+        self.answer().check_folder(cwd)?;
+        Ok(self.documents.patch(cwd, path))
     }
 
-    fn set_staged(&self, cwd: &Path, path: &str, is_staged: bool) -> Result<()> {
-        self.answer().change_mut(cwd, path)?.0.staged = Some(is_staged);
+    fn set_staged(
+        &self,
+        cwd: &Path,
+        paths: &[String],
+        is_staged: bool,
+    ) -> Result<()> {
+        self.answer().check_folder(cwd)?;
+        self.documents.stage(cwd, paths, is_staged)?;
         self.git_changed(cwd);
         Ok(())
     }
 
     fn commit(&self, cwd: &Path, message: &str) -> Result<()> {
         checked_name(message, "A commit")?;
-        let mut data = self.answer();
-        let repo = data.repos.get_mut(cwd);
-        let repo =
-            repo.filter(|repo| repo.changes.iter().any(|(it, _)| it.is_staged()));
-        let Some(repo) = repo else {
-            return Err(BackendError::refused("Nothing is staged for the commit"));
-        };
-        repo.changes.retain(|(change, _)| !change.is_staged());
-        drop(data);
+        self.answer().check_folder(cwd)?;
+        if let Some(refusal) = self.data().next_commit.take() {
+            return Err(refusal);
+        }
+        self.documents.commit(cwd)?;
+        self.git_changed(cwd);
+        Ok(())
+    }
+
+    fn throw_away(&self, cwd: &Path, paths: &[String]) -> Result<()> {
+        self.answer().check_folder(cwd)?;
+        self.documents.throw_away(cwd, paths)?;
+        for path in paths {
+            self.file_changed(cwd, path);
+        }
         self.git_changed(cwd);
         Ok(())
     }
@@ -1289,7 +1306,7 @@ impl Backend for MockBackend {
         data.workspace(workspace)?;
         data.check_folder(cwd)?;
         let id = TerminalId::new(data.new_id("terminal"));
-        let branch = data.repo(cwd).branch.unwrap_or_default();
+        let branch = data.branch(cwd);
         let terminal = code::new_terminal(id.clone(), cwd, &branch, task);
         data.terminals.push((workspace.clone(), terminal));
         Ok(id)
@@ -1305,13 +1322,8 @@ impl Backend for MockBackend {
     fn write_terminal(&self, terminal: &TerminalId, line: &str) -> Result<()> {
         let mut data = self.answer();
         let cwd = data.terminal_mut(terminal)?.cwd.clone();
-        let repo = data.repo(&cwd);
-        code::write(
-            data.terminal_mut(terminal)?,
-            &repo.branch.unwrap_or_default(),
-            line,
-            &repo.changes,
-        );
+        let (branch, changes) = (data.branch(&cwd), self.documents.changes(&cwd));
+        code::write(data.terminal_mut(terminal)?, &branch, line, &changes);
         Ok(())
     }
 }

@@ -155,6 +155,30 @@ impl FileView {
         }
     }
 
+    /// Puts the caret to the next line that the last commit has not so, or to the one before it.
+    pub fn go_to_change(
+        &mut self,
+        is_next: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Shown {
+            document, editor, ..
+        }) = &self.shown
+        else {
+            return;
+        };
+        let line = editor.read(cx).cursor_position().line as usize;
+        let near = document.read(cx).change_near(line, is_next, cx);
+        if let Some(line) = near {
+            let position = Position::new(to_u32(line), 0);
+            editor.update(cx, |editor, cx| {
+                editor.unfold_at(position, cx);
+                editor.set_cursor_position(position, window, cx);
+            });
+        }
+    }
+
     /// Gives the keys to the editor, if there is one.
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(Shown { editor, .. }) = &self.shown {

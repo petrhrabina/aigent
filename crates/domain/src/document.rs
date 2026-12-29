@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::{BackendError, Severity};
+use crate::{BackendError, LineChange, Severity};
 
 /// A file that was opened, see [`crate::Backend::open_document`].
 pub struct OpenedDocument {
@@ -96,6 +96,10 @@ pub trait DocumentCopy: Send {
 
     /// Reads the file again, in the order of the changes and the saves too.
     fn read_disk(&self) -> Result<Answer<OnDisk>, CopyEnded>;
+
+    /// The lines that the last commit does not have so, in the text as it is when this is called.
+    /// `None` when git does not know of the file.
+    fn changes(&self) -> Result<Answer<Option<Vec<LineChange>>>, CopyEnded>;
 }
 
 /// Waits for the answer, so it is called in the background.

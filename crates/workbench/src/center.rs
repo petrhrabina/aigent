@@ -19,6 +19,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use ui::message;
 
+use crate::changes::{NextChange, PreviousChange, ShowFileChanges, path_of};
 use crate::{Workbench, page};
 
 /// A longer name is cut on the tab.
@@ -141,7 +142,7 @@ impl Workbench {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
-        let parts: Vec<_> = tab.path.split('/').collect();
+        let parts: Vec<_> = path_of(tab).split('/').collect();
         let last = parts.len() - 1;
         let path = parts.into_iter().enumerate().map(|(ix, part)| {
             h_flex()
@@ -167,6 +168,33 @@ impl Workbench {
                     this.diff.update(cx, |diff, cx| diff.set_mode(wanted, cx));
                 }))
         };
+        let step = |id: &'static str, icon, does: &'static str, is_next: bool| {
+            Button::new(id)
+                .ghost()
+                .xsmall()
+                .icon(icon)
+                .tooltip(does)
+                .on_click(move |_, window, cx| match is_next {
+                    true => window.dispatch_action(Box::new(NextChange), cx),
+                    false => window.dispatch_action(Box::new(PreviousChange), cx),
+                })
+        };
+        let steps = h_flex()
+            .gap_0p5()
+            .child(step(
+                "previous-change",
+                IconName::ArrowUp,
+                "Go to the previous change",
+                false,
+            ))
+            .child(step(
+                "next-change",
+                IconName::ArrowDown,
+                "Go to the next change",
+                true,
+            ));
+        let file = self.state.read(cx).file_of(tab);
+        let has_changes = file.is_some_and(|it| it.state.has_changes);
 
         h_flex()
             .w_full()
@@ -186,8 +214,21 @@ impl Workbench {
                         .flex_shrink_0()
                         .gap_0p5()
                         .child(message("vs. HEAD", cx))
+                        .child(steps)
                         .child(choice("diff-split", "Split", DiffMode::Split))
                         .child(choice("diff-unified", "Unified", DiffMode::Unified)),
+                )
+            })
+            .when(has_changes, |this| {
+                this.child(
+                    Button::new("file-changes")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::FileDiff)
+                        .tooltip("Show what is changed since the last commit")
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(ShowFileChanges), cx);
+                        }),
                 )
             })
     }

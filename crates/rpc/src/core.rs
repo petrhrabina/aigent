@@ -23,7 +23,7 @@ use crate::{
     disk::DiskStamp,
     file::PathObject,
     plugin::{PluginId, VoltInfo, VoltMetadata},
-    source_control::{DiffInfo, LineCounts},
+    source_control::DiffInfo,
     terminal::TermId,
 };
 
@@ -114,10 +114,9 @@ pub enum CoreNotification {
     DiffInfo {
         diff: DiffInfo,
     },
-    /// Only the number of the changed lines is another.
-    DiffLines {
-        lines: LineCounts,
-    },
+    /// A file or git's index was written, so what git says of the text of a file can be another also
+    /// where `DiffInfo` is the same.
+    PatchesChanged {},
     UpdateTerminal {
         term_id: TermId,
         content: Vec<u8>,
@@ -269,8 +268,8 @@ impl CoreRpcHandler {
         self.notification(CoreNotification::DiffInfo { diff });
     }
 
-    pub fn diff_lines(&self, lines: LineCounts) {
-        self.notification(CoreNotification::DiffLines { lines });
+    pub fn patches_changed(&self) {
+        self.notification(CoreNotification::PatchesChanged {});
     }
 
     pub fn open_file_changed(

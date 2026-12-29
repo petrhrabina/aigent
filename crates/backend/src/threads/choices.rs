@@ -147,7 +147,7 @@ impl Choices {
     }
 
     /// The options of a new thread.
-    pub fn for_new(&self) -> ChatOptions {
+    pub(crate) fn for_new(&self) -> ChatOptions {
         ChatOptions {
             mode: Mode::Ask,
             model: self.model.clone(),

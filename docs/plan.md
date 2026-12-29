@@ -400,8 +400,7 @@ Nástroje pracují nad kořenem (worktree nebo hlavní složka), který následu
 
 **Postup**
 
-1. Fáze se plní v pořadí. Balíček pozdější fáze smí začít dřív, když nestojí na ničem, co ještě
-   není v `main` (9.5). Fáze je hotová podle svého „Hotovo, když“.
+1. Fáze se plní v pořadí. Fáze je hotová podle svého „Hotovo, když“.
 2. Na začátku fáze přečti části příloh, na které odkazuje, a kód Aigentu, který nahrazuje.
    Odstraněný kód je v gitu: `git show floem-final:crates/…`.
 3. Kde fáze říká „podle Zedu“, nejdřív přečti uvedená místa v `~/code/ade/zed-fork/crates`
@@ -433,7 +432,7 @@ Nástroje pracují nad kořenem (worktree nebo hlavní složka), který následu
 14. Každá fáze přidá testy stavu (vzor `app_state/tests`) a testy celého okna nad `mock_backend`
     (vzor `workbench/tests/ui.rs`). Testy backendových crates musí procházet po celou dobu.
 15. Agent při práci pouští testy crates, které mění. Hook před commitem hlídá formát a překlad,
-    hook před sloučením testy. Všechny kontroly (`task checks:phase`) běží jednou, na konci fáze.
+    před odevzdáním pustí `task checks:merge`. Všechny kontroly (`task checks:full`) běží po fázi 7 a na konci.
     Hotovo je, co je v `main`.
 16. Skutečný Claude stojí peníze. Testy používají náhradu Clauda, kterou má `claude-agent` ve svých testech (`sidecar/crate/tests`).
     Placené běhy jen na pokyn uživatele.
@@ -679,6 +678,20 @@ rozhovoru, kvóta, víc účtů naráz.
 - po restartu jsou thready ve status baru a historie se ukáže bez spuštění Claude,
 - ručně se skutečným Claudem (na pokyn): rozhovor s úpravou souboru a povolením.
 
+**Stav: hotovo 29. 12. 2026, kromě placeného zkoušení.** Větve `rewrite/transcript`,
+`rewrite/claude-backend` a `rewrite/thread-controls`. Rozhodnutí jsou v [decisions.md](decisions.md).
+`task checks:phase` prošla (696 testů).
+
+- **Ověřeno testem s náhradou Clauda:** zpráva, stream, povolení ano, ne a natrvalo, víc dotazů
+  naráz, otázky, zastavení, pád a nový start, thready a rozepsaný text po restartu, fronta, dotaz
+  při ukončení, klid okna s otevřeným rozhovorem.
+- **Ověřeno skutečným Claude Code proti napodobenému API:** soubory rozhovorů, jména, archiv,
+  pokračování, schválení plánu, model a effort po restartu, `/compact` a `/context`.
+- **Neověřeno:** skutečný model (pouští jen uživatel), start z Finderu, Quit z Docku s pracujícím
+  threadem, formulář skutečného MCP serveru.
+- **Zbývá:** cesta ke Claude Code z `settings.toml` přijde s nastavením ve fázi 11, místo pro ni je
+  `ClaudeSettings::program`. `/model` napsaný jako zpráva model změní, tlačítko o tom neví.
+
 ### Fáze 4: změny a diff
 
 **Cíl:** změny v kořenu jdou projít, potvrdit a zahodit.
@@ -687,7 +700,7 @@ rozhovoru, kvóta, víc účtů naráz.
 
 **Kroky**
 
-1. Proxy: požadavek, který vrátí sjednocený patch mezi HEAD a pracovní kopií (text otevřeného
+1. (*hotovo, kroky 1 až 5*) Proxy: požadavek, který vrátí sjednocený patch mezi HEAD a pracovní kopií (text otevřeného
    bufferu má přednost před diskem) s celým souborem jako kontextem.
 2. Panel změn nad stavem z proxy (`DiffInfo` přichází sám jako událost).
 3. Diff komponentou kitu, sjednocený i ve dvou sloupcích. Klik na řádek otevře soubor na tom řádku.
@@ -1004,49 +1017,32 @@ a všechno probíhalo lokálně (R30):
 
 ### 9.4 Proces jednoho balíčku
 
+Změnil uživatel 29. 12. 2026. Balíčky do té doby vznikaly ve worktree na větvích, nejvýš dva naráz.
+
 ```mermaid
 flowchart LR
-    Z[zadání agentovi] --> W[worktree a větev z main]
-    W --> P[práce, commity, task checks]
-    P --> K{code review orchestrátora}
+    Z[zadání agentovi] --> P[práce v hlavní složce, commity do main]
+    P --> T[task checks:merge]
+    T --> K{code review orchestrátora}
     K -->|nesedí| P
-    K -->|sedí| M[git merge: hook pustí pipeline]
-    M -->|padá| O[oprava, spadlé testy lokálně]
-    O --> K
-    M -->|projde| S[sloučeno v main, worktree a větev smazány]
+    K -->|sedí| S[hotovo, další balíček]
 ```
 
-1. **Worktree** zakládá jen nástroj `Agent` s `isolation: "worktree"` (nebo `EnterWorktree`).
-   `git worktree add` je zakázaný. Větev se jmenuje podle 9.5 a stojí na lokálním `main`.
-2. **Agent** pracuje ve svém worktree, commituje (hook `pre-commit` pouští `task checks`, žádné
-   `--no-verify`) a vrátí zprávu. Nepouští `checks:phase`, neslučuje a nepushuje.
-3. **Code review orchestrátora** ve worktree: rozdíl proti zadání balíčku, proti „Nedělá se“
-   a „Hotovo, když“ fáze, proti zásadám z kapitoly 5 a rozhodnutím z kapitoly 3. Čte kód, ne jen
-   zprávu agenta. Co nesedí, vrací stejnému agentovi.
-4. **Sloučení** v hlavní složce: `git merge <větev>`. Hook pustí pipeline nad sloučeným kódem.
-5. **Když pipeline spadne:** agent opraví všechno spadlé naráz, spadlé testy pustí lokálně
-   jednotlivě, orchestrátor opravu projde a sloučení pustí znovu.
-6. **Po sloučení** worktree i větev zanikají (`task repo:prune`, dělá to i hook při založení další větve). Balíček je hotový.
+1. **Vždy pracuje jen jeden agent**, v hlavní složce a rovnou na `main`. Bez worktree a bez větve,
+   aby se nic nesestavovalo dvakrát. Orchestrátor do té doby na složku nesahá.
+2. **Agent** commituje po krocích (hook hlídá formát a překlad, žádné `--no-verify`), pouští testy
+   crates, které mění, a před odevzdáním jednou `task checks:merge`. Dlouhé náhodné testy
+   a `checks:full` nepouští.
+3. **Code review orchestrátora:** commity balíčku proti zadání, proti „Nedělá se“ a „Hotovo, když“
+   fáze, proti zásadám z kapitoly 5 a rozhodnutím z kapitoly 3. Čte kód, ne jen zprávu agenta.
+   Co nesedí, vrací stejnému agentovi.
+4. **`task checks:full`** běží jen dvakrát: po fázi 7 a na konci. Nálezy opraví orchestrátor.
 
-### 9.5 Souběh a balíčky
+### 9.5 Balíčky
 
-- Vedle hlavní složky smí být nejvýš **2 worktree** (hook `.claude/hooks/limit-worktrees.ts`).
-- Souběžně běží jen balíčky, které nesahají na stejné crates ani na stejné sdílené soubory
-  (`Cargo.toml` workspace, taskfily, hooky). Kdo na ně sahá, jde sám.
-- Další balíček startuje z `main`, ve kterém už je to, na čem stojí.
-- Fáze jdou v pořadí z kapitoly 6. Druhé místo ale nemá zůstat prázdné: když na něj není balíček
-  téže fáze, dostane ho nezávislý balíček pozdější fáze (rozhodl uživatel 29. 12. 2026). Přednost
-  má cesta k fázi 4. Předem jdou pustit:
-
-| Větev | Fáze | Na čem pracuje |
-|---|---|---|
-| `rewrite/run-schema` | 10 | jen `sidecar/` |
-| `rewrite/records`, potom `rewrite/workflow-store` | 5, 10 | `store` |
-| `rewrite/pages` | 5 | nový crate `pages` |
-| `rewrite/transcript` | 3 | převod zpráv Clauda, `thread_view` |
-| `rewrite/terminal-element` | 6 | `terminal_view` |
-
-- Testy pod zátěží se opakují nejvýš pětkrát. Dlouhé náhodné testy běží jednou na konci balíčku.
+- Balíčky jdou za sebou v pořadí fází. Každý začíná na `main`, ve kterém už je předchozí.
+- Zadání je krátké: jmenuje konkrétní části plánu a soubory, ne celé dokumenty.
+- `rewrite/changes` a `rewrite/pages` začaly ještě ve worktree a v něm se dokončí, jeden po druhém.
 
 Fáze 0:
 
@@ -1105,9 +1101,7 @@ Agent zná jen to, co dostane v zadání. Každé zadání obsahuje:
 
 ### 9.7 Zpráva po fázi
 
-Fáze se uzavírá, až na `main` projde `task checks:phase`.
-
-Orchestrátor po sloučení posledního balíčku fáze zapíše do `docs/plan.md` pod fázi stav:
+Orchestrátor po posledním balíčku fáze zapíše do `docs/plan.md` pod fázi stav:
 datum, sloučené větve, co je ověřené testem, co jen ručně, co vůbec, a odkazy na rozhodnutí
 v `docs/decisions.md`. Uživateli pošle krátkou zprávu a pokračuje další fází.
 
@@ -1473,8 +1467,9 @@ Co se z toho dá postavit, i když to kit hotové nemá:
   zavolá git (zahodit) nebo zapíše volbu (zařadit do commitu). Diff se pak vykreslí z nového patche.
 - **Komentář pro agenta**: poznámka k řádkům se pošle do chatu i s odkazem na soubor a řádky.
   To dnes Aigent nemá a v prostředí, kde kód píše agent, je to hlavní užití diffu.
-- **Živý diff**: když agent nebo uživatel soubor změní, backend pošle nový patch a komponenta
-  přestaví jen řádky, které se liší.
+- **Živý diff**: když agent nebo uživatel soubor změní, backend pošle nový patch. Komponenta ho
+  bere jen celý: vrátí se nahoru, sbalí nezměněné části a barvy počítá znovu. Místo, na které se
+  uživatel dívá, proto vrací `diff_view`.
 
 Co se proti dnešku ztratí:
 
@@ -1548,7 +1543,8 @@ Co se proti dnešku ztratí:
 
 **Dopad**
 
-- Na backend přechod nesahá. Panel změn se přepíše (v PoC `ChangesPanel`).
+- Panel změn se přepíše (v PoC `ChangesPanel`). Commit a zahození jdou přes program `git`, `git2`
+  nepouští hooky a nepodepisuje.
 - Nový model přidává worktrees: vytvořit, odebrat, vypsat. `git2` to umí, v proxy to není.
 - Push a pull chybí i dnes. Když kód píše agent, dělá je agent nebo terminál.
 

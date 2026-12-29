@@ -14,7 +14,7 @@
 - Log každého běhu a deník problémů jsou v `~/.aigent/logs`. `task errors` vypíše problémy posledního běhu, `task errors -- 3` celý třetí od konce: co uživatel dělal, co předcházelo, stav a řetěz příčin. Když v souboru běhu chybí poslední řádek „the run ended“, aplikace spadla.
 - Každé tlačítko má tooltip, který řekne, co udělá. Pravidlo, které to hlídá, je do fáze 11 vypnuté.
 - `pub` má v knihovně jen to, co čte jiný crate, jinak `pub(crate)`. Moduly netvoří kruhy. Hlídá to `task checks:lint:structure`, starší nálezy v `xtask/baseline.txt` a exporty, které četlo jen staré okno, v `xtask/unread.txt` se smí jen ubírat.
-- Kontroly jsou podle okamžiku: `task checks:commit` (formát a překlad) pouští hook před commitem, `task checks:merge` (testy) hook před sloučením do `main`. `task checks:phase`, tedy všechny kontroly zdarma, se pouští jednou na konci fáze. `task checks:build` před vydáním pouští uživatel, agent jen na jeho výslovný pokyn. Druhy testů a kam který patří: [docs/testing.md](docs/testing.md).
+- Kontroly jsou podle okamžiku: `task checks:commit` (formát a překlad) pouští hook před commitem, `task checks:merge` (testy) hook před sloučením do `main`. `task checks:full`, tedy všechny kontroly zdarma i dlouhé náhodné testy, se pouští jen po velkém celku práce. `task checks:build` před vydáním pouští uživatel, agent jen na jeho výslovný pokyn. Druhy testů a kam který patří: [docs/testing.md](docs/testing.md).
 - Než rozdělíš crate, podívej se na `task crates:analyze` (co ušetří překlad) a `task crates:exports` (co patří jinam).
 
 ## Okno
@@ -62,10 +62,11 @@
 
 ### Implementace z plan mode
 
-- Plán uvádí název větve. Když je větví víc, uvádí název a rozsah každé z nich.
-- Když to práci zrychlí a dává to smysl, rozděl ji mezi více agentů na pozadí.
-- Každý agent pracuje ve vlastním worktree na vlastní větvi podle plánu. Worktree zakládá jen nástroj `EnterWorktree` nebo `Agent` s `isolation: "worktree"`, `git worktree add` je zakázaný. Vznikne v `.claude/worktrees/<název>` na větvi `worktree-<název>`, kterou agent hned na začátku přejmenuje podle plánu a posadí na hlavní větev: `git branch -m <větev> && git reset --hard main`.
-- Vedle hlavní složky smí být nejvýš 2 worktree, hlídá to `.claude/hooks/limit-worktrees.ts`. Dalším agentům dej práci, až se místo uvolní.
+- Práci dělá vždy jen jeden agent na pozadí, v hlavní složce a rovnou na `main`, bez worktree a bez větve. Překlad tak zůstává v `target` a nic se nesestavuje dvakrát.
+- Dokud agent pracuje, hlavní session v hlavní složce nic nemění, nepřekládá ani necommituje.
+- Agent commituje po smysluplných krocích, pouští testy crates, které mění, a před odevzdáním jednou `task checks:merge`.
+- Zadání obsahuje jen to, co agent potřebuje: místo „přečti celý plán“ jmenuje konkrétní části a soubory. Agent nedostává historii rozhovoru.
+- Hlavní session pak projde commity agenta a případné chyby mu vrátí.
 
 ### Implementace mimo plan mode
 

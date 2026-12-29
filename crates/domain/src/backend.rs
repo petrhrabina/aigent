@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::{
     BackendError, BackendEvent, ChatOption, ContextPage, Decision, Diagnostic,
     DocumentCopy, DocumentOrigin, DocumentText, ErrorKind, FileEntry, FileMatches,
-    GitStatus, OpenedDocument, Page, PageScope, Profile, ProfileId, Project,
+    GitStatus, OpenedDocument, Page, PageScope, Patch, Profile, ProfileId, Project,
     ProjectId, Result, Run, RunId, SearchQuery, TaskInfo, Terminal, TerminalId,
     Thread, ThreadDetail, ThreadId, Workflow, WorkflowId, Workspace, WorkspaceId,
     Worktree, WorktreeId,
@@ -82,7 +82,7 @@ pub enum Feature {
     TextSearch,
     /// The branch, and which files are changed.
     Git,
-    /// What is changed in a file, staging and a commit.
+    /// What is changed in a file, staging, a commit and throwing the changes away.
     Changes,
     Tasks,
     Diagnostics,
@@ -245,11 +245,25 @@ pub trait Backend: Send + Sync {
 
     /// The branch and the files that differ from the last commit.
     fn git_status(&self, cwd: &Path) -> Result<GitStatus>;
-    /// The patch of one file against the last commit, with the whole file as its context.
-    fn diff(&self, cwd: &Path, path: &str) -> Result<String>;
-    fn set_staged(&self, cwd: &Path, path: &str, is_staged: bool) -> Result<()>;
-    /// Commits what is `staged`.
+    /// What a file has against the last commit, `None` is all the changed ones. The text of an open
+    /// document goes before that of the disk. The patch has the whole file around the changes, if it
+    /// is not a large one.
+    fn diff(&self, cwd: &Path, path: Option<&str>) -> Result<Patch>;
+    /// Puts the files into the index of git as they are on the disk, or takes them back out of it.
+    /// A renamed file needs both its paths.
+    fn set_staged(
+        &self,
+        cwd: &Path,
+        paths: &[String],
+        is_staged: bool,
+    ) -> Result<()>;
+    /// Commits what is staged, all of it: what was staged in a terminal too. The hooks of the
+    /// repository run and it takes as long as they do. When git refuses it, the cause of the error is
+    /// all that git and the hooks have said.
     fn commit(&self, cwd: &Path, message: &str) -> Result<()>;
+    /// Brings the files back to the last commit, on the disk and in the index. A file that is not in
+    /// it is gone then. What they are now is in the trash.
+    fn throw_away(&self, cwd: &Path, paths: &[String]) -> Result<()>;
 
     /// The tasks of `Taskfile.yml` in the folder.
     fn tasks(&self, cwd: &Path) -> Result<Listing<TaskInfo>>;

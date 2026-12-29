@@ -11,7 +11,7 @@ use domain::{
 };
 
 use crate::MockBackend;
-use crate::code::{Edit, added, deleted, diagnostic, modified};
+use crate::code::{Edit, before, diagnostic};
 use crate::files::{AIGENT, BUILDERS, Files, GPUI, PHPILOT, ZED_FORK};
 use crate::pages::{MockPage, broken_page, page, real_page};
 
@@ -264,7 +264,8 @@ fn aigent_code(
 ) {
     let (main, acp, mermaid) = (Path::new(main), Path::new(acp), Path::new(mermaid));
     let change = |cwd: &Path, path: &str, edits: &[Edit]| {
-        backend.add_change(cwd, modified(path, AIGENT.known(path), edits));
+        let now = AIGENT.known(path);
+        backend.add_change(cwd, path, Some(before(now, edits)), Some(now));
     };
     change(
         main,
@@ -320,9 +321,10 @@ fn aigent_code(
         &[Edit::Added { line: 12, count: 2 }],
     );
     let release = "docs/new-release.md";
-    backend.add_change(acp, deleted(release, AIGENT.known(release)));
+    let committed = AIGENT.known(release).to_string();
+    backend.add_change(acp, release, Some(committed), None);
     let note = "# The bridge only\n\nThe Agent panel speaks to the bridge alone. The crate `acp` is gone.\n";
-    backend.add_change(acp, added("docs/bridge-only.md", note));
+    backend.add_change(acp, "docs/bridge-only.md", None, Some(note));
 
     change(
         mermaid,
@@ -394,10 +396,9 @@ fn builders(backend: &MockBackend) {
         line: 12,
         old: "| Processes | Procesy na pozadí | Řazení a skupiny |",
     };
-    backend.add_change(
-        Path::new(&main),
-        modified(page, BUILDERS.known(page), &[edit]),
-    );
+    let now = BUILDERS.known(page);
+    let committed = before(now, &[edit]);
+    backend.add_change(Path::new(&main), page, Some(committed), Some(now));
     let raycast = backend.add_worktree_of_world(&interface, "less-raycast", false);
     let mintlify =
         backend.add_worktree_of_world(&interface, "remove-mintlify", false);

@@ -40,6 +40,9 @@ pub(crate) enum NoAnswer {
     Unexpected,
 }
 
+/// No hook runs for longer.
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// Closed when the thread that holds the other end has ended, whatever the way.
 pub(crate) type Ended = Receiver<Infallible>;
 
@@ -195,6 +198,18 @@ impl Handle {
     /// Asks the proxy and waits for the answer, so it is for a background thread only.
     pub fn request(&self, request: ProxyRequest) -> Result<ProxyResponse, NoAnswer> {
         self.line().ask(request).wait()
+    }
+
+    /// As `request`, for what ends when the hooks of a repository do, and those can run for minutes.
+    pub(crate) fn request_long(
+        &self,
+        request: ProxyRequest,
+    ) -> Result<ProxyResponse, NoAnswer> {
+        let line = Line {
+            limit: DAY,
+            ..self.line()
+        };
+        line.ask(request).wait()
     }
 
     pub fn line(&self) -> Line {

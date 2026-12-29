@@ -19,8 +19,8 @@ use backend::LocalBackend;
 use conversations::{Conversations, Said, uuid};
 use diagnostics::Capture;
 use domain::{
-    Backend, ChatOption, Mode, NewThread, Page, PageScope, ProfileId, SearchQuery,
-    ThreadId, ThreadStatus, WorkflowId,
+    Backend, BackendError, ChatOption, Mode, NewThread, Page, PageScope, ProfileId,
+    SearchQuery, ThreadId, ThreadStatus, WorkflowId,
 };
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::*;
@@ -33,7 +33,7 @@ use workbench::actions::{OpenCommands, OpenPalette, OpenThreads};
 type Prepare = fn(&mut AppState, &mut Context<AppState>);
 
 /// The name of the picture, the index of the workspace and what is done before drawing.
-const PAGES: [(&str, usize, Prepare); 32] = [
+const PAGES: [(&str, usize, Prepare); 36] = [
     ("overview", 0, |_, _| {}),
     ("overview-failed-threads", 2, |_, _| {}),
     ("collapsed", 0, |state, cx| state.toggle_sidebar(cx)),
@@ -108,6 +108,27 @@ const PAGES: [(&str, usize, Prepare); 32] = [
         state.open_panel(Panel::Changes, cx);
         state.open_diff("docs/agent-panel.md".into(), cx);
     }),
+    ("changes-all", 0, |state, cx| {
+        state.open_panel(Panel::Changes, cx);
+        stage_first(state, cx);
+        state.open_all_diffs(cx);
+    }),
+    ("changes-marks", 0, |state, cx| {
+        state.open_panel(Panel::Changes, cx);
+        state.open_file("Taskfile.yml".into(), cx);
+    }),
+    ("changes-question", 0, |state, cx| {
+        state.open_panel(Panel::Changes, cx);
+        let changes = state.git.ready().expect("it is loaded").changes.clone();
+        state.ask_to_throw_away(changes, cx);
+    }),
+    // The hooks of the repository refuse the commit, see `main`.
+    ("changes-refused", 0, |state, cx| {
+        state.open_panel(Panel::Changes, cx);
+        stage_first(state, cx);
+        state.open_diff("Taskfile.yml".into(), cx);
+        state.commit("Tasks".into(), cx).detach();
+    }),
     ("terminal", 0, |state, cx| {
         open_thread(state, ThreadStatus::Idle, cx);
         state.toggle_bottom(cx);
@@ -147,6 +168,12 @@ const PAGES: [(&str, usize, Prepare); 32] = [
         state.open_run(run, cx);
     }),
 ];
+
+fn stage_first(state: &mut AppState, cx: &mut Context<AppState>) {
+    let git = state.git.ready().expect("it is loaded");
+    let change = git.changes[0].clone();
+    state.set_staged(&[change], true, cx);
+}
 
 fn open_project(state: &mut AppState, index: usize, cx: &mut Context<AppState>) {
     let project = state.projects.items()[index].id.clone();
@@ -583,6 +610,11 @@ fn main() {
                 });
             });
             cx.run_until_parked();
+        }
+        if name == "changes-refused" {
+            backend.refuse_next_commit(BackendError::refused(
+                "running 12 tests\ntest total ... FAILED\nerror: 1 of 12 tests failed",
+            ));
         }
         cx.update(|cx| state.update(cx, prepare));
         if name == "status-threads" {

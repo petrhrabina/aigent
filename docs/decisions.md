@@ -282,3 +282,25 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
 - **Pohled `threads` má jen to, co je v databázi:** id, workspace, projekt, složku a nepřečteno, a jen u threads, u kterých si Aigent něco pamatuje. Jména a stav drží Claude Code. Zamítnuto: dát do něj koncept nebo frontu, jsou soukromé.
 - **O změně dat říká `Store::on_views_changed` jménem pohledu**, a stránka ví, které pohledy četla. Okno tak znovu vyhodnotí jen to, co se mohlo změnit. Uložení konceptu se neohlásí, žádná stránka ho nevidí.
 - **Která stránka se nabídne, se ptá bez mezipaměti.** Dotaz se zabalí do `EXISTS`, SQLite pak neřadí a skončí u prvního řádku. Nad 100 tisíci záznamy (optimalizovaně, na vytíženém počítači) trvá 50 šablon po třech dotazech 1 až 2 ms. Když podmínka nenajde nic a každý dotaz projde všechny záznamy, je to 30 až 60 ms na dotaz, tedy 5 až 10 s za všech 150. Okno si proto má u každé šablony pamatovat odpověď a pohledy, které četla, a ptát se znovu jen po jejich změně. Stránka s deseti dotazy, z toho dvěma tabulkami po 5000 řádcích, trvá 0,25 s.
+- **Pracuje vždy jeden agent v hlavní složce, bez worktree** (rozhodl uživatel 29. 12. 2026). Měření devíti balíčků ukázalo, že přes polovinu času agentů bralo čekání na překlad a testy. Dva worktree překládaly totéž dvakrát a na osmi jádrech se brzdily. Cena: balíčky nejdou souběžně a commity jdou rovnou do `main`, kontrola orchestrátora přijde až po nich.
+- **`checks:phase` se jmenuje `checks:full` a pouští se jen dvakrát**, po fázi 7 a na konci (rozhodl uživatel 29. 12. 2026). Patří do ní i dlouhé náhodné testy. Cena: jejich nález se hledá ve víc balíčcích naráz.
+- **Zaškrtnutí v panelu změn je index gitu.** Co uživatel připravil v terminálu, je v panelu zaškrtnuté, commit to vezme a nic se neztratí ani nepřekvapí. Soubor změněný po zaškrtnutí je zaškrtnutý napůl a kliknutí vezme zbytek. Commit tedy bere text ze zaškrtnutí, ne z editoru, a panel řekne, že je soubor neuložený. Zamítnuto: vlastní seznam vybraných souborů jako ve staré aplikaci (`commit --only`), o indexu by lhal.
+- **Do repozitáře zapisuje program `git`, čte ho `git2`.** `git2` nepouští hooky, nepodepisuje a nezná filtry uživatele, commit by je mlčky přeskočil. Bez jména a e-mailu commit skončí chybou (`user.useConfigOnly`), git si jinak jméno vymyslí. Commit nemá časový limit, hook může trvat minuty. Zápisy jdou po jednom a čekají na prostředí z login shellu.
+- **Co se zahodí, jde nejdřív do koše macOS** jako jedna složka se všemi verzemi, i s tou, která byla jen připravená. Když se to nepovede, nezahodí se nic. Text, který není uložený, zůstane v editoru jako konflikt. Zamítnuto: do koše jen nové soubory, ztratila by se práce v těch změněných, a `git stash`, který by zůstal v seznamu uživatele.
+- **Konflikt je druh změny** a připravit do commitu jde, až v souboru nejsou značky. Rozdělaný merge, rebase, cherry-pick, revert a commit mimo větev panel ohlásí nad tlačítkem.
+- **Patch se skládá v paměti ze dvou indexů**, do repozitáře se nic nezapisuje. Celý soubor kolem změn má do 2 MB, nad to jen tři řádky, nad 20 MB se soubor neporovnává. V diffu je řečeno, co chybí a proč. Předpony cest jsou vždy `a/` a `b/`, nastavení `diff.mnemonicPrefix` a `diff.noprefix` by jinak změnilo jména.
+- **Každá změna souborů pošle `PatchesChanged`**, i když je seznam změn stejný. Načítá se jen diff nebo editor, který je vidět, a stejný patch okno nepřekreslí.
+- **Diff si po změně souboru místo hledá sám.** Kit umí jen vyměnit celý patch, přitom se vrátí nahoru a sbalí, co uživatel rozbalil. Řádek nahoře se najde podle toho, co je před změnou a za ní stejné. Na začátku diffu se zůstane na začátku, aby nová první změna byla vidět.
+- **Nový soubor nemá v okraji editoru značky**, byl by zelený celý. Značky se počítají v proxy 200 ms po posledním stisku, do té doby je s řádky posouvá kit.
+- **Diff nad 400 tisíc řádků se ukáže až na přání.** Patch se skládá a čte na pozadí, na vlákně okna zůstane předání kitu a snímek. Závislosti optimalizované, náš kód ne, počítač zároveň překládal (zátěž 19 až 30):
+
+  | Patch, každý desátý řádek jiný | Od změny po obraz | Předání kitu | Snímek | Další změna |
+  | --- | --- | --- | --- | --- |
+  | 11 tisíc řádků | 0,15 s | 1 ms | 3 ms | 5 ms |
+  | 55 tisíc | 0,7 s | 3 ms | 3 ms | 4 ms |
+  | 90 tisíc | 1,4 až 2 s | 8 ms | 8 ms | 10 ms |
+  | 270 tisíc | 2,7 až 3,6 s | 14 ms | 2 ms | 4 ms |
+
+  Nad 400 tisíc se neměřilo, proto se okno ptá.
+- **Změny procházejí `f7` a `shift-f7`** (diff ve VS Code) a taky `alt-f5` a `alt-shift-f5` (editor ve VS Code). Obě dvojice platí všude.
+- **Diff souboru se po commitu nebo zahození zavře**, není co porovnávat. Zůstane ten, jehož soubor není uložený.

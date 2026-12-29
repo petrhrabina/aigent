@@ -1,6 +1,6 @@
 #!/bin/sh
 # Before a commit: formats the code, takes that into the commit and checks that it compiles. See
-# `task checks:commit`; the tests run before a merge, all other checks at the end of a phase.
+# `task checks:commit`; the tests run before a merge, all other checks by `task checks:full`.
 #
 # A merge into main that ended in a conflict, or a squashed one, is committed by hand and passes
 # by pre-merge-commit, so its checks run here.
@@ -20,11 +20,11 @@ git diff --name-only >"$state/unstaged"
 git diff >"$state/unstaged.diff"
 
 # The tests make repositories of their own and the checks run git: none of them may be handed
-# the index and the repository of this commit, which git gives a hook in its environment.
+# the index, the repository and the author of this commit, which git gives a hook in its environment.
 without_git_env() {
     (
         # shellcheck disable=SC2046
-        unset $(git rev-parse --local-env-vars)
+        unset $(git rev-parse --local-env-vars) GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_AUTHOR_DATE
         "$@"
     )
 }

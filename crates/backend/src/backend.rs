@@ -18,7 +18,7 @@ mod transcript;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use std::{env, fs, io};
 
@@ -26,9 +26,9 @@ use domain::{
     Backend, BackendError, BackendEvent, ChatOption, Decision, Diagnostic,
     DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature, FileEntry,
     FileMatches, GitStatus, Listing, NewProject, NewRun, NewThread, OpenedDocument,
-    Page, PageScope, Profile, ProfileId, Project, ProjectId, Result, Run, RunId,
-    SearchQuery, TaskInfo, Terminal, TerminalId, Thread, ThreadDetail, ThreadId,
-    Workflow, Workspace, WorkspaceId, Worktree, WorktreeId, checked_name,
+    Page, PageScope, Patch, Profile, ProfileId, Project, ProjectId, Result, Run,
+    RunId, SearchQuery, TaskInfo, Terminal, TerminalId, Thread, ThreadDetail,
+    ThreadId, Workflow, Workspace, WorkspaceId, Worktree, WorktreeId, checked_name,
     folder_name,
 };
 use futures::channel::mpsc::UnboundedReceiver;
@@ -65,6 +65,8 @@ pub struct LocalBackend {
     threads: Option<Threads>,
     /// Without it only the languages that are compiled in the kit have colours.
     grammars: Option<Grammars>,
+    /// The program git does not start until it is set.
+    environment: Arc<OnceLock<()>>,
 }
 
 impl LocalBackend {
@@ -77,6 +79,15 @@ impl LocalBackend {
             events: EventSender::default(),
             threads: None,
             grammars: None,
+            environment: Arc::new(OnceLock::from(())),
+        }
+    }
+
+    /// The program git waits until this is set: its hooks need the environment of the login shell.
+    pub fn with_environment(self, environment: Arc<OnceLock<()>>) -> Self {
+        Self {
+            environment,
+            ..self
         }
     }
 
@@ -137,6 +148,21 @@ impl LocalBackend {
         }
     }
 
+    /// Has git change the repository of the folder, and waits as long as it takes.
+    fn change_git(
+        &self,
+        cwd: &Path,
+        request: ProxyRequest,
+        failure: &str,
+    ) -> Result<()> {
+        // The hooks and the programs that sign and filter need it.
+        self.environment.wait();
+        match self.ask(cwd, |proxy| proxy.request_long(request))? {
+            Ok(_) => Ok(()),
+            Err(error) => Err(git::not_changed(failure, error)),
+        }
+    }
+
     /// Calls the proxy of the folder. One that has ended is an error of this call and is forgotten,
     /// so that the next call, as the button Retry makes, starts a new one.
     fn ask<T>(
@@ -155,6 +181,11 @@ impl LocalBackend {
         }
         Ok(answer)
     }
+}
+
+/// The files as the proxy has them. A path can lead out of the folder, to the rest of the repository.
+fn paths_in(cwd: &Path, paths: &[String]) -> Vec<PathBuf> {
+    paths.iter().map(|path| cwd.join(path)).collect()
 }
 
 /// The workspace by its record, with what only the disk knows.
@@ -225,7 +256,7 @@ impl Backend for LocalBackend {
 
     fn offers(&self, feature: Feature) -> bool {
         match feature {
-            Feature::Files | Feature::Git => true,
+            Feature::Files | Feature::Git | Feature::Changes => true,
             Feature::Threads | Feature::Profiles => self.threads.is_some(),
             _ => false,
         }
@@ -550,16 +581,41 @@ impl Backend for LocalBackend {
         not_offered("search in files")
     }
 
-    fn diff(&self, _: &Path, _: &str) -> Result<String> {
-        not_offered("diff")
+    fn diff(&self, cwd: &Path, path: Option<&str>) -> Result<Patch> {
+        let request = ProxyRequest::GitPatch {
+            path: path.map(|path| cwd.join(path)),
+        };
+        let what = format!("The diff of {}", path.unwrap_or("all changes"));
+        match self.ask(cwd, |proxy| proxy.request(request))? {
+            Ok(ProxyResponse::GitPatchResponse { patch }) => {
+                Ok(git::patch(cwd, patch))
+            }
+            Ok(_) => Err(no_answer(&what, NoAnswer::Unexpected)),
+            Err(error) => Err(no_answer(&what, error)),
+        }
     }
 
-    fn set_staged(&self, _: &Path, _: &str, _: bool) -> Result<()> {
-        not_offered("stage")
+    fn set_staged(
+        &self,
+        cwd: &Path,
+        paths: &[String],
+        is_staged: bool,
+    ) -> Result<()> {
+        let paths = paths_in(cwd, paths);
+        let request = ProxyRequest::GitStage { paths, is_staged };
+        self.change_git(cwd, request, "The changes were not staged")
     }
 
-    fn commit(&self, _: &Path, _: &str) -> Result<()> {
-        not_offered("commit")
+    fn commit(&self, cwd: &Path, message: &str) -> Result<()> {
+        let message = checked_name(message, "A commit")?.to_string();
+        let request = ProxyRequest::GitCommit { message };
+        self.change_git(cwd, request, "The commit was not made")
+    }
+
+    fn throw_away(&self, cwd: &Path, paths: &[String]) -> Result<()> {
+        let paths = paths_in(cwd, paths);
+        let request = ProxyRequest::GitThrowAway { paths };
+        self.change_git(cwd, request, "The changes were not thrown away")
     }
 
     fn tasks(&self, _: &Path) -> Result<Listing<TaskInfo>> {

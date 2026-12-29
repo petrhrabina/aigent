@@ -22,6 +22,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 use crate::actions::*;
+use crate::changes::{self, path_of};
 use crate::editor::{self, GoToLine};
 
 const WIDTH: Pixels = px(560.);
@@ -207,7 +208,7 @@ impl Palette {
                 let (icon, label) = match tab.kind {
                     TabKind::File => (IconName::File, tab.path.clone()),
                     TabKind::Diff => {
-                        (IconName::FileDiff, format!("{}  ·  diff", tab.path))
+                        (IconName::FileDiff, format!("{}  ·  diff", path_of(tab)))
                     }
                 };
                 item(label, Icon::new(icon), move |state, cx| {
@@ -337,6 +338,7 @@ impl Palette {
         let commands = commands
             .into_iter()
             .chain(editor::commands())
+            .chain(changes::commands())
             .filter(|(label, ..)| words.are_in(label))
             .filter(|(.., action)| match action.partial_eq(&OpenPalette) {
                 // Its key opens the palette all the same, only in another mode.

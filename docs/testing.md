@@ -6,7 +6,7 @@ Kontroly se dělí podle okamžiku, kdy se pouští. Každá skupina je jeden p�
 | --- | --- | --- |
 | `task checks:commit`, krátce `task checks` | před commitem | git hook `pre-commit` |
 | `task checks:merge` | před sloučením větve do `main` | git hook `pre-merge-commit`, nad sloučeným kódem |
-| `task checks:phase` | na konci fáze z [plan.md](plan.md) | ten, kdo fázi uzavírá |
+| `task checks:full` | po větším celku práce, ne po každé změně | ten, kdo práci řídí |
 | `task checks:build` | před vydáním | člověk, agent jen na jeho výslovný pokyn |
 
 Chybějící nástroje doinstaluje `task repo:setup:tools`.
@@ -22,9 +22,9 @@ Jen to nejnutnější, aby práce nečekala.
 | před commitem | `checks:check` | jestli jde vše přeložit |
 | před sloučením | `test:unit` | logiku funkcí a crates, celé okno nad vymyšlenými daty, i testy `properties` s méně vstupy a testy `claude-agent` |
 
-## Na konci fáze
+## Po větším celku
 
-Všechno, co nic nestojí. Opraví, co umí, a zbytek vypíše. Fáze je hotová, až to projde na `main`.
+`task checks:full`: všechno, co nic nestojí. Opraví, co umí, a zbytek vypíše. V přepisu podle [plan.md](plan.md) běží dvakrát: po fázi 7 a na konci. Mezi tím se dlouhé náhodné testy nepouští.
 
 | Úloha | Co kontroluje |
 | --- | --- |
@@ -37,7 +37,7 @@ Všechno, co nic nestojí. Opraví, co umí, a zbytek vypíše. Fáze je hotová
 | `sidecar:checks:commit` | typy a testy TypeScriptu v `sidecar/` s pokrytím aspoň 90 % každého souboru, přísnější lint crate `claude-agent` |
 | `test:unit` | totéž, co před sloučením |
 | `test:doc` | příklady kódu v komentářích |
-| `test:property` | co má platit vždy, na tisících náhodných vstupů |
+| `test:property` | co má platit vždy, na 100 tisících náhodných vstupů, drahé testy na 5 tisících |
 | `sidecar:checks:merge` | testy protokolu proti sestavenému sidecaru, pokrytí crate `claude-agent` aspoň 97 % řádků |
 
 Testy okna běží v `test:unit`, viz níže. Testy starého okna jsou v tagu `floem-final` jako seznam scénářů (`git show floem-final:crates/lapce/tests/app/tests.rs`).
@@ -59,9 +59,9 @@ Test otevře celé okno v paměti nad vymyšleným světem z `mock_backend`, kli
 - **Rozhovor s libovolnými položkami** dá threadu `MockBackend::give_items`, vzory položek jsou `every_item` a `long_conversation`. Změna se v okně ukáže nejdřív za 30 ms falešného času.
 - **Dialog systému na výběr složky** test zodpoví přes `cx.simulate_path_prompt_response`.
 
-**Vzhled** ukáže `task preview`: nakreslí do `target/preview` 32 stránek nad vymyšleným světem a 7 (`real-*`) nad skutečnou dočasnou složkou, okno neotevře. Obrázky se zatím s ničím neporovnávají, prohlédni si je.
+**Vzhled** ukáže `task preview`: nakreslí do `target/preview` 36 stránek nad vymyšleným světem a 7 (`real-*`) nad skutečnou dočasnou složkou, okno neotevře. Obrázky se zatím s ničím neporovnávají, prohlédni si je.
 
-**Rychlost** velkých souborů změří `cargo run --release -p workbench --example large [-- část názvu]`: otevření, písmeno, vrácení, posun a hledání. Z jejích čísel jsou meze v `document/src/limits.rs`.
+**Rychlost** velkých souborů a diffů (`-- diff`) změří `cargo run --release -p workbench --example large [-- část názvu]`: otevření, písmeno, vrácení, posun a hledání. Z jejích čísel jsou meze v `document/src/limits.rs` a `LONG` v `diff_view`.
 
 **Rychlost** dlouhého rozhovoru změří `cargo run --profile fastdev -p workbench --example transcript [-- počet položek]`: otevření, snímek, posun a krok streamu. Kreslí celé okno skutečným písmem, bez okna na obrazovce a bez práce grafické karty. Není to test, čísla závisí na tom, co počítač zrovna dělá.
 
@@ -74,6 +74,8 @@ Test otevře celé okno v paměti nad vymyšleným světem z `mock_backend`, kli
 - **Na událost čekej `test.wait_for(cx, |okno, stav| …).await`.** Kreslí okno každých 10 ms, dokud podmínka neplatí, nejdéle 20 s. Podmínka má být na tom, co je vidět. Změna na disku přijde asi za 0,5 s, tolik ji proxy sbírá, proto jich do jednoho testu nedávej víc, než je potřeba.
 - **Než změníš soubor, nech načíst jeho složku.** Proxy hlídá soubory, až když odpověděl na první dotaz.
 - **`expect_errors` tu vidí chyby všech vláken** (`capture_all_threads`). Test proto potřebuje vlastní proces, jak ho dává nextest, `cargo test` na to nestačí.
+
+**Změny v gitu** jsou v `ui/changes.rs`. Každý test tam běží dvakrát, nad `mock_backend` a nad skutečným repozitářem, trait `World` říká, co je na nich jiné. Kdo ve skutečném repozitáři commituje, musí vypnout nastavení gitu uživatele (`World::start` pro `LocalBackend`): `GIT_CONFIG_GLOBAL` platí jen pro program `git`, `git2` potřebuje i `set_search_path`. Koš je v testech složka `trash` v domovské složce, do skutečného se nic nedává.
 
 **Jazyky a editor** jsou v `ui/real/languages.rs`: barvy, pravidla úprav, hledání, klávesy editoru a velké soubory.
 

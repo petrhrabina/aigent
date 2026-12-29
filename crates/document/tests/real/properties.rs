@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use domain::{
     Answer, CodeDiagnostic, CopyEnded, DocumentEdit, DocumentOrigin,
-    FileDiagnostics, OnDisk, Saved, Severity, Utf16Position,
+    FileDiagnostics, LineChange, OnDisk, Saved, Severity, Utf16Position,
 };
 use gpui_kit::component::input::*;
 use gpui_kit::{App, ClipboardItem};
@@ -304,6 +304,10 @@ impl DocumentCopy for BadWay {
 
     fn read_disk(&self) -> Result<Answer<OnDisk>, CopyEnded> {
         self.copy.read_disk()
+    }
+
+    fn changes(&self) -> Result<Answer<Option<Vec<LineChange>>>, CopyEnded> {
+        self.copy.changes()
     }
 }
 
