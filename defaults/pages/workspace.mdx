@@ -1,0 +1,32 @@
+---
+title: Workspace
+icon: folder-git-2
+order: 10
+---
+
+{/* The queries are SQL over what Aigent knows. How to write a page: docs/pages.md of Aigent. */}
+
+<Value query="select name from workspaces where id = :workspace" /> is in
+<Value query="select cwd from workspaces where id = :workspace" />.
+
+<Section title="Projects">
+  <Table query="select name as [Project], description as [What it is about]
+                from projects
+                where workspace = :workspace and not archived
+                order by name" />
+</Section>
+
+<Section title="Unread threads">
+  <Table query="select threads.cwd as [Folder], count(*) as [Threads]
+                from threads
+                where threads.workspace = :workspace and threads.unread
+                group by threads.cwd
+                order by threads.cwd" />
+</Section>
+
+<Section title="Archived projects">
+  <List query="select name, nullif(description, '')
+               from projects
+               where workspace = :workspace and archived
+               order by name" />
+</Section>

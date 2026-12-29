@@ -1,6 +1,6 @@
 //! The backend of the window over real data. For now it has the workspaces and the state of the
 //! window, projects, both in `store`, worktrees by git, files, search, open documents, git and terminals, by the proxy of each folder,
-//! and threads, by Claude Code. The rest comes by the phases of `docs/plan.md`, until then it is not offered.
+//! pages, and threads, by Claude Code. The rest comes by the phases of `docs/plan.md`, until then it is not offered.
 //!
 //! The calls wait for the answer of the proxy, of Claude and for the disk, so they belong to a background thread, as those of
 //! every [`Backend`] do.
@@ -15,6 +15,8 @@ mod keeper;
 mod language_server;
 mod lines;
 mod notifications;
+mod page_tools;
+mod pages;
 mod projects;
 mod roots;
 mod search;
@@ -34,10 +36,10 @@ use domain::{
     Backend, BackendError, BackendEvent, ChatOption, Decision, DocumentCopy,
     DocumentOrigin, DocumentText, EventSender, Feature, FileEdit, FileEntry,
     GitStatus, Listing, NewProject, NewRun, NewTerminal, NewThread, NewWorktree,
-    OpenedDocument, OpenedTerminal, Page, PageScope, Patch, Profile, ProfileId,
-    Project, ProjectId, Result, Run, RunId, SearchId, SearchQuery, TaskInfo, Thread,
-    ThreadDetail, ThreadId, Workflow, Workspace, WorkspaceId, Worktree, WorktreeId,
-    WorktreeLoss, checked_name, folder_name,
+    OpenedDocument, OpenedTerminal, Page, PageContent, PageScope, Patch, Profile,
+    ProfileId, Project, ProjectId, Result, Run, RunId, SearchId, SearchQuery,
+    TaskInfo, Thread, ThreadDetail, ThreadId, Workflow, Workspace, WorkspaceId,
+    Worktree, WorktreeId, WorktreeLoss, checked_name, folder_name,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use grammars::Grammars;
@@ -54,8 +56,10 @@ use store::{Store, WorkspaceRow};
 use handle::{Handle, NoAnswer};
 use roots::Roots;
 
+use crate::pages::Pages;
 use threads::Threads;
 
+pub use crate::pages::PageFolders;
 pub use claude::ClaudeSettings;
 pub use terminals::ShellSettings;
 pub use transcript::TranscriptReader;
@@ -80,6 +84,8 @@ pub struct LocalBackend {
     grammars: Option<Grammars>,
     /// `None` offers no terminals and no tasks.
     shell: Option<ShellSettings>,
+    /// `None` offers no pages. The threads look here too, once Claude starts.
+    pages: Arc<OnceLock<Arc<Pages>>>,
     /// The program git does not start until it is set.
     environment: Arc<OnceLock<()>>,
 }
@@ -96,6 +102,7 @@ impl LocalBackend {
             threads: None,
             grammars: None,
             shell: None,
+            pages: Arc::default(),
             environment: Arc::new(OnceLock::from(())),
         }
     }
@@ -133,16 +140,31 @@ impl LocalBackend {
         }
     }
 
+    /// Offers the pages too. When there are none, those that Aigent brings are written to the folder, once.
+    pub fn with_pages(self, folders: PageFolders) -> Result<Self> {
+        let pages = Pages::start(&self.store, folders, self.events.clone())?;
+        if self.pages.set(pages).is_err() {
+            tracing::error!("the folders of pages cannot be set twice");
+        }
+        Ok(self)
+    }
+
     /// Offers the threads of Claude Code too. It starts with the first use, and ends with the backend.
     pub fn with_claude(mut self, settings: ClaudeSettings) -> Result<Self> {
         let (store, events) = (self.store.clone(), self.events.clone());
-        self.threads = Some(Threads::new(settings, store, events)?);
+        let pages = self.pages.clone();
+        self.threads = Some(Threads::new(settings, store, events, pages)?);
         Ok(self)
     }
 
     fn threads(&self, call: &str) -> Result<&Threads> {
         let threads = self.threads.as_ref();
         threads.ok_or_else(|| BackendError::not_offered(call))
+    }
+
+    fn pages(&self, call: &str) -> Result<&Arc<Pages>> {
+        let pages = self.pages.get();
+        pages.ok_or_else(|| BackendError::not_offered(call))
     }
 
     fn shell(&self, call: &str) -> Result<&ShellSettings> {
@@ -299,12 +321,17 @@ impl Backend for LocalBackend {
             Feature::LanguageServers => true,
             Feature::Threads | Feature::Profiles => self.threads.is_some(),
             Feature::Terminals | Feature::Tasks => self.shell.is_some(),
+            Feature::Pages => self.pages.get().is_some(),
             _ => false,
         }
     }
 
     fn events(&self) -> UnboundedReceiver<BackendEvent> {
-        self.events.subscribe()
+        let events = self.events.subscribe();
+        if let Some(pages) = self.pages.get() {
+            pages.has_listener();
+        }
+        events
     }
 
     fn workspaces(&self) -> Result<Listing<Workspace>> {
@@ -624,16 +651,16 @@ impl Backend for LocalBackend {
             .send_queued(id, message)
     }
 
-    fn pages(&self, _: &PageScope, _: &str) -> Result<Listing<Page>> {
-        not_offered("pages")
+    fn pages(&self, scope: &PageScope, folder: &str) -> Result<Listing<Page>> {
+        self.pages("pages")?.folder(scope, folder)
     }
 
-    fn search_pages(&self, _: &PageScope, _: &str) -> Result<Listing<Page>> {
-        not_offered("search pages")
+    fn search_pages(&self, scope: &PageScope, query: &str) -> Result<Listing<Page>> {
+        self.pages("search pages")?.search(scope, query)
     }
 
-    fn page(&self, _: &PageScope, _: &str) -> Result<String> {
-        not_offered("page")
+    fn page(&self, scope: &PageScope, id: &str) -> Result<PageContent> {
+        self.pages("page")?.follow(scope, id)
     }
 
     fn workflows(&self, _: &WorkspaceId) -> Result<Listing<Arc<Workflow>>> {

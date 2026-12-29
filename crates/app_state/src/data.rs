@@ -7,8 +7,8 @@ use std::sync::Arc;
 use document::{Document, DocumentState};
 use domain::{
     BackendError, Change, ContextPage, Feature, FileEdit, FileMatches, GitStatus,
-    PageScope, Patch, Place, Profile, Project, ProjectId, Run, RunId, SearchId,
-    SearchQuery, ServerWork, State, Symbol, TaskInfo, TerminalId, Thread,
+    PageContent, PageScope, Patch, Place, Profile, Project, ProjectId, Run, RunId,
+    SearchId, SearchQuery, ServerWork, State, Symbol, TaskInfo, TerminalId, Thread,
     ThreadDetail, ThreadId, ThreadStatus, Utf16Position, Workflow, WorkflowId,
     Workspace, WorkspaceId, Worktree, WorktreeId, WorktreeLoss, main_thread, place,
 };
@@ -433,8 +433,11 @@ pub struct Data {
     /// The threads of the other workspaces, as they were when the palette was opened.
     pub threads_elsewhere: Vec<(Workspace, Vec<Thread>)>,
 
-    /// The contents of the open page.
-    pub page: Loadable<String>,
+    /// The contents of the open page. They stay in sight while they are read again.
+    pub page: Loadable<Arc<PageContent>>,
+    /// Grows whenever the pages of the shown workspace or of its projects can be others. A tree of pages
+    /// that was loaded at another number is old.
+    pub pages_version: usize,
     pub context: Loadable<Vec<ContextPage>>,
 
     /// The worktree that the Explorer, search, git, tasks and new terminals work over. `None` is
@@ -509,7 +512,10 @@ impl Data {
             View::Project => self
                 .current_project()
                 .map_or_else(|| "Project".into(), |project| project.name.clone()),
-            View::Page { title, .. } => title.clone(),
+            View::Page { title, .. } => match self.page.ready() {
+                Some(page) => page.title.clone(),
+                None => title.clone(),
+            },
             View::Workflow(id) => self
                 .find_workflow(id)
                 .map_or_else(|| "Workflow".into(), |workflow| workflow.name.clone()),
@@ -808,6 +814,7 @@ impl Data {
             "tab": self.tab,
             "files": self.file_states(),
             "files_version": self.files_version,
+            "pages_version": self.pages_version,
             "terminals": self.terminals.iter().map(|it| it.id.as_str()).collect::<Vec<_>>(),
             "terminal": self.terminal.as_ref().map(TerminalId::as_str),
             "committing": self.committing,

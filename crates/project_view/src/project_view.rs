@@ -336,6 +336,7 @@ impl ProjectView {
                                     "{label}-{}",
                                     it.page.id
                                 )))
+                                .test_support()
                                 .gap_2()
                                 .text_sm()
                                 .cursor_pointer()

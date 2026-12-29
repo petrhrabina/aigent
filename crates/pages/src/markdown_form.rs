@@ -1,50 +1,44 @@
 //! A page as Markdown, the form that an agent gets.
 
-use store::{Cell, Rows};
+use domain::{Cell, PageBlock, PageContent, PageProblem, Rows};
 
-use crate::{
-    escape::escape,
-    page::{Block, Page},
-    problem::Problem,
-};
+use crate::escape::escape;
 
 /// An agent pays for each row by its attention, so it gets only the first of them.
 const ROWS: usize = 200;
 
-impl Page {
-    /// The page as Markdown. What is hidden behind a title in the window is here as any other text.
-    pub fn markdown(&self) -> String {
-        let mut written = vec![format!("# {}", escape(&self.title))];
-        write_blocks(&self.blocks, 2, &mut written);
-        written.join("\n\n") + "\n"
-    }
+/// The page as Markdown. What is hidden behind a title in the window is here as any other text.
+pub fn markdown(page: &PageContent) -> String {
+    let mut written = vec![format!("# {}", escape(&page.title))];
+    write_blocks(&page.blocks, 2, &mut written);
+    written.join("\n\n") + "\n"
 }
 
-fn write_blocks(blocks: &[Block], level: usize, written: &mut Vec<String>) {
+fn write_blocks(blocks: &[PageBlock], level: usize, written: &mut Vec<String>) {
     for block in blocks {
         match block {
-            Block::Text(text) => written.push(text.trim_end().to_string()),
-            Block::Section { title, blocks }
-            | Block::Details { title, blocks, .. } => {
+            PageBlock::Text(text) => written.push(text.trim_end().to_string()),
+            PageBlock::Section { title, blocks }
+            | PageBlock::Details { title, blocks, .. } => {
                 let marks = "#".repeat(level);
                 written.push(format!("{marks} {}", escape(title)));
                 write_blocks(blocks, (level + 1).min(6), written);
             }
-            Block::Table(rows) if rows.rows.is_empty() => {
+            PageBlock::Table(rows) if rows.rows.is_empty() => {
                 written.push("_No rows_".to_string());
             }
-            Block::Table(rows) => {
+            PageBlock::Table(rows) => {
                 written.push(table(rows));
                 written.extend(rest(rows));
             }
-            Block::List { rows, .. } if rows.rows.is_empty() => {
+            PageBlock::List { rows, .. } if rows.rows.is_empty() => {
                 written.push("_No items_".to_string());
             }
-            Block::List { rows, is_ordered } => {
+            PageBlock::List { rows, is_ordered } => {
                 written.push(list(rows, *is_ordered));
                 written.extend(rest(rows));
             }
-            Block::Problem(problem) => written.push(problem_text(problem)),
+            PageBlock::Problem(problem) => written.push(problem_text(problem)),
         }
     }
 }
@@ -100,8 +94,8 @@ fn rest(rows: &Rows) -> Option<String> {
     Some(format!("_These are the first {shown} rows of {of}._"))
 }
 
-fn problem_text(problem: &Problem) -> String {
-    let Problem {
+fn problem_text(problem: &PageProblem) -> String {
+    let PageProblem {
         line,
         message,
         query,

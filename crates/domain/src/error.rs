@@ -84,6 +84,8 @@ impl Error for BackendError {
     }
 }
 
+impl Eq for BackendError {}
+
 impl PartialEq for BackendError {
     fn eq(&self, other: &Self) -> bool {
         self.kind == other.kind

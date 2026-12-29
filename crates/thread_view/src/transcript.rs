@@ -14,11 +14,10 @@ use gpui_kit::component::{
     message_scroller::{MessageScroller, MessageScrollerState},
 };
 use gpui_kit::*;
-use ui::message;
+use ui::{forget_old_pictures, message};
 
 use crate::item::{ItemView, chevron};
 use crate::output::OnToggle;
-use crate::pictures;
 use crate::rows::{Row, rows};
 
 pub(crate) struct Transcript {
@@ -60,7 +59,7 @@ impl Transcript {
         self.rows.clear();
         self.open_turns.clear();
         self.scroller.update(cx, |it, cx| it.reset(0, cx));
-        pictures::forget_old(cx);
+        forget_old_pictures(cx);
         cx.notify();
     }
 

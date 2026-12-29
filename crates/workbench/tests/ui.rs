@@ -8,6 +8,8 @@ mod changes;
 mod claude;
 #[path = "../../backend/tests/support/conversations.rs"]
 mod conversations;
+#[path = "ui/pages.rs"]
+mod pages;
 #[path = "ui/projects.rs"]
 mod projects;
 #[path = "ui/real.rs"]
@@ -520,8 +522,9 @@ fn pages_begin_with_the_overview(cx: &mut TestAppContext) {
         test.read(cx, |state| state.workspace.as_ref().unwrap().id.clone()),
     );
     let page = Page {
-        id: "errors".into(),
+        id: "errors.mdx".into(),
         title: "Errors".into(),
+        icon: None,
         is_folder: false,
     };
     test.act(cx, |state, cx| state.open_page(scope, page, cx));

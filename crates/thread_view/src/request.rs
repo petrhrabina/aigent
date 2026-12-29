@@ -26,9 +26,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use ui::message;
-
-use crate::markdown::markdown;
+use ui::{markdown, message};
 
 /// How high the text of a request can be, a longer one scrolls.
 const HEIGHT: Pixels = px(240.);

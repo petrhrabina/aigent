@@ -750,7 +750,7 @@ v [decisions.md](decisions.md). Všechny testy prošly při sloučení, `task ch
 7. Živé změny: sledování `pages/` a `schema/`, překreslení po změně záznamů.
 8. Nástroje pro čtení stránek (seznam, čtení, hledání) nabídnuté každému threadu jako `claude_agent::Tool`.
 9. Dvě výchozí šablony přibalené k aplikaci, které se zkopírují do prázdné `pages/`: přehled
-   workspace nad pohledy aplikace a ukázka nad jedním schématem.
+   workspace nad pohledy aplikace a ukázka nad jedním schématem. *Kroky 6 až 9 jsou hotové.*
 
 **Nedělá se:** stránky projektu (fáze 7), komponenty grafu, stromu a akce, fulltextový index,
 editor šablon v aplikaci.
@@ -761,6 +761,13 @@ editor šablon v aplikaci.
   schéma, skrytá sekce a skrytá stránka,
 - test s náhradou Clauda: agent zavolá nástroj a dostane stránku jako Markdown,
 - změna šablony nebo záznamu se v okně projeví bez restartu.
+
+**Stav: hotovo 29. 12. 2026.** Kroky 6 až 9 a krok 6 fáze 7 jsou ve větvi `rewrite/pages-window`,
+rozhodnutí na konci `docs/decisions.md`.
+
+- **Omezení:** stránka, která závisí na čase (`date('now')`), se sama nezmění. Hledání v panelu Pages
+  hledá v titulcích, v textu stránek hledá jen nástroj Clauda. Záznamy zatím nic nezapisuje, přijde
+  to s workflows (fáze 10).
 
 ### Fáze 6: terminál
 
@@ -812,7 +819,7 @@ Všechny testy prošly při sloučení, `task checks:full` poběží až po fáz
 3. Projekt: založit, přejmenovat, popsat, archivovat. Worktree: přidat, odebrat, přesunout k projektu.
 4. Zařazení threadu podle `cwd`, přesun k projektu z panelu threadu, hlavní thread worktree.
 5. Kořen nástrojů následuje otevřený thread. Výběr kořene ve status baru.
-6. Šablony stránek projektu z `pages/projects/`, parametr `:project`.
+6. (*hotovo*) Šablony stránek projektu z `pages/projects/`, parametr `:project`.
 
 **Nedělá se:** přesun threadu mezi workspaces, sdílení projektů.
 
@@ -822,8 +829,8 @@ Všechny testy prošly při sloučení, `task checks:full` poběží až po fáz
 - worktree vytvořený v aplikaci je vidět v `git worktree list` a naopak,
 - Explorer, změny i terminál pracují nad worktree otevřeného threadu.
 
-**Stav: kroky 1 až 5 hotové 29. 12. 2026.** Větev `rewrite/projects`. Rozhodnutí jsou na konci
-`docs/decisions.md`. Zbývají stránky projektů (krok 6).
+**Stav: hotovo 29. 12. 2026.** Kroky 1 až 5 ve větvi `rewrite/projects`, krok 6 ve větvi
+`rewrite/pages-window`. Rozhodnutí jsou na konci `docs/decisions.md`.
 
 - **Omezení:** zamčený worktree a worktree se submoduly se odebírá v terminálu. Přesunutý worktree
   (`git worktree move`) přijde o projekt, je znám podle složky. Přejmenovat větev okno neumí.

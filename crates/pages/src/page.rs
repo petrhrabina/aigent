@@ -2,11 +2,11 @@
 
 use std::collections::BTreeSet;
 
-use store::{Cell, Queries, QueryError, Rows};
+use domain::{Cell, PageBlock, PageContent, PageProblem, Rows};
+use store::Queries;
 
 use crate::{
     escape::escape,
-    problem::Problem,
     template::{Node, Part, Query, Template},
 };
 
@@ -19,73 +19,100 @@ const NOTHING: &str = "–";
 /// In place of a value whose query did not work, the problem follows the text.
 const FAILED: &str = "⚠";
 
-/// A page as data, without any markup of the template.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Page {
-    pub title: String,
-    pub blocks: Vec<Block>,
-    /// The views it was read from. When none of them has changed, the page is the same. With a problem
-    /// on it, it is worth another look after any change.
-    pub views: BTreeSet<String>,
+/// What answers the queries of a template, for one owner. The queries of `store` are one.
+pub trait Answers {
+    /// At most `limit` rows. The error is for whoever wrote the query.
+    fn rows(&mut self, sql: &str, limit: usize) -> Result<Rows, String>;
+
+    /// Whether the query gives something to show: a row, and when `is_value`, its first column has to
+    /// be something.
+    fn has_rows(&mut self, sql: &str, is_value: bool) -> Result<bool, String>;
+
+    /// The views that were read so far.
+    fn read_views(&self) -> BTreeSet<String>;
 }
 
+impl Answers for Queries {
+    fn rows(&mut self, sql: &str, limit: usize) -> Result<Rows, String> {
+        Queries::rows(self, sql, limit).map_err(|error| error.to_string())
+    }
+
+    fn has_rows(&mut self, sql: &str, is_value: bool) -> Result<bool, String> {
+        Queries::has_rows(self, sql, is_value).map_err(|error| error.to_string())
+    }
+
+    fn read_views(&self) -> BTreeSet<String> {
+        Queries::read_views(self)
+    }
+}
+
+/// Which changes of the data can make another page.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Block {
-    /// Markdown, with the values already in it.
-    Text(String),
-    Section {
-        title: String,
-        blocks: Vec<Block>,
-    },
-    /// Hidden behind its title until somebody opens it.
-    Details {
-        title: String,
-        is_open: bool,
-        blocks: Vec<Block>,
-    },
-    Table(Rows),
-    /// A row is an item, its columns follow each other.
-    List {
-        rows: Rows,
-        is_ordered: bool,
-    },
-    Problem(Problem),
+pub enum Reads {
+    /// Those of these views.
+    Views(BTreeSet<String>),
+    /// All of them: a query that has failed may not have named what it reads.
+    Anything,
+}
+
+impl Reads {
+    fn new(answers: &dyn Answers, has_failed: bool) -> Self {
+        match has_failed {
+            true => Self::Anything,
+            false => Self::Views(answers.read_views()),
+        }
+    }
+
+    pub(crate) fn has_any(&self, views: &BTreeSet<String>) -> bool {
+        match self {
+            Self::Views(read) => !read.is_disjoint(views),
+            Self::Anything => true,
+        }
+    }
 }
 
 impl Template {
     /// Asks all queries of the template. A section whose queries give nothing is left out, so a page
     /// without a block has nothing to show.
-    pub fn evaluate(&self, queries: &mut Queries) -> Page {
+    pub fn evaluate(&self, answers: &mut dyn Answers) -> (PageContent, Reads) {
         let mut evaluation = Evaluation {
-            queries,
+            answers,
             asked: Asked::default(),
+            has_failed: false,
         };
         let blocks = evaluation.blocks(&self.nodes);
-        Page {
+        let content = PageContent {
             title: self.title.clone(),
             blocks,
-            views: queries.read_views(),
-        }
+        };
+        (
+            content,
+            Reads::new(evaluation.answers, evaluation.has_failed),
+        )
     }
 
     /// Whether the page has something to show, and so whether it is offered. It asks no more queries
     /// than it has to, and only for their first row.
-    pub fn is_offered(&self, queries: &mut Queries) -> bool {
-        let is_section = |node: &&Node| matches!(node, Node::Section { .. });
-        // Sections without queries are first, they cost nothing.
-        self.nodes.iter().any(|it| !is_section(&it))
-            || self.nodes.iter().any(|it| {
-                let mut found = Vec::new();
-                !asked_by(it, &mut found) || found.is_empty()
-            })
-            || self.nodes.iter().any(|it| {
-                let mut found = Vec::new();
-                asked_by(it, &mut found);
-                found.into_iter().any(|(query, is_value)| {
-                    // An error is something to show too.
-                    queries.has_rows(&query.sql, is_value).unwrap_or(true)
-                })
-            })
+    pub fn is_offered(&self, answers: &mut dyn Answers) -> (bool, Reads) {
+        let mut queries = Vec::new();
+        for node in &self.nodes {
+            let mut found = Vec::new();
+            let is_section = matches!(node, Node::Section { .. });
+            // It is seen whatever the data are. All of them are looked at first, they cost nothing.
+            if !is_section || !asked_by(node, &mut found) || found.is_empty() {
+                return (true, Reads::Views(BTreeSet::new()));
+            }
+            queries.append(&mut found);
+        }
+        for (query, is_value) in queries {
+            match answers.has_rows(&query.sql, is_value) {
+                Ok(true) => return (true, Reads::new(answers, false)),
+                Ok(false) => {}
+                // An error is something to show too.
+                Err(_) => return (true, Reads::Anything),
+            }
+        }
+        (false, Reads::new(answers, false))
     }
 }
 
@@ -121,12 +148,13 @@ struct Asked {
 }
 
 struct Evaluation<'a> {
-    queries: &'a mut Queries,
+    answers: &'a mut dyn Answers,
     asked: Asked,
+    has_failed: bool,
 }
 
 impl Evaluation<'_> {
-    fn blocks(&mut self, nodes: &[Node]) -> Vec<Block> {
+    fn blocks(&mut self, nodes: &[Node]) -> Vec<PageBlock> {
         let mut blocks = Vec::new();
         for node in nodes {
             match node {
@@ -140,7 +168,7 @@ impl Evaluation<'_> {
                         is_shown: outside.is_shown || asked.is_shown,
                     };
                     if asked.is_shown || !asked.any {
-                        blocks.push(Block::Section {
+                        blocks.push(PageBlock::Section {
                             title: title.clone(),
                             blocks: inside,
                         });
@@ -152,7 +180,7 @@ impl Evaluation<'_> {
                     nodes,
                 } => {
                     let inside = self.blocks(nodes);
-                    blocks.push(Block::Details {
+                    blocks.push(PageBlock::Details {
                         title: title.clone(),
                         is_open: *is_open,
                         blocks: inside,
@@ -160,24 +188,24 @@ impl Evaluation<'_> {
                 }
                 Node::Table(query) => {
                     let block = match self.rows(query, TABLE_ROWS) {
-                        Ok(rows) => Block::Table(rows),
-                        Err(problem) => Block::Problem(problem),
+                        Ok(rows) => PageBlock::Table(rows),
+                        Err(problem) => PageBlock::Problem(problem),
                     };
                     blocks.push(block);
                 }
                 Node::List { query, is_ordered } => {
                     let block = match self.rows(query, LIST_ROWS) {
-                        Ok(rows) => Block::List {
+                        Ok(rows) => PageBlock::List {
                             rows,
                             is_ordered: *is_ordered,
                         },
-                        Err(problem) => Block::Problem(problem),
+                        Err(problem) => PageBlock::Problem(problem),
                     };
                     blocks.push(block);
                 }
                 Node::Problem(problem) => {
                     self.asked.is_shown = true;
-                    blocks.push(Block::Problem(problem.clone()));
+                    blocks.push(PageBlock::Problem(problem.clone()));
                 }
             }
         }
@@ -185,7 +213,7 @@ impl Evaluation<'_> {
     }
 
     /// Texts that follow each other are one, unless there is a problem to show between them.
-    fn text(&mut self, parts: &[Part], blocks: &mut Vec<Block>) {
+    fn text(&mut self, parts: &[Part], blocks: &mut Vec<PageBlock>) {
         let mut text = String::new();
         let mut problems = Vec::new();
         for part in parts {
@@ -196,24 +224,24 @@ impl Evaluation<'_> {
                     Ok(None) => text += NOTHING,
                     Err(problem) => {
                         text += FAILED;
-                        problems.push(Block::Problem(problem));
+                        problems.push(PageBlock::Problem(problem));
                     }
                 },
             }
         }
         match blocks.last_mut() {
-            Some(Block::Text(before)) => {
+            Some(PageBlock::Text(before)) => {
                 *before += "\n\n";
                 *before += &text;
             }
-            _ => blocks.push(Block::Text(text)),
+            _ => blocks.push(PageBlock::Text(text)),
         }
         blocks.append(&mut problems);
     }
 
     /// The first column of the first row.
-    fn value(&mut self, query: &Query) -> Result<Option<String>, Problem> {
-        let read = self.queries.rows(&query.sql, 1);
+    fn value(&mut self, query: &Query) -> Result<Option<String>, PageProblem> {
+        let read = self.answers.rows(&query.sql, 1);
         let read = self.checked(query, read)?;
         let cell = read.rows.first().and_then(|row| row.first());
         let value = cell.filter(|cell| **cell != Cell::Null);
@@ -221,8 +249,8 @@ impl Evaluation<'_> {
         Ok(value.map(Cell::to_string))
     }
 
-    fn rows(&mut self, query: &Query, limit: usize) -> Result<Rows, Problem> {
-        let read = self.queries.rows(&query.sql, limit);
+    fn rows(&mut self, query: &Query, limit: usize) -> Result<Rows, PageProblem> {
+        let read = self.answers.rows(&query.sql, limit);
         let read = self.checked(query, read)?;
         self.asked.is_shown |= !read.rows.is_empty();
         Ok(read)
@@ -231,14 +259,15 @@ impl Evaluation<'_> {
     fn checked(
         &mut self,
         query: &Query,
-        read: Result<Rows, QueryError>,
-    ) -> Result<Rows, Problem> {
+        read: Result<Rows, String>,
+    ) -> Result<Rows, PageProblem> {
         self.asked.any = true;
-        read.map_err(|error| {
+        read.map_err(|message| {
             self.asked.is_shown = true;
-            Problem {
+            self.has_failed = true;
+            PageProblem {
                 line: query.line,
-                message: error.to_string(),
+                message,
                 query: Some(query.sql.clone()),
             }
         })

@@ -56,6 +56,17 @@ impl Directory {
         Ok(made(home()?)?.join("aigent.db"))
     }
 
+    /// The templates of pages of a workspace, `*.mdx`, also in folders of their own. Those of a project
+    /// are in its folder [`PROJECT_PAGES`](Self::PROJECT_PAGES).
+    pub fn pages_directory() -> io::Result<PathBuf> {
+        let pages = home()?.join("pages");
+        made(pages.join(Self::PROJECT_PAGES))?;
+        Ok(pages)
+    }
+
+    /// The name of the folder with the templates of a project.
+    pub const PROJECT_PAGES: &str = "projects";
+
     /// The schemas of the kinds of records, `<kind>.json`.
     pub fn schema_directory() -> io::Result<PathBuf> {
         made(home()?.join("schema"))
@@ -168,6 +179,7 @@ mod tests {
         );
         assert_eq!(Directory::database_path().unwrap(), home.join("aigent.db"));
         for (name, dir) in [
+            ("pages", Directory::pages_directory()),
             ("schema", Directory::schema_directory()),
             ("logs", Directory::logs_directory()),
             ("plugins", Directory::plugins_directory()),

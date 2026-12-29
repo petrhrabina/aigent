@@ -2,6 +2,7 @@
 //! loaded when it is first expanded, and only the rows in sight are drawn.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -33,6 +34,8 @@ pub struct Node {
     /// The path from the root, it is unique.
     pub id: String,
     pub title: String,
+    /// The name of an icon, `Some(None)` is the usual one of a page. Files have none.
+    pub icon: Option<Option<String>>,
     pub is_folder: bool,
 }
 
@@ -74,6 +77,8 @@ pub struct TreePanel {
     /// The search that runs, a new one takes its place and that ends it.
     searching: Option<Task<()>>,
     tree: Entity<TreeState>,
+    /// The icons of the rows by their ids.
+    icons: Rc<HashMap<SharedString, Icon>>,
     /// The contents of the folders already loaded. They are loaded again only once they are old.
     folders: HashMap<String, Vec<Node>>,
     /// The folders that were loaded before the last change of the data. They stay in sight until
@@ -133,6 +138,7 @@ impl TreePanel {
             results: None,
             searching: None,
             tree,
+            icons: Rc::default(),
             folders: HashMap::new(),
             old: HashSet::new(),
             failed: HashSet::new(),
@@ -354,6 +360,15 @@ impl TreePanel {
                 .collect(),
         };
 
+        let nodes = self.folders.values().flatten();
+        let nodes = nodes.chain(self.results.iter().flatten());
+        let icons = nodes.filter_map(|node| {
+            let name = node.icon.as_ref()?.as_deref();
+            let icon = ui::icon_named(name, IconName::File, cx);
+            Some((SharedString::from(node.id.clone()), icon))
+        });
+        self.icons = Rc::new(icons.collect());
+
         let selected = self.selected.clone().map(SharedString::from);
         self.tree.update(cx, |tree, cx| {
             tree.set_items(items, cx);
@@ -438,6 +453,7 @@ impl Render for TreePanel {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let view = cx.entity();
+        let icons = self.icons.clone();
         let is_empty = self.results.as_ref().is_some_and(Vec::is_empty);
         let nothing = self
             .search_error
@@ -480,6 +496,11 @@ impl Render for TreePanel {
                         IconName::ChevronRight
                     };
 
+                    let icon = match entry.is_folder() {
+                        true => Some(Icon::new(chevron)),
+                        false => icons.get(&item.id).cloned(),
+                    };
+
                     ListItem::new(ix)
                         .w_full()
                         .rounded(cx.theme().radius)
@@ -490,19 +511,14 @@ impl Render for TreePanel {
                             h_flex()
                                 .gap_1()
                                 .child(
-                                    // Pages have a space in place of the arrow, so that the titles
+                                    // Files have a space in place of the arrow, so that the titles
                                     // are aligned.
-                                    div().size_4().flex_shrink_0().when(
-                                        entry.is_folder(),
-                                        |this| {
-                                            this.child(
-                                                Icon::new(chevron)
-                                                    .size_4()
-                                                    .text_color(
-                                                        cx.theme().muted_foreground,
-                                                    ),
+                                    div().size_4().flex_shrink_0().children(
+                                        icon.map(|icon| {
+                                            icon.size_4().text_color(
+                                                cx.theme().muted_foreground,
                                             )
-                                        },
+                                        }),
                                     ),
                                 )
                                 .child(

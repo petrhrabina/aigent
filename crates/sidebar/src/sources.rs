@@ -77,6 +77,7 @@ impl TreeSource for FileExplorerSource {
             nodes(files, |file| Node {
                 id: file.path,
                 title: file.name,
+                icon: None,
                 is_folder: file.is_folder,
             })
         })
@@ -128,6 +129,8 @@ fn nodes<T>(listing: Listing<T>, node: impl FnMut(T) -> Node) -> Listing<Node> {
 fn page_node(page: Page) -> Node {
     Node {
         id: page.id,
+        // A folder has the arrow there.
+        icon: (!page.is_folder).then_some(page.icon),
         title: page.title,
         is_folder: page.is_folder,
     }
@@ -142,6 +145,7 @@ fn found_file(path: &str) -> Node {
     Node {
         id: path.to_string(),
         title,
+        icon: None,
         is_folder: false,
     }
 }

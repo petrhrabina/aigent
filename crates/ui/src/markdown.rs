@@ -1,4 +1,4 @@
-//! Markdown of the chat: the `TextView` of the kit with what it does not know by itself.
+//! Markdown of the chat and of pages: the `TextView` of the kit with what it does not know by itself.
 
 use std::sync::LazyLock;
 
@@ -35,7 +35,8 @@ static EXTENSIONS: LazyLock<MarkdownExtensions> = LazyLock::new(|| {
         })
 });
 
-pub(crate) fn markdown(state: &Entity<TextViewState>) -> TextView {
+/// The text can be selected, and has diagrams, formulas and alerts.
+pub fn markdown(state: &Entity<TextViewState>) -> TextView {
     TextView::new(state)
         .selectable(true)
         .markdown_extensions(EXTENSIONS.clone())

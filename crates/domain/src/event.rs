@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::{
-    FileDiagnostics, FileMatches, FilesEdit, SearchEnd, SearchId, Thread, ThreadId,
-    ThreadStatus, WorkspaceId,
+    BackendError, FileDiagnostics, FileMatches, FilesEdit, PageScope, SearchEnd,
+    SearchId, Thread, ThreadId, ThreadStatus, WorkspaceId,
 };
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
@@ -78,6 +78,17 @@ pub enum BackendEvent {
     /// there says [`crate::DocumentCopy::read_disk`]: an answer in the order of the saves cannot be
     /// older than one of them, as an event could.
     DocumentFileChanged { cwd: PathBuf, path: String },
+    /// [`crate::Backend::pages`] can have another answer, also for the projects.
+    PagesChanged {
+        /// The only workspace whose pages those are, `None` when it can be more of them.
+        workspace: Option<WorkspaceId>,
+    },
+    /// [`crate::Backend::page`] can have another answer than the last time. It comes once, until the page is
+    /// asked for again.
+    PageChanged { scope: PageScope, id: String },
+    /// Something is wrong with the files of pages as a whole: a schema that cannot be used, records that
+    /// do not fit it. Each problem comes once, until it is gone. A mistake in a template is on its page.
+    PageProblems(Vec<BackendError>),
     /// What [`crate::Backend::search_text`] has found since the last time. `end` comes once, with the
     /// last files. A search that was stopped says nothing more.
     TextFound {

@@ -83,6 +83,7 @@ pub struct Workbench {
     sidebar: Entity<SidebarPanel>,
     overview: Entity<Overview>,
     project: Entity<ProjectView>,
+    page: page::OpenPage,
     thread: Entity<ThreadView>,
     workflow: Entity<WorkflowView>,
     file: Entity<FileView>,
@@ -113,7 +114,8 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe_in(&state, window, |this, _, window, cx| {
+        cx.observe_in(&state, window, |this, state, window, cx| {
+            this.page.follow(&state, window, cx);
             this.ask(window, cx);
             this.ask_to_throw_away(window, cx);
             // The keys of the window hold only with the focus in what is drawn. It is not looked at in
@@ -157,6 +159,7 @@ impl Workbench {
             sidebar: cx.new(|cx| SidebarPanel::new(state.clone(), window, cx)),
             overview: cx.new(|cx| Overview::new(state.clone(), cx)),
             project: cx.new(|cx| ProjectView::new(state.clone(), cx)),
+            page: page::OpenPage::default(),
             thread: cx.new(|cx| ThreadView::new(state.clone(), window, cx)),
             workflow: cx.new(|cx| WorkflowView::new(state.clone(), cx)),
             file,

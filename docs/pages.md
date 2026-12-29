@@ -4,9 +4,21 @@ Stránka ukazuje, co se o workspace ví. Má dva soubory, které napíšeš ty n
 
 - **Schéma** `~/.aigent/schema/<druh>.json` říká, jaký tvar mají data jednoho druhu.
 - **Šablona** `~/.aigent/pages/<jméno>.mdx` říká, co z nich stránka ukáže. Jedna šablona platí pro všechny workspaces.
+- **Šablona projektu** je v `~/.aigent/pages/projects/<jméno>.mdx` a platí pro všechny projekty.
 - **Záznamy** jsou v databázi. Ručně se nepíšou.
 
-Okno stránky zatím nenabízí, přibudou v dalším kroku fáze 5 z [plan.md](plan.md).
+Složky uvnitř `pages/` i `pages/projects/` jsou složky i ve stromu stránek. Soubory a složky, které začínají tečkou, se nečtou.
+
+## V okně
+
+- Stránky workspace jsou v panelu Pages, stránky projektu v panelu Pages uvnitř projektu. Stránka projektu navíc vypíše, jaké stránky dostane Claude.
+- Řadí se podle `order`, bez něj až za ostatními podle jména. Složka je tam, kde její první stránka.
+- **Změna šablony, schématu i záznamu se ukáže sama.** Otevřená stránka drží místo i to, co je v ní rozbalené. Co závisí na čase (`date('now')`), se samo nezmění.
+- Co je špatně se schématem, řekne oznámení, jednou. Chyba v šabloně je na její stránce.
+
+## Výchozí stránky
+
+Do prázdné `pages/` přidá Aigent při prvním startu dvě: `workspace.mdx`, přehled projektů a nepřečtených threads, a `decisions.mdx`, ukázku nad schématem `schema/decision.json`. Ukázka se nabídne s prvním záznamem. Soubor, který už existuje, Aigent nepřepíše, a smazané stránky nevrátí.
 
 ## Příklad
 
@@ -61,6 +73,19 @@ V okně z ní bude tabulka, agent dostane tentýž obsah jako Markdown:
 Celkem **2** položek.
 ```
 
+## Nástroje pro Clauda
+
+Každý thread má tři nástroje. Stránku vyhodnotí ve chvíli, kdy je Claude zavolá, pro workspace a projekt threadu. Thread ve worktree patří k projektu toho worktree. Jen čtou, takže se na ně Claude neptá.
+
+| Nástroj | Co vrátí |
+| --- | --- |
+| `list_pages` | jména a titulky stránek workspace a projektu, nejvýš 200 od každého |
+| `read_page` | stránku jako Markdown, s `section` jen jednu část, s `from_line` od daného řádku |
+| `search_pages` | stránky, které mají v titulku nebo textu všechna slova, nejvýš 20, a u každé 3 řádky |
+
+- Stránky projektu mají před jménem `projects/`, stejně jako na disku.
+- Jedna odpověď má nejvýš 30 tisíc znaků. Na konci zkrácené stojí, kolik toho zbývá a jak číst dál.
+
 ## Schéma
 
 - Je to běžné JSON Schema. Kořen má `"type": "object"` a `"properties"`, každá vlastnost je sloupec. `$ref` smí jen dovnitř téhož souboru.
@@ -109,4 +134,6 @@ Celkem **2** položek.
 - Komentář je `{/* … */}`. Nic jiného ve složených závorkách být nesmí, JavaScript v šabloně není.
 - V atributu s uvozovkami `"` se uvozovka píše `&quot;`, nebo se atribut dá do apostrofů. `<` a `>` v něm být můžou.
 - Prázdný řádek uvnitř dotazu smí být jen u komponenty, která stojí sama, ne u `Value` ve větě.
+- **Odkaz** vede podle cesty: `[Ceník](price_list.mdx)` na stránku ve stejné složce, `../price_list.mdx` ze stránky projektu na stránku workspace, `[kód](src/main.rs:12)` na soubor a řádek ve složce, nad kterou okno pracuje. Ze stránky workspace na stránku projektu odkázat nejde.
+- **Diagram** je blok kódu ` ```mermaid `, **vzorec** je mezi `$$`. Mezi jedním `$` jde jen vzorec bez složených závorek.
 - Chyba se ukáže na svém místě s číslem řádku, u dotazu i s jeho textem. Když se MDX nedá přečíst vůbec, je na stránce jen chyba.

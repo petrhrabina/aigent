@@ -11,6 +11,7 @@ mod document;
 mod error;
 mod event;
 mod git;
+mod page;
 mod server;
 mod terminal;
 mod thread;
@@ -41,6 +42,7 @@ pub use git::{
     Change, ChangeKind, GitStatus, LeftOut, LineChange, LineCounts, Operation,
     Patch, PatchFile, Staged,
 };
+pub use page::{Cell, PageBlock, PageContent, PageProblem, Rows};
 pub use server::{
     Abilities, ActionSteps, Asked, CodeAction, Coloured, Completion, Completions,
     Definition, EditOfFile, FilesEdit, Highlight, Hint, Hover, Indent,

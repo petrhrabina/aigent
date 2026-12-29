@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "description": "A decision about the code or about how it is worked on",
+  "properties": {
+    "title": { "type": "string", "description": "What was decided, in one sentence" },
+    "reason": { "type": "string", "description": "Why, and what was rejected" },
+    "day": { "type": "string", "format": "date" },
+    "replaced_by": { "type": "string", "description": "The later decision that holds in place of this one" }
+  },
+  "required": ["title", "reason", "day"]
+}

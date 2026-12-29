@@ -13,11 +13,14 @@ name = "ui"
 path = "src/ui.rs"
 
 [dependencies]
+futures  = { workspace = true }
 gpui-kit = { workspace = true }
 tracing  = { workspace = true }
 
 app_state = { workspace = true }
 domain    = { workspace = true }
+math      = { workspace = true }
+mermaid   = { workspace = true }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

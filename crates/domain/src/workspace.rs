@@ -96,9 +96,11 @@ pub enum PageScope {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Page {
-    /// The path from the root of the documentation, such as `guides/testing`.
+    /// The path from the root of the documentation, such as `guides/testing.mdx`.
     pub id: String,
     pub title: String,
+    /// The name of an icon of Lucide, if the template says one. It need not exist.
+    pub icon: Option<String>,
     pub is_folder: bool,
 }
 

@@ -11,7 +11,7 @@ mod quit;
 use std::{env, error::Error, io, sync::Arc};
 
 use app_state::{AppState, Layout};
-use backend::{ClaudeSettings, LocalBackend, ShellSettings};
+use backend::{ClaudeSettings, LocalBackend, PageFolders, ShellSettings};
 use diagnostics::Diagnostics;
 use domain::{Backend, BackendError};
 use environment::Known;
@@ -95,12 +95,20 @@ fn open_backend(environment: Known) -> domain::Result<(Arc<dyn Backend>, Layout)
     let grammars = Directory::grammars_directory().map_err(|error| {
         BackendError::failed("The folder for grammars cannot be made", error)
     })?;
+    let no_folder =
+        |error| BackendError::failed("The folders for pages cannot be made", error);
+    let pages = PageFolders {
+        pages: Directory::pages_directory().map_err(no_folder)?,
+        of_projects: Directory::PROJECT_PAGES.to_string(),
+        schemas: Directory::schema_directory().map_err(no_folder)?,
+    };
     let who = format!("{}/{}", meta::NAME, meta::VERSION);
     let grammars = Grammars::new(grammars, Release::current(who));
     let backend = LocalBackend::new(Store::open(&path)?)
         .with_grammars(grammars)
         .with_shell(ShellSettings::of_user())
-        .with_environment(environment.clone());
+        .with_environment(environment.clone())
+        .with_pages(pages)?;
     let backend = backend.with_claude(ClaudeSettings {
         environment,
         ..ClaudeSettings::default()
