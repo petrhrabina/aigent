@@ -6,7 +6,7 @@
 - `sidecar/` je crate `claude-agent` nad Claude Agent SDK, uvnitř s malým programem v TypeScriptu: [sidecar/README.md](sidecar/README.md). Bez `sidecar/dist` se workspace nepřeloží: úlohy Tasku si ho vyrobí samy, před samotným `cargo` pusť `task sidecar:build`. Placené `sidecar:e2e`, `sidecar:chat` a `sidecar:workflow` pouští jen uživatel.
 - Výchozí nastavení a klávesy jsou v `defaults/`.
 - Příkazy vypíše `task`. `Taskfile.yml` má jen sdílené proměnné, úlohy jsou podle tématu v `taskfiles/`.
-- Uživatel vidí jméno Aigent. V kódu zůstává Lapce: typy `Lapce…`, proměnné `LAPCE_*`, složka `.lapce` v projektu a rozhraní pluginů.
+- Uživatel vidí jméno Aigent. V kódu zůstává Lapce: typy `Lapce…`, proměnné `LAPCE_*` (nová je `AIGENT_HOME`, složka místo `~/.aigent`), složka `.lapce` v projektu a rozhraní pluginů.
 - Aigent je aplikace jen pro macOS. Větev podle systému smí být jen tam, kde bez ní nejde překlad nebo test. Hlídá to `task checks:lint:structure`.
 - Kód a komentáře piš anglicky.
 - Chybu nejdřív potvrď testem, který kvůli ní padá, a teprve pak oprav kód. V commitu napiš, který test to je.

@@ -505,6 +505,19 @@ Ověří to tvrzení, na kterém stojí celý plán.
 - neplacené testy `claude-agent` procházejí z kořene repozitáře,
 - `task checks` i `task checks:build` projdou (bez složky Builders).
 
+**Stav: hotovo 29. 12. 2026.** Větve `rewrite/workflow`, `rewrite/remove-floem`, `rewrite/home-dir`
+a `rewrite/sidecar`. Rozhodnutí jsou v [decisions.md](decisions.md), část „Přepis na gpui-kit“.
+
+- **Ověřeno testem:** 382 testů workspace (z toho 111 v `claude-agent`), testy TypeScriptu
+  v `sidecar/`, testy proti sestavenému sidecaru, licence a známé díry závislostí, `test:miri`.
+  Floem není v grafu závislostí. Testy nezakládají skutečné `~/.aigent`.
+- **Jen ručně:** pravidlo `layers` na skutečném porušení, hláška `build.rs` bez sidecaru.
+- **Neověřeno:** `task checks:build` jako celek (pouští ho uživatel) a placené testy sidecaru.
+- **Jinak, než plán čekal:** stahování gramatik, start aplikace, logování a deník chyb byly
+  v odstraněných crates, vrátí je fáze 1 a 2 z tagu. Ikony podle typu souboru v repozitáři nikdy
+  nebyly, fáze 11 potřebuje jiný zdroj. Kontroly sidecaru se dělí mezi commit a sloučení
+  a `phcs` se pouští ručně (rozhodl uživatel). `mock_backend` v PoC závisí na crate `workflows`.
+
 ### Fáze 1: okno nad skutečnými workspaces
 
 **Cíl:** aplikace se spustí, ukáže workspaces z databáze, jejich soubory ve stromu a soubor
