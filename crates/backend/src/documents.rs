@@ -19,8 +19,9 @@ use rpc::{
 use crate::handle::{Handle, Line, NoAnswer};
 use crate::language_server::number;
 
-/// A larger file is not opened. Phase 2 measures where the editor has its limit.
-const LARGEST_FILE: u64 = 16 * 1024 * 1024;
+/// A larger file is not opened: the text is in the memory of the window and of the proxy, and a search
+/// in it would hold the window up. The limits below, for colours and for edits, are in `document`.
+const LARGEST_FILE: u64 = 100 * 1024 * 1024;
 
 /// Why a file of this length is not opened.
 pub(crate) fn too_big(length: u64) -> Option<String> {

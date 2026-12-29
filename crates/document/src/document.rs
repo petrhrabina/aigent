@@ -10,11 +10,15 @@
 //! The text of the editor is the only true one. The copy is told of each change in order, by calls
 //! that do not wait. When it cannot follow, or is gone, it gets the whole text again.
 //!
-//! How the text and the file on the disk stay together is in `disk`.
+//! How the text and the file on the disk stay together is in `disk`, what the kit has to know about
+//! the language in `languages`.
 
+mod comments;
 mod disk;
 mod edits;
 mod history;
+mod languages;
+mod limits;
 mod marks;
 
 use std::collections::{BTreeMap, HashMap};
@@ -25,9 +29,10 @@ use domain::{
     Backend, BackendError, CopyEnded, DocumentCopy, DocumentText, FileDiagnostics,
     OpenedDocument,
 };
-use gpui_kit::component::Rope;
 use gpui_kit::component::input::{EditorState, InputEditsEvent};
+use gpui_kit::component::{Rope, RopeExt};
 use gpui_kit::*;
+use language::{Indent, Language};
 
 use disk::Disk;
 use edits::Span;
@@ -35,6 +40,9 @@ use history::{History, NotKnown};
 use marks::Marks;
 
 pub use disk::{NotSaved, Trouble};
+pub use edits::LineEnding;
+pub use languages::{add_grammars, has_grammar};
+pub use limits::TooLarge;
 
 /// The way to the copy in the backend.
 enum Link {
@@ -52,6 +60,8 @@ pub struct Document {
     /// The folder the file is of, and its path from there.
     cwd: PathBuf,
     path: String,
+    /// By the path, until the user chooses another one.
+    language: &'static Language,
     history: History,
     copy: Link,
     disk: Disk,
@@ -69,8 +79,10 @@ pub struct DocumentState {
     /// The disk has another text than the editor.
     pub is_unsaved: bool,
     pub is_saving: bool,
-    /// The file cannot be written, so the editor takes no edits.
+    /// The file cannot be written or is too large, so the editor takes no edits.
     pub is_read_only: bool,
+    /// By the text that was read from the disk, not by what was written since.
+    pub too_large: Option<TooLarge>,
     pub trouble: Option<Trouble>,
     /// The text is nowhere but in the editor, so it would be lost with it.
     pub is_only_here: bool,
@@ -98,6 +110,7 @@ impl Document {
         let mut document = Self {
             backend,
             cwd,
+            language: Language::of_path(&path),
             path,
             history,
             copy: Link::Open(opened.copy),
@@ -107,7 +120,10 @@ impl Document {
             watches: Vec::new(),
             state: DocumentState::default(),
         };
-        document.state.is_read_only = opened.is_read_only;
+        let too_large = document.disk.too_large();
+        document.state.too_large = too_large;
+        document.state.is_read_only =
+            opened.is_read_only || too_large.is_some_and(|it| it.is_read_only);
         document
     }
 
@@ -126,9 +142,56 @@ impl Document {
         self.history.text().to_string()
     }
 
+    pub fn lines(&self) -> usize {
+        self.history.text().lines_len()
+    }
+
     /// The number of the text, each change makes it greater.
     pub fn revision(&self) -> u64 {
         self.history.revision()
+    }
+
+    pub fn language(&self) -> &'static Language {
+        self.language
+    }
+
+    /// The user knows better than the name of the file what is in it.
+    pub fn set_language(
+        &mut self,
+        language: &'static Language,
+        cx: &mut Context<Self>,
+    ) {
+        self.language = language;
+        self.grammar_is_here(cx);
+    }
+
+    /// The kit has got the grammar of the language since the editor was made.
+    pub fn grammar_is_here(&mut self, cx: &mut Context<Self>) {
+        languages::introduce(self.language, cx);
+        if let Some((editor, _)) = &self.editor {
+            let name = self.language.kit_name();
+            editor.update(cx, |editor, cx| editor.set_highlighter(name, cx));
+        }
+        cx.notify();
+    }
+
+    /// Makes comments of the selected lines, or takes them away, in a language that the kit does not
+    /// know the comments of. As one step to undo.
+    pub fn toggle_comments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some((editor, _)), Some(comment)) =
+            (self.editor.clone(), self.language.comment)
+        else {
+            return;
+        };
+        editor.update(cx, |editor, cx| {
+            if !editor.is_editable() {
+                return;
+            }
+            let selections = editor.selections().into_iter().map(|(it, _)| it);
+            let rows = comments::rows_of(editor.text(), selections);
+            let edits = comments::toggle(editor.text(), &rows, comment);
+            disk::edit(editor, &edits, window, cx);
+        });
     }
 
     /// The editor of the document. The first time it is made, with what `configure` sets.
@@ -143,12 +206,25 @@ impl Document {
         }
         let text = self.text();
         let is_read_only = self.state.is_read_only;
+        languages::introduce(self.language, cx);
+        let name = self.language.kit_name();
+        let indent = Indent::of_lines(text.lines()).unwrap_or(self.language.indent);
+        let has_colours = self.state.too_large.is_none();
         let editor = cx.new(|cx| {
-            let mut editor =
-                configure(EditorState::new(window, cx)).default_value(text);
+            let editor = EditorState::new(window, cx)
+                .language(name)
+                .tab_size(languages::tab_size(indent));
+            let mut editor = configure(editor).default_value(text);
             editor.set_readonly(is_read_only, cx);
+            if !has_colours {
+                editor.set_highlighter_factory(limits::no_colours(), cx);
+            }
             editor
         });
+        // One text in the memory in place of two, and the comparing of what is the same is quick.
+        let text = editor.read(cx).text();
+        self.history.share(text);
+        self.disk.share(text);
         self.watches = vec![
             cx.subscribe(&editor, |this, _, event: &InputEditsEvent, cx| {
                 this.edited(event, cx);

@@ -6,7 +6,7 @@ use std::ops::Range;
 use domain::{DocumentEdit, Utf16Position};
 use gpui_kit::component::Rope;
 
-use crate::edits::{Span, offset_at};
+use crate::edits::{Span, is_same, offset_at};
 
 /// How many changes are kept. A language server that is further behind has a newer answer on its
 /// way. Two versions of a text share all but the part that differs.
@@ -54,6 +54,17 @@ impl History {
                 text,
                 spans: Vec::new(),
             },
+        }
+    }
+
+    /// Takes the same text in the memory of another rope.
+    pub(crate) fn share(&mut self, text: &Rope) {
+        if !is_same(&self.text, text) {
+            return;
+        }
+        self.text = text.clone();
+        if self.since_disk.spans.is_empty() {
+            self.since_disk.text = text.clone();
         }
     }
 

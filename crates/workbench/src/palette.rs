@@ -1,6 +1,6 @@
 //! The palette. The first character of the query selects the mode: none finds a file, `>` a
-//! command, `@` a thread, `:` a workspace or a project, `/` a task, `#` a text in files, and `?`
-//! lists the modes.
+//! command, `@` a thread, `:` a workspace or a project, `/` a task, `#` a text in files, `+` a line
+//! of the open file, and `?` lists the modes.
 //!
 //! `Command` of the library draws the field and the list. It can filter only by the whole query
 //! with its prefix, so the filter is here and the library gets a finished list.
@@ -22,6 +22,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 use crate::actions::*;
+use crate::editor::{self, GoToLine};
 
 const WIDTH: Pixels = px(560.);
 
@@ -39,16 +40,19 @@ pub enum Mode {
     Places,
     Tasks,
     Text,
+    /// A line of the open file, and a column after a colon.
+    Line,
     Help,
 }
 
 impl Mode {
-    const PREFIXED: [(Mode, &str); 6] = [
+    const PREFIXED: [(Mode, &str); 7] = [
         (Mode::Commands, ">"),
         (Mode::Threads, "@"),
         (Mode::Places, ":"),
         (Mode::Tasks, "/"),
         (Mode::Text, "#"),
+        (Mode::Line, "+"),
         (Mode::Help, "?"),
     ];
 
@@ -83,6 +87,7 @@ impl Mode {
             Mode::Threads => Feature::Threads,
             Mode::Tasks => Feature::Tasks,
             Mode::Text => Feature::TextSearch,
+            Mode::Line => return is_offered(&GoToLine, state),
             Mode::Commands | Mode::Places | Mode::Help => return true,
         };
         state.offers(feature)
@@ -100,6 +105,7 @@ impl Mode {
             Mode::Places => ("workspaces", "Go to another workspace"),
             Mode::Tasks => ("tasks", "Run a task of the Taskfile"),
             Mode::Text => ("text", "Search the text of the files"),
+            Mode::Line => ("line", "Go to a line of the open file"),
             Mode::Help => ("help", "Show these modes"),
         }
     }
@@ -174,6 +180,7 @@ impl Palette {
             Mode::Places => palette.places(state, &words),
             Mode::Tasks => palette.tasks(state, &words),
             Mode::Text => palette.text(state, rest.trim()),
+            Mode::Line => palette.line(state, rest.trim(), cx),
             Mode::Help => palette.help(state),
         }
         palette
@@ -329,6 +336,7 @@ impl Palette {
         ];
         let commands = commands
             .into_iter()
+            .chain(editor::commands())
             .filter(|(label, ..)| words.are_in(label))
             .filter(|(.., action)| match action.partial_eq(&OpenPalette) {
                 // Its key opens the palette all the same, only in another mode.
@@ -470,6 +478,27 @@ impl Palette {
             left -= lines.len();
             self.group(file.path.clone(), lines);
         }
+    }
+
+    /// The line that the query names, `120` or `120:8`.
+    fn line(&mut self, state: &AppState, query: &str, cx: &App) {
+        let file = state.active_file().and_then(|it| it.document.ready());
+        let lines = file.map_or(0, |it| it.read(cx).lines());
+        let (line, column) = query.split_once(':').unwrap_or((query, "1"));
+        // While the column is being written, it is the first one.
+        let column = column.trim().parse().unwrap_or(1);
+        self.empty = match line.trim().parse::<usize>() {
+            Ok(line) if (1..=lines).contains(&line) => {
+                let go = item(
+                    format!("Go to line {line} of {lines}"),
+                    Icon::new(IconName::ArrowRight),
+                    move |state, cx| state.go_to_line(line, column, cx),
+                );
+                return self.group("Line", [go]);
+            }
+            Ok(_) => "The file has no such line",
+            Err(_) => "Type the number of a line, such as 120 or 120:8",
+        };
     }
 
     fn help(&mut self, state: &AppState) {
@@ -646,6 +675,7 @@ mod tests {
         assert_eq!(Mode::parse(": gpui"), (Mode::Places, " gpui"));
         assert_eq!(Mode::parse("/build"), (Mode::Tasks, "build"));
         assert_eq!(Mode::parse("#a > b"), (Mode::Text, "a > b"));
+        assert_eq!(Mode::parse("+12:3"), (Mode::Line, "12:3"));
         assert_eq!(Mode::parse("?"), (Mode::Help, ""));
         for (mode, prefix) in Mode::PREFIXED {
             assert_eq!(mode.prefix(), prefix);

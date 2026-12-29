@@ -5,6 +5,8 @@ use app_state::AppState;
 use domain::Feature;
 use gpui_kit::*;
 
+use crate::editor;
+
 actions!(
     aigent,
     [
@@ -52,6 +54,9 @@ actions!(
 /// Whether the action has something to do now. One that has not is not in the palette and its key
 /// does nothing.
 pub(crate) fn is_offered(action: &dyn Action, state: &AppState) -> bool {
+    if let Some(is_offered) = editor::is_offered(action, state) {
+        return is_offered;
+    }
     let is = |other: &dyn Action| action.partial_eq(other);
     let workspace = state.workspace.as_ref().map(|it| &it.id);
     let can_move = |is_up| {
@@ -125,4 +130,5 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-shift-m", ShowProblems, None),
         KeyBinding::new("cmd-,", OpenSettings, None),
     ]);
+    editor::bind_keys(cx);
 }

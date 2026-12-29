@@ -5,6 +5,9 @@
 //! so it is there after `draw`. Only what the backend says by itself has to be waited for, by
 //! [`Test::wait_for`].
 
+#[path = "real/languages.rs"]
+mod languages;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

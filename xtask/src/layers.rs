@@ -14,10 +14,11 @@ use crate::workspace::Workspace;
 /// - 3, domain: one part of the window each, with its views.
 /// - 4, shell: the window, which puts the parts together.
 /// - 5, app: the start-up and the binary.
-const LAYERS: [(&str, u8); 37] = [
+const LAYERS: [(&str, u8); 38] = [
     ("buffer", 0),
     ("claude-agent", 0),
     ("encoding", 0),
+    ("grammars", 0),
     ("http_client", 0),
     ("language", 0),
     ("meta", 0),

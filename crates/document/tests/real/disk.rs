@@ -6,7 +6,7 @@ mod properties;
 use std::os::unix::fs::PermissionsExt as _;
 use std::sync::Mutex;
 
-use document::{DocumentState, NotSaved, Trouble};
+use document::{DocumentState, LineEnding, NotSaved, Trouble};
 use domain::ErrorKind;
 use gpui_kit::component::input::{Enter, MoveLineDown, Paste};
 use gpui_kit::{ClipboardItem, point, px};
@@ -395,9 +395,7 @@ async fn a_save_finds_that_the_last_change_was_lost(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn line_breaks_of_a_crlf_file_are_put_right_by_a_save(
-    cx: &mut TestAppContext,
-) {
+async fn line_breaks_are_put_right_by_a_save(cx: &mut TestAppContext) {
     let test = Test::plain("disk-crlf", cx);
     let open = test.open("a\r\nb\r\n", cx);
     test.caret(&open, 1, cx);
@@ -416,12 +414,49 @@ async fn line_breaks_of_a_crlf_file_are_put_right_by_a_save(
     // The caret is still after the `y`.
     assert_eq!(test.carets(&open, cx), [7..7]);
 
+    // What was pasted into a file of the other kind takes its breaks too.
+    let open = test.open("a\nb\n", cx);
+    test.caret(&open, 1, cx);
+    cx.write_to_clipboard(ClipboardItem::new_string("x\r\ny".into()));
+    test.run(Paste, cx);
+    assert_eq!(test.save(&open, cx), Ok(()));
+    assert_eq!(test.on_disk().unwrap(), "ax\ny\nb\n");
+
     // A file that had both keeps both.
     let open = test.open("a\r\nb\n", cx);
     test.caret(&open, 1, cx);
     test.run(enter(), cx);
     assert_eq!(test.save(&open, cx), Ok(()));
     assert_eq!(test.on_disk().unwrap(), "a\n\r\nb\n");
+    test.capture.expect_errors(&[]);
+}
+
+/// The user can choose the other kind. Who takes it back by an undo has the text as it was, but the
+/// file is still to end its lines so.
+#[gpui_kit::test]
+async fn a_chosen_line_ending_is_one_step_to_undo(cx: &mut TestAppContext) {
+    let test = Test::plain("disk-ending", cx);
+    let open = test.open("a\r\nb\nc", cx);
+    let ending =
+        |cx: &TestAppContext| cx.read(|cx| open.document.read(cx).line_ending());
+    assert_eq!(ending(cx), LineEnding::Mixed);
+    for (chosen, text) in [
+        (LineEnding::Crlf, "a\r\nb\r\nc"),
+        (LineEnding::Lf, "a\nb\nc"),
+    ] {
+        open.document
+            .update(cx, |it, cx| it.set_line_ending(chosen, cx));
+        cx.run_until_parked();
+        assert_eq!((ending(cx), &*test.text(&open, cx)), (chosen, text));
+        assert!(test.is_unsaved(&open, cx));
+        test.assert_same(&open, cx);
+        test.run(Undo, cx);
+        assert_eq!(test.text(&open, cx), "a\r\nb\nc");
+        assert_eq!(ending(cx), chosen);
+    }
+    test.write(&open, "x", cx);
+    assert_eq!(test.save(&open, cx), Ok(()));
+    assert!(!test.on_disk().unwrap().contains('\r'));
     test.capture.expect_errors(&[]);
 }
 

@@ -31,7 +31,7 @@ pub const BACKEND: &str = "aigent::backend";
 
 /// Our crates are written from DEBUG on, libraries from WARN on. `aigent` is the binary and the
 /// targets above.
-const OWN_CRATES: [&str; 38] = [
+const OWN_CRATES: [&str; 39] = [
     "aigent",
     "app",
     "app_state",
@@ -45,6 +45,7 @@ const OWN_CRATES: [&str; 38] = [
     "domain",
     "encoding",
     "file_view",
+    "grammars",
     "http_client",
     "language",
     "math",

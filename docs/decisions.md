@@ -222,3 +222,30 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
 - **Text zprávy ani jméno threadu nejsou v logu**, jméno bývá první zpráva. Dřív log text zprávy obsahoval.
 - **Panel, který se zavře s kurzorem v poli, focus vrátí oknu**, jinak by po něm nefungovala žádná klávesa.
 - **Záložku ve status baru má jen 20 naposledy použitých threads**, otevřený a ty, o kterých má uživatel vědět (pracují, čekají, selhaly, nepřečtené). Ostatní najde tlačítko „+N“ v paletě. S 500 záložkami trval snímek 300 ms místo 13 ms (neoptimalizovaný překlad). Zamítnuto: kreslit jen viditelné záložky, ve stovkách by stejně nikdo nehledal.
+- **P3 vyšel: stažené gramatiky jdou do kitu za běhu.** Vydání `v0.4.5+1f9f9dd` z `lapce/tree-sitter-grammars` má 200 knihoven (ABI 13 a 14) a tree-sitter 0.27 načte všechny. Z tabulky má barvy 117 ze 122 jazyků: 18 z gramatik přeložených v kitu a 99 ze stažených. Bez barev jsou Fluent, Haxe, QL, RCL a WIT, ty vydání nemá. Ověřeno na Vue (vložený TypeScript a SCSS) a Kotlinu, které kit přeložené nemá, a na všech ostatních načtením.
+- **Jména barev z dotazů Helixu se překládají na jména kitu** (`grammars/src/query.rs`). Bez toho by neměly barvu třeba čísla (`constant.numeric`), nadpisy a vlastnosti. Překlad přidává předponu (`number.constant.numeric`), protože dvě jména v jednom vzoru nesmí splynout. Operátory, závorky a proměnné nechává bez barvy výchozí motiv kitu, náš One Dark je barví.
+- **Vložený jazyk, který nemáme v tabulce, se z dotazu vyškrtne.** Většina dotazů vkládá do komentářů gramatiku pro slova TODO a FIXME. Stálo by to čas při každém otevření.
+- **Přeložené v kitu jsou jen jazyky, ve kterých uživatel pracuje, a `diff` s `jsdoc`**, které jsou malé a vkládají se jinam. Gramatiky přidají binárce asi 24 MB, víc než polovinu z toho SQL (13,5 MB). To zůstalo kvůli SQL v řetězcích TypeScriptu. Zamítnuto: přeložit všechny, které kit umí. C#, Kotlin, Scala, Swift, C++ a Ruby by přidaly dalších asi 19 MB.
+- **Vydání gramatik je v kódu připnuté i s otisky SHA-256.** Stará aplikace brala nejnovější přes API GitHubu a nekontrolovala nic. Knihovna je kód, který běží v našem procesu: rozbalí se jen archiv, se kterým se tahle verze zkoušela. Nekontroluje se, co v knihovně je, podpis autora nemá, a při dalším načtení se otisk znovu nepočítá.
+- **Stahuje se celé vydání naráz**, 17 MB, po rozbalení 154 MB, až když ho potřebuje první soubor. Trvá to asi 4 s, soubor je mezitím otevřený bez barev. Rozbaluje se do dočasné složky a jméno dostane nakonec, takže přerušené stahování nic nenechá. Zamítnuto: stahovat po jazycích, vydání to neumí.
+- **Po neúspěšném stažení se další soubor zeptá znovu nejdřív za 5 minut** a uživateli se to řekne jednou.
+- **Kit překládá dotaz na barvy při každém otevření souboru na vlákně UI.** U většiny jazyků do 60 ms, u C# 270 ms, Verilogu 200 ms a Kotlinu 120 ms. Mezipaměť má kit jen pro vložené jazyky a zvenku se to obejít nedá. Zamítnuto: vlastní `InputHighlighter`, přišli bychom o parsování na pozadí. Patří to nahlásit kitu.
+- **Tabulka jazyků je jen v `language`**, přepsaná: 58 ze 129 řádků nemělo příponu ani jméno souboru a některé komentáře byly špatně (C# měl `#`). Kit dostane jazyk s prvním souborem. Komentáře si kit drží ve vlastní tabulce, pro jazyky mimo ni je dělá `document/src/comments.rs`. Shodu obou hlídá test, který projde všechny jazyky.
+- **Odsazení určí soubor, teprve prázdný tabulka.** Hlasují řádky, které jsou hlouběji než předchozí.
+- **P8: editor kitu zvládne i 100 MB, mez dávají barvy a hledání.** Optimalizovaný překlad, celé okno bez grafické karty, čas na vlákně okna:
+
+  | Soubor | Písmeno | Vrácení | Posun | Hledání | Barvy na pozadí po úpravě |
+  | --- | --- | --- | --- | --- | --- |
+  | 200 tisíc řádků, 3,8 MB | 2,5 ms | 2,5 ms | 1,8 ms | 3 ms | 0,25 s |
+  | 20 MB bez barev | 2 ms | 2 ms | 1 ms | 9 ms | – |
+  | řádek 1 MB s barvami | 7 ms | 7 ms | 1 ms | 1 ms, první 17 ms | 0,02 s |
+  | řádek 10 MB bez barev | 8 ms | 9 ms | 1 ms | 3 ms, první 160 ms | – |
+
+  Na počítači, který zároveň překládal (zátěž 40 až 65 na 8 jádrech), to bylo asi čtyřikrát pomalejší: 20 MB s barvami 29 ms na písmeno a 5 s barvení, 50 MB bez barev 16 ms a 100 MB 34 ms, hledání ve 100 MB 143 ms. Otevření 20 MB trvá 60 ms, 50 MB 140 ms.
+- **Meze velkých souborů: nad 5 MB bez barev, nad 50 MB jen ke čtení, nad 100 MB se soubor neotevře.** Platí pro vytížený počítač, protože na něm běží agenti: do 5 MB jsou barvy do vteřiny a do 50 MB je písmeno v dalším snímku. Důvod je v pruhu nad textem. Měří se text, který se přečetl, ne to, co uživatel připsal. Zamítnuto: jen jedna mez z plánu, v souboru 20 MB se psát dá.
+- **V souboru nad 5 MB první písmeno napsané do editoru hledání zavře.** Kit jinak při každém stisku projde celý text. `cmd-f` pokračuje se stejnými slovy a nahrazování v panelu se to netýká. Zamítnuto: vlastní hledání na pozadí s vlastním panelem.
+- **Konce řádků se při uložení srovnají i v souboru s LF**, třeba po vložení textu s CRLF. Stavový řádek tak říká pravdu. Soubor, který má obojí, se nechá být, dokud uživatel jeden nevybere.
+- **Jazyk i konce řádků se vybírají v nabídce stavového řádku.** Zvolený jazyk platí do zavření záložky.
+- **Skok na řádek je režim palety s předponou `+`** (`ctrl-g`, `120` nebo `120:8`). Dvojtečka z VS Code tu patří workspaces.
+- **Klávesy editoru jsou ze staré aplikace.** `alt-nahoru` a `alt-dolů` posouvají řádek a berou je přepínání nápovědy k parametrům, tu fáze 9 naváže jinam. Sbalování klávesy nemělo, dostalo ty z VS Code. `cmd-l`, `cmd-u` a `cmd-enter` chybí, kit pro ně nemá akci.
+- **Po otevření dalšího souboru zůstane focus v editoru.** Než se soubor načetl, starý editor zmizel a psaní šlo do prázdna. Focus teď drží místo, kde se načítá.

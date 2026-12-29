@@ -84,6 +84,12 @@ impl AppState {
                 }
             })
         });
+        if let Some(document) = document.ready() {
+            let document = document.read(cx);
+            if document.state().too_large.is_none() {
+                self.need_grammar(document.language(), cx);
+            }
+        }
         // Its tab can only be there: closing it ends the load.
         if let Some(file) = self.data.files.get_mut(&tab) {
             if let Some(document) = document.ready() {
@@ -234,7 +240,7 @@ impl AppState {
         }
     }
 
-    fn active_document(&self) -> Option<(EditorTab, Entity<Document>)> {
+    pub(crate) fn active_document(&self) -> Option<(EditorTab, Entity<Document>)> {
         let tab = self.data.active_tab()?;
         Some((tab.clone(), self.document_of(tab)?))
     }

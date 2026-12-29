@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use futures::channel::mpsc::UnboundedReceiver;
+use language::{Grammar, Language};
 use serde_json::Value;
 
 use crate::{
@@ -230,6 +231,9 @@ pub trait Backend: Send + Sync {
     /// What the backend has as the text of an open document, once it has taken all that came before
     /// this call.
     fn document_text(&self, cwd: &Path, path: &str) -> Result<DocumentText>;
+    /// The grammar for the colours of a language, after those that are used inside of its files. Can
+    /// download it. None when there is none for now and it is no news, an error tells the user why.
+    fn grammars(&self, language: &'static Language) -> Result<Vec<Grammar>>;
     /// Searches in the contents of files.
     fn search_text(
         &self,

@@ -4,6 +4,7 @@
 pub mod actions;
 mod bottom_panel;
 mod center;
+pub mod editor;
 mod page;
 mod palette;
 mod place;
@@ -41,6 +42,7 @@ use thread_view::ThreadView;
 use workflow_view::WorkflowView;
 
 use actions::*;
+use editor::GoToLine;
 use palette::{Mode, Palette};
 
 pub use title_bar::window_options;
@@ -344,6 +346,8 @@ impl Workbench {
         let root = palette_action!(root, OpenCommands, Mode::Commands);
         let root = palette_action!(root, OpenThreads, Mode::Threads);
         let root = palette_action!(root, OpenPlaces, Mode::Places);
+        let root = palette_action!(root, GoToLine, Mode::Line);
+        let root = self.with_editor_actions(root, cx);
         let root = prepared_action!(root, OpenSettings, "Settings");
         let root = prepared_action!(root, OpenThemes, "Themes");
         let root = prepared_action!(root, OpenExtensions, "Extensions");

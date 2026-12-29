@@ -295,8 +295,8 @@ pub struct Data {
     pub diff: Loadable<String>,
     /// What the user has to answer before unsaved files are closed.
     pub question: Option<Question>,
-    /// The line the editor is to jump to once the file is loaded, from one.
-    pub reveal: Option<usize>,
+    /// The line and the column the editor is to jump to once the file is loaded, from one.
+    pub reveal: Option<(usize, usize)>,
     /// What the palette searches for in the names of files, and what it found.
     pub file_query: String,
     pub found_files: Loadable<Vec<FileEntry>>,

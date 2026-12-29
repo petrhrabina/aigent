@@ -1,20 +1,18 @@
 //! The editor of the file of the selected tab, and above it what is wrong between the text and the
 //! disk, with what the user can do about it.
 
-use std::path::Path;
-
 use app_state::{AppState, EditorTab, Loadable, Slot, TabKind};
-use document::{Document, DocumentState, Trouble};
+use document::{Document, DocumentState, LineEnding, Trouble};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
-    ActiveTheme, Icon, IconName, Sizable,
+    ActiveTheme, Icon, IconName, RopeExt, Sizable,
     button::Button,
     h_flex,
-    highlighter::Language,
-    input::{Editor, EditorState, Position},
+    input::{Editor, EditorState, InputEditsEvent, Position, ToggleComments},
     v_flex,
 };
 use gpui_kit::*;
+use language::Language;
 use ui::{failed, loading};
 
 pub struct FileView {
@@ -23,15 +21,17 @@ pub struct FileView {
     /// the user has gone elsewhere before the file was loaded: what they write there is not for it.
     tab: Option<EditorTab>,
     focus: Option<FocusHandle>,
+    /// Has the focus while a file is loaded that takes the place of one with the focus.
+    waiting: FocusHandle,
     /// The document that is shown and its editor. `None` until the file is loaded.
     shown: Option<Shown>,
 }
 
 struct Shown {
-    document: EntityId,
+    document: Entity<Document>,
     editor: Entity<EditorState>,
-    /// Watches the cursor, so that the status bar shows it as it is.
-    _cursor_watch: Subscription,
+    /// The cursor, so that the status bar shows it as it is, and the edits.
+    _watches: [Subscription; 2],
 }
 
 /// What the status bar shows about the open file. The line and the column are from one.
@@ -39,7 +39,11 @@ struct Shown {
 pub struct FileStatus {
     pub line: usize,
     pub column: usize,
-    pub language: SharedString,
+    /// What the key Tab writes.
+    pub indent: String,
+    pub ending: LineEnding,
+    pub language: &'static Language,
+    pub is_read_only: bool,
 }
 
 impl FileView {
@@ -57,6 +61,7 @@ impl FileView {
             state,
             tab: None,
             focus: None,
+            waiting: cx.focus_handle(),
             shown: None,
         }
     }
@@ -74,8 +79,17 @@ impl FileView {
         }
         let Some(document) = document else {
             // An editor that is not drawn would keep the keys for itself.
-            if self.shown.take().is_some_and(|it| it.has_focus(window, cx)) {
-                window.blur(cx);
+            let shown = self.shown.take();
+            let had_focus = shown.is_some_and(|it| it.is_focused(window, cx));
+            match &self.tab {
+                Some(_) if had_focus => {
+                    self.waiting.focus(window, cx);
+                    self.focus = Some(self.waiting.clone());
+                }
+                None if had_focus || self.waiting.is_focused(window) => {
+                    window.blur(cx);
+                }
+                _ => {}
             }
             return;
         };
@@ -89,32 +103,56 @@ impl FileView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let id = document.entity_id();
-        if self.shown.as_ref().is_some_and(|it| it.document == id) {
+        if self
+            .shown
+            .as_ref()
+            .is_some_and(|it| it.document == *document)
+        {
             return;
         }
         let editor = document.update(cx, |document, cx| {
-            let language = language_of(document.path());
             document.editor(window, cx, |editor| {
-                editor
-                    .language(language)
-                    .line_number(true)
-                    .folding(true)
-                    .soft_wrap(false)
+                editor.line_number(true).folding(true).soft_wrap(false)
             })
         });
         let had_focus = self
             .shown
             .as_ref()
-            .is_some_and(|it| it.has_focus(window, cx));
+            .is_some_and(|it| it.is_focused(window, cx));
         if had_focus || window.focused(cx) == self.focus {
             editor.update(cx, |editor, cx| editor.focus(window, cx));
         }
         self.shown = Some(Shown {
-            document: id,
-            _cursor_watch: cx.observe(&editor, |_, _, cx| cx.notify()),
+            document: document.clone(),
+            _watches: [
+                cx.observe(&editor, |_, _, cx| cx.notify()),
+                cx.subscribe_in(&editor, window, Self::edited),
+            ],
             editor,
         });
+    }
+
+    /// The kit goes through the whole text at each letter while its matches are shown. In a large
+    /// file who writes would wait for it, so the first letter ends the search. The next one begins
+    /// with the same words. A replacement is made in the panel, which has the focus then.
+    fn edited(
+        &mut self,
+        editor: &Entity<EditorState>,
+        _: &InputEditsEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(shown) = self.shown.as_ref().filter(|it| it.editor == *editor)
+        else {
+            return;
+        };
+        let is_large = shown.document.read(cx).state().too_large.is_some();
+        if is_large
+            && shown.is_focused(window, cx)
+            && editor.read(cx).search_session().is_active()
+        {
+            editor.update(cx, |editor, cx| editor.close_search(cx));
+        }
     }
 
     /// Gives the keys to the editor, if there is one.
@@ -124,30 +162,104 @@ impl FileView {
         }
     }
 
+    /// Whether the keys go to the editor now. The search panel in it does not count.
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        let shown = self.shown.as_ref();
+        shown.is_some_and(|it| it.is_focused(window, cx))
+    }
+
+    /// Folds the innermost block around the caret that is not folded. The caret goes to its first
+    /// line, the others are hidden.
+    pub fn fold(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_editor(cx, |editor, cx| {
+            let line = editor.cursor_position().line as usize;
+            let around = editor.fold_candidates().iter().rev();
+            let mut around = around
+                .filter(|it| it.start_line <= line && line <= it.end_line)
+                .map(|it| it.start_line);
+            let is_open = |line: &usize| !editor.display_map().is_folded_at(*line);
+            let Some(start) = around.find(is_open) else {
+                return;
+            };
+            if start != line {
+                let end = editor.text().slice_line(start).chars().count();
+                let position = Position::new(to_u32(start), to_u32(end));
+                editor.set_cursor_position(position, window, cx);
+            }
+            editor.set_folded(start, true, cx);
+        });
+    }
+
+    /// Unfolds the block that is folded on the line of the caret.
+    pub fn unfold(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.with_editor(cx, |editor, cx| {
+            let line = editor.cursor_position().line as usize;
+            editor.set_folded(line, false, cx);
+        });
+    }
+
+    pub fn fold_all(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.with_editor(cx, EditorState::fold_all);
+    }
+
+    pub fn unfold_all(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.with_editor(cx, EditorState::unfold_all);
+    }
+
+    fn with_editor(
+        &self,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(&mut EditorState, &mut Context<EditorState>),
+    ) {
+        if let Some(Shown { editor, .. }) = &self.shown {
+            editor.update(cx, act);
+        }
+    }
+
     /// Jumps to the line that a search result or the list of errors asked for.
     fn reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let line = self.state.update(cx, |state, _| state.take_reveal());
-        if let (Some(line), Some(Shown { editor, .. })) = (line, &self.shown) {
-            let position = Position::new(to_u32(line.saturating_sub(1)), 0);
+        let place = self.state.update(cx, |state, _| state.take_reveal());
+        if let (Some((line, column)), Some(Shown { editor, .. })) =
+            (place, &self.shown)
+        {
+            let from_zero = |number: usize| to_u32(number.saturating_sub(1));
+            let position = Position::new(from_zero(line), from_zero(column));
             editor.update(cx, |editor, cx| {
+                editor.unfold_at(position, cx);
                 editor.set_cursor_position(position, window, cx);
             });
         }
     }
 
     pub fn status(&self, cx: &App) -> Option<FileStatus> {
-        let editor = self.shown.as_ref()?.editor.read(cx);
+        let shown = self.shown.as_ref()?;
+        let (editor, document) = (shown.editor.read(cx), shown.document.read(cx));
         let position = editor.cursor_position();
+        let tab = editor.indent_tab_size();
         Some(FileStatus {
             line: position.line as usize + 1,
             column: position.character as usize + 1,
-            language: editor.language_name(),
+            indent: match tab.hard_tabs {
+                true => "Tabs".to_string(),
+                false => format!("Spaces: {}", tab.tab_size),
+            },
+            ending: document.line_ending(),
+            language: document.language(),
+            is_read_only: document.state().is_read_only,
         })
     }
 }
 
+impl FileView {
+    /// What is drawn in place of the editor, with the focus that waits for it.
+    fn waiting(&self, content: AnyElement) -> AnyElement {
+        let content = div().size_full().track_focus(&self.waiting).child(content);
+        content.into_any_element()
+    }
+}
+
 impl Shown {
-    fn has_focus(&self, window: &Window, cx: &App) -> bool {
+    fn is_focused(&self, window: &Window, cx: &App) -> bool {
         self.editor.focus_handle(cx).is_focused(window)
     }
 }
@@ -218,6 +330,22 @@ impl Bar {
                 format!("The disk has only a part of this text: {message}"),
                 vec![SAVE_AGAIN, LOAD],
             ),
+            None if let Some(it) = &state.too_large => {
+                let size = it.megabytes;
+                let text = match it.is_read_only {
+                    true => format!(
+                        "The file has {size} MB. So large a one is read-only and without colours."
+                    ),
+                    false => format!(
+                        "The file has {size} MB. So large a one is without colours."
+                    ),
+                };
+                return Some(Self {
+                    icon: IconName::Info,
+                    text,
+                    actions: Vec::new(),
+                });
+            }
             None if state.is_read_only => {
                 let text = "The file is read-only.".to_string();
                 return Some(Self {
@@ -278,13 +406,21 @@ impl Render for FileView {
         let file = self.state.read(cx).active_file();
         if let Some(Loadable::Failed(error)) = file.map(|it| &it.document) {
             let state = self.state.clone();
-            return failed("retry-file", error, move |_, _, cx| {
+            let failed = failed("retry-file", error, move |_, _, cx| {
                 state.update(cx, |state, cx| state.retry(Slot::File, cx));
             });
+            return self.waiting(failed);
         }
-        let (Some(Shown { editor, .. }), Some(file)) = (&self.shown, file) else {
-            return loading(cx);
+        let (
+            Some(Shown {
+                document, editor, ..
+            }),
+            Some(file),
+        ) = (&self.shown, file)
+        else {
+            return self.waiting(loading(cx));
         };
+        let commented = document.clone();
         let editor = Editor::new(editor)
             .bordered(false)
             .readonly(file.state.is_read_only)
@@ -295,53 +431,12 @@ impl Render for FileView {
         let bar = Bar::of(&file.state).map(|bar| bar.render(&self.state, cx));
         v_flex()
             .size_full()
+            // The kit leaves it to us in a language that it does not know the comments of.
+            .on_action(move |_: &ToggleComments, window, cx| {
+                commented.update(cx, |it, cx| it.toggle_comments(window, cx));
+            })
             .children(bar)
             .child(div().w_full().flex_1().min_h_0().child(editor))
             .into_any_element()
-    }
-}
-
-/// The language for the highlighting by the extension, or by the name of a file without one. An
-/// unknown file is shown as plain text.
-pub(crate) fn language_of(path: &str) -> &'static str {
-    let path = Path::new(path);
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let extension = path.extension().unwrap_or_default().to_string_lossy();
-
-    let key = match extension.to_lowercase().as_str() {
-        "" => name.to_lowercase(),
-        "mjs" | "cjs" => "javascript".to_string(),
-        "mts" | "cts" => "typescript".to_string(),
-        "jsx" => "tsx".to_string(),
-        "zsh" => "bash".to_string(),
-        "neon" => "yaml".to_string(),
-        "lock" if name == "Cargo.lock" => "toml".to_string(),
-        extension => extension.to_string(),
-    };
-    Language::from_str(&key).name()
-}
-
-#[cfg(test)]
-mod tests {
-    // Not `super::*`: the star would bring the macro `test` of GPUI in place of the usual one.
-    use super::{Language, language_of};
-
-    #[test]
-    fn language_follows_the_extension_or_the_name() {
-        for (path, language) in [
-            ("src/main.rs", Language::Rust),
-            ("web/App.TSX", Language::Tsx),
-            ("web/old.jsx", Language::Tsx),
-            ("eslint.config.mjs", Language::JavaScript),
-            ("src/Order.php", Language::Php),
-            ("Taskfile.yml", Language::Yaml),
-            ("docs/intro.mdx", Language::Markdown),
-            ("Cargo.lock", Language::Toml),
-            ("Makefile", Language::Make),
-            ("LICENSE", Language::Plain),
-            ("data.unknown", Language::Plain),
-        ] {
-            assert_eq!(language_of(path), language.name(), "{path}");
-        }
     }
 }

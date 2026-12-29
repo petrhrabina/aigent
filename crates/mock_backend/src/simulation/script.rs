@@ -3,7 +3,7 @@
 use domain::{Agent, Role, Step, Workflow, WorkflowId};
 
 /// The script of one workflow.
-pub struct Script {
+pub(crate) struct Script {
     pub id: &'static str,
     pub name: &'static str,
     pub description: &'static str,
@@ -18,7 +18,7 @@ pub struct Failure {
     pub error: &'static str,
 }
 
-pub struct StepScript {
+pub(crate) struct StepScript {
     pub name: &'static str,
     pub description: &'static str,
     pub needs: &'static [&'static str],
@@ -27,7 +27,7 @@ pub struct StepScript {
     pub agents: &'static [AgentScript],
 }
 
-pub struct AgentScript {
+pub(crate) struct AgentScript {
     pub name: &'static str,
     pub role: Role,
     pub model: &'static str,

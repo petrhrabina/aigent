@@ -19,7 +19,8 @@ use gpui_kit::component::input::EditorState;
 use gpui_kit::component::{Rope, RopeExt};
 use gpui_kit::*;
 
-use crate::edits::{self, Span};
+use crate::edits::{self, LineEnding, Span};
+use crate::limits::{self, TooLarge};
 use crate::{Document, DocumentState, Link};
 
 /// What is wrong between the text and the disk. The user has to know of it, and mostly to decide.
@@ -55,7 +56,10 @@ pub(crate) struct Disk {
     text: Option<Rope>,
     /// Whether the text is another than that. Asked at each key, so it is kept.
     differs: bool,
-    is_crlf: bool,
+    /// The length of the text as it was read the last time.
+    read: usize,
+    /// What the save makes of all line breaks.
+    ending: LineEnding,
     is_read_only: bool,
     against: Option<Against>,
     save: Option<Save>,
@@ -113,7 +117,8 @@ impl Disk {
             origin,
             text: Some(text.clone()),
             differs: false,
-            is_crlf: edits::is_crlf(text),
+            read: text.len(),
+            ending: LineEnding::of(text),
             is_read_only,
             against: None,
             save: None,
@@ -123,6 +128,17 @@ impl Disk {
             given_up: None,
             is_reloading: false,
         }
+    }
+
+    pub(crate) fn share(&mut self, text: &Rope) {
+        if !self.differs {
+            self.text = Some(text.clone());
+        }
+    }
+
+    /// What the editor does not do with the text that was read.
+    pub(crate) fn too_large(&self) -> Option<TooLarge> {
+        TooLarge::of(self.read)
     }
 
     pub fn origin(&self) -> &DocumentOrigin {
@@ -154,6 +170,20 @@ impl Document {
         }
     }
 
+    pub fn line_ending(&self) -> LineEnding {
+        self.disk.ending
+    }
+
+    /// Ends all lines so, from now on. It is one step to undo, and the next save puts right what was
+    /// undone.
+    pub fn set_line_ending(&mut self, ending: LineEnding, cx: &mut Context<Self>) {
+        self.disk.ending = ending;
+        // The window is in use just now, as by the menu that was clicked.
+        let this = cx.weak_entity();
+        cx.defer(move |cx| settle(&this, cx));
+        cx.notify();
+    }
+
     /// Tells of the state when it is another one than the last time.
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
         let is_unsaved = self.disk.differs || self.is_composing(cx);
@@ -166,10 +196,13 @@ impl Document {
             Against::Broken(message) => Trouble::Broken(message.clone()),
         });
         let has_text = self.history.text().len() > 0;
+        let too_large = self.disk.too_large();
         let state = DocumentState {
             is_unsaved,
             is_saving: self.disk.save.is_some(),
-            is_read_only: self.disk.is_read_only,
+            is_read_only: self.disk.is_read_only
+                || too_large.is_some_and(|it| it.is_read_only),
+            too_large,
             is_only_here: is_unsaved || (trouble.is_some() && has_text),
             trouble,
         };
@@ -178,7 +211,14 @@ impl Document {
         }
         if let Some((editor, _)) = &self.editor {
             let is_read_only = state.is_read_only;
-            editor.update(cx, |editor, cx| editor.set_readonly(is_read_only, cx));
+            let loses_colours =
+                too_large.is_some() && self.state.too_large.is_none();
+            editor.update(cx, |editor, cx| {
+                editor.set_readonly(is_read_only, cx);
+                if loses_colours {
+                    editor.set_highlighter_factory(limits::no_colours(), cx);
+                }
+            });
         }
         self.state = state.clone();
         cx.emit(state);
@@ -482,8 +522,9 @@ impl Document {
                     self.read_disk(cx);
                 } else {
                     self.disk.origin = origin;
-                    self.disk.is_crlf = edits::is_crlf(&text);
+                    self.disk.ending = LineEnding::of(&text);
                     self.disk.text = Some(text.clone());
+                    self.disk.read = text.len();
                     self.disk.against = None;
                     self.disk.is_reloading = true;
                     self.tell_origin(cx);
@@ -572,7 +613,8 @@ fn compared(mine: &Rope, on_disk: OnDisk) -> Found {
 }
 
 /// Makes what the editor shows the text to be saved: ends the composing of a letter, and puts right
-/// the line breaks of a file that had `\r\n` on all its lines. The kit writes `\n` for each Enter.
+/// the line breaks of a file that has the same on all its lines. The kit writes `\n` for each Enter,
+/// and what is pasted has its own.
 ///
 /// Before the save and not at the edit: there it would be a step to undo of its own after each Enter,
 /// and each undo of it would be put right again. This is one step, and it takes what was pasted too.
@@ -581,7 +623,7 @@ fn settle(document: &WeakEntity<Document>, cx: &mut App) {
         return;
     };
     let it = document.read(cx);
-    let is_crlf = it.disk.is_crlf;
+    let ending = it.disk.ending;
     let Some((editor, window)) = it.editor.clone() else {
         return;
     };
@@ -590,10 +632,8 @@ fn settle(document: &WeakEntity<Document>, cx: &mut App) {
             if editor.is_composing() {
                 editor.unmark_text(window, cx);
             }
-            if is_crlf {
-                let breaks = edits::to_crlf(editor.text());
-                edit(editor, &breaks, window, cx);
-            }
+            let breaks = ending.put_right(editor.text());
+            edit(editor, &breaks, window, cx);
         });
     });
     if let Err(error) = settled {
@@ -602,7 +642,7 @@ fn settle(document: &WeakEntity<Document>, cx: &mut App) {
 }
 
 /// Makes the edits as one step to undo. The carets and what is in sight stay at their text.
-fn edit(
+pub(crate) fn edit(
     editor: &mut EditorState,
     edits: &[(std::ops::Range<usize>, String)],
     window: &mut Window,

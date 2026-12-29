@@ -21,6 +21,7 @@ diff_view     = { workspace = true }
 document      = { workspace = true }
 domain        = { workspace = true }
 file_view     = { workspace = true }
+language      = { workspace = true }
 overview      = { workspace = true }
 problems_view = { workspace = true }
 project_view  = { workspace = true }
@@ -39,6 +40,7 @@ tempfile   = { workspace = true }
 
 backend      = { workspace = true }
 diagnostics  = { workspace = true }
+grammars     = { workspace = true, features = ["test-support"] }
 mock_backend = { workspace = true }
 paths        = { workspace = true, features = ["test-support"] }
 store        = { workspace = true }

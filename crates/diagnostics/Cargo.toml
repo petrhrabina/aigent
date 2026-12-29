@@ -26,5 +26,6 @@ paths = { workspace = true }
 log      = "0.4"
 tempfile = { workspace = true }
 
+grammars = { workspace = true }
 language = { workspace = true }
 paths    = { workspace = true, features = ["test-support"] }

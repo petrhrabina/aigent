@@ -64,9 +64,9 @@ struct Known {
     accepted: Option<String>,
     /// What the document has seen on the disk the last time it looked.
     seen: Option<String>,
-    /// Whether one of the texts so far had `\r\n` on all its lines. Then a save can put line breaks
-    /// right.
-    was_crlf: bool,
+    /// Whether one of the texts so far had the same line break on all its lines. Then a save can put
+    /// them right.
+    had_one_break: bool,
 }
 
 impl Known {
@@ -79,8 +79,8 @@ impl Known {
     }
 }
 
-fn is_crlf(text: &str) -> bool {
-    text.contains('\n') && !text.replace("\r\n", "").contains('\n')
+fn has_one_break(text: &str) -> bool {
+    !text.contains("\r\n") || !text.replace("\r\n", "").contains('\n')
 }
 
 /// The same but for the line breaks, which a save puts right.
@@ -98,7 +98,7 @@ async fn no_text_is_lost_in_silence(cx: &mut TestAppContext) {
         let open = test.open(&start, cx);
         let mut known = Known {
             accepted: Some(start.clone()),
-            was_crlf: is_crlf(&start),
+            had_one_break: has_one_break(&start),
             seen: Some(start),
         };
         for step in steps {
@@ -113,7 +113,7 @@ async fn no_text_is_lost_in_silence(cx: &mut TestAppContext) {
                 Step::Save(acts) => {
                     let mut end = test.begin_save(&open, cx);
                     let sent = test.text(&open, cx);
-                    match known.was_crlf {
+                    match known.had_one_break {
                         true => assert!(is_same_but_breaks(&sent, &mine)),
                         false => assert_eq!(sent, mine),
                     }
@@ -216,7 +216,7 @@ async fn no_text_is_lost_in_silence(cx: &mut TestAppContext) {
             if state.trouble.is_none() && known.seen.is_some() && !state.is_unsaved {
                 assert_eq!(known.seen.as_ref(), Some(&now));
                 known.accepted = known.seen.clone();
-                known.was_crlf |= is_crlf(&now);
+                known.had_one_break |= has_one_break(&now);
             }
             // Whoever closes it is asked, if the disk that it knows of has not the text.
             if !state.is_only_here {

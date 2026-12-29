@@ -29,6 +29,8 @@ floem_rope = { workspace = true }
 
 claude-agent = { workspace = true }
 domain       = { workspace = true }
+grammars     = { workspace = true }
+language     = { workspace = true }
 proxy        = { workspace = true }
 rpc          = { workspace = true }
 store        = { workspace = true }

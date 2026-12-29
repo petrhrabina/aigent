@@ -397,6 +397,7 @@ dependencies = [
  "diagnostics",
  "domain",
  "gpui-kit",
+ "grammars",
  "meta",
  "objc2 0.6.5",
  "paths",
@@ -417,6 +418,7 @@ dependencies = [
  "domain",
  "futures",
  "gpui-kit",
+ "language",
  "mock_backend",
  "serde",
  "serde_json",
@@ -797,7 +799,9 @@ dependencies = [
  "floem_rope",
  "futures",
  "git2",
+ "grammars",
  "jiff 1.1.1",
+ "language",
  "lsp-types 0.95.1",
  "parking_lot",
  "paths",
@@ -1979,6 +1983,7 @@ name = "diagnostics"
 version = "0.4.6"
 dependencies = [
  "futures",
+ "grammars",
  "jiff 1.1.1",
  "language",
  "log",
@@ -2172,9 +2177,11 @@ dependencies = [
  "encoding",
  "futures",
  "gpui-kit",
+ "language",
  "paths",
  "plugin_host",
  "proptest",
+ "regex",
  "serde_json",
  "similar",
  "store",
@@ -2196,6 +2203,7 @@ name = "domain"
 version = "0.4.6"
 dependencies = [
  "futures",
+ "language",
  "serde_json",
 ]
 
@@ -2585,6 +2593,7 @@ dependencies = [
  "app_state",
  "document",
  "gpui-kit",
+ "language",
  "ui",
 ]
 
@@ -3312,9 +3321,11 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-bash",
  "tree-sitter-css",
+ "tree-sitter-diff",
  "tree-sitter-go",
  "tree-sitter-html",
  "tree-sitter-javascript",
+ "tree-sitter-jsdoc",
  "tree-sitter-json",
  "tree-sitter-make",
  "tree-sitter-md",
@@ -4142,6 +4153,24 @@ dependencies = [
  "log",
  "rustc-hash 2.1.5",
  "which",
+]
+
+[[package]]
+name = "grammars"
+version = "0.4.6"
+dependencies = [
+ "anyhow",
+ "grammars",
+ "http_client",
+ "language",
+ "libloading",
+ "parking_lot",
+ "sha2 0.10.8",
+ "tar",
+ "tempfile",
+ "tracing",
+ "tree-sitter",
+ "zstd 0.11.2+zstd.1.5.2",
 ]
 
 [[package]]
@@ -5317,15 +5346,7 @@ dependencies = [
 name = "language"
 version = "0.4.6"
 dependencies = [
- "libloading",
- "once_cell",
- "paths",
  "regex",
- "remain",
- "strum",
- "strum_macros",
- "tempfile",
- "tracing",
  "tree-sitter",
 ]
 
@@ -6269,6 +6290,7 @@ version = "0.4.6"
 dependencies = [
  "domain",
  "futures",
+ "language",
  "serde_json",
 ]
 
@@ -8474,17 +8496,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "remain"
-version = "0.2.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "46aef80f842736de545ada6ec65b81ee91504efd6853f4b96de7414c42ae7443"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "renderdoc-sys"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10440,6 +10451,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tree-sitter-diff"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dfe1e5ca280a65dfe5ba4205c1bcc84edf486464fed315db53dee6da9a335889"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
 name = "tree-sitter-go"
 version = "0.23.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10464,6 +10485,16 @@ name = "tree-sitter-javascript"
 version = "0.23.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bf40bf599e0416c16c125c3cec10ee5ddc7d1bb8b0c60fa5c4de249ad34dc1b1"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-jsdoc"
+version = "0.23.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a3862dfcb1038fc5e7812d7df14190afdeb7e1415288fd5f51f58395f8cb0faf"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -12617,7 +12648,9 @@ dependencies = [
  "file_view",
  "git2",
  "gpui-kit",
+ "grammars",
  "jiff 1.1.1",
+ "language",
  "mock_backend",
  "overview",
  "paths",

@@ -155,23 +155,47 @@ fn starts(lines: &[&str]) -> Vec<usize> {
     std::iter::once(0).chain(ends).collect()
 }
 
-/// Whether the file ends all its lines with `\r\n`. Without any line break it does not.
-pub(crate) fn is_crlf(text: &Rope) -> bool {
-    let (mut before, mut found) = (0, false);
-    for byte in text.chunks().flat_map(str::bytes) {
-        if byte == b'\n' {
-            if before != b'\r' {
-                return false;
+/// How the lines of a file end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineEnding {
+    /// `\n`, and a file without any line break too.
+    Lf,
+    /// `\r\n`.
+    Crlf,
+    /// Some with the one and some with the other.
+    Mixed,
+}
+
+impl LineEnding {
+    pub(crate) fn of(text: &Rope) -> Self {
+        let (mut before, mut lf, mut crlf) = (0, false, false);
+        for byte in text.chunks().flat_map(str::bytes) {
+            if byte == b'\n' {
+                match before {
+                    b'\r' => crlf = true,
+                    _ => lf = true,
+                }
+                if lf && crlf {
+                    return Self::Mixed;
+                }
             }
-            found = true;
+            before = byte;
         }
-        before = byte;
+        if crlf { Self::Crlf } else { Self::Lf }
     }
-    found
+
+    /// The edits after which all lines end so. A file with both is left as it is.
+    pub(crate) fn put_right(self, text: &Rope) -> Vec<(Range<usize>, String)> {
+        match self {
+            Self::Crlf => to_crlf(text),
+            Self::Lf => to_lf(text),
+            Self::Mixed => Vec::new(),
+        }
+    }
 }
 
 /// The edits that put a `\r` before each `\n` without one.
-pub(crate) fn to_crlf(text: &Rope) -> Vec<(Range<usize>, String)> {
+fn to_crlf(text: &Rope) -> Vec<(Range<usize>, String)> {
     let mut before = 0;
     let bytes = text.chunks().flat_map(str::bytes).enumerate();
     let alone = bytes.filter_map(|(at, byte)| {
@@ -180,6 +204,18 @@ pub(crate) fn to_crlf(text: &Rope) -> Vec<(Range<usize>, String)> {
         is_alone.then(|| (at..at, "\r".to_string()))
     });
     alone.collect()
+}
+
+/// The edits that take the `\r` before each `\n` away.
+fn to_lf(text: &Rope) -> Vec<(Range<usize>, String)> {
+    let mut before = 0;
+    let bytes = text.chunks().flat_map(str::bytes).enumerate();
+    let pairs = bytes.filter_map(|(at, byte)| {
+        let is_pair = byte == b'\n' && before == b'\r';
+        before = byte;
+        is_pair.then(|| (at - 1..at, String::new()))
+    });
+    pairs.collect()
 }
 
 /// Where the ranges of the text before the edits are after them. One whose text is gone is empty.
@@ -399,20 +435,27 @@ mod tests {
     }
 
     #[test]
-    fn a_line_break_alone_is_put_right_in_a_file_of_crlf() {
+    fn line_breaks_are_put_right_in_a_file_that_has_one_kind() {
+        use LineEnding::{Crlf, Lf, Mixed};
         for (text, is) in [
-            ("a\r\nb\r\n", true),
-            ("a\r\nb\n", false),
-            ("a\n", false),
-            ("a\rb", false),
-            ("a", false),
-            ("\r\n", true),
+            ("a\r\nb\r\n", Crlf),
+            ("a\r\nb\n", Mixed),
+            ("a\nb\r\n", Mixed),
+            ("a\n", Lf),
+            ("a\rb", Lf),
+            ("a", Lf),
+            ("\r\n", Crlf),
         ] {
-            assert_eq!(is_crlf(&Rope::from(text)), is, "{text:?}");
+            assert_eq!(LineEnding::of(&Rope::from(text)), is, "{text:?}");
         }
-        let edits = to_crlf(&Rope::from("a\r\nb\n\nc"));
-        let edits: Vec<_> = edits.into_iter().map(|(range, _)| range).collect();
-        assert_eq!(edits, [4..4, 5..5]);
+        let text = Rope::from("a\r\nb\n\nc");
+        let places = |ending: LineEnding| -> Vec<_> {
+            let edits = ending.put_right(&text).into_iter();
+            edits.map(|(range, _)| range).collect()
+        };
+        assert_eq!(places(Crlf), [4..4, 5..5]);
+        assert_eq!(places(Lf), [1..2]);
+        assert!(places(Mixed).is_empty());
     }
 
     #[test]

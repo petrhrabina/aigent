@@ -61,6 +61,8 @@ Test otevře celé okno v paměti nad vymyšleným světem z `mock_backend`, kli
 
 **Vzhled** ukáže `task preview`: nakreslí do `target/preview` 32 stránek nad vymyšleným světem a 7 (`real-*`) nad skutečnou dočasnou složkou, okno neotevře. Obrázky se zatím s ničím neporovnávají, prohlédni si je.
 
+**Rychlost** velkých souborů změří `cargo run --release -p workbench --example large [-- část názvu]`: otevření, písmeno, vrácení, posun a hledání. Z jejích čísel jsou meze v `document/src/limits.rs`.
+
 **Rychlost** dlouhého rozhovoru změří `cargo run --profile fastdev -p workbench --example transcript [-- počet položek]`: otevření, snímek, posun a krok streamu. Kreslí celé okno skutečným písmem, bez okna na obrazovce a bez práce grafické karty. Není to test, čísla závisí na tom, co počítač zrovna dělá.
 
 ### Okno nad skutečným backendem
@@ -73,6 +75,8 @@ Test otevře celé okno v paměti nad vymyšleným světem z `mock_backend`, kli
 - **Než změníš soubor, nech načíst jeho složku.** Proxy hlídá soubory, až když odpověděl na první dotaz.
 - **`expect_errors` tu vidí chyby všech vláken** (`capture_all_threads`). Test proto potřebuje vlastní proces, jak ho dává nextest, `cargo test` na to nestačí.
 
+**Jazyky a editor** jsou v `ui/real/languages.rs`: barvy, pravidla úprav, hledání, klávesy editoru a velké soubory.
+
 Backend bez okna zkouší `crates/backend/tests/local.rs`.
 
 ### Threads s Claudem
@@ -84,6 +88,12 @@ Nic z toho nestojí peníze a nic nečte ani nemění rozhovory uživatele: `CLA
 - **Kam test patří:** pravidla threadů do `crates/backend/tests/threads.rs`, cesta do okna do `crates/workbench/tests/ui/claude.rs`. `LocalBackend::new` bez `with_claude` threads nenabízí, ostatní testy se tak Clauda netýkají.
 - **Skutečný Claude Code proti vymyšlenému API** je v `crates/backend/tests/claude_code.rs`: soubory rozhovorů, jména, archiv, povolení a pokračování. Claude Code musí být nainstalovaný, přihlášený ne.
 - **Rychlost** seznamu stovek rozhovorů a rozhovoru o desítkách MB změří `cargo run --profile fastdev -p backend --example threads`.
+
+### Gramatiky
+
+Test nic nestahuje. `LocalBackend::new` gramatiky nemá, jen s `with_grammars`. Vydání nahrazuje `grammars::test_support::Server`: server na localhostu s malou gramatikou jazyka RON, kterou si test přeloží z `crates/grammars/tests/ron` přes `cc`. Umí i přerušené spojení, jiný archiv a nikoho na druhém konci. `parser.c` je vyrobený z `grammar.js` vedle (`tree-sitter generate --abi 14`).
+
+Skutečné vydání zkusí ručně `cargo run -p grammars --example release -- <složka>`: stáhne ho a načte gramatiku každého jazyka z tabulky. Pusť ho, když se mění vydání nebo verze kitu.
 
 ### Dokument, proxy a jazykový server
 
