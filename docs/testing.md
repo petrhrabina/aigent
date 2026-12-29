@@ -24,7 +24,7 @@ Jen to nejnutnější, aby práce nečekala.
 
 ## Po větším celku
 
-`task checks:full`: všechno, co nic nestojí. Opraví, co umí, a zbytek vypíše. V přepisu podle [plan.md](plan.md) běží dvakrát: po fázi 7 a na konci. Mezi tím se dlouhé náhodné testy nepouští.
+`task checks:full`: všechno, co nic nestojí. Opraví, co umí, a zbytek vypíše. V přepisu podle [plan.md](plan.md) běží dvakrát: zhruba v polovině zbývající práce a na konci. Mezi tím se dlouhé náhodné testy nepouští.
 
 | Úloha | Co kontroluje |
 | --- | --- |

@@ -14,4 +14,4 @@ fi
 # The tests make repositories of their own: they must not be handed that of this merge.
 # shellcheck disable=SC2046
 unset $(git rev-parse --local-env-vars)
-task checks:merge
+sh .githooks/scripts/one-build.sh task checks:merge

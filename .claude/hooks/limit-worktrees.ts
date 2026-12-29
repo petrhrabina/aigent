@@ -4,7 +4,7 @@
 // `git worktree add` is denied in .claude/settings.json, so no worktree is made past this.
 import { $ } from "bun";
 
-const LIMIT = 2;
+const LIMIT = 3;
 
 const { tool_name, tool_input } = await Bun.stdin.json();
 const makesWorktree =

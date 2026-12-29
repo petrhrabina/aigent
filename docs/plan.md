@@ -431,8 +431,8 @@ Nástroje pracují nad kořenem (worktree nebo hlavní složka), který následu
 
 14. Každá fáze přidá testy stavu (vzor `app_state/tests`) a testy celého okna nad `mock_backend`
     (vzor `workbench/tests/ui.rs`). Testy backendových crates musí procházet po celou dobu.
-15. Agent při práci pouští testy crates, které mění. Hook před commitem hlídá formát a překlad,
-    před odevzdáním pustí `task checks:merge`. Všechny kontroly (`task checks:full`) běží po fázi 7 a na konci.
+15. Agent při práci pouští testy, které napsal nebo změnil. Hook před commitem hlídá formát a překlad,
+    hook před sloučením všechny testy. Všechny kontroly (`task checks:full`) běží v polovině zbývající práce a na konci.
     Hotovo je, co je v `main`.
 16. Skutečný Claude stojí peníze. Testy používají náhradu Clauda, kterou má `claude-agent` ve svých testech (`sidecar/crate/tests`).
     Placené běhy jen na pokyn uživatele.
@@ -1017,32 +1017,33 @@ a všechno probíhalo lokálně (R30):
 
 ### 9.4 Proces jednoho balíčku
 
-Změnil uživatel 29. 12. 2026. Balíčky do té doby vznikaly ve worktree na větvích, nejvýš dva naráz.
+Změnil uživatel 29. 12. 2026, aby přepis skončil dřív.
 
 ```mermaid
 flowchart LR
-    Z[zadání agentovi] --> P[práce v hlavní složce, commity do main]
-    P --> T[task checks:merge]
-    T --> K{code review orchestrátora}
+    Z[zadání agentovi] --> W[worktree a větev z main]
+    W --> P[práce, commity, vlastní testy]
+    P --> K{code review orchestrátora}
     K -->|nesedí| P
-    K -->|sedí| S[hotovo, další balíček]
+    K -->|sedí| M[git merge: hook pustí všechny testy]
+    M -->|padá| P
+    M -->|projde| S[sloučeno v main, worktree a větev smazány]
 ```
 
-1. **Vždy pracuje jen jeden agent**, v hlavní složce a rovnou na `main`. Bez worktree a bez větve,
-   aby se nic nesestavovalo dvakrát. Orchestrátor do té doby na složku nesahá.
-2. **Agent** commituje po krocích (hook hlídá formát a překlad, žádné `--no-verify`), pouští testy
-   crates, které mění, a před odevzdáním jednou `task checks:merge`. Dlouhé náhodné testy
-   a `checks:full` nepouští.
-3. **Code review orchestrátora:** commity balíčku proti zadání, proti „Nedělá se“ a „Hotovo, když“
+1. **Nejvýš 3 agenti naráz**, model Opus se středním effortem, každý ve vlastním worktree.
+2. **Překlad a testy běží vždy jen jedny** přes `.githooks/scripts/one-build.sh`. Ostatní čekají.
+3. **Agent** commituje po krocích (hook hlídá formát a překlad, žádné `--no-verify`) a pouští jen
+   testy, které napsal nebo změnil. Nepouští `checks:merge` ani `checks:full`, neslučuje.
+4. **Code review orchestrátora:** diff proti zadání balíčku, proti „Nedělá se“ a „Hotovo, když“
    fáze, proti zásadám z kapitoly 5 a rozhodnutím z kapitoly 3. Čte kód, ne jen zprávu agenta.
-   Co nesedí, vrací stejnému agentovi.
-4. **`task checks:full`** běží jen dvakrát: po fázi 7 a na konci. Nálezy opraví orchestrátor.
+5. **Sloučení** po jednom v hlavní složce, hook nad sloučeným kódem pustí `task checks:merge`.
+6. **`task checks:full`** běží jen dvakrát: zhruba v polovině zbývající práce a na konci.
 
 ### 9.5 Balíčky
 
-- Balíčky jdou za sebou v pořadí fází. Každý začíná na `main`, ve kterém už je předchozí.
+- Nejdřív to, co je potřeba k denní práci: fáze 4, 6, 8 a 9. Potom 7, 5, 10 a 11.
+- Souběžně běží balíčky, které na sobě nestojí a mění pokud možno jiné crates.
 - Zadání je krátké: jmenuje konkrétní části plánu a soubory, ne celé dokumenty.
-- `rewrite/changes` a `rewrite/pages` začaly ještě ve worktree a v něm se dokončí, jeden po druhém.
 
 Fáze 0:
 
