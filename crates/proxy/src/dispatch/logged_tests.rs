@@ -8,8 +8,8 @@ use tracing::{
     field::{Field, Visit},
 };
 use tracing_subscriber::{
-    prelude::*,
-    subscribe::{Context, Subscribe},
+    Layer,
+    layer::{Context, SubscriberExt},
 };
 
 use super::{WorkspaceRepository, git_diff_new, git_or_log, read_if_there, walked};
@@ -28,8 +28,8 @@ impl Visit for Message {
     }
 }
 
-impl<C: tracing::Collect> Subscribe<C> for Heard {
-    fn on_event(&self, event: &Event<'_>, _: Context<'_, C>) {
+impl<S: tracing::Subscriber> Layer<S> for Heard {
+    fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
         let mut message = Message(String::new());
         event.record(&mut message);
         let level = *event.metadata().level();
@@ -40,8 +40,8 @@ impl<C: tracing::Collect> Subscribe<C> for Heard {
 /// What `act` gives, and what it logs on this thread.
 fn logged<T>(act: impl FnOnce() -> T) -> (T, Vec<(Level, String)>) {
     let heard = Heard::default();
-    let collector = tracing_subscriber::registry().with(heard.clone());
-    let given = tracing::collect::with_default(collector, act);
+    let subscriber = tracing_subscriber::registry().with(heard.clone());
+    let given = tracing::subscriber::with_default(subscriber, act);
     let logged = heard.0.lock().unwrap().clone();
     (given, logged)
 }
