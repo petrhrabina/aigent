@@ -1,0 +1,277 @@
+//! What the language servers of an open document can be asked, and what they answer. No type of the
+//! protocol leaves the backend: a place is a [`Utf16Position`], and what only the server
+//! understands is a [`ServerItem`].
+
+use std::ops::Range;
+
+use futures::future::BoxFuture;
+use serde_json::Value;
+
+use crate::{CodeDiagnostic, CopyEnded, CopyError, Utf16Position};
+
+/// An answer on its way. Whoever drops it before it comes gives the question up, and the servers are
+/// told not to go on with it.
+///
+/// It can never come: a server need not answer. The limit is up to who waits.
+pub type Asked<T> = BoxFuture<'static, Result<T, CopyError>>;
+
+/// The questions stand in the order of the changes, so a server answers about the text that the copy
+/// had when it was asked. They never wait, as all calls of [`crate::DocumentCopy`]. Without a server
+/// that knows the answer it is an empty one, and one about a text that is no more is
+/// [`CopyError::OutOfStep`].
+pub trait LanguageServers {
+    /// What the others below are good for with this file.
+    fn abilities(&self) -> Result<Asked<Abilities>, CopyEnded>;
+
+    /// `typed` is the character after which the server wants to be asked, `None` when it was
+    /// another one or the user asked.
+    fn complete(
+        &self,
+        at: Utf16Position,
+        typed: Option<String>,
+    ) -> Result<Asked<Completions>, CopyEnded>;
+
+    /// The edits besides its own that a completion needs, such as an import. For the text as it is
+    /// now.
+    fn resolve_completion(
+        &self,
+        item: &ServerItem,
+    ) -> Result<Asked<Vec<TextChange>>, CopyEnded>;
+
+    fn hover(&self, at: Utf16Position) -> Result<Asked<Option<Hover>>, CopyEnded>;
+
+    /// The best one is the first.
+    fn definitions(
+        &self,
+        at: Utf16Position,
+    ) -> Result<Asked<Vec<Definition>>, CopyEnded>;
+
+    /// The call that the place is in.
+    fn signatures(
+        &self,
+        at: Utf16Position,
+        typed: Option<String>,
+    ) -> Result<Asked<Option<Signatures>>, CopyEnded>;
+
+    /// Where the document uses the name at the place.
+    fn highlights(
+        &self,
+        at: Utf16Position,
+    ) -> Result<Asked<Vec<Highlight>>, CopyEnded>;
+
+    /// What can be done with the range. `diagnostics` are those in it, with their places of now.
+    fn actions(
+        &self,
+        range: Range<Utf16Position>,
+        diagnostics: Vec<CodeDiagnostic>,
+    ) -> Result<Asked<Vec<CodeAction>>, CopyEnded>;
+
+    /// What the action does, for the text as it is now.
+    fn resolve_action(
+        &self,
+        action: &ServerItem,
+    ) -> Result<Asked<ActionSteps>, CopyEnded>;
+
+    /// Has the server carry out a command of its own. The edits it wants meanwhile come as
+    /// [`crate::BackendEvent::EditAsked`]. A command that no server has does nothing.
+    fn run_command(&self, command: &ServerItem) -> Result<Asked<()>, CopyEnded>;
+
+    /// What is renamed at the place, `None` when nothing can be.
+    fn prepare_rename(
+        &self,
+        at: Utf16Position,
+    ) -> Result<Asked<Option<RenameTarget>>, CopyEnded>;
+
+    fn rename(
+        &self,
+        at: Utf16Position,
+        new_name: &str,
+    ) -> Result<Asked<FilesEdit>, CopyEnded>;
+
+    fn hints(&self) -> Result<Asked<Vec<Hint>>, CopyEnded>;
+
+    /// The meaning of the names in the text, for their colours.
+    fn colours(&self) -> Result<Asked<Vec<Coloured>>, CopyEnded>;
+}
+
+/// What the servers of a document can be asked for. All is `false` while it has none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Abilities {
+    pub completes: bool,
+    /// Whether [`LanguageServers::resolve_completion`] can say more than what came with the list.
+    pub resolves_completions: bool,
+    /// The texts besides letters after which the server wants to be asked.
+    pub completion_triggers: Vec<String>,
+    pub signature_triggers: Vec<String>,
+    pub explains_calls: bool,
+    pub hovers: bool,
+    pub defines: bool,
+    pub highlights: bool,
+    pub acts: bool,
+    pub renames: bool,
+    pub prepares_rename: bool,
+    pub hints: bool,
+    pub colours: bool,
+}
+
+/// Something of one server that it gets back later as it was.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerItem {
+    pub server: u64,
+    pub item: Value,
+}
+
+/// `text` in place of a range of a document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextChange {
+    pub range: Range<Utf16Position>,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Completions {
+    pub items: Vec<Completion>,
+    /// There are more, so the server has to be asked again when the word goes on.
+    pub is_incomplete: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Completion {
+    pub label: String,
+    /// What is shown beside it, such as its type or where it is imported from.
+    pub detail: Option<String>,
+    /// In Markdown.
+    pub documentation: Option<String>,
+    /// What the written word is compared with, if not with the label.
+    pub filter: Option<String>,
+    /// The order by the server.
+    pub sort: Option<String>,
+    pub is_deprecated: bool,
+    /// The text that comes in place of `range`, or of the word at the caret.
+    pub text: String,
+    pub range: Option<Range<Utf16Position>>,
+    /// The text has places to go through by the key Tab, in the syntax of the protocol.
+    pub is_snippet: bool,
+    /// The server has put the indent of the further lines to the text already.
+    pub is_indented: bool,
+    /// The edits that come with it, `None` when the server has not said whether there are some.
+    pub additional: Option<Vec<TextChange>>,
+    /// The server keeps something with it for a later question, so it is worth one even when the
+    /// server has not said that it answers.
+    pub has_more: bool,
+    pub item: ServerItem,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hover {
+    pub markdown: String,
+    pub range: Option<Range<Utf16Position>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Definition {
+    /// The path from the folder of the document, or the whole one of a file outside of it.
+    pub path: String,
+    /// The name in that file.
+    pub range: Range<Utf16Position>,
+    /// The name in the document that was asked about.
+    pub origin: Option<Range<Utf16Position>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Signatures {
+    pub items: Vec<Signature>,
+    pub active: Option<u32>,
+    pub active_parameter: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Signature {
+    pub label: String,
+    /// In Markdown.
+    pub documentation: Option<String>,
+    pub parameters: Vec<Parameter>,
+    pub active_parameter: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Parameter {
+    pub label: ParameterLabel,
+    pub documentation: Option<String>,
+}
+
+/// Where the parameter is in the label of its signature.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ParameterLabel {
+    Text(String),
+    /// In units of UTF-16.
+    Range(Range<u32>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Highlight {
+    pub range: Range<Utf16Position>,
+    /// The name gets a value there, it is not only read.
+    pub is_write: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CodeAction {
+    pub title: String,
+    /// Why it cannot be done now.
+    pub disabled: Option<String>,
+    pub item: ServerItem,
+}
+
+/// What an action does: the edit, and then the command.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActionSteps {
+    pub edit: Option<FilesEdit>,
+    pub command: Option<ServerItem>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RenameTarget {
+    /// `None` for the word at the place.
+    pub range: Option<Range<Utf16Position>>,
+    /// The name to begin with, if it is not the text of the range.
+    pub name: Option<String>,
+}
+
+/// An edit of one or more files. All of it is done, or nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FilesEdit {
+    pub files: Vec<FileEdit>,
+    /// It also creates, renames or deletes files.
+    pub has_file_operations: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileEdit {
+    /// As in [`Definition::path`].
+    pub path: String,
+    /// The number of the text that the ranges are in, if the server says it.
+    pub revision: Option<u64>,
+    /// Apart from each other and all for the same text.
+    pub changes: Vec<TextChange>,
+}
+
+/// A short text that is drawn in the line and is not a part of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hint {
+    pub at: Utf16Position,
+    pub label: String,
+    /// It names the argument after it. The others say something of what is before them.
+    pub is_parameter: bool,
+    pub has_space_before: bool,
+    pub has_space_after: bool,
+}
+
+/// A name in the text by its meaning.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Coloured {
+    /// In bytes of the text that the server was asked about.
+    pub range: Range<usize>,
+    /// The kind of the token by the protocol, such as `enumMember`. Servers have their own too.
+    pub kind: String,
+}

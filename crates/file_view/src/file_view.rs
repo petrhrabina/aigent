@@ -1,7 +1,7 @@
 //! The editor of the file of the selected tab, and above it what is wrong between the text and the
 //! disk, with what the user can do about it.
 
-use app_state::{AppState, EditorTab, Loadable, Slot, TabKind};
+use app_state::{AppState, EditorTab, Loadable, Reveal, Slot, TabKind};
 use document::{Document, DocumentState, LineEnding, Trouble};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
@@ -243,11 +243,23 @@ impl FileView {
     /// Jumps to the line that a search result or the list of errors asked for.
     fn reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let place = self.state.update(cx, |state, _| state.take_reveal());
-        if let (Some((line, column)), Some(Shown { editor, .. })) =
-            (place, &self.shown)
+        if let (
+            Some(place),
+            Some(Shown {
+                document, editor, ..
+            }),
+        ) = (place, &self.shown)
         {
             let from_zero = |number: usize| to_u32(number.saturating_sub(1));
-            let position = Position::new(from_zero(line), from_zero(column));
+            let position = match place {
+                Reveal::Place(line, column) => {
+                    Position::new(from_zero(line), from_zero(column))
+                }
+                Reveal::Server(at) => {
+                    let offset = document.read(cx).offset_of(at);
+                    editor.read(cx).text().offset_to_position(offset)
+                }
+            };
             editor.update(cx, |editor, cx| {
                 editor.unfold_at(position, cx);
                 editor.set_cursor_position(position, window, cx);

@@ -7,8 +7,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use domain::{
     Answer, BackendError, BackendEvent, Change, CopyEnded, CopyError, DocumentCopy,
-    DocumentEdit, DocumentOrigin, DocumentText, EventSender, LineChange, OnDisk,
-    OpenedDocument, Patch, PatchFile, Result as BackendResult, Saved,
+    DocumentEdit, DocumentOrigin, DocumentText, EventSender, LanguageServers,
+    LineChange, OnDisk, OpenedDocument, Patch, PatchFile, Result as BackendResult,
+    Saved,
 };
 
 use crate::git::{Key, Text, Tracked, line_changes};
@@ -150,6 +151,26 @@ impl Documents {
         self.state().written.get(&key)?.1.clone()
     }
 
+    /// The files that a language server sees: their paths, the numbers of the open texts and the
+    /// texts, by the paths.
+    pub(crate) fn texts(&self, cwd: &Path) -> Vec<(String, Option<u64>, String)> {
+        let state = self.state();
+        let on_disk = state.written.iter().filter(|(key, _)| {
+            key.0 == cwd && serves(&key.1) && !state.open.contains_key(key)
+        });
+        let on_disk = on_disk.filter_map(|(key, (_, text))| {
+            Some((key.1.clone(), None, text.clone()?))
+        });
+        let open = state.open.iter();
+        let open = open.filter(|(key, _)| key.0 == cwd && serves(&key.1));
+        let open = open.map(|(key, it)| {
+            (key.1.clone(), Some(it.text.revision), it.text.text.clone())
+        });
+        let mut all: Vec<_> = on_disk.chain(open).collect();
+        all.sort();
+        all
+    }
+
     pub fn text(&self, cwd: &Path, path: &str) -> Option<DocumentText> {
         let key = (cwd.to_path_buf(), path.to_string());
         Some(self.state().open.get(&key)?.text.clone())
@@ -269,15 +290,20 @@ impl Documents {
     }
 }
 
-struct MockCopy {
-    documents: Documents,
-    key: Key,
+/// Whether the made-up language server knows the file.
+pub(crate) fn serves(path: &str) -> bool {
+    [".rs", ".ts", ".tsx"].iter().any(|it| path.ends_with(it))
+}
+
+pub(crate) struct MockCopy {
+    pub(crate) documents: Documents,
+    pub(crate) key: Key,
     id: u64,
     events: EventSender,
 }
 
 impl MockCopy {
-    fn update<T>(
+    pub(crate) fn update<T>(
         &self,
         act: impl FnOnce(&mut DocumentText) -> T,
     ) -> Result<T, CopyEnded> {
@@ -382,6 +408,10 @@ impl DocumentCopy for MockCopy {
         let text = self.update(|copy| copy.text.clone())?;
         let changes = self.documents.lines_against_head(&self.key, &text);
         Ok(Box::new(move || Ok(Some(changes))))
+    }
+
+    fn servers(&self) -> &dyn LanguageServers {
+        self
     }
 
     fn read_disk(&self) -> Result<Answer<OnDisk>, CopyEnded> {

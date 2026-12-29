@@ -11,6 +11,7 @@ use parking_lot::Mutex;
 use rpc::{
     RequestId,
     core::{CoreHandler, CoreNotification, CoreRequest, LogLevel},
+    proxy::{ProxyNotification, ProxyRpcHandler},
     source_control::DiffInfo,
 };
 
@@ -24,6 +25,8 @@ pub(crate) struct Reader {
     cwd: PathBuf,
     events: EventSender,
     git: KnownGit,
+    /// For the answers to what it asks.
+    proxy: ProxyRpcHandler,
     /// Dropped once the state of git is known, which wakes who waits for it.
     telling: Option<Sender<Infallible>>,
 }
@@ -33,12 +36,14 @@ impl Reader {
         cwd: PathBuf,
         events: EventSender,
         git: KnownGit,
+        proxy: ProxyRpcHandler,
         telling: Sender<Infallible>,
     ) -> Self {
         Self {
             cwd,
             events,
             git,
+            proxy,
             telling: Some(telling),
         }
     }
@@ -98,13 +103,36 @@ impl CoreHandler for Reader {
                 });
             }
 
+            CoreNotification::ServersChanged {} => {
+                self.events
+                    .send(&BackendEvent::ServersChanged { cwd: cwd() });
+            }
+            CoreNotification::AskServersAgain {} => {
+                self.events
+                    .send(&BackendEvent::ServersKnowMore { cwd: cwd() });
+            }
+            CoreNotification::ApplyEdit { id, edit } => {
+                match language_server::files_edit(&self.cwd, edit) {
+                    Ok(edit) => self.events.send(&BackendEvent::EditAsked {
+                        cwd: cwd(),
+                        id,
+                        edit,
+                    }),
+                    Err(error) => {
+                        tracing::warn!(?error, "an edit of a server is refused");
+                        let failure = Some("it is not only in files".to_string());
+                        self.proxy.notification(ProxyNotification::EditApplied {
+                            id,
+                            failure,
+                        });
+                    }
+                }
+            }
+
             // Nothing in the window reads these yet, each comes with its phase of docs/plan.md.
             // They are named so that a new one has to be thought of.
-            CoreNotification::CompletionResponse { .. }
-            | CoreNotification::SignatureHelpResponse { .. }
-            | CoreNotification::OpenPaths { .. }
+            CoreNotification::OpenPaths { .. }
             | CoreNotification::ServerStatus { .. }
-            | CoreNotification::ServersChanged {}
             | CoreNotification::WorkDoneProgress { .. }
             | CoreNotification::LspCancel { .. }
             | CoreNotification::VoltInstalled { .. }

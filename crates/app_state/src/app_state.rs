@@ -8,6 +8,7 @@ mod changes;
 mod code;
 mod conversation;
 mod data;
+mod edits;
 mod files;
 mod languages;
 mod layout;
@@ -27,8 +28,8 @@ use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
 
 pub use conversation::TranscriptChanged;
 pub use data::{
-    Answer, Data, EditorTab, Loadable, Location, OpenFile, Panel, PanelSizes,
-    Question, TabKind, ThrowAway, View, WindowPlace,
+    Answer, Data, EditorTab, FilePlace, Loadable, Location, OpenFile, Panel,
+    PanelSizes, Question, Reveal, TabKind, ThrowAway, View, WindowPlace,
 };
 pub use files::CloseWindow;
 pub use layout::Layout;
@@ -77,6 +78,8 @@ pub struct AppState {
     leaving: Option<Task<()>>,
     /// The threads that the user has agreed to end, so that they are not asked about again.
     given_up: HashSet<ThreadId>,
+    /// The command of a language server that runs.
+    command: Option<edits::Command>,
     /// A move back or forward is under way, so the change of the place is not kept in the history.
     is_travelling: bool,
     /// The layout that was saved last or waits for it.
@@ -143,6 +146,7 @@ impl AppState {
             grammars: HashMap::new(),
             leaving: None,
             given_up: HashSet::new(),
+            command: None,
             is_travelling: false,
             kept_layout: layout,
             saving_layout: None,

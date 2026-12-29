@@ -12,11 +12,11 @@ use floem_rope::RopeDelta;
 use indexmap::IndexMap;
 use lsp_types::{
     CallHierarchyIncomingCall, CallHierarchyItem, CodeAction, CodeActionResponse,
-    CodeLens, CompletionItem, Diagnostic, DocumentHighlight, DocumentSymbolResponse,
-    FoldingRange, GotoDefinitionResponse, Hover, InlayHint,
-    InlineCompletionResponse, InlineCompletionTriggerKind, Location, Position,
-    PrepareRenameResponse, SelectionRange, SymbolInformation, TextDocumentItem,
-    TextEdit, WorkspaceEdit,
+    CodeLens, Command, CompletionItem, CompletionResponse, Diagnostic,
+    DocumentHighlight, DocumentSymbolResponse, FoldingRange, GotoDefinitionResponse,
+    Hover, InlayHint, InlineCompletionResponse, InlineCompletionTriggerKind,
+    Location, Position, PrepareRenameResponse, Range, SelectionRange, SignatureHelp,
+    SymbolInformation, TextDocumentItem, TextEdit, WorkspaceEdit,
     request::{GotoImplementationResponse, GotoTypeDefinitionResponse},
 };
 use parking_lot::Mutex;
@@ -99,9 +99,26 @@ pub enum ProxyRequest {
         path: PathBuf,
         position: Position,
     },
-    GetSignature {
-        buffer_id: BufferId,
+    /// `typed` is the character that made the app ask, `None` when the user did.
+    GetCompletions {
+        path: PathBuf,
         position: Position,
+        typed: Option<String>,
+    },
+    GetSignature {
+        path: PathBuf,
+        position: Position,
+        typed: Option<String>,
+    },
+    /// What the language servers of an open file can be asked for.
+    GetAbilities {
+        path: PathBuf,
+    },
+    /// Has the server do what a code action of its own names. It can ask for edits meanwhile, see
+    /// [`CoreNotification::ApplyEdit`](crate::core::CoreNotification::ApplyEdit).
+    ExecuteCommand {
+        plugin_id: PluginId,
+        command: Command,
     },
     GetSelectionRange {
         path: PathBuf,
@@ -183,7 +200,7 @@ pub enum ProxyRequest {
     },
     GetCodeActions {
         path: PathBuf,
-        position: Position,
+        range: Range,
         diagnostics: Vec<Diagnostic>,
     },
     GetCodeLens {
@@ -299,17 +316,6 @@ pub enum ProxyNotification {
         paths: Vec<PathObject>,
     },
     Shutdown {},
-    Completion {
-        request_id: usize,
-        path: PathBuf,
-        input: String,
-        position: Position,
-    },
-    SignatureHelp {
-        request_id: usize,
-        path: PathBuf,
-        position: Position,
-    },
     /// The edits of one change of an open file, each in the text after the one before it. `rev` is
     /// greater by one than that of the last change. A proxy that finds that one is missing answers
     /// with [`CoreNotification::TextNeeded`](crate::core::CoreNotification::TextNeeded).
@@ -366,8 +372,16 @@ pub enum ProxyNotification {
         reference: String,
     },
     GitInit {},
+    /// Nobody waits for the answer to this request any more, so the servers need not go on with it.
+    /// The request ends with an error, unless it was answered before.
     LspCancel {
-        id: i32,
+        id: RequestId,
+    },
+    /// The end of what [`CoreNotification::ApplyEdit`](crate::core::CoreNotification::ApplyEdit)
+    /// has asked for, and why it was not done.
+    EditApplied {
+        id: u64,
+        failure: Option<String>,
     },
     TerminalWrite {
         term_id: TermId,
@@ -470,6 +484,16 @@ pub enum ProxyResponse {
     },
     CodeActionResolveResponse {
         item: Box<CodeAction>,
+    },
+    GetCompletionsResponse {
+        plugin_id: PluginId,
+        resp: CompletionResponse,
+    },
+    GetSignatureResponse {
+        help: SignatureHelp,
+    },
+    GetAbilitiesResponse {
+        abilities: Abilities,
     },
     HoverResponse {
         request_id: usize,
@@ -593,6 +617,27 @@ pub struct ReadDirResponse {
     pub items: HashMap<PathBuf, FileNodeItem>,
 }
 
+/// What the servers of a file can be asked for, all of them together. All is `false` without one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Abilities {
+    pub completes: bool,
+    /// Whether an item of a completion can have more to it than what came with the list.
+    pub resolves_completions: bool,
+    /// The characters besides letters after which the server wants to be asked.
+    pub completion_triggers: Vec<String>,
+    pub signature_triggers: Vec<String>,
+    pub explains_calls: bool,
+    pub hovers: bool,
+    pub defines: bool,
+    pub highlights: bool,
+    pub acts: bool,
+    pub renames: bool,
+    /// Whether it says what can be renamed before it is asked to do so.
+    pub prepares_rename: bool,
+    pub hints: bool,
+    pub colours: bool,
+}
+
 pub trait ProxyCallback: Send + FnOnce(Result<ProxyResponse, RpcError>) {}
 
 impl<F: Send + FnOnce(Result<ProxyResponse, RpcError>)> ProxyCallback for F {}
@@ -666,11 +711,12 @@ impl ProxyRpcHandler {
         }
     }
 
+    /// Returns the number by which [`ProxyNotification::LspCancel`] knows the request.
     pub fn request_async(
         &self,
         request: ProxyRequest,
         f: impl ProxyCallback + 'static,
-    ) {
+    ) -> RequestId {
         let id = self.id.fetch_add(1, Ordering::Relaxed);
         let hook = self.pending_hook.lock().clone();
         let token = hook.map(|hook| hook(format!("proxy request {id}")));
@@ -684,12 +730,13 @@ impl ProxyRpcHandler {
                 },
             );
         } else {
-            return;
+            return id;
         }
 
         if let Err(err) = self.tx.send(ProxyRpc::Request(id, request)) {
             tracing::error!("{:?}", err);
         }
+        id
     }
 
     pub fn handle_response(
@@ -764,34 +811,6 @@ impl ProxyRpcHandler {
             plugin_configurations,
             window_id,
             tab_id,
-        });
-    }
-
-    pub fn completion(
-        &self,
-        request_id: usize,
-        path: PathBuf,
-        input: String,
-        position: Position,
-    ) {
-        self.notification(ProxyNotification::Completion {
-            request_id,
-            path,
-            input,
-            position,
-        });
-    }
-
-    pub fn signature_help(
-        &self,
-        request_id: usize,
-        path: PathBuf,
-        position: Position,
-    ) {
-        self.notification(ProxyNotification::SignatureHelp {
-            request_id,
-            path,
-            position,
         });
     }
 
@@ -958,70 +977,6 @@ impl ProxyRpcHandler {
         self.request_async(ProxyRequest::ReadDir { path }, f);
     }
 
-    pub fn completion_resolve(
-        &self,
-        plugin_id: PluginId,
-        completion_item: CompletionItem,
-        f: impl ProxyCallback + 'static,
-    ) {
-        self.request_async(
-            ProxyRequest::CompletionResolve {
-                plugin_id,
-                completion_item: Box::new(completion_item),
-            },
-            f,
-        );
-    }
-
-    pub fn code_action_resolve(
-        &self,
-        action_item: CodeAction,
-        plugin_id: PluginId,
-        f: impl ProxyCallback + 'static,
-    ) {
-        self.request_async(
-            ProxyRequest::CodeActionResolve {
-                action_item: Box::new(action_item),
-                plugin_id,
-            },
-            f,
-        );
-    }
-
-    pub fn get_hover(
-        &self,
-        request_id: usize,
-        path: PathBuf,
-        position: Position,
-        f: impl ProxyCallback + 'static,
-    ) {
-        self.request_async(
-            ProxyRequest::GetHover {
-                request_id,
-                path,
-                position,
-            },
-            f,
-        );
-    }
-
-    pub fn get_definition(
-        &self,
-        request_id: usize,
-        path: PathBuf,
-        position: Position,
-        f: impl ProxyCallback + 'static,
-    ) {
-        self.request_async(
-            ProxyRequest::GetDefinition {
-                request_id,
-                path,
-                position,
-            },
-            f,
-        );
-    }
-
     pub fn show_call_hierarchy(
         &self,
         path: PathBuf,
@@ -1097,23 +1052,6 @@ impl ProxyRpcHandler {
         self.request_async(ProxyRequest::GotoImplementation { path, position }, f);
     }
 
-    pub fn get_code_actions(
-        &self,
-        path: PathBuf,
-        position: Position,
-        diagnostics: Vec<Diagnostic>,
-        f: impl ProxyCallback + 'static,
-    ) {
-        self.request_async(
-            ProxyRequest::GetCodeActions {
-                path,
-                position,
-                diagnostics,
-            },
-            f,
-        );
-    }
-
     pub fn get_code_lens(&self, path: PathBuf, f: impl ProxyCallback + 'static) {
         self.request_async(ProxyRequest::GetCodeLens { path }, f);
     }
@@ -1135,32 +1073,12 @@ impl ProxyRpcHandler {
         self.request_async(ProxyRequest::GetDocumentFormatting { path }, f);
     }
 
-    pub fn get_semantic_tokens(
-        &self,
-        path: PathBuf,
-        f: impl ProxyCallback + 'static,
-    ) {
-        self.request_async(ProxyRequest::GetSemanticTokens { path }, f);
-    }
-
     pub fn get_document_symbols(
         &self,
         path: PathBuf,
         f: impl ProxyCallback + 'static,
     ) {
         self.request_async(ProxyRequest::GetDocumentSymbols { path }, f);
-    }
-
-    pub fn get_document_highlights(
-        &self,
-        path: PathBuf,
-        position: Position,
-        f: impl ProxyCallback + 'static,
-    ) {
-        self.request_async(
-            ProxyRequest::GetDocumentHighlights { path, position },
-            f,
-        );
     }
 
     pub fn get_workspace_symbols(
@@ -1171,42 +1089,12 @@ impl ProxyRpcHandler {
         self.request_async(ProxyRequest::GetWorkspaceSymbols { query }, f);
     }
 
-    pub fn prepare_rename(
-        &self,
-        path: PathBuf,
-        position: Position,
-        f: impl ProxyCallback + 'static,
-    ) {
-        self.request_async(ProxyRequest::PrepareRename { path, position }, f);
-    }
-
     pub fn git_get_remote_file_url(
         &self,
         file: PathBuf,
         f: impl ProxyCallback + 'static,
     ) {
         self.request_async(ProxyRequest::GitGetRemoteFileUrl { file }, f);
-    }
-
-    pub fn rename(
-        &self,
-        path: PathBuf,
-        position: Position,
-        new_name: String,
-        f: impl ProxyCallback + 'static,
-    ) {
-        self.request_async(
-            ProxyRequest::Rename {
-                path,
-                position,
-                new_name,
-            },
-            f,
-        );
-    }
-
-    pub fn get_inlay_hints(&self, path: PathBuf, f: impl ProxyCallback + 'static) {
-        self.request_async(ProxyRequest::GetInlayHints { path }, f);
     }
 
     pub fn get_inline_completions(

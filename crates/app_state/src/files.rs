@@ -1,8 +1,8 @@
 //! The open files: a document for each tab, its save, and the question before a text would be lost.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use document::{Document, DocumentState, NotSaved};
+use document::{Document, DocumentState, NotSaved, Wish};
 use domain::{BackendError, Result, Thread};
 use futures::future::join_all;
 use gpui_kit::{AppContext, Context, Entity, Task};
@@ -33,6 +33,7 @@ impl AppState {
             state: DocumentState::default(),
             _opening: None,
             _watch: None,
+            waiting: Vec::new(),
         };
         if self.offers(domain::Feature::Files) {
             let backend = self.backend();
@@ -76,13 +77,18 @@ impl AppState {
     ) {
         let document = self.loadable("open_document", document, cx);
         let watch = document.ready().map(|document| {
-            let tab = tab.clone();
-            cx.subscribe(document, move |this, _, state: &DocumentState, cx| {
-                if let Some(file) = this.data.files.get_mut(&tab) {
-                    file.state = state.clone();
-                    this.changed(cx);
-                }
-            })
+            let (of_state, of_wish) = (tab.clone(), tab.clone());
+            [
+                cx.subscribe(document, move |this, _, state: &DocumentState, cx| {
+                    if let Some(file) = this.data.files.get_mut(&of_state) {
+                        file.state = state.clone();
+                        this.changed(cx);
+                    }
+                }),
+                cx.subscribe(document, move |this, document, wish: &Wish, cx| {
+                    this.on_wish(&of_wish, &document, wish, cx);
+                }),
+            ]
         });
         if let Some(document) = document.ready() {
             let document = document.read(cx);
@@ -97,6 +103,11 @@ impl AppState {
             }
             file.document = document;
             file._watch = watch;
+            for waiting in file.waiting.drain(..) {
+                if waiting.send(()).is_err() {
+                    tracing::trace!("nobody waits for the file any more");
+                }
+            }
         }
     }
 
@@ -112,6 +123,13 @@ impl AppState {
 
     fn document_of(&self, tab: &EditorTab) -> Option<Entity<Document>> {
         self.data.files.get(tab)?.document.ready().cloned()
+    }
+
+    pub(crate) fn documents_in(&self, cwd: &Path) -> Vec<Entity<Document>> {
+        let files = self.data.files.iter().filter(|(tab, _)| tab.cwd == cwd);
+        files
+            .filter_map(|(_, file)| file.document.ready().cloned())
+            .collect()
     }
 
     /// Nobody has watched the files for a while, as when their folder was gone.

@@ -1,3 +1,4 @@
+mod abilities;
 pub mod catalog;
 pub mod dap;
 mod document_change;
@@ -32,41 +33,45 @@ use lsp_types::{
     ClientCapabilities, CodeAction, CodeActionCapabilityResolveSupport,
     CodeActionClientCapabilities, CodeActionContext, CodeActionKind,
     CodeActionKindLiteralSupport, CodeActionLiteralSupport, CodeActionParams,
-    CodeActionResponse, CodeLens, CodeLensParams, CompletionClientCapabilities,
-    CompletionItem, CompletionItemCapability,
-    CompletionItemCapabilityResolveSupport, CompletionParams, CompletionResponse,
-    Diagnostic, DocumentFormattingParams, DocumentHighlight,
-    DocumentHighlightParams, DocumentSymbolClientCapabilities, DocumentSymbolParams,
-    DocumentSymbolResponse, FailureHandlingKind, FoldingRange,
+    CodeActionResponse, CodeLens, CodeLensParams, Command,
+    CompletionClientCapabilities, CompletionContext, CompletionItem,
+    CompletionItemCapability, CompletionItemCapabilityResolveSupport,
+    CompletionParams, CompletionResponse, CompletionTriggerKind, Diagnostic,
+    DocumentFormattingParams, DocumentHighlight, DocumentHighlightParams,
+    DocumentSymbolClientCapabilities, DocumentSymbolParams, DocumentSymbolResponse,
+    ExecuteCommandParams, FailureHandlingKind, FoldingRange,
     FoldingRangeClientCapabilities, FoldingRangeParams, FormattingOptions,
     GotoCapability, GotoDefinitionParams, GotoDefinitionResponse, Hover,
     HoverClientCapabilities, HoverParams, InlayHint, InlayHintClientCapabilities,
-    InlayHintParams, InlineCompletionClientCapabilities, InlineCompletionParams,
+    InlayHintParams, InlayHintWorkspaceClientCapabilities,
+    InlineCompletionClientCapabilities, InlineCompletionParams,
     InlineCompletionResponse, InlineCompletionTriggerKind, Location, MarkupKind,
     MessageActionItemCapabilities, ParameterInformationSettings,
     PartialResultParams, Position, PrepareRenameResponse,
     PublishDiagnosticsClientCapabilities, Range, ReferenceContext, ReferenceParams,
-    RenameParams, ResourceOperationKind, SelectionRange, SelectionRangeParams,
-    SemanticTokens, SemanticTokensClientCapabilities, SemanticTokensParams,
+    RenameClientCapabilities, RenameParams, SelectionRange, SelectionRangeParams,
+    SemanticTokenType, SemanticTokens, SemanticTokensClientCapabilities,
+    SemanticTokensClientCapabilitiesRequests, SemanticTokensFullOptions,
+    SemanticTokensParams, SemanticTokensWorkspaceClientCapabilities,
     ShowMessageRequestClientCapabilities, SignatureHelp,
-    SignatureHelpClientCapabilities, SignatureHelpParams,
-    SignatureInformationSettings, SymbolInformation, TextDocumentClientCapabilities,
-    TextDocumentIdentifier, TextDocumentItem, TextDocumentPositionParams,
-    TextDocumentSyncClientCapabilities, TextEdit, Url,
-    VersionedTextDocumentIdentifier, WindowClientCapabilities,
+    SignatureHelpClientCapabilities, SignatureHelpContext, SignatureHelpParams,
+    SignatureHelpTriggerKind, SignatureInformationSettings, SymbolInformation,
+    TextDocumentClientCapabilities, TextDocumentIdentifier, TextDocumentItem,
+    TextDocumentPositionParams, TextDocumentSyncClientCapabilities, TextEdit,
+    TokenFormat, Url, VersionedTextDocumentIdentifier, WindowClientCapabilities,
     WorkDoneProgressParams, WorkspaceClientCapabilities, WorkspaceEdit,
     WorkspaceEditClientCapabilities, WorkspaceSymbolClientCapabilities,
     WorkspaceSymbolParams,
     request::{
         CallHierarchyIncomingCalls, CallHierarchyPrepare, CodeActionRequest,
         CodeActionResolveRequest, CodeLensRequest, CodeLensResolve, Completion,
-        DocumentHighlightRequest, DocumentSymbolRequest, FoldingRangeRequest,
-        Formatting, GotoDefinition, GotoImplementation, GotoImplementationResponse,
-        GotoTypeDefinition, GotoTypeDefinitionParams, GotoTypeDefinitionResponse,
-        HoverRequest, InlayHintRequest, InlineCompletionRequest,
-        PrepareRenameRequest, References, Rename, Request, ResolveCompletionItem,
-        SelectionRangeRequest, SemanticTokensFullRequest, SignatureHelpRequest,
-        WorkspaceSymbolRequest,
+        DocumentHighlightRequest, DocumentSymbolRequest, ExecuteCommand,
+        FoldingRangeRequest, Formatting, GotoDefinition, GotoImplementation,
+        GotoImplementationResponse, GotoTypeDefinition, GotoTypeDefinitionParams,
+        GotoTypeDefinitionResponse, HoverRequest, InlayHintRequest,
+        InlineCompletionRequest, PrepareRenameRequest, References, Rename, Request,
+        ResolveCompletionItem, SelectionRangeRequest, SemanticTokensFullRequest,
+        SignatureHelpRequest, WorkspaceSymbolRequest,
     },
 };
 use parking_lot::Mutex;
@@ -76,7 +81,7 @@ use rpc::{
     core::CoreRpcHandler,
     dap_types::{self, DapId, RunDebugConfig, SourceBreakpoint, ThreadId},
     plugin::{PluginId, VoltID, VoltInfo, VoltMetadata},
-    proxy::ProxyRpcHandler,
+    proxy::{Abilities, ProxyRpcHandler},
     style::LineStyle,
     terminal::TermId,
 };
@@ -100,6 +105,7 @@ pub enum PluginCatalogRpc {
     ServerRequest {
         plugin_id: Option<PluginId>,
         request_sent: Option<Arc<AtomicUsize>>,
+        asked_by: Option<RequestId>,
         method: Cow<'static, str>,
         params: Value,
         language_id: Option<String>,
@@ -114,6 +120,12 @@ pub enum PluginCatalogRpc {
         language_id: Option<String>,
         path: Option<PathBuf>,
         check: bool,
+    },
+    Cancel(RequestId),
+    Abilities {
+        language_id: String,
+        path: PathBuf,
+        f: Box<dyn RpcCallback<Abilities, RpcError>>,
     },
     FormatSemanticTokens {
         plugin_id: PluginId,
@@ -233,10 +245,21 @@ pub struct PluginCatalogRpcHandler {
     plugin_tx: Sender<PluginCatalogRpc>,
     plugin_rx: Arc<Mutex<Option<Receiver<PluginCatalogRpc>>>>,
     given: Arc<Mutex<Given>>,
+    /// The request of the app that this handler asks for, if there is one.
+    asked_by: Option<RequestId>,
+    /// The edits that servers wait for, by the number the app has got them with.
+    edits: Arc<Mutex<Edits>>,
     #[allow(dead_code)]
     id: Arc<AtomicU64>,
     #[allow(dead_code, clippy::type_complexity)]
     pending: Arc<Mutex<HashMap<u64, Sender<Result<Value, RpcError>>>>>,
+}
+
+/// The servers that wait until their edit is done, and the ids of their requests.
+#[derive(Default)]
+struct Edits {
+    last: u64,
+    waiting: HashMap<u64, (PluginServerRpcHandler, jsonrpc_lite::Id)>,
 }
 
 impl PluginCatalogRpcHandler {
@@ -246,11 +269,75 @@ impl PluginCatalogRpcHandler {
             given: Arc::new(Mutex::new(Given::new(core_rpc.clone()))),
             core_rpc,
             proxy_rpc,
+            asked_by: None,
+            edits: Arc::default(),
             plugin_tx,
             plugin_rx: Arc::new(Mutex::new(Some(plugin_rx))),
             id: Arc::new(AtomicU64::new(0)),
             pending: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// The same handler, whose requests end when [`Self::cancel`] is called with this number.
+    pub fn for_request(&self, id: RequestId) -> Self {
+        Self {
+            asked_by: Some(id),
+            ..self.clone()
+        }
+    }
+
+    /// Gives up what was asked for the request of the app. It ends with an error then.
+    pub fn cancel(&self, id: RequestId) {
+        if let Err(err) = self.plugin_tx.send(PluginCatalogRpc::Cancel(id)) {
+            tracing::error!("{:?}", err);
+        }
+    }
+
+    /// What the servers of the file can be asked for.
+    pub fn abilities(
+        &self,
+        path: &Path,
+        f: impl FnOnce(Result<Abilities, RpcError>) + Send + 'static,
+    ) {
+        let language_id = language_id_from_path(path).unwrap_or("").to_string();
+        let asked = PluginCatalogRpc::Abilities {
+            language_id,
+            path: path.to_path_buf(),
+            f: Box::new(f),
+        };
+        if let Err(err) = self.plugin_tx.send(asked) {
+            tracing::error!("{:?}", err);
+        }
+    }
+
+    fn ask_for_edit(
+        &self,
+        server: PluginServerRpcHandler,
+        id: jsonrpc_lite::Id,
+        edit: WorkspaceEdit,
+    ) {
+        let number = {
+            let mut edits = self.edits.lock();
+            edits.last += 1;
+            let number = edits.last;
+            edits.waiting.insert(number, (server, id));
+            number
+        };
+        self.core_rpc.apply_edit(number, edit);
+    }
+
+    /// Tells the server how the edit that it has asked for ended.
+    pub fn edit_applied(&self, number: u64, failure: Option<String>) {
+        let waiting = self.edits.lock().waiting.remove(&number);
+        let Some((server, id)) = waiting else {
+            tracing::warn!("no server waits for the edit {number}");
+            return;
+        };
+        let answer = serde_json::json!({
+            "applied": failure.is_none(),
+            "failureReason": failure,
+        });
+        server.answer_later(id, &answer);
     }
 
     #[allow(dead_code)]
@@ -269,6 +356,7 @@ impl PluginCatalogRpcHandler {
                 PluginCatalogRpc::ServerRequest {
                     plugin_id,
                     request_sent,
+                    asked_by,
                     method,
                     params,
                     language_id,
@@ -279,6 +367,7 @@ impl PluginCatalogRpcHandler {
                     plugin.handle_server_request(
                         plugin_id,
                         request_sent,
+                        asked_by,
                         method,
                         params,
                         language_id,
@@ -304,6 +393,12 @@ impl PluginCatalogRpcHandler {
                         check,
                     );
                 }
+                PluginCatalogRpc::Cancel(asked_by) => plugin.cancel(asked_by),
+                PluginCatalogRpc::Abilities {
+                    language_id,
+                    path,
+                    f,
+                } => f.call(Ok(plugin.abilities_for(&language_id, &path))),
                 PluginCatalogRpc::Handler(notification) => {
                     plugin.handle_notification(notification);
                 }
@@ -404,6 +499,7 @@ impl PluginCatalogRpcHandler {
         let got_success = Arc::new(AtomicBool::new(false));
         let request_sent = Arc::new(AtomicUsize::new(0));
         let err_received = Arc::new(AtomicUsize::new(0));
+        let failure = Arc::new(Mutex::new(None));
         self.send_request(
             None,
             Some(request_sent.clone()),
@@ -438,13 +534,22 @@ impl PluginCatalogRpcHandler {
                     },
                     Err(e) => Err(e),
                 };
-                if result.is_ok() {
-                    cb(plugin_id, result)
-                } else {
+                if let Err(err) = &result {
+                    // Of all errors the one that says something is wrong is told, not that the
+                    // others are for other files.
+                    if !err.is_expected() {
+                        failure.lock().get_or_insert_with(|| err.clone());
+                    }
+                    let result = match failure.lock().clone() {
+                        Some(err) => Err(err),
+                        None => result,
+                    };
                     let rx = err_received.fetch_add(1, Ordering::Relaxed) + 1;
                     if request_sent.load(Ordering::Acquire) == rx {
                         cb(plugin_id, result)
                     }
+                } else {
+                    cb(plugin_id, result)
                 }
             },
         );
@@ -466,6 +571,7 @@ impl PluginCatalogRpcHandler {
         let rpc = PluginCatalogRpc::ServerRequest {
             plugin_id,
             request_sent,
+            asked_by: self.asked_by,
             method: method.into(),
             params,
             language_id,
@@ -479,7 +585,7 @@ impl PluginCatalogRpcHandler {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn send_notification<P: Serialize>(
+    pub(crate) fn send_notification<P: Serialize>(
         &self,
         plugin_id: Option<PluginId>,
         method: impl Into<Cow<'static, str>>,
@@ -791,7 +897,7 @@ impl PluginCatalogRpcHandler {
     pub fn get_code_actions(
         &self,
         path: &Path,
-        position: Position,
+        range: Range,
         diagnostics: Vec<Diagnostic>,
         cb: impl FnOnce(PluginId, Result<CodeActionResponse, RpcError>)
         + Clone
@@ -804,10 +910,7 @@ impl PluginCatalogRpcHandler {
         let method = CodeActionRequest::METHOD;
         let params = CodeActionParams {
             text_document: TextDocumentIdentifier { uri },
-            range: Range {
-                start: position,
-                end: position,
-            },
+            range,
             context: CodeActionContext {
                 diagnostics,
                 only: None,
@@ -1200,15 +1303,22 @@ impl PluginCatalogRpcHandler {
 
     pub fn completion(
         &self,
-        request_id: usize,
         path: &Path,
-        input: String,
         position: Position,
+        typed: Option<String>,
+        cb: impl FnOnce(PluginId, Result<CompletionResponse, RpcError>)
+        + Clone
+        + Send
+        + 'static,
     ) {
         let Some(uri) = file_uri(path) else {
-            return;
+            return cb(PluginId(0), Err(not_a_file_uri(path)));
         };
         let method = Completion::METHOD;
+        let trigger_kind = match typed {
+            Some(_) => CompletionTriggerKind::TRIGGER_CHARACTER,
+            None => CompletionTriggerKind::INVOKED,
+        };
         let params = CompletionParams {
             text_document_position: TextDocumentPositionParams {
                 text_document: TextDocumentIdentifier { uri },
@@ -1216,33 +1326,43 @@ impl PluginCatalogRpcHandler {
             },
             work_done_progress_params: WorkDoneProgressParams::default(),
             partial_result_params: PartialResultParams::default(),
-            context: None,
+            context: Some(CompletionContext {
+                trigger_kind,
+                trigger_character: typed,
+            }),
         };
-
-        let core_rpc = self.core_rpc.clone();
         let language_id =
             Some(language_id_from_path(path).unwrap_or("").to_string());
-
         self.send_request_to_all_plugins(
             method,
             params,
             language_id,
             Some(path.to_path_buf()),
-            move |plugin_id, result| match result {
-                Ok(value) => {
-                    match serde_json::from_value::<CompletionResponse>(value) {
-                        Ok(resp) => core_rpc
-                            .completion_response(request_id, input, resp, plugin_id),
-                        Err(err) => tracing::warn!(
-                            "the answer of a server to {method} is not understood \
-                             and is dropped: {err:#}"
-                        ),
-                    }
-                }
-                Err(err) => {
-                    crate::psp::log_request_error(&err);
-                }
-            },
+            cb,
+        );
+    }
+
+    /// Has the server carry out one of its own commands.
+    pub fn execute_command(
+        &self,
+        plugin_id: PluginId,
+        command: Command,
+        cb: impl FnOnce(Result<Value, RpcError>) + Send + Clone + 'static,
+    ) {
+        let params = ExecuteCommandParams {
+            command: command.command,
+            arguments: command.arguments.unwrap_or_default(),
+            work_done_progress_params: WorkDoneProgressParams::default(),
+        };
+        self.send_request(
+            Some(plugin_id),
+            None,
+            ExecuteCommand::METHOD,
+            params,
+            None,
+            None,
+            true,
+            move |_, result| cb(result),
         );
     }
 
@@ -1279,50 +1399,42 @@ impl PluginCatalogRpcHandler {
 
     pub fn signature_help(
         &self,
-        request_id: usize,
         path: &Path,
         position: Position,
+        typed: Option<String>,
+        cb: impl FnOnce(PluginId, Result<SignatureHelp, RpcError>)
+        + Clone
+        + Send
+        + 'static,
     ) {
         let Some(uri) = file_uri(path) else {
-            return;
+            return cb(PluginId(0), Err(not_a_file_uri(path)));
         };
         let method = SignatureHelpRequest::METHOD;
         let params = SignatureHelpParams {
-            // TODO: We could provide more information about the signature for the LSP to work with
-            context: None,
+            context: Some(SignatureHelpContext {
+                trigger_kind: match typed {
+                    Some(_) => SignatureHelpTriggerKind::TRIGGER_CHARACTER,
+                    None => SignatureHelpTriggerKind::INVOKED,
+                },
+                trigger_character: typed,
+                is_retrigger: false,
+                active_signature_help: None,
+            }),
             text_document_position_params: TextDocumentPositionParams {
                 text_document: TextDocumentIdentifier { uri },
                 position,
             },
             work_done_progress_params: WorkDoneProgressParams::default(),
         };
-
-        let core_rpc = self.core_rpc.clone();
         let language_id =
             Some(language_id_from_path(path).unwrap_or("").to_string());
-        self.send_request(
-            None,
-            None,
+        self.send_request_to_all_plugins(
             method,
             params,
             language_id,
             Some(path.to_path_buf()),
-            true,
-            move |plugin_id, result| match result {
-                Ok(value) => match serde_json::from_value::<SignatureHelp>(value) {
-                    Ok(resp) => {
-                        core_rpc
-                            .signature_help_response(request_id, resp, plugin_id);
-                    }
-                    Err(err) => tracing::warn!(
-                        "the answer of a server to {method} is not understood and \
-                         is dropped: {err:#}"
-                    ),
-                },
-                Err(err) => {
-                    crate::psp::log_request_error(&err);
-                }
-            },
+            cb,
         );
     }
 
@@ -1937,6 +2049,33 @@ fn try_for_five_seconds(
     change()
 }
 
+/// The kinds of tokens by the protocol. A server can have others too.
+const TOKEN_TYPES: [SemanticTokenType; 23] = [
+    SemanticTokenType::NAMESPACE,
+    SemanticTokenType::TYPE,
+    SemanticTokenType::CLASS,
+    SemanticTokenType::ENUM,
+    SemanticTokenType::INTERFACE,
+    SemanticTokenType::STRUCT,
+    SemanticTokenType::TYPE_PARAMETER,
+    SemanticTokenType::PARAMETER,
+    SemanticTokenType::VARIABLE,
+    SemanticTokenType::PROPERTY,
+    SemanticTokenType::ENUM_MEMBER,
+    SemanticTokenType::EVENT,
+    SemanticTokenType::FUNCTION,
+    SemanticTokenType::METHOD,
+    SemanticTokenType::MACRO,
+    SemanticTokenType::KEYWORD,
+    SemanticTokenType::MODIFIER,
+    SemanticTokenType::COMMENT,
+    SemanticTokenType::STRING,
+    SemanticTokenType::NUMBER,
+    SemanticTokenType::REGEXP,
+    SemanticTokenType::OPERATOR,
+    SemanticTokenType::DECORATOR,
+];
+
 fn client_capabilities() -> ClientCapabilities {
     // https://github.com/rust-lang/rust-analyzer/blob/master/docs/dev/lsp-extensions.md#server-status
     let mut experimental = Map::new();
@@ -1959,6 +2098,12 @@ fn client_capabilities() -> ClientCapabilities {
             completion: Some(CompletionClientCapabilities {
                 completion_item: Some(CompletionItemCapability {
                     snippet_support: Some(true),
+                    deprecated_support: Some(true),
+                    label_details_support: Some(true),
+                    documentation_format: Some(vec![
+                        MarkupKind::Markdown,
+                        MarkupKind::PlainText,
+                    ]),
                     resolve_support: Some(CompletionItemCapabilityResolveSupport {
                         properties: vec!["additionalTextEdits".to_string()],
                     }),
@@ -1991,6 +2136,7 @@ fn client_capabilities() -> ClientCapabilities {
             }),
             code_action: Some(CodeActionClientCapabilities {
                 data_support: Some(true),
+                disabled_support: Some(true),
                 resolve_support: Some(CodeActionCapabilityResolveSupport {
                     properties: vec!["edit".to_string()],
                 }),
@@ -2015,6 +2161,17 @@ fn client_capabilities() -> ClientCapabilities {
                 ..Default::default()
             }),
             semantic_tokens: Some(SemanticTokensClientCapabilities {
+                requests: SemanticTokensClientCapabilitiesRequests {
+                    range: None,
+                    full: Some(SemanticTokensFullOptions::Bool(true)),
+                },
+                token_types: TOKEN_TYPES.to_vec(),
+                formats: vec![TokenFormat::RELATIVE],
+                augments_syntax_tokens: Some(true),
+                ..Default::default()
+            }),
+            rename: Some(RenameClientCapabilities {
+                prepare_support: Some(true),
                 ..Default::default()
             }),
             type_definition: Some(GotoCapability {
@@ -2024,6 +2181,7 @@ fn client_capabilities() -> ClientCapabilities {
                 ..Default::default()
             }),
             definition: Some(GotoCapability {
+                link_support: Some(true),
                 ..Default::default()
             }),
             publish_diagnostics: Some(PublishDiagnosticsClientCapabilities {
@@ -2065,13 +2223,17 @@ fn client_capabilities() -> ClientCapabilities {
             workspace_folders: Some(true),
             workspace_edit: Some(WorkspaceEditClientCapabilities {
                 document_changes: Some(true),
-                resource_operations: Some(vec![
-                    ResourceOperationKind::Create,
-                    ResourceOperationKind::Rename,
-                    ResourceOperationKind::Delete,
-                ]),
-                failure_handling: Some(FailureHandlingKind::Abort),
+                // An edit is refused as a whole when it would create, rename or delete files.
+                resource_operations: None,
+                failure_handling: Some(FailureHandlingKind::Transactional),
                 ..Default::default()
+            }),
+            apply_edit: Some(true),
+            semantic_tokens: Some(SemanticTokensWorkspaceClientCapabilities {
+                refresh_support: Some(true),
+            }),
+            inlay_hint: Some(InlayHintWorkspaceClientCapabilities {
+                refresh_support: Some(true),
             }),
             ..Default::default()
         }),

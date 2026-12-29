@@ -52,7 +52,8 @@ impl AppState {
         };
         let (cwd, kind) = (tab.cwd.clone(), TabKind::File);
         self.note("open file of diff", format!("{path}:{line:?}"));
-        self.show_file(EditorTab { cwd, path, kind }, line, cx);
+        let reveal = line.map(|line| crate::Reveal::Place(line, 1));
+        self.show_file(EditorTab { cwd, path, kind }, reveal, cx);
     }
 
     /// Loads the diff of the tab. The old one stays in sight until the new one is here, and when they

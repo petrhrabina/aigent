@@ -3,7 +3,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
@@ -17,11 +17,12 @@ use floem_editor_core::buffer::rope_text::{RopeText, RopeTextRef};
 use floem_rope::Rope;
 use jsonrpc_lite::{Id, JsonRpc, Params};
 use lsp_types::{
-    CancelParams, CodeActionProviderCapability, DidChangeTextDocumentParams,
-    DidSaveTextDocumentParams, DocumentSelector, FoldingRangeProviderCapability,
-    HoverProviderCapability, ImplementationProviderCapability, InitializeResult,
-    LogMessageParams, MessageType, OneOf, ProgressParams, PublishDiagnosticsParams,
-    Registration, RegistrationParams, SemanticTokens, SemanticTokensLegend,
+    ApplyWorkspaceEditParams, CancelParams, CodeActionProviderCapability,
+    DidChangeTextDocumentParams, DidSaveTextDocumentParams, DocumentSelector,
+    FoldingRangeProviderCapability, HoverProviderCapability,
+    ImplementationProviderCapability, InitializeResult, LogMessageParams,
+    MessageType, OneOf, ProgressParams, PublishDiagnosticsParams, Registration,
+    RegistrationParams, SemanticTokens, SemanticTokensLegend,
     SemanticTokensServerCapabilities, ServerCapabilities, ShowMessageParams,
     TextDocumentIdentifier, TextDocumentSaveRegistrationOptions,
     TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncSaveOptions,
@@ -31,14 +32,16 @@ use lsp_types::{
         PublishDiagnostics, ShowMessage,
     },
     request::{
-        CallHierarchyIncomingCalls, CallHierarchyPrepare, CodeActionRequest,
-        CodeActionResolveRequest, CodeLensRequest, CodeLensResolve, Completion,
-        DocumentHighlightRequest, DocumentSymbolRequest, FoldingRangeRequest,
-        Formatting, GotoDefinition, GotoImplementation, GotoTypeDefinition,
-        HoverRequest, Initialize, InlayHintRequest, InlineCompletionRequest,
-        PrepareRenameRequest, References, RegisterCapability, Rename,
-        ResolveCompletionItem, SelectionRangeRequest, SemanticTokensFullRequest,
-        SignatureHelpRequest, WorkDoneProgressCreate, WorkspaceSymbolRequest,
+        ApplyWorkspaceEdit, CallHierarchyIncomingCalls, CallHierarchyPrepare,
+        CodeActionRequest, CodeActionResolveRequest, CodeLensRequest,
+        CodeLensResolve, Completion, DocumentHighlightRequest,
+        DocumentSymbolRequest, ExecuteCommand, FoldingRangeRequest, Formatting,
+        GotoDefinition, GotoImplementation, GotoTypeDefinition, HoverRequest,
+        Initialize, InlayHintRefreshRequest, InlayHintRequest,
+        InlineCompletionRequest, PrepareRenameRequest, References,
+        RegisterCapability, Rename, ResolveCompletionItem, SelectionRangeRequest,
+        SemanticTokensFullRequest, SemanticTokensRefresh, SignatureHelpRequest,
+        WorkDoneProgressCreate, WorkspaceSymbolRequest,
     },
 };
 use parking_lot::Mutex;
@@ -50,9 +53,10 @@ use psp_types::{
     StartLspServerResult,
 };
 use rpc::{
-    RpcError,
+    RequestId, RpcError,
     core::{CoreRpcHandler, ServerStatusParams},
     plugin::{PluginId, VoltID},
+    proxy::Abilities,
     style::{LineStyle, Style},
 };
 use serde::Serialize;
@@ -60,6 +64,7 @@ use serde_json::Value;
 
 use super::{
     PluginCatalogRpcHandler,
+    abilities::abilities,
     document_change::DocumentChange,
     lsp::{DocumentFilter, LspClient},
     wasi::reason,
@@ -141,12 +146,16 @@ pub enum PluginServerRpc {
     Handler(PluginHandlerNotification),
     ServerRequest {
         id: Id,
+        /// See [`PluginCatalogRpcHandler::for_request`].
+        asked_by: Option<RequestId>,
         method: Cow<'static, str>,
         params: Params,
         language_id: Option<String>,
         path: Option<PathBuf>,
         rh: ResponseHandler<Value, RpcError>,
     },
+    /// Nobody waits any more for what this request of the app has asked.
+    Cancel(RequestId),
     ServerNotification {
         method: Cow<'static, str>,
         params: Params,
@@ -193,7 +202,15 @@ pub struct PluginServerRpcHandler {
     /// Set when Lapce asked the plugin or server to stop, so that its end is no surprise.
     stop_asked: Arc<AtomicBool>,
     id: Arc<AtomicU64>,
-    server_pending: Arc<Mutex<HashMap<Id, ResponseHandler<Value, RpcError>>>>,
+    server_pending: Arc<Mutex<HashMap<Id, PendingRequest>>>,
+    /// The files that a language server is for and what it can be asked for, set once it runs.
+    serves: Arc<OnceLock<(Arc<Vec<DocumentFilter>>, Abilities)>>,
+}
+
+/// A request that the plugin or server has not answered yet.
+struct PendingRequest {
+    asked_by: Option<RequestId>,
+    handler: ResponseHandler<Value, RpcError>,
 }
 
 #[derive(Clone)]
@@ -292,6 +309,7 @@ impl PluginServerRpcHandler {
             stop_asked: Arc::new(AtomicBool::new(false)),
             id: Arc::new(AtomicU64::new(0)),
             server_pending: Arc::new(Mutex::new(HashMap::new())),
+            serves: Arc::new(OnceLock::new()),
         };
 
         rpc.initialize();
@@ -307,13 +325,14 @@ impl PluginServerRpcHandler {
     fn send_server_request(
         &self,
         id: Id,
+        asked_by: Option<RequestId>,
         method: &str,
         params: Params,
-        rh: ResponseHandler<Value, RpcError>,
+        handler: ResponseHandler<Value, RpcError>,
     ) {
         {
             let mut pending = self.server_pending.lock();
-            pending.insert(id.clone(), rh);
+            pending.insert(id.clone(), PendingRequest { asked_by, handler });
         }
         let msg = JsonRpc::request_with_params(id, method, params);
         self.send_server_rpc(msg);
@@ -332,12 +351,52 @@ impl PluginServerRpcHandler {
 
     fn end_pending(&self) {
         let pending = std::mem::take(&mut *self.server_pending.lock());
-        for handler in pending.into_values() {
+        for PendingRequest { handler, .. } in pending.into_values() {
             handler.invoke(Err(RpcError {
                 code: 0,
                 message: RpcError::HAS_STOPPED.to_string(),
             }));
         }
+    }
+
+    /// Tells the server that nobody waits for these answers. It can send them all the same.
+    fn cancel(&self, asked_by: RequestId) {
+        let given_up: Vec<_> = self
+            .server_pending
+            .lock()
+            .extract_if(|_, pending| pending.asked_by == Some(asked_by))
+            .collect();
+        for (id, PendingRequest { handler, .. }) in given_up {
+            let params = serde_json::json!({ "id": id });
+            self.send_server_notification(Cancel::METHOD, Params::from(params));
+            handler.invoke(Err(RpcError::cancelled()));
+        }
+    }
+
+    /// Says what the server is for. Once, before the catalog has it.
+    pub(crate) fn set_serves(
+        &self,
+        files: Arc<Vec<DocumentFilter>>,
+        abilities: Abilities,
+    ) {
+        if self.serves.set((files, abilities)).is_err() {
+            tracing::error!("{} has started twice", self.volt_id);
+        }
+    }
+
+    /// `None` when it is no language server or not for that file.
+    pub(crate) fn abilities_for(
+        &self,
+        language_id: &str,
+        path: &Path,
+    ) -> Option<&Abilities> {
+        let (files, abilities) = self.serves.get()?;
+        is_for(files, Some(language_id), Some(path)).then_some(abilities)
+    }
+
+    /// Answers a request of the server that was left open.
+    pub(crate) fn answer_later(&self, id: Id, answer: &Value) {
+        self.send_server_rpc(JsonRpc::success(id, answer));
     }
 
     fn send_server_notification(&self, method: &str, params: Params) {
@@ -420,6 +479,7 @@ impl PluginServerRpcHandler {
             language_id,
             path,
             check,
+            None,
             ResponseHandler::Chan(tx),
         );
         // The handler was dropped without an answer, as the main loop does with what is
@@ -447,17 +507,20 @@ impl PluginServerRpcHandler {
             language_id,
             path,
             check,
+            None,
             ResponseHandler::Callback(Box::new(f)),
         );
     }
 
-    fn server_request_common<P: Serialize>(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn server_request_common<P: Serialize>(
         &self,
         method: Cow<'static, str>,
         params: P,
         language_id: Option<String>,
         path: Option<PathBuf>,
         check: bool,
+        asked_by: Option<RequestId>,
         rh: ResponseHandler<Value, RpcError>,
     ) {
         let id = self.id.fetch_add(1, Ordering::Relaxed);
@@ -465,6 +528,7 @@ impl PluginServerRpcHandler {
         if check {
             self.handle_rpc(PluginServerRpc::ServerRequest {
                 id: Id::Num(id as i64),
+                asked_by,
                 method,
                 params,
                 language_id,
@@ -472,7 +536,8 @@ impl PluginServerRpcHandler {
                 rh,
             });
         } else {
-            self.send_server_request(Id::Num(id as i64), &method, params, rh);
+            let id = Id::Num(id as i64);
+            self.send_server_request(id, asked_by, &method, params, rh);
         }
     }
 
@@ -481,8 +546,8 @@ impl PluginServerRpcHandler {
         id: Id,
         result: Result<Value, RpcError>,
     ) {
-        if let Some(handler) = { self.server_pending.lock().remove(&id) } {
-            handler.invoke(result);
+        if let Some(pending) = { self.server_pending.lock().remove(&id) } {
+            pending.handler.invoke(result);
         } else {
             // Whoever asked was given an error when the I/O ended, or nobody asked.
             tracing::debug!(
@@ -519,8 +584,10 @@ impl PluginServerRpcHandler {
     {
         for msg in &self.rpc_rx {
             match msg {
+                PluginServerRpc::Cancel(asked_by) => self.cancel(asked_by),
                 PluginServerRpc::ServerRequest {
                     id,
+                    asked_by,
                     method,
                     params,
                     language_id,
@@ -531,7 +598,7 @@ impl PluginServerRpcHandler {
                         .document_supported(language_id.as_deref(), path.as_deref())
                         && handler.method_registered(&method)
                     {
-                        self.send_server_request(id, &method, params, rh);
+                        self.send_server_request(id, asked_by, &method, params, rh);
                     } else {
                         rh.invoke(Err(RpcError {
                             code: 0,
@@ -665,6 +732,32 @@ pub(crate) fn handle_plugin_server_message(
     }
 }
 
+/// Whether the server has the ability: it can say so by `true` or by the options of it.
+fn is_on<T>(ability: &Option<OneOf<bool, T>>) -> bool {
+    match ability {
+        Some(OneOf::Left(is_on)) => *is_on,
+        Some(OneOf::Right(_)) => true,
+        None => false,
+    }
+}
+
+/// Whether one of the filters lets the document through. One without a language goes to all.
+fn is_for(
+    filters: &[DocumentFilter],
+    language_id: Option<&str>,
+    path: Option<&Path>,
+) -> bool {
+    let Some(language_id) = language_id else {
+        return true;
+    };
+    filters.iter().any(|filter| {
+        let named = filter.language_id.as_deref();
+        let pattern = filter.pattern.as_ref().zip(path);
+        named.is_none_or(|named| named == language_id)
+            && pattern.is_none_or(|(pattern, path)| pattern.is_match(path))
+    })
+}
+
 struct SaveRegistration {
     include_text: bool,
     /// `None` for the files that the server serves.
@@ -681,7 +774,7 @@ pub struct PluginHostHandler {
     volt_display_name: String,
     pwd: Option<PathBuf>,
     pub(crate) workspace: Option<PathBuf>,
-    document_selector: Vec<DocumentFilter>,
+    document_selector: Arc<Vec<DocumentFilter>>,
     core_rpc: CoreRpcHandler,
     catalog_rpc: PluginCatalogRpcHandler,
     pub server_rpc: PluginServerRpcHandler,
@@ -717,7 +810,7 @@ impl PluginHostHandler {
             workspace,
             volt_id,
             volt_display_name,
-            document_selector,
+            document_selector: Arc::new(document_selector),
             core_rpc,
             catalog_rpc,
             server_rpc,
@@ -733,26 +826,16 @@ impl PluginHostHandler {
         language_id: Option<&str>,
         path: Option<&Path>,
     ) -> bool {
-        match language_id {
-            Some(language_id) => {
-                for filter in self.document_selector.iter() {
-                    if (filter.language_id.is_none()
-                        || filter.language_id.as_deref() == Some(language_id))
-                        && (path.is_none()
-                            || filter.pattern.is_none()
-                            || filter
-                                .pattern
-                                .as_ref()
-                                .unwrap()
-                                .is_match(path.as_ref().unwrap()))
-                    {
-                        return true;
-                    }
-                }
-                false
-            }
-            None => true,
-        }
+        is_for(&self.document_selector, language_id, path)
+    }
+
+    /// Lets the app know what the server of this handler can be asked for.
+    pub(crate) fn tell_abilities(&mut self) {
+        let capabilities = self.server_capabilities.clone();
+        let abilities =
+            abilities(&capabilities, |method| self.method_registered(method));
+        self.server_rpc
+            .set_serves(self.document_selector.clone(), abilities);
     }
 
     pub fn method_registered(&mut self, method: &str) -> bool {
@@ -762,12 +845,11 @@ impl PluginHostHandler {
             Completion::METHOD => {
                 self.server_capabilities.completion_provider.is_some()
             }
-            ResolveCompletionItem::METHOD => self
-                .server_capabilities
-                .completion_provider
-                .as_ref()
-                .and_then(|c| c.resolve_provider)
-                .unwrap_or(false),
+            // `rust-analyzer` denies it and does it: only there an import comes from. Which items are
+            // worth the question is up to who asks.
+            ResolveCompletionItem::METHOD => {
+                self.server_capabilities.completion_provider.is_some()
+            }
             DidOpenTextDocument::METHOD | DidCloseTextDocument::METHOD => {
                 match &self.server_capabilities.text_document_sync {
                     Some(TextDocumentSyncCapability::Kind(kind)) => {
@@ -881,7 +963,7 @@ impl PluginHostHandler {
                 self.server_capabilities.semantic_tokens_provider.is_some()
             }
             InlayHintRequest::METHOD => {
-                self.server_capabilities.inlay_hint_provider.is_some()
+                is_on(&self.server_capabilities.inlay_hint_provider)
             }
             InlineCompletionRequest::METHOD => self
                 .server_capabilities
@@ -894,9 +976,12 @@ impl PluginHostHandler {
                 self.server_capabilities.workspace_symbol_provider.is_some()
             }
             PrepareRenameRequest::METHOD => {
-                self.server_capabilities.rename_provider.is_some()
+                is_on(&self.server_capabilities.rename_provider)
             }
-            Rename::METHOD => self.server_capabilities.rename_provider.is_some(),
+            Rename::METHOD => is_on(&self.server_capabilities.rename_provider),
+            ExecuteCommand::METHOD => {
+                self.server_capabilities.execute_command_provider.is_some()
+            }
             SelectionRangeRequest::METHOD => {
                 self.server_capabilities.selection_range_provider.is_some()
             }
@@ -918,10 +1003,9 @@ impl PluginHostHandler {
             CallHierarchyIncomingCalls::METHOD => {
                 self.server_capabilities.call_hierarchy_provider.is_some()
             }
-            DocumentHighlightRequest::METHOD => self
-                .server_capabilities
-                .document_highlight_provider
-                .is_some(),
+            DocumentHighlightRequest::METHOD => {
+                is_on(&self.server_capabilities.document_highlight_provider)
+            }
             _ => false,
         }
     }
@@ -1018,11 +1102,16 @@ impl PluginHostHandler {
 
     pub fn handle_request(
         &mut self,
-        _id: Id,
+        id: Id,
         method: String,
         params: Params,
         resp: ResponseSender,
     ) {
+        if method == ApplyWorkspaceEdit::METHOD {
+            // `resp` goes away without an answer: that one comes from the user's window, and the
+            // thread that reads what the server says must not wait for it.
+            return self.apply_edit(id, params, &resp);
+        }
         if let Err(err) = self.process_request(method.clone(), params, resp.clone())
         {
             if err.to_string() == REQUEST_NOT_SUPPORTED {
@@ -1041,6 +1130,24 @@ impl PluginHostHandler {
         }
     }
 
+    fn apply_edit(&self, id: Id, params: Params, resp: &ResponseSender) {
+        let params = serde_json::to_value(params)
+            .and_then(serde_json::from_value::<ApplyWorkspaceEditParams>);
+        match params {
+            Ok(params) => {
+                let server = self.server_rpc.clone();
+                self.catalog_rpc.ask_for_edit(server, id, params.edit);
+            }
+            Err(err) => {
+                tracing::warn!(
+                    "{} asked for an edit that is not understood: {err:#}",
+                    self.volt_id
+                );
+                resp.send_err(0, err.to_string());
+            }
+        }
+    }
+
     pub(crate) fn process_request(
         &mut self,
         method: String,
@@ -1050,6 +1157,10 @@ impl PluginHostHandler {
         match method.as_str() {
             WorkDoneProgressCreate::METHOD => {
                 resp.send_null();
+            }
+            SemanticTokensRefresh::METHOD | InlayHintRefreshRequest::METHOD => {
+                resp.send_null();
+                self.core_rpc.ask_servers_again();
             }
             RegisterCapability::METHOD => {
                 let params: RegistrationParams =
@@ -1432,12 +1543,14 @@ fn format_semantic_styles(
         let end =
             start + offset_utf16_to_utf8(sub_text, semantic_token.length as usize);
 
-        let kind = semantic_legends.token_types[semantic_token.token_type as usize]
-            .as_str()
-            .to_string();
-        if start < last_start {
+        // A kind that the server has not named cannot be drawn.
+        let kind = semantic_legends
+            .token_types
+            .get(semantic_token.token_type as usize);
+        let (Some(kind), true) = (kind, start >= last_start) else {
             continue;
-        }
+        };
+        let kind = kind.as_str().to_string();
         last_start = start;
         highlights.push(LineStyle {
             start,

@@ -7,7 +7,9 @@ use domain::{SearchQuery, TerminalId, WorktreeId};
 use gpui_kit::Context;
 
 use crate::AppState;
-use crate::data::{EditorTab, Leaving, Loadable, Location, Panel, TabKind, View};
+use crate::data::{
+    EditorTab, FilePlace, Leaving, Loadable, Location, Panel, Reveal, TabKind, View,
+};
 use crate::loading::Slot;
 
 /// How many places the history keeps.
@@ -108,14 +110,15 @@ impl AppState {
             self.nothing_selected::<()>(cx).detach();
             return;
         };
-        self.show_file(EditorTab { cwd, path, kind }, line, cx);
+        let reveal = line.map(|line| Reveal::Place(line, 1));
+        self.show_file(EditorTab { cwd, path, kind }, reveal, cx);
     }
 
     /// Shows the tab, a new one when there is none yet.
     pub(crate) fn show_file(
         &mut self,
         tab: EditorTab,
-        line: Option<usize>,
+        reveal: Option<Reveal>,
         cx: &mut Context<Self>,
     ) {
         let index = self.data.tabs.iter().position(|it| *it == tab);
@@ -123,7 +126,7 @@ impl AppState {
             self.data.tabs.push(tab);
             self.data.tabs.len() - 1
         });
-        self.show_tab(index, line, cx);
+        self.show_tab(index, reveal, cx);
     }
 
     /// Goes from a file back to the page. The open files stay.
@@ -141,11 +144,11 @@ impl AppState {
     fn show_tab(
         &mut self,
         index: usize,
-        line: Option<usize>,
+        reveal: Option<Reveal>,
         cx: &mut Context<Self>,
     ) {
         self.data.tab = Some(index);
-        self.data.reveal = line.map(|line| (line, 1));
+        self.data.reveal = reveal;
         self.changed(cx);
         self.reload(Slot::File, cx);
     }
@@ -158,13 +161,13 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.note("go to line", format!("{line}:{column}"));
-        self.data.reveal = Some((line, column));
+        self.data.reveal = Some(Reveal::Place(line, column));
         self.changed(cx);
     }
 
     /// Returns the place the editor is to jump to and forgets it. Nothing is redrawn, as the editor
     /// calls this while it draws itself.
-    pub fn take_reveal(&mut self) -> Option<(usize, usize)> {
+    pub fn take_reveal(&mut self) -> Option<Reveal> {
         self.data.reveal.take()
     }
 
@@ -345,6 +348,7 @@ impl AppState {
         let now = Location {
             project: self.data.project.clone(),
             view: self.data.view.clone(),
+            file: None,
         };
         if now == self.data.location {
             return;
@@ -353,7 +357,12 @@ impl AppState {
         if std::mem::take(&mut self.is_travelling) {
             return;
         }
-        self.data.back.push(before);
+        self.keep_place(before);
+    }
+
+    /// Adds a place that the arrow back returns to.
+    pub(crate) fn keep_place(&mut self, place: Location) {
+        self.data.back.push(place);
         self.data.forward.clear();
         if self.data.back.len() > HISTORY_LIMIT {
             self.data.back.remove(0);
@@ -363,7 +372,7 @@ impl AppState {
     pub fn go_back(&mut self, cx: &mut Context<Self>) {
         self.note("go back", "");
         if let Some(location) = self.data.back.pop() {
-            self.data.forward.push(self.data.location.clone());
+            self.data.forward.push(self.place_now(cx));
             self.travel(location, cx);
         }
     }
@@ -371,13 +380,15 @@ impl AppState {
     pub fn go_forward(&mut self, cx: &mut Context<Self>) {
         self.note("go forward", "");
         if let Some(location) = self.data.forward.pop() {
-            self.data.back.push(self.data.location.clone());
+            self.data.back.push(self.place_now(cx));
             self.travel(location, cx);
         }
     }
 
     fn travel(&mut self, location: Location, cx: &mut Context<Self>) {
-        self.is_travelling = true;
+        // A jump within the code leaves the page as it is, so there is nothing to keep out.
+        self.is_travelling = location.project != self.data.location.project
+            || location.view != self.data.location.view;
         self.data.project = location.project;
         self.set_view(location.view);
         // The menu of a project belongs to it, the tools (Explorer, search) stay open.
@@ -387,6 +398,9 @@ impl AppState {
             (_, panel) => panel,
         };
         self.changed(cx);
+        if let Some(FilePlace { tab, line, column }) = location.file {
+            self.show_file(tab, Some(Reveal::Place(line, column)), cx);
+        }
 
         if self.data.project.is_some() {
             self.reload(Slot::Context, cx);

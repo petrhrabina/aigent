@@ -5,8 +5,12 @@
 #[allow(clippy::single_range_in_vec_init)]
 #[path = "real/disk.rs"]
 mod disk;
+#[path = "real/programs.rs"]
+mod programs;
 #[path = "real/properties.rs"]
 mod properties;
+#[path = "real/questions.rs"]
+mod questions;
 #[path = "real/server.rs"]
 mod server;
 
@@ -170,6 +174,10 @@ impl Test {
                     document.resend(cx);
                 }
                 BackendEvent::DocumentFileChanged { .. } => document.read_disk(cx),
+                BackendEvent::ServersChanged { .. } => document.look_for_servers(cx),
+                BackendEvent::ServersKnowMore { .. } => {
+                    document.servers_know_more(cx);
+                }
                 BackendEvent::Diagnostics(told) if told.path == FILE => {
                     document.take_diagnostics(&told, cx);
                 }

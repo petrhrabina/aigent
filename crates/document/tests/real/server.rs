@@ -18,11 +18,11 @@ use super::*;
 const FOLDER: &str = "AIGENT_TEST_SERVER";
 
 /// The folder of the volt, which the server writes to and reads from.
-struct Server(PathBuf);
+pub(crate) struct Server(PathBuf);
 
 impl Server {
     /// Installs a volt for Rust that starts the server. It has to be there before the proxy.
-    fn install() -> Self {
+    pub(crate) fn install() -> Self {
         let folder = paths::Directory::plugins_directory().unwrap().join("volt");
         fs::create_dir(&folder).unwrap();
         fs::write(
@@ -67,13 +67,32 @@ impl Server {
     }
 
     /// The text as the server has it, and its version. `None` before a document was opened.
-    fn seen(&self) -> Option<DocumentText> {
+    pub(crate) fn seen(&self) -> Option<DocumentText> {
         let seen = fs::read(self.0.join("seen")).ok()?;
         let seen: Value = serde_json::from_slice(&seen).unwrap();
         Some(DocumentText {
             text: seen["text"].as_str().unwrap().to_string(),
             revision: seen["version"].as_u64().unwrap(),
         })
+    }
+
+    /// What it says that it can do, and its answers by the methods. An answer is the result, or one of
+    /// `$never`, `$late` with one that it sends after the question was given up, `$die`, and `$edit`
+    /// with an edit that it asks for first. To the others it answers `null`.
+    pub(crate) fn script(&self, capabilities: &Value, answers: &Value) {
+        let script = json!({ "capabilities": capabilities, "answers": answers });
+        fs::write(self.0.join("script"), script.to_string()).unwrap();
+    }
+
+    /// The messages with this method that it has got. `$applied` are the answers to its edits.
+    pub(crate) fn asked(&self, method: &str) -> Vec<Value> {
+        let asked = fs::read_to_string(self.0.join("asked")).unwrap_or_default();
+        // The last line can be a half of a message.
+        let whole = asked.split_inclusive('\n').filter(|it| it.ends_with('\n'));
+        whole
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|message| message["method"] == method)
+            .collect()
     }
 
     /// While it is quiet it follows the text and says nothing.
@@ -96,7 +115,13 @@ fn the_server() {
     let mut input = BufReader::new(std::io::stdin());
     let mut output = fs::File::options().write(true).open("/dev/fd/3").unwrap();
     let (mut text, mut on_disk) = (String::new(), Vec::new());
-    while let Some(message) = read(&mut input) {
+    let mut script = Script::read(folder);
+    while let Some(mut message) = read(&mut input) {
+        // An answer to the edit that it has asked for.
+        if message["method"].is_null() {
+            message["method"] = "$applied".into();
+        }
+        script.act(&message, &mut output);
         let params = &message["params"];
         let document = &params["textDocument"];
         match message["method"].as_str() {
@@ -106,7 +131,8 @@ fn the_server() {
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 let sync = json!({ "openClose": true, "change": 2 });
-                let result = json!({ "capabilities": { "textDocumentSync": sync } });
+                let mut result = json!({ "capabilities": script.capabilities });
+                result["capabilities"]["textDocumentSync"] = sync;
                 let id = &message["id"];
                 let answer = json!({ "jsonrpc": "2.0", "id": id, "result": result });
                 write(&mut output, &answer);
@@ -132,6 +158,82 @@ fn the_server() {
                 look(folder, document, &text, &on_disk, &mut output);
             }
             _ => {}
+        }
+    }
+}
+
+/// What the server does with the questions.
+struct Script {
+    capabilities: Value,
+    answers: Value,
+    asked: fs::File,
+    /// The answers that it sends once the question with this id is given up.
+    late: Vec<(Value, Value)>,
+    /// The command that waits for its edit.
+    command: Value,
+}
+
+impl Script {
+    fn read(folder: &Path) -> Self {
+        let script = fs::read_to_string(folder.join("script"));
+        let script = script.unwrap_or_else(|_| "{}".to_string());
+        let mut script: Value = serde_json::from_str(&script).unwrap();
+        let capabilities = script["capabilities"].take();
+        let mut asked = fs::File::options();
+        Self {
+            capabilities: match capabilities.is_null() {
+                true => json!({}),
+                false => capabilities,
+            },
+            answers: script["answers"].take(),
+            asked: asked
+                .create(true)
+                .append(true)
+                .open(folder.join("asked"))
+                .unwrap(),
+            late: Vec::new(),
+            command: Value::Null,
+        }
+    }
+
+    fn act(&mut self, message: &Value, output: &mut impl Write) {
+        // One write, so that a reader never sees two halves in turn.
+        let line = format!("{message}\n");
+        self.asked.write_all(line.as_bytes()).unwrap();
+        let (method, id) = (message["method"].as_str().unwrap(), &message["id"]);
+        let answer = |id: &Value, result: &Value| json!({ "jsonrpc": "2.0", "id": id, "result": result });
+        if method == "$/cancelRequest" {
+            let id = &message["params"]["id"];
+            if let Some(at) = self.late.iter().position(|(of, _)| of == id) {
+                let (id, result) = self.late.remove(at);
+                write(output, &answer(&id, &result));
+            }
+            return;
+        }
+        if method == "$applied" {
+            write(output, &answer(&self.command, &Value::Null));
+            return;
+        }
+        if id.is_null() || method == "initialize" {
+            return;
+        }
+        let result = &self.answers[method];
+        if !result["$never"].is_null() {
+        } else if !result["$die"].is_null() {
+            std::process::exit(1);
+        } else if !result["$late"].is_null() {
+            self.late.push((id.clone(), result["$late"].clone()));
+        } else if !result["$edit"].is_null() {
+            self.command = id.clone();
+            let ask = json!({
+                "jsonrpc": "2.0",
+                "id": "edit",
+                "method": "workspace/applyEdit",
+                "params": { "edit": result["$edit"] },
+            });
+            write(output, &ask);
+        } else {
+            write(output, &answer(id, result));
         }
     }
 }
@@ -246,7 +348,7 @@ fn position(text: &str, offset: usize) -> Value {
 
 impl Test {
     /// Waits for what comes by itself, and hears of it.
-    fn wait_for(
+    pub(crate) fn wait_for(
         &self,
         open: &Open,
         cx: &mut TestAppContext,

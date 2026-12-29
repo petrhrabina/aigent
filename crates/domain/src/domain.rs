@@ -11,6 +11,7 @@ mod document;
 mod error;
 mod event;
 mod git;
+mod server;
 mod thread;
 mod transcript;
 mod workflow;
@@ -36,6 +37,12 @@ pub use event::{BackendEvent, EventSender};
 pub use git::{
     Change, ChangeKind, GitStatus, LeftOut, LineChange, LineCounts, Operation,
     Patch, PatchFile, Staged,
+};
+pub use server::{
+    Abilities, ActionSteps, Asked, CodeAction, Coloured, Completion, Completions,
+    Definition, FileEdit, FilesEdit, Highlight, Hint, Hover, LanguageServers,
+    Parameter, ParameterLabel, RenameTarget, ServerItem, Signature, Signatures,
+    TextChange,
 };
 pub use thread::{Place, Thread, ThreadDetail, ThreadStatus, main_thread, place};
 pub use transcript::{

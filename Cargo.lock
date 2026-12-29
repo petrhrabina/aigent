@@ -792,6 +792,7 @@ dependencies = [
 name = "backend"
 version = "0.4.6"
 dependencies = [
+ "app_types",
  "claude-agent",
  "crossbeam-channel",
  "diagnostics",
@@ -2175,6 +2176,7 @@ dependencies = [
 name = "document"
 version = "0.4.6"
 dependencies = [
+ "anyhow",
  "backend",
  "diagnostics",
  "domain",
@@ -2182,7 +2184,9 @@ dependencies = [
  "futures",
  "gpui-kit",
  "language",
+ "lsp-types 0.97.0",
  "paths",
+ "percent-encoding",
  "plugin_host",
  "proptest",
  "regex",
@@ -2190,6 +2194,7 @@ dependencies = [
  "similar",
  "store",
  "tempfile",
+ "text_util",
  "tracing",
 ]
 

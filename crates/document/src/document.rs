@@ -11,27 +11,30 @@
 //! that do not wait. When it cannot follow, or is gone, it gets the whole text again.
 //!
 //! How the text and the file on the disk stay together is in `disk`, what the kit has to know about
-//! the language in `languages`. The marks of what the last commit does not have are in `changes`.
+//! the language in `languages`. What the language servers answer the editor is in `servers`. The marks of what the last commit does not have are in `changes`.
 
 mod changes;
 mod comments;
+mod completions;
+mod convert;
 mod disk;
 mod edits;
 mod history;
 mod languages;
 mod limits;
 mod marks;
+mod servers;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use domain::{
-    Backend, BackendError, CopyEnded, DocumentCopy, DocumentText, FileDiagnostics,
-    OpenedDocument,
+    Abilities, Backend, BackendError, CopyEnded, DocumentCopy, DocumentText,
+    FileDiagnostics, OpenedDocument,
 };
 use gpui_kit::component::input::{EditorState, InputEditsEvent};
-use gpui_kit::component::{Rope, RopeExt};
+use gpui_kit::component::{Rope, RopeExt, Theme};
 use gpui_kit::*;
 use language::{Indent, Language};
 
@@ -40,11 +43,13 @@ use disk::Disk;
 use edits::Span;
 use history::{History, NotKnown};
 use marks::Marks;
+use servers::Servers;
 
 pub use disk::{NotSaved, Trouble};
 pub use edits::LineEnding;
 pub use languages::{add_grammars, has_grammar};
 pub use limits::TooLarge;
+pub use servers::{RenameEnd, Wish};
 
 /// The way to the copy in the backend.
 enum Link {
@@ -69,6 +74,10 @@ pub struct Document {
     disk: Disk,
     marks: Marks,
     changes: Changes,
+    servers: Servers,
+    /// The text before the first edit that was made without an editor. The editor begins with it, so
+    /// that the edit can be undone there.
+    begins_with: Option<Rope>,
     /// Made when the document is first shown, as it needs a window.
     editor: Option<(Entity<EditorState>, AnyWindowHandle)>,
     watches: Vec<Subscription>,
@@ -91,6 +100,8 @@ pub struct DocumentState {
     pub has_changes: bool,
     /// The text is nowhere but in the editor, so it would be lost with it.
     pub is_only_here: bool,
+    /// What its language servers can do.
+    pub servers: Abilities,
 }
 
 impl DocumentState {
@@ -122,6 +133,8 @@ impl Document {
             disk,
             marks: Marks::default(),
             changes: Changes::default(),
+            servers: Servers::default(),
+            begins_with: None,
             editor: None,
             watches: Vec::new(),
             state: DocumentState::default(),
@@ -211,6 +224,8 @@ impl Document {
             return editor.clone();
         }
         let text = self.text();
+        let before = self.begins_with.take().map(|it| it.to_string());
+        let first = before.clone().unwrap_or_else(|| text.clone());
         let is_read_only = self.state.is_read_only;
         languages::introduce(self.language, cx);
         let name = self.language.kit_name();
@@ -220,13 +235,17 @@ impl Document {
             let editor = EditorState::new(window, cx)
                 .language(name)
                 .tab_size(languages::tab_size(indent));
-            let mut editor = configure(editor).default_value(text);
+            let mut editor = configure(editor).default_value(first);
             editor.set_readonly(is_read_only, cx);
             if !has_colours {
                 editor.set_highlighter_factory(limits::no_colours(), cx);
             }
             editor
         });
+        if let Some(before) = before {
+            let edits = edits::changes(&before, &text);
+            editor.update(cx, |editor, cx| disk::edit(editor, &edits, window, cx));
+        }
         // One text in the memory in place of two, and the comparing of what is the same is quick.
         let text = editor.read(cx).text();
         self.history.share(text);
@@ -247,11 +266,13 @@ impl Document {
                 // A letter that is being composed comes and goes without an edit.
                 this.refresh(cx);
             }),
+            cx.observe_global::<Theme>(Self::theme_changed),
         ];
         self.editor = Some((editor.clone(), window.window_handle()));
         self.show_marks(cx);
         self.changes.begin(&editor, cx);
         self.look_at_changes(cx);
+        self.look_for_servers(cx);
         editor
     }
 
@@ -264,18 +285,20 @@ impl Document {
             };
             (span, after)
         });
-        self.follow(edits, cx);
+        if self.follow(edits, cx) {
+            self.servers_after_edit(event, cx);
+        }
         self.refresh(cx);
     }
 
-    /// Takes the edits over and tells the copy of them.
+    /// Takes the edits over and tells the copy of them. Returns whether the text is another now.
     fn follow<'a>(
         &mut self,
         edits: impl IntoIterator<Item = (Span, &'a Rope)>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let Some((spans, edits)) = self.history.follow(edits) else {
-            return;
+            return false;
         };
         self.marks.follow(&spans);
         self.show_marks(cx);
@@ -288,6 +311,7 @@ impl Document {
         self.after_telling(told, cx);
         self.text_changed(cx);
         self.look_at_changes_soon(cx);
+        true
     }
 
     /// The copy has missed something, so it is given the whole text.
@@ -376,6 +400,7 @@ impl Document {
         };
         self.copy_is_back(cx);
         self.look_at_changes(cx);
+        self.look_for_servers(cx);
     }
 
     /// Takes all that a server knows about the file, in place of what it has said before.

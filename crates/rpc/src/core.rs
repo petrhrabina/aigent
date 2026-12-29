@@ -9,8 +9,8 @@ use std::{
 
 use crossbeam_channel::{Receiver, Sender};
 use lsp_types::{
-    CancelParams, CompletionResponse, LogMessageParams, MessageType, ProgressParams,
-    PublishDiagnosticsParams, ShowMessageParams, SignatureHelp,
+    CancelParams, LogMessageParams, MessageType, ProgressParams,
+    PublishDiagnosticsParams, ShowMessageParams, WorkspaceEdit,
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -53,17 +53,6 @@ pub enum CoreNotification {
         #[serde(default)]
         on_disk: Option<DiskStamp>,
     },
-    CompletionResponse {
-        request_id: usize,
-        input: String,
-        resp: CompletionResponse,
-        plugin_id: PluginId,
-    },
-    SignatureHelpResponse {
-        request_id: usize,
-        resp: SignatureHelp,
-        plugin_id: PluginId,
-    },
     OpenPaths {
         paths: Vec<PathObject>,
     },
@@ -85,6 +74,16 @@ pub enum CoreNotification {
     /// A plugin or a language server has started or ended, so what is asked of them has other
     /// answers now.
     ServersChanged {},
+    /// A server knows more than when it was asked for the hints and the colours of its files, as after
+    /// it has read the whole project.
+    AskServersAgain {},
+    /// A server wants files to be edited, as a part of a command that it carries out. It waits for
+    /// [`ProxyNotification::EditApplied`](crate::proxy::ProxyNotification::EditApplied) with this
+    /// number.
+    ApplyEdit {
+        id: u64,
+        edit: WorkspaceEdit,
+    },
     WorkDoneProgress {
         progress: ProgressParams,
     },
@@ -285,34 +284,6 @@ impl CoreRpcHandler {
         });
     }
 
-    pub fn completion_response(
-        &self,
-        request_id: usize,
-        input: String,
-        resp: CompletionResponse,
-        plugin_id: PluginId,
-    ) {
-        self.notification(CoreNotification::CompletionResponse {
-            request_id,
-            input,
-            resp,
-            plugin_id,
-        });
-    }
-
-    pub fn signature_help_response(
-        &self,
-        request_id: usize,
-        resp: SignatureHelp,
-        plugin_id: PluginId,
-    ) {
-        self.notification(CoreNotification::SignatureHelpResponse {
-            request_id,
-            resp,
-            plugin_id,
-        });
-    }
-
     pub fn volt_installed(&self, volt: VoltMetadata, icon: Option<Vec<u8>>) {
         self.notification(CoreNotification::VoltInstalled { volt, icon });
     }
@@ -378,6 +349,14 @@ impl CoreRpcHandler {
 
     pub fn log_message(&self, message: LogMessageParams, target: String) {
         self.notification(CoreNotification::LogMessage { message, target });
+    }
+
+    pub fn ask_servers_again(&self) {
+        self.notification(CoreNotification::AskServersAgain {});
+    }
+
+    pub fn apply_edit(&self, id: u64, edit: WorkspaceEdit) {
+        self.notification(CoreNotification::ApplyEdit { id, edit });
     }
 
     pub fn cancel(&self, params: CancelParams) {

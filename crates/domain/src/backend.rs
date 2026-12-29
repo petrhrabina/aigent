@@ -282,6 +282,14 @@ pub trait Backend: Send + Sync {
     /// Sends a line the user has typed to the terminal.
     fn write_terminal(&self, terminal: &TerminalId, line: &str) -> Result<()>;
 
+    /// The end of the edit that [`BackendEvent::EditAsked`] has asked for, and why it was not done.
+    fn answer_edit(
+        &self,
+        cwd: &Path,
+        id: u64,
+        failure: Option<String>,
+    ) -> Result<()>;
+
     /// What an agent working on a project gets: the documentation of the workspace and then of the
     /// project.
     fn agent_context(
