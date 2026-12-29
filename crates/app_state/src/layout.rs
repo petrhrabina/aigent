@@ -1,8 +1,9 @@
 //! What of the window is the same after the next start: its place, the sizes of its panels, which of
-//! them are open, the workspace, the thread and the terminals.
+//! them are open, the workspace, the worktree of the tools, the thread and the terminals.
 
 use std::collections::BTreeMap;
 use std::error::Error;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use domain::Backend;
@@ -27,6 +28,8 @@ pub struct Layout {
     pub place: Option<WindowPlace>,
     /// The id of the last used workspace.
     pub(crate) workspace: Option<String>,
+    /// The folder of the worktree that the tools work over, `None` is the main one.
+    pub(crate) root: Option<PathBuf>,
     /// The id of the thread in the panel.
     pub(crate) thread: Option<String>,
     pub(crate) panel: Panel,
@@ -62,6 +65,7 @@ impl Data {
         Self {
             last_workspace: layout.workspace.clone(),
             last_thread: layout.thread.clone(),
+            wanted_root: layout.root.clone(),
             panel: layout.panel,
             is_sidebar_collapsed: layout.is_sidebar_collapsed,
             is_bottom_open: layout.is_bottom_open,
@@ -77,6 +81,7 @@ impl Data {
             place: self.place.clone(),
             workspace: self.last_workspace.clone(),
             thread: self.last_thread.clone(),
+            root: self.root_folder(),
             panel: match self.panel {
                 // The project is not open after a start.
                 Panel::Project | Panel::ProjectPages => Panel::Main,

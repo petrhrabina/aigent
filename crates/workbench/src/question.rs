@@ -1,9 +1,9 @@
-//! The question before files with unsaved texts are closed, or threads where Claude works and programs
-//! in terminals end. A dialog of the kit and not of the system, which would hold the whole window up and no
+//! The question before files with unsaved texts are closed, threads where Claude works and programs in
+//! terminals end, or a worktree is removed. A dialog of the kit and not of the system, which would hold the whole window up and no
 //! test could click in it.
 
 use app_state::{Answer, AppState, Question};
-use domain::{Thread, ThreadStatus};
+use domain::{Thread, ThreadStatus, Worktree, WorktreeLoss};
 use gpui_kit::component::{
     WindowExt,
     button::{Button, ButtonVariants},
@@ -44,6 +44,8 @@ fn open(
     let title = title(question);
     let lines = lines(question);
     let has_files = !question.files.is_empty();
+    let worktree = question.worktree.as_ref();
+    let branch = worktree.map(|(_, loss)| loss.branch.is_some());
     window.open_alert_dialog(cx, move |alert, _, _| {
         // The dialog closes once the state has the answer.
         let answer = |answer: Answer| {
@@ -67,8 +69,27 @@ fn open(
             "Close nothing, all goes on",
             Answer::Cancel,
         );
-        let (footer, ok) = match has_files {
-            true => {
+        let (footer, ok) = match (branch, has_files) {
+            (Some(has_branch), _) => {
+                let remove = button(
+                    "remove-worktree",
+                    "Remove",
+                    "Remove the worktree with its folder",
+                    Answer::Discard,
+                );
+                let with_branch = has_branch.then(|| {
+                    button(
+                        "remove-worktree-and-branch",
+                        "Remove with Branch",
+                        "Remove the worktree and delete its branch too",
+                        Answer::DiscardWithBranch,
+                    )
+                });
+                let footer = DialogFooter::new().child(cancel);
+                let footer = footer.children(with_branch).child(remove.danger());
+                (footer, Answer::Discard)
+            }
+            (None, true) => {
                 let discard = button(
                     "discard-files",
                     "Don't Save",
@@ -84,7 +105,7 @@ fn open(
                 let footer = DialogFooter::new().child(discard).child(cancel);
                 (footer.child(save.primary()), Answer::Save)
             }
-            false => {
+            (None, false) => {
                 let end = button(
                     "end-threads",
                     "Stop and Close",
@@ -106,6 +127,9 @@ fn open(
 }
 
 fn title(question: &Question) -> String {
+    if let Some((worktree, _)) = &question.worktree {
+        return format!("Remove the worktree {}?", worktree.name);
+    }
     match question.files.as_slice() {
         [] => stopped(question),
         [file] => {
@@ -129,8 +153,15 @@ fn stopped(question: &Question) -> String {
 /// What happens to each of the files, the threads and the programs.
 fn lines(question: &Question) -> Vec<String> {
     let mut lines = Vec::new();
+    if let Some((worktree, loss)) = &question.worktree {
+        lines.extend(lines_of_worktree(worktree, loss));
+    }
     match question.files.as_slice() {
         [] => {}
+        files if question.worktree.is_some() => {
+            let names = named(files.iter().cloned()).join(", ");
+            lines.push(format!("Not saved in the editor, so it is lost: {names}"));
+        }
         [_] => lines.push(
             "The disk does not have its text. Without a save it is lost."
                 .to_string(),
@@ -143,7 +174,7 @@ fn lines(question: &Question) -> Vec<String> {
             ));
         }
     }
-    let has_files = !question.files.is_empty();
+    let has_files = !question.files.is_empty() && question.worktree.is_none();
     if !question.threads.is_empty() {
         lines.push(match has_files {
             false => {
@@ -162,6 +193,48 @@ fn lines(question: &Question) -> Vec<String> {
         let programs = question.programs.iter();
         lines.extend(named(programs.map(|it| format!("• {}", it.name))));
     }
+    lines
+}
+
+/// What goes with the worktree, and what stays.
+fn lines_of_worktree(worktree: &Worktree, loss: &WorktreeLoss) -> Vec<String> {
+    let mut lines = vec![match worktree.missing {
+        true => {
+            "Its folder is not on the disk, only what git knows of it goes.".into()
+        }
+        false => format!("Its folder goes: {}", worktree.cwd.display()),
+    }];
+    if !loss.files.is_empty() {
+        let names = named(loss.files.iter().map(|it| it.path.clone()));
+        lines.push(format!(
+            "Changes that are in no commit, they go to the trash: {}",
+            names.join(", ")
+        ));
+    }
+    if !loss.ignored.is_empty() {
+        let names = named(loss.ignored.iter().cloned());
+        lines.push(format!(
+            "Git ignores these and they go too: {}",
+            names.join(", ")
+        ));
+    }
+    let commits = match loss.commits.len() {
+        0 => None,
+        1 => Some("1 commit that is nowhere else".to_string()),
+        count => Some(format!("{count} commits that are nowhere else")),
+    };
+    match (&loss.branch, commits) {
+        (Some(branch), None) => lines.push(format!("The branch {branch} can stay.")),
+        (Some(branch), Some(commits)) => lines.push(format!(
+            "The branch {branch} has {commits}. Without the branch they are lost:"
+        )),
+        (None, None) => {}
+        (None, Some(commits)) => {
+            lines.push(format!("It is on no branch, so this is lost, {commits}:"));
+        }
+    }
+    let commits = loss.commits.iter().map(|it| format!("• {it}"));
+    lines.extend(named(commits));
     lines
 }
 

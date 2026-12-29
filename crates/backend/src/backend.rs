@@ -1,5 +1,5 @@
 //! The backend of the window over real data. For now it has the workspaces and the state of the
-//! window, both in `store`, files, search, open documents, git and terminals, by the proxy of each folder,
+//! window, projects, both in `store`, worktrees by git, files, search, open documents, git and terminals, by the proxy of each folder,
 //! and threads, by Claude Code. The rest comes by the phases of `docs/plan.md`, until then it is not offered.
 //!
 //! The calls wait for the answer of the proxy, of Claude and for the disk, so they belong to a background thread, as those of
@@ -11,8 +11,11 @@ mod documents;
 mod edits;
 mod git;
 mod handle;
+mod keeper;
 mod language_server;
 mod notifications;
+mod projects;
+mod roots;
 mod search;
 mod servers;
 mod terminal_output;
@@ -20,7 +23,6 @@ mod terminals;
 mod threads;
 mod transcript;
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -31,10 +33,10 @@ use domain::{
     Backend, BackendError, BackendEvent, ChatOption, Decision, Diagnostic,
     DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature, FileEdit,
     FileEntry, GitStatus, Listing, NewProject, NewRun, NewTerminal, NewThread,
-    OpenedDocument, OpenedTerminal, Page, PageScope, Patch, Profile, ProfileId,
-    Project, ProjectId, Result, Run, RunId, SearchId, SearchQuery, TaskInfo, Thread,
-    ThreadDetail, ThreadId, Workflow, Workspace, WorkspaceId, Worktree, WorktreeId,
-    checked_name, folder_name,
+    NewWorktree, OpenedDocument, OpenedTerminal, Page, PageScope, Patch, Profile,
+    ProfileId, Project, ProjectId, Result, Run, RunId, SearchId, SearchQuery,
+    TaskInfo, Thread, ThreadDetail, ThreadId, Workflow, Workspace, WorkspaceId,
+    Worktree, WorktreeId, WorktreeLoss, checked_name, folder_name,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use grammars::Grammars;
@@ -49,6 +51,7 @@ use serde_json::Value;
 use store::{Store, WorkspaceRow};
 
 use handle::{Handle, NoAnswer};
+use roots::Roots;
 
 use threads::Threads;
 
@@ -61,8 +64,10 @@ const LIMIT: Duration = Duration::from_secs(30);
 
 pub struct LocalBackend {
     store: Store,
-    /// The proxy of each folder that was used, a main folder or a worktree.
-    proxies: Mutex<HashMap<PathBuf, Arc<Handle>>>,
+    /// The proxy of each folder that is used, a main folder or a worktree.
+    proxies: Roots,
+    /// Held while the main thread of a worktree is looked for and made.
+    making_thread: Mutex<()>,
     events: EventSender,
     /// `None` offers no threads.
     threads: Option<Threads>,
@@ -80,12 +85,21 @@ impl LocalBackend {
     pub fn new(store: Store) -> Self {
         Self {
             store,
-            proxies: Mutex::default(),
+            proxies: Roots::new(roots::IDLE),
+            making_thread: Mutex::default(),
             events: EventSender::default(),
             threads: None,
             grammars: None,
             shell: None,
             environment: Arc::new(OnceLock::from(())),
+        }
+    }
+
+    /// Ends the proxy of a folder this long after nobody has needed it.
+    pub fn with_idle_folders(self, idle: Duration) -> Self {
+        Self {
+            proxies: Roots::new(idle),
+            ..self
         }
     }
 
@@ -133,10 +147,7 @@ impl LocalBackend {
 
     /// The main folder of a workspace.
     fn main_folder(&self, id: &WorkspaceId) -> Result<PathBuf> {
-        let rows = self.store.workspaces()?;
-        let row = rows.into_iter().find(|row| row.id == *id);
-        row.map(|row| row.cwd)
-            .ok_or_else(|| BackendError::not_found(format!("The workspace {id}")))
+        Ok(self.workspace_row(id)?.cwd)
     }
 
     /// Ends the proxy of a folder that is no longer used, such as that of a removed workspace.
@@ -163,6 +174,7 @@ impl LocalBackend {
                     BackendError::failed(format!("{what} cannot be opened"), error)
                 })?;
                 tracing::debug!(cwd = %cwd.display(), "the proxy of a folder starts");
+                self.proxies.wake();
                 Ok(place.insert(Arc::new(handle)).clone())
             }
         }
@@ -277,6 +289,7 @@ impl Backend for LocalBackend {
     fn offers(&self, feature: Feature) -> bool {
         match feature {
             Feature::Files | Feature::Git | Feature::Changes => true,
+            Feature::Projects => true,
             Feature::FileSearch | Feature::TextSearch => true,
             Feature::Threads | Feature::Profiles => self.threads.is_some(),
             Feature::Terminals | Feature::Tasks => self.shell.is_some(),
@@ -441,32 +454,65 @@ impl Backend for LocalBackend {
         Ok(vec![self.threads("profiles")?.profile()].into())
     }
 
-    fn projects(&self, _: &WorkspaceId) -> Result<Listing<Project>> {
-        not_offered("projects")
+    fn projects(&self, workspace: &WorkspaceId) -> Result<Listing<Project>> {
+        let main = self.main_folder(workspace)?;
+        let rows = self.store.projects(&main)?.into_iter();
+        let projects = rows.map(|row| projects::project(row, workspace));
+        Ok(projects.collect::<Vec<_>>().into())
     }
 
-    fn create_project(&self, _: &NewProject) -> Result<Project> {
-        not_offered("create project")
+    fn create_project(&self, new: &NewProject) -> Result<Project> {
+        let name = checked_name(&new.name, "A project")?;
+        let main = self.main_folder(&new.workspace)?;
+        let description = new.description.trim();
+        let row = self.store.add_project(&main, name, description)?;
+        Ok(projects::project(row, &new.workspace))
     }
 
-    fn rename_project(&self, _: &ProjectId, _: &str) -> Result<()> {
-        not_offered("rename project")
+    fn rename_project(&self, id: &ProjectId, name: &str) -> Result<()> {
+        let name = checked_name(name, "A project")?;
+        self.store.rename_project(id, name)
     }
 
-    fn set_project_archived(&self, _: &ProjectId, _: bool) -> Result<()> {
-        not_offered("archive project")
+    fn describe_project(&self, id: &ProjectId, description: &str) -> Result<()> {
+        self.store.describe_project(id, description.trim())
     }
 
-    fn worktrees(&self, _: &WorkspaceId) -> Result<Listing<Worktree>> {
-        not_offered("worktrees")
+    fn set_project_archived(&self, id: &ProjectId, is_archived: bool) -> Result<()> {
+        self.store.set_project_archived(id, is_archived)
     }
 
-    fn add_worktree(&self, _: &ProjectId, _: &str) -> Result<Worktree> {
-        not_offered("add worktree")
+    fn worktrees(&self, workspace: &WorkspaceId) -> Result<Listing<Worktree>> {
+        Ok(self.worktrees_of(workspace)?.into())
     }
 
-    fn remove_worktree(&self, _: &WorktreeId) -> Result<()> {
-        not_offered("remove worktree")
+    fn add_worktree(&self, new: &NewWorktree) -> Result<Worktree> {
+        self.make_worktree(new)
+    }
+
+    fn assign_worktree(
+        &self,
+        id: &WorktreeId,
+        project: Option<&ProjectId>,
+    ) -> Result<()> {
+        self.put_worktree(id, project)
+    }
+
+    fn worktree_loss(&self, id: &WorktreeId) -> Result<WorktreeLoss> {
+        self.loss_of_worktree(id)
+    }
+
+    fn remove_worktree(
+        &self,
+        id: &WorktreeId,
+        agreed: &WorktreeLoss,
+        with_branch: bool,
+    ) -> Result<()> {
+        self.delete_worktree(id, agreed, with_branch)
+    }
+
+    fn watch_folders(&self, folders: &[PathBuf]) {
+        self.proxies.show(folders);
     }
 
     fn threads(
@@ -487,8 +533,8 @@ impl Backend for LocalBackend {
         Ok(self.threads("create thread")?.create(&new.workspace, &cwd))
     }
 
-    fn worktree_thread(&self, _: &WorktreeId, _: &ProfileId) -> Result<Thread> {
-        not_offered("thread of a worktree")
+    fn worktree_thread(&self, id: &WorktreeId, _: &ProfileId) -> Result<Thread> {
+        self.thread_of_worktree(id)
     }
 
     fn rename_thread(&self, id: &ThreadId, title: &str) -> Result<()> {
@@ -500,8 +546,21 @@ impl Backend for LocalBackend {
             .set_archived(id, is_archived)
     }
 
-    fn assign_thread(&self, _: &ThreadId, _: Option<&ProjectId>) -> Result<()> {
-        not_offered("move thread")
+    fn assign_thread(
+        &self,
+        id: &ThreadId,
+        project: Option<&ProjectId>,
+    ) -> Result<()> {
+        let threads = self.threads("move thread")?;
+        if let Some(project) = project {
+            let main = self.store.project(project)?.main;
+            if self.main_folder(&threads.workspace_of(id)?)? != main {
+                return Err(BackendError::refused(
+                    "The project is in another workspace than the thread",
+                ));
+            }
+        }
+        threads.assign(id, project)
     }
 
     fn watch_thread(&self, id: Option<&ThreadId>) {
@@ -680,6 +739,7 @@ impl Backend for LocalBackend {
             match line.has_ended() {
                 true => Err(NoAnswer::Ended),
                 false => Ok(terminals::open(
+                    proxy.a_use(),
                     line,
                     proxy.terminals(),
                     shell.profile(terminal),

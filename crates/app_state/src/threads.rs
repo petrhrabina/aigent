@@ -113,7 +113,8 @@ impl AppState {
         if is_here {
             self.put_thread(thread);
         }
-        if was != thread.status {
+        // One that the user has stopped is not done.
+        if was != thread.status && !self.given_up.contains(&thread.id) {
             self.report_thread(workspace, thread, is_here, cx);
         }
         self.changed(cx);

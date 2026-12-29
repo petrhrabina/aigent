@@ -24,19 +24,63 @@ impl AppState {
     /// `None` is the main folder of the workspace.
     pub fn select_root(&mut self, root: Option<WorktreeId>, cx: &mut Context<Self>) {
         self.note("select root", format!("{root:?}"));
+        self.data.wanted_root = None;
         self.set_root(root, cx);
         self.changed(cx);
     }
 
     /// The tools follow Claude: the open thread switches the folder to its own.
     pub(crate) fn follow(&mut self, cwd: &Path, cx: &mut Context<Self>) {
+        // Until the worktrees are known, nobody can say whether it is one.
+        let is_known = self.data.worktrees.ready().is_some();
+        self.data.wanted_root = (!is_known).then(|| cwd.to_path_buf());
+        if !is_known {
+            return;
+        }
         let mut worktrees = self.data.worktrees.items().iter();
         let worktree = worktrees.find(|it| it.cwd == cwd && !it.missing);
         let root = worktree.map(|it| it.id.clone());
         self.set_root(root, cx);
     }
 
-    fn set_root(&mut self, root: Option<WorktreeId>, cx: &mut Context<Self>) {
+    /// Is called with a new list of worktrees. The tools go to the one that waited for it, and leave one
+    /// that is gone.
+    pub(crate) fn keep_root(&mut self, cx: &mut Context<Self>) {
+        if self.data.worktrees.ready().is_some()
+            && let Some(wanted) = self.data.wanted_root.take()
+        {
+            return self.follow(&wanted, cx);
+        }
+        let Some(root) = self.data.root.clone() else {
+            return;
+        };
+        // A list that cannot be read has none either, and the tools have to be somewhere.
+        let is_there = self.data.find_worktree(&root).is_some_and(|it| !it.missing);
+        if !is_there {
+            tracing::debug!(
+                root = root.as_str(),
+                "the worktree of the tools is gone"
+            );
+            self.set_root(None, cx);
+        }
+    }
+
+    /// Tells the backend over which folders the window works, when they are others.
+    pub(crate) fn tell_folders(&mut self) {
+        let main = self.data.workspace.as_ref().map(|it| it.cwd.clone());
+        let mut folders: Vec<_> = main.into_iter().chain(self.data.cwd()).collect();
+        folders.dedup();
+        if folders != self.told_folders {
+            self.backend.watch_folders(&folders);
+            self.told_folders = folders;
+        }
+    }
+
+    pub(crate) fn set_root(
+        &mut self,
+        root: Option<WorktreeId>,
+        cx: &mut Context<Self>,
+    ) {
         if self.data.root == root {
             return;
         }

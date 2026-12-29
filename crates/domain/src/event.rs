@@ -15,6 +15,9 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 pub enum BackendEvent {
     /// The list of workspaces: one came, went, moved or has another name.
     WorkspacesChanged,
+    /// [`crate::Backend::worktrees`] of the repository that `cwd` is in has another answer: one was made,
+    /// removed, locked or has another branch, here or by another program.
+    WorktreesChanged { cwd: PathBuf },
     /// Files or folders came, went or were renamed under `cwd`. A change inside of a file is none.
     FilesChanged { cwd: PathBuf },
     /// [`crate::Backend::git_status`] of `cwd` has another answer.

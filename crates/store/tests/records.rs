@@ -281,7 +281,10 @@ fn records_wait_for_a_schema_that_is_gone() {
     }
     let error = world.query(&shop, ALL).unwrap_err();
     assert!(error.contains("no such table: price_list"), "{error}");
-    assert!(error.contains("There are: threads, workspaces"), "{error}");
+    assert!(
+        error.contains("There are: projects, threads, workspaces"),
+        "{error}"
+    );
     assert!(world.store.write_records(apple()).is_err());
 
     world.schema("price_list", &prices());
@@ -352,6 +355,8 @@ fn who_listens_hears_of_each_change_that_a_page_can_see() {
         thread: ThreadId::new("t"),
         workspace: Some(shop.workspace.clone()),
         cwd: "/code/shop".into(),
+        project: None,
+        is_placed: false,
         unread: true,
         draft: "a".into(),
         created: None,
@@ -374,10 +379,16 @@ fn who_listens_hears_of_each_change_that_a_page_can_see() {
     world.store.move_workspace(&shop.workspace, 0).unwrap();
     assert_eq!(news(), vec![change(&["workspaces"], None); 2]);
     world.store.remove_workspace(&shop.workspace).unwrap();
-    let all = change(&["price_list", "threads", "workspaces"], None);
+    let all = change(&["price_list", "projects", "threads", "workspaces"], None);
     assert_eq!(news(), [all]);
     world.workspace("shop");
-    assert_eq!(news(), [change(&["price_list", "workspaces"], None)]);
+    let back = change(&["price_list", "projects", "workspaces"], None);
+    assert_eq!(news(), [back]);
+
+    let main = std::path::Path::new("/code/shop");
+    let project = world.store.add_project(main, "Invoices", "").unwrap();
+    world.store.set_project_archived(&project.id, true).unwrap();
+    assert_eq!(news(), vec![change(&["projects"], None); 2]);
 }
 
 mod properties {

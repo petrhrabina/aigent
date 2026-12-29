@@ -40,6 +40,8 @@ pub(crate) fn git_folders_outside(workspace: &Path) -> Vec<(PathBuf, bool)> {
     let mut folders = vec![
         (common.join("refs"), true),
         (common.join("info"), false),
+        // What there is of worktrees, which others make and remove too.
+        (common.join("worktrees"), true),
         (own.clone(), false),
     ];
     if common != own {

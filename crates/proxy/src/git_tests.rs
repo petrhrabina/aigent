@@ -491,7 +491,7 @@ fn refusal(result: anyhow::Result<()>) -> String {
 }
 
 /// Gives the test its own home folder and with it a trash.
-fn own_trash() -> (tempfile::TempDir, PathBuf) {
+pub(crate) fn own_trash() -> (tempfile::TempDir, PathBuf) {
     let home = tempfile::tempdir().unwrap();
     paths::Directory::set_home(home.path().to_path_buf()).unwrap();
     let trash = home.path().join("trash");
@@ -499,7 +499,7 @@ fn own_trash() -> (tempfile::TempDir, PathBuf) {
 }
 
 /// The files in the trash with their texts, by the number of the throwing away.
-fn in_trash(trash: &Path) -> Vec<(String, String)> {
+pub(crate) fn in_trash(trash: &Path) -> Vec<(String, String)> {
     let mut found = Vec::new();
     let mut folders = vec![trash.to_path_buf()];
     while let Some(folder) = folders.pop() {

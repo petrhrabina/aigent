@@ -22,15 +22,15 @@ use crate::real::{Disk, commit_all, commit_changes, open_again, open_store};
 use crate::stand_in::StandIn;
 
 /// A home, one folder that is a workspace, the stand-in and its conversations.
-struct World {
-    disk: Disk,
-    cwd: PathBuf,
+pub(super) struct World {
+    pub(super) disk: Disk,
+    pub(super) cwd: PathBuf,
     claude: StandIn,
     stored: Conversations,
 }
 
 impl World {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let disk = Disk::new();
         let folder = |name: &str| disk.folder(name, &["a.txt"]).canonicalize();
         Self {
@@ -45,7 +45,7 @@ impl World {
         self.open_with(capture_all_threads(name), self.settings(), cx)
     }
 
-    fn settings(&self) -> ClaudeSettings {
+    pub(super) fn settings(&self) -> ClaudeSettings {
         self.claude.settings(self.stored.folder())
     }
 
@@ -71,7 +71,7 @@ impl World {
 }
 
 impl Test<LocalBackend> {
-    fn detail(&self, cx: &TestAppContext) -> ThreadDetail {
+    pub(super) fn detail(&self, cx: &TestAppContext) -> ThreadDetail {
         self.read(cx, |state| state.thread.ready().unwrap().clone())
     }
 
@@ -120,7 +120,7 @@ impl Test<LocalBackend> {
     }
 
     /// What Claude has said in the open thread.
-    fn answers(&self, cx: &TestAppContext) -> Vec<String> {
+    pub(super) fn answers(&self, cx: &TestAppContext) -> Vec<String> {
         answers(&self.detail(cx).items)
     }
 
@@ -139,7 +139,7 @@ impl Test<LocalBackend> {
         self.draw(cx);
     }
 
-    async fn ask(&self, text: &str, cx: &mut TestAppContext) {
+    pub(super) async fn ask(&self, text: &str, cx: &mut TestAppContext) {
         let turns = |state: &AppState| {
             let items = state.thread.ready().map(|it| it.items.clone());
             let items = items.unwrap_or_default().into_iter();
@@ -199,9 +199,8 @@ async fn claude_answers_and_the_window_rests_with_its_session(
     test.click("new-thread", cx);
     // The session is ready before the first message.
     assert_eq!(world.starts(), 1);
-    // What the backend cannot do yet has no buttons.
-    for hidden in ["new-project", "move-thread"] {
-        assert_eq!(test.count(hidden, cx), 0, "{hidden}");
+    for shown in ["new-project", "move-thread"] {
+        assert_eq!(test.count(shown, cx), 1, "{shown}");
     }
 
     test.ask("echo hi there", cx).await;

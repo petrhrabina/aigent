@@ -1,6 +1,6 @@
 //! The interface that all the data are behind. TS: `interface Backend`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures::channel::mpsc::UnboundedReceiver;
@@ -13,7 +13,7 @@ use crate::{
     GitStatus, NewTerminal, OpenedDocument, OpenedTerminal, Page, PageScope, Patch,
     Profile, ProfileId, Project, ProjectId, Result, Run, RunId, SearchId,
     SearchQuery, TaskInfo, Thread, ThreadDetail, ThreadId, Workflow, WorkflowId,
-    Workspace, WorkspaceId, Worktree, WorktreeId,
+    Workspace, WorkspaceId, Worktree, WorktreeId, WorktreeLoss,
 };
 
 /// A list and what failed while it was read. So one folder that cannot be read does not hide the
@@ -47,6 +47,18 @@ pub struct NewProject {
     pub workspace: WorkspaceId,
     pub name: String,
     pub description: String,
+}
+
+/// A branch that exists is checked out as it is, another one is made.
+#[derive(Clone, Debug)]
+pub struct NewWorktree {
+    pub project: ProjectId,
+    pub branch: String,
+    /// The commit or the branch at which a new branch begins, `None` is the last commit of the main
+    /// folder.
+    pub from: Option<String>,
+    /// `None` is the usual place, inside of the main folder. A path that is not full is from there.
+    pub folder: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug)]
@@ -126,17 +138,41 @@ pub trait Backend: Send + Sync {
     fn projects(&self, workspace: &WorkspaceId) -> Result<Listing<Project>>;
     fn create_project(&self, project: &NewProject) -> Result<Project>;
     fn rename_project(&self, project: &ProjectId, name: &str) -> Result<()>;
+    fn describe_project(&self, project: &ProjectId, description: &str)
+    -> Result<()>;
     fn set_project_archived(
         &self,
         project: &ProjectId,
         is_archived: bool,
     ) -> Result<()>;
 
-    /// The worktrees of all projects.
+    /// The worktrees of all projects, and those in none.
     fn worktrees(&self, workspace: &WorkspaceId) -> Result<Listing<Worktree>>;
-    fn add_worktree(&self, project: &ProjectId, branch: &str) -> Result<Worktree>;
-    /// The threads of a removed worktree stay with the project.
-    fn remove_worktree(&self, worktree: &WorktreeId) -> Result<()>;
+    /// Makes a worktree with its folder. The hooks of the repository run and it takes as long as they
+    /// do.
+    fn add_worktree(&self, worktree: &NewWorktree) -> Result<Worktree>;
+    /// Puts the worktree and its threads in a project, `None` takes it out of its own.
+    fn assign_worktree(
+        &self,
+        worktree: &WorktreeId,
+        project: Option<&ProjectId>,
+    ) -> Result<()>;
+    /// What would be lost with the worktree now. One that cannot be removed is refused, and why.
+    fn worktree_loss(&self, worktree: &WorktreeId) -> Result<WorktreeLoss>;
+    /// Ends every Claude in the worktree and removes it with its folder, and the branch too when
+    /// `with_branch`. `agreed` is what the user knows would be lost: when it is something else by now,
+    /// nothing is removed. What was in the changed files is in the trash. The threads of a removed
+    /// worktree stay with the project.
+    fn remove_worktree(
+        &self,
+        worktree: &WorktreeId,
+        agreed: &WorktreeLoss,
+        with_branch: bool,
+    ) -> Result<()>;
+
+    /// Says over which folders the window works. The others need not be watched, and what serves them
+    /// can end after a while. It does not wait.
+    fn watch_folders(&self, folders: &[PathBuf]);
 
     /// The archived ones too, the last used first.
     fn threads(

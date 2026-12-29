@@ -12,6 +12,9 @@ mod plugin_catalog_tests;
 mod quiet_paths;
 pub mod search;
 pub mod watcher;
+pub mod worktrees;
+#[cfg(test)]
+mod worktrees_tests;
 
 use anyhow::{Result, anyhow};
 

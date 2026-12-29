@@ -58,6 +58,19 @@ fn the_views_of_the_application_have_their_columns() {
     let workspace = shop.workspace.as_str();
     let expected = ["t", workspace, "-", "/code/shop", "1"];
     assert_eq!(texts(&threads), [expected]);
+
+    let main = std::path::Path::new("/code/shop");
+    let project = world.store.add_project(main, "Invoices", "All").unwrap();
+    // One whose workspace was removed is in no view.
+    let gone = std::path::Path::new("/code/gone");
+    world.store.add_project(gone, "Old", "").unwrap();
+    let projects = world.query(&shop, "select * from projects").unwrap();
+    assert_eq!(
+        projects.columns,
+        ["id", "workspace", "name", "description", "archived"]
+    );
+    let expected = [project.id.as_str(), workspace, "Invoices", "All", "0"];
+    assert_eq!(texts(&projects), [expected]);
 }
 
 fn private(owner: &Owner) -> ThreadMeta {
@@ -65,6 +78,8 @@ fn private(owner: &Owner) -> ThreadMeta {
         thread: ThreadId::new("t"),
         workspace: Some(owner.workspace.clone()),
         cwd: "/code/shop".into(),
+        project: None,
+        is_placed: false,
         unread: true,
         draft: "secret".into(),
         created: None,
@@ -204,7 +219,7 @@ fn what_is_private_cannot_be_read() {
     let error = world.query(&shop, "select * from thread_meta").unwrap_err();
     assert_eq!(
         error,
-        "thread_meta cannot be read. There are: price_list, threads, workspaces"
+        "thread_meta cannot be read. There are: price_list, projects, threads, workspaces"
     );
 }
 

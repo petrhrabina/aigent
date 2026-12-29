@@ -143,6 +143,17 @@ impl AppState {
         }
         match event {
             BackendEvent::WorkspacesChanged => self.reload(Slot::Workspaces, cx),
+            BackendEvent::WorktreesChanged { cwd } => {
+                let workspace = self.data.workspace.as_ref();
+                let mut worktrees = self.data.worktrees.items().iter();
+                let is_here = workspace.is_some_and(|it| it.cwd == cwd)
+                    || worktrees.any(|it| it.cwd == cwd);
+                if is_here {
+                    self.reload(Slot::Worktrees, cx);
+                    // Those of a worktree that is gone belong elsewhere now.
+                    self.reload(Slot::Threads, cx);
+                }
+            }
             BackendEvent::FilesChanged { cwd } if Some(&cwd) == shown.as_ref() => {
                 // The trees of files load themselves, they see by it that they are old.
                 self.data.files_version += 1;
@@ -258,7 +269,7 @@ impl AppState {
                     id.to_string(),
                     move |backend| backend.worktrees(&id),
                     |data| &mut data.worktrees,
-                    |_, _| {},
+                    Self::keep_root,
                     cx,
                 );
             }
@@ -571,12 +582,28 @@ impl AppState {
         done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> Task<Result<T>> {
+        self.change_within(SLOW, title, operation, params, call, done, cx)
+    }
+
+    /// A change that may take as long as `limit`, such as one with the hooks of a repository.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn change_within<T: Clone + Send + 'static>(
+        &mut self,
+        limit: Duration,
+        title: &'static str,
+        operation: &'static str,
+        params: String,
+        call: impl FnOnce(&dyn Backend) -> Result<T> + Send + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<T>> {
         let backend: Arc<dyn Backend> = self.backend.clone();
         let (sender, receiver) = futures::channel::oneshot::channel();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    observe(backend.as_ref(), operation, &params, false, call)
+                    let backend = backend.as_ref();
+                    observe_within(limit, backend, operation, &params, false, call)
                 })
                 .await;
             update(&this, cx, |this, cx| {

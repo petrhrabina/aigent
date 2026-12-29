@@ -12,11 +12,11 @@ use mock_backend::MockTerminal;
 use super::real::{Disk, open_again, open_store};
 use super::*;
 
-const SCREEN: &str = "terminal";
+pub(super) const SCREEN: &str = "terminal";
 
 impl<B> Test<B> {
     /// The text in the terminal the user was in last.
-    fn screen(&self, cx: &TestAppContext) -> String {
+    pub(super) fn screen(&self, cx: &TestAppContext) -> String {
         cx.read(|cx| {
             let state = self.state.read(cx);
             let id = state.terminal.as_ref().expect("a terminal is open");
@@ -26,7 +26,7 @@ impl<B> Test<B> {
     }
 
     /// The ids of the terminals of the shown workspace.
-    fn terminals(&self, cx: &TestAppContext) -> Vec<String> {
+    pub(super) fn terminals(&self, cx: &TestAppContext) -> Vec<String> {
         self.read(cx, |state| {
             let workspace = &state.workspace.as_ref().unwrap().id;
             let terminals = state.terminals_of(workspace);
@@ -38,7 +38,7 @@ impl<B> Test<B> {
         self.read(cx, |state| state.terminal.as_ref().map(|it| it.to_string()))
     }
 
-    fn type_line(&self, line: &str, cx: &mut TestAppContext) {
+    pub(super) fn type_line(&self, line: &str, cx: &mut TestAppContext) {
         for key in line.chars() {
             let key = key.to_string();
             self.press(if key == " " { "space" } else { &key }, cx);
@@ -484,6 +484,8 @@ fn a_program_gets_its_answers_and_names_its_tab(cx: &mut TestAppContext) {
     // It is told of the focus when it wants to be.
     cx.update_window(test.window, |_, window, _| window.activate_window())
         .unwrap();
+    // The window tells of its own focus with the next frame, and the program asks only after that.
+    test.draw(cx);
     test.shell(0).print("\x1b[?1004h");
     test.draw(cx);
     test.press("cmd-shift-p", cx);
@@ -494,8 +496,8 @@ fn a_program_gets_its_answers_and_names_its_tab(cx: &mut TestAppContext) {
 }
 
 /// A shell that reads no file of the user, and a program in place of `task`.
-fn shell(disk: &Disk, script: &str) -> ShellSettings {
-    let folder = disk.folder("bin", &[]);
+pub(super) fn shell(disk: &Disk, script: &str) -> ShellSettings {
+    let folder = disk.folder("programs", &[]);
     let task = folder.join("task");
     fs::write(&task, format!("#!/bin/sh\n{script}\n")).unwrap();
     fs::set_permissions(&task, fs::Permissions::from_mode(0o755)).unwrap();
@@ -567,7 +569,7 @@ async fn a_real_shell_runs_and_comes_back_in_its_folder(cx: &mut TestAppContext)
     test.capture.expect_errors(&[]);
 }
 
-async fn wait_for_text(
+pub(super) async fn wait_for_text(
     test: &Test<LocalBackend>,
     text: &str,
     cx: &mut TestAppContext,

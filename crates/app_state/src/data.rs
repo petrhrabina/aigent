@@ -10,7 +10,7 @@ use domain::{
     GitStatus, PageScope, Patch, Place, Profile, Project, ProjectId, Run, RunId,
     SearchId, SearchQuery, Severity, State, TaskInfo, TerminalId, Thread,
     ThreadDetail, ThreadId, ThreadStatus, Utf16Position, Workflow, WorkflowId,
-    Workspace, WorkspaceId, Worktree, WorktreeId, main_thread, place,
+    Workspace, WorkspaceId, Worktree, WorktreeId, WorktreeLoss, main_thread, place,
 };
 use futures::channel::oneshot;
 use gpui_kit::{Entity, Subscription, Task};
@@ -227,8 +227,16 @@ pub(crate) enum Leaving {
     /// A switch to another workspace.
     Workspace(Workspace),
     RemovedWorkspace(WorkspaceId),
-    RemovedWorktree(WorktreeId),
+    RemovedWorktree(RemovedWorktree),
     Window,
+}
+
+/// A worktree that is to go, and what the user has agreed to.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct RemovedWorktree {
+    pub worktree: Worktree,
+    /// What goes with it, and whether its branch goes too. `None` until the user has answered.
+    pub agreed: Option<(WorktreeLoss, bool)>,
 }
 
 /// Texts, the work of Claude or a program in a terminal would be lost, so the user is asked first.
@@ -240,6 +248,8 @@ pub struct Question {
     pub threads: Vec<Thread>,
     /// What runs in the terminals and would end.
     pub programs: Vec<RunningProgram>,
+    /// The worktree that is to be removed, and what would be lost with it. It is asked about always.
+    pub worktree: Option<(Worktree, WorktreeLoss)>,
     pub(crate) leaving: Leaving,
     /// The numbers of the texts that the answer is about.
     pub(crate) asked: Vec<(EditorTab, u64)>,
@@ -249,6 +259,8 @@ pub struct Question {
 pub enum Answer {
     Save,
     Discard,
+    /// A worktree is removed with its branch.
+    DiscardWithBranch,
     Cancel,
 }
 
@@ -372,6 +384,8 @@ pub struct Data {
     pub profiles: Loadable<Vec<Profile>>,
     pub projects: Loadable<Vec<Project>>,
     pub worktrees: Loadable<Vec<Worktree>>,
+    /// The worktrees whose removal is under way. A large folder takes a while.
+    pub removed_worktrees: Vec<WorktreeId>,
     pub threads: Loadable<Vec<Thread>>,
     pub workflows: Loadable<Vec<Arc<Workflow>>>,
     pub runs: Loadable<Vec<Run>>,
@@ -412,6 +426,8 @@ pub struct Data {
     /// The worktree that the Explorer, search, git, tasks and new terminals work over. `None` is
     /// the main folder of the workspace.
     pub root: Option<WorktreeId>,
+    /// The folder that is to be the root once the worktrees are known, such as after a start.
+    pub(crate) wanted_root: Option<PathBuf>,
     pub git: Loadable<GitStatus>,
     /// Grows with each change of the files in that folder. A tree of files that was loaded at
     /// another number is old.
@@ -618,7 +634,22 @@ impl Data {
 
     pub fn worktrees_of(&self, project: &ProjectId) -> Vec<&Worktree> {
         let worktrees = self.worktrees.items().iter();
-        worktrees.filter(|it| it.project == *project).collect()
+        worktrees
+            .filter(|it| it.project.as_ref() == Some(project))
+            .collect()
+    }
+
+    /// The worktrees that nobody has put in a project.
+    pub fn loose_worktrees(&self) -> Vec<&Worktree> {
+        let worktrees = self.worktrees.items().iter();
+        worktrees.filter(|it| it.project.is_none()).collect()
+    }
+
+    /// The folder of the worktree that is the root, for the next start.
+    pub(crate) fn root_folder(&self) -> Option<PathBuf> {
+        let root = self.root.as_ref().and_then(|id| self.find_worktree(id));
+        root.map(|it| it.cwd.clone())
+            .or_else(|| self.wanted_root.clone())
     }
 
     pub fn runs_of(&self, project: &ProjectId) -> Vec<&Run> {

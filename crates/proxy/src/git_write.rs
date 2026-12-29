@@ -30,7 +30,7 @@ impl fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
-fn refused(message: impl Into<String>) -> anyhow::Error {
+pub(crate) fn refused(message: impl Into<String>) -> anyhow::Error {
     Refused(message.into()).into()
 }
 
@@ -55,7 +55,7 @@ const OF_ANOTHER: [&str; 15] = [
 ];
 
 /// Runs git in the folder of the repository and waits for its end.
-fn git(root: &Path, args: &[&OsStr]) -> Result<()> {
+pub(crate) fn git(root: &Path, args: &[&OsStr]) -> Result<()> {
     // A file and not a pipe: what a hook leaves running would hold a pipe open.
     let mut output = tempfile::tempfile()?;
     let mut command = Command::new("git");
@@ -228,8 +228,8 @@ pub(crate) fn throw_away(workspace: &Path, paths: &[PathBuf]) -> Result<()> {
 }
 
 /// Copies the files, and what is staged of them and nowhere else, to one folder and that to the
-/// trash. Nothing of them has changed when it fails.
-fn keep_in_trash<'a>(
+/// trash. A folder among the paths is left out. Nothing of them has changed when it fails.
+pub(crate) fn keep_in_trash<'a>(
     files: &WorkspaceRepository,
     head: Option<&Tree>,
     paths: impl Iterator<Item = &'a PathBuf>,

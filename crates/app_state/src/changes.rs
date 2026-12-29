@@ -13,7 +13,7 @@ use crate::loading::{observe, observe_within};
 use crate::{AppState, NoticeLevel, update};
 
 /// The hooks of a repository run its tests too, so a commit of minutes is not slow.
-const HOOKS: Duration = Duration::from_secs(30 * 60);
+pub(crate) const HOOKS: Duration = Duration::from_secs(30 * 60);
 
 impl AppState {
     // Diffs

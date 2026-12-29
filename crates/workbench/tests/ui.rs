@@ -8,6 +8,8 @@ mod changes;
 mod claude;
 #[path = "../../backend/tests/support/conversations.rs"]
 mod conversations;
+#[path = "ui/projects.rs"]
+mod projects;
 #[path = "ui/real.rs"]
 mod real;
 #[path = "ui/servers.rs"]

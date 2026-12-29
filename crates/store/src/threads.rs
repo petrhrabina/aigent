@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use domain::{Result, ThreadId, WorkspaceId};
+use domain::{ProjectId, Result, ThreadId, WorkspaceId};
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::de::DeserializeOwned;
@@ -22,6 +22,10 @@ pub struct ThreadMeta {
     pub workspace: Option<WorkspaceId>,
     /// The folder of the thread. A new workspace over it finds by it what was written there.
     pub cwd: PathBuf,
+    /// The project the user has put it in.
+    pub project: Option<ProjectId>,
+    /// The user has said where it belongs, so `project` holds also when it is `None`.
+    pub is_placed: bool,
     pub unread: bool,
     /// The message that is being written.
     pub draft: String,
@@ -34,9 +38,10 @@ pub struct ThreadMeta {
 }
 
 impl ThreadMeta {
-    /// Nothing is worth a record. The link to a project, which is only in the table, is.
+    /// Nothing is worth a record.
     fn is_empty(&self) -> bool {
-        !self.unread
+        !self.is_placed
+            && !self.unread
             && self.draft.is_empty()
             && self.options.is_none()
             && self.queue.is_empty()
@@ -48,7 +53,8 @@ impl Store {
     pub fn thread_metas(&self) -> Result<Vec<ThreadMeta>> {
         self.read("What is known of the threads could not be read", |it| {
             it.prepare(
-                "SELECT conversation, workspace, cwd, unread, draft, created, options, queue
+                "SELECT conversation, workspace, cwd, unread, draft, created, options, queue,
+                     project, placed
                  FROM thread_meta ORDER BY conversation",
             )?
             .query_map([], thread_meta)?
@@ -64,34 +70,32 @@ impl Store {
             let id = meta.thread.as_str();
             let before = in_view(it, id)?;
             if meta.is_empty() {
-                it.execute(
-                    "DELETE FROM thread_meta
-                     WHERE conversation = ?1 AND project IS NULL",
-                    [id],
-                )?;
+                it.execute("DELETE FROM thread_meta WHERE conversation = ?1", [id])?;
+                return Ok(before.is_some());
             }
-            let created = meta.created.and_then(milliseconds);
             it.execute(
                 "INSERT INTO thread_meta
-                     (conversation, workspace, cwd, unread, draft, created, options, queue)
-                 SELECT ?1, (SELECT id FROM workspace WHERE id = ?2), ?3, ?4, ?5, ?6, ?7, ?8
-                 WHERE ?9 OR EXISTS
-                     (SELECT 1 FROM thread_meta WHERE conversation = ?1)
+                     (conversation, workspace, cwd, unread, draft, created, options, queue,
+                      project, placed)
+                 VALUES (?1, (SELECT id FROM workspace WHERE id = ?2), ?3, ?4, ?5, ?6, ?7, ?8,
+                     ?9, ?10)
                  ON CONFLICT (conversation) DO UPDATE SET
                      workspace = excluded.workspace, cwd = excluded.cwd,
                      unread = excluded.unread, draft = excluded.draft,
                      created = excluded.created, options = excluded.options,
-                     queue = excluded.queue",
+                     queue = excluded.queue, project = excluded.project,
+                     placed = excluded.placed",
                 params![
                     id,
                     meta.workspace.as_ref().map(WorkspaceId::as_str),
                     meta.cwd.to_string_lossy(),
                     meta.unread,
                     meta.draft,
-                    created,
+                    meta.created.and_then(milliseconds),
                     meta.options.as_ref().map(Value::to_string),
                     Value::from(meta.queue.clone()).to_string(),
-                    !meta.is_empty(),
+                    meta.project.as_ref().map(ProjectId::as_str),
+                    meta.is_placed,
                 ],
             )?;
             Ok(before != in_view(it, id)?)
@@ -140,6 +144,8 @@ fn thread_meta(row: &Row) -> rusqlite::Result<ThreadMeta> {
             .map(|it| SystemTime::UNIX_EPOCH + Duration::from_millis(it)),
         options: options.map(|it| from_json(6, &it)).transpose()?,
         queue: from_json(7, &queue)?,
+        project: row.get::<_, Option<String>>(8)?.map(ProjectId::new),
+        is_placed: row.get(9)?,
     })
 }
 

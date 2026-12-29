@@ -28,9 +28,10 @@ impl AppState {
     ) {
         let shown = self.data.workspace.as_ref();
         if shown.is_some_and(|it| it.id == workspace.id) {
-            let tab = self.data.tab;
+            let (tab, root) = (self.data.tab, self.data.root_folder());
             self.leave_workspace();
             self.data.tab = tab;
+            self.data.wanted_root = root;
         } else {
             self.leave_workspace();
             self.forget_tabs();

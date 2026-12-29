@@ -502,7 +502,7 @@ fn gpui(backend: &MockBackend) {
     let pages = real_pages(&GPUI, &[("About the PoC", "CLAUDE.md")]);
     let (gpui, main) =
         workspace(backend, ("ade/gpui", "main"), &["context"], &GPUI, pages);
-    project(
+    let window = project(
         backend,
         &gpui,
         "Window of Aigent",
@@ -511,6 +511,12 @@ fn gpui(backend: &MockBackend) {
     );
     let (title, status) = ("Seznámení s projektem", ThreadStatus::Idle);
     backend.add_thread(&gpui, "main", &main, None, title, status, HOUR, false);
+
+    // Made by Claude, nobody has put it in the project.
+    let cwd = backend.add_worktree_of_world(&window, "chat-scroll", false);
+    backend.take_from_project(&cwd);
+    let title = "Scrolling of a long conversation";
+    backend.add_thread(&gpui, "main", &cwd, None, title, status, 2 * HOUR, false);
 }
 
 fn project(

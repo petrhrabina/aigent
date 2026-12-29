@@ -11,7 +11,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::{
     database::Store,
     fault::{Attempt, Fault},
-    views::{THREADS, ViewsChanged, WORKSPACES},
+    views::{PROJECTS, THREADS, ViewsChanged, WORKSPACES},
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,7 +37,8 @@ impl Store {
             let views = take_records_back(transaction, &row)?;
             Ok((row, views))
         })?;
-        views.insert(WORKSPACES.to_string());
+        // Its projects can wait for it since an earlier one.
+        views.extend([WORKSPACES.to_string(), PROJECTS.to_string()]);
         self.tell(ViewsChanged::everywhere(views));
         Ok(row)
     }
@@ -51,8 +52,8 @@ impl Store {
         Ok(())
     }
 
-    /// Forgets the workspace. Its folder stays as it is, and its records wait for a new workspace over
-    /// the folder.
+    /// Forgets the workspace. Its folder stays as it is, and its records and projects wait for a new
+    /// workspace over the folder.
     pub fn remove_workspace(&self, id: &WorkspaceId) -> Result<()> {
         let id = id.clone();
         let what_failed = "The workspace could not be removed";
@@ -61,7 +62,7 @@ impl Store {
             remove(transaction, &id)?;
             Ok(views)
         })?;
-        views.extend([WORKSPACES.to_string(), THREADS.to_string()]);
+        views.extend([WORKSPACES, THREADS, PROJECTS].map(str::to_string));
         self.tell(ViewsChanged::everywhere(views));
         Ok(())
     }

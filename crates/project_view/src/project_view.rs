@@ -1,7 +1,9 @@
 //! The page of a project: worktrees, threads, runs and what an agent gets.
 
+use std::path::PathBuf;
+
 use app_state::{AppState, Loadable, Slot};
-use domain::{PageScope, Place, Project, Worktree};
+use domain::{Feature, NewWorktree, PageScope, Place, Project, ProjectId, Worktree};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, Sizable, StyledExt,
     button::{Button, ButtonVariants},
@@ -100,6 +102,7 @@ impl ProjectView {
         project: &Project,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
+        let has_workflows = self.state.read(cx).offers(Feature::Workflows);
         let workflows: Vec<_> = self
             .state
             .read(cx)
@@ -116,12 +119,12 @@ impl ProjectView {
             .flex_shrink_0()
             .gap_2()
             .child(
-                Button::new("rename-project")
+                Button::new("edit-project")
                     .small()
                     .icon(assets::IconName::Pencil)
-                    .tooltip("Rename")
+                    .tooltip("Change the name and the description")
                     .on_click(move |_, window, cx| {
-                        rename_project(
+                        edit_project(
                             rename_state.clone(),
                             rename.clone(),
                             window,
@@ -149,26 +152,28 @@ impl ProjectView {
                         );
                     }),
             )
-            .child(
-                Button::new("run-workflow")
-                    .small()
-                    .primary()
-                    .label("Run workflow")
-                    .disabled(project.archived || workflows.is_empty())
-                    .dropdown_caret(true)
-                    .dropdown_menu(move |menu, _, _| {
-                        workflows.iter().fold(menu, |menu, (id, name)| {
-                            let (state, id) = (run_state.clone(), id.clone());
-                            menu.item(PopupMenuItem::new(name.clone()).on_click(
-                                move |_, _, cx| {
-                                    state.update(cx, |state, cx| {
-                                        state.open_workflow(id.clone(), cx);
-                                    });
-                                },
-                            ))
-                        })
-                    }),
-            )
+            .when(has_workflows, |this| {
+                this.child(
+                    Button::new("run-workflow")
+                        .small()
+                        .primary()
+                        .label("Run workflow")
+                        .disabled(project.archived || workflows.is_empty())
+                        .dropdown_caret(true)
+                        .dropdown_menu(move |menu, _, _| {
+                            workflows.iter().fold(menu, |menu, (id, name)| {
+                                let (state, id) = (run_state.clone(), id.clone());
+                                menu.item(PopupMenuItem::new(name.clone()).on_click(
+                                    move |_, _, cx| {
+                                        state.update(cx, |state, cx| {
+                                            state.open_workflow(id.clone(), cx);
+                                        });
+                                    },
+                                ))
+                            })
+                        }),
+                )
+            })
     }
 
     fn worktrees(&self, project: &Project, cx: &Context<Self>) -> AnyElement {
@@ -189,7 +194,9 @@ impl ProjectView {
                     v_flex()
                         .gap_1()
                         .children(
-                            worktrees.into_iter().map(|it| self.worktree(it, cx)),
+                            worktrees
+                                .into_iter()
+                                .map(|it| worktree_row(it, &self.state, cx)),
                         )
                         .into_any_element()
                 }
@@ -202,93 +209,11 @@ impl ProjectView {
             .ghost()
             .icon(IconName::Plus)
             .label("Add worktree")
+            .tooltip("Work on the project in a folder and a branch of its own")
             .on_click(move |_, window, cx| {
-                state.read(cx).note("open form", "new worktree");
-                let (state, id) = (state.clone(), id.clone());
-                open_form(
-                    "New worktree",
-                    "Add",
-                    vec![Field {
-                        label: "Branch",
-                        placeholder: "invoice-export",
-                        value: String::new(),
-                    }],
-                    move |mut values, cx| {
-                        let branch = values.pop().unwrap_or_default();
-                        let added = state.update(cx, |state, cx| {
-                            state.add_worktree(id.clone(), branch, cx)
-                        });
-                        cx.background_spawn(async move { added.await.map(|_| ()) })
-                    },
-                    window,
-                    cx,
-                );
+                new_worktree(state.clone(), id.clone(), window, cx);
             });
         section("Worktrees", add, content).into_any_element()
-    }
-
-    fn worktree(
-        &self,
-        worktree: &Worktree,
-        cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let (open_state, remove_state) = (self.state.clone(), self.state.clone());
-        let (opened, removed) = (worktree.id.clone(), worktree.clone());
-        let thread = self.state.read(cx).main_thread_of(worktree);
-        let id =
-            |action: &str| SharedString::from(format!("{action}-{}", worktree.id));
-
-        row(id("worktree"), cx)
-            .when(worktree.missing, |this| this.opacity(0.6))
-            .cursor_pointer()
-            .hover(|this| this.bg(cx.theme().muted))
-            .on_click(move |_, _, cx| {
-                open_state
-                    .update(cx, |state, cx| state.open_worktree(opened.clone(), cx));
-            })
-            .child(Icon::new(assets::IconName::GitBranch).small())
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().truncate().child(worktree.branch.clone()))
-                    .child(
-                        div()
-                            .text_xs()
-                            .truncate()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(worktree.cwd.display().to_string()),
-                    ),
-            )
-            .children(thread.map(|thread| {
-                h_flex()
-                    .max_w(relative(0.5))
-                    .min_w_0()
-                    .gap_2()
-                    .child(thread_icon(thread.status, cx).small())
-                    .child(div().min_w_0().truncate().child(thread.title.clone()))
-                    .child(message(ago(thread.modified), cx))
-            }))
-            .when(worktree.missing, |this| {
-                this.child(
-                    Tag::warning()
-                        .outline()
-                        .small()
-                        .child("The folder is missing"),
-                )
-            })
-            .child(
-                Button::new(id("remove"))
-                    .xsmall()
-                    .ghost()
-                    .icon(assets::IconName::Trash)
-                    .tooltip("Remove worktree")
-                    .on_click(move |_, window, cx| {
-                        // A click would open the worktree as well.
-                        cx.stop_propagation();
-                        remove_worktree(remove_state.clone(), &removed, window, cx);
-                    }),
-            )
     }
 
     /// The threads that are the main one of no worktree. Mostly there are none, and the part is not
@@ -455,26 +380,94 @@ impl ProjectView {
     }
 }
 
-fn rename_project(
+fn edit_project(
     state: Entity<AppState>,
     project: Project,
     window: &mut Window,
     cx: &mut App,
 ) {
-    state.read(cx).note("open form", "rename project");
-    open_form(
-        "Rename project",
-        "Rename",
-        vec![Field {
+    state.read(cx).note("open form", "edit project");
+    let fields = vec![
+        Field {
             label: "Name",
             placeholder: "",
-            value: project.name,
-        }],
+            value: project.name.clone(),
+        },
+        Field {
+            label: "Description",
+            placeholder: "What the project is about",
+            value: project.description.clone(),
+        },
+    ];
+    open_form(
+        "Edit project",
+        "Save",
+        fields,
         move |mut values, cx| {
+            let description = values.pop().unwrap_or_default();
             let name = values.pop().unwrap_or_default();
-            state.update(cx, |state, cx| {
-                state.rename_project(project.id.clone(), name, cx)
+            let id = &project.id;
+            let renamed = (name != project.name).then(|| {
+                state.update(cx, |state, cx| {
+                    state.rename_project(id.clone(), name, cx)
+                })
+            });
+            let described = (description != project.description).then(|| {
+                state.update(cx, |state, cx| {
+                    state.describe_project(id.clone(), description, cx)
+                })
+            });
+            cx.background_spawn(async move {
+                for change in [renamed, described].into_iter().flatten() {
+                    change.await?;
+                }
+                Ok(())
             })
+        },
+        window,
+        cx,
+    );
+}
+
+/// A branch that exists is checked out, another one is made.
+fn new_worktree(
+    state: Entity<AppState>,
+    project: ProjectId,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    state.read(cx).note("open form", "new worktree");
+    let field = |label, placeholder| Field {
+        label,
+        placeholder,
+        value: String::new(),
+    };
+    let fields = vec![
+        field("Branch", "invoice-export, a new one or one that exists"),
+        field(
+            "A new branch begins at",
+            "The last commit of the main folder",
+        ),
+        field("Folder", ".claude/worktrees, by the name of the branch"),
+    ];
+    open_form(
+        "New worktree",
+        "Add",
+        fields,
+        move |mut values, cx| {
+            let mut last = || {
+                let value = values.pop().unwrap_or_default();
+                Some(value.trim().to_string()).filter(|it| !it.is_empty())
+            };
+            let (folder, from) = (last(), last());
+            let new = NewWorktree {
+                project: project.clone(),
+                branch: last().unwrap_or_default(),
+                from,
+                folder: folder.map(PathBuf::from),
+            };
+            let added = state.update(cx, |state, cx| state.add_worktree(new, cx));
+            cx.background_spawn(async move { added.await.map(|_| ()) })
         },
         window,
         cx,
@@ -509,26 +502,124 @@ fn archive_project(
     );
 }
 
-fn remove_worktree(
-    state: Entity<AppState>,
+/// A worktree with its main thread, a click opens that. One in no project offers to be put in one.
+pub fn worktree_row(
     worktree: &Worktree,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let id = worktree.id.clone();
-    confirm(
-        "Remove worktree",
-        format!(
-            "“{}” is removed. Its threads stay with the project.",
-            worktree.name
-        ),
-        "Remove",
-        move |cx| {
-            state.update(cx, |state, cx| state.remove_worktree(id.clone(), cx))
-        },
-        window,
-        cx,
-    );
+    state: &Entity<AppState>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let data = state.read(cx);
+    let thread = data.main_thread_of(worktree);
+    let is_removed = data.removed_worktrees.contains(&worktree.id);
+    let id = |action: &str| SharedString::from(format!("{action}-{}", worktree.id));
+    let tag = |text: &'static str| Tag::warning().outline().small().child(text);
+    let (opening, removing) = (state.clone(), state.clone());
+    let (opened, removed) = (worktree.id.clone(), worktree.id.clone());
+
+    row(id("worktree"), cx)
+        .test_support()
+        .when(worktree.missing || is_removed, |this| this.opacity(0.6))
+        .when(!is_removed, |this| {
+            this.cursor_pointer()
+                .hover(|this| this.bg(cx.theme().muted))
+                .on_click(move |_, _, cx| {
+                    opening.update(cx, |state, cx| {
+                        state.open_worktree(opened.clone(), cx);
+                    });
+                })
+        })
+        .child(Icon::new(assets::IconName::GitBranch).small())
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(div().truncate().child(worktree.branch.clone()))
+                .child(
+                    div()
+                        .text_xs()
+                        .truncate()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(worktree.cwd.display().to_string()),
+                ),
+        )
+        .children(thread.map(|thread| {
+            h_flex()
+                .max_w(relative(0.5))
+                .min_w_0()
+                .gap_2()
+                .child(thread_icon(thread.status, cx).small())
+                .child(div().min_w_0().truncate().child(thread.title.clone()))
+                .child(message(ago(thread.modified), cx))
+        }))
+        .when(worktree.missing, |this| {
+            this.child(tag("The folder is missing"))
+        })
+        .when(worktree.locked.is_some(), |this| this.child(tag("Locked")))
+        .when(is_removed, |this| this.child(message("Removing…", cx)))
+        .when(worktree.project.is_none() && !is_removed, |this| {
+            this.child(move_to_project(worktree, state, cx))
+        })
+        .when(!is_removed, |this| {
+            this.child(
+                Button::new(id("remove"))
+                    .xsmall()
+                    .ghost()
+                    .icon(assets::IconName::Trash)
+                    .tooltip("Remove the worktree, first it says what would be lost")
+                    .on_click(move |_, _, cx| {
+                        // A click would open the worktree as well.
+                        cx.stop_propagation();
+                        removing.update(cx, |state, cx| {
+                            state.remove_worktree(removed.clone(), cx);
+                        });
+                    }),
+            )
+        })
+}
+
+fn move_to_project(
+    worktree: &Worktree,
+    state: &Entity<AppState>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let projects = state.read(cx).projects.items().iter();
+    let projects = projects.filter(|it| !it.archived);
+    let projects: Vec<_> = projects
+        .map(|it| (it.id.clone(), it.name.clone()))
+        .collect();
+    let (state, moved) = (state.clone(), worktree.id.clone());
+    let button = SharedString::from(format!("move-{}", worktree.id));
+    // The click that opens the menu must not open the worktree.
+    div()
+        .id(SharedString::from(format!("move-place-{}", worktree.id)))
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .child(
+            Button::new(button)
+                .xsmall()
+                .ghost()
+                .label("Move to project")
+                .tooltip("Put the worktree and its threads in a project")
+                .disabled(projects.is_empty())
+                .dropdown_caret(true)
+                .dropdown_menu(move |menu, _, _| {
+                    projects.iter().fold(menu, |menu, (id, name)| {
+                        let (state, moved) = (state.clone(), moved.clone());
+                        let id = id.clone();
+                        menu.item(PopupMenuItem::new(name.clone()).on_click(
+                            move |_, _, cx| {
+                                state.update(cx, |state, cx| {
+                                    let project = Some(id.clone());
+                                    state.assign_worktree(
+                                        moved.clone(),
+                                        project,
+                                        cx,
+                                    );
+                                });
+                            },
+                        ))
+                    })
+                }),
+        )
 }
 
 impl Render for ProjectView {
@@ -556,8 +647,12 @@ impl Render for ProjectView {
                 .child(self.header(project, cx))
                 .child(self.worktrees(project, cx))
                 .children(self.threads(project, cx))
-                .child(self.runs(project, cx))
-                .child(self.context(cx)),
+                .when(state.offers(Feature::Workflows), |this| {
+                    this.child(self.runs(project, cx))
+                })
+                .when(state.offers(Feature::Pages), |this| {
+                    this.child(self.context(cx))
+                }),
         )
     }
 }

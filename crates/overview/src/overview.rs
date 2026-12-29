@@ -1,4 +1,5 @@
-//! The first page of a workspace: counts and the last activity, of what the backend offers. Without
+//! The first page of a workspace: counts, the worktrees in no project and the last activity, of what the
+//! backend offers. Without
 //! a workspace it leads to the first one.
 
 use std::cmp::Reverse;
@@ -18,6 +19,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use project_view::worktree_row;
 use ui::{ago, branch_name, failed, loading, message, section, thread_icon};
 
 /// How many of the last events are shown.
@@ -349,7 +351,8 @@ impl Render for Overview {
         let has = |feature| state.offers(feature);
         let has_activity = has(Feature::Threads) || has(Feature::Workflows);
         let has_projects = has(Feature::Projects);
-        let has_only_files = has(Feature::Files) && !has_activity && !has_projects;
+        let has_only_files = has(Feature::Files) && !has_activity;
+        let loose = state.loose_worktrees();
         page.child(
             v_flex()
                 .w_full()
@@ -363,6 +366,13 @@ impl Render for Overview {
                 ))
                 .when(has_projects || has_activity, |this| {
                     this.child(self.cards(cx))
+                })
+                .when(has_projects && !loose.is_empty(), |this| {
+                    let rows = loose
+                        .into_iter()
+                        .map(|it| worktree_row(it, &self.state, cx));
+                    let rows = v_flex().gap_1().children(rows);
+                    this.child(section("Worktrees without a project", div(), rows))
                 })
                 .when(has_activity, |this| {
                     this.child(section("Recent activity", div(), self.activity(cx)))

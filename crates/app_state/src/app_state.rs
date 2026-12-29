@@ -20,6 +20,7 @@ mod workspaces;
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Deref;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use diagnostics::{ACTION, Diagnostics, SHOWN};
@@ -94,6 +95,8 @@ pub struct AppState {
     /// The pause before the layout is saved.
     saving_layout: Option<Task<()>>,
     file_list: search::FileList,
+    /// The folders that the backend knows the window works over.
+    told_folders: Vec<PathBuf>,
     /// The panel with the results of a search is in sight.
     is_search_seen: bool,
 }
@@ -163,6 +166,7 @@ impl AppState {
             kept_layout: layout,
             saving_layout: None,
             file_list: search::FileList::default(),
+            told_folders: Vec::new(),
             is_search_seen: false,
         };
         if !state.backend.offers(Feature::Terminals) {
@@ -262,6 +266,7 @@ impl AppState {
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.remember_location();
         self.follow_search_panel(cx);
+        self.tell_folders();
         self.diagnostics.set_state(self.data.snapshot());
         self.keep_layout(cx);
         cx.notify();
