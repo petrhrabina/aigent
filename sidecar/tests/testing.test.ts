@@ -100,6 +100,18 @@ describe('questions', () => {
     expect(await claude.receive(answer(request, { error: 'broken' }))).toMatchObject(answerOf('denied: broken'));
   });
 
+  test.each([
+    [{ behavior: 'allow', updatedInput: {} }, 'used', false],
+    [{ behavior: 'deny', message: 'no' }, 'no', true],
+  ])('use calls a tool and says how it ended: %p', async (decision, output, isError) => {
+    const claude = createClaude();
+    const [call, request] = await claude.say('use Edit {"file_path":"a"}');
+
+    expect(call).toMatchObject({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Edit', input: { file_path: 'a' } }] } });
+    expect(request).toMatchObject({ request: { subtype: 'can_use_tool', tool_name: 'Edit', input: { file_path: 'a' } } });
+    expect(await claude.receive(answer(request, { response: decision }))).toMatchObject([{ type: 'user', message: { content: [{ type: 'tool_result', content: output, is_error: isError }] } }, ...answerOf(`Edit: ${output}`)]);
+  });
+
   test('tool says the output of the host, or its error', async () => {
     const claude = createClaude();
     const [first] = await claude.say('tool lookup {"key":"x"}');
@@ -162,6 +174,14 @@ describe('control', () => {
     await claude.say('run ls');
 
     expect(await claude.receive(control({ subtype: 'interrupt' }))).toMatchObject([{ type: 'control_response' }, { type: 'control_cancel_request' }, { type: 'result', is_error: true }]);
+  });
+
+  test('a text comes in pieces until it is interrupted', async () => {
+    const claude = createClaude();
+    const piece = (text: string) => ({ type: 'stream_event', event: { delta: { text } } });
+
+    expect(await claude.say('write one two')).toMatchObject([{ event: { type: 'message_start' } }, piece('one'), piece(' two')]);
+    expect(await claude.receive(control({ subtype: 'interrupt' }))).toMatchObject([{ type: 'control_response' }, { type: 'result', is_error: true, terminal_reason: 'aborted_streaming' }]);
   });
 
   test('ignores what it does not know', async () => {
