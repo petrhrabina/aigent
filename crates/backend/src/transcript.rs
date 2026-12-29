@@ -72,9 +72,10 @@ const OTHER_NEWS: [&str; 34] = [
 ];
 
 /// The kinds of messages that say nothing for the transcript and that `claude_agent` has no type for.
-const OTHER_MESSAGES: [&str; 4] = [
+const OTHER_MESSAGES: [&str; 5] = [
     "active_goal",
     "auth_status",
+    "command_lifecycle",
     "prompt_suggestion",
     "tool_use_summary",
 ];
@@ -255,7 +256,10 @@ impl TranscriptReader {
         let Some(parent) = self.parent(message.parent_tool_use_id.as_deref()) else {
             return;
         };
-        if message.error.is_some() || message.message.model == SYNTHETIC {
+        // The answer to a command of Claude Code, such as `/context`, is not from the model either.
+        let is_command = command_of(&message.other).is_some();
+        let is_own = message.message.model == SYNTHETIC && !is_command;
+        if message.error.is_some() || is_own {
             let text = words::with_advice(message.text(), message.error.as_deref());
             match text.trim() {
                 "" | NO_ANSWER => {}
@@ -770,6 +774,13 @@ fn is_for_claude(message: &User) -> bool {
         || is("is_meta")
         || is("isSynthetic")
         || origin == Some("task-notification")
+        // The user has chosen the model by a button, which is not a part of the conversation.
+        || (is("isReplay") && command_of(&message.other) == Some("model"))
+}
+
+/// The name of the command of Claude Code that the message is an answer to.
+fn command_of(fields: &Map<String, Value>) -> Option<&str> {
+    fields.get("local_command_run")?["command"].as_str()
 }
 
 fn time_of(fields: &Map<String, Value>) -> Option<SystemTime> {

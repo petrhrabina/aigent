@@ -499,6 +499,52 @@ fn a_message_sent_before_the_end_leaves_the_numbers_where_they_belong() {
 }
 
 #[test]
+fn a_command_of_claude_code_is_answered_and_does_not_fail() {
+    // `/context`: Claude Code answers by itself, with the same model as when it tells of an error.
+    let own = |command: &str| {
+        message(json!({
+            "type": "assistant", "uuid": "o", "session_id": "s", "parent_tool_use_id": null,
+            "local_command_run": { "command": command, "args": "" },
+            "message": { "id": "x", "model": "<synthetic>", "content": [text("**15k** tokens")] },
+        }))
+    };
+    let mut reader = TranscriptReader::default();
+    reader.sent("m", "/context", time(1));
+    read(&mut reader, &[own("context"), turn_end(json!({}))]);
+    assert_eq!(
+        contents(&reader)[..2],
+        [
+            ItemContent::User("/context".into()),
+            ItemContent::Assistant("**15k** tokens".into()),
+        ]
+    );
+    let ItemContent::TurnEnd(end) = contents(&reader)[2].clone() else {
+        panic!("{:?}", contents(&reader))
+    };
+    assert_eq!(end.outcome, Outcome::Done);
+
+    // The choice of a model by its button is told too, though nobody has said anything.
+    let before = contents(&reader).len();
+    let said = message(json!({
+        "type": "user", "uuid": "u", "session_id": "s", "isReplay": true,
+        "local_command_run": { "command": "model", "args": "opus" },
+        "message": { "content": "<local-command-stdout>Set model to `opus`</local-command-stdout>" },
+    }));
+    read(&mut reader, &[said]);
+    assert_eq!(contents(&reader).len(), before);
+}
+
+#[test]
+fn the_life_of_a_message_is_a_known_kind() {
+    let capture = capture("transcript-lifecycle");
+    let mut reader = TranscriptReader::default();
+    let news =
+        json!({ "type": "command_lifecycle", "state": "queued", "session_id": "s" });
+    read(&mut reader, &[message(news)]);
+    assert_eq!(capture.diagnostics.problems().len(), 0);
+}
+
+#[test]
 fn an_end_without_a_reason_closes_the_turn() {
     let mut reader = TranscriptReader::default();
     reader.sent("u", "Hi", time(0));
