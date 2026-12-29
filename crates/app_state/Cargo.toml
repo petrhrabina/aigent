@@ -22,6 +22,7 @@ tracing    = { workspace = true }
 diagnostics = { workspace = true }
 document    = { workspace = true }
 domain      = { workspace = true }
+language    = { workspace = true }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

@@ -418,6 +418,7 @@ dependencies = [
  "domain",
  "futures",
  "gpui-kit",
+ "language",
  "mock_backend",
  "serde",
  "serde_json",
@@ -2591,6 +2592,7 @@ dependencies = [
  "app_state",
  "document",
  "gpui-kit",
+ "language",
  "ui",
 ]
 
@@ -12645,6 +12647,8 @@ dependencies = [
  "file_view",
  "git2",
  "gpui-kit",
+ "grammars",
+ "language",
  "mock_backend",
  "overview",
  "paths",

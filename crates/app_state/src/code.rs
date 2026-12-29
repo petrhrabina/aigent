@@ -136,13 +136,25 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.data.tab = Some(index);
-        self.data.reveal = line;
+        self.data.reveal = line.map(|line| (line, 1));
         self.reload(Slot::File, cx);
     }
 
-    /// Returns the line the editor is to jump to and forgets it. Nothing is redrawn, as the editor
+    /// Jumps to a place in the file of the selected tab.
+    pub fn go_to_line(
+        &mut self,
+        line: usize,
+        column: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.note("go to line", format!("{line}:{column}"));
+        self.data.reveal = Some((line, column));
+        self.changed(cx);
+    }
+
+    /// Returns the place the editor is to jump to and forgets it. Nothing is redrawn, as the editor
     /// calls this while it draws itself.
-    pub fn take_reveal(&mut self) -> Option<usize> {
+    pub fn take_reveal(&mut self) -> Option<(usize, usize)> {
         self.data.reveal.take()
     }
 

@@ -1,0 +1,283 @@
+//! Measures how fast the editor is with a large file over the real backend: opening it, one key,
+//! one frame of scrolling, an undo, and a key while something is searched for. It draws the whole
+//! window with real fonts and without showing it, so the time of the graphics card is not in the
+//! numbers.
+//!
+//! A step is what the thread of the window does. What waits for another thread in the application is
+//! counted on its own, as *after*.
+//!
+//! `cargo run --release -p workbench --example large [-- part of a name]`
+
+use std::cell::RefCell;
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use std::{env, fs};
+
+use app_state::{AppState, Layout};
+use backend::LocalBackend;
+use domain::Backend;
+use gpui_kit::component::RopeExt as _;
+use gpui_kit::component::input::{EditorState, Redo, Undo};
+use gpui_kit::*;
+use store::Store;
+use workbench::Workbench;
+
+const MB: usize = 1024 * 1024;
+
+/// The name of the file and its text.
+fn files() -> Vec<(&'static str, String)> {
+    let lines = |count: usize| {
+        let lines = (0..count).map(|ix| match ix % 5 {
+            0 => format!(
+                "/// The value {ix}.\npub fn value_{ix}(from: &str) -> usize {{\n"
+            ),
+            1 => format!("    let text = \"{ix} and {}\";\n", ix * 7),
+            2 => "    if from.is_empty() {\n        return 0;\n    }\n".to_string(),
+            3 => "    from.len() + text.len()\n".to_string(),
+            _ => "}\n\n".to_string(),
+        });
+        lines.collect::<String>()
+    };
+    let of_size = |size: usize| {
+        let part = lines(5_000);
+        part.repeat(size.div_ceil(part.len()))
+    };
+    let long_line = |size: usize| {
+        let item = r#"{"name":"value","count":12,"list":[1,2,3]},"#;
+        let line = item.repeat(size / item.len());
+        format!("[\n{line}\n1]\n")
+    };
+    vec![
+        ("small.rs", lines(500)),
+        ("1mb.rs", of_size(MB)),
+        ("lines-200k.rs", {
+            let text = lines(200_000);
+            let end = text.match_indices('\n').nth(199_999);
+            text[..=end.expect("it is longer").0].to_string()
+        }),
+        ("20mb.rs", of_size(20 * MB)),
+        ("20mb.txt", of_size(20 * MB)),
+        ("50mb.txt", of_size(50 * MB)),
+        ("100mb.txt", of_size(100 * MB)),
+        ("line-100kb.json", long_line(100 * 1024)),
+        ("line-1mb.json", long_line(MB)),
+        ("line-1mb.txt", long_line(MB)),
+        ("line-10mb.txt", long_line(10 * MB)),
+    ]
+}
+
+struct Bench {
+    cx: HeadlessAppContext,
+    window: AnyWindowHandle,
+    state: Entity<AppState>,
+}
+
+impl Bench {
+    fn in_window<T>(&mut self, act: impl FnOnce(&mut Window, &mut App) -> T) -> T {
+        let window = self.window;
+        let done = self
+            .cx
+            .update_window(window, |_, window, cx| act(window, cx));
+        done.expect("the window is open")
+    }
+
+    fn frame(&mut self) {
+        self.in_window(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    fn editor(&mut self) -> Option<Entity<EditorState>> {
+        let state = self.state.clone();
+        self.in_window(|window, cx| {
+            let document = state.read(cx).active_file()?.document.ready()?.clone();
+            let made = |editor| editor;
+            Some(document.update(cx, |it, cx| it.editor(window, cx, made)))
+        })
+    }
+
+    /// Does `step` with a frame after it again and again. Prints how long both take on the thread of
+    /// the window, and what comes after them.
+    fn measure(
+        &mut self,
+        name: &str,
+        count: usize,
+        step: impl Fn(&mut Window, &mut App, usize),
+    ) {
+        let (mut steps, mut after) = (Vec::new(), Vec::new());
+        for ix in 0..count {
+            let started = Instant::now();
+            self.in_window(|window, cx| step(window, cx, ix));
+            self.frame();
+            steps.push(started.elapsed());
+            let started = Instant::now();
+            self.cx.run_until_parked();
+            self.cx.advance_clock(Duration::from_millis(400));
+            self.cx.run_until_parked();
+            after.push(started.elapsed());
+        }
+        steps.sort();
+        after.sort();
+        println!(
+            "  {name:<18} median {:8.1} ms   worst {:8.1} ms   after {:8.1} ms",
+            ms(steps[count / 2]),
+            ms(steps[count - 1]),
+            ms(after[count / 2]),
+        );
+    }
+}
+
+fn ms(time: Duration) -> f64 {
+    time.as_secs_f64() * 1000.
+}
+
+fn key(key: &'static str) -> Keystroke {
+    Keystroke::parse(key).expect("a key")
+}
+
+fn open(folder: &Path) -> Bench {
+    let mut cx = HeadlessAppContext::with_platform(
+        platform::current_platform(true).text_system(),
+        Arc::new(assets::AllAssets),
+        platform::current_headless_renderer,
+    );
+    // The proxy answers from its own threads.
+    cx.allow_parking();
+    cx.update(|cx| {
+        init(cx);
+        ui::apply_theme(cx);
+        workbench::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let store = Store::open(&folder.join("aigent.db")).expect("a new database");
+    let backend = LocalBackend::new(store);
+    let cwd = folder.join("files");
+    backend.add_workspace(&cwd).expect("the folder is new");
+    let capture = diagnostics::capture("large-speed");
+    let opened = Rc::new(RefCell::new(None));
+    cx.update(|cx| {
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(1440.), px(900.)),
+        };
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            focus: false,
+            show: false,
+            ..Default::default()
+        };
+        let opened = opened.clone();
+        open_window(options, cx, move |window, cx| {
+            let diagnostics = capture.diagnostics.clone();
+            let layout = Layout::default();
+            let state = cx
+                .new(|cx| AppState::new(Arc::new(backend), diagnostics, layout, cx));
+            *opened.borrow_mut() = Some((window.window_handle(), state.clone()));
+            cx.new(|cx| Workbench::new(state, window, cx))
+        })
+        .detach_and_log_err(cx);
+    });
+    cx.run_until_parked();
+    let (window, state) = opened.borrow().clone().expect("the window is open");
+    Bench { cx, window, state }
+}
+
+fn main() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    paths::Directory::set_home(folder.path().join("home"))
+        .expect("nothing has asked for the home folder yet");
+    fs::create_dir(folder.path().join("files")).expect("a new folder");
+    let mut bench = open(folder.path());
+    let wanted = env::args().nth(1).unwrap_or_default();
+    for (name, text) in files() {
+        if !name.contains(&wanted) {
+            continue;
+        }
+        println!(
+            "{name}: {:.1} MB, {} lines",
+            text.len() as f64 / MB as f64,
+            text.lines().count()
+        );
+        fs::write(folder.path().join("files").join(name), &text)
+            .expect("the file is written");
+        let state = bench.state.clone();
+
+        let started = Instant::now();
+        bench.in_window(|_, cx| {
+            state.update(cx, |state, cx| state.open_file(name.into(), cx));
+        });
+        bench.cx.run_until_parked();
+        let read = started.elapsed();
+        let started = Instant::now();
+        bench.frame();
+        let first = started.elapsed();
+        let started = Instant::now();
+        bench.cx.run_until_parked();
+        println!(
+            "  open: read and editor {:.1} ms, first frame {:.1} ms, after {:.1} ms",
+            ms(read),
+            ms(first),
+            ms(started.elapsed()),
+        );
+        let Some(editor) = bench.editor() else {
+            let why = bench.in_window(|_, cx| {
+                let file = state.read(cx).active_file();
+                file.and_then(|it| it.document.error().cloned())
+            });
+            println!("  not opened: {why:?}");
+            continue;
+        };
+
+        let middle = text.len() / 2;
+        bench.in_window(|window, cx| {
+            editor.update(cx, |editor, cx| {
+                editor.focus(window, cx);
+                let mut place = editor.text().offset_to_position(middle);
+                place.character = 0;
+                editor.set_cursor_position(place, window, cx);
+            });
+        });
+        bench.frame();
+        bench.measure("a letter", 20, |window, cx, ix| {
+            let letter = ["a", "b", "space"][ix % 3];
+            window.dispatch_keystroke(key(letter), cx);
+        });
+        bench.measure("undo", 5, |window, cx, ix| match ix % 2 {
+            0 => window.dispatch_action(Box::new(Undo), cx),
+            _ => window.dispatch_action(Box::new(Redo), cx),
+        });
+        let scrolled = editor.clone();
+        bench.measure("scroll", 50, move |_, cx, ix| {
+            scrolled.update(cx, |editor, cx| {
+                let mut offset = editor.scroll_offset();
+                let step = px(if ix % 10 == 9 { 5_000. } else { 40. });
+                offset.y += step;
+                editor.set_scroll_offset(offset, cx);
+            });
+        });
+        let searched = editor.clone();
+        bench.measure("search", 3, move |_, cx, ix| {
+            let query = ["value", "from", "text"][ix % 3];
+            searched
+                .update(cx, |editor, cx| editor.set_search_query(query, true, cx));
+        });
+        bench.measure("a letter, searched", 10, |window, cx, _| {
+            window.dispatch_keystroke(key("a"), cx);
+        });
+        bench.in_window(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.save_file(cx);
+            });
+        });
+        let started = Instant::now();
+        bench.cx.run_until_parked();
+        println!("  save, all of it: {:.1} ms", ms(started.elapsed()));
+        bench.in_window(|_, cx| {
+            state.update(cx, |state, cx| state.close_tab(0, cx));
+        });
+        bench.cx.run_until_parked();
+    }
+}

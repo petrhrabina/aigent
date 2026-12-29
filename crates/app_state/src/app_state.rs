@@ -8,6 +8,7 @@ mod code;
 mod conversation;
 mod data;
 mod files;
+mod languages;
 mod layout;
 mod loading;
 mod workspaces;
@@ -63,6 +64,8 @@ pub struct AppState {
     /// The partial failures of lists that the user has already seen.
     known_problems: HashSet<String>,
     known_diagnostics: KnownDiagnostics,
+    /// The grammars on their way, by the name in the kit.
+    grammars: HashMap<&'static str, Task<()>>,
     /// Waiting for saves before files are closed.
     leaving: Option<Task<()>>,
     /// A move back or forward is under way, so the change of the place is not kept in the history.
@@ -126,6 +129,7 @@ impl AppState {
             threads_ticker: None,
             known_problems: HashSet::new(),
             known_diagnostics: KnownDiagnostics::default(),
+            grammars: HashMap::new(),
             leaving: None,
             is_travelling: false,
             kept_layout: layout,

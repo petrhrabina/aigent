@@ -1,14 +1,15 @@
 //! The status bar: on the left the switch of the bottom panel, the branch and the errors, in the
-//! middle the tabs of threads and the button of a new one, on the right the cursor and the language
-//! of the open file.
+//! middle the tabs of threads and the button of a new one, on the right the cursor, the indent,
+//! the line ending and the language of the open file.
 
 use app_state::{AppState, Slot, TabKind};
+use document::LineEnding;
 use domain::{Feature, Thread, ThreadStatus};
 use file_view::FileStatus;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
-    ActiveTheme, Icon, Selectable, Sizable,
+    ActiveTheme, Disableable, Icon, Selectable, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
     menu::{DropdownMenu, PopupMenuItem},
@@ -19,6 +20,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use language::{LANGUAGES, Language};
 use ui::branch_name;
 
 use crate::Workbench;
@@ -65,8 +67,13 @@ impl Workbench {
             })
             .map(|bar| match (file, data.active_tab().map(|tab| tab.kind)) {
                 (Some(file), Some(TabKind::File)) => bar
-                    .right(format!("Ln {}, Col {}", file.line, file.column))
-                    .right(file.language),
+                    .right(words(
+                        "cursor",
+                        format!("Ln {}, Col {}", file.line, file.column),
+                    ))
+                    .right(words("indent", file.indent.clone()))
+                    .right(line_ending(&file, &self.state))
+                    .right(language_of(&file, &self.state)),
                 (_, Some(TabKind::Diff)) => bar.right("Diff vs. HEAD"),
                 // A page has neither a cursor nor a language.
                 _ => bar,
@@ -138,6 +145,60 @@ impl Workbench {
                     }),
             )
     }
+}
+
+/// A plain text of the bar, which a screen reader finds too.
+fn words(id: &'static str, text: String) -> impl IntoElement {
+    let label = text.clone();
+    let place = div().id(id).test_support().role(Role::Label);
+    place.aria_label(label).child(text)
+}
+
+/// How the lines of the open file end, and a menu that changes it.
+fn line_ending(file: &FileStatus, state: &Entity<AppState>) -> impl IntoElement {
+    let name = |ending| match ending {
+        LineEnding::Lf => "LF",
+        LineEnding::Crlf => "CRLF",
+        LineEnding::Mixed => "LF and CRLF",
+    };
+    let (now, state) = (file.ending, state.clone());
+    Button::new("line-ending")
+        .ghost()
+        .xsmall()
+        .label(name(now))
+        .disabled(file.is_read_only)
+        .tooltip("Change how the lines of the file end")
+        .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+            let endings = [LineEnding::Lf, LineEnding::Crlf];
+            endings.into_iter().fold(menu, |menu, ending| {
+                let state = state.clone();
+                let item = PopupMenuItem::new(name(ending)).checked(ending == now);
+                menu.item(item.on_click(move |_, _, cx| {
+                    state.update(cx, |it, cx| it.set_line_ending(ending, cx));
+                }))
+            })
+        })
+}
+
+/// The language of the open file, and a menu with all of them.
+fn language_of(file: &FileStatus, state: &Entity<AppState>) -> impl IntoElement {
+    let (now, state) = (file.language, state.clone());
+    Button::new("language")
+        .ghost()
+        .xsmall()
+        .label(now.name)
+        .tooltip("Choose the language of the file")
+        .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+            let all = std::iter::once(Language::PLAIN).chain(LANGUAGES);
+            all.fold(menu.scrollable(true), |menu, language| {
+                let state = state.clone();
+                let item = PopupMenuItem::new(language.name);
+                let item = item.checked(language == now);
+                menu.item(item.on_click(move |_, _, cx| {
+                    state.update(cx, |it, cx| it.set_language(language, cx));
+                }))
+            })
+        })
 }
 
 /// The tab of a thread. Its state is seen without reading: a spinner at work, on the bottom edge
