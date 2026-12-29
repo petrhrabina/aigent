@@ -52,7 +52,7 @@ tasks:
     desc: Zmenší target/, když přerostl limit nebo dochází místo na disku
     summary: |
       Smaže naše crates a nechá přeložené knihovny. Složky mimo běžnou práci (debug, vydání, měření)
-      smaže po třech dnech bez použití. Pouští se sama před testy při sloučení, limit je ve skriptu.
+      smaže po třech dnech bez použití. Pouští se sama před testy každého commitu, limit je ve skriptu.
     cmd: sh .githooks/scripts/one-build.sh sh .githooks/scripts/sweep-build.sh
 
   clean:

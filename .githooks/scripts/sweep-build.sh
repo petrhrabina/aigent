@@ -11,8 +11,8 @@
 # Run it by one-build.sh, so that nothing is deleted under a build.
 set -eu
 
-# In GB. A clean build of `checks` has 14.
-LIMIT=50
+# In GB. A clean build of `checks` has 14, and each new dependency adds another set of test programs.
+LIMIT=25
 # With less space than this on the disk it cleans whatever the size is.
 FREE=40
 

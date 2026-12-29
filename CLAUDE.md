@@ -67,7 +67,7 @@
 - Nejvýš 2 agenti na pozadí naráz, každý ve vlastním worktree na vlastní větvi. Worktree zakládá jen nástroj `Agent` s `isolation: "worktree"` (nebo `EnterWorktree`), `git worktree add` je zakázaný. Agent hned na začátku větev přejmenuje a posadí na hlavní: `git branch -m <větev> && git reset --hard main`. Limit hlídá `.claude/hooks/limit-worktrees.ts`.
 - Agent před commitem nic nepouští: žádný překlad, testy, clippy ani náhledy. Napíše kód i testy a jeho cílem je commit, ten ověří hook. Teprve když commit neprojde, opraví vše, co hook vypsal, a každou spadlou věc si ověří zvlášť (klidně jich je víc). Commit zopakuje, až projdou všechny, a ten znovu ověří vše potřebné. Že test chybu opravdu chytá, náhledy okna a měření rychlosti ověřuje hlavní session.
 - Překlad běží vždy jen jeden pro všechny složky, hook si zámek bere sám. Kdo pouští něco ručně, použije `sh .githooks/scripts/one-build.sh <příkaz>`.
-- `target/` se zmenšuje samo při sloučení nebo když dochází místo na disku, ručně `task repo:sweep`.
+- `target/` se zmenšuje samo před commitem, když přeroste 25 GB, nebo když dochází místo na disku, ručně `task repo:sweep`.
 - Zadání obsahuje jen to, co agent potřebuje: místo „přečti celý plán“ jmenuje konkrétní části a soubory. Agent nedostává historii rozhovoru.
 - Hlavní session před sloučením projde diff agenta a případné chyby mu vrátí.
 

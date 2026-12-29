@@ -29,10 +29,8 @@ without_git_env() {
     )
 }
 
-if [ -e "$(git rev-parse --git-path MERGE_HEAD)" ]; then
-    # Before the tests: they build again what the next work needs.
-    without_git_env sh .githooks/scripts/one-build.sh sh .githooks/scripts/sweep-build.sh
-fi
+# Before the tests: they build again what the next work needs. In a worktree too, each has its own target/.
+without_git_env sh .githooks/scripts/one-build.sh sh .githooks/scripts/sweep-build.sh
 if ! without_git_env sh .githooks/scripts/one-build.sh task checks:commit; then
     cat >&2 <<'END'
 pre-commit: fix all that is above, then run only what has failed until it passes, and commit after that:
