@@ -40,6 +40,8 @@ jobs:
 
       - name: Spell Check Repo
         uses: crate-ci/typos@02ea592e44b3a53c302f697cddca7641cd051c3d
+        with:
+          config: .config/typos.toml
 
       - name: Install Task
         uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
