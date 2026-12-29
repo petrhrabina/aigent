@@ -44,6 +44,11 @@ pub struct Model {
     pub description: String,
     /// The efforts it knows, the names are those of [`Effort`](crate::Effort).
     pub supported_effort_levels: Vec<String>,
+    /// Whether [`PermissionMode::Auto`](crate::PermissionMode::Auto) works with it.
+    pub supports_auto_mode: bool,
+    /// The full name that [`value`](Self::value) stands for. Claude Code does not know it for a model that
+    /// is not among its own.
+    pub resolved_model: Option<String>,
 }
 
 /// A subagent Claude can start.

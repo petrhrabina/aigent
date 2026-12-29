@@ -123,6 +123,7 @@ while let Some(event) = events.next().await {
 - Otázky Clauda (`AskUserQuestion`) přijdou také jako `Permission`. Odpověz přes `allow_with` vstupem doplněným o objekt `answers`: otázka → odpověď.
 - S volbou `asks_input` přijdou formuláře a odkazy MCP serverů jako `Elicitation`. Odpoví se `accept(vyplněná data)`, `open()` u odkazu nebo `decline()`. Zahozené znamená zrušeno.
 - `session.cancel(id)` vezme zpět zprávu, kterou Claude ještě nezačal číst. Id vrací `send`.
+- `session.context_usage()` říká, jak plný je kontext a co ho bere, z poslední odpovědi a odhadu. API se neptá.
 - `session.limits()` čte limity účtu, změny chodí jako `Message::RateLimit`.
 - `session.follow_task(id)` posílá konec výstupu příkazu na pozadí (posledních 8 KiB) pokaždé, když přibude. Zahoď ho po zprávě `task_notification`.
 - Neznámá zpráva přijde celá jako `Message::Other` a neznámá pole jsou v `other`, novější Claude Code tedy nic nerozbije.

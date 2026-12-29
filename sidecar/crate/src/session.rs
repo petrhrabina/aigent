@@ -357,9 +357,11 @@ impl Session {
         self.call("cancelAsyncMessage", json!([message])).await
     }
 
-    /// How full the context is.
+    /// How full the context is, from the last answer and an estimate of its parts. An exact count of
+    /// each part would ask the API.
     pub async fn context_usage(&self) -> Result<ContextUsage> {
-        self.call("getContextUsage", json!([])).await
+        self.call("getContextUsage", json!([{ "detail": "summary" }]))
+            .await
     }
 
     /// The MCP servers of the session.
