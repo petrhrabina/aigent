@@ -626,10 +626,10 @@ Chování: `git show floem-final:crates/agent_ui/src/…` a `docs/agent-panel.md
 
 **Kroky**
 
-1. `backend` používá crate `claude-agent`: `Claude::start`, `open`, `conversations`. Claude Code
+1. (*hotovo*) `backend` používá crate `claude-agent`: `Claude::start`, `open`, `conversations`. Claude Code
    si crate najde sám, jinou cestu dá `settings.toml`.
-2. **P2:** jeden thread v okně: zpráva, stream odpovědi, dotaz na povolení.
-3. Jeden `Claude` na účet, start prvním použitím, nový start po pádu, ukončení s aplikací.
+2. **P2** (*vyšel*)**:** jeden thread v okně: zpráva, stream odpovědi, dotaz na povolení.
+3. (*hotovo*) Jeden `Claude` na účet, start prvním použitím, nový start po pádu, ukončení s aplikací.
    Rozhovor se otevírá hned s panelem threadu, ne až s první zprávou (doporučení z README:
    Claude Code startuje 0,1 až 0,5 s).
 4. Převod zpráv (`claude_agent::Message`) na položky přepisu (text, úvaha, volání nástroje
@@ -637,16 +637,16 @@ Chování: `git show floem-final:crates/agent_ui/src/…` a `docs/agent-panel.md
    v `tests/samples/*.jsonl`.
 5. **P7** (*vyšel*)**:** přepis nad `TextView`, každá položka vlastní entita, seznam virtualizovaný, stream
    sbíraný do jednoho překreslení za 30 ms. Mermaid a matematika jako pluginy `TextView`.
-6. Thready workspace jako záložky ve status baru (`conversations().list`), historie bez
+6. (*hotovo*) Thready workspace jako záložky ve status baru (`conversations().list`), historie bez
    spuštění Claude (`conversations().messages`), nový thread, zpráva, zastavení (`interrupt`).
    Paleta v režimu `@`.
-7. Povolení (`allow`, `allow_always`, `deny`) a otázky Clauda (`allow_with` s odpověďmi).
+7. (*hotovo `allow` a `deny`*) Povolení (`allow`, `allow_always`, `deny`) a otázky Clauda (`allow_with` s odpověďmi).
 8. Model, effort a režim povolení (`set_model`, `set_effort`, `set_permission_mode`). Zaplnění
    kontextu (`context_usage`).
 9. Zpráva poslaná během tahu jde do fronty, jak to ukazuje PoC.
-10. Přejmenování a archivace přes `conversations` (`rename`, `archive`, `unarchive`).
+10. (*hotovo, projekt přijde ve fázi 7*) Přejmenování a archivace přes `conversations` (`rename`, `archive`, `unarchive`).
     `thread_meta`: projekt, nepřečteno, koncept zprávy.
-11. Stav threadu (pracuje, čeká, selhal, dokončil nepřečteně) odvoď ze zpráv a ukaž na záložce.
+11. (*hotovo*) Stav threadu (pracuje, čeká, selhal, dokončil nepřečteně) odvoď ze zpráv a ukaž na záložce.
 
 **Nedělá se:** obrázky, zmínky souborů s našeptáváním, vrácení ke starší zprávě, větvení
 rozhovoru, kvóta, víc účtů naráz.

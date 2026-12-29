@@ -1,7 +1,7 @@
 # Aigent
 
 - Editor kódu s terminálem v Rustu, fork [lapce/lapce](https://github.com/lapce/lapce) (Apache 2.0).
-- Okno se přepisuje z Floemu na gpui-kit podle [docs/plan.md](docs/plan.md). Okno běží nad skutečnými workspaces, zatím umí upravit a uložit jejich soubory a stav gitu, zbytek přibývá po fázích. Starý kód i jeho dokumentace jsou v tagu `floem-final`: `git show floem-final:crates/…`.
+- Okno se přepisuje z Floemu na gpui-kit podle [docs/plan.md](docs/plan.md). Okno běží nad skutečnými workspaces, zatím umí upravit a uložit jejich soubory, stav gitu a rozhovor s Claudem, zbytek přibývá po fázích. Starý kód i jeho dokumentace jsou v tagu `floem-final`: `git show floem-final:crates/…`.
 - Kód je v `crates/`. Mapa crates a pravidla závislostí: [docs/crates.md](docs/crates.md).
 - `sidecar/` je crate `claude-agent` nad Claude Agent SDK, uvnitř s malým programem v TypeScriptu: [sidecar/README.md](sidecar/README.md). Bez `sidecar/dist` se workspace nepřeloží: úlohy Tasku si ho vyrobí samy, před samotným `cargo` pusť `task sidecar:build`. Placené `sidecar:e2e`, `sidecar:chat` a `sidecar:workflow` pouští jen uživatel.
 - Výchozí nastavení a klávesy jsou v `defaults/`.
@@ -35,6 +35,7 @@
 - **Střed** má jeden pruh záložek, první je vždy stránka a zavřít nejde. Thread není stránka: je v panelu vpravo a jeho záložka ve status baru.
 - **Otevřený soubor** je `Document` (crate `document`) a žije tak dlouho jako jeho záložka. Sám ví, co je neuložené a co je jinak na disku. Views čtou `DocumentState` z `AppState::file_of`, tlačítka volají akce v `app_state/src/files.rs`.
 - **Co zavírá soubory** (záložka, přepnutí nebo odebrání workspace, worktree, okno), jde přes `AppState::leave`. Ten se napřed zeptá na neuložené. Jinou cestou se záložka souboru ani okno zavřít nesmí.
+- **Thread** je rozhovor Claude Code a má jeho id. Seznam a historie se čtou ze souborů bez spuštění Clauda, session se otevře s panelem a po 5 minutách bez práce se zavře, když na ni nikdo nekouká. Stav a změny chodí událostmi `ThreadListed` a `ThreadChanged`, na nic se nedotazuje. Co ztratí práci, když Claude skončí, říká `AppState::busy_threads`. Text zprávy ani jméno threadu nepatří do logu.
 - **Kořen** (`root`) je worktree nebo hlavní složka, nad kterou pracují nástroje, a následuje otevřený thread. Záložka souboru si drží vlastní `cwd`.
 - **Kit:** GPUI jen přes `gpui_kit::*`, žádný jiný crate nad GPUI. Dokumentace kitu není přesná, platí zdrojáky v `~/.cargo/registry/src/*/gpui-component-1.2.0`. Z kódu Zedu nic nekopíruj, je pod GPL.
 - **Co má přežít restart** (místo okna, panely, poslední workspace), patří do `Layout` (`app_state/src/layout.rs`), uloží se samo.
