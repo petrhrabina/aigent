@@ -5,3 +5,8 @@
 fail-fast = false
 # A test that takes this long is named; after four times that it is stopped.
 slow-timeout = { period = "30s", terminate-after = 4 }
+
+# With many inputs these run for minutes, see `task checks:full`.
+[[profile.default.overrides]]
+filter = 'test(/properties::/)'
+slow-timeout = { period = "120s", terminate-after = 10 }

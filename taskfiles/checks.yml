@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=https://taskfile.dev/schema.json
-# Kontroly podle okamžiku: checks:commit, checks:merge, checks:phase a checks:build. Popis je v docs/testing.md.
+# Kontroly podle okamžiku: checks:commit, checks:merge, checks:full a checks:build. Popis je v docs/testing.md.
 # Jedna samostatně: task checks:lint
 
 version: '3'
@@ -22,13 +22,14 @@ tasks:
   merge:
     desc: 'Před sloučením do main jen to nejnutnější: testy'
     summary: |
-      Pouští ji git hook před sloučením větve do main, nad už sloučeným kódem.
-      Všechno ostatní je až v checks:phase.
+      Pouští ji git hook před sloučením větve do main, nad už sloučeným kódem. Kdo commituje rovnou do main,
+      pustí ji sám, než práci odevzdá. Všechno ostatní je až v checks:full.
     cmd: { task: ':test:unit' }
 
-  phase:
-    desc: 'Na konci fáze z docs/plan.md: všechny kontroly zdarma, opraví, co umí'
+  full:
+    desc: 'Po větším celku: všechny kontroly zdarma i s dlouhými náhodnými testy, opraví, co umí'
     summary: |
+      Trvá asi čtvrt hodiny. Kdy se pouští, říká docs/testing.md.
       Mění soubory: formát, to, co umí opravit clippy, a zkrátí seznam starých nálezů.
     cmds:
       - task: fmt
@@ -44,17 +45,18 @@ tasks:
       - task: :test:unit
       - task: :test:doc
       - task: :test:property
+        vars: { CASES: 100000 }
       - task: :sidecar:checks:merge
 
   build:
-    desc: 'Před vydáním: vše z checks:phase a k tomu nejdražší kontroly'
+    desc: 'Před vydáním: vše z checks:full a k tomu nejdražší kontroly'
     summary: |
       Pouští ji člověk, ne agent.
       Mutace berou změny od posledního vydání: task checks:build BASE=<tag nebo commit>
     requires:
       vars: [BASE]
     cmds:
-      - task: phase
+      - task: full
       - task: audit
       - task: :test:coverage
       - task: :test:miri

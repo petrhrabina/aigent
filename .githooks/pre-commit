@@ -1,6 +1,6 @@
 #!/bin/sh
 # Before a commit: formats the code, takes that into the commit and checks that it compiles. See
-# `task checks:commit`; the tests run before a merge, all other checks at the end of a phase.
+# `task checks:commit`; the tests run before a merge, all other checks by `task checks:full`.
 #
 # A merge into main that ended in a conflict, or a squashed one, is committed by hand and passes
 # by pre-merge-commit, so its checks run here.

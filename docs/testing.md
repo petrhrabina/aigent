@@ -6,7 +6,7 @@ Kontroly se dělí podle okamžiku, kdy se pouští. Každá skupina je jeden p�
 | --- | --- | --- |
 | `task checks:commit`, krátce `task checks` | před commitem | git hook `pre-commit` |
 | `task checks:merge` | před sloučením větve do `main` | git hook `pre-merge-commit`, nad sloučeným kódem |
-| `task checks:phase` | na konci fáze z [plan.md](plan.md) | ten, kdo fázi uzavírá |
+| `task checks:full` | po větším celku práce, ne po každé změně | ten, kdo práci řídí |
 | `task checks:build` | před vydáním | člověk, agent jen na jeho výslovný pokyn |
 
 Chybějící nástroje doinstaluje `task repo:setup:tools`.
@@ -22,9 +22,9 @@ Jen to nejnutnější, aby práce nečekala.
 | před commitem | `checks:check` | jestli jde vše přeložit |
 | před sloučením | `test:unit` | logiku funkcí a crates, celé okno nad vymyšlenými daty, i testy `properties` s méně vstupy a testy `claude-agent` |
 
-## Na konci fáze
+## Po větším celku
 
-Všechno, co nic nestojí. Opraví, co umí, a zbytek vypíše. Fáze je hotová, až to projde na `main`.
+`task checks:full`: všechno, co nic nestojí. Opraví, co umí, a zbytek vypíše. V přepisu podle [plan.md](plan.md) běží dvakrát: po fázi 7 a na konci. Mezi tím se dlouhé náhodné testy nepouští.
 
 | Úloha | Co kontroluje |
 | --- | --- |
@@ -37,7 +37,7 @@ Všechno, co nic nestojí. Opraví, co umí, a zbytek vypíše. Fáze je hotová
 | `sidecar:checks:commit` | typy a testy TypeScriptu v `sidecar/` s pokrytím aspoň 90 % každého souboru, přísnější lint crate `claude-agent` |
 | `test:unit` | totéž, co před sloučením |
 | `test:doc` | příklady kódu v komentářích |
-| `test:property` | co má platit vždy, na tisících náhodných vstupů |
+| `test:property` | co má platit vždy, na 100 tisících náhodných vstupů, drahé testy na 5 tisících |
 | `sidecar:checks:merge` | testy protokolu proti sestavenému sidecaru, pokrytí crate `claude-agent` aspoň 97 % řádků |
 
 Testy okna běží v `test:unit`, viz níže. Testy starého okna jsou v tagu `floem-final` jako seznam scénářů (`git show floem-final:crates/lapce/tests/app/tests.rs`).

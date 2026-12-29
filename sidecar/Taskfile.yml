@@ -45,11 +45,11 @@ tasks:
       - task: checks:merge
 
   checks:commit:
-    desc: 'ZADARMO: první polovina pro checks:phase: typy a testy TypeScriptu, lint crate'
+    desc: 'ZADARMO: první polovina pro checks:full: typy a testy TypeScriptu, lint crate'
     deps: [checks:ts, checks:clippy]
 
   checks:merge:
-    desc: 'ZADARMO: druhá polovina pro checks:phase: testy proti sestavenému sidecaru a pokrytí crate'
+    desc: 'ZADARMO: druhá polovina pro checks:full: testy proti sestavenému sidecaru a pokrytí crate'
     cmds:
       - task: checks:built
       - task: checks:coverage
