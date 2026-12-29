@@ -1,5 +1,8 @@
-//! The whole window over the mock world. Each test fails when an error was written that it did not
-//! expect.
+//! The whole window over the mock world, and in `real` over real folders. Each test fails when an
+//! error was written that it did not expect.
+
+#[path = "ui/real.rs"]
+mod real;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -7,7 +10,8 @@ use std::time::Duration;
 use app_state::{AppState, Panel, TabKind, View};
 use diagnostics::{Capture, capture};
 use domain::{
-    Mode, Page, PageScope, Place, SearchQuery, ThreadId, ThreadStatus, WorkflowId,
+    Backend, Mode, Page, PageScope, Place, SearchQuery, ThreadId, ThreadStatus,
+    WorkflowId,
 };
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
@@ -19,16 +23,31 @@ use workbench::actions::{
     CloseTab, OpenCommands, OpenPalette, ShowSearch, ToggleBottom,
 };
 
-struct Test {
+struct Test<B = MockBackend> {
     capture: Capture,
-    backend: Arc<MockBackend>,
+    backend: Arc<B>,
     state: Entity<AppState>,
     window: AnyWindowHandle,
 }
 
 fn open(name: &str, workspace: usize, cx: &mut TestAppContext) -> Test {
-    let capture = capture(name);
     let backend = Arc::new(MockBackend::new(Duration::ZERO));
+    let test = open_over(capture(name), backend, cx);
+    if workspace > 0 {
+        test.act(cx, |state, cx| {
+            let workspace = state.workspaces.items()[workspace].clone();
+            state.select_workspace(workspace, cx);
+        });
+    }
+    test
+}
+
+/// The window over any backend, with its first workspace.
+fn open_over<B: Backend + 'static>(
+    capture: Capture,
+    backend: Arc<B>,
+    cx: &mut TestAppContext,
+) -> Test<B> {
     let diagnostics = capture.diagnostics.clone();
     cx.update(gpui_kit::init);
     cx.update(workbench::init);
@@ -48,17 +67,11 @@ fn open(name: &str, workspace: usize, cx: &mut TestAppContext) -> Test {
         state,
         window,
     };
-    if workspace > 0 {
-        test.act(cx, |state, cx| {
-            let workspace = state.workspaces.items()[workspace].clone();
-            state.select_workspace(workspace, cx);
-        });
-    }
     test.draw(cx);
     test
 }
 
-impl Test {
+impl<B> Test<B> {
     fn act(
         &self,
         cx: &mut TestAppContext,
@@ -103,13 +116,6 @@ impl Test {
         self.draw(cx);
     }
 
-    /// Moves the time so that Claude gets to its next question or to the end.
-    fn pass(&self, cx: &mut TestAppContext) {
-        self.backend.skip(Duration::from_secs(60));
-        cx.executor().advance_clock(Duration::from_millis(100));
-        self.draw(cx);
-    }
-
     fn read<T>(&self, cx: &TestAppContext, read: impl FnOnce(&AppState) -> T) -> T {
         cx.read(|cx| read(self.state.read(cx)))
     }
@@ -145,6 +151,15 @@ impl Test {
             let thread = threads.find(|it| it.title.contains(title));
             thread.unwrap().id.clone()
         })
+    }
+}
+
+impl Test {
+    /// Moves the time so that Claude gets to its next question or to the end.
+    fn pass(&self, cx: &mut TestAppContext) {
+        self.backend.skip(Duration::from_secs(60));
+        cx.executor().advance_clock(Duration::from_millis(100));
+        self.draw(cx);
     }
 }
 

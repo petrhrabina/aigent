@@ -29,7 +29,11 @@ ui            = { workspace = true }
 workflow_view = { workspace = true }
 
 [dev-dependencies]
+git2     = { workspace = true }
 gpui-kit = { workspace = true, features = ["test-support"] }
+tempfile = { workspace = true }
 
+backend      = { workspace = true }
 diagnostics  = { workspace = true }
 mock_backend = { workspace = true }
+paths        = { workspace = true, features = ["test-support"] }

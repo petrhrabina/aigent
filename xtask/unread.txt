@@ -22,10 +22,8 @@ unused-export plugin_host launch
 unused-export plugin_host plugins_disabled
 unused-export plugin_host publish
 unused-export plugin_host read_message
-unused-export plugin_host set_plugins_disabled
 unused-export plugin_host stack_trace
 unused-export plugin_host volt_icon
-unused-export proxy dispatch
 unused-export proxy parse_file_line_column
 unused-export proxy register_lapce_path
 unused-export rpc CoreMessage

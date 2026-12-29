@@ -991,16 +991,23 @@ impl ProxyHandler for Dispatcher {
             ReadDiskText { path } => {
                 let path = self.current_path(path);
                 let result = disk::read(&path)
-                    .map_err(|err| err.to_string())
+                    .map_err(|err| RpcError {
+                        code: 0,
+                        message: err.to_string(),
+                    })
                     .and_then(|read| {
-                        let content = String::from_utf8(read.bytes)
-                            .map_err(|err| format!("it is not UTF-8 text: {err}"))?;
+                        let content =
+                            String::from_utf8(read.bytes).map_err(|err| {
+                                RpcError {
+                                    code: RpcError::NOT_TEXT,
+                                    message: format!("it is not UTF-8 text: {err}"),
+                                }
+                            })?;
                         Ok(ProxyResponse::DiskText {
                             content,
                             on_disk: read.stamp,
                         })
-                    })
-                    .map_err(|message| RpcError { code: 0, message });
+                    });
                 self.respond_rpc(id, result);
             }
             SaveBufferAs {

@@ -31,11 +31,12 @@ pub const BACKEND: &str = "aigent::backend";
 
 /// Our crates are written from DEBUG on, libraries from WARN on. `aigent` is the binary and the
 /// targets above.
-const OWN_CRATES: [&str; 36] = [
+const OWN_CRATES: [&str; 37] = [
     "aigent",
     "app",
     "app_state",
     "app_types",
+    "backend",
     "buffer",
     "claude_agent",
     "diagnostics",
@@ -147,27 +148,45 @@ pub fn init(folder: &Path, environment: Value) -> io::Result<Diagnostics> {
     Ok(diagnostics)
 }
 
-/// A record for one test. It captures while it lives, and only in the thread of the test.
+/// A record for one test. It captures while it lives.
 pub struct Capture {
     pub diagnostics: Diagnostics,
     folder: PathBuf,
-    _guard: tracing::subscriber::DefaultGuard,
+    /// `None` when it captures all threads, that has no end.
+    _guard: Option<tracing::subscriber::DefaultGuard>,
 }
 
+/// Captures only what the thread of the test writes.
 pub fn capture(name: &str) -> Capture {
-    let folder =
-        env::temp_dir().join(format!("aigent-{name}-{}", std::process::id()));
-    let diagnostics =
-        Diagnostics::create(&folder).expect("the test folder can be written");
-    diagnostics.journal.start(json!({ "test": name }));
-    Capture {
-        _guard: tracing::subscriber::set_default(diagnostics.subscriber()),
-        diagnostics,
-        folder,
-    }
+    let mut capture = Capture::create(name);
+    let subscriber = capture.diagnostics.subscriber();
+    capture._guard = Some(tracing::subscriber::set_default(subscriber));
+    capture
+}
+
+/// Captures what all threads of the process write, those of a real backend too. It can be called
+/// once in a process, and nextest gives each test a process of its own.
+pub fn capture_all_threads(name: &str) -> Capture {
+    let capture = Capture::create(name);
+    tracing::subscriber::set_global_default(capture.diagnostics.subscriber())
+        .expect("the test has a process of its own, as nextest runs it");
+    capture
 }
 
 impl Capture {
+    fn create(name: &str) -> Self {
+        let folder =
+            env::temp_dir().join(format!("aigent-{name}-{}", std::process::id()));
+        let diagnostics =
+            Diagnostics::create(&folder).expect("the test folder can be written");
+        diagnostics.journal.start(json!({ "test": name }));
+        Self {
+            _guard: None,
+            diagnostics,
+            folder,
+        }
+    }
+
     /// The test fails when an error was written that it did not expect. A part of the message is
     /// compared.
     pub fn expect_errors(&self, expected: &[&str]) {

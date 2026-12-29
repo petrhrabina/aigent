@@ -1,0 +1,497 @@
+//! The backend of the window over real folders. For now it has files and git, by the proxy of each
+//! folder. The rest comes by the phases of `docs/plan.md`, until then it is not offered.
+//!
+//! The calls wait for the answer of the proxy, so they belong to a background thread, as those of
+//! every [`Backend`] do.
+
+mod git;
+mod handle;
+mod notifications;
+
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use std::{fs, io};
+
+use domain::{
+    Backend, BackendError, BackendEvent, ChatOptions, Diagnostic, EventSender,
+    Feature, FileEntry, FileMatches, GitStatus, Listing, NewProject, NewRun,
+    NewThread, Page, PageScope, Profile, ProfileId, Project, ProjectId, Result, Run,
+    RunId, SearchQuery, TaskInfo, Terminal, TerminalId, Thread, ThreadDetail,
+    ThreadId, Workflow, Workspace, WorkspaceId, Worktree, WorktreeId,
+};
+use futures::channel::mpsc::UnboundedReceiver;
+use parking_lot::Mutex;
+use rpc::{
+    RpcError,
+    proxy::{PathRequest, ProxyRequest, ProxyResponse},
+};
+
+use handle::{Handle, NoAnswer};
+
+/// How long an answer of the proxy may take. A large repository on a slow disk fits into it.
+const LIMIT: Duration = Duration::from_secs(30);
+
+/// A larger file is not opened. Phase 2 measures where the editor has its limit.
+const LARGEST_FILE: u64 = 16 * 1024 * 1024;
+
+/// What the tree of files leaves out: the folders of version control and the files of systems. It
+/// is the default of the setting `files-exclude`, which phase 11 reads.
+const LEFT_OUT: [&str; 6] = [".git", ".svn", ".hg", "CVS", ".DS_Store", "Thumbs.db"];
+
+pub struct LocalBackend {
+    workspaces: Vec<Workspace>,
+    /// The proxy of each folder that was used, a main folder or a worktree.
+    proxies: Mutex<HashMap<PathBuf, Arc<Handle>>>,
+    events: EventSender,
+}
+
+impl LocalBackend {
+    /// Starts nothing yet, the proxy of a folder starts with the first call for it.
+    pub fn new(workspaces: Vec<Workspace>) -> Self {
+        // A plugin has work only once a document is opened, which phase 2 does. Until then those
+        // that are installed would start their language servers for nothing.
+        plugin_host::wasi::set_plugins_disabled();
+        Self {
+            workspaces,
+            proxies: Mutex::default(),
+            events: EventSender::default(),
+        }
+    }
+
+    /// Ends the proxy of a folder that is no longer used, such as that of a removed workspace.
+    /// Another call for the folder would start a new one.
+    pub fn close_root(&self, cwd: &Path) {
+        self.proxies.lock().remove(cwd);
+    }
+
+    /// The proxy of the folder, started when there is none.
+    fn proxy(&self, cwd: &Path) -> Result<Arc<Handle>> {
+        if let Some(running) = self.proxies.lock().get(cwd) {
+            return Ok(running.clone());
+        }
+        // A folder that is gone gets no threads. The look at a slow disk holds up no other folder.
+        let what = format!("The folder {}", cwd.display());
+        fs::read_dir(cwd).map_err(|error| cannot_read(&what, error))?;
+
+        match self.proxies.lock().entry(cwd.to_path_buf()) {
+            // Another call was faster.
+            Entry::Occupied(running) => Ok(running.get().clone()),
+            Entry::Vacant(place) => {
+                let handle = Handle::start(cwd, self.events.clone(), LIMIT);
+                let handle = handle.map_err(|error| {
+                    BackendError::failed(format!("{what} cannot be opened"), error)
+                })?;
+                tracing::debug!(cwd = %cwd.display(), "the proxy of a folder starts");
+                Ok(place.insert(Arc::new(handle)).clone())
+            }
+        }
+    }
+
+    /// Calls the proxy of the folder. One that has ended is an error of this call and is forgotten,
+    /// so that the next call, as the button Retry makes, starts a new one.
+    fn ask<T>(
+        &self,
+        cwd: &Path,
+        call: impl FnOnce(&Handle) -> std::result::Result<T, NoAnswer>,
+    ) -> Result<std::result::Result<T, NoAnswer>> {
+        let proxy = self.proxy(cwd)?;
+        let answer = call(&proxy);
+        if matches!(answer, Err(NoAnswer::Ended))
+            && let Entry::Occupied(running) =
+                self.proxies.lock().entry(cwd.to_path_buf())
+            && Arc::ptr_eq(running.get(), &proxy)
+        {
+            running.remove();
+        }
+        Ok(answer)
+    }
+}
+
+/// A read of the disk that failed.
+fn cannot_read(what: &str, error: io::Error) -> BackendError {
+    match error.kind() {
+        io::ErrorKind::NotFound => BackendError::not_found(what),
+        _ => BackendError::failed(format!("{what} cannot be read"), error),
+    }
+}
+
+/// `folder` in `cwd`. The root has an empty name, joining that would add a slash.
+fn joined(cwd: &Path, folder: &str) -> PathBuf {
+    match folder {
+        "" => cwd.to_path_buf(),
+        folder => cwd.join(folder),
+    }
+}
+
+/// The entry for a path that `ReadDir` gave.
+fn entry(folder: &str, path: &Path, is_folder: bool) -> Result<FileEntry> {
+    let name = path.file_name().and_then(|name| name.to_str());
+    let Some(name) = name else {
+        return Err(BackendError::failed(
+            format!("{} is left out, its name is no text", path.display()),
+            io::Error::from(io::ErrorKind::InvalidData),
+        ));
+    };
+    Ok(FileEntry {
+        path: match folder {
+            "" => name.to_string(),
+            folder => format!("{folder}/{name}"),
+        },
+        name: name.to_string(),
+        is_folder,
+    })
+}
+
+/// The end of the calls that are not here yet.
+fn not_offered<T>(call: &str) -> Result<T> {
+    Err(BackendError::not_offered(call))
+}
+
+impl Backend for LocalBackend {
+    fn name(&self) -> &'static str {
+        "local"
+    }
+
+    fn offers(&self, feature: Feature) -> bool {
+        matches!(feature, Feature::Files | Feature::Git)
+    }
+
+    fn events(&self) -> UnboundedReceiver<BackendEvent> {
+        self.events.subscribe()
+    }
+
+    fn workspaces(&self) -> Result<Listing<Workspace>> {
+        Ok(self.workspaces.clone().into())
+    }
+
+    fn files(&self, cwd: &Path, folder: &str) -> Result<Listing<FileEntry>> {
+        let path = joined(cwd, folder);
+        let request = ProxyRequest::ReadDir {
+            path: PathRequest::Path(path.clone()),
+        };
+        let what = format!("The folder {}", path.display());
+        let items = match self.ask(cwd, |proxy| proxy.request(request))? {
+            Ok(ProxyResponse::ReadDirResponse { items, .. }) => items,
+            Ok(_) => return Err(no_answer(&what, NoAnswer::Unexpected)),
+            Err(NoAnswer::Refused(_)) if !path.exists() => {
+                return Err(BackendError::not_found(what));
+            }
+            Err(error) => return Err(no_answer(&what, error)),
+        };
+
+        let mut listing = Listing::default();
+        for item in items {
+            let name = item.path.file_name().unwrap_or_default();
+            if LEFT_OUT.iter().any(|left_out| name == *left_out) {
+                continue;
+            }
+            match entry(folder, &item.path, item.is_dir) {
+                Ok(entry) => listing.items.push(entry),
+                Err(error) => listing.problems.push(error),
+            }
+        }
+        Ok(listing)
+    }
+
+    fn file_text(&self, cwd: &Path, path: &str) -> Result<String> {
+        let file = cwd.join(path);
+        let metadata = fs::metadata(&file)
+            .map_err(|error| cannot_read(&format!("The file {path}"), error))?;
+        // A device or a pipe has no end.
+        if !metadata.is_file() {
+            return Err(BackendError::refused(format!("{path} is not a file")));
+        }
+        if metadata.len() > LARGEST_FILE {
+            return Err(BackendError::refused(format!(
+                "{path} is too big to open, it has {} MB and the limit is {} MB",
+                metadata.len().div_ceil(1024 * 1024),
+                LARGEST_FILE / (1024 * 1024),
+            )));
+        }
+
+        let what = format!("The file {path}");
+        let request = ProxyRequest::ReadDiskText { path: file };
+        match self.ask(cwd, |proxy| proxy.request(request))? {
+            Ok(ProxyResponse::DiskText { content, .. }) => Ok(content),
+            Ok(_) => Err(no_answer(&what, NoAnswer::Unexpected)),
+            Err(NoAnswer::Refused(error)) if error.code == RpcError::NOT_TEXT => {
+                Err(BackendError::refused(format!("{path} is not a text file")))
+            }
+            Err(error) => Err(no_answer(&what, error)),
+        }
+    }
+
+    fn git_status(&self, cwd: &Path) -> Result<GitStatus> {
+        // It starts for a folder without a repository too, one can come to be there.
+        self.proxy(cwd)?;
+        if !git::is_in_repository(cwd)? {
+            return Ok(GitStatus::default());
+        }
+        match self.ask(cwd, Handle::git)? {
+            Ok(known) => Ok(git::status(cwd, &known)),
+            Err(error) => Err(BackendError::failed(
+                format!("The changes in {} are not known", cwd.display()),
+                error,
+            )),
+        }
+    }
+
+    fn profiles(&self) -> Result<Listing<Profile>> {
+        not_offered("profiles")
+    }
+
+    fn projects(&self, _: &WorkspaceId) -> Result<Listing<Project>> {
+        not_offered("projects")
+    }
+
+    fn create_project(&self, _: &NewProject) -> Result<Project> {
+        not_offered("create project")
+    }
+
+    fn rename_project(&self, _: &ProjectId, _: &str) -> Result<()> {
+        not_offered("rename project")
+    }
+
+    fn set_project_archived(&self, _: &ProjectId, _: bool) -> Result<()> {
+        not_offered("archive project")
+    }
+
+    fn worktrees(&self, _: &WorkspaceId) -> Result<Listing<Worktree>> {
+        not_offered("worktrees")
+    }
+
+    fn add_worktree(&self, _: &ProjectId, _: &str) -> Result<Worktree> {
+        not_offered("add worktree")
+    }
+
+    fn remove_worktree(&self, _: &WorktreeId) -> Result<()> {
+        not_offered("remove worktree")
+    }
+
+    fn threads(&self, _: &WorkspaceId, _: &ProfileId) -> Result<Listing<Thread>> {
+        not_offered("threads")
+    }
+
+    fn thread(&self, _: &ThreadId) -> Result<ThreadDetail> {
+        not_offered("thread")
+    }
+
+    fn create_thread(&self, _: &NewThread) -> Result<Thread> {
+        not_offered("create thread")
+    }
+
+    fn worktree_thread(&self, _: &WorktreeId, _: &ProfileId) -> Result<Thread> {
+        not_offered("thread of a worktree")
+    }
+
+    fn set_thread_archived(&self, _: &ThreadId, _: bool) -> Result<()> {
+        not_offered("archive thread")
+    }
+
+    fn assign_thread(&self, _: &ThreadId, _: Option<&ProjectId>) -> Result<()> {
+        not_offered("move thread")
+    }
+
+    fn send_message(&self, _: &ThreadId, _: &str) -> Result<()> {
+        not_offered("send message")
+    }
+
+    fn stop_thread(&self, _: &ThreadId) -> Result<()> {
+        not_offered("stop thread")
+    }
+
+    fn answer_permission(&self, _: &ThreadId, _: bool) -> Result<()> {
+        not_offered("answer permission")
+    }
+
+    fn set_chat_options(&self, _: &ThreadId, _: ChatOptions) -> Result<()> {
+        not_offered("change options of a thread")
+    }
+
+    fn take_queued(&self, _: &ThreadId, _: usize) -> Result<String> {
+        not_offered("edit queued message")
+    }
+
+    fn pages(&self, _: &PageScope, _: &str) -> Result<Listing<Page>> {
+        not_offered("pages")
+    }
+
+    fn search_pages(&self, _: &PageScope, _: &str) -> Result<Listing<Page>> {
+        not_offered("search pages")
+    }
+
+    fn page(&self, _: &PageScope, _: &str) -> Result<String> {
+        not_offered("page")
+    }
+
+    fn workflows(&self, _: &WorkspaceId) -> Result<Listing<Arc<Workflow>>> {
+        not_offered("workflows")
+    }
+
+    fn runs(&self, _: &WorkspaceId) -> Result<Listing<Run>> {
+        not_offered("runs")
+    }
+
+    fn start_run(&self, _: &NewRun) -> Result<RunId> {
+        not_offered("start run")
+    }
+
+    fn stop_run(&self, _: &RunId) -> Result<()> {
+        not_offered("stop run")
+    }
+
+    fn archive_run(&self, _: &RunId) -> Result<()> {
+        not_offered("archive run")
+    }
+
+    fn search_files(&self, _: &Path, _: &str) -> Result<Listing<FileEntry>> {
+        not_offered("search files")
+    }
+
+    fn search_text(
+        &self,
+        _: &Path,
+        _: &SearchQuery,
+    ) -> Result<Listing<FileMatches>> {
+        not_offered("search in files")
+    }
+
+    fn diff(&self, _: &Path, _: &str) -> Result<String> {
+        not_offered("diff")
+    }
+
+    fn set_staged(&self, _: &Path, _: &str, _: bool) -> Result<()> {
+        not_offered("stage")
+    }
+
+    fn commit(&self, _: &Path, _: &str) -> Result<()> {
+        not_offered("commit")
+    }
+
+    fn tasks(&self, _: &Path) -> Result<Listing<TaskInfo>> {
+        not_offered("tasks")
+    }
+
+    fn diagnostics(&self, _: &Path) -> Result<Listing<Diagnostic>> {
+        not_offered("diagnostics")
+    }
+
+    fn terminals(&self, _: &WorkspaceId) -> Result<Listing<Terminal>> {
+        not_offered("terminals")
+    }
+
+    fn open_terminal(
+        &self,
+        _: &WorkspaceId,
+        _: &Path,
+        _: Option<&str>,
+    ) -> Result<TerminalId> {
+        not_offered("open terminal")
+    }
+
+    fn close_terminal(&self, _: &TerminalId) -> Result<()> {
+        not_offered("close terminal")
+    }
+
+    fn write_terminal(&self, _: &TerminalId, _: &str) -> Result<()> {
+        not_offered("write to terminal")
+    }
+}
+
+/// The error for the user, with that of the proxy as its cause.
+fn no_answer(what: &str, error: NoAnswer) -> BackendError {
+    BackendError::failed(format!("{what} cannot be read"), error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whether the threads of the proxy end, which they do only when nobody holds it.
+    fn ends(handle: Arc<Handle>) -> bool {
+        let ended = handle.ended();
+        drop(handle);
+        ended.recv_timeout(Duration::from_secs(20)).unwrap_err()
+            == crossbeam_channel::RecvTimeoutError::Disconnected
+    }
+
+    #[test]
+    fn a_proxy_runs_from_the_first_use_of_its_folder_until_it_is_closed() {
+        let folder = tempfile::tempdir().unwrap();
+        paths::Directory::set_home(folder.path().join("home")).unwrap();
+        let [a, b] = ["a", "b"].map(|name| folder.path().join(name));
+        fs::create_dir(&a).unwrap();
+        fs::create_dir(&b).unwrap();
+        let workspace = |cwd: &PathBuf| Workspace {
+            id: WorkspaceId::new("w"),
+            name: "w".into(),
+            label: "w".into(),
+            cwd: cwd.clone(),
+        };
+        let backend = LocalBackend::new(vec![workspace(&a), workspace(&b)]);
+        let running = || {
+            let mut folders: Vec<_> =
+                backend.proxies.lock().keys().cloned().collect();
+            folders.sort();
+            folders
+        };
+
+        assert_eq!(backend.workspaces().unwrap().items.len(), 2);
+        backend.files(&folder.path().join("gone"), "").unwrap_err();
+        assert!(running().is_empty(), "nothing was used yet");
+        backend.files(&a, "").unwrap();
+        backend.git_status(&a).unwrap();
+        assert_eq!(running(), std::slice::from_ref(&a));
+        backend.file_text(&b, "none.txt").unwrap_err();
+        assert_eq!(running(), std::slice::from_ref(&a), "no file, no proxy");
+        backend.files(&b, "").unwrap();
+        assert_eq!(running(), [a.clone(), b.clone()]);
+
+        let (of_a, of_b) = (backend.proxy(&a).unwrap(), backend.proxy(&b).unwrap());
+        backend.close_root(&a);
+        assert_eq!(running(), [b]);
+        assert!(ends(of_a));
+        drop(backend);
+        assert!(ends(of_b));
+    }
+
+    #[test]
+    fn after_a_proxy_has_ended_one_call_fails_and_the_next_starts_another() {
+        let folder = tempfile::tempdir().unwrap();
+        paths::Directory::set_home(folder.path().join("home")).unwrap();
+        let cwd = folder.path().join("a");
+        fs::create_dir(&cwd).unwrap();
+        let backend = LocalBackend::new(Vec::new());
+        backend.files(&cwd, "").unwrap();
+        // As if it had panicked: its threads end and the backend was not told.
+        backend.proxy(&cwd).unwrap().shut_down();
+
+        let error = backend.files(&cwd, "").unwrap_err();
+        assert_eq!(error.kind, domain::ErrorKind::Failed);
+        assert_eq!(error.causes(), ["the proxy of the folder has ended"]);
+        backend.files(&cwd, "").unwrap();
+    }
+
+    /// One that is installed would start its language server though no document is open.
+    #[test]
+    fn an_installed_plugin_is_not_started() {
+        let folder = tempfile::tempdir().unwrap();
+        paths::Directory::set_home(folder.path().to_path_buf()).unwrap();
+        let plugin = paths::Directory::plugins_directory().unwrap().join("p");
+        fs::create_dir(&plugin).unwrap();
+        fs::write(
+            plugin.join("volt.toml"),
+            "name = \"p\"\nversion = \"1.0.0\"\nauthor = \"me\"\n\
+             display-name = \"P\"\ndescription = \"\"\nwasm = \"p.wasm\"\n",
+        )
+        .unwrap();
+        fs::write(plugin.join("p.wasm"), "").unwrap();
+        let found = || plugin_host::wasi::find_all_volts(&[]).len();
+        assert_eq!(found(), 1);
+        let _backend = LocalBackend::new(Vec::new());
+        assert_eq!(found(), 0);
+    }
+}
