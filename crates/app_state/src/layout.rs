@@ -1,6 +1,7 @@
 //! What of the window is the same after the next start: its place, the sizes of its panels, which of
-//! them are open, the workspace and the thread.
+//! them are open, the workspace, the thread and the terminals.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::time::Duration;
 
@@ -8,7 +9,7 @@ use domain::Backend;
 use gpui_kit::{AppContext, Context, Task};
 use serde::{Deserialize, Serialize};
 
-use crate::data::{Data, Panel, PanelSizes, WindowPlace};
+use crate::data::{Data, Panel, PanelSizes, TerminalLayout, WindowPlace};
 use crate::{AppState, observe, update};
 
 /// The key in the state of the window that the backend keeps.
@@ -32,6 +33,8 @@ pub struct Layout {
     pub(crate) is_sidebar_collapsed: bool,
     pub(crate) is_bottom_open: bool,
     pub(crate) sizes: PanelSizes,
+    /// By the id of the workspace.
+    pub(crate) terminals: BTreeMap<String, TerminalLayout>,
 }
 
 impl Layout {
@@ -64,6 +67,7 @@ impl Data {
             is_bottom_open: layout.is_bottom_open,
             panel_sizes: layout.sizes,
             place: layout.place.clone(),
+            terminal_layouts: layout.terminals.clone(),
             ..Self::default()
         }
     }
@@ -81,6 +85,7 @@ impl Data {
             is_sidebar_collapsed: self.is_sidebar_collapsed,
             is_bottom_open: self.is_bottom_open,
             sizes: self.panel_sizes,
+            terminals: self.terminal_layouts.clone(),
         }
     }
 }
@@ -101,6 +106,7 @@ impl AppState {
 
     /// Saves the layout after a pause, if it is another than the last one.
     pub(crate) fn keep_layout(&mut self, cx: &mut Context<Self>) {
+        self.look_at_folders(cx);
         let layout = self.data.layout();
         if layout == self.kept_layout {
             return;

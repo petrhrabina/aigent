@@ -2,7 +2,6 @@
 //! panel, the panel of a thread and the status bar.
 
 pub mod actions;
-mod bottom_panel;
 mod center;
 pub mod changes;
 pub mod editor;
@@ -25,7 +24,7 @@ use diff_view::DiffView;
 use domain::{Feature, SearchQuery, ThreadId, WorkspaceId};
 use file_view::FileView;
 use gpui_kit::component::{
-    ActiveTheme, Theme, WindowExt,
+    ActiveTheme, Placement, Theme, WindowExt,
     command::CommandState,
     dialog::DialogId,
     h_flex,
@@ -39,7 +38,10 @@ use overview::Overview;
 use problems_view::ProblemsView;
 use project_view::ProjectView;
 use sidebar::SidebarPanel;
-use terminal_view::TerminalView;
+use terminal_view::{
+    CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, SplitTerminalDown,
+    SplitTerminalRight, TerminalPanels,
+};
 use thread_view::ThreadView;
 use workflow_view::WorkflowView;
 
@@ -67,6 +69,7 @@ const BLINKING: Duration = Duration::from_secs(10);
 /// Registers the keys of the window and stills its caret. Is called once at the start.
 pub fn init(cx: &mut App) {
     actions::init(cx);
+    terminal_view::init(cx);
     thread_view::init(cx);
     let blink = CursorBlink::default().with_idle_timeout(BLINKING);
     Theme::update(cx, |theme| theme.cursor_blink = blink);
@@ -84,7 +87,7 @@ pub struct Workbench {
     workflow: Entity<WorkflowView>,
     file: Entity<FileView>,
     diff: Entity<DiffView>,
-    terminal: Entity<TerminalView>,
+    terminals: Entity<TerminalPanels>,
     problems: Entity<ProblemsView>,
     /// The open palette. A new one each time it opens, so that it begins with an empty query.
     palette: Option<Entity<CommandState>>,
@@ -113,6 +116,13 @@ impl Workbench {
         cx.observe_in(&state, window, |this, _, window, cx| {
             this.ask(window, cx);
             this.ask_to_throw_away(window, cx);
+            // The keys of the window hold only with the focus in what is drawn. It is not looked at in
+            // `render`, which would then be repeated with each output of a hidden terminal.
+            if !is_bottom_seen(this.state.read(cx))
+                && this.terminals.read(cx).has_focus(window, cx)
+            {
+                this.focus.focus(window, cx);
+            }
             cx.notify();
         })
         .detach();
@@ -151,7 +161,7 @@ impl Workbench {
             workflow: cx.new(|cx| WorkflowView::new(state.clone(), cx)),
             file,
             diff: cx.new(|cx| DiffView::new(state.clone(), cx)),
-            terminal: cx.new(|cx| TerminalView::new(state.clone(), cx)),
+            terminals: cx.new(|cx| TerminalPanels::new(state.clone(), window, cx)),
             problems: cx.new(|cx| ProblemsView::new(state.clone(), cx)),
             palette: None,
             focus_before: None,
@@ -382,21 +392,13 @@ impl Workbench {
             |this, window, cx| {
                 this.state.update(cx, |state, cx| state.toggle_bottom(cx));
                 if this.state.read(cx).is_bottom_open {
-                    let terminal = this.terminal.clone();
-                    terminal.update(cx, |terminal, cx| terminal.focus(window, cx));
+                    let terminals = this.terminals.clone();
+                    terminals.update(cx, |it, cx| it.focus(window, cx));
                 }
             },
             cx,
         );
-        let root = self.on::<NewTerminal>(
-            root,
-            |this, window, cx| {
-                this.state.update(cx, |state, cx| state.open_terminal(cx));
-                let terminal = this.terminal.clone();
-                terminal.update(cx, |terminal, cx| terminal.focus(window, cx));
-            },
-            cx,
-        );
+        let root = self.with_terminal_actions(root, cx);
         let root = self.on::<NewProject>(
             root,
             |this, window, cx| {
@@ -451,6 +453,61 @@ impl Workbench {
         )
     }
 
+    /// Handles an action of the terminals, which know where the user is among them.
+    fn on_terminals<A: Action + Default>(
+        &self,
+        root: Div,
+        run: fn(&mut TerminalPanels, &mut Window, &mut Context<TerminalPanels>),
+        cx: &Context<Self>,
+    ) -> Div {
+        let act =
+            move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                this.terminals
+                    .clone()
+                    .update(cx, |it, cx| run(it, window, cx));
+            };
+        self.on::<A>(root, act, cx)
+    }
+
+    fn with_terminal_actions(&self, root: Div, cx: &Context<Self>) -> Div {
+        let root = self.on_terminals::<NewTerminal>(
+            root,
+            |it, window, cx| it.open(None, window, cx),
+            cx,
+        );
+        let root = self.on_terminals::<SplitTerminalRight>(
+            root,
+            |it, window, cx| it.open(Some(Placement::Right), window, cx),
+            cx,
+        );
+        let root = self.on_terminals::<SplitTerminalDown>(
+            root,
+            |it, window, cx| it.open(Some(Placement::Bottom), window, cx),
+            cx,
+        );
+        let root = self.on_terminals::<NextTerminal>(
+            root,
+            |it, window, cx| it.step(true, window, cx),
+            cx,
+        );
+        let root = self.on_terminals::<PreviousTerminal>(
+            root,
+            |it, window, cx| it.step(false, window, cx),
+            cx,
+        );
+        self.on::<CloseTerminal>(
+            root,
+            |this, _, cx| {
+                this.state.update(cx, |state, cx| {
+                    if let Some(terminal) = state.terminal.clone() {
+                        state.close_terminal(terminal, cx);
+                    }
+                });
+            },
+            cx,
+        )
+    }
+
     /// Does something with the selected workspace.
     fn with_workspace(
         &self,
@@ -484,6 +541,11 @@ impl Workbench {
     }
 }
 
+/// Whether the panel with the terminals is drawn.
+fn is_bottom_seen(state: &AppState) -> bool {
+    state.is_bottom_open && state.offers(Feature::Terminals)
+}
+
 fn notification(notice: &Notice) -> Notification {
     let message = notice.message.clone();
     let notification = match notice.level {
@@ -506,9 +568,8 @@ impl Render for Workbench {
         }
         self.reveal_thread_tab(cx);
         let state = self.state.read(cx);
-        let (is_bottom_open, is_thread_open) =
-            (state.is_bottom_open, state.is_thread_open);
-        let is_bottom_open = is_bottom_open && state.offers(Feature::Terminals);
+        let is_bottom_seen = is_bottom_seen(state);
+        let is_thread_open = state.is_thread_open;
         let sizes = state.panel_sizes;
         let bottom_height = sizes.bottom_height.map_or(BOTTOM_HEIGHT, px);
         let thread_width = sizes.thread_width.map_or(THREAD_WIDTH, px);
@@ -540,9 +601,15 @@ impl Render for Workbench {
             .child(resizable_panel().child(self.center(cx)))
             .child(
                 resizable_panel()
-                    .visible(is_bottom_open)
+                    .visible(is_bottom_seen)
                     .size(bottom_height)
-                    .child(self.bottom_panel(cx)),
+                    .child(
+                        div()
+                            .size_full()
+                            .border_t_1()
+                            .border_color(cx.theme().border)
+                            .child(self.terminals.clone()),
+                    ),
             );
         let content = h_resizable("content")
             .on_resize(self.keep_size(|sizes, size| sizes.thread_width = Some(size)))

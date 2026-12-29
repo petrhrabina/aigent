@@ -11,6 +11,7 @@ mod document;
 mod error;
 mod event;
 mod git;
+mod terminal;
 mod thread;
 mod transcript;
 mod workflow;
@@ -23,8 +24,8 @@ pub use chat::{
     begins_anew,
 };
 pub use code::{
-    Diagnostic, FileMatches, LineMatch, SearchQuery, Severity, TaskInfo, Terminal,
-    TerminalColor, TerminalLine, TerminalSpan, find_in_text, parse_taskfile,
+    Diagnostic, FileMatches, LineMatch, SearchQuery, Severity, TaskInfo,
+    find_in_text, parse_taskfile,
 };
 pub use document::{
     Answer, CodeDiagnostic, CopyEnded, CopyError, DocumentCopy, DocumentEdit,
@@ -36,6 +37,9 @@ pub use event::{BackendEvent, EventSender};
 pub use git::{
     Change, ChangeKind, GitStatus, LeftOut, LineChange, LineCounts, Operation,
     Patch, PatchFile, Staged,
+};
+pub use terminal::{
+    NewTerminal, OpenedTerminal, TerminalOutput, TerminalProcess, TerminalSize,
 };
 pub use thread::{Place, Thread, ThreadDetail, ThreadStatus, main_thread, place};
 pub use transcript::{

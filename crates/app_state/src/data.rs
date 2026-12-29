@@ -1,6 +1,6 @@
 //! The data of the application and questions about them.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -8,13 +8,14 @@ use document::{Document, DocumentState};
 use domain::{
     BackendError, Change, ContextPage, Diagnostic, Feature, FileEntry, FileMatches,
     GitStatus, PageScope, Patch, Place, Profile, Project, ProjectId, Run, RunId,
-    SearchQuery, Severity, State, TaskInfo, Terminal, TerminalId, Thread,
-    ThreadDetail, ThreadId, ThreadStatus, Workflow, WorkflowId, Workspace,
-    WorkspaceId, Worktree, WorktreeId, main_thread, place,
+    SearchQuery, Severity, State, TaskInfo, TerminalId, Thread, ThreadDetail,
+    ThreadId, ThreadStatus, Workflow, WorkflowId, Workspace, WorkspaceId, Worktree,
+    WorktreeId, main_thread, place,
 };
 use gpui_kit::{Entity, Subscription, Task};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use terminal::Terminal;
 
 /// How many last used threads have a tab. Each one costs time in every frame.
 const TABS: usize = 20;
@@ -177,10 +178,39 @@ pub struct OpenFile {
 /// The open files by their tabs.
 pub(crate) type Files = HashMap<EditorTab, OpenFile>;
 
-/// What the user has asked for that closes files.
+/// A terminal of any workspace. Its program goes on while another workspace is shown.
+pub struct OpenTerminal {
+    pub id: TerminalId,
+    pub workspace: WorkspaceId,
+    pub terminal: Entity<Terminal>,
+    /// The main folder or the worktree it was opened over.
+    pub(crate) cwd: PathBuf,
+    /// Where its shell begins.
+    pub(crate) folder: PathBuf,
+    pub(crate) _watch: Subscription,
+}
+
+/// How the terminals of a workspace stood, for the next start.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TerminalLayout {
+    /// In the shape of the view. It names the terminals by their ids of that time.
+    pub panels: Value,
+    /// The folders of the shells by those ids. A task is not here, it does not run again by itself.
+    pub folders: BTreeMap<String, PathBuf>,
+}
+
+/// A program that ends with its terminal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunningProgram {
+    pub(crate) terminal: TerminalId,
+    pub name: String,
+}
+
+/// What the user has asked for that closes files or ends programs.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Leaving {
     Tab(EditorTab),
+    Terminal(TerminalId),
     /// A switch to another workspace.
     Workspace(Workspace),
     RemovedWorkspace(WorkspaceId),
@@ -188,13 +218,15 @@ pub(crate) enum Leaving {
     Window,
 }
 
-/// Texts or the work of Claude would be lost, so the user is asked first.
+/// Texts, the work of Claude or a program in a terminal would be lost, so the user is asked first.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Question {
     /// The paths of the files.
     pub files: Vec<String>,
     /// The threads whose Claude would end in the middle of something.
     pub threads: Vec<Thread>,
+    /// What runs in the terminals and would end.
+    pub programs: Vec<RunningProgram>,
     pub(crate) leaving: Leaving,
     /// The numbers of the texts that the answer is about.
     pub(crate) asked: Vec<(EditorTab, u64)>,
@@ -299,8 +331,12 @@ pub struct Data {
     pub code_problems: Loadable<Vec<Diagnostic>>,
     pub search_query: SearchQuery,
     pub search: Loadable<Vec<FileMatches>>,
-    pub terminals: Loadable<Vec<Terminal>>,
+    /// The terminals of all workspaces, in the order they were opened.
+    pub terminals: Vec<OpenTerminal>,
+    /// The one of the shown workspace the user was in last.
     pub terminal: Option<TerminalId>,
+    /// How they stand in the panel, by the id of the workspace.
+    pub(crate) terminal_layouts: BTreeMap<String, TerminalLayout>,
 
     /// The tabs of files and diffs, and the index of the selected one. `None` is the tab of the
     /// page.
@@ -399,9 +435,17 @@ impl Data {
         self.files.values().any(|it| it.state.is_unsaved)
     }
 
-    pub fn active_terminal(&self) -> Option<&Terminal> {
-        let id = self.terminal.as_ref()?;
-        self.terminals.items().iter().find(|it| it.id == *id)
+    pub fn find_terminal(&self, id: &TerminalId) -> Option<&OpenTerminal> {
+        self.terminals.iter().find(|it| it.id == *id)
+    }
+
+    /// The terminals of a workspace, in the order they were opened.
+    pub fn terminals_of(
+        &self,
+        workspace: &WorkspaceId,
+    ) -> impl DoubleEndedIterator<Item = &OpenTerminal> {
+        let terminals = self.terminals.iter();
+        terminals.filter(move |it| it.workspace == *workspace)
     }
 
     /// How many errors and how many warnings the code has.
@@ -585,6 +629,7 @@ impl Data {
             "tab": self.tab,
             "files": self.file_states(),
             "files_version": self.files_version,
+            "terminals": self.terminals.iter().map(|it| it.id.as_str()).collect::<Vec<_>>(),
             "terminal": self.terminal.as_ref().map(TerminalId::as_str),
             "committing": self.committing,
             "search": self.search_query.text,
@@ -600,7 +645,6 @@ impl Data {
                 "threads": self.threads.summary(),
                 "workflows": self.workflows.summary(),
                 "runs": self.runs.summary(),
-                "terminals": self.terminals.summary(),
                 "tasks": self.tasks.summary(),
                 "code_problems": self.code_problems.summary(),
                 "search": self.search.summary(),

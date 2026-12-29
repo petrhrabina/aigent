@@ -41,6 +41,7 @@ release_channel = { path = "crates/release_channel" }
 rpc             = { path = "crates/rpc" }
 sidebar         = { path = "crates/sidebar" }
 store           = { path = "crates/store" }
+terminal        = { path = "crates/terminal" }
 terminal_view   = { path = "crates/terminal_view" }
 thread_view     = { path = "crates/thread_view" }
 ui              = { path = "crates/ui" }
@@ -48,6 +49,7 @@ workbench       = { path = "crates/workbench" }
 workflow_view   = { path = "crates/workflow_view" }
 
 # external crates
+alacritty_terminal = { version = "0.26" }
 anyhow             = { version = "1.0" }
 crossbeam-channel  = { version = "0.5.12" }
 directories        = { version = "4.0.1" }
@@ -127,10 +129,6 @@ features = ["serde", "find"]
 [patch.crates-io]
 # Temporarily patch lsp-types with a version that adds message-type debug
 lsp-types = { git = "https://github.com/lapce/lsp-types", rev = "feaa1e2ec80975c9dadd400a238ceacf071058e6" }
-
-[workspace.dependencies.alacritty_terminal]
-git = "https://github.com/alacritty/alacritty"
-rev = "cacdb5bb3b72bad2c729227537979d95af75978f"
 
 [profile.release-lto]
 inherits      = "release"

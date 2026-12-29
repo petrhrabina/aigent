@@ -2,9 +2,4 @@
 module-cycle plugin_host lsp
 module-cycle plugin_host psp
 module-cycle plugin_host wasi
-module-cycle terminal event
-module-cycle terminal raw
 other-system crates/proxy/src/dispatch.rs open_file_reported 1
-other-system crates/pty/src/pty.rs has_hung_up 1
-other-system crates/pty/src/pty.rs new 1
-other-system crates/pty/src/pty.rs set_locale_environment 1

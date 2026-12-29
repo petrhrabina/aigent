@@ -1,0 +1,585 @@
+//! The bottom panel with terminals: over the mock, whose shell only pretends, and at the end over the
+//! real backend with `/bin/sh`.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+
+use backend::{LocalBackend, ShellSettings};
+use diagnostics::capture_all_threads;
+use gpui_kit::{ClipboardItem, ScrollDelta, point};
+use mock_backend::MockTerminal;
+
+use super::real::{Disk, open_again, open_store};
+use super::*;
+
+const SCREEN: &str = "terminal";
+
+impl<B> Test<B> {
+    /// The text in the terminal the user was in last.
+    fn screen(&self, cx: &TestAppContext) -> String {
+        cx.read(|cx| {
+            let state = self.state.read(cx);
+            let id = state.terminal.as_ref().expect("a terminal is open");
+            let terminal = &state.find_terminal(id).unwrap().terminal;
+            terminal.read(cx).screen().text()
+        })
+    }
+
+    /// The ids of the terminals of the shown workspace.
+    fn terminals(&self, cx: &TestAppContext) -> Vec<String> {
+        self.read(cx, |state| {
+            let workspace = &state.workspace.as_ref().unwrap().id;
+            let terminals = state.terminals_of(workspace);
+            terminals.map(|it| it.id.to_string()).collect()
+        })
+    }
+
+    fn last_terminal(&self, cx: &TestAppContext) -> Option<String> {
+        self.read(cx, |state| state.terminal.as_ref().map(|it| it.to_string()))
+    }
+
+    fn type_line(&self, line: &str, cx: &mut TestAppContext) {
+        for key in line.chars() {
+            let key = key.to_string();
+            self.press(if key == " " { "space" } else { &key }, cx);
+        }
+        self.press("enter", cx);
+    }
+
+    /// Where the screens are drawn, from the left and from the top.
+    fn places(&self, cx: &mut TestAppContext) -> Vec<[i32; 2]> {
+        cx.update_window(self.window, |_, window, _| {
+            let screens = window.find_all(SCREEN).into_iter();
+            let places = screens.map(|it| {
+                let origin = it.bounds().origin;
+                [f32::from(origin.x) as i32, f32::from(origin.y) as i32]
+            });
+            let mut places: Vec<_> = places.collect();
+            places.sort();
+            places
+        })
+        .unwrap()
+    }
+}
+
+impl Test {
+    fn shell(&self, index: usize) -> MockTerminal {
+        self.backend.terminals()[index].clone()
+    }
+}
+
+#[gpui_kit::test]
+fn the_panel_opens_a_shell_that_takes_the_keys(cx: &mut TestAppContext) {
+    let test = open("terminal-keys", 4, cx);
+    assert!(test.terminals(cx).is_empty());
+    test.run(ToggleBottom, cx);
+    assert_eq!(test.terminals(cx).len(), 1);
+    assert_eq!(test.screen(cx), "~/code/ade/gpui main\n$");
+    let size = test.shell(0).size();
+    assert!(size.columns > 40 && size.lines > 5, "{size:?}");
+
+    test.type_line("git status", cx);
+    assert!(test.screen(cx).contains("$ git status\nOn branch main"));
+
+    // What a shell needs goes to it, whatever the key does in the rest of the window.
+    test.shell(0).take_written();
+    for (key, expected) in [
+        ("ctrl-c", "\x03"),
+        ("ctrl-r", "\x12"),
+        ("ctrl-g", "\x07"),
+        ("ctrl--", "\x1f"),
+        ("escape", "\x1b"),
+        ("tab", "\t"),
+        ("shift-tab", "\x1b[Z"),
+        ("f7", "\x1b[18~"),
+        ("alt-left", "\x1bb"),
+        ("cmd-backspace", "\x15"),
+        ("up", "\x1b[A"),
+    ] {
+        test.press(key, cx);
+        assert_eq!(test.shell(0).take_written(), expected, "{key}");
+    }
+    // A program can ask for the other arrows.
+    test.shell(0).print("\x1b[?1h");
+    test.draw(cx);
+    test.press("up", cx);
+    assert_eq!(test.shell(0).take_written(), "\x1bOA");
+
+    // The keys of the window work from it, and it gets the focus back from the palette.
+    test.press("cmd-shift-p", cx);
+    assert_eq!(test.count("palette", cx), 1);
+    test.press("escape", cx);
+    assert_eq!(test.shell(0).take_written(), "");
+    test.press("x", cx);
+    assert_eq!(test.shell(0).take_written(), "x");
+
+    // The hidden panel takes no key, those of the window still work.
+    test.press("cmd-j", cx);
+    assert_eq!(test.count(SCREEN, cx), 0);
+    test.press("x", cx);
+    assert_eq!(test.shell(0).take_written(), "");
+    test.press("cmd-j", cx);
+    assert_eq!((test.count(SCREEN, cx), test.terminals(cx).len()), (1, 1));
+    test.press("y", cx);
+    assert_eq!(test.shell(0).take_written(), "y");
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn terminals_have_tabs_and_splits(cx: &mut TestAppContext) {
+    let test = open("terminal-splits", 4, cx);
+    test.run(ToggleBottom, cx);
+    // A new tab is over the first one.
+    test.press("cmd-t", cx);
+    assert_eq!(test.terminals(cx), ["1", "2"]);
+    assert_eq!(test.count(SCREEN, cx), 1);
+
+    // To the right, and below that one.
+    test.press("cmd-d", cx);
+    let [[left, top], [right, same]] = test.places(cx)[..] else {
+        panic!("{:?}", test.places(cx));
+    };
+    assert!(left + 100 < right && top == same);
+    test.press("cmd-shift-d", cx);
+    let places = test.places(cx);
+    assert_eq!(places.len(), 3);
+    assert!(places[1][0] == places[2][0] && places[1][1] + 20 < places[2][1]);
+    // The narrower shells know of it.
+    assert!(test.shell(2).size().columns < test.shell(0).size().columns);
+
+    // The focus goes around, and the keys go where it is.
+    assert_eq!(test.last_terminal(cx).as_deref(), Some("4"));
+    for expected in ["1", "2", "3", "4"] {
+        test.press("cmd-shift-]", cx);
+        assert_eq!(test.last_terminal(cx).as_deref(), Some(expected));
+    }
+    test.press("ctrl-shift-tab", cx);
+    test.shell(2).take_written();
+    test.press("z", cx);
+    assert_eq!(test.shell(2).take_written(), "z");
+
+    // Closing takes the split with it, by the key and by the button.
+    test.press("cmd-w", cx);
+    assert_eq!(test.terminals(cx), ["1", "2", "4"]);
+    assert!(test.shell(2).is_closed() && !test.shell(3).is_closed());
+    assert_eq!(test.count(SCREEN, cx), 2);
+    test.click("close-terminal-4", cx);
+    assert_eq!(test.count(SCREEN, cx), 1);
+    test.click("close-terminal-1", cx);
+    // After the last one the panel closes.
+    test.click("close-terminal-2", cx);
+    assert!(test.terminals(cx).is_empty());
+    assert!(!test.read(cx, |state| state.is_bottom_open));
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn the_buttons_of_a_group_are_about_its_terminal(cx: &mut TestAppContext) {
+    let test = open("terminal-buttons", 4, cx);
+    test.run(ToggleBottom, cx);
+    test.click("split-terminal-right", cx);
+    assert_eq!(test.count(SCREEN, cx), 2);
+    // Those of the left group, the focus is in the right one.
+    let mut visual = VisualTestContext::from_window(test.window, cx);
+    let place = visual.update(|window, _| {
+        let mut buttons = window.find_all("split-terminal-down");
+        buttons.sort_by_key(|it| f32::from(it.bounds().origin.x) as i32);
+        buttons[0].bounds().center()
+    });
+    visual.simulate_click(place, Modifiers::default());
+    test.draw(cx);
+    let places = test.places(cx);
+    assert_eq!(places.len(), 3);
+    assert_eq!(places[0][0], places[1][0], "the left one is split");
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_tab_moves_to_another_group(cx: &mut TestAppContext) {
+    let test = open("terminal-drag", 4, cx);
+    test.run(ToggleBottom, cx);
+    test.press("cmd-t", cx);
+    test.press("cmd-d", cx);
+    let drag = |from: &str, to: &str, cx: &mut TestAppContext| {
+        let (from, to) = (from.to_string(), to.to_string());
+        cx.update_window(test.window, |_, window, cx| {
+            // Beside the button, on the name.
+            let from = window.find(from).bounds();
+            let from = point(from.left() - px(12.), from.center().y);
+            let to = window.find(to).bounds();
+            let to = point(to.left() - px(12.), to.center().y);
+            window.drag(from, to, cx);
+        })
+        .unwrap();
+        test.draw(cx);
+    };
+    // The second one goes next to the third one, the first one stays alone.
+    drag("close-terminal-2", "close-terminal-3", cx);
+    assert_eq!(test.count(SCREEN, cx), 2);
+    let left = |id: &str, cx: &mut TestAppContext| {
+        cx.update_window(test.window, |_, window, _| {
+            f32::from(window.find(id.to_string()).bounds().left())
+        })
+        .unwrap()
+    };
+    let [one, two, three] =
+        ["1", "2", "3"].map(|id| left(&format!("close-terminal-{id}"), cx));
+    assert!(
+        one + 200. < two && one + 200. < three,
+        "{one} {two} {three}"
+    );
+    // Without the first one there is only one group.
+    test.click("close-terminal-1", cx);
+    assert_eq!(test.count(SCREEN, cx), 1);
+    assert_eq!(test.terminals(cx), ["2", "3"]);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn closing_asks_only_when_a_program_runs(cx: &mut TestAppContext) {
+    let test = open("terminal-question", 4, cx);
+    test.run(ToggleBottom, cx);
+    test.press("cmd-t", cx);
+    test.type_line("sleep 100", cx);
+    test.press("cmd-w", cx);
+    assert_eq!(test.count_label("Stop sleep and close?", cx), 1);
+    test.click("cancel-close", cx);
+    assert_eq!(test.terminals(cx), ["1", "2"]);
+
+    // Another workspace leaves it alone, the end of the window does not.
+    let [gpui, other] = test.read(cx, |state| {
+        [4, 0].map(|index| state.workspaces.items()[index].clone())
+    });
+    test.act(cx, |state, cx| state.select_workspace(other, cx));
+    assert!(test.read(cx, |state| state.question.is_none()));
+    assert!(!test.shell(1).is_closed());
+    let close = |cx: &mut TestAppContext| {
+        test.state.update(cx, |state, cx| state.close_window(cx))
+    };
+    assert!(!close(cx));
+    test.draw(cx);
+    let asked = test.read(cx, |state| {
+        let question = state.question.as_ref().unwrap();
+        question.programs.iter().map(|it| it.name.clone()).collect()
+    });
+    let asked: Vec<String> = asked;
+    assert_eq!(asked, ["sleep"]);
+    test.click("cancel-close", cx);
+
+    // It is there after the return, and once it has ended nothing asks.
+    test.act(cx, |state, cx| state.select_workspace(gpui.clone(), cx));
+    assert_eq!(test.last_terminal(cx).as_deref(), Some("2"));
+    assert!(test.screen(cx).contains("sleep 100"));
+    test.act(cx, |state, cx| state.remove_workspace(gpui.id.clone(), cx));
+    test.click("end-threads", cx);
+    assert!(test.shell(0).is_closed() && test.shell(1).is_closed());
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_shell_that_ends_closes_and_a_task_stays_with_its_code(cx: &mut TestAppContext) {
+    let test = open("terminal-end", 0, cx);
+    test.run(ToggleBottom, cx);
+    test.act(cx, |state, cx| state.run_task("build".into(), cx));
+    assert_eq!(test.terminals(cx), ["1", "2"]);
+    assert_eq!(test.count_label("task build", cx), 1);
+    assert_eq!(test.count_label("Done, exit code 0", cx), 1);
+    assert!(test.screen(cx).contains("done in 0.0s"));
+
+    // A shell the user has written to has ended because they wanted it.
+    test.press("cmd-shift-[", cx);
+    test.click(SCREEN, cx);
+    test.type_line("exit 1", cx);
+    assert_eq!(test.terminals(cx), ["2"]);
+
+    // One that ends by itself says so.
+    test.run(terminal_view::NewTerminal, cx);
+    test.shell(2).print("the profile is broken\r\n");
+    test.shell(2).end(Some(1));
+    test.draw(cx);
+    assert_eq!(test.terminals(cx), ["2", "3"]);
+    assert_eq!(test.count_label("Failed, exit code 1", cx), 1);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn the_terminals_stand_the_same_after_a_restart(cx: &mut TestAppContext) {
+    let test = open("terminal-restart", 0, cx);
+    test.run(ToggleBottom, cx);
+    test.press("cmd-t", cx);
+    test.press("cmd-d", cx);
+    // A task does not run again by itself.
+    test.act(cx, |state, cx| state.run_task("build".into(), cx));
+    let folder = test.shell(0).folder();
+    let places = test.places(cx);
+    assert_eq!(places.len(), 2);
+    test.act(cx, |state, cx| state.save_waiting(cx).detach());
+    assert!((0..4).all(|index| test.shell(index).is_closed()));
+
+    let Test {
+        capture,
+        backend,
+        state,
+        window,
+        ..
+    } = test;
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
+    drop(state);
+    cx.run_until_parked();
+    let test = open_over(capture, backend, cx);
+    assert_eq!(test.terminals(cx).len(), 3);
+    assert_eq!(test.places(cx), places);
+    // A shell starts when it is seen, the first tab of the left group is not.
+    assert_eq!(test.backend.terminals().len(), 6);
+    assert_eq!(test.shell(4).folder(), folder);
+    assert!(test.screen(cx).ends_with('$'));
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_hidden_terminal_takes_its_output_and_draws_nothing(cx: &mut TestAppContext) {
+    let test = open("terminal-hidden", 4, cx);
+    test.run(ToggleBottom, cx);
+    test.press("cmd-t", cx);
+    test.expect_rest(cx);
+    let draws = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        test.draws.get()
+    };
+    let before = draws(cx);
+    for line in 0..50 {
+        test.shell(0).print(&format!("hidden {line}\r\n"));
+        cx.run_until_parked();
+    }
+    assert_eq!(draws(cx), before, "the tab is not selected");
+    assert_eq!(test.shell(0).waiting(), 0, "all of it was taken");
+    test.shell(1).print("seen");
+    assert_eq!(draws(cx), before + 1);
+
+    test.run(ToggleBottom, cx);
+    test.expect_rest(cx);
+    let before = draws(cx);
+    test.shell(1).print("not seen");
+    assert_eq!(draws(cx), before, "the panel is closed");
+    test.run(ToggleBottom, cx);
+    test.press("cmd-shift-[", cx);
+    assert!(test.screen(cx).contains("hidden 49"));
+    test.expect_rest(cx);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_text_is_selected_copied_and_pasted(cx: &mut TestAppContext) {
+    let test = open("terminal-selection", 4, cx);
+    test.run(ToggleBottom, cx);
+    test.shell(0)
+        .print("\x1b[2J\x1b[Hfirst word\r\nsecond line\r\n");
+    test.draw(cx);
+    let clicked = |count: usize, cx: &mut TestAppContext| {
+        cx.update_window(test.window, |_, window, cx| {
+            // In the first word of the first line.
+            let options = gpui_kit::test::ClickOptions::new()
+                .with_offset(point(px(20.), px(10.)))
+                .with_count(count);
+            window.click_with_options(SCREEN, options, cx);
+        })
+        .unwrap();
+        test.draw(cx);
+        test.press("cmd-c", cx);
+        cx.read_from_clipboard().and_then(|it| it.text())
+    };
+    assert_eq!(clicked(2, cx).as_deref(), Some("first"));
+    assert_eq!(clicked(3, cx).as_deref(), Some("first word\n"));
+    // Nothing is selected by one click, and the copy leaves the clipboard alone.
+    assert_eq!(clicked(1, cx).as_deref(), Some("first word\n"));
+
+    cx.update_window(test.window, |_, window, cx| {
+        let place = window.find(SCREEN).bounds();
+        let from = point(place.left() + px(9.), place.top() + px(10.));
+        let to = point(place.right() - px(9.), place.top() + px(28.));
+        window.drag(from, to, cx);
+    })
+    .unwrap();
+    test.draw(cx);
+    test.press("cmd-c", cx);
+    let copied = cx.read_from_clipboard().and_then(|it| it.text());
+    assert_eq!(copied.as_deref(), Some("first word\nsecond line"));
+
+    test.shell(0).take_written();
+    cx.write_to_clipboard(ClipboardItem::new_string("one\ntwo\x1b[201~".into()));
+    test.press("cmd-v", cx);
+    assert_eq!(test.shell(0).take_written(), "one\rtwo\x1b[201~");
+    test.shell(0).print("\x1b[?2004h");
+    test.draw(cx);
+    test.press("cmd-v", cx);
+    assert_eq!(
+        test.shell(0).take_written(),
+        "\x1b[200~one\ntwo[201~\x1b[201~"
+    );
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn the_wheel_moves_the_history_or_a_program_with_the_whole_screen(
+    cx: &mut TestAppContext,
+) {
+    let test = open("terminal-wheel", 4, cx);
+    test.run(ToggleBottom, cx);
+    for line in 0..200 {
+        test.shell(0).print(&format!("line {line}\r\n"));
+    }
+    test.draw(cx);
+    let wheel = |lines: f32, cx: &mut TestAppContext| {
+        cx.update_window(test.window, |_, window, cx| {
+            window.scroll(SCREEN, ScrollDelta::Lines(point(0., lines)), cx);
+        })
+        .unwrap();
+        test.draw(cx);
+    };
+    assert!(test.screen(cx).ends_with("line 199"));
+    wheel(5., cx);
+    assert!(test.screen(cx).ends_with("line 195"), "{}", test.screen(cx));
+    // New lines do not move what is read, a key goes back to the end.
+    test.shell(0).print("line 200\r\n");
+    test.draw(cx);
+    assert!(test.screen(cx).ends_with("line 195"));
+    test.press("shift-end", cx);
+    assert!(test.screen(cx).ends_with("line 200"));
+    test.press("shift-home", cx);
+    assert!(test.screen(cx).starts_with("~/code"));
+    test.press("a", cx);
+    assert!(test.screen(cx).ends_with("200\na"));
+
+    test.shell(0).take_written();
+    test.shell(0).print("\x1b[?1049h");
+    test.draw(cx);
+    wheel(-3., cx);
+    assert_eq!(test.shell(0).take_written(), "\x1b[B\x1b[B\x1b[B");
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_program_gets_its_answers_and_names_its_tab(cx: &mut TestAppContext) {
+    let test = open("terminal-answers", 4, cx);
+    test.run(ToggleBottom, cx);
+    assert_eq!(test.count_label("gpui", cx), 1);
+    test.shell(0).take_written();
+    // Where the cursor is, and which background the window has.
+    test.shell(0)
+        .print("\x1b[6n\x1b]11;?\x07\x1b]0;my editor\x07");
+    test.draw(cx);
+    let written = test.shell(0).take_written();
+    assert!(written.starts_with("\x1b[2;3R\x1b]11;rgb:"), "{written:?}");
+    assert_eq!(test.count_label("my editor", cx), 1);
+
+    // What a program holds back is shown after a while, though it never says so.
+    test.shell(0).print("\x1b[?2026hheld");
+    test.draw(cx);
+    assert!(!test.screen(cx).contains("held"));
+    cx.executor().advance_clock(Duration::from_millis(200));
+    test.draw(cx);
+    assert!(test.screen(cx).contains("held"));
+
+    // It is told of the focus when it wants to be.
+    cx.update_window(test.window, |_, window, _| window.activate_window())
+        .unwrap();
+    test.shell(0).print("\x1b[?1004h");
+    test.draw(cx);
+    test.press("cmd-shift-p", cx);
+    assert_eq!(test.shell(0).take_written(), "\x1b[O");
+    test.press("escape", cx);
+    assert_eq!(test.shell(0).take_written(), "\x1b[I");
+    test.capture.expect_errors(&[]);
+}
+
+/// A shell that reads no file of the user, and a program in place of `task`.
+fn shell(disk: &Disk, script: &str) -> ShellSettings {
+    let folder = disk.folder("bin", &[]);
+    let task = folder.join("task");
+    fs::write(&task, format!("#!/bin/sh\n{script}\n")).unwrap();
+    fs::set_permissions(&task, fs::Permissions::from_mode(0o755)).unwrap();
+    let home = folder.display().to_string();
+    let environment = [
+        ("PS1", "ready> "),
+        ("ENV", ""),
+        ("HISTFILE", ""),
+        ("HOME", &home),
+    ];
+    ShellSettings {
+        program: "/bin/sh".into(),
+        arguments: Vec::new(),
+        environment: environment
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .into(),
+        task: task.display().to_string(),
+    }
+}
+
+#[gpui_kit::test]
+async fn a_real_shell_runs_and_comes_back_in_its_folder(cx: &mut TestAppContext) {
+    let disk = Disk::new();
+    let cwd = disk.folder("app", &["src/main.rs", "Taskfile.yml"]);
+    let list = r#"{"tasks":[{"name":"lint","desc":"Look for mistakes"}]}"#;
+    let script = format!(
+        "case $1 in --list) echo '{list}';; *) echo \"$1 found one\"; exit 3;; esac"
+    );
+    let shell = shell(&disk, &script);
+    let backend = LocalBackend::new(open_store()).with_shell(shell.clone());
+    backend.add_workspace(&cwd).unwrap();
+    let test = open_again(capture_all_threads("terminal-real"), backend, cx);
+    test.run(ToggleBottom, cx);
+    wait_for_text(&test, "ready>", cx).await;
+    test.type_line("cd src; echo in $PWD", cx);
+    wait_for_text(&test, "/app/src", cx).await;
+
+    // The tasks are those that the program lists.
+    let tasks = test.read(cx, |state| state.tasks.items().to_vec());
+    assert_eq!(tasks[0].name, "lint");
+    test.act(cx, |state, cx| state.run_task("lint".into(), cx));
+    test.wait_for(cx, |window, _| {
+        window.try_find_by_label("Failed, exit code 3").is_some()
+    })
+    .await;
+    assert!(test.screen(cx).contains("lint found one"));
+
+    test.act(cx, |state, cx| state.save_waiting(cx).detach());
+    let Test {
+        capture,
+        backend,
+        state,
+        window,
+        ..
+    } = test;
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
+    drop(state);
+    cx.run_until_parked();
+    drop(backend);
+
+    let backend = LocalBackend::new(open_store()).with_shell(shell);
+    let test = open_again(capture, backend, cx);
+    assert_eq!(test.terminals(cx).len(), 1, "the task is not there");
+    wait_for_text(&test, "ready>", cx).await;
+    test.click(SCREEN, cx);
+    test.type_line("pwd", cx);
+    wait_for_text(&test, "/app/src", cx).await;
+    test.capture.expect_errors(&[]);
+}
+
+async fn wait_for_text(
+    test: &Test<LocalBackend>,
+    text: &str,
+    cx: &mut TestAppContext,
+) {
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_secs(20) {
+        if test.screen(cx).contains(text) {
+            return;
+        }
+        // The shell runs in real time.
+        std::thread::sleep(Duration::from_millis(10));
+        test.draw(cx);
+    }
+    panic!("{text:?} is not in {:?}", test.screen(cx));
+}

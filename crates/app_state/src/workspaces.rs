@@ -37,6 +37,7 @@ impl AppState {
         }
         self.data.last_workspace = Some(workspace.id.to_string());
         self.data.workspace = Some(workspace);
+        self.select_last_terminal();
         for slot in [
             Slot::Projects,
             Slot::Worktrees,
@@ -46,7 +47,6 @@ impl AppState {
             Slot::Git,
             Slot::Tasks,
             Slot::CodeProblems,
-            Slot::Terminals,
         ] {
             self.reload(slot, cx);
         }
@@ -203,8 +203,12 @@ impl AppState {
             "The workspace was not removed",
             "remove_workspace",
             workspace.to_string(),
-            move |backend| backend.remove_workspace(&workspace),
-            |this, (), cx| {
+            {
+                let workspace = workspace.clone();
+                move |backend| backend.remove_workspace(&workspace)
+            },
+            move |this, (), cx| {
+                this.data.terminal_layouts.remove(workspace.as_str());
                 this.show(
                     NoticeLevel::Success,
                     "The workspace was removed",

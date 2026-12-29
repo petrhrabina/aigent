@@ -47,7 +47,7 @@ const LAYERS: [(&str, u8); 38] = [
     ("problems_view", 3),
     ("project_view", 3),
     ("sidebar", 3),
-    ("terminal", 3),
+    ("terminal", 2),
     ("terminal_view", 3),
     ("thread_view", 3),
     ("workflow_view", 3),

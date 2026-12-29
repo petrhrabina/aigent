@@ -25,6 +25,7 @@ use rpc::{
 };
 
 use crate::notifications::{KnownGit, Reader};
+use crate::terminal_output::Terminals;
 
 /// Why the proxy gave no answer that could be used.
 #[derive(Debug, thiserror::Error)]
@@ -53,6 +54,7 @@ pub(crate) struct Handle {
     git: KnownGit,
     /// Closed once the state of git is known.
     git_told: Ended,
+    terminals: Terminals,
     /// How long an answer may take. A longer one is an error and not a hang.
     limit: Duration,
 }
@@ -170,8 +172,14 @@ impl Handle {
         let git = KnownGit::default();
         let (telling, git_told) = bounded(0);
 
-        let mut reader =
-            Reader::new(cwd.to_path_buf(), events, git.clone(), telling);
+        let terminals = Terminals::default();
+        let mut reader = Reader::new(
+            cwd.to_path_buf(),
+            events,
+            git.clone(),
+            telling,
+            terminals.clone(),
+        );
         let read = core.clone();
         thread::Builder::new()
             .name(format!("events of {}", name_of(cwd)))
@@ -191,8 +199,14 @@ impl Handle {
             ended,
             git,
             git_told,
+            terminals,
             limit,
         })
+    }
+
+    /// The terminals of the folder whose output is read.
+    pub(crate) fn terminals(&self) -> &Terminals {
+        &self.terminals
     }
 
     /// Asks the proxy and waits for the answer, so it is for a background thread only.

@@ -1,54 +1,181 @@
-//! A terminal in the bottom panel. It is only a sample: the backend sends the lines and no process
-//! runs. The real terminal will draw the grid of `alacritty_terminal` by an element of its own.
+//! The terminals in the bottom panel: [`TerminalPanels`] has their tabs and splits, [`TerminalView`] is
+//! one of them.
 
+mod colors;
+mod grid;
+mod keys;
+mod panels;
+mod screen;
+
+use alacritty_terminal::grid::Scroll;
+use alacritty_terminal::selection::SelectionType;
 use app_state::AppState;
-use domain::{TerminalColor, TerminalId, TerminalLine};
-use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder;
+use domain::{TerminalId, TerminalSize};
+use gpui_kit::assets::IconName;
+use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::dock::{
+    BasePanel, Panel, PanelEvent, PanelInfo, PanelState,
+};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::*;
-use ui::message;
+use serde_json::json;
+use terminal::{Phase, Terminal, TerminalEvent};
+
+use keys::{keys_for, scroll_for, wheel_keys};
+use screen::Place;
+
+pub use panels::TerminalPanels;
+
+actions!(
+    terminal,
+    [
+        /// A new shell in a tab.
+        NewTerminal,
+        /// A new shell next to the one the user is in.
+        SplitTerminalRight,
+        /// A new shell below the one the user is in.
+        SplitTerminalDown,
+        CloseTerminal,
+        NextTerminal,
+        PreviousTerminal,
+        /// Copies the selected text.
+        Copy,
+        Paste,
+    ]
+);
+
+/// The context of the keys that hold only in a terminal.
+const CONTEXT: &str = "Terminal";
+
+/// The name of the panel in a saved layout.
+const PANEL: &str = "terminal";
+
+/// A longer title is cut.
+const TITLE_WIDTH: Pixels = px(200.);
+
+/// Registers the keys. Is called once at the start.
+pub fn init(cx: &mut App) {
+    const TERMINAL: Option<&str> = Some(CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("ctrl-shift-`", NewTerminal, None),
+        KeyBinding::new("cmd-t", NewTerminal, TERMINAL),
+        KeyBinding::new("cmd-d", SplitTerminalRight, TERMINAL),
+        KeyBinding::new("cmd-shift-d", SplitTerminalDown, TERMINAL),
+        KeyBinding::new("cmd-w", CloseTerminal, TERMINAL),
+        KeyBinding::new("cmd-shift-]", NextTerminal, TERMINAL),
+        KeyBinding::new("cmd-shift-[", PreviousTerminal, TERMINAL),
+        KeyBinding::new("ctrl-tab", NextTerminal, TERMINAL),
+        KeyBinding::new("ctrl-shift-tab", PreviousTerminal, TERMINAL),
+        KeyBinding::new("cmd-c", Copy, TERMINAL),
+        KeyBinding::new("cmd-v", Paste, TERMINAL),
+    ]);
+    // These do something elsewhere in the window, here they belong to the program.
+    let given_up = [
+        "tab",
+        "shift-tab",
+        "ctrl--",
+        "ctrl-shift--",
+        "ctrl-g",
+        "f7",
+        "shift-f7",
+        "alt-f5",
+        "alt-shift-f5",
+    ];
+    cx.bind_keys(given_up.map(|key| KeyBinding::new(key, NoAction, TERMINAL)));
+}
 
 pub struct TerminalView {
     state: Entity<AppState>,
+    id: TerminalId,
+    terminal: Entity<Terminal>,
     focus: FocusHandle,
-    scroll: ScrollHandle,
-    /// The line being typed and the terminal it belongs to.
-    input: String,
-    shown: Option<TerminalId>,
-    /// How many lines were seen the last time, when there are more it scrolls to the end.
-    line_count: usize,
+    /// Whether it is the selected tab of its group.
+    is_active: bool,
+    /// Where the cells were drawn the last time.
+    place: Option<Place>,
+    is_selecting: bool,
+    /// The part of a line that the wheel has moved by.
+    scrolled: f32,
+    _watches: [Subscription; 4],
 }
 
 impl TerminalView {
-    pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&state, |this, state, cx| {
-            let data = state.read(cx);
-            let terminal = data.active_terminal();
-            let id = terminal.map(|it| it.id.clone());
-            let line_count = terminal.map_or(0, |it| it.lines.len());
-            if this.shown != id {
-                this.shown = id;
-                this.input.clear();
-            }
-            if this.line_count != line_count {
-                this.line_count = line_count;
-                this.scroll.scroll_to_bottom();
-            }
-            cx.notify();
-        })
-        .detach();
+    fn new(
+        state: Entity<AppState>,
+        id: TerminalId,
+        terminal: Entity<Terminal>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus = cx.focus_handle();
+        let watches = [
+            // Its name or its end.
+            cx.observe(&terminal, |_, _, cx| cx.notify()),
+            cx.subscribe(&terminal, |this, _, event: &TerminalEvent, cx| {
+                // The tab of a hidden one is drawn too, but no new output is seen by it.
+                if *event == TerminalEvent::Screen && this.is_active {
+                    cx.notify();
+                }
+            }),
+            cx.on_focus_in(&focus, window, |this, _, cx| {
+                this.focus_changed(true, cx)
+            }),
+            cx.on_focus_out(&focus, window, |this, _, _, cx| {
+                this.focus_changed(false, cx);
+            }),
+        ];
         Self {
             state,
-            focus: cx.focus_handle(),
-            scroll: ScrollHandle::new(),
-            input: String::new(),
-            shown: None,
-            line_count: 0,
+            id,
+            terminal,
+            focus,
+            is_active: false,
+            place: None,
+            is_selecting: false,
+            scrolled: 0.,
+            _watches: watches,
         }
     }
 
-    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+    fn id(&self) -> &TerminalId {
+        &self.id
+    }
+
+    fn terminal(&self) -> &Entity<Terminal> {
+        &self.terminal
+    }
+
+    fn focus_changed(&mut self, is_focused: bool, cx: &mut Context<Self>) {
+        self.terminal
+            .update(cx, |terminal, _| terminal.focus_changed(is_focused));
+        if is_focused {
+            let id = self.id.clone();
+            self.state
+                .update(cx, |state, cx| state.select_terminal(&id, cx));
+        }
+        cx.notify();
+    }
+
+    /// Takes the focus. The state is told at once, the event of the focus comes only with the next frame.
+    fn come_to(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
+        self.state
+            .update(cx, |state, cx| state.select_terminal(&self.id, cx));
+    }
+
+    /// Is called while it is drawn, so the state is told of another size right after.
+    fn placed(&mut self, place: Place, size: TerminalSize, cx: &mut Context<Self>) {
+        self.place = Some(place);
+        if self.terminal.read(cx).size() != Some(size) {
+            let (state, id) = (self.state.clone(), self.id.clone());
+            cx.defer(move |cx| {
+                state.update(cx, |state, cx| state.fit_terminal(&id, size, cx));
+            });
+            // The first size changes nothing that would draw it, and another one moves the text.
+            let this = cx.entity();
+            cx.defer(move |cx| this.update(cx, |_, cx| cx.notify()));
+        }
     }
 
     fn on_key(
@@ -57,59 +184,156 @@ impl TerminalView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(terminal) = self.shown.clone() else {
+        let mode = self.terminal.read(cx).screen().mode();
+        if let Some(scroll) = scroll_for(&event.keystroke, mode) {
+            self.terminal.update(cx, |it, cx| it.scroll(scroll, cx));
+        } else if let Some(keys) = keys_for(&event.keystroke, mode) {
+            self.terminal.update(cx, |it, cx| it.write(&keys, cx));
+        } else {
             return;
-        };
-        let keystroke = &event.keystroke;
-        if keystroke.modifiers.platform || keystroke.modifiers.control {
-            return;
-        }
-        match keystroke.key.as_str() {
-            "enter" => {
-                let line = std::mem::take(&mut self.input);
-                self.state.update(cx, |state, cx| {
-                    state.write_terminal(terminal, line, cx);
-                });
-            }
-            "backspace" => {
-                self.input.pop();
-            }
-            "space" => self.input.push(' '),
-            // The character is in `key_char`, keys the system does not change have it only in
-            // `key`.
-            key => match (&keystroke.key_char, key.chars().count()) {
-                (Some(text), _) => self.input.push_str(text),
-                (None, 1) => self.input.push_str(key),
-                (None, _) => return,
-            },
         }
         cx.stop_propagation();
-        cx.notify();
     }
-}
 
-fn color(color: TerminalColor, cx: &App) -> Hsla {
-    let theme = cx.theme();
-    match color {
-        TerminalColor::Plain => theme.foreground,
-        TerminalColor::Muted => theme.muted_foreground,
-        TerminalColor::Green => theme.green,
-        TerminalColor::Blue => theme.blue,
-        TerminalColor::Yellow => theme.yellow,
-        TerminalColor::Red => theme.red,
-        TerminalColor::Magenta => theme.magenta,
+    fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.terminal.read(cx).screen().selected();
+        if let Some(text) = selected {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
     }
-}
 
-fn line(line: &TerminalLine, cx: &App) -> Div {
-    // An empty line would have no height.
-    h_flex().min_h_5().children(line.0.iter().map(|span| {
-        div()
-            .whitespace_nowrap()
-            .text_color(color(span.color, cx))
-            .when(span.is_bold, |this| this.font_weight(FontWeight::BOLD))
-            .child(span.text.clone())
-    }))
+    fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        if let Some(text) = text {
+            self.terminal.update(cx, |it, cx| it.paste(&text, cx));
+        }
+    }
+
+    // The mouse
+
+    fn is_selecting(&self) -> bool {
+        self.is_selecting
+    }
+
+    fn press(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.come_to(window, cx);
+        let Some(place) = self.place else {
+            return;
+        };
+        let spot = place.spot(event.position);
+        self.is_selecting = true;
+        self.terminal.update(cx, |terminal, cx| {
+            if event.modifiers.shift {
+                return terminal.extend_selection(spot, cx);
+            }
+            let kind = match event.click_count {
+                0 | 1 => SelectionType::Simple,
+                2 => SelectionType::Semantic,
+                _ => SelectionType::Lines,
+            };
+            terminal.select(spot, kind, cx);
+        });
+    }
+
+    fn drag(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        // The button was let go outside of the window.
+        if event.pressed_button != Some(MouseButton::Left) {
+            return self.release();
+        }
+        let Some(place) = self.place else {
+            return;
+        };
+        let spot = place.spot(event.position);
+        self.terminal.update(cx, |terminal, cx| {
+            // Beyond the edge it goes on in the history.
+            let lines = terminal.size().map_or(0, |size| size.lines);
+            let last = i32::try_from(lines).unwrap_or(i32::MAX);
+            if spot.line < 0 {
+                terminal.scroll(Scroll::Delta(1), cx);
+            } else if spot.line >= last {
+                terminal.scroll(Scroll::Delta(-1), cx);
+            }
+            terminal.extend_selection(spot, cx);
+        });
+    }
+
+    fn release(&mut self) {
+        self.is_selecting = false;
+    }
+
+    fn wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        let Some(place) = self.place else {
+            return;
+        };
+        let height = place.cell.height;
+        self.scrolled += event.delta.pixel_delta(height).y / height;
+        let lines = self.scrolled.trunc();
+        self.scrolled -= lines;
+        let lines = lines as i32;
+        if lines == 0 {
+            return;
+        }
+        self.terminal.update(cx, |terminal, cx| {
+            let mode = terminal.screen().mode();
+            match wheel_keys(lines, mode) {
+                Some(keys) => terminal.write(&keys, cx),
+                None => terminal.scroll(Scroll::Delta(lines), cx),
+            }
+        });
+    }
+
+    // How it looks
+
+    fn name(&self, cx: &App) -> SharedString {
+        let terminal = self.terminal.read(cx);
+        if let Some(task) = terminal.task() {
+            return format!("task {task}").into();
+        }
+        if let Some(title) = terminal.title() {
+            return title.to_string().into();
+        }
+        let folder = terminal.folder();
+        let name = folder.file_name().unwrap_or(folder.as_os_str());
+        name.to_string_lossy().into_owned().into()
+    }
+
+    /// What is said below a terminal that has ended.
+    fn end(&self, cx: &App) -> Option<impl IntoElement> {
+        let theme = cx.theme();
+        let (text, color) = match self.terminal.read(cx).phase() {
+            Phase::Starting | Phase::Running => return None,
+            Phase::Ended(Some(0)) => {
+                ("Done, exit code 0".to_string(), theme.success)
+            }
+            Phase::Ended(Some(code)) => {
+                (format!("Failed, exit code {code}"), theme.danger)
+            }
+            Phase::Ended(None) => ("Ended by a signal".to_string(), theme.danger),
+            Phase::Failed(reason) => {
+                (format!("Does not run: {reason}"), theme.danger)
+            }
+        };
+        Some(
+            div()
+                .id("terminal-end")
+                .test_support()
+                .role(Role::Label)
+                .aria_label(text.clone())
+                .w_full()
+                .px_3()
+                .py_1()
+                .border_t_1()
+                .border_color(theme.border)
+                .text_sm()
+                .text_color(color)
+                .child(text),
+        )
+    }
 }
 
 impl Render for TerminalView {
@@ -118,41 +342,155 @@ impl Render for TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let theme = cx.theme();
-        let Some(terminal) = self.state.read(cx).active_terminal() else {
-            return div()
-                .p_4()
-                .child(message("No terminal is open.", cx))
-                .into_any_element();
-        };
         let is_focused = self.focus.is_focused(window);
-        let cursor = div()
-            .w_2()
-            .h_4()
-            .when(is_focused, |this| this.bg(theme.caret))
-            .when(!is_focused, |this| {
-                this.border_1().border_color(theme.caret)
-            });
-        let prompt = h_flex()
-            .min_h_5()
-            .child(div().text_color(theme.muted_foreground).child("$ "))
-            .child(div().whitespace_nowrap().child(self.input.clone()))
-            .child(cursor);
-
         v_flex()
             .id("terminal")
+            .test_support()
             .size_full()
-            .px_3()
-            .py_2()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
+            .key_context(CONTEXT)
             .track_focus(&self.focus)
+            .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::paste))
             .on_key_down(cx.listener(Self::on_key))
-            .on_click(cx.listener(|this, _, window, cx| this.focus(window, cx)))
-            .font_family(theme.mono_font_family.clone())
-            .text_size(theme.mono_font_size)
-            .children(terminal.lines.iter().map(|it| line(it, cx)))
-            .child(prompt)
-            .into_any_element()
+            .child(
+                div()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .px_2()
+                    .py_1()
+                    .child(screen::screen(cx.entity(), is_focused)),
+            )
+            .children(self.end(cx))
+    }
+}
+
+impl Focusable for TerminalView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl EventEmitter<PanelEvent> for TerminalView {}
+
+impl BasePanel for TerminalView {
+    fn panel_name(&self) -> &'static str {
+        PANEL
+    }
+
+    /// The dock would close it without a question, so the button in the title does it.
+    fn closable(&self, _: &App) -> bool {
+        false
+    }
+
+    fn zoomable(&self, _: &App) -> bool {
+        false
+    }
+
+    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
+        self.is_active = active;
+        cx.notify();
+    }
+
+    fn dump(&self, _: &App) -> PanelState {
+        PanelState {
+            info: PanelInfo::panel(json!(self.id.as_str())),
+            ..PanelState::new(PANEL)
+        }
+    }
+}
+
+impl Panel for TerminalView {
+    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let icon = match self.terminal.read(cx).phase() {
+            Phase::Starting | Phase::Running => Icon::new(IconName::SquareTerminal),
+            Phase::Ended(Some(0)) => {
+                Icon::new(IconName::CircleCheck).text_color(theme.success)
+            }
+            Phase::Ended(_) | Phase::Failed(_) => {
+                Icon::new(IconName::CircleX).text_color(theme.danger)
+            }
+        };
+        let (state, id) = (self.state.clone(), self.id.clone());
+        let name = self.name(cx);
+        h_flex()
+            .gap_1p5()
+            .child(icon.xsmall())
+            .child(
+                div()
+                    .id("terminal-name")
+                    .test_support()
+                    .role(Role::Label)
+                    .aria_label(name.clone())
+                    .max_w(TITLE_WIDTH)
+                    .truncate()
+                    .child(name),
+            )
+            .child(
+                Button::new(SharedString::from(format!("close-terminal-{id}")))
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::X)
+                    .tooltip("Close the terminal")
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        state.update(cx, |state, cx| {
+                            state.close_terminal(id.clone(), cx)
+                        });
+                    }),
+            )
+    }
+
+    fn toolbar_buttons(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<Button>> {
+        // The action is about the terminal the user is in, so first they come to this one.
+        let button = |id: &'static str,
+                      icon: IconName,
+                      does: &'static str,
+                      action: Box<dyn Action>| {
+            Button::new(id)
+                .icon(icon)
+                .tooltip(does)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.come_to(window, cx);
+                    window.dispatch_action(action.boxed_clone(), cx);
+                }))
+        };
+        let hiding = self.state.clone();
+        let hide = Button::new("hide-bottom")
+            .icon(IconName::ChevronDown)
+            .tooltip("Hide the panel")
+            .on_click(move |_, _, cx| {
+                hiding.update(cx, |state, cx| state.toggle_bottom(cx));
+            });
+        Some(vec![
+            button(
+                "new-terminal",
+                IconName::Plus,
+                "New terminal",
+                Box::new(NewTerminal),
+            ),
+            button(
+                "split-terminal-right",
+                IconName::SquareSplitHorizontal,
+                "Split to the right",
+                Box::new(SplitTerminalRight),
+            ),
+            button(
+                "split-terminal-down",
+                IconName::SquareSplitVertical,
+                "Split down",
+                Box::new(SplitTerminalDown),
+            ),
+            hide,
+        ])
+    }
+
+    fn inner_padding(&self, _: &App) -> bool {
+        false
     }
 }

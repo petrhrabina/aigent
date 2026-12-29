@@ -10,10 +10,10 @@ use serde_json::Value;
 use crate::{
     BackendError, BackendEvent, ChatOption, ContextPage, Decision, Diagnostic,
     DocumentCopy, DocumentOrigin, DocumentText, ErrorKind, FileEntry, FileMatches,
-    GitStatus, OpenedDocument, Page, PageScope, Patch, Profile, ProfileId, Project,
-    ProjectId, Result, Run, RunId, SearchQuery, TaskInfo, Terminal, TerminalId,
-    Thread, ThreadDetail, ThreadId, Workflow, WorkflowId, Workspace, WorkspaceId,
-    Worktree, WorktreeId,
+    GitStatus, NewTerminal, OpenedDocument, OpenedTerminal, Page, PageScope, Patch,
+    Profile, ProfileId, Project, ProjectId, Result, Run, RunId, SearchQuery,
+    TaskInfo, Thread, ThreadDetail, ThreadId, Workflow, WorkflowId, Workspace,
+    WorkspaceId, Worktree, WorktreeId,
 };
 
 /// A list and what failed while it was read. So one folder that cannot be read does not hide the
@@ -265,22 +265,14 @@ pub trait Backend: Send + Sync {
     /// it is gone then. What they are now is in the trash.
     fn throw_away(&self, cwd: &Path, paths: &[String]) -> Result<()>;
 
-    /// The tasks of `Taskfile.yml` in the folder.
+    /// The tasks of the Taskfile in the folder.
     fn tasks(&self, cwd: &Path) -> Result<Listing<TaskInfo>>;
     /// The errors and warnings in the code from the language servers.
     fn diagnostics(&self, cwd: &Path) -> Result<Listing<Diagnostic>>;
 
-    fn terminals(&self, workspace: &WorkspaceId) -> Result<Listing<Terminal>>;
-    /// A new terminal in the folder. With `task` it runs that task at once.
-    fn open_terminal(
-        &self,
-        workspace: &WorkspaceId,
-        cwd: &Path,
-        task: Option<&str>,
-    ) -> Result<TerminalId>;
-    fn close_terminal(&self, terminal: &TerminalId) -> Result<()>;
-    /// Sends a line the user has typed to the terminal.
-    fn write_terminal(&self, terminal: &TerminalId, line: &str) -> Result<()>;
+    /// Starts a shell, or a task when one is given. The terminal is the caller's, the backend keeps no
+    /// list of them.
+    fn open_terminal(&self, terminal: &NewTerminal) -> Result<OpenedTerminal>;
 
     /// What an agent working on a project gets: the documentation of the workspace and then of the
     /// project.

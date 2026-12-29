@@ -1,5 +1,6 @@
-//! The question before files with unsaved texts are closed or threads where Claude works end. A dialog of
-//! the kit and not of the system, which would hold the whole window up and no test could click in it.
+//! The question before files with unsaved texts are closed, or threads where Claude works and programs
+//! in terminals end. A dialog of the kit and not of the system, which would hold the whole window up and no
+//! test could click in it.
 
 use app_state::{Answer, AppState, Question};
 use domain::{Thread, ThreadStatus};
@@ -63,7 +64,7 @@ fn open(
         let cancel = button(
             "cancel-close",
             "Cancel",
-            "Close nothing, Claude works on",
+            "Close nothing, all goes on",
             Answer::Cancel,
         );
         let (footer, ok) = match has_files {
@@ -87,7 +88,7 @@ fn open(
                 let end = button(
                     "end-threads",
                     "Stop and Close",
-                    "Stop Claude and close",
+                    "Stop all of it and close",
                     Answer::Discard,
                 );
                 let footer = DialogFooter::new().child(cancel);
@@ -105,20 +106,27 @@ fn open(
 }
 
 fn title(question: &Question) -> String {
-    match (question.files.as_slice(), question.threads.len()) {
-        ([], 1) => "Stop Claude and close?".to_string(),
-        ([], count) => format!("Stop Claude in {count} threads and close?"),
-        ([file], _) => {
+    match question.files.as_slice() {
+        [] => stopped(question),
+        [file] => {
             let name = file.rsplit('/').next().unwrap_or(file);
             format!("Save {name} before it is closed?")
         }
-        (files, _) => {
-            format!("Save {} files before they are closed?", files.len())
-        }
+        files => format!("Save {} files before they are closed?", files.len()),
     }
 }
 
-/// What happens to each of the files and the threads.
+fn stopped(question: &Question) -> String {
+    match (question.threads.len(), question.programs.as_slice()) {
+        (0, [program]) => format!("Stop {} and close?", program.name),
+        (0, programs) => format!("Stop {} programs and close?", programs.len()),
+        (1, []) => "Stop Claude and close?".to_string(),
+        (count, []) => format!("Stop Claude in {count} threads and close?"),
+        _ => "Stop Claude and the programs in terminals and close?".to_string(),
+    }
+}
+
+/// What happens to each of the files, the threads and the programs.
 fn lines(question: &Question) -> Vec<String> {
     let mut lines = Vec::new();
     match question.files.as_slice() {
@@ -135,15 +143,25 @@ fn lines(question: &Question) -> Vec<String> {
             ));
         }
     }
-    if question.threads.is_empty() {
-        return lines;
+    let has_files = !question.files.is_empty();
+    if !question.threads.is_empty() {
+        lines.push(match has_files {
+            false => {
+                "The conversations stay, but what runs in them ends:".to_string()
+            }
+            // Whichever answer closes it does this too.
+            true => "Claude ends in these threads, saved or not:".to_string(),
+        });
+        lines.extend(named(question.threads.iter().map(fate)));
     }
-    lines.push(match question.files.is_empty() {
-        true => "The conversations stay, but what runs in them ends:".to_string(),
-        // Whichever answer closes it does this too.
-        false => "Claude ends in these threads, saved or not:".to_string(),
-    });
-    lines.extend(named(question.threads.iter().map(fate)));
+    if !question.programs.is_empty() {
+        lines.push(match has_files {
+            false => "What runs in a terminal ends with it:".to_string(),
+            true => "These end in the terminals, saved or not:".to_string(),
+        });
+        let programs = question.programs.iter();
+        lines.extend(named(programs.map(|it| format!("• {}", it.name))));
+    }
     lines
 }
 

@@ -42,7 +42,6 @@ pub enum Slot {
     Search,
     /// The files the palette found by name.
     FoundFiles,
-    Terminals,
     /// The contents of the selected tab. A file that is open already stays as it is.
     File,
     Diff,
@@ -66,7 +65,6 @@ impl Slot {
             Self::CodeProblems => Feature::Diagnostics,
             Self::Search => Feature::TextSearch,
             Self::FoundFiles => Feature::FileSearch,
-            Self::Terminals => Feature::Terminals,
             Self::File => Feature::Files,
             Self::Diff => Feature::Changes,
         })
@@ -354,18 +352,6 @@ impl AppState {
                     move |backend| backend.search_files(&cwd, &query),
                     |data| &mut data.found_files,
                     |_, _| {},
-                    cx,
-                );
-            }
-            Slot::Terminals => {
-                let Some(id) = workspace else { return };
-                self.load_list(
-                    slot,
-                    "terminals",
-                    id.to_string(),
-                    move |backend| backend.terminals(&id),
-                    |data| &mut data.terminals,
-                    Self::keep_terminal_selected,
                     cx,
                 );
             }

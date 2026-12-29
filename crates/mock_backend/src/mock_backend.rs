@@ -11,6 +11,7 @@ mod git;
 mod pages;
 mod samples;
 mod simulation;
+mod terminal;
 mod world;
 
 use std::collections::{HashMap, HashSet};
@@ -22,11 +23,12 @@ use std::time::{Duration, Instant, SystemTime};
 use domain::{
     Backend, BackendError, BackendEvent, ChatOption, CopyError, Decision,
     Diagnostic, DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature,
-    FileEntry, FileMatches, GitStatus, Item, Listing, NewProject, NewRun, NewThread,
-    OpenedDocument, Page, PageScope, Patch, Profile, ProfileId, Project, ProjectId,
-    Result, Run, RunId, Saved, SearchQuery, State, TaskInfo, Terminal, TerminalId,
-    Thread, ThreadDetail, ThreadId, ThreadStatus, Workflow, Workspace, WorkspaceId,
-    Worktree, WorktreeId, checked_name, folder_name, main_thread, parse_taskfile,
+    FileEntry, FileMatches, GitStatus, Item, Listing, NewProject, NewRun,
+    NewTerminal, NewThread, OpenedDocument, OpenedTerminal, Page, PageScope, Patch,
+    Profile, ProfileId, Project, ProjectId, Result, Run, RunId, Saved, SearchQuery,
+    State, TaskInfo, Thread, ThreadDetail, ThreadId, ThreadStatus, Workflow,
+    Workspace, WorkspaceId, Worktree, WorktreeId, checked_name, folder_name,
+    main_thread, parse_taskfile,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use language::{Grammar, Language};
@@ -39,6 +41,7 @@ use files::Files;
 use pages::MockPage;
 
 pub use samples::{every_item, long_answer, long_conversation};
+pub use terminal::MockTerminal;
 
 /// How long the world existed before the start. Even the oldest run has to fit into it.
 const HISTORY: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -71,7 +74,7 @@ struct Data {
     files: Vec<(PathBuf, &'static Files)>,
     /// The branch by the folder, of the main one and of each worktree.
     branches: HashMap<PathBuf, String>,
-    terminals: Vec<(WorkspaceId, Terminal)>,
+    terminals: Vec<MockTerminal>,
     /// Diagnostics by the main folder of a workspace.
     diagnostics: Vec<(PathBuf, Vec<Diagnostic>)>,
     runs: Vec<RunRecord>,
@@ -332,15 +335,9 @@ impl MockBackend {
             .push((cwd.to_path_buf(), diagnostics));
     }
 
-    fn add_terminal(&self, workspace: &WorkspaceId, cwd: &Path, commands: &[&str]) {
-        let mut data = self.data();
-        let id = TerminalId::new(data.new_id("terminal"));
-        let (branch, changes) = (data.branch(cwd), self.documents.changes(cwd));
-        let mut terminal = code::new_terminal(id, cwd, &branch, None);
-        for command in commands {
-            code::write(&mut terminal, &branch, command, &changes);
-        }
-        data.terminals.push((workspace.clone(), terminal));
+    /// The terminals in the order they were opened, the closed ones too.
+    pub fn terminals(&self) -> Vec<MockTerminal> {
+        self.data().terminals.clone()
     }
 
     fn archive_project_of_world(&self, project: &ProjectId) {
@@ -605,13 +602,6 @@ impl Data {
     fn branch(&self, cwd: &Path) -> String {
         let branch = self.branches.get(cwd);
         branch.cloned().unwrap_or_else(|| "main".to_string())
-    }
-
-    fn terminal_mut(&mut self, id: &TerminalId) -> Result<&mut Terminal> {
-        let terminal = self.terminals.iter_mut().find(|(_, it)| it.id == *id);
-        terminal
-            .map(|(_, terminal)| terminal)
-            .ok_or_else(|| BackendError::not_found(format!("The terminal {id}")))
     }
 
     /// A folder that is gone cannot be read.
@@ -1287,44 +1277,14 @@ impl Backend for MockBackend {
         Ok(found.map(|(_, it)| it.clone()).unwrap_or_default().into())
     }
 
-    fn terminals(&self, workspace: &WorkspaceId) -> Result<Listing<Terminal>> {
-        let data = self.answer();
-        let terminals = data.terminals.iter().filter(|(id, _)| id == workspace);
-        Ok(terminals
-            .map(|(_, it)| it.clone())
-            .collect::<Vec<_>>()
-            .into())
-    }
-
-    fn open_terminal(
-        &self,
-        workspace: &WorkspaceId,
-        cwd: &Path,
-        task: Option<&str>,
-    ) -> Result<TerminalId> {
+    fn open_terminal(&self, terminal: &NewTerminal) -> Result<OpenedTerminal> {
         let mut data = self.answer();
-        data.workspace(workspace)?;
-        data.check_folder(cwd)?;
-        let id = TerminalId::new(data.new_id("terminal"));
-        let branch = data.branch(cwd);
-        let terminal = code::new_terminal(id.clone(), cwd, &branch, task);
-        data.terminals.push((workspace.clone(), terminal));
-        Ok(id)
-    }
-
-    fn close_terminal(&self, terminal: &TerminalId) -> Result<()> {
-        let mut data = self.answer();
-        data.terminal_mut(terminal)?;
-        data.terminals.retain(|(_, it)| it.id != *terminal);
-        Ok(())
-    }
-
-    fn write_terminal(&self, terminal: &TerminalId, line: &str) -> Result<()> {
-        let mut data = self.answer();
-        let cwd = data.terminal_mut(terminal)?.cwd.clone();
-        let (branch, changes) = (data.branch(&cwd), self.documents.changes(&cwd));
-        code::write(data.terminal_mut(terminal)?, &branch, line, &changes);
-        Ok(())
+        data.check_folder(&terminal.cwd)?;
+        let changes = self.documents.changes(&terminal.cwd);
+        let branch = data.branch(&terminal.cwd);
+        let (opened, output) = MockTerminal::open(terminal, branch, changes);
+        data.terminals.push(opened.clone());
+        Ok(opened.opened(output))
     }
 }
 

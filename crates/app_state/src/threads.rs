@@ -343,7 +343,10 @@ impl AppState {
         let waiting: Vec<_> = self.drafts.0.keys().cloned().collect();
         let mut saves: Vec<_> =
             waiting.iter().map(|it| self.save_draft(it, cx)).collect();
+        // Where the shells are is not known any more after their end.
+        self.keep_layout(cx);
         saves.push(self.save_layout(cx));
+        saves.extend(self.end_terminals(cx));
         cx.background_spawn(async move {
             join_all(saves).await;
         })

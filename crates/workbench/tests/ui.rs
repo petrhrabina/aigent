@@ -12,6 +12,8 @@ mod conversations;
 mod real;
 #[path = "../../backend/tests/support/stand_in.rs"]
 mod stand_in;
+#[path = "ui/terminals.rs"]
+mod terminals;
 #[path = "ui/transcript.rs"]
 mod transcript;
 
@@ -719,10 +721,7 @@ fn palette_chooses_its_mode_by_the_first_character(cx: &mut TestAppContext) {
     test.run(OpenPalette, cx);
     test.write("/build", cx);
     test.press("enter", cx);
-    assert_eq!(
-        test.read(cx, |state| state.active_terminal().unwrap().title.clone()),
-        "task build"
-    );
+    assert_eq!(test.count_label("task build", cx), 1);
 
     // `#` searches for a text and opens the file on the line of the match.
     test.act(cx, |state, cx| state.select_root(None, cx));
@@ -793,44 +792,6 @@ fn changed_file_opens_its_diff_and_the_tab_closes(cx: &mut TestAppContext) {
         assert!(state.tabs.is_empty() && state.tab.is_none())
     });
     assert_eq!(test.count("page-tab", cx), 1);
-    test.capture.expect_errors(&[]);
-}
-
-#[gpui_kit::test]
-fn terminal_opens_with_the_panel_and_takes_a_line(cx: &mut TestAppContext) {
-    let test = open("ui-terminal", 4, cx);
-    let lines = |cx: &TestAppContext| {
-        test.read(cx, |state| {
-            let terminal = state.active_terminal().unwrap();
-            terminal
-                .lines
-                .iter()
-                .map(|it| it.text())
-                .collect::<Vec<_>>()
-        })
-    };
-    // The workspace gpui has no terminal, the first opening of the panel makes one.
-    assert!(test.read(cx, |state| state.terminals.items().is_empty()));
-    test.run(ToggleBottom, cx);
-    assert_eq!(lines(cx), ["~/code/ade/gpui main"]);
-    for key in [
-        "g", "i", "t", "space", "s", "t", "a", "t", "u", "s", "enter",
-    ] {
-        test.press(key, cx);
-    }
-    assert_eq!(lines(cx)[1..3], ["$ git status", "On branch main"]);
-
-    test.click("run-task", cx);
-    test.act(cx, |state, cx| state.run_task("build".into(), cx));
-    test.read(cx, |state| {
-        assert_eq!(state.terminals.items().len(), 2);
-        assert_eq!(state.active_terminal().unwrap().title, "task build");
-    });
-    test.click(("close-terminal", 1usize), cx);
-    assert_eq!(
-        test.read(cx, |state| state.active_terminal().unwrap().title.clone()),
-        "zsh"
-    );
     test.capture.expect_errors(&[]);
 }
 

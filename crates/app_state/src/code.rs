@@ -1,9 +1,9 @@
-//! Actions over code: tabs of files, search, tasks, terminals and the history. Those over git are in
-//! `changes`.
+//! Actions over code: tabs of files, search and the history. Those over git are in `changes`, over
+//! terminals and tasks in `terminals`.
 
 use std::path::Path;
 
-use domain::{SearchQuery, TerminalId, WorktreeId};
+use domain::{SearchQuery, WorktreeId};
 use gpui_kit::Context;
 
 use crate::AppState;
@@ -66,8 +66,6 @@ impl AppState {
         data.throw_away = None;
         data.tasks = Loadable::Loading;
         data.code_problems = Loadable::Loading;
-        data.terminals = Loadable::Loading;
-        data.terminal = None;
         data.search_query = SearchQuery::default();
         data.search = Loadable::Ready(Vec::new());
         data.file_query.clear();
@@ -243,98 +241,6 @@ impl AppState {
             self.changed(cx);
         } else {
             self.reload(Slot::Search, cx);
-        }
-    }
-
-    // Terminals and tasks
-
-    /// Shows or hides the bottom panel. The first opening makes a terminal.
-    pub fn toggle_bottom(&mut self, cx: &mut Context<Self>) {
-        self.data.is_bottom_open = !self.data.is_bottom_open;
-        self.note("toggle bottom panel", self.data.is_bottom_open);
-        let is_empty = self.data.terminals.ready().is_some_and(Vec::is_empty);
-        if self.data.is_bottom_open && is_empty {
-            self.start_terminal(None, cx);
-        }
-        self.changed(cx);
-    }
-
-    pub fn open_terminal(&mut self, cx: &mut Context<Self>) {
-        self.note("open terminal", "");
-        self.start_terminal(None, cx);
-    }
-
-    /// Runs a task of the Taskfile in a new terminal.
-    pub fn run_task(&mut self, task: String, cx: &mut Context<Self>) {
-        self.note("run task", &task);
-        self.start_terminal(Some(task), cx);
-    }
-
-    fn start_terminal(&mut self, task: Option<String>, cx: &mut Context<Self>) {
-        let workspace = self.data.workspace.as_ref().map(|it| it.id.clone());
-        let (Some(workspace), Some(cwd)) = (workspace, self.data.cwd()) else {
-            self.nothing_selected::<()>(cx).detach();
-            return;
-        };
-        self.data.is_bottom_open = true;
-        self.change(
-            "The terminal was not opened",
-            "open_terminal",
-            format!("{} {task:?}", cwd.display()),
-            move |backend| backend.open_terminal(&workspace, &cwd, task.as_deref()),
-            |this, terminal, cx| {
-                this.data.terminal = Some(terminal);
-                this.reload(Slot::Terminals, cx);
-            },
-            cx,
-        )
-        .detach();
-    }
-
-    pub fn select_terminal(&mut self, terminal: TerminalId, cx: &mut Context<Self>) {
-        self.note("select terminal", &terminal);
-        self.data.terminal = Some(terminal);
-        self.changed(cx);
-    }
-
-    pub fn close_terminal(&mut self, terminal: TerminalId, cx: &mut Context<Self>) {
-        self.note("close terminal", &terminal);
-        self.change(
-            "The terminal was not closed",
-            "close_terminal",
-            terminal.to_string(),
-            move |backend| backend.close_terminal(&terminal),
-            |this, (), cx| this.reload(Slot::Terminals, cx),
-            cx,
-        )
-        .detach();
-    }
-
-    /// The line is in the log too, the output could not be repeated without it.
-    pub fn write_terminal(
-        &mut self,
-        terminal: TerminalId,
-        line: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.note("write to terminal", format!("{terminal}: {line}"));
-        self.change(
-            "The terminal did not take the line",
-            "write_terminal",
-            terminal.to_string(),
-            move |backend| backend.write_terminal(&terminal, &line),
-            |this, (), cx| this.reload(Slot::Terminals, cx),
-            cx,
-        )
-        .detach();
-    }
-
-    /// The selected terminal may be gone, then the last one is selected.
-    pub(crate) fn keep_terminal_selected(&mut self, _: &mut Context<Self>) {
-        let terminals = self.data.terminals.items();
-        let is_listed = |id: &TerminalId| terminals.iter().any(|it| it.id == *id);
-        if !self.data.terminal.as_ref().is_some_and(is_listed) {
-            self.data.terminal = terminals.last().map(|it| it.id.clone());
         }
     }
 

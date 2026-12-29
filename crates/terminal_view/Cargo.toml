@@ -1,6 +1,6 @@
 [package]
 name         = "terminal_view"
-description  = "A terminal of the bottom panel"
+description  = "The terminals in the bottom panel: their tabs and splits, the screen of each, and its keys"
 license      = { workspace = true }
 version      = { workspace = true }
 authors      = { workspace = true }
@@ -13,8 +13,12 @@ name = "terminal_view"
 path = "src/terminal_view.rs"
 
 [dependencies]
-gpui-kit = { workspace = true }
+alacritty_terminal = { workspace = true }
+gpui-kit           = { workspace = true }
+serde_json         = { workspace = true }
+tracing            = { workspace = true }
 
 app_state = { workspace = true }
 domain    = { workspace = true }
+terminal  = { workspace = true }
 ui        = { workspace = true }
