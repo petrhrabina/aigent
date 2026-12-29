@@ -2,7 +2,7 @@ use floem::ui_events::keyboard::{Code, Key, Modifiers, NamedKey};
 
 use super::{
     key::KeyInput,
-    keymap::{KeyMapKey, KeyMapPress, Os},
+    keymap::{KeyMapKey, KeyMapPress},
 };
 
 #[derive(Clone, Debug)]
@@ -19,7 +19,7 @@ impl KeyPress {
         by_position
             .then(|| self.position_typed())
             .flatten()
-            .or_else(|| self.typed_and_base(Os::CURRENT).0)
+            .or_else(|| self.typed_and_base().0)
     }
 
     /// The press the shortcut recorder writes: the typed form when it loads back as itself, or a
@@ -28,19 +28,11 @@ impl KeyPress {
     /// a dead key or a key with no character as its physical code. By position, a US character
     /// key's press is written as on a US layout, whatever the modifiers.
     pub fn recorded(&self, by_position: bool) -> Option<KeyMapPress> {
-        self.recorded_on(Os::CURRENT, by_position)
-    }
-
-    pub(super) fn recorded_on(
-        &self,
-        os: Os,
-        by_position: bool,
-    ) -> Option<KeyMapPress> {
         by_position
             .then(|| self.position_typed())
             .flatten()
             .or_else(|| self.us_letter())
-            .or_else(|| self.typed_and_base(os).0.filter(|_| !self.is_dead()))
+            .or_else(|| self.typed_and_base().0.filter(|_| !self.is_dead()))
             .or_else(|| self.physical())
             .filter(|press| press.reads_back() || press.is_modifiers())
     }
@@ -54,15 +46,6 @@ impl KeyPress {
     /// binding by position.
     pub(crate) fn forms(
         &self,
-        takes_text: bool,
-        by_position: bool,
-    ) -> Vec<KeyMapPress> {
-        self.forms_by(Os::CURRENT, takes_text, by_position)
-    }
-
-    pub(super) fn forms_by(
-        &self,
-        os: Os,
         takes_text: bool,
         by_position: bool,
     ) -> Vec<KeyMapPress> {
@@ -81,7 +64,7 @@ impl KeyPress {
             }
             return forms;
         }
-        self.forms_in(os, takes_text)
+        self.forms_in(takes_text)
     }
 
     /// The typed form of the US character for this key and Shift, or `None` off the US
@@ -97,17 +80,17 @@ impl KeyPress {
         } else {
             alone
         };
-        // On a US layout only Shift makes a character key's character, on every OS.
+        // The US characters are those Shift alone makes.
         Some(typed(
             c,
             &Key::Character((*alone).into()),
             self.mods,
-            Os::Linux,
+            Modifiers::SHIFT,
         ))
     }
 
-    pub(super) fn forms_in(&self, os: Os, takes_text: bool) -> Vec<KeyMapPress> {
-        let mut forms = self.forms_on(os);
+    pub(super) fn forms_in(&self, takes_text: bool) -> Vec<KeyMapPress> {
+        let mut forms = self.typed_forms();
         let command = self
             .mods
             .intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::META);
@@ -194,8 +177,8 @@ impl KeyPress {
         })
     }
 
-    pub(super) fn forms_on(&self, os: Os) -> Vec<KeyMapPress> {
-        let (typed, base) = self.typed_and_base(os);
+    pub(super) fn typed_forms(&self) -> Vec<KeyMapPress> {
+        let (typed, base) = self.typed_and_base();
         let mut forms: Vec<_> = typed.into_iter().collect();
         if let Some(base) = base
             && !forms.contains(&base)
@@ -205,7 +188,7 @@ impl KeyPress {
         forms
     }
 
-    fn typed_and_base(&self, os: Os) -> (Option<KeyMapPress>, Option<KeyMapPress>) {
+    fn typed_and_base(&self) -> (Option<KeyMapPress>, Option<KeyMapPress>) {
         let mods = self.mods;
         if self.repeated_modifier() {
             return (None, None);
@@ -226,13 +209,19 @@ impl KeyPress {
                 ..
             } => (*physical, logical, key_without_modifiers, *dead_char),
         };
+        // Option makes characters too, unless Ctrl or Cmd is held.
+        let makers = if mods.intersects(Modifiers::CONTROL | Modifiers::META) {
+            Modifiers::SHIFT
+        } else {
+            Modifiers::SHIFT | Modifiers::ALT
+        };
         match (logical, dead_char) {
             (Key::Character(c), _) => (
-                Some(typed(c, own, mods, os)),
+                Some(typed(c, own, mods, makers)),
                 Some(base(physical, own, mods)),
             ),
             (Key::Named(NamedKey::Dead), Some(c)) => (
-                Some(typed(&c.to_string(), own, mods, os)),
+                Some(typed(&c.to_string(), own, mods, makers)),
                 Some(base(physical, own, mods)),
             ),
             (Key::Named(NamedKey::Dead | NamedKey::Unidentified), _) => {
@@ -304,10 +293,10 @@ fn character(c: String) -> KeyMapKey {
     KeyMapKey::Logical(Key::Character(c))
 }
 
-/// The character `c` with the modifiers that did not make it. A character that is the key's own
+/// The character `c` with the modifiers that did not make it, `makers` being those that can. A character that is the key's own
 /// apart from case keeps every modifier, so Caps Lock does not change it. Another upper-case
 /// letter is lower-cased and keeps Shift.
-fn typed(c: &str, own: &Key, mods: Modifiers, os: Os) -> KeyMapPress {
+fn typed(c: &str, own: &Key, mods: Modifiers, makers: Modifiers) -> KeyMapPress {
     let lower = c.to_lowercase();
     if matches!(own, Key::Character(own) if own.to_lowercase() == lower) {
         return KeyMapPress {
@@ -318,14 +307,11 @@ fn typed(c: &str, own: &Key, mods: Modifiers, os: Os) -> KeyMapPress {
     // An upper-case letter whose lower case is one character: Turkish `İ` lower-cases to two,
     // which no binding can name.
     let upper = c.chars().count() == 1 && lower != c && lower.chars().count() == 1;
-    let (c, mut made) = if upper {
-        (lower, Modifiers::empty())
+    let (c, made) = if upper {
+        (lower, makers.difference(Modifiers::SHIFT))
     } else {
-        (c.to_string(), Modifiers::SHIFT)
+        (c.to_string(), makers)
     };
-    if os == Os::MacOs && !mods.intersects(Modifiers::CONTROL | Modifiers::META) {
-        made |= Modifiers::ALT;
-    }
     KeyMapPress {
         key: character(c),
         mods: mods.difference(made),
@@ -350,7 +336,7 @@ mod tests {
     use super::KeyPress;
     use crate::{
         key::KeyInput,
-        keymap::{KeyMapKey, KeyMapPress, Os},
+        keymap::{KeyMapKey, KeyMapPress},
     };
 
     /// A press as winit reports it: physical code, logical key, the key's own key, modifiers.
@@ -408,111 +394,94 @@ mod tests {
         let alt = Modifiers::ALT;
         let meta = Modifiers::META;
         let unidentified = Key::Named(NamedKey::Unidentified);
-        for (what, os, press, forms) in [
+        for (what, press, forms) in [
             (
                 "German Ctrl+Shift+7",
-                Os::Linux,
                 press(Code::Digit7, chr("/"), chr("7"), ctrl | shift),
                 &["ctrl+/", "ctrl+shift+7"][..],
             ),
             (
                 "US Shift+4",
-                Os::Linux,
                 press(Code::Digit4, chr("$"), chr("4"), shift),
                 &["$", "shift+4"],
             ),
             (
                 "French Shift+1",
-                Os::Linux,
                 press(Code::Digit1, chr("1"), chr("&"), shift),
                 &["1", "shift+&"],
             ),
             (
                 "Swiss German Shift+4",
-                Os::Linux,
                 press(Code::Digit4, chr("ç"), chr("4"), shift),
                 &["ç", "shift+4"],
             ),
             (
                 "German Shift+Ü",
-                Os::Linux,
                 press(Code::BracketLeft, chr("Ü"), chr("ü"), shift),
                 &["shift+ü"],
             ),
             (
                 "Shift+P",
-                Os::Linux,
                 press(Code::KeyP, chr("P"), chr("p"), shift),
                 &["shift+p"],
             ),
             (
                 "Caps Lock with Ctrl+P",
-                Os::Linux,
                 press(Code::KeyP, chr("P"), chr("p"), ctrl),
                 &["ctrl+p"],
             ),
             (
                 "Shift+Space",
-                Os::Linux,
                 press(Code::Space, chr(" "), chr(" "), shift),
                 &["shift+space"],
             ),
             (
                 "numpad Shift+*",
-                Os::Linux,
                 press(Code::NumpadMultiply, chr("*"), chr("*"), shift),
                 &["shift+*"],
             ),
             (
                 "German Shift+Backquote, a dead key's own key",
-                Os::Linux,
                 press(Code::Backquote, chr("°"), unidentified, shift),
                 &["°", "shift+[Backquote]"],
             ),
             (
-                "German macOS Option+8",
-                Os::MacOs,
+                "German Option+8",
                 press(Code::Digit8, chr("{"), chr("8"), alt),
                 &["{", "alt+8"],
             ),
             (
-                "US macOS Option+[",
-                Os::MacOs,
+                "US Option+[",
                 press(Code::BracketLeft, chr("“"), chr("["), alt),
                 &["“", "alt+["],
             ),
             (
-                "US macOS Ctrl+Option+Shift+[",
-                Os::MacOs,
+                "US Ctrl+Option+Shift+[",
                 press(Code::BracketLeft, chr("{"), chr("["), ctrl | alt | shift),
                 &["ctrl+alt+{", "ctrl+alt+shift+["],
             ),
             (
-                "US macOS Option+Shift+A",
-                Os::MacOs,
+                "US Option+Shift+A",
                 press(Code::KeyA, chr("Å"), chr("a"), alt | shift),
                 &["shift+å", "alt+shift+a"],
             ),
             (
-                "Bopomofo macOS Shift+A",
-                Os::MacOs,
+                "Bopomofo Shift+A",
                 press(Code::KeyA, chr("A"), chr("ㄇ"), shift),
                 &["shift+a", "shift+ㄇ"],
             ),
             (
-                "Bopomofo macOS Cmd+Shift+A",
-                Os::MacOs,
+                "Bopomofo Cmd+Shift+A",
                 press(Code::KeyA, chr("A"), chr("ㄇ"), meta | shift),
                 &["meta+shift+a", "meta+shift+ㄇ"],
             ),
             (
-                "German Linux Ctrl+Alt+8",
-                Os::Linux,
+                "German Ctrl+Alt+8",
                 press(Code::Digit8, chr("8"), chr("8"), ctrl | alt),
                 &["ctrl+alt+8"],
             ),
         ] {
-            assert_eq!(press.forms_on(os), bindings(forms), "{what}");
+            assert_eq!(press.typed_forms(), bindings(forms), "{what}");
         }
     }
 
@@ -560,7 +529,7 @@ mod tests {
                 }),
             ),
         ] {
-            assert_eq!(press.recorded_on(Os::Linux, false), recorded, "{what}");
+            assert_eq!(press.recorded(false), recorded, "{what}");
         }
     }
 
@@ -570,7 +539,7 @@ mod tests {
         // Turkish Shift+I types `İ`, whose lower case is `i` and a combining dot.
         let press = press(Code::Quote, chr("İ"), chr("i"), Modifiers::SHIFT);
         assert_eq!(
-            press.forms_on(Os::Linux),
+            press.typed_forms(),
             vec![
                 KeyMapPress {
                     key: KeyMapKey::Logical(chr("İ")),
@@ -614,9 +583,7 @@ mod tests {
                 KeyMapPress::parse("q").unwrap().remove(0),
             ),
         ] {
-            for os in [Os::Linux, Os::MacOs] {
-                assert_eq!(press.forms_on(os), vec![form.clone()], "{what} {os:?}");
-            }
+            assert_eq!(press.typed_forms(), vec![form], "{what}");
         }
     }
 
@@ -691,7 +658,7 @@ mod tests {
             .iter()
             .filter_map(|(layout, case, press, forms)| {
                 let want: Vec<_> = forms.iter().map(|f| fixture_form(f)).collect();
-                let got = press.forms_on(Os::Linux);
+                let got = press.typed_forms();
                 (got != want)
                     .then(|| format!("{layout} {case}: {got:?}, want {forms:?}"))
             })
@@ -707,7 +674,7 @@ mod tests {
         Dead,
     }
 
-    /// A key's characters alone, with Shift, with AltGr (Option on macOS) and with both.
+    /// A key's characters alone, with Shift, with Option and with both.
     type Chars = [Typed; 4];
 
     /// VS Code's recorded layouts: each layout's keys and their characters.
@@ -731,24 +698,12 @@ mod tests {
         layouts
     }
 
-    /// The press winit builds for `code` held with `mods` (and AltGr on Linux), or `None` when
-    /// the key types nothing. X11 heeds Shift and AltGr; macOS heeds Shift, and Option unless
-    /// Ctrl or Cmd is held.
-    fn synthesise(
-        os: Os,
-        code: Code,
-        chars: &Chars,
-        mods: Modifiers,
-        altgr: bool,
-    ) -> Option<KeyPress> {
+    /// The press winit builds for `code` held with `mods`, or `None` when the key types nothing.
+    /// macOS heeds Shift, and Option unless Ctrl or Cmd is held.
+    fn synthesise(code: Code, chars: &Chars, mods: Modifiers) -> Option<KeyPress> {
         let shift = mods.contains(Modifiers::SHIFT);
-        let option = match os {
-            Os::MacOs => {
-                mods.contains(Modifiers::ALT)
-                    && !mods.intersects(Modifiers::CONTROL | Modifiers::META)
-            }
-            _ => altgr,
-        };
+        let option = mods.contains(Modifiers::ALT)
+            && !mods.intersects(Modifiers::CONTROL | Modifiers::META);
         let logical = match &chars[usize::from(shift) + 2 * usize::from(option)] {
             Typed::Nothing => return None,
             Typed::Dead => Key::Named(NamedKey::Dead),
@@ -762,98 +717,6 @@ mod tests {
     }
 
     #[test]
-    fn synthesised_presses_are_the_presses_the_probe_recorded() {
-        let vscode = vscode_keys();
-        let rows = probed();
-        // German has no VS Code table: its keys alone, with Shift and with AltGr come from the
-        // probe, and its other rows are checked against them.
-        let mut german: HashMap<Code, Chars> = HashMap::new();
-        for (layout, case, press, _) in &rows {
-            let KeyInput::Keyboard {
-                physical, logical, ..
-            } = &press.key
-            else {
-                continue;
-            };
-            let typed = match logical {
-                Key::Character(c) => Typed::Char(c.to_string()),
-                Key::Named(NamedKey::Dead) => Typed::Dead,
-                _ => continue,
-            };
-            let slot = match case.rsplit_once(' ').map(|(_, mods)| mods) {
-                Some("none") => 0,
-                Some("Shift") => 1,
-                Some("AltGr") => 2,
-                _ => continue,
-            };
-            if *layout == "de"
-                && !case.starts_with("dead")
-                && !case.starts_with("caps")
-            {
-                german
-                    .entry(*physical)
-                    .or_insert_with(|| std::array::from_fn(|_| Typed::Nothing))
-                    [slot] = typed;
-            }
-        }
-        let mut checked = 0;
-        let mut wrong = Vec::new();
-        let russian = probe_rows(include_str!("testdata/probe_presses_ru.tsv"));
-        for (layout, case, press, _) in rows.iter().chain(&russian) {
-            let table = match *layout {
-                "us" => &vscode["linux_en_us"],
-                "de" => &german,
-                "ru" => &vscode["linux_ru"],
-                _ => continue,
-            };
-            let KeyInput::Keyboard {
-                physical,
-                logical,
-                key_without_modifiers,
-                ..
-            } = &press.key
-            else {
-                continue;
-            };
-            if case.starts_with("dead") || case.starts_with("caps") {
-                continue;
-            }
-            let Some(chars) = table.get(physical) else {
-                continue;
-            };
-            // VS Code's en_us and ru tables have a third level on IntlBackslash that xkb's us
-            // and ru lack.
-            if matches!(*layout, "us" | "ru")
-                && *physical == Code::IntlBackslash
-                && case.ends_with("AltGr")
-            {
-                continue;
-            }
-            let synthesised = synthesise(
-                Os::Linux,
-                *physical,
-                chars,
-                press.mods,
-                case.ends_with("AltGr"),
-            );
-            let recorded = (logical, key_without_modifiers);
-            match synthesised.as_ref().map(|p| &p.key) {
-                Some(KeyInput::Keyboard {
-                    logical,
-                    key_without_modifiers,
-                    ..
-                }) if (logical, key_without_modifiers) == recorded => {}
-                other => wrong.push(format!(
-                    "{layout} {case}: {other:?}, recorded {recorded:?}"
-                )),
-            }
-            checked += 1;
-        }
-        assert!(wrong.is_empty(), "{wrong:#?}");
-        assert!(checked > 200, "checked {checked} rows");
-    }
-
-    #[test]
     fn bopomofo_upper_case_letters_keep_shift() {
         let keys = &vscode_keys()["mac_zh_hant"];
         let shift = Modifiers::SHIFT;
@@ -862,10 +725,8 @@ mod tests {
             (shift, ["shift+a", "shift+ㄇ"], "a"),
             (cmd_shift, ["meta+shift+a", "meta+shift+ㄇ"], "meta+a"),
         ] {
-            let press =
-                synthesise(Os::MacOs, Code::KeyA, &keys[&Code::KeyA], mods, false)
-                    .unwrap();
-            let got = press.forms_on(Os::MacOs);
+            let press = synthesise(Code::KeyA, &keys[&Code::KeyA], mods).unwrap();
+            let got = press.typed_forms();
             assert_eq!(got, bindings(&forms), "{mods:?}");
             assert!(!got.contains(&fixture_form(not)), "{mods:?} matches {not}");
         }
@@ -928,7 +789,6 @@ mod tests {
     /// Why Lapce and VS Code differ on a press, or `None` when no rule says.
     #[allow(clippy::too_many_arguments)]
     fn rule(
-        os: Os,
         takes_text: bool,
         code: Code,
         press: &KeyPress,
@@ -946,7 +806,7 @@ mod tests {
             unreachable!()
         };
         let mods = press.mods;
-        let (typed, base) = press.typed_and_base(os);
+        let (typed, base) = press.typed_and_base();
         let ctrl_alt = Modifiers::CONTROL | Modifiers::ALT;
         Some(if format!("{code:?}").starts_with("Numpad") {
             // VS Code names numpad keys apart; Lapce matches the character they type.
@@ -958,10 +818,7 @@ mod tests {
             || !matches!(own, Key::Character(_))
         {
             "dead-key"
-        } else if os == Os::Linux && mods.contains(ctrl_alt) {
-            // VS Code's Linux tables read Ctrl+Alt as AltGr; winit on X11 does not.
-            "linux-ctrl-alt"
-        } else if os == Os::MacOs && mods.contains(ctrl_alt) {
+        } else if mods.contains(ctrl_alt) {
             // VS Code types Option's character with Ctrl held; winit heeds Shift only then.
             "mac-ctrl-option"
         } else if press.us_letter().is_none()
@@ -970,8 +827,7 @@ mod tests {
             // VS Code names a non-letter key whose own character is not Latin by its US key;
             // Lapce by the character it types.
             "non-latin-symbol"
-        } else if os == Os::MacOs
-            && mods.contains(Modifiers::ALT | Modifiers::SHIFT)
+        } else if mods.contains(Modifiers::ALT | Modifiers::SHIFT)
             && (vscode_only
                 .is_some_and(|c| c.iter().any(|c| c.mods.contains(Modifiers::ALT)))
                 || lapce_only.is_some_and(|form| Some(form) == base.as_ref()))
@@ -1020,19 +876,14 @@ mod tests {
             }
             let f: Vec<&str> = line.split('\t').collect();
             let (layout, hw, combinations) = (f[0], f[1], &f[2..]);
-            let os = if layout.starts_with("mac") {
-                Os::MacOs
-            } else {
-                Os::Linux
-            };
             let (mods, code) = hw.rsplit_once('+').unwrap_or(("", hw));
             let mods = fixture_mods(if mods.is_empty() { "-" } else { mods });
             let code: Code = code.parse().unwrap();
             let chars = &keys[layout][&code];
-            let Some(press) = synthesise(os, code, chars, mods, false) else {
+            let Some(press) = synthesise(code, chars, mods) else {
                 continue;
             };
-            let forms = press.forms_in(os, takes_text);
+            let forms = press.forms_in(takes_text);
             let spelled: Vec<Vec<KeyMapPress>> =
                 combinations.iter().map(|c| vscode_spellings(c)).collect();
             let vscode: Vec<KeyMapPress> =
@@ -1046,7 +897,6 @@ mod tests {
             for (combination, spellings) in combinations.iter().zip(&spelled) {
                 if !spellings.iter().any(|s| forms.contains(s)) {
                     let why = rule(
-                        os,
                         takes_text,
                         code,
                         &press,
@@ -1058,7 +908,7 @@ mod tests {
                     line("vscode", combination, why);
                 }
             }
-            let (typed, base) = press.typed_and_base(os);
+            let (typed, base) = press.typed_and_base();
             for form in &forms {
                 // VS Code matches the physical code too, by its dispatching string.
                 if vscode.contains(form)
@@ -1067,14 +917,13 @@ mod tests {
                 {
                     continue;
                 }
-                if Some(form) == typed.as_ref() && unnameable(os, &press, form) {
+                if Some(form) == typed.as_ref() && unnameable(&press, form) {
                     continue;
                 }
                 if Some(form) == base.as_ref() && own_not_ascii(&press, form) {
                     continue;
                 }
                 let why = rule(
-                    os,
                     takes_text,
                     code,
                     &press,
@@ -1091,7 +940,7 @@ mod tests {
 
     /// Whether `typed` is a character VS Code has no KeyCode for: not ASCII, or made with
     /// Option. Such a form must be the character the press types.
-    fn unnameable(os: Os, press: &KeyPress, typed: &KeyMapPress) -> bool {
+    fn unnameable(press: &KeyPress, typed: &KeyMapPress) -> bool {
         let KeyInput::Keyboard {
             logical: Key::Character(c),
             ..
@@ -1099,8 +948,7 @@ mod tests {
         else {
             return false;
         };
-        let option = os == Os::MacOs
-            && press.mods.contains(Modifiers::ALT)
+        let option = press.mods.contains(Modifiers::ALT)
             && !press.mods.intersects(Modifiers::CONTROL | Modifiers::META);
         let KeyMapKey::Logical(Key::Character(form)) = &typed.key else {
             return false;
@@ -1207,68 +1055,60 @@ mod tests {
             }
             let f: Vec<&str> = line.split('\t').collect();
             let (layout, hw, dispatch) = (f[0], f[1], f[2]);
-            let os = if layout.starts_with("mac") {
-                Os::MacOs
-            } else {
-                Os::Linux
-            };
             let (mods, code) = hw.rsplit_once('+').unwrap_or(("", hw));
             let mods = fixture_mods(if mods.is_empty() { "-" } else { mods });
             let code: Code = code.parse().unwrap();
-            let press = synthesise(os, code, &keys[layout][&code], mods, false)
-                .unwrap_or_else(|| {
+            let press =
+                synthesise(code, &keys[layout][&code], mods).unwrap_or_else(|| {
                     press(code, unidentified.clone(), unidentified.clone(), mods)
                 });
             let want = KeyMapPress::parse(dispatch).unwrap().remove(0);
-            let forms = press.forms_in(os, false);
+            let forms = press.forms_in(false);
             if press.physical().as_ref() != Some(&want) || !forms.contains(&want) {
                 wrong.push(format!("{layout} {hw}: {forms:?}, want {dispatch}"));
             }
             checked += 1;
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
-        assert!(checked > 2000, "checked {checked} rows");
-    }
-
-    /// X11 reports no modifier for AltGr, so German AltGr+KeyQ, which types `@`, matches a
-    /// plain `[KeyQ]`. VS Code reads AltGr as Ctrl+Alt there.
-    #[test]
-    fn german_altgr_q_has_the_physical_form_of_plain_q() {
-        let press = probe("de", "KeyQ AltGr");
-        let plain_q = fixture_form("[KeyQ]");
-        assert_eq!(press.physical(), Some(plain_q.clone()));
-        assert!(press.forms_in(Os::Linux, true).contains(&plain_q));
+        assert!(checked > 1000, "checked {checked} rows");
     }
 
     #[test]
     fn a_dead_key_records_as_its_code_which_matches_it() {
         let press = probe("de", "Backquote none");
-        let recorded = press.recorded_on(Os::Linux, false).unwrap();
+        let recorded = press.recorded(false).unwrap();
         assert_eq!(recorded, fixture_form("[Backquote]"));
         let loaded = KeyMapPress::parse(&recorded.to_string()).unwrap().remove(0);
         assert_eq!(loaded, recorded);
-        assert!(press.forms_in(Os::Linux, false).contains(&loaded));
+        assert!(press.forms_in(false).contains(&loaded));
         // A dead key whose own key is a character still records as its code.
         assert_eq!(
-            probe("us_intl", "Digit6 Shift").recorded_on(Os::Linux, false),
+            probe("us_intl", "Digit6 Shift").recorded(false),
             Some(fixture_form("shift+[Digit6]"))
         );
         // A press with a character records as before.
         assert_eq!(
-            probe("de", "KeyQ AltGr").recorded_on(Os::Linux, false),
+            probe("de", "KeyQ AltGr").recorded(false),
             Some(fixture_form("@"))
         );
     }
 
     /// By position, a press's typed form is the same press's on US with the setting off, for
-    /// VS Code's recorded layouts and the probe's. The US characters are VS Code's linux en_us.
+    /// VS Code's recorded layouts and the probe's. The US characters are VS Code's mac en_us.
     #[test]
     fn by_position_a_press_types_what_it_would_on_us() {
         let keys = vscode_keys();
-        let us = &keys["linux_en_us"];
+        let us = &keys["mac_en_us"];
+        // Option's own characters are no part of it: by position it stays a modifier.
         let on_us = |code: Code, mods: Modifiers| {
-            synthesise(Os::Linux, code, &us[&code], mods, false)
-                .and_then(|press| press.typed_and_base(Os::Linux).0)
+            let chars = &us[&code];
+            let (Typed::Char(own), Typed::Char(c)) = (
+                &chars[0],
+                &chars[usize::from(mods.contains(Modifiers::SHIFT))],
+            ) else {
+                return None;
+            };
+            Some(super::typed(c, &chr(own), mods, Modifiers::SHIFT))
         };
         let mut presses = Vec::new();
         for line in include_str!("testdata/vscode_combinations.tsv")
@@ -1282,38 +1122,24 @@ mod tests {
             }
             let f: Vec<&str> = line.split('\t').collect();
             let (layout, hw) = (f[0], f[1]);
-            if !matches!(
-                layout,
-                "linux_de_ch"
-                    | "linux_en_uk"
-                    | "linux_ru"
-                    | "mac_de_ch"
-                    | "mac_zh_hant"
-            ) {
+            if layout == "mac_en_us" {
                 continue;
             }
-            let os = if layout.starts_with("mac") {
-                Os::MacOs
-            } else {
-                Os::Linux
-            };
             let (mods, code) = hw.rsplit_once('+').unwrap_or(("", hw));
             let mods = fixture_mods(if mods.is_empty() { "-" } else { mods });
             let code: Code = code.parse().unwrap();
-            if let Some(press) =
-                synthesise(os, code, &keys[layout][&code], mods, false)
-            {
-                presses.push((format!("{layout} {hw}"), os, press));
+            if let Some(press) = synthesise(code, &keys[layout][&code], mods) {
+                presses.push((format!("{layout} {hw}"), press));
             }
         }
         for (layout, case, press, _) in probed() {
             if layout != "us" {
-                presses.push((format!("{layout} {case}"), Os::Linux, press));
+                presses.push((format!("{layout} {case}"), press));
             }
         }
         let mut checked = 0;
         let mut wrong = Vec::new();
-        for (what, os, press) in &presses {
+        for (what, press) in &presses {
             let KeyInput::Keyboard { physical, .. } = &press.key else {
                 continue;
             };
@@ -1323,7 +1149,7 @@ mod tests {
                 continue;
             }
             let want = on_us(*physical, press.mods);
-            let got = press.forms_by(*os, false, true);
+            let got = press.forms(false, true);
             if got.first() != want.as_ref()
                 || got.get(1) != press.physical().as_ref()
             {
@@ -1332,7 +1158,7 @@ mod tests {
             checked += 1;
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
-        assert!(checked > 1500, "checked {checked}");
+        assert!(checked > 1000, "checked {checked}");
     }
 
     #[test]
@@ -1354,8 +1180,8 @@ mod tests {
         ] {
             for takes_text in [false, true] {
                 assert_eq!(
-                    press.forms_by(Os::Linux, takes_text, true),
-                    press.forms_in(Os::Linux, takes_text),
+                    press.forms(takes_text, true),
+                    press.forms_in(takes_text),
                     "{what}"
                 );
             }
@@ -1377,14 +1203,11 @@ mod tests {
                 "y",
             ),
         ] {
-            let form = press.recorded_on(Os::Linux, true).unwrap();
+            let form = press.recorded(true).unwrap();
             assert_eq!(form, fixture_form(recorded), "{what}");
             let loaded = KeyMapPress::parse(&form.to_string()).unwrap().remove(0);
             assert_eq!(loaded, form, "{what} reads back");
-            assert!(
-                press.forms_by(Os::Linux, false, true).contains(&loaded),
-                "{what}"
-            );
+            assert!(press.forms(false, true).contains(&loaded), "{what}");
         }
     }
 
@@ -1402,13 +1225,13 @@ mod tests {
             mods: Modifiers::SHIFT,
         };
         assert_eq!(repeated_shift.physical(), None);
-        assert_eq!(repeated_shift.forms_in(Os::Linux, false), Vec::new());
+        assert_eq!(repeated_shift.forms_in(false), Vec::new());
         let unidentified =
             press(Code::Unidentified, chr("a"), chr("a"), Modifiers::empty());
         assert_eq!(unidentified.physical(), None);
         assert!(
             !unidentified
-                .forms_in(Os::Linux, false)
+                .forms_in(false)
                 .iter()
                 .any(|form| matches!(form.key, KeyMapKey::Physical(_)))
         );
@@ -1434,10 +1257,7 @@ mod tests {
                         .cloned()
                         .collect()
                 };
-                let got = (
-                    press.forms_in(Os::Linux, false),
-                    press.forms_in(Os::Linux, true),
-                );
+                let got = (press.forms_in(false), press.forms_in(true));
                 let want =
                     (and_physical(press, not_text), and_physical(press, text));
                 (got != want).then(|| format!("{case}: {got:?}, want {forms:?}"))
@@ -1451,9 +1271,8 @@ mod tests {
         let wrong: Vec<_> = probed()
             .iter()
             .filter_map(|(layout, case, press, _)| {
-                let forms = and_physical(press, press.forms_on(Os::Linux));
-                let in_focus =
-                    [false, true].map(|text| press.forms_in(Os::Linux, text));
+                let forms = and_physical(press, press.typed_forms());
+                let in_focus = [false, true].map(|text| press.forms_in(text));
                 (in_focus != [forms.clone(), forms])
                     .then(|| format!("{layout} {case}"))
             })
@@ -1471,21 +1290,15 @@ mod tests {
         let turkish_ctrl_i = press(Code::KeyI, chr("ı"), chr("ı"), ctrl);
         let turkish_i = press(Code::KeyI, chr("ı"), chr("ı"), Modifiers::empty());
         assert_eq!(
-            greek_ctrl_q.forms_in(Os::Linux, false),
+            greek_ctrl_q.forms_in(false),
             bindings(&["ctrl+;", "ctrl+[KeyQ]"])
         );
         assert_eq!(
-            turkish_ctrl_i.forms_in(Os::Linux, true),
+            turkish_ctrl_i.forms_in(true),
             bindings(&["ctrl+ı", "ctrl+i", "ctrl+[KeyI]"])
         );
-        assert_eq!(
-            turkish_i.forms_in(Os::Linux, true),
-            bindings(&["ı", "[KeyI]"])
-        );
-        assert_eq!(
-            turkish_i.forms_in(Os::Linux, false),
-            bindings(&["ı", "i", "[KeyI]"])
-        );
+        assert_eq!(turkish_i.forms_in(true), bindings(&["ı", "[KeyI]"]));
+        assert_eq!(turkish_i.forms_in(false), bindings(&["ı", "i", "[KeyI]"]));
     }
 
     #[test]
@@ -1500,22 +1313,18 @@ mod tests {
             ("Russian KeyJ", &russian_j, "j"),
             ("Russian Ctrl+Semicolon", &semicolon, "ctrl+ж"),
         ] {
-            let form = press.recorded_on(Os::Linux, false).unwrap();
+            let form = press.recorded(false).unwrap();
             assert_eq!(form, fixture_form(recorded), "{what}");
             let loaded = KeyMapPress::parse(&form.to_string()).unwrap().remove(0);
             assert_eq!(loaded, form, "{what} reads back");
-            assert!(press.forms_in(Os::Linux, false).contains(&loaded), "{what}");
+            assert!(press.forms_in(false).contains(&loaded), "{what}");
         }
         // Where text goes, Ctrl+KeyA's binding still matches and plain KeyJ's does not.
         assert!(
             russian_ctrl_a
-                .forms_in(Os::Linux, true)
+                .forms_in(true)
                 .contains(&fixture_form("ctrl+a"))
         );
-        assert!(
-            !russian_j
-                .forms_in(Os::Linux, true)
-                .contains(&fixture_form("j"))
-        );
+        assert!(!russian_j.forms_in(true).contains(&fixture_form("j")));
     }
 }

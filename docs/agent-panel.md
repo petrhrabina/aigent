@@ -374,9 +374,8 @@ The tests never start the real bridge or a real agent.
 - **The agent reads and writes files itself.** It does not see unsaved changes of an open file.
 - **No authentication flow.** An agent that needs a login has to be logged in outside Aigent.
 - **Quitting Aigent does not wait for the agent.** Closing a window tab stops the processes as
-  described above. When the whole application quits, which on Linux closing the last window
-  does too, their input is closed the same way and a well-behaved one leaves; Aigent
-  does not wait for that, and one that ignores the end of its input is not killed, because
+  described above. When the whole application quits, their input is closed the same way and a
+  well-behaved one leaves; Aigent does not wait for that, and one that ignores the end of its input is not killed, because
   nothing is left to do it.
 - **A picture from the web is loaded by a click on its place.** Its address can carry out what the agent
   has read. A picture that is a file is drawn at once: from the folder of the project, or beside a file

@@ -58,6 +58,8 @@ Co bylo při přestavbě Lapce na Aigent rozhodnuto bez uživatele, a proč. Co 
 
 - **Větve se slučují jako jeden commit** (squash). Vynucuje to nastavení `main`.
 - **Windows nemá CI ani kód.** Uživatel ho nepoužívá.
+- **Linux slouží jen testům.** Klávesy, popisky, titulek okna i cestu výchozího profilu terminálu má z macOS, takže levné testy ověřují to, co uživatel vidí. Skutečné rozdíly systému (konec terminálu, sledování souborů) zůstaly a jsou vyjmenované v `xtask/baseline.txt`.
+- **Testy koše, rozpočtu práce a přihlašovacího shellu běží jen na Linuxu.** Koš na macOS patří Finderu a test by do něj házel uživateli soubory.
 - **Cache překladu ukládá jen `main`**, a to při změně závislostí a každých šest hodin. Cache z větví by přetekly limit 10 GB a vytlačily tu společnou.
 - **UI testy na Linuxu běží na čtyřech strojích, na macOS na jednom.** Strojů s macOS má GitHub málo a čeká se na ně, víc úloh by frontu prodloužilo.
 - **`cargo shear` nesmí odebrat `strum`.** Potřebuje ho kód, který vytvoří `strum_macros`, a to nástroj nevidí.

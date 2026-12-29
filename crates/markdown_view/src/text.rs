@@ -536,7 +536,7 @@ impl MdText {
                 self.end_press();
                 if let (Some(link), Some(on_link)) = (clicked, self.on_link.clone())
                 {
-                    on_link(link, has_shortcut_key(state.modifiers));
+                    on_link(link, state.modifiers.meta());
                     return EventPropagation::Stop;
                 }
             }
@@ -622,23 +622,9 @@ fn text_node_style(align: Option<Alignment>) -> taffy::Style {
 /// Deferred message of [`MdText`] to itself: write the link rectangles.
 struct PublishLinkRects(RwSignal<LinkRects>, LinkRects);
 
-/// Whether the key event is the platform's shortcut with the given key.
-/// Whether the platform's key for shortcuts is held, Cmd or Ctrl.
-fn has_shortcut_key(modifiers: Modifiers) -> bool {
-    if cfg!(target_os = "macos") {
-        modifiers.meta()
-    } else {
-        modifiers.ctrl()
-    }
-}
-
+/// Whether the event is Cmd with the given key.
 fn is_shortcut(event: &KeyboardEvent, code: Code) -> bool {
-    let modifier = if cfg!(target_os = "macos") {
-        Modifiers::META
-    } else {
-        Modifiers::CONTROL
-    };
-    event.modifiers == modifier && event.code == code
+    event.modifiers == Modifiers::META && event.code == code
 }
 
 impl View for MdText {

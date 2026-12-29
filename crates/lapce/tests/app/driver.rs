@@ -231,11 +231,18 @@ pub struct Fixture {
     restores: bool,
 }
 
+/// A fresh folder by its real path: on macOS the folder for temporary files is a link, which the
+/// Lapce binary follows, and the servers of the tests are to name the files as it does.
+fn folder() -> std::rc::Rc<tempfile::TempDir> {
+    let all = std::env::temp_dir().canonicalize().unwrap();
+    std::rc::Rc::new(tempfile::tempdir_in(all).unwrap())
+}
+
 impl Fixture {
     pub fn new() -> Fixture {
         let fixture = Fixture {
-            workspace: std::rc::Rc::new(tempfile::tempdir().unwrap()),
-            profile: std::rc::Rc::new(tempfile::tempdir().unwrap()),
+            workspace: folder(),
+            profile: folder(),
             settings: SHELL_SETTINGS.to_string(),
             flags: lapce::test_support::Flags::default(),
             env: Vec::new(),
@@ -245,6 +252,23 @@ impl Fixture {
         fixture.write_settings();
         fixture.write_window();
         fixture
+    }
+
+    /// Moves the workspace to a folder that has the same path in every run, for a test that
+    /// compares what the window looks like. No other test may have the same `name`.
+    pub fn at_the_same_place(mut self, name: &str) -> Fixture {
+        let all = Path::new("/tmp").canonicalize().unwrap();
+        let place = all.join(format!("aigent-{name}"));
+        // Of a run that was killed.
+        let _ = std::fs::remove_dir_all(&place);
+        let folder = tempfile::Builder::new()
+            .prefix(place.file_name().unwrap())
+            .rand_bytes(0)
+            .tempdir_in(all)
+            .unwrap();
+        std::fs::rename(self.workspace.path(), folder.path()).unwrap();
+        self.workspace = std::rc::Rc::new(folder);
+        self
     }
 
     /// Installs a plugin in the profile: `volt.toml` and its files, by name.
@@ -553,15 +577,9 @@ impl Lapce {
         }
     }
 
-    /// Presses `key` with the platform's command modifier (Cmd on macOS, Ctrl elsewhere) and
-    /// `others` held.
+    /// Presses `key` with Cmd and `others` held.
     pub fn press_command_key(&mut self, key: &str, others: &[&str]) {
-        let command = if cfg!(target_os = "macos") {
-            "meta"
-        } else {
-            "ctrl"
-        };
-        let mut modifiers = vec![command];
+        let mut modifiers = vec!["meta"];
         modifiers.extend_from_slice(others);
         self.press_key(key, &modifiers);
     }
@@ -665,9 +683,13 @@ impl Lapce {
         })
     }
 
-    /// Writes a PNG of the window to `path`, for looking at by hand; no test compares it.
-    #[allow(dead_code)]
+    /// Writes a PNG of the window to `path`.
     pub fn save_screenshot(&mut self, path: &Path) {
+        std::fs::write(path, self.screenshot()).expect("the screenshot is written");
+    }
+
+    /// A PNG of the window.
+    pub fn screenshot(&mut self) -> Vec<u8> {
         use base64::Engine;
         let response = self.mcp.raw_call("screenshot", json!({})).expect("a reply");
         let data = response["result"]["content"]
@@ -676,10 +698,9 @@ impl Lapce {
             .flatten()
             .find_map(|content| content["data"].as_str())
             .unwrap_or_else(|| panic!("no image: {response}"));
-        let png = base64::engine::general_purpose::STANDARD
+        base64::engine::general_purpose::STANDARD
             .decode(data)
-            .expect("base64");
-        std::fs::write(path, png).expect("the screenshot is written");
+            .expect("base64")
     }
 
     /// The bounds of the first node starting with `role_and_name`.
@@ -761,12 +782,13 @@ impl Lapce {
     }
 
     /// Asks Lapce's only window to close, as a window manager's close button does, and waits for
-    /// it to close: Lapce ends then, except on macOS.
+    /// it to close. On macOS Lapce goes on without a window, so the window backend quits it, which
+    /// stores the same.
     #[track_caller]
     pub fn close_the_last_window_by_request(&mut self) {
         #[cfg(feature = "automation")]
         if self.backend == Backend::Window {
-            self.close_the_last_window_through_automation();
+            self.quit();
             return;
         }
         on_main(|state| {
@@ -1023,19 +1045,6 @@ impl Lapce {
         });
     }
 
-    /// Presses `key`, bound to close the window, in Lapce's only window and waits for Lapce to
-    /// exit, as it does when its last window closes.
-    #[cfg(all(feature = "automation", not(target_os = "macos")))]
-    #[track_caller]
-    pub fn close_the_last_window_by_key(&mut self, key: &str, modifiers: &[&str]) {
-        self.press_and_exit("closing the last window", |lapce| {
-            lapce.mcp.call_ending(
-                "press_key",
-                json!({ "key": key, "modifiers": modifiers }),
-            );
-        });
-    }
-
     #[cfg(feature = "automation")]
     #[track_caller]
     fn press_and_exit(&mut self, what: &str, press: impl FnOnce(&mut Lapce)) {
@@ -1172,31 +1181,6 @@ impl Drop for Lapce {
 }
 
 impl Lapce {
-    /// Closes the Lapce binary's last window through floem_mcp's `close_window` and waits for the
-    /// process to exit 0. The reply may not arrive, since the close ends the process.
-    #[cfg(feature = "automation")]
-    fn close_the_last_window_through_automation(&mut self) {
-        if let Some(response) = self.mcp.raw_call("close_window", json!({})) {
-            assert_eq!(tool_result(&response).as_deref(), Ok("closed"));
-        }
-        let process = self.window.as_mut().expect("Aigent is running");
-        let deadline = Instant::now() + test_bound();
-        let status = loop {
-            if let Some(status) =
-                process.child.try_wait().expect("the process's status")
-            {
-                break status;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "Aigent did not exit after its last window closed"
-            );
-            std::thread::sleep(Duration::from_millis(100));
-        };
-        assert!(status.success(), "Aigent exited with {status}");
-        self.window = None;
-    }
-
     /// Fails the test on a floem diagnostic the Lapce binary raised that it did not expect, or
     /// an expected one it did not raise, as the headless backend's guard does, and ends it.
     #[cfg(feature = "automation")]

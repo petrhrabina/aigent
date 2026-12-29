@@ -965,7 +965,6 @@ impl LapceConfig {
                 items: ui::TabCloseButton::VARIANTS
                     .iter()
                     .map(|s| s.to_string())
-                    .sorted()
                     .collect(),
             }),
             ("ui", "tab-separator-height") => Some(DropdownInfo {
@@ -973,7 +972,6 @@ impl LapceConfig {
                 items: ui::TabSeparatorHeight::VARIANTS
                     .iter()
                     .map(|s| s.to_string())
-                    .sorted()
                     .collect(),
             }),
             ("terminal", "default-profile") => Some(DropdownInfo {
@@ -986,7 +984,7 @@ impl LapceConfig {
                             == self
                                 .terminal
                                 .default_profile
-                                .get(std::env::consts::OS)
+                                .get("macos")
                                 .unwrap_or(&String::from("default"))
                     })
                     .unwrap_or(0),
@@ -1046,11 +1044,10 @@ impl LapceConfig {
         value: toml_edit::Value,
     ) -> Option<()> {
         // TODO: This is a hack to fix the fact that terminal default profile is saved in a
-        // different manner than other fields. As it is per-operating-system.
-        // Thus we have to instead set the terminal.default-profile.{OS}
+        // different manner than other fields: as terminal.default-profile.macos.
         // It would be better to not need a special hack.
         let (parent, key) = if parent == "terminal" && key == "default-profile" {
-            ("terminal.default-profile", std::env::consts::OS)
+            ("terminal.default-profile", "macos")
         } else {
             (parent, key)
         };
@@ -1153,10 +1150,10 @@ mod file_tests {
     /// A file with a mistake in it was replaced by one that had only the changed setting.
     #[test]
     fn a_settings_file_that_is_not_toml_is_not_overwritten() {
-        let written = "[core]\ncustom-titlebar = yes\n";
+        let written = "[core]\nauto-reload-plugin = yes\n";
         let path = file("broken", written);
         let changed = LapceConfig::edit_settings_file(&path, "core", |table| {
-            table.insert("custom-titlebar", toml_edit::value(false));
+            table.insert("auto-reload-plugin", toml_edit::value(false));
         });
         assert_eq!(changed, None);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), written);
@@ -1165,15 +1162,97 @@ mod file_tests {
 
     #[test]
     fn a_setting_is_written_beside_the_others() {
-        let path = file("valid", "[core]\ncustom-titlebar = true\n");
+        let path = file("valid", "[core]\nauto-reload-plugin = true\n");
         let changed = LapceConfig::edit_settings_file(&path, "ui.font", |table| {
             table.insert("size", toml_edit::value(3));
         });
         assert_eq!(changed, Some(()));
         let content = std::fs::read_to_string(&path).unwrap();
-        assert!(content.contains("custom-titlebar = true"), "{content}");
+        assert!(content.contains("auto-reload-plugin = true"), "{content}");
         assert!(content.contains("size = 3"), "{content}");
         std::fs::remove_file(path).unwrap();
+    }
+
+    /// Set for the child of [`a_changed_setting_is_in_the_file_of_the_profile`].
+    const CHILD: &str = "LAPCE_TEST_SETTINGS_CHILD";
+
+    #[test]
+    #[ignore = "run in a child process"]
+    fn settings_are_changed_in_the_profile() {
+        if std::env::var_os(CHILD).is_none() {
+            return;
+        }
+        for (parent, key, value) in [
+            ("core", "default-profile", "a"),
+            ("terminal", "font-family", "b"),
+            ("terminal", "default-profile", "c"),
+        ] {
+            let changed = LapceConfig::update_file(parent, key, value.into());
+            assert_eq!(changed, Some(()), "{parent}.{key}");
+        }
+        let file = LapceConfig::settings_file().unwrap();
+        let content = std::fs::read_to_string(file).unwrap();
+        let written: toml::Table = toml::from_str(&content).unwrap();
+        let expected: toml::Table = toml::from_str(
+            "core.default-profile = \"a\"\n\
+             terminal.font-family = \"b\"\n\
+             terminal.default-profile.macos = \"c\"\n",
+        )
+        .unwrap();
+        assert_eq!(written, expected);
+    }
+
+    /// In a child, as the folder of the profile is one for the whole process.
+    #[test]
+    fn a_changed_setting_is_in_the_file_of_the_profile() {
+        let profile = tempfile::tempdir().unwrap();
+        let name = "file_tests::settings_are_changed_in_the_profile";
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--ignored", "--nocapture"])
+            .env("LAPCE_PROFILE_DIR", profile.path())
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn a_dropdown_shows_the_value_that_is_set() {
+        let mut config = LapceConfig::default();
+        let shown = |config: &LapceConfig, kind: &str, key: &str| {
+            let info = config.get_dropdown_info(kind, key).unwrap();
+            info.items[info.active_index].clone()
+        };
+        for (value, name) in [
+            (ui::TabCloseButton::Left, "Left"),
+            (ui::TabCloseButton::Right, "Right"),
+            (ui::TabCloseButton::Off, "Off"),
+        ] {
+            config.ui.tab_close_button = value;
+            assert_eq!(shown(&config, "ui", "tab-close-button"), name);
+        }
+        for (value, name) in [
+            (ui::TabSeparatorHeight::Content, "Content"),
+            (ui::TabSeparatorHeight::Full, "Full"),
+        ] {
+            config.ui.tab_separator_height = value;
+            assert_eq!(shown(&config, "ui", "tab-separator-height"), name);
+        }
+        for name in ["one", "two", "three"] {
+            let profiles = &mut config.terminal.profiles;
+            profiles.insert(name.to_string(), Default::default());
+        }
+        for name in ["one", "two", "three"] {
+            let default = &mut config.terminal.default_profile;
+            default.insert("macos".to_string(), name.to_string());
+            assert_eq!(shown(&config, "terminal", "default-profile"), name);
+        }
+        assert!(config.get_dropdown_info("ui", "scale").is_none());
     }
 
     #[test]
@@ -1185,6 +1264,44 @@ mod file_tests {
         assert!(said.contains("line 2"), "{said}");
         assert!(!said.contains("secret"), "{said}");
         assert!(!said.contains('\n'), "{said}");
+    }
+}
+
+#[cfg(test)]
+mod schema_tests {
+    use std::collections::BTreeSet;
+
+    use super::DEFAULT_SETTINGS;
+
+    /// An editor that checks the settings by the schema calls what is not in it a mistake.
+    #[test]
+    fn the_schema_has_the_settings_there_are() {
+        let schema: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../extra/schemas/settings.json"
+        ))
+        .unwrap();
+        let settings: toml::Table = toml::from_str(DEFAULT_SETTINGS).unwrap();
+        for (section, settings) in &settings {
+            let settings = settings.as_table().unwrap();
+            let properties = &schema["definitions"]["Settings"]["properties"];
+            let definition = properties[section]["$ref"]
+                .as_str()
+                .unwrap_or_else(|| panic!("the schema has no [{section}]"))
+                .trim_start_matches("#/definitions/");
+            let mut in_schema: BTreeSet<&str> =
+                schema["definitions"][definition]["properties"]
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .map(String::as_str)
+                    .collect();
+            if ["agent", "bridge"].contains(&section.as_str()) {
+                assert!(in_schema.remove("env"), "{section}: only in a comment");
+            }
+            let there_are: BTreeSet<&str> =
+                settings.keys().map(String::as_str).collect();
+            assert_eq!(in_schema, there_are, "[{section}]");
+        }
     }
 }
 

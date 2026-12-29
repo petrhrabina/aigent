@@ -570,6 +570,15 @@ impl Builder<'_> {
                 MetadataBlockKind::YamlStyle => MetadataKind::Yaml,
                 MetadataBlockKind::PlusesStyle => MetadataKind::Toml,
             }),
+            // `parser_options` does not turn these on. Were they there, their text would stay.
+            Tag::DefinitionList
+            | Tag::DefinitionListTitle
+            | Tag::DefinitionListDefinition
+            | Tag::Superscript
+            | Tag::Subscript => {
+                self.opened.push(false);
+                return;
+            }
         };
 
         // Wrappers that may nest without bound are flattened past the cap. A

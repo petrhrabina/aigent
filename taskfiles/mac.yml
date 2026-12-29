@@ -1,0 +1,100 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+# Vydání pro macOS: binárka, Aigent.app, Aigent.dmg a instalace.
+
+version: '3'
+
+vars:
+  # Čím se podepisuje. Výchozí "-" je podpis ad hoc bez certifikátu, pro vydání zadej otisk
+  # certifikátu Developer ID: task mac:dmg CODESIGN_IDENTITY=otisk
+  CODESIGN_IDENTITY: '{{.CODESIGN_IDENTITY | default "-"}}'
+
+tasks:
+  binary:
+    desc: 'Přeloží vydání pro macOS do target/release-lto: task mac:binary [UNIVERSAL=true]'
+    summary: |
+      UNIVERSAL=true přeloží pro Intel i Apple Silicon, spojí oba do jedné binárky a podepíše ji.
+      Potřebuje oba cíle: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+    platforms: [darwin]
+    vars:
+      MAC_PROFILE: '{{.MAC_PROFILE | default "release-lto"}}'
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '10.11'
+    cmds:
+      - cmd: cargo build -p lapce --profile {{.MAC_PROFILE}}
+        if: '[ "{{.UNIVERSAL}}" != true ]'
+      - for: [x86_64-apple-darwin, aarch64-apple-darwin]
+        cmd: cargo build -p lapce --profile {{.MAC_PROFILE}} --target={{.ITEM}}
+        if: '[ "{{.UNIVERSAL}}" = true ]'
+      - cmd: >-
+          lipo target/x86_64-apple-darwin/{{.MAC_PROFILE}}/aigent
+          target/aarch64-apple-darwin/{{.MAC_PROFILE}}/aigent
+          -create -output target/{{.MAC_PROFILE}}/aigent
+        if: '[ "{{.UNIVERSAL}}" = true ]'
+      - task: sign
+        vars:
+          FILE: target/{{.MAC_PROFILE}}/aigent
+        if: '[ "{{.UNIVERSAL}}" = true ]'
+
+  app:
+    desc: 'Sestaví podepsaný Aigent.app do target/release-lto/macos: task mac:app [UNIVERSAL=true]'
+    platforms: [darwin]
+    vars:
+      MAC_PROFILE: '{{.MAC_PROFILE | default "release-lto"}}'
+      MAC_DIR: target/{{.MAC_PROFILE}}/macos
+      MAC_APP: '{{.MAC_DIR}}/Aigent.app'
+    cmds:
+      - task: binary
+        vars: &mac-profile
+          MAC_PROFILE: '{{.MAC_PROFILE}}'
+      - mkdir -p {{.MAC_APP}}/Contents/MacOS {{.MAC_APP}}/Contents/Resources
+      - cp -fRp extra/macos/Aigent.app {{.MAC_DIR}}
+      - cp -fp target/{{.MAC_PROFILE}}/aigent {{.MAC_APP}}/Contents/MacOS
+      - touch -r target/{{.MAC_PROFILE}}/aigent {{.MAC_APP}}
+      - xattr -c {{.MAC_APP}}/Contents/Info.plist
+      - xattr -c {{.MAC_APP}}/Contents/Resources/aigent.icns
+      - task: sign
+        vars:
+          FILE: '{{.MAC_APP}}'
+
+  dmg:
+    desc: 'Zabalí Aigent.app do podepsaného Aigent.dmg: task mac:dmg [UNIVERSAL=true]'
+    platforms: [darwin]
+    vars:
+      MAC_PROFILE: '{{.MAC_PROFILE | default "release-lto"}}'
+      MAC_DIR: target/{{.MAC_PROFILE}}/macos
+    cmds:
+      - task: app
+        vars: *mac-profile
+      - ln -sf /Applications {{.MAC_DIR}}/Applications
+      - hdiutil create {{.MAC_DIR}}/Aigent.dmg -volname Aigent -fs HFS+ -srcfolder {{.MAC_DIR}} -ov -format UDZO
+      - task: sign
+        vars:
+          FILE: '{{.MAC_DIR}}/Aigent.dmg'
+
+  install:
+    desc: Sestaví Aigent.app a nainstaluje ho do /Applications
+    summary: |
+      Nahradí verzi, která v /Applications už je. Spuštěný Aigent běží dál ve staré verzi, dokud ho nezavřeš.
+      Profil release-local (thin LTO) se linkuje rychleji než release-lto, který používá mac:dmg pro vydání.
+      Plně optimalizovaný build: task mac:install MAC_PROFILE=release-lto
+    platforms: [darwin]
+    vars:
+      MAC_PROFILE: '{{.MAC_PROFILE | default "release-local"}}'
+      INSTALLED: /Applications/Aigent.app
+    cmds:
+      - task: app
+        vars: *mac-profile
+      # Nejdřív celá kopie vedle, aby po přerušení zůstala funkční stará verze.
+      - rm -rf {{.INSTALLED}}.new
+      - ditto target/{{.MAC_PROFILE}}/macos/Aigent.app {{.INSTALLED}}.new
+      - rm -rf {{.INSTALLED}}
+      - mv {{.INSTALLED}}.new {{.INSTALLED}}
+
+  sign:
+    internal: true
+    requires:
+      vars: [FILE]
+    cmds:
+      - >-
+        /usr/bin/codesign -vvv --deep --entitlements extra/entitlements.plist --strict
+        --options=runtime --force -s {{.CODESIGN_IDENTITY}} {{.FILE}}

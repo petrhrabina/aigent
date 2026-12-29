@@ -1,0 +1,162 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+# Kontroly ve třech úrovních: task checks, task checks:build, task checks:release. Popis je v docs/testing.md.
+# Jedna samostatně: task checks:lint
+
+version: '3'
+
+tasks:
+  default:
+    desc: 'Úroveň 1, při práci: opraví formát a lint, pak levné kontroly a testy bez UI'
+    summary: |
+      Pouští se průběžně. Totéž pouští git hook před každým commitem a přidá testy, které selhaly v CI.
+      Mění soubory: formát a to, co umí opravit clippy.
+    cmds:
+      - task: fix
+      - task: verify
+
+  build:
+    desc: 'Úroveň 2, před odevzdáním: vše z úrovně 1 a všechny testy, které nic nestojí'
+    summary: |
+      Pouští se, když je implementace hotová. Teprve když projde, je práce hotová.
+      Trvá asi čtvrt hodiny, po velké změně i přes půl hodiny: test:mutants roste s počtem změněných řádků.
+      Nic nevyskočí na obrazovku.
+      Potřebuje složku Builders: task checks:build BUILDERS=/cesta/k/builders
+    cmds:
+      - task: default
+      - task: audit
+      - task: :test:doc
+      - task: :test:property
+      - task: :test:ui
+      - task: :test:visual
+      - task: :test:integration
+      - task: :test:mutants
+
+  release:
+    desc: 'Úroveň 3, před vydáním: skutečná okna, placené testy se skutečným Claudem a nejpomalejší kontroly'
+    summary: |
+      Pouští ji člověk, ne agent. Na test:system a test:e2e se nejdřív zeptá: první otevírá okna,
+      druhá čerpá kvótu Clauda.
+      Předpokládá, že úroveň 2 prošla.
+    cmds:
+      - task: :test:miri
+      - task: :test:coverage
+      - task: :test:system
+      - task: :test:e2e
+
+  fix:
+    desc: 'Opravy z úrovně 1: zformátuje, opraví, co clippy umí, a zkrátí seznam starých nálezů'
+    cmds:
+      - task: fmt
+      - task: lint:fix
+      - task: fmt
+      - task: lint:structure
+
+  verify:
+    desc: 'Kontroly z úrovně 1, nic nemění: pravopis, závislosti, překlad, testy bez UI'
+    cmds:
+      - task: spell
+      - task: lint:deps
+      - task: lint:xtask
+      - task: check
+      - task: :test:unit
+
+  check:
+    desc: Rychle najde chyby překladu, nic nevyrobí
+    # Stejný seznam mají crates.yml a test.yml: mezi soubory ho Task sdílet neumí.
+    sources: &rust-sources
+      - crates/**/*
+      - defaults/**/*
+      - extra/**/*
+      - icons/**/*
+      - Cargo.toml
+      - Cargo.lock
+      - .cargo/config.toml
+    cmd: cargo check {{.CI_BUILD}} {{.CLI_ARGS}}
+
+  watch:
+    desc: Kontroluje kód po každém uložení, dokud ho neukončíte (bacon)
+    summary: |
+      Běží v terminálu vedle editoru a ukazuje jen chyby. Klávesy: w check, c clippy, t testy, q konec.
+      Úlohy jsou v .config/bacon.toml.
+    interactive: true
+    preconditions:
+      - sh: command -v bacon
+        msg: '{{.MISSING_TOOL}}'
+    cmd: bacon {{.CLI_ARGS}}
+
+  fmt:
+    desc: Zformátuje kód (rustfmt)
+    cmd: cargo fmt --all
+
+  fmt:check:
+    desc: Řekne, co není zformátované, nic nemění (rustfmt)
+    cmd: cargo fmt --all --check
+
+  lint:
+    desc: Vypíše podezřelý kód a proč je podezřelý, nic neopravuje (clippy)
+    cmd: cargo clippy {{.CI_BUILD}} {{.CLI_ARGS}}
+
+  lint:fix:
+    desc: Opraví podezřelý kód, který opravit umí, zbytek vypíše (clippy)
+    sources: *rust-sources
+    cmds:
+      # cargo fix občas uvázne a čeká navždy. Po limitu úlohu pusť znovu.
+      - cmd: cargo clippy --fix --allow-dirty --allow-staged {{.CI_BUILD}}
+        timeout: 8m
+
+  lint:structure:
+    desc: Najde exporty, které nikdo nečte, nové kruhy mezi moduly a tlačítka bez tooltipu
+    summary: |
+      Pravidla unused-export, module-cycle, button-tooltip a other-system, viz docs/crates.md. Co platilo před zavedením pravidel,
+      je v xtask/baseline.txt. Vyřešené řádky z něj úloha smaže sama, nové nálezy ji shodí.
+    sources: &structure-sources
+      - crates/**/*
+      - Cargo.toml
+      - xtask/**/*
+      - exclude: xtask/target/**/*
+    cmd: cargo xtask lint
+
+  lint:structure:fix:
+    desc: 'Změní nové nečtené exporty na pub(crate), včetně starých: task checks:lint:structure:fix -- --all'
+    cmd: cargo xtask lint --fix {{.CLI_ARGS}}
+
+  lint:deps:
+    desc: 'Najde závislosti, které crate nepoužívá, oprava: task checks:lint:deps -- --fix (cargo-shear)'
+    preconditions:
+      - sh: command -v cargo-shear
+        msg: '{{.MISSING_TOOL}}'
+    sources: *structure-sources
+    cmd: cargo shear {{.CLI_ARGS}}
+
+  lint:xtask:
+    desc: Zkontroluje a otestuje samotný nástroj xtask
+    sources:
+      - xtask/**/*
+      - exclude: xtask/target/**/*
+    cmds:
+      - cargo fmt --manifest-path xtask/Cargo.toml --check
+      - cargo clippy --quiet --manifest-path xtask/Cargo.toml --all-targets -- -D warnings
+      - cargo test --quiet --manifest-path xtask/Cargo.toml
+
+  lint:analyzer:
+    desc: Vypíše chyby, které vidí editor, trvá minuty a hlásí i falešné (rust-analyzer)
+    summary: |
+      rust-analyzer je hlavně pomocník v editoru: doplňování, přechod na definici, chyby při psaní.
+      Rozumí kódu méně než překladač, proto hlásí i chyby, které nejsou. Není v žádné úrovni.
+    cmd: rust-analyzer diagnostics . --severity error
+
+  spell:
+    desc: Najde překlepy v kódu i dokumentaci (typos)
+    preconditions:
+      - sh: command -v typos
+        msg: '{{.MISSING_TOOL}}'
+    cmd: typos --config .config/typos.toml
+
+  audit:
+    desc: Hledá známé bezpečnostní díry a nepovolené licence v závislostech (cargo-deny)
+    summary: |
+      Seznam děr stahuje z https://rustsec.org. Co se už ví, je s důvodem v .config/deny.toml, nová díra úlohu shodí.
+    preconditions:
+      - sh: command -v cargo-deny
+        msg: '{{.MISSING_TOOL}}'
+    cmd: cargo deny --log-level error --config .config/deny.toml check {{.CLI_ARGS}}

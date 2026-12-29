@@ -9,10 +9,6 @@ pub struct CoreConfig {
     #[field_names(desc = "Set the icon theme of Aigent")]
     pub icon_theme: String,
     #[field_names(
-        desc = "Enable customised titlebar and disable OS native one (Linux, BSD)"
-    )]
-    pub custom_titlebar: bool,
-    #[field_names(
         desc = "Only allow double-click to open files in the file explorer"
     )]
     pub file_explorer_double_click: bool,

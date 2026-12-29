@@ -71,7 +71,7 @@ jobs:
 
       - name: Install dependencies
         if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Linux'
-        run: task deps:ubuntu
+        run: task repo:deps:ubuntu
 
       - name: Build
         if: steps.cache.outputs.cache-hit != 'true'

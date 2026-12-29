@@ -96,7 +96,6 @@ impl WindowData {
         let active = info.tabs.active_tab;
         let window_command = Listener::new_empty(cx);
         let ime_allowed = cx.create_rw_signal(false);
-        let window_maximized = cx.create_rw_signal(false);
         let size = cx.create_rw_signal(Size::ZERO);
         let layout_size = cx.create_memo(move |_| {
             let scale = window_scale.get();
@@ -113,7 +112,6 @@ impl WindowData {
             size,
             layout_size,
             num_window_tabs,
-            window_maximized,
             window_tab_header_height,
             ime_allowed,
             cursor_blink_timer,

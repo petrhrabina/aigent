@@ -340,7 +340,6 @@ fn write_line(folder: &Path, line: &str) -> std::io::Result<()> {
     let is_new = !path.exists();
     let mut options = std::fs::OpenOptions::new();
     options.create(true).append(true);
-    #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options.open(&path)?.write_all(line.as_bytes())?;
     if is_new {

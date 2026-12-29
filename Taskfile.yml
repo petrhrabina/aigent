@@ -2,7 +2,19 @@
 
 version: '3'
 
-silent: true
+includes:
+  test: ./taskfiles/test.yml
+  crates: ./taskfiles/crates.yml
+  mac: ./taskfiles/mac.yml
+  checks: ./taskfiles/checks.yml
+  repo: ./taskfiles/repo.yml
+
+vars:
+  # Stejný překlad jako v CI: profil ci, všechny cíle včetně UI testů.
+  CI_BUILD: --profile ci --workspace --all-targets --features lapce/test-support
+  # Nightly překladač, ve kterém je Miri. Pevný, aby výsledek nezávisel na dni.
+  MIRI_TOOLCHAIN: nightly-2026-11-17
+  MISSING_TOOL: 'Chybí nástroj pro tuhle úlohu: task repo:setup:tools'
 
 env:
   # Překladač přes sccache, když je nainstalovaný (brew install sccache): přeložené závislosti
@@ -10,28 +22,14 @@ env:
   RUSTC_WRAPPER:
     sh: command -v sccache || true
 
-vars:
-  # Stejný překlad jako v CI: profil ci, všechny cíle včetně UI testů.
-  CI_BUILD: --profile ci --workspace --all-targets --features lapce/test-support
-  # Vlastní složka pro měření překladu, aby nemazalo běžný build.
-  TIMINGS_DIR: target/crates-analysis
-  # Čím se podepisuje. Výchozí "-" je podpis ad hoc bez certifikátu, pro vydání zadej otisk
-  # certifikátu Developer ID: task mac:dmg CODESIGN_IDENTITY=otisk
-  CODESIGN_IDENTITY: '-'
-
 tasks:
   default:
     desc: Vypíše tasky
+    silent: true
     cmd: '{{.TASK_EXE}} --list --sort none'
 
   run:
     desc: 'Přeloží a spustí Aigent: task run -- ~/code/projekt'
-    summary: |
-      Profil fastdev: knihovny optimalizované, kód Aigent v debug režimu.
-      První překlad trvá několik minut, další jsou rychlé.
-      --wait drží Aigent v popředí (log v terminálu), --new otevře vždy nové okno.
-      Do PATH přidá adaptér claude-agent-acp ze sousedního projektu claude-acp (panel Agent).
-    # Task's `env:` cannot change PATH: the shell's own value wins over it.
     cmd: PATH="{{.HOME}}/code/ade/claude-acp/dist-bin:$PATH" cargo run --profile fastdev --bin aigent -- --wait --new {{.CLI_ARGS}}
 
   build:
@@ -44,9 +42,6 @@ tasks:
 
   errors:
     desc: 'Vypíše chyby Aigentu z posledního dne, celý záznam N-té od konce: task errors -- N'
-    summary: |
-      Deník chyb je v $TMPDIR/aigent (na Linuxu /tmp/aigent), co v něm je, říká docs/errors.md.
-    silent: true
     vars:
       FILE:
         sh: ls "${TMPDIR:-/tmp}"/aigent/errors-*.jsonl 2>/dev/null | tail -n 1
@@ -61,305 +56,3 @@ tasks:
         if: '[ -z "{{.CLI_ARGS}}" ]'
       - cmd: tail -n {{.CLI_ARGS}} "{{.FILE}}" | head -n 1 | jq .
         if: '[ -n "{{.CLI_ARGS}}" ]'
-
-  setup:
-    desc: Zapne git hooky z .githooks (jednou po naklonování)
-    status:
-      - test "$(git config --get core.hooksPath)" = .githooks
-    cmd: git config core.hooksPath .githooks
-
-  check:
-    desc: Rychle najde chyby překladu, nic nevyrobí
-    sources: &rust-sources
-      - crates/**/*
-      - defaults/**/*
-      - extra/**/*
-      - icons/**/*
-      - Cargo.toml
-      - Cargo.lock
-      - .cargo/config.toml
-    cmd: cargo check {{.CI_BUILD}} {{.CLI_ARGS}}
-
-  fmt:
-    desc: Zformátuje kód
-    cmd: cargo fmt --all
-
-  lint:
-    desc: Vypíše podezřelý kód, nic neopravuje
-    cmd: cargo clippy {{.CI_BUILD}} {{.CLI_ARGS}}
-
-  lint:fix:
-    desc: Opraví, co clippy opravit umí, zbytek vypíše
-    sources: *rust-sources
-    cmds:
-      # cargo fix občas uvázne a čeká navždy. Po limitu úlohu pusť znovu.
-      - cmd: cargo clippy --fix --allow-dirty --allow-staged {{.CI_BUILD}}
-        timeout: 8m
-
-  lint:structure:
-    desc: Najde exporty, které nikdo nečte, nové kruhy mezi moduly a tlačítka bez tooltipu
-    summary: |
-      Pravidla unused-export, module-cycle a button-tooltip, viz docs/crates.md. Co platilo před zavedením pravidel,
-      je v xtask/baseline.txt. Vyřešené řádky z něj úloha smaže sama, nové nálezy ji shodí.
-    sources: &structure-sources
-      - crates/**/*
-      - Cargo.toml
-      - xtask/**/*
-      - exclude: xtask/target/**/*
-    cmd: cargo xtask lint
-
-  lint:structure:fix:
-    desc: 'Změní nové nečtené exporty na pub(crate), včetně starých: task lint:structure:fix -- --all'
-    cmd: cargo xtask lint --fix {{.CLI_ARGS}}
-
-  lint:deps:
-    desc: 'Najde závislosti, které crate nepoužívá, oprava: task lint:deps -- --fix'
-    preconditions:
-      - sh: command -v cargo-shear
-        msg: 'Chybí cargo-shear: cargo install cargo-shear --locked'
-    sources: *structure-sources
-    cmd: cargo shear {{.CLI_ARGS}}
-
-  lint:xtask:
-    desc: Zkontroluje a otestuje samotný nástroj xtask
-    sources:
-      - xtask/**/*
-      - exclude: xtask/target/**/*
-    cmds:
-      - cargo fmt --manifest-path xtask/Cargo.toml --check
-      - cargo clippy --quiet --manifest-path xtask/Cargo.toml --all-targets -- -D warnings
-      - cargo test --quiet --manifest-path xtask/Cargo.toml
-
-  crates:analyze:
-    desc: 'Ukáže, které rozdělení crates ušetří nejvíc překladu: task crates:analyze [CRATE=jméno]'
-    summary: |
-      Spojí čas překladu každého crate, historii změn v gitu a vazby mezi moduly.
-      Moduly rozebírá u crate, který stojí nejvíc, nebo u CRATE=jméno.
-      SINCE="3 months ago" změní, jak stará historie se počítá.
-      Po změně zdrojů napřed změří překlad (asi půl minuty, poprvé pár minut a 5 GB v target/).
-    deps: [crates:timings]
-    cmd: >-
-      cargo xtask crates --timings {{.TIMINGS_DIR}}/cargo-timings/cargo-timing.html
-      --crate "{{.CRATE}}" --since "{{.SINCE | default "12 months ago"}}"
-
-  crates:exports:
-    desc: 'Ukáže exporty, které patří do jiného crate: task crates:exports [CRATE=jméno]'
-    cmd: cargo xtask exports {{.CRATE}}
-
-  crates:timings:
-    internal: true
-    sources: *rust-sources
-    generates:
-      - '{{.TIMINGS_DIR}}/cargo-timings/cargo-timing.html'
-    env:
-      # Se sccache by se měřilo čtení cache, ne překlad.
-      RUSTC_WRAPPER: ''
-    cmds:
-      - cargo clean --quiet --workspace --profile ci --target-dir {{.TIMINGS_DIR}}
-      - cargo build --quiet --profile ci -p lapce --bin aigent --timings --target-dir {{.TIMINGS_DIR}}
-
-  spell:
-    desc: Zkontroluje pravopis stejně jako CI
-    preconditions:
-      - sh: command -v typos
-        msg: 'Chybí typos: brew install typos-cli'
-    cmd: typos
-
-  test:
-    desc: 'Spustí všechny testy stejně jako CI, včetně UI testů: task test -- -p language'
-    cmd: cargo test --profile ci --workspace --features lapce/test-support {{.CLI_ARGS}}
-
-  test:unit:
-    desc: Spustí všechny testy kromě UI testů
-    summary: |
-      UI testy (cíl app v crates/lapce) vyžadují feature test-support. Bez ní je cargo přeskočí.
-      Když se zdroje od posledního úspěšného běhu nezměnily, úloha se přeskočí: task --force test:unit
-    sources:
-      - crates/**/*
-      - exclude: crates/lapce/tests/**/*
-      - defaults/**/*
-      - extra/**/*
-      - icons/**/*
-      - Cargo.toml
-      - Cargo.lock
-      - .cargo/config.toml
-    cmd: cargo test --profile ci --workspace
-
-  test:ui:
-    desc: 'Spustí UI testy: task test:ui -- část_názvu'
-    cmd: cargo test --profile ci -p lapce --features test-support --test app -- {{.CLI_ARGS}}
-
-  test:builders:
-    desc: 'Spustí UI testy nad skutečným bridge z Builders bez Claude: task test:builders [BUILDERS=cesta] -- část_názvu'
-    summary: |
-      Okno, proxy, proces bridge i Claude Agent SDK jsou skutečné. Program claude, Asanu, GitLab a Git
-      nahrazují programy z Builders, takže se nečerpá kvóta a nic neodchází z počítače.
-      BUILDERS je složka Builders s nainstalovanými závislostmi, relativní cesta platí od kořene projektu.
-      Test spouští Aigent, bridge i server, proto jich naráz běží jen pár.
-    vars:
-      BUILDERS: '{{.BUILDERS | default "../builders"}}'
-    env:
-      AIGENT_BUILDERS: '{{.BUILDERS}}'
-    preconditions:
-      - sh: command -v bun
-        msg: 'Chybí Bun, bridge v něm běží: brew install oven-sh/bun/bun'
-      - sh: test -f "{{.BUILDERS}}/packages/bridge/src/main.ts"
-        msg: 'Builders nejsou ve složce {{.BUILDERS}}. Zadej ji: task test:builders BUILDERS=/cesta/k/builders'
-      - sh: test -d "{{.BUILDERS}}/node_modules"
-        msg: 'Builders ve složce {{.BUILDERS}} nemají závislosti: spusť tam bun install'
-    cmd: cargo test --profile ci -p lapce --features test-support --test app -- --ignored --test-threads 3 {{.CLI_ARGS}}
-
-  test:ci-failed:
-    desc: 'Spustí testy, které na této větvi selhaly v posledním běhu CI: task test:ci-failed [RUN=id]'
-    summary: |
-      Bere poslední dokončený běh CI aktuální větve. Když žádný není nebo prošel, nepustí nic.
-      RUN=id vezme konkrétní běh (gh run list).
-    vars:
-      FAILED_JSON:
-        sh: sh .github/scripts/failed-tests.sh {{.RUN}}
-      FAILED:
-        ref: fromJson .FAILED_JSON
-    cmds:
-      - cmd: cargo test --profile ci -p lapce --features test-support --test app -- --exact {{join " " .FAILED.ui}}
-        if: '{{if .FAILED.ui}}true{{else}}false{{end}}'
-      - cmd: cargo test --profile ci --workspace -- --exact {{join " " .FAILED.other}}
-        if: '{{if .FAILED.other}}true{{else}}false{{end}}'
-
-  pre-commit:
-    desc: 'Vše, co pouští git hook před commitem: opravy, kontroly, testy'
-    cmds:
-      - task: pre-commit:fix
-      - task: pre-commit:verify
-
-  pre-commit:fix:
-    desc: Zformátuje kód, opraví, co clippy opravit umí, a zkrátí seznam starých nálezů
-    cmds:
-      - task: fmt
-      - task: lint:fix
-      - task: fmt
-      - task: lint:structure
-
-  pre-commit:verify:
-    desc: 'Kontroly bez oprav: pravopis, závislosti, check, testy bez UI, testy selhané v CI'
-    cmds:
-      - task: spell
-      - task: lint:deps
-      - task: lint:xtask
-      - task: check
-      - task: test:unit
-      - task: test:ci-failed
-
-  prune:
-    desc: Smaže lokální větve a worktree, jejichž PR je sloučený
-    cmd: sh .github/scripts/prune-merged.sh
-
-  deps:ubuntu:
-    desc: Nainstaluje knihovny pro překlad na Ubuntu (přes sudo)
-    platforms: [linux]
-    cmds:
-      - sudo apt-get update -y
-      - >-
-        sudo apt-get install -y clang libfontconfig-dev libxkbcommon-x11-dev pkg-config
-        libvulkan-dev libgtk-3-dev libwayland-dev xorg-dev libxcb-shape0-dev libxcb-xfixes0-dev
-
-  mac:binary:
-    desc: 'Přeloží vydání pro macOS do target/release-lto: task mac:binary [UNIVERSAL=true]'
-    summary: |
-      UNIVERSAL=true přeloží pro Intel i Apple Silicon, spojí oba do jedné binárky a podepíše ji.
-      Potřebuje oba cíle: rustup target add x86_64-apple-darwin aarch64-apple-darwin
-    platforms: [darwin]
-    vars:
-      MAC_PROFILE: '{{.MAC_PROFILE | default "release-lto"}}'
-    env:
-      MACOSX_DEPLOYMENT_TARGET: '10.11'
-    cmds:
-      - cmd: cargo build -p lapce --profile {{.MAC_PROFILE}}
-        if: '[ "{{.UNIVERSAL}}" != true ]'
-      - for: [x86_64-apple-darwin, aarch64-apple-darwin]
-        cmd: cargo build -p lapce --profile {{.MAC_PROFILE}} --target={{.ITEM}}
-        if: '[ "{{.UNIVERSAL}}" = true ]'
-      - cmd: >-
-          lipo target/x86_64-apple-darwin/{{.MAC_PROFILE}}/aigent
-          target/aarch64-apple-darwin/{{.MAC_PROFILE}}/aigent
-          -create -output target/{{.MAC_PROFILE}}/aigent
-        if: '[ "{{.UNIVERSAL}}" = true ]'
-      - task: mac:sign
-        vars:
-          FILE: 'target/{{.MAC_PROFILE}}/aigent'
-          SKIP: '{{if eq .UNIVERSAL "true"}}false{{else}}true{{end}}'
-
-  mac:app:
-    desc: 'Sestaví podepsaný Aigent.app do target/release-lto/macos: task mac:app [UNIVERSAL=true]'
-    platforms: [darwin]
-    vars:
-      MAC_PROFILE: '{{.MAC_PROFILE | default "release-lto"}}'
-      MAC_DIR: target/{{.MAC_PROFILE}}/macos
-      MAC_APP: '{{.MAC_DIR}}/Aigent.app'
-    cmds:
-      - task: mac:binary
-        vars: &mac-profile
-          MAC_PROFILE: '{{.MAC_PROFILE}}'
-      - mkdir -p {{.MAC_APP}}/Contents/MacOS {{.MAC_APP}}/Contents/Resources
-      - cp -fRp extra/macos/Aigent.app {{.MAC_DIR}}
-      - cp -fp target/{{.MAC_PROFILE}}/aigent {{.MAC_APP}}/Contents/MacOS
-      - touch -r target/{{.MAC_PROFILE}}/aigent {{.MAC_APP}}
-      - xattr -c {{.MAC_APP}}/Contents/Info.plist
-      - xattr -c {{.MAC_APP}}/Contents/Resources/aigent.icns
-      - task: mac:sign
-        vars:
-          FILE: '{{.MAC_APP}}'
-
-  mac:dmg:
-    desc: 'Zabalí Aigent.app do podepsaného Aigent.dmg: task mac:dmg [UNIVERSAL=true]'
-    platforms: [darwin]
-    vars:
-      MAC_PROFILE: '{{.MAC_PROFILE | default "release-lto"}}'
-      MAC_DIR: target/{{.MAC_PROFILE}}/macos
-    cmds:
-      - task: mac:app
-        vars: *mac-profile
-      - ln -sf /Applications {{.MAC_DIR}}/Applications
-      - hdiutil create {{.MAC_DIR}}/Aigent.dmg -volname Aigent -fs HFS+ -srcfolder {{.MAC_DIR}} -ov -format UDZO
-      - task: mac:sign
-        vars:
-          FILE: '{{.MAC_DIR}}/Aigent.dmg'
-
-  mac:install:
-    desc: Sestaví Aigent.app a nainstaluje ho do /Applications
-    summary: |
-      Nahradí verzi, která v /Applications už je. Spuštěný Aigent běží dál ve staré verzi, dokud ho nezavřeš.
-      Profil release-local (thin LTO) se linkuje rychleji než release-lto, který používá mac:dmg pro vydání.
-      Plně optimalizovaný build: task mac:install MAC_PROFILE=release-lto
-    platforms: [darwin]
-    vars:
-      MAC_PROFILE: '{{.MAC_PROFILE | default "release-local"}}'
-      INSTALLED: /Applications/Aigent.app
-    cmds:
-      - task: mac:app
-        vars: *mac-profile
-      # Nejdřív celá kopie vedle, aby po přerušení zůstala funkční stará verze.
-      - rm -rf {{.INSTALLED}}.new
-      - ditto target/{{.MAC_PROFILE}}/macos/Aigent.app {{.INSTALLED}}.new
-      - rm -rf {{.INSTALLED}}
-      - mv {{.INSTALLED}}.new {{.INSTALLED}}
-
-  mac:sign:
-    internal: true
-    requires:
-      vars: [FILE]
-    cmds:
-      - cmd: >-
-          /usr/bin/codesign -vvv --deep --entitlements extra/entitlements.plist --strict
-          --options=runtime --force -s {{.CODESIGN_IDENTITY}} {{.FILE}}
-        if: '[ "{{.SKIP}}" != true ]'
-
-  sync:
-    desc: Stáhne novinky z lapce/lapce do aktuální větve (jen fast-forward)
-    cmds:
-      - git fetch upstream
-      - git merge --ff-only upstream/master
-
-  clean:
-    desc: Smaže target/, další překlad poběží celý znovu
-    prompt: Smazat celou složku target/?
-    cmd: cargo clean

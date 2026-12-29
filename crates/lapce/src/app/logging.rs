@@ -204,36 +204,6 @@ fn log_file_targets() -> Targets {
         .with_default(LevelFilter::from_level(TraceLevel::INFO))
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
-pub(super) fn error_notification(title: &str, msg: &str) {
-    use std::process::Stdio;
-
-    // A notification's body is markup.
-    let msg = msg
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
-    // Without it the person is not told; the crash file says what this would.
-    let _ = std::process::Command::new("notify-send")
-        .args([
-            "-a",
-            "dev.aigent.aigent",
-            "-i",
-            "dev.aigent.aigent",
-            "-c",
-            "error",
-            "-u",
-            "critical",
-            "--",
-            title,
-            &msg,
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
-}
-
 #[cfg(test)]
 mod tests {
     use super::{DEBUG_LOGGED_CRATES, NOT_DEBUG_LOGGED_CRATES, log_file_targets};

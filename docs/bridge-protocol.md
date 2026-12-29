@@ -266,7 +266,7 @@ or for `docs` from a file of the test (`--docs`).
 With `--agent FILE` it has threads that can be talked to and are kept in the file; a prompt says what
 the agent does (`+permission +chunks:3`), see `bridge::fake_bridge::script`.
 
-The two sides together are tested by `task test:builders` (`crates/lapce/tests/app/builders.rs`):
+The two sides together are tested by `task test:integration` (`crates/lapce/tests/app/builders.rs`):
 the headless app over the real bridge, its Claude Agent SDK and its server, with stand-ins of
 Builders for the program `claude`, Asana, GitLab and Git. It needs the folder of Builders, `../builders`
 or `BUILDERS=PATH`, and runs neither in CI nor with the other tests. The real Claude cannot start in

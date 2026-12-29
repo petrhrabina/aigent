@@ -1578,14 +1578,11 @@ fn a_selection_is_copied_and_the_copy_button_copies_the_code() {
     fixture.harness.pointer_up(rect.x0 + 80.0, y);
     fixture.pump();
     fixture.harness.paint();
-    let modifier = if cfg!(target_os = "macos") {
-        Modifiers::META
-    } else {
-        Modifiers::CONTROL
-    };
-    fixture
-        .harness
-        .key_press(Key::Character("c".into()), Code::KeyC, modifier);
+    fixture.harness.key_press(
+        Key::Character("c".into()),
+        Code::KeyC,
+        Modifiers::META,
+    );
     fixture.pump();
     {
         let copied = fixture.copied.borrow();
@@ -1601,12 +1598,16 @@ fn a_selection_is_copied_and_the_copy_button_copies_the_code() {
     assert!(fixture.clicks.borrow().is_empty());
 
     // Select all, then copy: the whole paragraph, and only it.
-    fixture
-        .harness
-        .key_press(Key::Character("a".into()), Code::KeyA, modifier);
-    fixture
-        .harness
-        .key_press(Key::Character("c".into()), Code::KeyC, modifier);
+    fixture.harness.key_press(
+        Key::Character("a".into()),
+        Code::KeyA,
+        Modifiers::META,
+    );
+    fixture.harness.key_press(
+        Key::Character("c".into()),
+        Code::KeyC,
+        Modifiers::META,
+    );
     fixture.pump();
     assert_eq!(fixture.copied.borrow()[1], "Select some of this text.");
 
@@ -2416,14 +2417,11 @@ fn formulas_are_drawn_on_the_line_of_their_text() {
         .pointer_move(pictures[0].center().x, baseline);
     fixture.harness.pointer_up(pictures[0].center().x, baseline);
     fixture.pump();
-    let modifier = if cfg!(target_os = "macos") {
-        Modifiers::META
-    } else {
-        Modifiers::CONTROL
-    };
-    fixture
-        .harness
-        .key_press(Key::Character("c".into()), Code::KeyC, modifier);
+    fixture.harness.key_press(
+        Key::Character("c".into()),
+        Code::KeyC,
+        Modifiers::META,
+    );
     fixture.pump();
     let copied = fixture.copied.borrow().last().cloned().expect("a copy");
     assert!(copied.ends_with(" x^2"), "{copied:?}");

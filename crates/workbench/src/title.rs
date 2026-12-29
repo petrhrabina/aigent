@@ -5,10 +5,9 @@ use floem::{
     accesskit::Role,
     event::listener,
     menu::Menu,
-    reactive::{Memo, ReadSignal, RwSignal, SignalGet, SignalUpdate},
+    reactive::{Memo, ReadSignal, SignalGet, SignalUpdate},
     style::{AlignItems, CursorStyle, JustifyContent},
     views::{Decorators, DragWindowArea, Empty, Label, Stack, Svg},
-    window::Window,
 };
 use language::command::{EditCommand, FocusCommand};
 
@@ -16,53 +15,18 @@ use crate::{main_split::MainSplitData, window_tab::WindowTabData};
 use app_types::{
     listener::Listener, panel::kind::PanelKind, workspace::LapceWorkspace,
 };
-use command::{CommandKind, LapceCommand, LapceWorkbenchCommand, WindowCommand};
+use command::{CommandKind, LapceCommand, LapceWorkbenchCommand};
 use rpc::source_control::LineCounts;
 use settings::{LapceConfig, color::LapceColor, icon::LapceIcons};
 use ui::widgets::{Does, clickable_icon, not_clickable_icon};
 
-fn left(
-    lapce_command: Listener<LapceCommand>,
-    workbench_command: Listener<LapceWorkbenchCommand>,
-    config: ReadSignal<Arc<LapceConfig>>,
-    num_window_tabs: Memo<usize>,
-) -> impl View {
-    let is_macos = cfg!(target_os = "macos");
+fn left(num_window_tabs: Memo<usize>) -> impl View {
     Stack::new()
         .children((
             Empty::new().style(move |s| {
-                let should_hide = if is_macos {
-                    num_window_tabs.get() > 1
-                } else {
-                    true
-                };
-                s.width(75.0).apply_if(should_hide, |s| s.hide())
-            }),
-            Stack::new()
-                .children(
-                    Svg::new(move || config.get().ui_svg(LapceIcons::LOGO)).style(
-                        move |s| {
-                            let config = config.get();
-                            s.size(16.0, 16.0)
-                                .color(config.color(LapceColor::LAPCE_ICON_ACTIVE))
-                        },
-                    ),
-                )
-                .style(move |s| {
-                    s.margin_horiz(10.0).apply_if(is_macos, |s| s.hide())
-                }),
-            not_clickable_icon(
-                || LapceIcons::MENU,
-                || false,
-                || false,
-                || "Menu",
-                config,
-            )
-            .popout_menu(move || window_menu(lapce_command, workbench_command))
-            .style(move |s| {
-                s.margin_left(4.0)
-                    .margin_right(6.0)
-                    .apply_if(is_macos, |s| s.hide())
+                // The buttons of the window are over it.
+                s.width(75.0)
+                    .apply_if(num_window_tabs.get() > 1, |s| s.hide())
             }),
             DragWindowArea::new()
                 .children(Empty::new())
@@ -261,10 +225,7 @@ fn middle(
 }
 
 fn right(
-    window_command: Listener<WindowCommand>,
     workbench_command: Listener<LapceWorkbenchCommand>,
-    num_window_tabs: Memo<usize>,
-    window_maximized: RwSignal<bool>,
     config: ReadSignal<Arc<LapceConfig>>,
 ) -> impl View {
     Stack::new()
@@ -320,13 +281,6 @@ fn right(
                     }),
                 )
                 .style(move |s| s.margin_horiz(6.0).items_center()),
-            window_controls_view(
-                window_command,
-                true,
-                num_window_tabs,
-                window_maximized,
-                config,
-            ),
         ))
         .style(|s| {
             s.height_full()
@@ -381,16 +335,13 @@ fn diff_stat(window_tab_data: Rc<WindowTabData>) -> impl View {
 
 pub fn title(window_tab_data: Rc<WindowTabData>) -> impl View {
     let workspace = window_tab_data.workspace.clone();
-    let lapce_command = window_tab_data.common.lapce_command;
     let workbench_command = window_tab_data.common.workbench_command;
-    let window_command = window_tab_data.common.window_common.window_command;
     let num_window_tabs = window_tab_data.common.window_common.num_window_tabs;
-    let window_maximized = window_tab_data.common.window_common.window_maximized;
     let title_height = window_tab_data.title_height;
     let config = window_tab_data.common.config;
     Stack::new()
         .children((
-            left(lapce_command, workbench_command, config, num_window_tabs),
+            left(num_window_tabs),
             middle(
                 workspace,
                 window_tab_data.main_split.clone(),
@@ -398,13 +349,7 @@ pub fn title(window_tab_data: Rc<WindowTabData>) -> impl View {
                 diff_stat(window_tab_data.clone()),
                 config,
             ),
-            right(
-                window_command,
-                workbench_command,
-                num_window_tabs,
-                window_maximized,
-                config,
-            ),
+            right(workbench_command, config),
         ))
         .on_event_stop(floem::event::listener::LayoutChanged, move |_, e| {
             let rect = e.new_box;
@@ -425,107 +370,41 @@ pub fn title(window_tab_data: Rc<WindowTabData>) -> impl View {
         .debug_name("Title / Top Bar")
 }
 
-pub fn window_controls_view(
-    window_command: Listener<WindowCommand>,
-    is_title: bool,
-    num_window_tabs: Memo<usize>,
-    window_maximized: RwSignal<bool>,
-    config: ReadSignal<Arc<LapceConfig>>,
-) -> impl View {
-    Stack::new()
-        .children((
-            clickable_icon(
-                || LapceIcons::WINDOW_MINIMIZE,
-                || {
-                    Window::current().set_minimized(true);
-                },
-                || false,
-                || false,
-                || "Minimize",
-                config,
-            )
-            .style(|s| s.margin_right(16.0).margin_left(10.0)),
-            clickable_icon(
-                move || {
-                    if window_maximized.get() {
-                        LapceIcons::WINDOW_RESTORE
-                    } else {
-                        LapceIcons::WINDOW_MAXIMIZE
-                    }
-                },
-                move || {
-                    Window::current()
-                        .set_maximized(!window_maximized.get_untracked());
-                },
-                || false,
-                || false,
-                || "Maximize",
-                config,
-            )
-            .style(|s| s.margin_right(16.0)),
-            clickable_icon(
-                || LapceIcons::WINDOW_CLOSE,
-                move || {
-                    window_command.send(WindowCommand::CloseWindow);
-                },
-                || false,
-                || false,
-                || "Close Window",
-                config,
-            )
-            .style(|s| s.margin_right(6.0)),
-        ))
-        .style(move |s| {
-            s.apply_if(
-                cfg!(target_os = "macos")
-                    || !config.get_untracked().core.custom_titlebar
-                    || (is_title && num_window_tabs.get() > 1),
-                |s| s.hide(),
-            )
-        })
-}
-
 pub fn window_menu(
     lapce_command: Listener<LapceCommand>,
     workbench_command: Listener<LapceWorkbenchCommand>,
 ) -> Menu {
     Menu::new()
         .submenu("Aigent", |s| {
-            let mut menu = s
-                .item("About Aigent", |i| {
+            s.item("About Aigent", |i| {
+                i.action(move || {
+                    workbench_command.send(LapceWorkbenchCommand::ShowAbout)
+                })
+            })
+            .separator()
+            .submenu("Settings...", |s| {
+                s.item("Open Settings", |i| {
                     i.action(move || {
-                        workbench_command.send(LapceWorkbenchCommand::ShowAbout)
+                        workbench_command.send(LapceWorkbenchCommand::OpenSettings);
                     })
                 })
-                .separator()
-                .submenu("Settings...", |s| {
-                    s.item("Open Settings", |i| {
-                        i.action(move || {
-                            workbench_command
-                                .send(LapceWorkbenchCommand::OpenSettings);
-                        })
-                    })
-                    .item("Open Keyboard Shortcuts", |i| {
-                        i.action(move || {
-                            workbench_command
-                                .send(LapceWorkbenchCommand::OpenKeyboardShortcuts);
-                        })
+                .item("Open Keyboard Shortcuts", |i| {
+                    i.action(move || {
+                        workbench_command
+                            .send(LapceWorkbenchCommand::OpenKeyboardShortcuts);
                     })
                 })
-                .separator()
-                .item("Quit Aigent", |i| {
-                    i.action(move || {
-                        workbench_command.send(LapceWorkbenchCommand::Quit);
-                    })
-                });
-            if cfg!(target_os = "macos") {
-                menu = menu
-                    .separator()
-                    .item("Hide Aigent", |i| i)
-                    .item("Hide Others", |i| i)
-                    .item("Show All", |i| i)
-            }
-            menu
+            })
+            .separator()
+            .item("Quit Aigent", |i| {
+                i.action(move || {
+                    workbench_command.send(LapceWorkbenchCommand::Quit);
+                })
+            })
+            .separator()
+            .item("Hide Aigent", |i| i)
+            .item("Hide Others", |i| i)
+            .item("Show All", |i| i)
         })
         .separator()
         .submenu("File", |s| {

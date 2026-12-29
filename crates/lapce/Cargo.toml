@@ -80,6 +80,7 @@ vendored-fonts = []
 
 [dev-dependencies]
 base64           = { version = "0.21.7" }
+insta            = { workspace = true }
 itertools        = { workspace = true }
 reqwest          = { workspace = true }
 url              = { workspace = true }

@@ -77,11 +77,12 @@ What a machine can decide fails the commit hook and CI:
 | `unused-export` | `lint:structure` | A library's `pub` is for what another crate names. The rest is `pub(crate)`: the compiler then reports it when nothing uses it, which it cannot do for `pub`. Tests, binaries and doc examples count as readers. |
 | `module-cycle` | `lint:structure` | No module joins a cycle: modules that need each other cannot be split into crates. |
 | `button-tooltip` | `lint:structure` | What is clicked says what it does when the pointer rests on it: `.does(…)` or `.tip(…)` in its chain of calls, or `tooltip_label(…)` around it. A view with another role, such as a row of a list or a link, needs none. |
+| `other-system` | `lint:structure` | No `cfg` asks for the system (`target_os`, `target_family`, `unix`, `windows`). Aigent is for macOS; Linux is there for the tests in CI, which are to see the keys, labels and windows of macOS. What cannot be built or tested there without a branch is in the baseline. |
 | unused dependency | `lint:deps` | `cargo shear`: a dependency no code uses still makes the crate build again. |
 | layers | `test:unit` | See the rules above. |
 
 - What was there before the rules is in `xtask/baseline.txt`. New findings fail, resolved lines
-  are removed by the task, so the list only gets shorter. `task lint:structure:fix -- --all` makes
+  are removed by the task, so the list only gets shorter. `task checks:lint:structure:fix -- --all` makes
   every unused export private.
 - The rules compare names and not what they resolve to. That takes seconds, and misses an unused
   export whose name is used elsewhere; it does not report one that is used.

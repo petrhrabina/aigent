@@ -61,10 +61,9 @@ common	Alt+Shift+ArrowDown	duplicate_line_down	None	2
 common	Escape	normal_mode	Some("!search_focus && !modal_focus && !search_active && !inline_completion_visible")	3
 common	Ctrl+c	normal_mode	Some("!search_focus && !modal_focus && !search_active")	3
 common	Ctrl+[	normal_mode	Some("!search_focus && !search_active")	3
-macos	Meta+Shift+w	window_close	None	0
+macos	Meta+Shift+w	close_window	None	0
 macos	Meta+p	palette	None	0
 macos	Meta+Shift+p	palette.command	None	0
-macos	Meta+e	toggle_code_glance	None	2
 macos	Meta+,	open_settings	None	0
 macos	Meta+k Meta+s	open_keyboard_shortcuts	None	0
 macos	Meta+=	zoom_in	None	0
@@ -126,64 +125,3 @@ macos	Meta+t	palette.workspace_symbol	None	0
 macos	Ctrl+g	palette.line	None	0
 macos	Meta+[	jump_location_backward	Some("markdown_preview_focus")	0
 macos	Meta+]	jump_location_forward	Some("markdown_preview_focus")	0
-nonmacos	Alt+F4	close_window	None	0
-nonmacos	Ctrl+p	palette	None	0
-nonmacos	Ctrl+Shift+p	palette.command	None	0
-nonmacos	Ctrl+e	toggle_code_glance	None	2
-nonmacos	Ctrl+,	open_settings	None	0
-nonmacos	Ctrl+k Ctrl+s	open_keyboard_shortcuts	None	0
-nonmacos	Ctrl+=	zoom_in	None	0
-nonmacos	Ctrl+-	zoom_out	None	0
-nonmacos	Ctrl+Enter	source_control_commit	Some("source_control_focus")	0
-nonmacos	Ctrl+Shift+c	clipboard_copy	None	8
-nonmacos	Ctrl+Shift+v	clipboard_paste	None	8
-nonmacos	Ctrl+z	undo	None	2
-nonmacos	Ctrl+Shift+z	redo	None	2
-nonmacos	Ctrl+y	redo	None	2
-nonmacos	Ctrl+x	clipboard_cut	None	2
-nonmacos	Shift+Delete	clipboard_cut	None	2
-nonmacos	Ctrl+c	clipboard_copy	None	2
-nonmacos	Ctrl+Insert	clipboard_copy	None	2
-nonmacos	Ctrl+v	clipboard_paste	None	2
-nonmacos	Shift+Insert	clipboard_paste	None	2
-nonmacos	Ctrl+f	search	None	0
-nonmacos	Ctrl+ArrowRight	word_end_forward	None	2
-nonmacos	Ctrl+ArrowLeft	word_backward	None	2
-nonmacos	Ctrl+Backspace	delete_word_backward	None	2
-nonmacos	Ctrl+Delete	delete_word_forward	None	2
-nonmacos	Ctrl+|	match_pairs	None	2
-nonmacos	Ctrl+/	toggle_line_comment	None	0
-nonmacos	Ctrl+]	indent_line	None	0
-nonmacos	Ctrl+[	outdent_line	None	0
-nonmacos	Ctrl+a	select_all	None	0
-nonmacos	Ctrl+Enter	new_line_below	Some("!source_control_focus")	2
-nonmacos	Ctrl+Shift+Enter	new_line_above	None	2
-nonmacos	Ctrl+Alt+ArrowUp	insert_cursor_above	None	2
-nonmacos	Ctrl+Alt+ArrowDown	insert_cursor_below	None	2
-nonmacos	Ctrl+l	select_current_line	None	2
-nonmacos	Ctrl+Shift+l	select_all_current	None	2
-nonmacos	Ctrl+u	select_undo	None	2
-nonmacos	Ctrl+d	select_next_current	None	2
-nonmacos	Ctrl+k Ctrl+d	select_skip_current	None	2
-nonmacos	Ctrl+s	save	None	0
-nonmacos	Ctrl+o	open_file	None	0
-nonmacos	Ctrl+n	new_file	None	0
-nonmacos	Ctrl+w	split_close	None	2
-nonmacos	Ctrl+k f	close_folder	None	0
-nonmacos	Ctrl+F4	split_close	None	0
-nonmacos	Ctrl+\	split_vertical	None	0
-nonmacos	Ctrl+Space	get_completion	None	2
-nonmacos	Ctrl+i	get_completion	None	2
-nonmacos	Ctrl+Shift+Space	get_signature	None	2
-nonmacos	Ctrl+.	show_code_actions	None	0
-nonmacos	Ctrl+Shift+e	toggle_file_explorer_focus	None	0
-nonmacos	Ctrl+Shift+f	toggle_search_focus	None	0
-nonmacos	Ctrl+Shift+x	toggle_plugin_focus	None	0
-nonmacos	Ctrl+Shift+m	toggle_problem_focus	None	0
-nonmacos	Ctrl+Home	document_start	None	0
-nonmacos	Ctrl+End	document_end	None	0
-nonmacos	Ctrl+Shift+o	palette.symbol	None	0
-nonmacos	Ctrl+t	palette.workspace_symbol	None	0
-nonmacos	Ctrl+g	palette.line	None	0
-nonmacos	Alt+ArrowLeft	jump_location_backward	Some("markdown_preview_focus")	0
-nonmacos	Alt+ArrowRight	jump_location_forward	Some("markdown_preview_focus")	0

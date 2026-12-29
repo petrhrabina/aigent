@@ -18,6 +18,9 @@
                 "agent": {
                     "$ref": "#/definitions/Agent"
                 },
+                "bridge": {
+                    "$ref": "#/definitions/Bridge"
+                },
                 "ui": {
                     "$ref": "#/definitions/UI"
                 },
@@ -174,9 +177,6 @@
                 "icon-theme": {
                     "type": "string"
                 },
-                "custom-titlebar": {
-                    "type": "boolean"
-                },
                 "file-explorer-double-click": {
                     "type": "boolean"
                 },
@@ -200,11 +200,11 @@
                 "font-size": {
                     "type": "integer"
                 },
-                "code-lens-font-size": {
-                    "type": "integer"
-                },
                 "line-height": {
                     "type": "number"
+                },
+                "smart-tab": {
+                    "type": "boolean"
                 },
                 "tab-width": {
                     "type": "integer"
@@ -215,19 +215,33 @@
                 "show-bread-crumbs": {
                     "type": "boolean"
                 },
+                "show-markdown-preview": {
+                    "type": "boolean"
+                },
                 "scroll-beyond-last-line": {
                     "type": "boolean"
                 },
                 "cursor-surrounding-lines": {
                     "type": "integer"
                 },
-                "show-markdown-preview": {
-                    "type": "boolean"
+                "wrap-style": {
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "editor-width",
+                        "wrap-width"
+                    ]
+                },
+                "wrap-width": {
+                    "type": "integer"
                 },
                 "sticky-header": {
                     "type": "boolean"
                 },
-                "completion-show-documentation": {
+                "completion-width": {
+                    "type": "integer"
+                },
+                "completion-item-show-detail": {
                     "type": "boolean"
                 },
                 "auto-closing-matching-pairs": {
@@ -245,11 +259,14 @@
                 "highlight-matching-brackets": {
                     "type": "boolean"
                 },
-                "highlight-selection-occurrences": {
+                "highlight-scope-lines": {
                     "type": "boolean"
                 },
                 "autosave-interval": {
                     "type": "integer"
+                },
+                "normalize-line-endings": {
+                    "type": "boolean"
                 },
                 "enable-inlay-hints": {
                     "type": "boolean"
@@ -263,13 +280,28 @@
                 "enable-error-lens": {
                     "type": "boolean"
                 },
+                "only-render-error-styling": {
+                    "type": "boolean"
+                },
                 "error-lens-end-of-line": {
                     "type": "boolean"
                 },
-                "error-lens-font-family": {
+                "error-lens-font-size": {
+                    "type": "integer"
+                },
+                "error-lens-multiline": {
+                    "type": "boolean"
+                },
+                "enable-completion-lens": {
+                    "type": "boolean"
+                },
+                "enable-inline-completion": {
+                    "type": "boolean"
+                },
+                "completion-lens-font-family": {
                     "type": "string"
                 },
-                "error-lens-font-size": {
+                "completion-lens-font-size": {
                     "type": "integer"
                 },
                 "blink-interval": {
@@ -282,13 +314,36 @@
                     "type": "boolean"
                 },
                 "render-whitespace": {
-                    "type": "string"
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "all",
+                        "boundary",
+                        "trailing"
+                    ]
                 },
                 "show-indent-guide": {
                     "type": "boolean"
                 },
                 "atomic-soft-tabs": {
                     "type": "boolean"
+                },
+                "double-click": {
+                    "type": "string",
+                    "enum": [
+                        "single",
+                        "file",
+                        "all"
+                    ]
+                },
+                "bracket-pair-colorization": {
+                    "type": "boolean"
+                },
+                "bracket-colorization-limit": {
+                    "type": "integer"
+                },
+                "files-exclude": {
+                    "type": "string"
                 }
             },
             "required": [],
@@ -305,10 +360,20 @@
                     "type": "integer"
                 },
                 "line-height": {
-                    "type": "integer"
+                    "type": "number"
                 },
-                "shell": {
-                    "type": "string"
+                "default-profile": {
+                    "type": "object",
+                    "description": "The name of the profile a new terminal has, by the system: macos.",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "profiles": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/TerminalProfile"
+                    }
                 }
             },
             "required": [],
@@ -318,6 +383,16 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
+                "backend": {
+                    "type": "string",
+                    "enum": [
+                        "",
+                        "bridge",
+                        "acp"
+                    ],
+                    "description": "What runs the agent. Empty means the bridge when bridge.command is set, else the command here.",
+                    "default": ""
+                },
                 "command": {
                     "type": "string",
                     "description": "The program the Agent panel starts: an ACP agent. A name is looked up in PATH, a path may start with ~.",
@@ -347,6 +422,9 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
+                "scale": {
+                    "type": "number"
+                },
                 "font-family": {
                     "type": "string"
                 },
@@ -362,30 +440,84 @@
                 "status-height": {
                     "type": "integer"
                 },
-                "tab-min-width": {
-                    "type": "integer"
+                "tab-separator-height": {
+                    "type": "string",
+                    "enum": [
+                        "Content",
+                        "Full"
+                    ]
                 },
                 "scroll-width": {
-                    "type": "integer"
-                },
-                "drop-shadow-width": {
                     "type": "integer"
                 },
                 "palette-width": {
                     "type": "integer"
                 },
-                "hover-font-family": {
-                    "type": "string"
-                },
-                "hover-font-size": {
-                    "type": "integer"
-                },
                 "trim-search-results-whitespace": {
                     "type": "boolean"
+                },
+                "tab-close-button": {
+                    "type": "string",
+                    "enum": [
+                        "Left",
+                        "Right",
+                        "Off"
+                    ]
                 }
             },
             "required": [],
             "title": "UI"
+        },
+        "TerminalProfile": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "command": {
+                    "type": "string"
+                },
+                "arguments": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "workdir": {
+                    "type": "string"
+                },
+                "environment": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                }
+            },
+            "title": "TerminalProfile"
+        },
+        "Bridge": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "command": {
+                    "type": "string",
+                    "description": "The program of the bridge, such as \"bun\". Empty means that the bridge of Builders is not set up.",
+                    "default": ""
+                },
+                "args": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "default": []
+                },
+                "env": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    },
+                    "default": {}
+                }
+            },
+            "title": "Bridge"
         }
     }
 }

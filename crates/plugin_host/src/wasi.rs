@@ -579,35 +579,6 @@ pub fn start_volt(
         .as_ref()
         .ok_or_else(|| anyhow!("plugin meta doesn't have dir"))?;
 
-    #[cfg(target_os = "linux")]
-    let volt_libc = {
-        match std::process::Command::new("ldd").arg("--version").output() {
-            Ok(cmd) => {
-                if String::from_utf8_lossy(&cmd.stdout)
-                    .to_lowercase()
-                    .split_terminator('\n')
-                    .next()
-                    .unwrap_or("")
-                    .contains("musl")
-                {
-                    "musl"
-                } else {
-                    "glibc"
-                }
-            }
-            Err(err) => {
-                tracing::debug!(
-                    "ldd could not be run to tell the libc, glibc is assumed: \
-                     {err:#}"
-                );
-                "glibc"
-            }
-        }
-    };
-
-    #[cfg(not(target_os = "linux"))]
-    let volt_libc = "";
-
     let volt_uri = Url::from_directory_path(volt_path)
         .map_err(|_| anyhow!("can't convert folder path to uri"))?;
     let (stdin, stdout, stderr) = (
@@ -619,7 +590,7 @@ pub fn start_volt(
         .inherit_env()
         .env("VOLT_OS", std::env::consts::OS)
         .env("VOLT_ARCH", std::env::consts::ARCH)
-        .env("VOLT_LIBC", volt_libc)
+        .env("VOLT_LIBC", "")
         .env("VOLT_URI", volt_uri)
         .stdin(stdin.clone())
         .stdout(stdout.clone())

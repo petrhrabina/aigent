@@ -1,0 +1,6 @@
+---
+source: crates/lapce/tests/app/visual.rs
+expression: lapce.screenshot()
+extension: png
+snapshot_kind: binary
+---

@@ -40,12 +40,14 @@ jobs:
 
       - name: Spell Check Repo
         uses: crate-ci/typos@02ea592e44b3a53c302f697cddca7641cd051c3d
+        with:
+          config: .config/typos.toml
 
       - name: Install Task
         uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
 
       - name: Install dependencies
-        run: task deps:ubuntu
+        run: task repo:deps:ubuntu
 
       # From main, see cache.yml. A branch saves none: they would push main's out of the 10 GB.
       - name: Restore built dependencies
@@ -66,7 +68,7 @@ jobs:
           tool: cargo-shear
 
       - name: Check how the code is divided into crates and modules
-        run: task lint:xtask lint:structure lint:deps
+        run: task checks:lint:xtask checks:lint:structure checks:lint:deps
 
   # The UI tests take most of the time, so they are divided among machines. `0/4` runs none of
   # them, and then the command runs all other tests.
@@ -94,7 +96,7 @@ jobs:
         uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
 
       - name: Install dependencies
-        run: task deps:ubuntu
+        run: task repo:deps:ubuntu
 
       - name: Update toolchain
         run: rustup update --no-self-update

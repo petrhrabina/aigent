@@ -217,12 +217,6 @@ pub enum LapceWorkbenchCommand {
     #[strum(message = "Source Control: Open Remote File Url")]
     SourceControlOpenActiveFileRemoteUrl,
 
-    #[cfg(not(target_os = "macos"))]
-    #[strum(serialize = "reveal_in_file_explorer")]
-    #[strum(message = "Reveal in System File Explorer")]
-    RevealInFileExplorer,
-
-    #[cfg(target_os = "macos")]
     #[strum(serialize = "reveal_in_file_explorer")]
     #[strum(message = "Reveal in Finder")]
     RevealInFileExplorer,
@@ -678,12 +672,10 @@ pub enum LapceWorkbenchCommand {
     #[strum(serialize = "save_all")]
     SaveAll,
 
-    #[cfg(target_os = "macos")]
     #[strum(message = "Install Aigent to PATH")]
     #[strum(serialize = "install_to_path")]
     InstallToPATH,
 
-    #[cfg(target_os = "macos")]
     #[strum(message = "Uninstall Aigent from PATH")]
     #[strum(serialize = "uninstall_from_path")]
     UninstallFromPATH,
