@@ -1,31 +1,21 @@
 # yaml-language-server: $schema=https://taskfile.dev/schema.json
-# Tady je jen sama aplikace a to, co sdílí víc souborů. Ostatní úlohy jsou v taskfiles/ podle toho,
-# čeho se týkají. Nová úloha patří do souboru svého tématu.
 
 version: '3'
 
 includes:
-  # Se jménem souboru před dvojtečkou: task test:ui
   verify: ./taskfiles/verify.yml
   test: ./taskfiles/test.yml
   crates: ./taskfiles/crates.yml
   mac: ./taskfiles/mac.yml
-  # Beze jména navíc: task lint, task setup
-  checks:
-    taskfile: ./taskfiles/checks.yml
-    flatten: true
-  repo:
-    taskfile: ./taskfiles/repo.yml
-    flatten: true
-
-silent: true
+  checks: ./taskfiles/checks.yml
+  repo: ./taskfiles/repo.yml
 
 vars:
   # Stejný překlad jako v CI: profil ci, všechny cíle včetně UI testů.
   CI_BUILD: --profile ci --workspace --all-targets --features lapce/test-support
   # Nightly překladač, ve kterém je Miri. Pevný, aby výsledek nezávisel na dni.
   MIRI_TOOLCHAIN: nightly-2026-11-17
-  MISSING_TOOL: 'Chybí nástroj pro tuhle úlohu: task setup:tools'
+  MISSING_TOOL: 'Chybí nástroj pro tuhle úlohu: task repo:setup:tools'
 
 env:
   # Překladač přes sccache, když je nainstalovaný (brew install sccache): přeložené závislosti
@@ -36,16 +26,11 @@ env:
 tasks:
   default:
     desc: Vypíše tasky
+    silent: true
     cmd: '{{.TASK_EXE}} --list --sort none'
 
   run:
     desc: 'Přeloží a spustí Aigent: task run -- ~/code/projekt'
-    summary: |
-      Profil fastdev: knihovny optimalizované, kód Aigent v debug režimu.
-      První překlad trvá několik minut, další jsou rychlé.
-      --wait drží Aigent v popředí (log v terminálu), --new otevře vždy nové okno.
-      Do PATH přidá adaptér claude-agent-acp ze sousedního projektu claude-acp (panel Agent).
-    # Task's `env:` cannot change PATH: the shell's own value wins over it.
     cmd: PATH="{{.HOME}}/code/ade/claude-acp/dist-bin:$PATH" cargo run --profile fastdev --bin aigent -- --wait --new {{.CLI_ARGS}}
 
   build:
@@ -58,8 +43,6 @@ tasks:
 
   errors:
     desc: 'Vypíše chyby Aigentu z posledního dne, celý záznam N-té od konce: task errors -- N'
-    summary: |
-      Deník chyb je v $TMPDIR/aigent (na Linuxu /tmp/aigent), co v něm je, říká docs/errors.md.
     vars:
       FILE:
         sh: ls "${TMPDIR:-/tmp}"/aigent/errors-*.jsonl 2>/dev/null | tail -n 1

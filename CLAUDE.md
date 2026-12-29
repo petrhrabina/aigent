@@ -5,14 +5,14 @@
 - Výchozí nastavení, klávesy a témata jsou v `defaults/`.
 - Příkazy vypíše `task`, aplikaci spustí `task run`. `Taskfile.yml` má jen úlohy aplikace a sdílené proměnné, ostatní úlohy jsou podle tématu v `taskfiles/`.
 - Uživatel vidí jméno Aigent. V kódu zůstává Lapce: crate `lapce`, typy `Lapce…`, proměnné `LAPCE_*`, klíče barev `lapce.*`, složka `.lapce` v projektu a rozhraní pluginů.
-- Aigent je aplikace jen pro macOS. Na Linuxu se překládá kvůli levnějším testům v CI a chová se tam stejně jako na macOS (klávesy, popisky, okna). Větev podle systému smí být jen tam, kde bez ní nejde překlad nebo test. Hlídá to `task lint:structure`.
+- Aigent je aplikace jen pro macOS. Na Linuxu se překládá kvůli levnějším testům v CI a chová se tam stejně jako na macOS (klávesy, popisky, okna). Větev podle systému smí být jen tam, kde bez ní nejde překlad nebo test. Hlídá to `task checks:lint:structure`.
 - Kód a komentáře piš anglicky.
 - Chyby za běhu jsou v deníku JSONL se stavem oken a posledními akcemi, vypíše je `task errors`. Popis: [docs/errors.md](docs/errors.md).
 - Chybu nejdřív potvrď testem, který kvůli ní padá, a teprve pak oprav kód. V PR napiš, který test to je.
 - UI test selže, když aplikace zaloguje ERROR, který test neočekává. Chyby nezamlčuj, loguj je.
-- Každé tlačítko má tooltip, který řekne, co udělá: `.does(…)`. Hlídá to `task lint:structure`.
-- `pub` má v knihovně jen to, co čte jiný crate, jinak `pub(crate)`. Moduly netvoří kruhy. Hlídá to `task lint:structure`, starší nálezy v `xtask/baseline.txt` se smí jen ubírat.
-- Kontroly mají úrovně: `task verify:quick` při práci, `task verify:full` než řekneš, že je hotovo. `task verify:release`, `task test:system` (otevírá okna) a `task test:e2e` (čerpá kvótu Clauda) pouští uživatel, agent jen na jeho výslovný pokyn. Druhy testů a kam který patří: [docs/testing.md](docs/testing.md).
+- Každé tlačítko má tooltip, který řekne, co udělá: `.does(…)`. Hlídá to `task checks:lint:structure`.
+- `pub` má v knihovně jen to, co čte jiný crate, jinak `pub(crate)`. Moduly netvoří kruhy. Hlídá to `task checks:lint:structure`, starší nálezy v `xtask/baseline.txt` se smí jen ubírat.
+- Kontroly mají úrovně: `task checks` při práci, `task verify:full` než řekneš, že je hotovo. `task verify:release`, `task test:system` (otevírá okna) a `task test:e2e` (čerpá kvótu Clauda) pouští uživatel, agent jen na jeho výslovný pokyn. Druhy testů a kam který patří: [docs/testing.md](docs/testing.md).
 - Když `task test:visual` ukáže jiný obrázek, prohlédni si ho. Uložený přepiš jen tehdy, když je změna vzhledu záměr, a řekni to uživateli.
 - Než rozdělíš crate, podívej se na `task crates:analyze` (co ušetří překlad) a `task crates:exports` (co patří jinam).
 
@@ -21,7 +21,7 @@
 ### Vždy
 
 - Každá změna jde přes větev a PR do `main`, nikdy přímo do `main`.
-- Po naklonování spusť `task setup`. Zapne git hooky z `.githooks`, které hlídají pravidla níže.
+- Po naklonování spusť `task repo:setup`. Zapne git hooky z `.githooks`, které hlídají pravidla níže.
 - Větev stačí vytvořit. Hook `post-checkout` stáhne `origin`, posune lokální `main`, posadí novou větev na `origin/main` a smaže větve a worktree sloučených PR.
 - Před commitem pustí hook `pre-commit` formát, clippy s opravami, pravopis, strukturu crates, závislosti, `cargo check`, testy bez UI testů a testy, které na větvi selhaly v CI. Opravy přidá do commitu sám. Necommituj s `--no-verify`.
 - Nový worktree dostane od hooku klon `target/ci` z hlavní složky, takže překládá jen náš kód. Úlohy Tasku překládají přes `sccache`, když je nainstalovaný (`brew install sccache`).
@@ -30,7 +30,7 @@
 - Draft PR má v CI schválně jednu červenou kontrolu, testy se pustí až po označení „ready“.
 - PR musí projít celým CI včetně UI testů na macOS. Pak se sloučí sám (auto-merge).
 - Když CI selže, oprav příčinu a commitni. Hook selhané testy pustí znovu. Pak pushni do stejného PR a opakuj, dokud CI neprojde.
-- Po sloučení PR stáhni `main`. Větev na GitHubu smaže GitHub, lokální větev a worktree smaže `task prune` nebo hook při vytvoření další větve.
+- Po sloučení PR stáhni `main`. Větev na GitHubu smaže GitHub, lokální větev a worktree smaže `task repo:prune` nebo hook při vytvoření další větve.
 
 ### Implementace z plan mode
 

@@ -6,6 +6,6 @@ A plugin has its own repository, and its bugs belong there.
 
 ## Pull requests
 
-- Run `task setup` once after cloning. The commit hook then formats the code, runs Clippy, the checks and the unit tests.
+- Run `task repo:setup` once after cloning. The commit hook then formats the code, runs Clippy, the checks and the unit tests.
 - Every change goes to `main` through a pull request that has passed the whole CI, the UI tests on macOS included.
 - `docs/crates.md` tells which crate a change belongs to.

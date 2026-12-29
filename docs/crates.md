@@ -82,7 +82,7 @@ What a machine can decide fails the commit hook and CI:
 | layers | `test:unit` | See the rules above. |
 
 - What was there before the rules is in `xtask/baseline.txt`. New findings fail, resolved lines
-  are removed by the task, so the list only gets shorter. `task lint:structure:fix -- --all` makes
+  are removed by the task, so the list only gets shorter. `task checks:lint:structure:fix -- --all` makes
   every unused export private.
 - The rules compare names and not what they resolve to. That takes seconds, and misses an unused
   export whose name is used elsewhere; it does not report one that is used.

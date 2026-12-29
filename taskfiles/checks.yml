@@ -1,9 +1,35 @@
 # yaml-language-server: $schema=https://taskfile.dev/schema.json
-# Kontroly kódu, které nepouštějí testy aplikace: překlad, formát, lint, závislosti, pravopis.
+# Základní kontroly. Bez názvu běží všechny: task checks. Jedna samostatně: task checks:lint
 
 version: '3'
 
 tasks:
+  default:
+    desc: 'Úroveň 1, při práci: opraví formát a lint, pak levné kontroly a testy bez UI'
+    summary: |
+      Pouští se průběžně. Totéž pouští git hook před každým commitem a přidá testy, které selhaly v CI.
+      Mění soubory: formát a to, co umí opravit clippy.
+    cmds:
+      - task: fix
+      - task: verify
+
+  fix:
+    desc: 'Opravy z úrovně 1: zformátuje, opraví, co clippy umí, a zkrátí seznam starých nálezů'
+    cmds:
+      - task: fmt
+      - task: lint:fix
+      - task: fmt
+      - task: lint:structure
+
+  verify:
+    desc: 'Kontroly z úrovně 1, nic nemění: pravopis, závislosti, překlad, testy bez UI'
+    cmds:
+      - task: spell
+      - task: lint:deps
+      - task: lint:xtask
+      - task: check
+      - task: :test:unit
+
   check:
     desc: Rychle najde chyby překladu, nic nevyrobí
     # Stejný seznam mají crates.yml a test.yml: mezi soubory ho Task sdílet neumí.
@@ -21,7 +47,7 @@ tasks:
     desc: Kontroluje kód po každém uložení, dokud ho neukončíte (bacon)
     summary: |
       Běží v terminálu vedle editoru a ukazuje jen chyby. Klávesy: w check, c clippy, t testy, q konec.
-      Úlohy jsou v bacon.toml.
+      Úlohy jsou v .config/bacon.toml.
     interactive: true
     preconditions:
       - sh: command -v bacon
@@ -61,11 +87,11 @@ tasks:
     cmd: cargo xtask lint
 
   lint:structure:fix:
-    desc: 'Změní nové nečtené exporty na pub(crate), včetně starých: task lint:structure:fix -- --all'
+    desc: 'Změní nové nečtené exporty na pub(crate), včetně starých: task checks:lint:structure:fix -- --all'
     cmd: cargo xtask lint --fix {{.CLI_ARGS}}
 
   lint:deps:
-    desc: 'Najde závislosti, které crate nepoužívá, oprava: task lint:deps -- --fix (cargo-shear)'
+    desc: 'Najde závislosti, které crate nepoužívá, oprava: task checks:lint:deps -- --fix (cargo-shear)'
     preconditions:
       - sh: command -v cargo-shear
         msg: '{{.MISSING_TOOL}}'
@@ -94,13 +120,13 @@ tasks:
     preconditions:
       - sh: command -v typos
         msg: '{{.MISSING_TOOL}}'
-    cmd: typos
+    cmd: typos --config .config/typos.toml
 
   audit:
     desc: Hledá známé bezpečnostní díry a nepovolené licence v závislostech (cargo-deny)
     summary: |
-      Seznam děr stahuje z https://rustsec.org. Co se už ví, je s důvodem v deny.toml, nová díra úlohu shodí.
+      Seznam děr stahuje z https://rustsec.org. Co se už ví, je s důvodem v .config/deny.toml, nová díra úlohu shodí.
     preconditions:
       - sh: command -v cargo-deny
         msg: '{{.MISSING_TOOL}}'
-    cmd: cargo deny --log-level error check {{.CLI_ARGS}}
+    cmd: cargo deny --log-level error --config .config/deny.toml check {{.CLI_ARGS}}

@@ -4,11 +4,11 @@ Kontroly mají tři úrovně. Každá je jeden příkaz a skládá se z úloh, k
 
 | Úroveň | Příkaz | Kdy | Kdo ji pouští |
 | --- | --- | --- | --- |
-| 1 | `task verify:quick` | průběžně při práci | kdokoli, git hook před každým commitem |
+| 1 | `task checks` | průběžně při práci | kdokoli, git hook před každým commitem |
 | 2 | `task verify:full` | implementace je hotová | agent, než řekne, že má hotovo |
 | 3 | `task verify:release` | před vydáním | člověk, agent jen na jeho výslovný pokyn |
 
-Chybějící nástroje doinstaluje `task setup:tools`.
+Chybějící nástroje doinstaluje `task repo:setup:tools`.
 
 ## Úroveň 1: rychlá kontrola
 
@@ -16,12 +16,12 @@ Trvá sekundy až minuty. Opraví, co umí, a zbytek vypíše.
 
 | Úloha | Co kontroluje |
 | --- | --- |
-| `fmt`, `lint:fix` | formát a podezřelý kód, obojí rovnou opraví |
-| `lint:structure` | nečtené exporty, kruhy mezi moduly, tlačítka bez tooltipu, větve podle systému |
-| `spell` | překlepy |
-| `lint:deps` | nepoužité závislosti |
-| `lint:xtask` | samotný nástroj na kontrolu struktury |
-| `check` | jestli jde vše přeložit |
+| `checks:fmt`, `checks:lint:fix` | formát a podezřelý kód, obojí rovnou opraví |
+| `checks:lint:structure` | nečtené exporty, kruhy mezi moduly, tlačítka bez tooltipu, větve podle systému |
+| `checks:spell` | překlepy |
+| `checks:lint:deps` | nepoužité závislosti |
+| `checks:lint:xtask` | samotný nástroj na kontrolu struktury |
+| `checks:check` | jestli jde vše přeložit |
 | `test:unit` | logiku funkcí a crates, i testy `snapshots` a `properties` s méně vstupy |
 
 ## Úroveň 2: práce je hotová
@@ -30,7 +30,7 @@ Trvá sekundy až minuty. Opraví, co umí, a zbytek vypíše.
 
 | Úloha | Co kontroluje |
 | --- | --- |
-| `audit` | bezpečnostní díry a licence závislostí |
+| `checks:audit` | bezpečnostní díry a licence závislostí |
 | `test:doc` | příklady kódu v komentářích |
 | `test:property` | co má platit vždy, na tisících náhodných vstupů |
 | `test:ui` | ovládání celé aplikace bez okna: panely, klávesy, editor, agent |
@@ -78,8 +78,9 @@ Když se obrázek liší:
 | --- | --- |
 | `.config/nextest.toml` | nextest, spouští testy |
 | `.cargo/mutants.toml` | cargo-mutants, které soubory vynechat |
-| `deny.toml` | cargo-deny, známé díry a povolené licence |
-| `bacon.toml` | bacon, úlohy pro `task watch` |
-| `.rustfmt.toml`, `_typos.toml` | rustfmt, typos |
+| `.config/deny.toml` | cargo-deny, známé díry a povolené licence |
+| `.config/bacon.toml` | bacon, úlohy pro `task checks:watch` |
+| `.config/typos.toml` | typos, česky psané soubory a výjimky |
+| `.rustfmt.toml` | rustfmt |
 
 CI pouští úroveň 1 a UI testy na Linuxu a na macOS. Ostatní úlohy v CI nejsou.

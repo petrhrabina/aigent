@@ -133,7 +133,7 @@ fn unused_export(of: &str, export: &Export) -> Finding {
         key: format!("unused-export {of} {name}"),
         message: format!(
             "{}:{}:{}: unused-export: „{name}“ žádný jiný crate nečte. Oprava: pub(crate), \
-             nebo task lint:structure:fix.",
+             nebo task checks:lint:structure:fix.",
             export.source.path.display(),
             at.line,
             at.column + 1

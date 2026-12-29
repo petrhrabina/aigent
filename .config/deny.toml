@@ -1,4 +1,4 @@
-# `task audit`: known holes in the dependencies, their licences and where they come from.
+# `task checks:audit`: known holes in the dependencies, their licences and where they come from.
 
 [advisories]
 # What was known when the check was added. A new one fails the check; one that is solved is reported

@@ -1,18 +1,9 @@
 # yaml-language-server: $schema=https://taskfile.dev/schema.json
-# Úrovně kontrol, popis je v docs/testing.md. Samy nic nedělají, jen skládají úlohy z checks.yml a test.yml.
+# Úrovně kontrol 2 a 3, popis je v docs/testing.md. Úroveň 1 je task checks.
 
 version: '3'
 
 tasks:
-  quick:
-    desc: 'Úroveň 1, při práci: opraví formát a lint, pak levné kontroly a testy bez UI'
-    summary: |
-      Pouští se průběžně. Totéž pouští git hook před každým commitem a přidá testy, které selhaly v CI.
-      Mění soubory: formát a to, co umí opravit clippy.
-    cmds:
-      - task: quick:fix
-      - task: quick:check
-
   full:
     desc: 'Úroveň 2, před odevzdáním: vše z úrovně 1 a všechny testy, které nic nestojí'
     summary: |
@@ -21,8 +12,8 @@ tasks:
       Nic nevyskočí na obrazovku.
       Potřebuje složku Builders: task verify:full BUILDERS=/cesta/k/builders
     cmds:
-      - task: quick
-      - task: :audit
+      - task: :checks
+      - task: :checks:audit
       - task: :test:doc
       - task: :test:property
       - task: :test:ui
@@ -41,20 +32,3 @@ tasks:
       - task: :test:coverage
       - task: :test:system
       - task: :test:e2e
-
-  quick:fix:
-    desc: 'Opravy z úrovně 1: zformátuje, opraví, co clippy umí, a zkrátí seznam starých nálezů'
-    cmds:
-      - task: :fmt
-      - task: :lint:fix
-      - task: :fmt
-      - task: :lint:structure
-
-  quick:check:
-    desc: 'Kontroly z úrovně 1, nic nemění: pravopis, závislosti, překlad, testy bez UI'
-    cmds:
-      - task: :spell
-      - task: :lint:deps
-      - task: :lint:xtask
-      - task: :check
-      - task: :test:unit

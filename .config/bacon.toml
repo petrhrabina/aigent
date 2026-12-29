@@ -1,4 +1,4 @@
-# `task watch`: checks the code after each save. Keys: w check, c Clippy, t tests.
+# `task checks:watch`: checks the code after each save. Keys: w check, c Clippy, t tests.
 # https://dystroy.org/bacon/config/
 
 default_job = "check"

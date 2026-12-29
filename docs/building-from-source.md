@@ -11,7 +11,7 @@ CI; no package is made there.
    ```sh
    git clone https://github.com/petrhrabina/aigent.git ~/aigent
    cd ~/aigent
-   task setup
+   task repo:setup
    ```
 
 3. Build and start it, with a folder to open:
