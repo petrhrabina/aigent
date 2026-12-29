@@ -1,5 +1,5 @@
 // Before a tool makes a worktree: refuses it when there are as many as there may be. Those of
-// merged pull requests are removed first, so only unfinished work counts.
+// merged branches are removed first, so only unfinished work counts.
 //
 // `git worktree add` is denied in .claude/settings.json, so no worktree is made past this.
 import { $ } from "bun";

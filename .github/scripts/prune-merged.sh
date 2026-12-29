@@ -1,23 +1,27 @@
 #!/bin/sh
-# Removes the local branches whose pull request is merged, with their worktrees.
+# Removes the local branches that are merged, with their worktrees: into the local main, or by a
+# pull request on GitHub.
 #
-# A branch goes only when its tip is the commit that was merged, so nothing that was not in the
-# pull request is lost. A worktree with changes or untracked files stays, and its branch with it.
-# The branch of the remote is deleted by GitHub when the pull request merges.
+# A branch goes only when its tip is the commit that was merged, so nothing is lost. A worktree
+# with changes or untracked files stays, and its branch with it.
 set -eu
 
 note() { echo "prune-merged: $*" >&2; }
 
-if ! merged=$(gh pr list --state merged --limit 200 --json headRefName,headRefOid \
-    --jq '.[] | "\(.headRefOid) \(.headRefName)"'); then
-    note "GitHub could not be asked for the merged pull requests, nothing is removed"
-    exit 0
-fi
-
 current=$(git symbolic-ref -q --short HEAD || true)
 first_worktree=$(git worktree list --porcelain | awk '/^worktree / { print substr($0, 10); exit }')
 
-echo "$merged" | while read -r oid branch; do
+{
+    # A tip on the first line of main's history is no merge: the branch has no commit of its
+    # own, somebody has just made it.
+    git for-each-ref --merged main --format='%(objectname) %(refname:short)' refs/heads |
+        while read -r oid branch; do
+            git rev-list --first-parent main | grep -x "$oid" >/dev/null || echo "$oid $branch"
+        done
+    gh pr list --state merged --limit 200 --json headRefName,headRefOid \
+        --jq '.[] | "\(.headRefOid) \(.headRefName)"' ||
+        note "GitHub could not be asked for the merged pull requests"
+} | while read -r oid branch; do
     [ -n "$branch" ] || continue
     [ "$branch" != "$current" ] || continue
     tip=$(git rev-parse -q --verify "refs/heads/$branch" 2>/dev/null) || continue

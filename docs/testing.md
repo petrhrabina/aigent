@@ -1,18 +1,18 @@
 # Kontroly a testy
 
-Kontroly mají tři úrovně. Každá je jeden příkaz a skládá se z úloh, které jdou pustit i samostatně.
+Kontroly se dělí podle okamžiku, kdy se pouští. Každá skupina je jeden příkaz a skládá se z úloh, které jdou pustit i samostatně.
 
-| Úroveň | Příkaz | Kdy | Kdo ji pouští |
-| --- | --- | --- | --- |
-| 1 | `task checks` | průběžně při práci | kdokoli, git hook před každým commitem |
-| 2 | `task checks:build` | implementace je hotová | agent, než řekne, že má hotovo |
-| 3 | `task checks:release` | před vydáním | člověk, agent jen na jeho výslovný pokyn |
+| Příkaz | Kdy | Kdo ji pouští |
+| --- | --- | --- |
+| `task checks:commit`, krátce `task checks` | před commitem | git hook `pre-commit` |
+| `task checks:merge` | před sloučením větve do `main` | git hook `pre-merge-commit`, nad sloučeným kódem |
+| `task checks:build` | před vydáním | člověk, agent jen na jeho výslovný pokyn |
 
 Chybějící nástroje doinstaluje `task repo:setup:tools`.
 
-## Úroveň 1: rychlá kontrola
+## Před commitem
 
-Trvá sekundy až minuty. Opraví, co umí, a zbytek vypíše.
+Levné a rychlé kontroly. Opraví, co umí, a zbytek vypíše.
 
 | Úloha | Co kontroluje |
 | --- | --- |
@@ -24,34 +24,38 @@ Trvá sekundy až minuty. Opraví, co umí, a zbytek vypíše.
 | `checks:check` | jestli jde vše přeložit |
 | `test:unit` | logiku funkcí a crates, i testy `snapshots` a `properties` s méně vstupy |
 
-## Úroveň 2: práce je hotová
+## Před sloučením do `main`
 
-Úroveň 1 a všechny testy, které nic nestojí a nic neotevírají na obrazovce. Trvá asi čtvrt hodiny.
+Drahé kontroly, které odhalí většinu běžných chyb. Nic nestojí.
 
 | Úloha | Co kontroluje |
 | --- | --- |
-| `checks:audit` | bezpečnostní díry a licence závislostí |
-| `test:doc` | příklady kódu v komentářích |
-| `test:property` | co má platit vždy, na tisících náhodných vstupů |
-| `test:ui` | ovládání celé aplikace bez okna: panely, klávesy, editor, agent |
 | `test:visual` | jak celé obrazovky vypadají, tmavé i světlé téma |
 | `test:integration` | spolupráci se skutečným bridge a Agent SDK z Builders, jen Claude je náhrada |
-| `test:mutants` | samotné testy: rozbije změněné řádky a hlásí ty, u kterých žádný test nespadl |
+| `test:ui` | ovládání celé aplikace bez okna: panely, klávesy, editor, agent |
+| `test:system` | program `aigent` ve skutečném okně: start, konec, víc oken. **Otevírá okna** pod ostatními |
 
-## Úroveň 3: před vydáním
+Git hook se pustí, jen když sloučení dělá vlastní commit. Proto `task repo:setup` zakáže `main` posouvat dopředu (`--no-ff`). Sloučení po konfliktu a přes `--squash` zkontroluje hook `pre-commit`.
 
-Na `test:system` a `test:e2e` se příkaz nejdřív zeptá.
+## Před vydáním
 
-| Úloha | Co kontroluje | Proč není níž |
+Obojí předchozí a k tomu:
+
+| Úloha | Co kontroluje | Proč není dřív |
 | --- | --- | --- |
-| `test:miri` | chyby paměti v `unsafe` kódu | je asi stokrát pomalejší |
+| `checks:audit` | bezpečnostní díry a licence závislostí | mění se i bez naší změny |
+| `test:doc` | příklady kódu v komentářích | skoro žádné nejsou |
+| `test:property` | co má platit vždy, na tisících náhodných vstupů | s méně vstupy běží před commitem |
 | `test:coverage` | které řádky žádný test nespustí | je to přehled ke čtení, sám nic neshodí |
-| `test:system` | program `aigent` ve skutečném okně: start, konec, víc oken | **otevírá okna**, i když pod ostatními |
-| `test:e2e` | že skutečný Claude odpoví, upraví soubor a pamatuje si vlákno | **čerpá kvótu** |
+| `test:miri` | chyby paměti v `unsafe` kódu | je asi stokrát pomalejší |
+| `test:e2e` | že skutečný Claude odpoví, upraví soubor a pamatuje si vlákno | **čerpá kvótu**, příkaz se nejdřív zeptá |
+| `test:mutants` | samotné testy: rozbije změněné řádky a hlásí ty, u kterých žádný test nespadl | trvá i přes půl hodiny |
+
+Mutace berou řádky změněné od `BASE`, tedy od posledního vydání: `task checks:build BASE=<commit nebo tag>`.
 
 ## Kam patří nový test
 
-Vždy na nejnižší úroveň, která chybu dokáže odhalit.
+Vždy do nejlevnější skupiny, která chybu dokáže odhalit.
 
 - **Funkce nebo crate:** `#[test]` do `mod tests` v tom souboru. Když testů přibude na stovky řádků, patří do `tests.rs` vedle.
 - **Něco má platit vždy:** `proptest!` do modulu `properties`.
@@ -82,5 +86,3 @@ Když se obrázek liší:
 | `.config/bacon.toml` | bacon, úlohy pro `task checks:watch` |
 | `.config/typos.toml` | typos, česky psané soubory a výjimky |
 | `.rustfmt.toml` | rustfmt |
-
-CI pouští úroveň 1 a UI testy na Linuxu a na macOS. Ostatní úlohy v CI nejsou.

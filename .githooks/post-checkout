@@ -1,8 +1,8 @@
 #!/bin/sh
 # After a new branch is made: fetches, brings the local default branch up to date, starts the new
-# branch at the newest commit of the remote default branch, and removes what merged pull requests
-# have left behind. Git has no hook that runs before a branch is made, so this one runs right
-# after, while the branch has no commit of its own.
+# branch at its newest commit, and removes the branches that are merged. Git has no hook that
+# runs before a branch is made, so this one runs right after, while the branch has no commit of
+# its own.
 #
 # A new worktree also gets the main worktree's build, so that its first build compiles the
 # workspace's own crates only.
@@ -33,34 +33,32 @@ if git show-ref --verify -q "refs/remotes/origin/$branch"; then
     exit 0
 fi
 
-if ! git fetch -q --prune origin; then
-    note "origin could not be fetched: $branch starts from what is here"
-    exit 0
-fi
+git fetch -q --prune origin || note "origin could not be fetched"
 
 # The local default branch: where it is checked out it is merged, elsewhere only its ref moves.
 main_worktree=$(git worktree list --porcelain | awk -v ref="refs/heads/$main" '
     /^worktree / { path = substr($0, 10) }
     $1 == "branch" && $2 == ref { print path }')
 if [ -n "$main_worktree" ]; then
+    # Does nothing when main has merges that are not pushed yet.
     git -C "$main_worktree" merge -q --ff-only "$remote_main" ||
         note "$main in $main_worktree could not be fast-forwarded to $remote_main"
-else
+elif ! git merge-base --is-ancestor "$remote_main" "$main"; then
     git fetch -q . "$remote_main:$main" ||
         note "$main could not be fast-forwarded to $remote_main"
 fi
 
-if git merge-base --is-ancestor HEAD "$remote_main"; then
-    if [ "$(git rev-parse HEAD)" != "$(git rev-parse "$remote_main")" ]; then
-        if git merge -q --ff-only "$remote_main"; then
-            note "$branch now starts at the newest $remote_main"
+if git merge-base --is-ancestor HEAD "$main"; then
+    if [ "$(git rev-parse HEAD)" != "$(git rev-parse "$main")" ]; then
+        if git merge -q --ff-only "$main"; then
+            note "$branch now starts at the newest $main"
         else
-            note "$branch could not be moved to the newest $remote_main: changes here are in the way"
+            note "$branch could not be moved to the newest $main: changes here are in the way"
         fi
     fi
 else
-    note "warning: $branch does not start at $remote_main, it has commits that are not there"
+    note "warning: $branch does not start at $main, it has commits that are not there"
 fi
 
-sh .github/scripts/prune-merged.sh || note "what merged pull requests left behind was not removed"
+sh .github/scripts/prune-merged.sh || note "the merged branches were not removed"
 exit 0

@@ -56,7 +56,7 @@ Co bylo při přestavbě Lapce na Aigent rozhodnuto bez uživatele, a proč. Co 
 
 ## CI a postup
 
-- **Větve se slučují jako jeden commit** (squash). Vynucuje to nastavení `main`.
+- **Větve se slučují lokálně, ne přes PR.** Čekání na CI zdržovalo. Kontroly pouští git hooky: `checks:commit` před commitem a `checks:merge` před sloučením do `main`.
 - **Windows nemá CI ani kód.** Uživatel ho nepoužívá.
 - **Linux slouží jen testům.** Klávesy, popisky, titulek okna i cestu výchozího profilu terminálu má z macOS, takže levné testy ověřují to, co uživatel vidí. Skutečné rozdíly systému (konec terminálu, sledování souborů) zůstaly a jsou vyjmenované v `xtask/baseline.txt`.
 - **Testy koše, rozpočtu práce a přihlašovacího shellu běží jen na Linuxu.** Koš na macOS patří Finderu a test by do něj házel uživateli soubory.

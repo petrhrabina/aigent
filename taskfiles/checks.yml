@@ -1,50 +1,55 @@
 # yaml-language-server: $schema=https://taskfile.dev/schema.json
-# Kontroly ve třech úrovních: task checks, task checks:build, task checks:release. Popis je v docs/testing.md.
+# Kontroly podle okamžiku: checks:commit, checks:merge a checks:build. Popis je v docs/testing.md.
 # Jedna samostatně: task checks:lint
 
 version: '3'
 
 tasks:
   default:
-    desc: 'Úroveň 1, při práci: opraví formát a lint, pak levné kontroly a testy bez UI'
+    desc: 'Totéž co checks:commit'
+    cmd: { task: commit }
+
+  commit:
+    desc: 'Před commitem: opraví formát a lint, pak levné kontroly a testy bez UI'
     summary: |
-      Pouští se průběžně. Totéž pouští git hook před každým commitem a přidá testy, které selhaly v CI.
-      Mění soubory: formát a to, co umí opravit clippy.
+      Pouští ji git hook před každým commitem. Mění soubory: formát a to, co umí opravit clippy.
     cmds:
       - task: fix
       - task: verify
 
-  build:
-    desc: 'Úroveň 2, před odevzdáním: vše z úrovně 1 a všechny testy, které nic nestojí'
+  merge:
+    desc: 'Před sloučením do main: ovládání celé aplikace, její vzhled, spolupráce s Builders a skutečné okno'
     summary: |
-      Pouští se, když je implementace hotová. Teprve když projde, je práce hotová.
-      Trvá asi čtvrt hodiny, po velké změně i přes půl hodiny: test:mutants roste s počtem změněných řádků.
-      Nic nevyskočí na obrazovku.
-      Potřebuje složku Builders: task checks:build BUILDERS=/cesta/k/builders
+      Pouští ji git hook před sloučením větve do main, nad už sloučeným kódem. Zdarma, ale trvá minuty.
+      test:system na konci otevírá okna pod ostatními.
+      Potřebuje složku Builders: task checks:merge BUILDERS=/cesta/k/builders
     cmds:
-      - task: default
+      - task: :test:visual
+      - task: :test:integration
+      - task: :test:ui
+      - task: :test:system
+
+  build:
+    desc: 'Před vydáním: vše z checks:commit a checks:merge a k tomu nejdražší kontroly, i placené'
+    summary: |
+      Pouští ji člověk, ne agent. test:e2e se nejdřív zeptá, protože čerpá kvótu Clauda.
+      Mutace berou změny od posledního vydání: task checks:build BASE=<tag nebo commit>
+    requires:
+      vars: [BASE]
+    cmds:
+      - task: commit
+      - task: merge
       - task: audit
       - task: :test:doc
       - task: :test:property
-      - task: :test:ui
-      - task: :test:visual
-      - task: :test:integration
-      - task: :test:mutants
-
-  release:
-    desc: 'Úroveň 3, před vydáním: skutečná okna, placené testy se skutečným Claudem a nejpomalejší kontroly'
-    summary: |
-      Pouští ji člověk, ne agent. Na test:system a test:e2e se nejdřív zeptá: první otevírá okna,
-      druhá čerpá kvótu Clauda.
-      Předpokládá, že úroveň 2 prošla.
-    cmds:
-      - task: :test:miri
       - task: :test:coverage
-      - task: :test:system
+      - task: :test:miri
       - task: :test:e2e
+      - task: :test:mutants
+        vars: { BASE: '{{.BASE}}' }
 
   fix:
-    desc: 'Opravy z úrovně 1: zformátuje, opraví, co clippy umí, a zkrátí seznam starých nálezů'
+    desc: 'Opravy z checks:commit: zformátuje, opraví, co clippy umí, a zkrátí seznam starých nálezů'
     cmds:
       - task: fmt
       - task: lint:fix
@@ -52,7 +57,7 @@ tasks:
       - task: lint:structure
 
   verify:
-    desc: 'Kontroly z úrovně 1, nic nemění: pravopis, závislosti, překlad, testy bez UI'
+    desc: 'Kontroly z checks:commit, nic nemění: pravopis, závislosti, překlad, testy bez UI'
     cmds:
       - task: spell
       - task: lint:deps
@@ -142,7 +147,7 @@ tasks:
     desc: Vypíše chyby, které vidí editor, trvá minuty a hlásí i falešné (rust-analyzer)
     summary: |
       rust-analyzer je hlavně pomocník v editoru: doplňování, přechod na definici, chyby při psaní.
-      Rozumí kódu méně než překladač, proto hlásí i chyby, které nejsou. Není v žádné úrovni.
+      Rozumí kódu méně než překladač, proto hlásí i chyby, které nejsou. Nepouští se nikde automaticky.
     cmd: rust-analyzer diagnostics . --severity error
 
   spell:

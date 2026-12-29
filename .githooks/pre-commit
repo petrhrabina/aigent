@@ -1,6 +1,9 @@
 #!/bin/sh
 # Before a commit: formats the code and fixes what Clippy can fix, takes those fixes into the
-# commit, then checks, tests and reruns the tests that failed in CI. See `task checks`.
+# commit, then checks and tests. See `task checks:commit`.
+#
+# A merge into main that ended in a conflict, or a squashed one, is committed by hand and passes
+# by pre-merge-commit, so its checks run here.
 #
 # The checks read the working tree, not the index: with part of a file staged, they see all of it.
 set -eu
@@ -40,4 +43,9 @@ if ! git diff | cmp -s - "$state/unstaged.diff"; then
     exit 1
 fi
 
-without_git_env task checks:verify test:ci-failed
+without_git_env task checks:verify
+
+if [ "$(git symbolic-ref -q --short HEAD)" = main ] &&
+    { [ -e "$(git rev-parse --git-path MERGE_HEAD)" ] || [ -e "$(git rev-parse --git-path SQUASH_MSG)" ]; }; then
+    without_git_env task checks:merge
+fi

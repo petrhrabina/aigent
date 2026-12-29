@@ -5,13 +5,20 @@ version: '3'
 
 tasks:
   setup:
-    desc: Zapne git hooky z .githooks (jednou po naklonování)
+    desc: Zapne git hooky z .githooks a pravidla slučování (jednou po naklonování)
     summary: |
+      Sloučení do main vždy udělá vlastní commit: bez něj by git hook s checks:merge nepustil.
+      Stažení main se naopak smí jen posunout dopředu.
       Pouští ji i Claude Code po založení worktree: cestu k hookům přitom přepíše na hlavní složku,
       ale každý worktree má používat hooky ze své větve.
     status:
       - test "$(git config --get core.hooksPath)" = .githooks
-    cmd: git config core.hooksPath .githooks
+      - test "$(git config --get branch.main.mergeOptions)" = --no-ff
+      - test "$(git config --get pull.ff)" = only
+    cmds:
+      - git config core.hooksPath .githooks
+      - git config branch.main.mergeOptions --no-ff
+      - git config pull.ff only
 
   setup:tools:
     desc: Doinstaluje chybějící nástroje, které používají ostatní úlohy
@@ -40,7 +47,7 @@ tasks:
         libvulkan-dev libgtk-3-dev libwayland-dev xorg-dev libxcb-shape0-dev libxcb-xfixes0-dev
 
   prune:
-    desc: Smaže lokální větve a worktree, jejichž PR je sloučený
+    desc: Smaže lokální větve a worktree, které jsou sloučené
     cmd: sh .github/scripts/prune-merged.sh
 
   cache:stats:

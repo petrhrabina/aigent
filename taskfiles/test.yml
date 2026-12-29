@@ -168,8 +168,6 @@ tasks:
       Program aigent se spustí tak jako u uživatele a testy ho ovládají přes jeho automatizační server.
       Pustí se testy, které umí oboje, a ty, které bez okna nejdou: konec aplikace, víc oken, zavření okna.
       Okna se otevírají pod ostatními a neberou klávesnici. Vidět jsou jen na prázdné ploše.
-      Pouští ji člověk. Agent jen na výslovný pokyn: task --yes test:system
-    prompt: Testy budou asi minutu otevírat okna pod ostatními. Spustit?
     platforms: [darwin]
     env:
       LAPCE_TEST_BACKEND: window
