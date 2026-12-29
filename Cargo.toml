@@ -18,6 +18,7 @@ backend         = { path = "crates/backend" }
 buffer          = { path = "crates/buffer" }
 diagnostics     = { path = "crates/diagnostics" }
 diff_view       = { path = "crates/diff_view" }
+document        = { path = "crates/document" }
 domain          = { path = "crates/domain" }
 encoding        = { path = "crates/encoding" }
 file_view       = { path = "crates/file_view" }

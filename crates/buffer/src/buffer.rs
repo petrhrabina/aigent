@@ -1,7 +1,6 @@
 pub mod disk;
 
 use std::{
-    borrow::Cow,
     fs,
     fs::File,
     io::{self, ErrorKind, Write},
@@ -10,14 +9,25 @@ use std::{
 };
 
 use anyhow::{Result, anyhow};
-use encoding::offset_utf8_to_utf16;
-use floem_editor_core::buffer::rope_text::CharIndicesJoin;
-use floem_rope::{RopeDelta, interval::IntervalBounds, rope::Rope};
-use lsp_types::*;
+use floem_rope::{RopeDelta, rope::Rope};
 use rpc::{
     buffer::BufferId,
     disk::{DiskStamp, Overwrite},
 };
+
+/// An edit that does not follow the text of the buffer: one before it was lost, or it came twice.
+/// The buffer stays as it was and has to be given the whole text.
+#[derive(Debug, PartialEq, Eq)]
+pub struct OutOfStep;
+
+/// Why a file cannot be opened.
+#[derive(Debug, thiserror::Error)]
+pub enum CannotOpen {
+    #[error("it is not UTF-8 text: {0}")]
+    NotText(#[from] std::string::FromUtf8Error),
+    #[error(transparent)]
+    Unreadable(#[from] io::Error),
+}
 
 /// How a save ended that got as far as the disk.
 #[derive(Debug, PartialEq)]
@@ -32,7 +42,6 @@ pub enum Saved {
 #[derive(Clone)]
 pub struct Buffer {
     pub language_id: &'static str,
-    pub read_only: bool,
     pub id: BufferId,
     pub rope: Rope,
     pub path: PathBuf,
@@ -45,59 +54,41 @@ pub struct Buffer {
     pub text_from: DiskStamp,
     /// Whether another program has deleted the file. The text stays.
     pub deleted: bool,
+    /// Whether an edit was refused since the text was last known to be that of the app.
+    is_out_of_step: bool,
     /// What was on disk before a save that broke off, and what that save has left there.
     kept: Option<(disk::KeptCopy, DiskStamp)>,
 }
 
 impl Buffer {
-    pub fn new(id: BufferId, path: PathBuf) -> Buffer {
-        let read = disk::read(&path);
-        let (text_from, mod_time) = match &read {
-            Ok(read) => (read.stamp.clone(), read.mod_time),
-            // The error is told below, with the text that stands for it.
-            Err(_) => (DiskStamp::NoFile, None),
-        };
-        let (s, read_only) = match read.map(|read| String::from_utf8(read.bytes)) {
-            Ok(Ok(s)) => (s, false),
-            Ok(Err(err)) => {
-                tracing::warn!(
-                    "{path:?} is opened as not supported, it is not UTF-8 text: \
-                     {}",
-                    err.utf8_error()
-                );
-                (format!("Not supported: {}", err.utf8_error()), true)
+    /// Reads the file. One that is not there is a new one, without a text.
+    pub fn open(id: BufferId, path: PathBuf) -> Result<Buffer, CannotOpen> {
+        let (bytes, text_from, mod_time) = match disk::read(&path) {
+            Ok(read) => (read.bytes, read.stamp, read.mod_time),
+            Err(err) if err.kind() == ErrorKind::NotFound => {
+                (Vec::new(), DiskStamp::NoFile, None)
             }
-            // A file that is not there is a new one.
-            Err(err) if err.kind() == ErrorKind::NotFound => ("".to_string(), false),
-            Err(err) => {
-                tracing::warn!(
-                    "{path:?} could not be read, its buffer tells why in its \
-                     place: {err:#}"
-                );
-                match err.kind() {
-                    ErrorKind::PermissionDenied => {
-                        ("Permission Denied".to_string(), true)
-                    }
-                    ErrorKind::OutOfMemory => {
-                        ("File too big (out of memory)".to_string(), false)
-                    }
-                    _ => (format!("Not supported: {err}"), true),
-                }
-            }
+            Err(err) => return Err(err.into()),
         };
-        let rope = Rope::from(s);
-        let rev = u64::from(!rope.is_empty());
-        let language_id = language_id_from_path(&path).unwrap_or("");
+        let mut buffer = Buffer::of_text(id, path, &String::from_utf8(bytes)?);
+        buffer.text_from = text_from;
+        buffer.mod_time = mod_time;
+        Ok(buffer)
+    }
+
+    /// A buffer with this text, for a file that has another one or is not there.
+    pub fn of_text(id: BufferId, path: PathBuf, text: &str) -> Buffer {
+        let rope = Rope::from(text);
         Buffer {
             id,
+            language_id: language_id_from_path(&path).unwrap_or(""),
+            rev: u64::from(!rope.is_empty()),
             rope,
-            read_only,
             path,
-            language_id,
-            rev,
-            mod_time,
-            text_from,
+            mod_time: None,
+            text_from: DiskStamp::NoFile,
             deleted: false,
+            is_out_of_step: false,
             kept: None,
         }
     }
@@ -158,10 +149,6 @@ impl Buffer {
         create_parents: bool,
         over: &Overwrite,
     ) -> Result<Saved> {
-        if self.read_only {
-            return Err(anyhow!("can't save to read only file"));
-        }
-
         if self.rev != rev {
             return Err(anyhow!("not the right rev"));
         }
@@ -273,79 +260,57 @@ impl Buffer {
         Ok(Saved::Written)
     }
 
+    /// Makes the edits of one change, each in the text after the one before it. `rev` is the number
+    /// of the change, by one greater than that of the last one.
     pub fn update(
         &mut self,
-        delta: &RopeDelta,
+        deltas: &[RopeDelta],
         rev: u64,
-    ) -> Option<TextDocumentContentChangeEvent> {
-        if self.rev + 1 != rev {
-            return None;
+    ) -> Result<(), OutOfStep> {
+        let mut rope = self.rope.clone();
+        let fits = self.rev + 1 == rev
+            && deltas.iter().all(|delta| {
+                let fits = can_follow(delta, &rope);
+                if fits {
+                    rope = delta.apply(&rope);
+                }
+                fits
+            });
+        if !fits {
+            return Err(OutOfStep);
         }
-        self.rev += 1;
-        let content_change = get_document_content_changes(delta, self);
-        self.rope = delta.apply(&self.rope);
-        Some(
-            content_change.unwrap_or_else(|| TextDocumentContentChangeEvent {
-                range: None,
-                range_length: None,
-                text: self.get_document(),
-            }),
-        )
+        self.rope = rope;
+        self.rev = rev;
+        Ok(())
+    }
+
+    /// Says that an edit was refused, and returns whether that is news. The edits that come before
+    /// the whole text does are refused too.
+    pub fn falls_out_of_step(&mut self) -> bool {
+        !std::mem::replace(&mut self.is_out_of_step, true)
+    }
+
+    /// Takes the whole text of the app in place of its own.
+    pub fn set_text(&mut self, text: &str, rev: u64) {
+        self.rope = Rope::from(text);
+        self.rev = rev;
+        self.is_out_of_step = false;
     }
 
     pub fn get_document(&self) -> String {
         self.rope.to_string()
     }
+}
 
-    pub fn offset_of_line(&self, line: usize) -> usize {
-        self.rope.offset_of_line(line)
-    }
-
-    pub fn line_of_offset(&self, offset: usize) -> usize {
-        self.rope.line_of_offset(offset)
-    }
-
-    pub fn offset_to_line_col(&self, offset: usize) -> (usize, usize) {
-        let line = self.line_of_offset(offset);
-        (line, offset - self.offset_of_line(line))
-    }
-
-    /// Converts a UTF8 offset to a UTF16 LSP position  
-    pub fn offset_to_position(&self, offset: usize) -> Position {
-        let (line, col) = self.offset_to_line_col(offset);
-        // Get the offset of line to make the conversion cheaper, rather than working
-        // from the very start of the document to `offset`
-        let line_offset = self.offset_of_line(line);
-        let utf16_col =
-            offset_utf8_to_utf16(self.char_indices_iter(line_offset..), col);
-
-        Position {
-            line: line as u32,
-            character: utf16_col as u32,
-        }
-    }
-
-    pub fn line_to_cow(&self, line: usize) -> Cow<'_, str> {
-        self.rope
-            .slice_to_cow(self.offset_of_line(line)..self.offset_of_line(line + 1))
-    }
-
-    /// Iterate over (utf8_offset, char) values in the given range  
-    /// This uses `iter_chunks` and so does not allocate, compared to `slice_to_cow` which can
-    pub fn char_indices_iter<T: IntervalBounds>(
-        &self,
-        range: T,
-    ) -> impl Iterator<Item = (usize, char)> + '_ {
-        CharIndicesJoin::new(self.rope.iter_chunks(range).map(str::char_indices))
-    }
-
-    pub fn len(&self) -> usize {
-        self.rope.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
+/// Whether the delta was made for a text of this length and cuts no character of it. Applying
+/// another one would panic or make a mess.
+fn can_follow(delta: &RopeDelta, rope: &Rope) -> bool {
+    let (interval, new_len) = delta.summary();
+    let (start, end) = interval.start_end();
+    let base_len = delta.new_document_len() + (end - start) - new_len;
+    base_len == rope.len()
+        && rope.is_codepoint_boundary(start)
+        && rope.is_codepoint_boundary(end)
 }
 
 pub fn language_id_from_path(path: &Path) -> Option<&'static str> {
@@ -441,45 +406,6 @@ pub fn language_id_from_path(path: &Path) -> Option<&'static str> {
     })
 }
 
-fn get_document_content_changes(
-    delta: &RopeDelta,
-    buffer: &Buffer,
-) -> Option<TextDocumentContentChangeEvent> {
-    let (interval, _) = delta.summary();
-    let (start, end) = interval.start_end();
-
-    // TODO: Handle more trivial cases like typing when there's a selection or transpose
-    if let Some(node) = delta.as_simple_insert() {
-        let (start, end) = interval.start_end();
-        let start = buffer.offset_to_position(start);
-
-        let end = buffer.offset_to_position(end);
-
-        Some(TextDocumentContentChangeEvent {
-            range: Some(Range { start, end }),
-            range_length: None,
-            text: String::from(node),
-        })
-    }
-    // Or a simple delete
-    else if delta.is_simple_delete() {
-        let end_position = buffer.offset_to_position(end);
-
-        let start = buffer.offset_to_position(start);
-
-        Some(TextDocumentContentChangeEvent {
-            range: Some(Range {
-                start,
-                end: end_position,
-            }),
-            range_length: None,
-            text: String::new(),
-        })
-    } else {
-        None
-    }
-}
-
 fn write_all<'a>(
     file: &mut File,
     parts: impl Iterator<Item = &'a [u8]>,
@@ -532,13 +458,13 @@ pub fn get_mod_time<P: AsRef<Path>>(path: P) -> Option<SystemTime> {
 mod tests {
     use std::{cell::Cell, path::Path};
 
-    use floem_rope::Rope;
+    use floem_rope::{Rope, RopeDelta};
     use rpc::{
         buffer::BufferId,
         disk::{DiskStamp, Overwrite},
     };
 
-    use super::{Buffer, Saved};
+    use super::{Buffer, CannotOpen, OutOfStep, Saved};
     use crate::disk;
 
     thread_local! {
@@ -550,7 +476,7 @@ mod tests {
     }
 
     fn open(path: &Path, text: &str) -> Buffer {
-        let mut buffer = Buffer::new(BufferId::next(), path.to_path_buf());
+        let mut buffer = Buffer::open(BufferId::next(), path.to_path_buf()).unwrap();
         buffer.rope = Rope::from(text);
         buffer
     }
@@ -568,6 +494,59 @@ mod tests {
         assert!(matches!(ended, Saved::Broken(_)), "{ended:?}");
         assert_eq!(std::fs::read_to_string(path).unwrap(), "mine");
         buffer
+    }
+
+    /// `text` in place of the bytes `range` of a text of `len` bytes.
+    fn edit(range: std::ops::Range<usize>, text: &str, len: usize) -> RopeDelta {
+        RopeDelta::simple_edit(range, Rope::from(text), len)
+    }
+
+    #[test]
+    fn an_edit_that_does_not_follow_the_text_changes_nothing() {
+        let mut buffer = Buffer::of_text(BufferId::next(), "a.txt".into(), "héllo");
+        assert_eq!(buffer.rev, 1);
+        // Two edits of one change, the second in the text after the first.
+        let both = [edit(0..1, "J", 6), edit(6..6, "!", 6)];
+        assert_eq!(buffer.update(&both, 2), Ok(()));
+        assert_eq!((buffer.get_document().as_str(), buffer.rev), ("Jéllo!", 2));
+
+        let fits = || edit(0..0, "x", 7);
+        for (what, deltas, rev) in [
+            ("a repeated one", vec![fits()], 2),
+            ("one after a lost one", vec![fits()], 4),
+            ("one of a longer text", vec![edit(0..0, "x", 8)], 3),
+            ("one of a shorter text", vec![edit(0..0, "x", 6)], 3),
+            ("a cut character", vec![edit(2..3, "", 7)], 3),
+            ("a wrong second edit", vec![fits(), fits()], 3),
+        ] {
+            assert_eq!(buffer.update(&deltas, rev), Err(OutOfStep), "{what}");
+            assert_eq!(
+                (buffer.get_document().as_str(), buffer.rev),
+                ("Jéllo!", 2),
+                "{what}"
+            );
+        }
+        assert!(buffer.falls_out_of_step());
+        assert!(!buffer.falls_out_of_step(), "it is told once");
+        buffer.set_text("all of it", 9);
+        assert_eq!(buffer.update(&[edit(0..3, "each", 9)], 10), Ok(()));
+        assert_eq!(buffer.get_document(), "each of it");
+        assert!(buffer.falls_out_of_step(), "the next time is news again");
+    }
+
+    #[test]
+    fn a_file_that_is_no_text_is_not_opened() {
+        let folder = tempfile::tempdir().unwrap();
+        let open =
+            |name: &str| Buffer::open(BufferId::next(), folder.path().join(name));
+        std::fs::write(folder.path().join("a.bin"), [0xff, 0x00]).unwrap();
+        assert!(matches!(open("a.bin"), Err(CannotOpen::NotText(_))));
+        assert!(matches!(open(""), Err(CannotOpen::Unreadable(_))));
+        let new = open("new.txt").unwrap();
+        assert_eq!(
+            (new.rope.is_empty(), new.text_from),
+            (true, DiskStamp::NoFile)
+        );
     }
 
     #[test]
@@ -639,7 +618,7 @@ mod tests {
         let path = folder.path().join("a.txt");
         let file = std::fs::File::create(&path).unwrap();
         file.set_len(17 * 1024 * 1024).unwrap();
-        let mut buffer = Buffer::new(BufferId::next(), path.clone());
+        let mut buffer = Buffer::open(BufferId::next(), path.clone()).unwrap();
         assert!(matches!(buffer.text_from, DiskStamp::Large { .. }));
         for _ in 0..2 {
             assert_eq!(buffer.check_save(&Overwrite::Nothing).unwrap(), None);

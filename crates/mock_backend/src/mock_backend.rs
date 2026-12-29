@@ -5,6 +5,7 @@
 mod chat;
 mod code;
 mod conversation;
+mod documents;
 mod files;
 mod pages;
 mod simulation;
@@ -18,11 +19,12 @@ use std::time::{Duration, Instant, SystemTime};
 
 use domain::{
     Backend, BackendError, BackendEvent, Change, ChatOptions, Diagnostic,
-    EventSender, Feature, FileEntry, FileMatches, GitStatus, Listing, NewProject,
-    NewRun, NewThread, Page, PageScope, Profile, ProfileId, Project, ProjectId,
-    Result, Run, RunId, SearchQuery, State, TaskInfo, Terminal, TerminalId, Thread,
-    ThreadDetail, ThreadId, ThreadStatus, Workflow, Workspace, WorkspaceId,
-    Worktree, WorktreeId, checked_name, folder_name, main_thread, parse_taskfile,
+    DocumentText, EventSender, Feature, FileEntry, FileMatches, GitStatus, Listing,
+    NewProject, NewRun, NewThread, OpenedDocument, Page, PageScope, Profile,
+    ProfileId, Project, ProjectId, Result, Run, RunId, SearchQuery, State, TaskInfo,
+    Terminal, TerminalId, Thread, ThreadDetail, ThreadId, ThreadStatus, Workflow,
+    Workspace, WorkspaceId, Worktree, WorktreeId, checked_name, folder_name,
+    main_thread, parse_taskfile,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use serde_json::Value;
@@ -30,6 +32,7 @@ use simulation::Simulation;
 
 use chat::{Chat, Clock};
 use code::Repo;
+use documents::Documents;
 use files::Files;
 use pages::MockPage;
 
@@ -82,6 +85,7 @@ pub struct MockBackend {
     /// How far tests and previews have moved the time forward.
     skipped: Mutex<Duration>,
     events: EventSender,
+    documents: Documents,
 }
 
 impl MockBackend {
@@ -94,6 +98,7 @@ impl MockBackend {
             origin: SystemTime::now() - HISTORY,
             skipped: Mutex::default(),
             events: EventSender::default(),
+            documents: Documents::default(),
         }
     }
 
@@ -1038,8 +1043,20 @@ impl Backend for MockBackend {
         Ok(self.answer().files_in(cwd)?.search(query))
     }
 
-    fn file_text(&self, cwd: &Path, path: &str) -> Result<String> {
-        self.answer().files_in(cwd)?.text(path)
+    fn open_document(&self, cwd: &Path, path: &str) -> Result<OpenedDocument> {
+        let data = self.answer();
+        let text = data.files_in(cwd)?.text(path)?;
+        if let Some((_, all)) = code::main_folder(&data.diagnostics, cwd) {
+            let told = code::of_file(cwd, path, all);
+            self.send(&BackendEvent::Diagnostics(told));
+        }
+        let events = self.events.clone();
+        Ok(self.documents.open(cwd, path, text, events))
+    }
+
+    fn document_text(&self, cwd: &Path, path: &str) -> Result<DocumentText> {
+        let text = self.documents.text(cwd, path);
+        text.ok_or_else(|| BackendError::not_found(format!("The document {path}")))
     }
 
     fn search_text(

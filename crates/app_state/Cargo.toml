@@ -20,6 +20,7 @@ serde_json = { workspace = true }
 tracing    = { workspace = true }
 
 diagnostics = { workspace = true }
+document    = { workspace = true }
 domain      = { workspace = true }
 
 [dev-dependencies]

@@ -3,8 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use domain::{
-    Change, ChangeKind, Diagnostic, GitStatus, LineCounts, Severity, Terminal,
-    TerminalColor, TerminalId, TerminalLine, added_file_patch,
+    Change, ChangeKind, CodeDiagnostic, Diagnostic, FileDiagnostics, GitStatus,
+    LineCounts, Severity, Terminal, TerminalColor, TerminalId, TerminalLine,
+    Utf16Position, added_file_patch,
 };
 
 /// An edit by which the working copy differs from the last commit. The numbers of lines are from
@@ -132,6 +133,38 @@ pub fn diagnostic(
         severity,
         message: message.to_string(),
         source: "rust-analyzer (mock)".to_string(),
+    }
+}
+
+/// The diagnostics of one file as a language server tells them.
+pub(crate) fn of_file(
+    cwd: &Path,
+    path: &str,
+    all: &[Diagnostic],
+) -> FileDiagnostics {
+    let small = |number: usize| u32::try_from(number).unwrap_or(u32::MAX);
+    let items = all.iter().filter(|it| it.path == path).map(|it| {
+        // The texts are in ASCII there, where a character is one unit.
+        let line = small(it.line.saturating_sub(1));
+        let column = small(it.column.saturating_sub(1));
+        let end = column + small(it.length);
+        CodeDiagnostic {
+            range: Utf16Position { line, column }..Utf16Position {
+                line,
+                column: end,
+            },
+            severity: it.severity,
+            code: None,
+            source: Some(it.source.clone()),
+            message: it.message.clone(),
+        }
+    });
+    FileDiagnostics {
+        cwd: cwd.to_path_buf(),
+        path: path.to_string(),
+        server: 1,
+        revision: None,
+        items: items.collect(),
     }
 }
 

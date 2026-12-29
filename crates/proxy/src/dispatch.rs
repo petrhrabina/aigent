@@ -11,9 +11,11 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, bail};
-use buffer::{Buffer, Saved, disk, get_mod_time};
+use buffer::{Buffer, CannotOpen, Saved, disk, get_mod_time};
 use crossbeam_channel::Sender;
-use floem_rope::{Rope, find::is_multiline_regex};
+use encoding::rope_text_pos::RopeTextPosition;
+use floem_editor_core::buffer::rope_text::RopeTextRef;
+use floem_rope::{RopeDelta, find::is_multiline_regex};
 use git2::{
     DiffFindOptions, DiffOptions, ErrorCode::NotFound, FileMode, IndexEntry,
     IndexTime, Oid, Repository, RepositoryOpenFlags, Status, build::CheckoutBuilder,
@@ -165,21 +167,61 @@ impl ProxyHandler for Dispatcher {
                     buffer.text_from = on_disk;
                 }
             }
-            Update { path, delta, rev } => {
-                let path = self.current_path(path);
-                let Some(buffer) = self.buffers.get_mut(&path) else {
-                    tracing::error!("An edit of {path:?}, which is not open");
+            Update {
+                buffer_id,
+                path,
+                deltas,
+                rev,
+            } => {
+                let Some(buffer) = self.open_buffer_of(buffer_id, &path) else {
+                    tracing::error!("A change of {path:?}, which is not open");
                     return;
                 };
                 let old_text = buffer.rope.clone();
-                buffer.update(&delta, rev);
+                // What does not follow the text here must not reach the servers either.
+                if buffer.update(&deltas, rev).is_err() {
+                    if buffer.falls_out_of_step() {
+                        tracing::warn!(
+                            "change {rev} of {path:?} does not follow change {}, \
+                             the whole text is asked for",
+                            buffer.rev
+                        );
+                        let path = buffer.path.clone();
+                        self.core_rpc.text_needed(path);
+                    }
+                    return;
+                }
+                let (path, text) = (buffer.path.clone(), buffer.rope.clone());
+                self.catalog_rpc
+                    .did_change_text_document(&path, rev, deltas, old_text, text);
+            }
+            SetText {
+                buffer_id,
+                path,
+                text,
+                rev,
+            } => {
+                let Some(buffer) = self.open_buffer_of(buffer_id, &path) else {
+                    tracing::error!("A change of {path:?}, which is not open");
+                    return;
+                };
+                let old_text = buffer.rope.clone();
+                buffer.set_text(&text, rev);
+                let (path, text) = (buffer.path.clone(), buffer.rope.clone());
+                let whole = RopeDelta::simple_edit(.., text.clone(), old_text.len());
                 self.catalog_rpc.did_change_text_document(
                     &path,
                     rev,
-                    delta,
+                    vec![whole],
                     old_text,
-                    buffer.rope.clone(),
+                    text,
                 );
+            }
+            CloseBuffer { buffer_id, path } => {
+                if let Some(buffer) = self.open_buffer_of(buffer_id, &path) {
+                    let path = buffer.path.clone();
+                    self.close_buffer(&path);
+                }
             }
             UpdatePluginConfigs { configs } => {
                 if let Err(err) = self.catalog_rpc.update_plugin_configs(configs) {
@@ -391,24 +433,26 @@ impl ProxyHandler for Dispatcher {
         use ProxyRequest::*;
         match rpc {
             NewBuffer { buffer_id, path } => {
-                self.renamed.remove(&path);
-                let buffer = Buffer::new(buffer_id, path.clone());
-                let content = buffer.rope.to_string();
-                let read_only = buffer.read_only;
-                let text_from = buffer.text_from.clone();
-                self.tell_opened(&buffer);
-                let on_disk = path.exists();
-                self.watch_open_file(&path);
-                self.buffers.insert(path, buffer);
-                self.respond_rpc(
-                    id,
-                    Ok(ProxyResponse::NewBufferResponse {
-                        content,
-                        read_only,
-                        on_disk,
-                        text_from: Some(text_from),
+                let result = match Buffer::open(buffer_id, path) {
+                    Ok(buffer) => {
+                        let answer = ProxyResponse::NewBufferResponse {
+                            content: buffer.get_document(),
+                            rev: buffer.rev,
+                            on_disk: buffer.path.exists(),
+                            text_from: Some(buffer.text_from.clone()),
+                        };
+                        self.open_buffer(buffer);
+                        Ok(answer)
+                    }
+                    Err(err) => Err(RpcError {
+                        code: match err {
+                            CannotOpen::NotText(_) => RpcError::NOT_TEXT,
+                            CannotOpen::Unreadable(_) => 0,
+                        },
+                        message: err.to_string(),
                     }),
-                );
+                };
+                self.respond_rpc(id, result);
             }
             BufferHead { path } => {
                 let result = if let Some(workspace) = self.workspace.as_ref() {
@@ -646,7 +690,8 @@ impl ProxyHandler for Dispatcher {
                 };
                 let range = Range {
                     start: Position::new(0, 0),
-                    end: buffer.offset_to_position(buffer.len()),
+                    end: RopeTextRef::new(&buffer.rope)
+                        .offset_to_position(buffer.rope.len()),
                 };
                 self.catalog_rpc
                     .get_inlay_hints(&path, range, move |_, result| {
@@ -679,7 +724,7 @@ impl ProxyHandler for Dispatcher {
                 };
                 let text = buffer.rope.clone();
                 let rev = buffer.rev;
-                let len = buffer.len();
+                let len = buffer.rope.len();
                 let local_path = path.clone();
                 let proxy_rpc = self.proxy_rpc.clone();
                 let catalog_rpc = self.catalog_rpc.clone();
@@ -1017,8 +1062,7 @@ impl ProxyHandler for Dispatcher {
                 content,
                 create_parents,
             } => {
-                let mut buffer = Buffer::new(buffer_id, path.clone());
-                buffer.rope = Rope::from(content);
+                let mut buffer = Buffer::of_text(buffer_id, path, &content);
                 buffer.rev = rev;
                 // The person has chosen the file, and the dialog has asked about one that is there.
                 let result = buffer.save(rev, create_parents, &Overwrite::Anything);
@@ -1305,15 +1349,8 @@ impl ProxyHandler for Dispatcher {
                             );
                             return None;
                         };
-                        let buffer = self.get_buffer_or_insert(path.clone());
-                        let line_num = location.range.start.line as usize;
-                        // The file can be shorter than the server knows, or gone.
-                        let last = buffer.line_of_offset(buffer.len());
-                        let content = if line_num <= last {
-                            buffer.line_to_cow(line_num).to_string()
-                        } else {
-                            String::new()
-                        };
+                        let line = location.range.start.line as usize;
+                        let content = self.line_of(&path, line);
                         Some(FileLine {
                             path,
                             position: location.range.start,
@@ -1558,10 +1595,43 @@ impl Dispatcher {
         self.proxy_rpc.handle_response(id, result);
     }
 
-    fn get_buffer_or_insert(&mut self, path: PathBuf) -> &mut Buffer {
-        self.buffers
-            .entry(path.clone())
-            .or_insert(Buffer::new(BufferId::next(), path))
+    /// The buffer of an app's document. The path can be the old one of a renamed file. A later
+    /// opening of the same file has another id, and nothing of the earlier one is for it.
+    fn open_buffer_of(&mut self, id: BufferId, path: &Path) -> Option<&mut Buffer> {
+        let path = self.current_path(path.to_path_buf());
+        self.buffers.get_mut(&path).filter(|it| it.id == id)
+    }
+
+    /// Forgets an open file: nobody edits it, and what the servers know of it is what is on disk.
+    fn close_buffer(&mut self, path: &Path) {
+        let Some(buffer) = self.buffers.remove(path) else {
+            return;
+        };
+        self.unwatch_open_file(path);
+        self.renamed.retain(|_, new| new != path);
+        self.catalog_rpc
+            .did_close_document(path, buffer.language_id.to_string());
+    }
+
+    /// A line of a file, of its text here when it is open. Empty when there is none: the file can be
+    /// shorter than the server knows, or gone.
+    fn line_of(&self, path: &Path, line: usize) -> String {
+        if let Some(buffer) = self.buffers.get(path) {
+            let line = buffer.rope.lines_raw(..).nth(line);
+            return line.unwrap_or_default().into_owned();
+        }
+        match read_if_there(path) {
+            Ok(Some(read)) => {
+                let text = String::from_utf8_lossy(&read.bytes);
+                let line = text.split_inclusive('\n').nth(line);
+                line.unwrap_or_default().to_string()
+            }
+            Ok(None) => String::new(),
+            Err(err) => {
+                tracing::warn!("a line of {path:?} is not known: {err:#}");
+                String::new()
+            }
+        }
     }
 }
 
@@ -2975,6 +3045,131 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&new).unwrap(), "alpha\n");
     }
 
+    /// The numbers and the texts of the open files.
+    fn open_texts(proxy: &ProxyRpcHandler) -> Vec<(i32, String)> {
+        let request = ProxyRequest::GetOpenFilesContent {};
+        let Some(Ok(ProxyResponse::GetOpenFilesContentResponse { items })) =
+            answer(proxy, request)
+        else {
+            panic!("the open files");
+        };
+        let items = items.into_iter();
+        items.map(|item| (item.version, item.text)).collect()
+    }
+
+    #[test]
+    fn an_edit_that_does_not_follow_asks_once_for_the_whole_text() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.txt");
+        std::fs::write(&path, "alpha").unwrap();
+        let (core, proxy) = (CoreRpcHandler::new(), ProxyRpcHandler::new());
+        let mut dispatcher = Dispatcher::new(core.clone(), proxy.clone());
+        let rpc = proxy.clone();
+        thread::spawn(move || rpc.mainloop(&mut dispatcher));
+        let open = |buffer_id| {
+            let path = path.clone();
+            let answer = answer(&proxy, ProxyRequest::NewBuffer { buffer_id, path });
+            assert!(matches!(
+                answer,
+                Some(Ok(ProxyResponse::NewBufferResponse { rev: 1, .. }))
+            ));
+        };
+        let edit = |buffer_id, text: &str, len, rev| {
+            proxy.notification(ProxyNotification::Update {
+                buffer_id,
+                path: path.clone(),
+                deltas: vec![RopeDelta::simple_edit(0..0, Rope::from(text), len)],
+                rev,
+            });
+        };
+        let id = BufferId::next();
+        open(id);
+        edit(id, "1", 5, 2);
+        assert_eq!(open_texts(&proxy), [(2, "1alpha".to_string())]);
+        // The third is lost.
+        edit(id, "3", 7, 4);
+        edit(id, "4", 8, 5);
+        assert_eq!(open_texts(&proxy), [(2, "1alpha".to_string())]);
+        let asked = || {
+            let told = core.rx().try_iter().filter(|rpc| match rpc {
+                CoreRpc::Notification(it) => {
+                    matches!(&**it, CoreNotification::TextNeeded { path: of } if *of == path)
+                }
+                _ => false,
+            });
+            told.count()
+        };
+        assert_eq!(asked(), 1);
+        proxy.notification(ProxyNotification::SetText {
+            buffer_id: id,
+            path: path.clone(),
+            text: "4321alpha".into(),
+            rev: 6,
+        });
+        edit(id, "5", 9, 7);
+        assert_eq!(open_texts(&proxy), [(7, "54321alpha".to_string())]);
+        assert_eq!(asked(), 0);
+
+        // Another opening of the same file is on its own.
+        let second = BufferId::next();
+        open(second);
+        let path = path.clone();
+        proxy.notification(ProxyNotification::CloseBuffer {
+            buffer_id: id,
+            path: path.clone(),
+        });
+        assert_eq!(open_texts(&proxy), [(1, "alpha".to_string())]);
+        proxy.notification(ProxyNotification::CloseBuffer {
+            buffer_id: second,
+            path,
+        });
+        assert_eq!(open_texts(&proxy), []);
+        proxy.shutdown();
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_as_text_is_not_opened() {
+        let folder = tempfile::tempdir().unwrap();
+        let proxy = proxy();
+        std::fs::write(folder.path().join("a.bin"), [0xff, 0x00]).unwrap();
+        let open = |name: &str| {
+            let path = folder.path().join(name);
+            let buffer_id = BufferId::next();
+            answer(&proxy, ProxyRequest::NewBuffer { buffer_id, path }).unwrap()
+        };
+        assert_eq!(open("a.bin").unwrap_err().code, RpcError::NOT_TEXT);
+        assert_eq!(open("").unwrap_err().code, 0);
+        assert_eq!(open_texts(&proxy), []);
+        proxy.shutdown();
+    }
+
+    /// A list of places must not open the files: the servers would not be told, and nobody would
+    /// close them.
+    #[test]
+    fn the_lines_of_places_open_no_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.txt");
+        std::fs::write(&path, "one\ntwo\n").unwrap();
+        let proxy = proxy();
+        let place = |line| {
+            let position = Position::new(line, 0);
+            Location::new(
+                Url::from_file_path(&path).unwrap(),
+                Range::new(position, position),
+            )
+        };
+        let items = vec![place(1), place(7)];
+        let lines = answer(&proxy, ProxyRequest::ReferencesResolve { items });
+        let Some(Ok(ProxyResponse::ReferencesResolveResponse { items })) = lines
+        else {
+            panic!("the lines");
+        };
+        let lines: Vec<_> = items.iter().map(|it| it.content.as_str()).collect();
+        assert_eq!(lines, ["two\n", ""]);
+        assert_eq!(open_texts(&proxy), []);
+        proxy.shutdown();
+    }
+
     /// Each save makes one and removes it, and the explorer reads its folders again when it is told.
     #[test]
     fn the_explorer_hears_of_a_copy_only_if_it_stays_or_was_there() {
@@ -3077,13 +3272,24 @@ mod tests {
                 position,
             },
             Update {
+                buffer_id: BufferId::next(),
                 path: path.clone(),
-                delta: RopeDelta::simple_edit(
+                deltas: vec![RopeDelta::simple_edit(
                     floem_rope::Interval::new(0, 0),
                     Rope::from("a"),
                     0,
-                ),
+                )],
                 rev: 1,
+            },
+            SetText {
+                buffer_id: BufferId::next(),
+                path: path.clone(),
+                text: String::new(),
+                rev: 1,
+            },
+            CloseBuffer {
+                buffer_id: BufferId::next(),
+                path: path.clone(),
             },
             GitDiscardFilesChanges {
                 files: vec![path.clone()],

@@ -15,7 +15,7 @@ use rpc::{
     buffer::BufferId,
     core::{CoreNotification, CoreRpc, CoreRpcHandler},
     plugin::{PluginId, VoltActivation, VoltMetadata},
-    proxy::{ProxyResponse, ProxyRpcHandler},
+    proxy::{ProxyRequest, ProxyResponse, ProxyRpcHandler},
 };
 
 use plugin_host::{
@@ -54,8 +54,22 @@ impl Proxy {
         Self::start_volt(Place::Installed, activation, is_off, |_| volt(""))
     }
 
-    /// Starts it with a volt at `place`, of the text that `wat` gives for its folder.
+    /// Starts it with a volt at `place`, of the text that `wat` gives for its folder. The file is
+    /// open, unless the volt is for its language: the test opens it then.
     fn start_volt(
+        place: Place,
+        activation: &str,
+        is_off: bool,
+        wat: impl FnOnce(&Path) -> String,
+    ) -> Self {
+        let proxy = Self::without_document(place, activation, is_off, wat);
+        if activation != WITH_RUST {
+            proxy.open(proxy.file.clone());
+        }
+        proxy
+    }
+
+    fn without_document(
         place: Place,
         activation: &str,
         is_off: bool,
@@ -104,6 +118,13 @@ impl Proxy {
             proxy,
             core,
         }
+    }
+
+    /// Opens the file as a document.
+    fn open(&self, path: PathBuf) {
+        let buffer_id = BufferId::next();
+        let request = ProxyRequest::NewBuffer { buffer_id, path };
+        self.proxy.request_async(request, |_| {});
     }
 
     /// The next thing the person is told of the volt, if it comes within `seconds`.
@@ -212,6 +233,39 @@ fn a_plugin_turned_off_starts_when_it_is_turned_on() {
         proxy.turn_off_and_on();
     }
     assert_eq!(proxy.told_within(2), None, "it started once each time");
+}
+
+/// What the workspace has is no reason to start anything, somebody has to work with it.
+#[test]
+fn a_volt_waits_for_a_document() {
+    if !is_alone("plugin_catalog_tests::a_volt_waits_for_a_document") {
+        return;
+    }
+    let start = |activation| {
+        Proxy::without_document(Place::Installed, activation, false, |_| volt(""))
+    };
+    let proxy = start(AT_ONCE);
+    assert_eq!(proxy.told_within(2), None);
+    // Its own text does not matter, that there is work in the workspace does.
+    proxy.open(proxy.file.with_file_name("notes.txt"));
+    proxy.wait_started();
+}
+
+/// The volt of Rust names both, and its server must not start for a text beside the code.
+#[test]
+fn a_volt_of_a_language_waits_for_a_document_of_it() {
+    if !is_alone(
+        "plugin_catalog_tests::a_volt_of_a_language_waits_for_a_document_of_it",
+    ) {
+        return;
+    }
+    let both = format!("{WITH_RUST}\n{AT_ONCE}");
+    let proxy =
+        Proxy::without_document(Place::Installed, &both, false, |_| volt(""));
+    proxy.open(proxy.file.with_file_name("README.md"));
+    assert_eq!(proxy.told_within(2), None);
+    proxy.open(proxy.file.clone());
+    proxy.wait_started();
 }
 
 /// Starts a proxy whose workspace has the file `path`, with `.gitignore`, and a volt that is for
@@ -647,7 +701,7 @@ fn a_plugin_turned_off_before_its_language_comes_does_not_start() {
     assert_eq!(proxy.told_within(1), None);
     proxy.proxy.disable_volt(proxy.volt.info());
     let file = proxy.file.clone();
-    proxy.proxy.new_buffer(BufferId::next(), file, |_| {});
+    proxy.open(file);
     assert_eq!(proxy.told_within(2), None, "it is off");
     proxy.proxy.enable_volt(proxy.volt.info());
     proxy.wait_started();
@@ -1109,7 +1163,7 @@ fn the_errors_of_a_plugin_go_when_it_stops() {
             continue;
         };
         match *rpc {
-            CoreNotification::PublishDiagnostics { diagnostics } => {
+            CoreNotification::PublishDiagnostics { diagnostics, .. } => {
                 left = diagnostics.diagnostics.len();
             }
             CoreNotification::ShowMessage { .. } => has_stopped = true,
@@ -1190,6 +1244,7 @@ fn catalog() -> (PluginCatalog, ProxyRpcHandler) {
         installs: 0,
         ended: HashSet::new(),
         open_files: HashMap::new(),
+        without_files: HashSet::new(),
         extra_plugin_paths: Vec::new(),
     };
     (catalog, proxy_rpc)
@@ -1384,7 +1439,7 @@ fn a_theme_uninstalled_during_its_update_stays_away() {
     go_on.send(()).unwrap();
     assert_eq!(update.join().unwrap().unwrap(), None);
     let left = list(&Directory::plugins_directory().unwrap());
-    assert_eq!(left, [PathBuf::new(); 0]);
+    assert!(left.is_empty(), "{left:?}");
 }
 
 /// The catalog hears of a plugin when it has started, which can be after it was turned off.

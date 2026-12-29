@@ -282,10 +282,26 @@ pub enum ProxyNotification {
         path: PathBuf,
         position: Position,
     },
+    /// The edits of one change of an open file, each in the text after the one before it. `rev` is
+    /// greater by one than that of the last change. A proxy that finds that one is missing answers
+    /// with [`CoreNotification::TextNeeded`](crate::core::CoreNotification::TextNeeded).
     Update {
+        buffer_id: BufferId,
         path: PathBuf,
-        delta: RopeDelta,
+        deltas: Vec<RopeDelta>,
         rev: u64,
+    },
+    /// The whole text of an open file, in place of what the proxy has.
+    SetText {
+        buffer_id: BufferId,
+        path: PathBuf,
+        text: String,
+        rev: u64,
+    },
+    /// Nobody has the file open any more.
+    CloseBuffer {
+        buffer_id: BufferId,
+        path: PathBuf,
     },
     /// The text of an open file is the disk's, which another program has written.
     TookDiskText {
@@ -405,7 +421,8 @@ pub enum ProxyResponse {
     },
     NewBufferResponse {
         content: String,
-        read_only: bool,
+        /// The number of this text, the first change has a greater one by one.
+        rev: u64,
         /// Whether there is a file at the path.
         #[serde(default = "on_disk")]
         on_disk: bool,
@@ -549,31 +566,13 @@ pub trait ProxyCallback: Send + FnOnce(Result<ProxyResponse, RpcError>) {}
 
 impl<F: Send + FnOnce(Result<ProxyResponse, RpcError>)> ProxyCallback for F {}
 
-enum ResponseHandler {
-    Callback(Box<dyn ProxyCallback>),
-    Chan(Sender<Result<ProxyResponse, RpcError>>),
-}
-
-impl ResponseHandler {
-    fn invoke(self, result: Result<ProxyResponse, RpcError>) {
-        match self {
-            ResponseHandler::Callback(f) => f(result),
-            ResponseHandler::Chan(tx) => {
-                if let Err(err) = tx.send(result) {
-                    tracing::error!("{:?}", err);
-                }
-            }
-        }
-    }
-}
-
 /// Makes a token that marks work as pending while it lives; the label names the work.
 pub type PendingHook =
     Arc<dyn Fn(String) -> Box<dyn std::any::Any + Send> + Send + Sync>;
 
 /// A sent request's response handler, and its pending token if a hook made one.
 struct Pending {
-    handler: ResponseHandler,
+    handler: Box<dyn ProxyCallback>,
     _token: Option<Box<dyn std::any::Any + Send>>,
 }
 
@@ -636,7 +635,11 @@ impl ProxyRpcHandler {
         }
     }
 
-    fn request_common(&self, request: ProxyRequest, rh: ResponseHandler) {
+    pub fn request_async(
+        &self,
+        request: ProxyRequest,
+        f: impl ProxyCallback + 'static,
+    ) {
         let id = self.id.fetch_add(1, Ordering::Relaxed);
         let hook = self.pending_hook.lock().clone();
         let token = hook.map(|hook| hook(format!("proxy request {id}")));
@@ -645,7 +648,7 @@ impl ProxyRpcHandler {
             pending.insert(
                 id,
                 Pending {
-                    handler: rh,
+                    handler: Box::new(f),
                     _token: token,
                 },
             );
@@ -656,26 +659,6 @@ impl ProxyRpcHandler {
         if let Err(err) = self.tx.send(ProxyRpc::Request(id, request)) {
             tracing::error!("{:?}", err);
         }
-    }
-
-    fn request(&self, request: ProxyRequest) -> Result<ProxyResponse, RpcError> {
-        let (tx, rx) = crossbeam_channel::bounded(1);
-        self.request_common(request, ResponseHandler::Chan(tx));
-        // The handler was dropped without an answer, as at a shutdown: the error tells the caller.
-        rx.recv().unwrap_or_else(|_| {
-            Err(RpcError {
-                code: 0,
-                message: "io error".to_string(),
-            })
-        })
-    }
-
-    pub fn request_async(
-        &self,
-        request: ProxyRequest,
-        f: impl ProxyCallback + 'static,
-    ) {
-        self.request_common(request, ResponseHandler::Callback(Box::new(f)))
     }
 
     pub fn handle_response(
@@ -689,7 +672,7 @@ impl ProxyRpcHandler {
         };
         if let Some(pending) = pending {
             // The token drops after the handler has run, so the work stays pending until then.
-            pending.handler.invoke(result);
+            (pending.handler)(result);
         }
     }
 
@@ -808,15 +791,6 @@ impl ProxyRpcHandler {
 
     pub fn terminal_write(&self, term_id: TermId, content: String) {
         self.notification(ProxyNotification::TerminalWrite { term_id, content });
-    }
-
-    pub fn new_buffer(
-        &self,
-        buffer_id: BufferId,
-        path: PathBuf,
-        f: impl ProxyCallback + 'static,
-    ) {
-        self.request_async(ProxyRequest::NewBuffer { buffer_id, path }, f);
     }
 
     pub fn get_buffer_head(&self, path: PathBuf, f: impl ProxyCallback + 'static) {
@@ -956,10 +930,6 @@ impl ProxyRpcHandler {
             },
             f,
         );
-    }
-
-    pub fn get_open_files_content(&self) -> Result<ProxyResponse, RpcError> {
-        self.request(ProxyRequest::GetOpenFilesContent {})
     }
 
     pub fn read_dir(&self, path: PathRequest, f: impl ProxyCallback + 'static) {
@@ -1232,10 +1202,6 @@ impl ProxyRpcHandler {
             },
             f,
         );
-    }
-
-    pub fn update(&self, path: PathBuf, delta: RopeDelta, rev: u64) {
-        self.notification(ProxyNotification::Update { path, delta, rev });
     }
 
     pub fn update_plugin_configs(

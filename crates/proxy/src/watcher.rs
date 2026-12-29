@@ -23,6 +23,23 @@ pub struct FileWatcher {
 #[derive(Debug, Default)]
 struct WatcherState {
     watchees: Vec<Watchee>,
+    /// The paths that the system was asked for. On macOS each change of them stops the reports of
+    /// all the others for a tenth of a second, so what lies in a watched folder has no own one.
+    asked_system: Vec<PathBuf>,
+}
+
+impl WatcherState {
+    /// Whether the reports of `path` come by the watch of the system for it or for a folder above.
+    fn is_covered(&self, path: &Path) -> bool {
+        self.asked_system.iter().any(|asked| {
+            asked == path
+                || path.starts_with(asked)
+                    && self
+                        .watchees
+                        .iter()
+                        .any(|it| it.recursive && it.path == *asked)
+        })
+    }
 }
 
 /// Tracks a registered 'that-which-is-watched'.
@@ -149,17 +166,15 @@ impl FileWatcher {
             token,
             filter,
         };
-        let mode = mode_from_bool(w.recursive);
-
-        if !state.watchees.iter().any(|w2| w.path == w2.path)
-            && let Err(err) = self.inner.watch(&w.path, mode)
-        {
-            tracing::warn!(
-                "{:?} could not be watched, its changes are not seen: {err:#}",
-                w.path
-            );
+        if !state.is_covered(&w.path) {
+            match self.inner.watch(&w.path, mode_from_bool(w.recursive)) {
+                Ok(()) => state.asked_system.push(w.path.clone()),
+                Err(err) => tracing::warn!(
+                    "{:?} could not be watched, its changes are not seen: {err:#}",
+                    w.path
+                ),
+            }
         }
-
         state.watchees.push(w);
     }
 
@@ -176,9 +191,15 @@ impl FileWatcher {
 
         if let Some(idx) = idx {
             let removed = state.watchees.remove(idx);
-            if !state.watchees.iter().any(|w| w.path == removed.path)
-                && let Err(err) = self.inner.unwatch(&removed.path)
-            {
+            let asked = state.asked_system.iter().position(|it| *it == removed.path);
+            let Some(asked) = asked else {
+                return;
+            };
+            if state.watchees.iter().any(|w| w.path == removed.path) {
+                return;
+            }
+            state.asked_system.remove(asked);
+            if let Err(err) = self.inner.unwatch(&removed.path) {
                 // A path that was deleted is no longer watched: there is nothing to
                 // take back.
                 // Linux takes the watch of a deleted file back itself, and then says
@@ -202,33 +223,24 @@ impl FileWatcher {
                     );
                 }
             }
-            //TODO: Ideally we would be tracking what paths we're watching with
-            // some prefix-tree-like structure, which would let us keep track
-            // of when some child path might need to be reregistered. How this
-            // works and when registration would be required is dependent on
-            // the underlying notification mechanism, however. There's an
-            // in-progress rewrite of the Notify crate which use under the
-            // hood, and a component of that rewrite is adding this
-            // functionality; so until that lands we're using a fairly coarse
-            // heuristic to determine if we need to re-watch subpaths.
-
-            // if this was recursive, check if any child paths need to be
-            // manually re-added
+            // What the watch of the folder has covered needs its own now.
             if removed.recursive {
-                // do this in two steps because we've borrowed mutably up top
-                let to_add = state
+                let uncovered: Vec<_> = state
                     .watchees
                     .iter()
                     .filter(|w| w.path.starts_with(&removed.path))
-                    .map(|w| (w.path.to_owned(), mode_from_bool(w.recursive)))
-                    .collect::<Vec<_>>();
-
-                for (path, mode) in to_add {
-                    if let Err(err) = self.inner.watch(&path, mode) {
-                        tracing::warn!(
+                    .map(|w| (w.path.clone(), mode_from_bool(w.recursive)))
+                    .collect();
+                for (path, mode) in uncovered {
+                    if state.is_covered(&path) {
+                        continue;
+                    }
+                    match self.inner.watch(&path, mode) {
+                        Ok(()) => state.asked_system.push(path),
+                        Err(err) => tracing::warn!(
                             "{path:?} could not be watched again, its changes \
                              are not seen: {err:#}"
-                        );
+                        ),
                     }
                 }
             }
@@ -318,9 +330,12 @@ fn mode_from_bool(is_recursive: bool) -> RecursiveMode {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::{path::PathBuf, time::Duration};
+    use std::{
+        path::{Path, PathBuf},
+        time::Duration,
+    };
 
-    use crossbeam_channel::{Sender, unbounded};
+    use crossbeam_channel::{Receiver, Sender, unbounded};
     use notify::Event;
 
     use super::{FileWatcher, Notify, WatchToken};
@@ -365,6 +380,51 @@ mod tests {
                 .unwrap_or_else(|_| panic!("no report of {waited_for:?}"));
             waited_for.retain(|waited| *waited != (token, path.clone()));
         }
+    }
+
+    /// The next report of a write to `file`, if one comes.
+    fn is_reported(receiver: &Receiver<(usize, PathBuf)>, file: &Path) -> bool {
+        std::fs::write(file, "another").unwrap();
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        while let Ok((token, path)) = receiver.recv_deadline(end) {
+            if (token, path.as_path()) == (2, file) {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn a_file_in_a_watched_folder_needs_no_watch_of_its_own() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().canonicalize().unwrap();
+        let (inside, outside) = (root.join("in/a.txt"), root.join("b.txt"));
+        let watched = root.join("in");
+        std::fs::create_dir(&watched).unwrap();
+        for file in [&inside, &outside] {
+            std::fs::write(file, "").unwrap();
+        }
+        let (sender, receiver) = unbounded();
+        let mut watcher = FileWatcher::new();
+        watcher.notify(Paths(sender));
+        let asked =
+            |watcher: &FileWatcher| watcher.state.lock().asked_system.clone();
+
+        watcher.watch(&watched, true, WatchToken(1));
+        watcher.watch(&inside, false, WatchToken(2));
+        assert_eq!(asked(&watcher), std::slice::from_ref(&watched));
+        assert!(is_reported(&receiver, &inside));
+        watcher.watch(&outside, false, WatchToken(2));
+        assert_eq!(asked(&watcher), [watched.clone(), outside.clone()]);
+        assert!(is_reported(&receiver, &outside));
+
+        // Without the folder the file is watched on its own.
+        watcher.unwatch(&watched, WatchToken(1));
+        assert_eq!(asked(&watcher), [outside.clone(), inside.clone()]);
+        assert!(is_reported(&receiver, &inside));
+        watcher.unwatch(&inside, WatchToken(2));
+        watcher.unwatch(&outside, WatchToken(2));
+        assert!(asked(&watcher).is_empty());
     }
 
     /// What the system could not report of one change does not end the reports of the next.

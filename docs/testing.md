@@ -70,6 +70,10 @@ Test otevře celé okno v paměti nad vymyšleným světem z `mock_backend`, kli
 
 Backend bez okna zkouší `crates/backend/tests/local.rs`.
 
+### Dokument, proxy a jazykový server
+
+`crates/document/tests/real.rs` otevře editor nad skutečným proxy. V `properties.rs` vedle něj píše náhodný uživatel a porovnávají se texty. Jeden případ stojí tolik co dvacet jiných, proto jich je dvacetkrát méně než v ostatních `properties`. V `server.rs` je jazykový server: ten samý testovací program, spuštěný pluginem. Bere protokol doslova a text zná jen z toho, co dostal.
+
 ## Sidecar
 
 Crate `claude-agent` v sobě nese přeložený program v TypeScriptu. Vyrobí ho `task sidecar:build` (potřebuje Bun) a každá úloha, která překládá workspace, ho spustí před sebou. Když se `sidecar/src` nezměnil, stojí to 30 ms.

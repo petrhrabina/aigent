@@ -14,6 +14,8 @@ use rpc::{
     source_control::DiffInfo,
 };
 
+use crate::language_server;
+
 /// The state of git as the proxy told it last, `None` before the first time.
 pub(crate) type KnownGit = Arc<Mutex<Option<DiffInfo>>>;
 
@@ -68,13 +70,29 @@ impl CoreHandler for Reader {
                 target,
             } => log(level, target.as_deref(), &message),
 
+            CoreNotification::PublishDiagnostics {
+                server,
+                diagnostics,
+            } => {
+                let diagnostics =
+                    language_server::diagnostics_of(&self.cwd, server, diagnostics);
+                if let Some(diagnostics) = diagnostics {
+                    self.events.send(&BackendEvent::Diagnostics(diagnostics));
+                }
+            }
+            CoreNotification::TextNeeded { path } => {
+                self.events.send(&BackendEvent::DocumentOutOfStep {
+                    cwd: cwd(),
+                    path: language_server::path_from(&self.cwd, &path),
+                });
+            }
+
             // Nothing in the window reads these yet, each comes with its phase of docs/plan.md.
             // They are named so that a new one has to be thought of.
             CoreNotification::OpenFileChanged { .. }
             | CoreNotification::CompletionResponse { .. }
             | CoreNotification::SignatureHelpResponse { .. }
             | CoreNotification::OpenPaths { .. }
-            | CoreNotification::PublishDiagnostics { .. }
             | CoreNotification::ServerStatus { .. }
             | CoreNotification::ServersChanged {}
             | CoreNotification::WorkDoneProgress { .. }

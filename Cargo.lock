@@ -412,6 +412,7 @@ name = "app_state"
 version = "0.4.6"
 dependencies = [
  "diagnostics",
+ "document",
  "domain",
  "futures",
  "gpui-kit",
@@ -790,12 +791,12 @@ version = "0.4.6"
 dependencies = [
  "crossbeam-channel",
  "domain",
+ "floem_rope",
  "futures",
  "git2",
  "lsp-types 0.95.1",
  "parking_lot",
  "paths",
- "plugin_host",
  "proxy",
  "rpc",
  "serde_json",
@@ -1013,14 +1014,12 @@ name = "buffer"
 version = "0.4.6"
 dependencies = [
  "anyhow",
- "encoding",
- "floem-editor-core",
  "floem_rope",
- "lsp-types 0.95.1",
  "rpc",
  "serde_json",
  "sha2 0.10.8",
  "tempfile",
+ "thiserror 1.0.69",
  "tracing",
 ]
 
@@ -2159,6 +2158,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "document"
+version = "0.4.6"
+dependencies = [
+ "backend",
+ "diagnostics",
+ "domain",
+ "encoding",
+ "futures",
+ "gpui-kit",
+ "paths",
+ "plugin_host",
+ "proptest",
+ "serde_json",
+ "store",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "document-features"
 version = "0.2.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2559,7 +2577,7 @@ name = "file_view"
 version = "0.4.6"
 dependencies = [
  "app_state",
- "domain",
+ "document",
  "gpui-kit",
  "ui",
 ]
@@ -7517,6 +7535,7 @@ dependencies = [
  "meta",
  "parking_lot",
  "paths",
+ "proptest",
  "psp-types",
  "rpc",
  "serde",
@@ -7766,7 +7785,9 @@ dependencies = [
  "anyhow",
  "buffer",
  "crossbeam-channel",
+ "encoding",
  "flate2",
+ "floem-editor-core",
  "floem_rope",
  "git2",
  "grep-matcher",

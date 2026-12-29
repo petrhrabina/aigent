@@ -68,6 +68,7 @@ rev = "167e0f002b4e90656d855ad87eb060344848116c"
 
 [dev-dependencies]
 paths = { workspace = true, features = ["test-support"] }
+proptest = { workspace = true }
 
 [features]
 default      = []

@@ -1,5 +1,6 @@
 pub mod catalog;
 pub mod dap;
+mod document_change;
 mod given;
 pub mod lsp;
 pub mod psp;
@@ -87,6 +88,7 @@ use tempfile::TempDir;
 use self::{
     catalog::PluginCatalog,
     dap::DapRpcHandler,
+    document_change::DocumentChange,
     given::Given,
     psp::{CloneableCallback, PluginServerRpcHandler, RpcCallback},
     wasi::load_volt,
@@ -141,13 +143,7 @@ pub enum PluginCatalogRpc {
         language_id: String,
         document: TextDocumentIdentifier,
     },
-    DidChangeTextDocument {
-        language_id: String,
-        document: VersionedTextDocumentIdentifier,
-        delta: RopeDelta,
-        text: Rope,
-        new_text: Rope,
-    },
+    DidChangeTextDocument(DocumentChange),
     DidSaveTextDocument {
         language_id: String,
         path: PathBuf,
@@ -341,20 +337,8 @@ impl PluginCatalogRpcHandler {
                         text,
                     );
                 }
-                PluginCatalogRpc::DidChangeTextDocument {
-                    language_id,
-                    document,
-                    delta,
-                    text,
-                    new_text,
-                } => {
-                    plugin.handle_did_change_text_document(
-                        language_id,
-                        document,
-                        delta,
-                        text,
-                        new_text,
-                    );
+                PluginCatalogRpc::DidChangeTextDocument(change) => {
+                    plugin.handle_did_change_text_document(change);
                 }
                 PluginCatalogRpc::DapVariable {
                     dap_id,
@@ -555,11 +539,12 @@ impl PluginCatalogRpcHandler {
         }
     }
 
+    /// Tells of the edits of one change, each in the text after the one before it.
     pub fn did_change_text_document(
         &self,
         path: &Path,
         rev: u64,
-        delta: RopeDelta,
+        deltas: Vec<RopeDelta>,
         text: Rope,
         new_text: Rope,
     ) {
@@ -568,16 +553,10 @@ impl PluginCatalogRpcHandler {
         };
         let document = VersionedTextDocumentIdentifier::new(uri, rev as i32);
         let language_id = language_id_from_path(path).unwrap_or("").to_string();
-        if let Err(err) =
-            self.plugin_tx
-                .send(PluginCatalogRpc::DidChangeTextDocument {
-                    language_id,
-                    document,
-                    delta,
-                    text,
-                    new_text,
-                })
-        {
+        let change =
+            DocumentChange::new(language_id, document, deltas, text, new_text);
+        let change = PluginCatalogRpc::DidChangeTextDocument(change);
+        if let Err(err) = self.plugin_tx.send(change) {
             tracing::error!("{:?}", err);
         }
     }

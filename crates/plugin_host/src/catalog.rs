@@ -9,22 +9,19 @@ use std::{
     thread,
 };
 
-use floem_rope::{Rope, RopeDelta};
+use floem_rope::Rope;
 use lsp_types::{
     DidCloseTextDocumentParams, DidOpenTextDocumentParams, MessageType,
     SemanticTokens, ShowMessageParams, TextDocumentIdentifier, TextDocumentItem,
-    VersionedTextDocumentIdentifier,
     notification::{DidCloseTextDocument, DidOpenTextDocument},
     request::Request,
 };
-use parking_lot::Mutex;
 use paths::Directory;
 use psp_types::Notification;
 use rpc::{
     RpcError,
     dap_types::{self, DapId, DapServer, SetBreakpointsResponse},
     plugin::{PluginId, VoltID, VoltInfo, VoltMetadata},
-    proxy::ProxyResponse,
     style::LineStyle,
 };
 use serde_json::Value;
@@ -32,6 +29,7 @@ use serde_json::Value;
 use super::{
     PluginCatalogNotification, PluginCatalogRpcHandler,
     dap::{DapClient, DapRpcHandler, DebuggerData},
+    document_change::DocumentChange,
     psp::{CloneableCallback, PluginServerRpc, PluginServerRpcHandler, RpcCallback},
     volt_icon,
     wasi::{load_all_volts, reason, start_or_tell, tell_not_started},
@@ -61,8 +59,17 @@ pub struct PluginCatalog {
     pub installs: u64,
     /// The plugins that were ended. One can still have a server on its way to start.
     pub ended: HashSet<PluginId>,
-    pub open_files: HashMap<PathBuf, String>,
+    pub open_files: HashMap<PathBuf, OpenFile>,
+    /// The volts for workspaces with files that this one did not have.
+    pub without_files: HashSet<VoltID>,
     pub extra_plugin_paths: Vec<PathBuf>,
+}
+
+/// An open document as the servers have been told of it. One that starts later is given this.
+pub struct OpenFile {
+    language_id: String,
+    version: i32,
+    text: Rope,
 }
 
 /// The files of the workspace that are its own: what Git ignores, such as the packages it depends
@@ -97,6 +104,7 @@ impl PluginCatalog {
             installs: 0,
             ended: HashSet::new(),
             open_files: HashMap::new(),
+            without_files: HashSet::new(),
             extra_plugin_paths: extra_plugin_paths.clone(),
         };
 
@@ -283,80 +291,86 @@ impl PluginCatalog {
         self.plugin_rpc.core_rpc.volt_installing(volt, reason(err));
     }
 
+    /// Starts the volts that have something to do now. None has before a document is open.
     fn check_unactivated_volts(&mut self) {
-        let to_be_activated: Vec<VoltID> = self
+        if self.open_files.is_empty() {
+            return;
+        }
+        let needed: Vec<VoltID> = self
             .unactivated_volts
             .iter()
-            .filter_map(|(id, meta)| {
-                let contains = meta
-                    .activation
-                    .as_ref()
-                    .and_then(|a| a.language.as_ref())
-                    .map(|l| {
-                        self.open_files
-                            .iter()
-                            .any(|(_, language_id)| l.contains(language_id))
-                    })
-                    .unwrap_or(false);
-                if contains {
-                    return Some(id.clone());
-                }
-
-                if let Some(workspace) = self.workspace.as_ref()
-                    && let Some(globs) = meta
-                        .activation
-                        .as_ref()
-                        .and_then(|a| a.workspace_contains.as_ref())
-                {
-                    let mut builder = globset::GlobSetBuilder::new();
-                    for glob in globs {
-                        match globset::Glob::new(glob) {
-                            Ok(glob) => {
-                                builder.add(glob);
-                            }
-                            Err(err) => {
-                                tracing::warn!(
-                                    "the plugin {id} activates on {glob:?}, \
-                                         which is not a glob and is ignored: {err:#}"
-                                );
-                            }
-                        }
+            .filter(|(id, meta)| {
+                let Some(activation) = &meta.activation else {
+                    return false;
+                };
+                let mut open = self.open_files.values();
+                match &activation.language {
+                    // What it is for is known, so what the workspace has says nothing more.
+                    Some(named) if !named.is_empty() => {
+                        open.any(|open| named.contains(&open.language_id))
                     }
-                    match builder.build() {
-                        Ok(matcher) => {
-                            if !matcher.is_empty() {
-                                for entry in files_of(workspace) {
-                                    let entry = match entry {
-                                        Ok(entry) => entry,
-                                        Err(err) => {
-                                            tracing::warn!(
-                                                "a part of the workspace \
-                                                     could not be read while \
-                                                     looking for what activates \
-                                                     the plugin {id}: {err:#}"
-                                            );
-                                            continue;
-                                        }
-                                    };
-                                    if matcher.is_match(entry.path()) {
-                                        return Some(id.clone());
-                                    }
-                                }
-                            }
-                        }
-                        Err(err) => {
-                            tracing::warn!(
-                                "the globs the plugin {id} activates on could \
-                                     not be built and are ignored: {err:#}"
-                            );
-                        }
+                    _ => {
+                        activation.workspace_contains.as_ref().is_some_and(|globs| {
+                            !self.without_files.contains(id)
+                                && self.workspace_has(id, globs)
+                        })
                     }
                 }
-
-                None
             })
+            .map(|(id, _)| id.clone())
             .collect();
-        self.start_unactivated_volts(to_be_activated);
+        // The workspace can be large, so it is searched for the files of a volt only once.
+        self.without_files.extend(
+            self.unactivated_volts
+                .iter()
+                .filter(|(id, meta)| {
+                    let activation = meta.activation.as_ref();
+                    let named = activation.and_then(|it| it.language.as_ref());
+                    named.is_none_or(Vec::is_empty) && !needed.contains(id)
+                })
+                .map(|(id, _)| id.clone()),
+        );
+        self.start_unactivated_volts(needed);
+    }
+
+    /// Whether a file of the workspace fits one of the globs that the volt `id` activates on.
+    fn workspace_has(&self, id: &VoltID, globs: &[String]) -> bool {
+        let Some(workspace) = &self.workspace else {
+            return false;
+        };
+        let mut builder = globset::GlobSetBuilder::new();
+        for glob in globs {
+            match globset::Glob::new(glob) {
+                Ok(glob) => {
+                    builder.add(glob);
+                }
+                Err(err) => tracing::warn!(
+                    "the plugin {id} activates on {glob:?}, which is not a glob \
+                     and is ignored: {err:#}"
+                ),
+            }
+        }
+        let matcher = match builder.build() {
+            Ok(matcher) => matcher,
+            Err(err) => {
+                tracing::warn!(
+                    "the globs the plugin {id} activates on could not be built \
+                     and are ignored: {err:#}"
+                );
+                return false;
+            }
+        };
+        !matcher.is_empty()
+            && files_of(workspace).any(|entry| match entry {
+                Ok(entry) => matcher.is_match(entry.path()),
+                Err(err) => {
+                    tracing::warn!(
+                        "a part of the workspace could not be read while looking \
+                         for what activates the plugin {id}: {err:#}"
+                    );
+                    false
+                }
+            })
     }
 
     pub(crate) fn handle_did_open_text_document(
@@ -365,7 +379,12 @@ impl PluginCatalog {
     ) {
         match document.uri.to_file_path() {
             Ok(path) => {
-                self.open_files.insert(path, document.language_id.clone());
+                let open = OpenFile {
+                    language_id: document.language_id.clone(),
+                    version: document.version,
+                    text: Rope::from(document.text.as_str()),
+                };
+                self.open_files.insert(path, open);
             }
             // The error carries nothing.
             Err(()) => {
@@ -376,20 +395,7 @@ impl PluginCatalog {
                 );
             }
         }
-
-        let to_be_activated: Vec<VoltID> = self
-            .unactivated_volts
-            .iter()
-            .filter_map(|(id, meta)| {
-                let contains = meta
-                    .activation
-                    .as_ref()
-                    .and_then(|a| a.language.as_ref())
-                    .map(|l| l.contains(&document.language_id))?;
-                if contains { Some(id.clone()) } else { None }
-            })
-            .collect();
-        self.start_unactivated_volts(to_be_activated);
+        self.check_unactivated_volts();
 
         let path = document.uri.to_file_path().ok();
         for plugin in self.plugins.values() {
@@ -444,24 +450,19 @@ impl PluginCatalog {
         }
     }
 
-    pub fn handle_did_change_text_document(
+    pub(crate) fn handle_did_change_text_document(
         &mut self,
-        language_id: String,
-        document: VersionedTextDocumentIdentifier,
-        delta: RopeDelta,
-        text: Rope,
-        new_text: Rope,
+        change: DocumentChange,
     ) {
-        let change = Arc::new(Mutex::new((None, None)));
+        let path = change.document.uri.to_file_path().ok();
+        if let Some(open) = path.and_then(|path| self.open_files.get_mut(&path)) {
+            open.version = change.document.version;
+            open.text = change.after.clone();
+        }
+        let change = Arc::new(change);
         for plugin in self.plugins.values() {
-            plugin.handle_rpc(PluginServerRpc::DidChangeTextDocument {
-                language_id: language_id.clone(),
-                document: document.clone(),
-                delta: delta.clone(),
-                text: text.clone(),
-                new_text: new_text.clone(),
-                change: change.clone(),
-            });
+            plugin
+                .handle_rpc(PluginServerRpc::DidChangeTextDocument(change.clone()));
         }
     }
 
@@ -628,27 +629,26 @@ impl PluginCatalog {
                     self.end_plugins(&plugin.volt_id, Some(plugin.plugin_id));
                 }
 
-                // TODO: check if the server has did open registered
-                match self.plugin_rpc.proxy_rpc.get_open_files_content() {
-                    Ok(ProxyResponse::GetOpenFilesContentResponse { items }) => {
-                        for item in items {
-                            let language_id = Some(item.language_id.clone());
-                            let path = item.uri.to_file_path().ok();
-                            plugin.server_notification(
-                                DidOpenTextDocument::METHOD,
-                                DidOpenTextDocumentParams {
-                                    text_document: item,
-                                },
-                                language_id,
-                                path,
-                                true,
-                            );
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(err) => {
-                        tracing::error!("{:?}", err);
-                    }
+                // The texts are those the queue has come to. The proxy can be further, and the changes in
+                // between would come to this server once more.
+                for (path, open) in &self.open_files {
+                    let Some(uri) = crate::file_uri(path) else {
+                        continue;
+                    };
+                    plugin.server_notification(
+                        DidOpenTextDocument::METHOD,
+                        DidOpenTextDocumentParams {
+                            text_document: TextDocumentItem {
+                                uri,
+                                language_id: open.language_id.clone(),
+                                version: open.version,
+                                text: open.text.to_string(),
+                            },
+                        },
+                        Some(open.language_id.clone()),
+                        Some(path.clone()),
+                        true,
+                    );
                 }
 
                 let plugin_id = plugin.plugin_id;
@@ -995,5 +995,77 @@ impl PluginCatalog {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use floem_rope::RopeDelta;
+    use lsp_types::{Url, VersionedTextDocumentIdentifier};
+    use rpc::{core::CoreRpcHandler, proxy::ProxyRpcHandler};
+
+    use super::*;
+
+    /// Told of each change after that, it has the text of the editor. The proxy, which is ahead of
+    /// the queue of the catalog, would give a later text and the change would come twice.
+    #[test]
+    fn a_server_that_starts_late_gets_the_text_its_first_change_follows() {
+        let (core_rpc, proxy_rpc) = (CoreRpcHandler::new(), ProxyRpcHandler::new());
+        let folder = tempfile::tempdir().unwrap();
+        paths::Directory::set_home(folder.path().to_path_buf()).unwrap();
+        let mut catalog = PluginCatalog::new(
+            None,
+            Vec::new(),
+            Vec::new(),
+            HashMap::new(),
+            PluginCatalogRpcHandler::new(core_rpc, proxy_rpc),
+        );
+        let uri = Url::parse("file:///a.rs").unwrap();
+        let change = |version: i32, before: &str, after: &str| {
+            let added = Rope::from(&after[before.len()..]);
+            let delta = RopeDelta::simple_edit(before.len().., added, before.len());
+            let document =
+                VersionedTextDocumentIdentifier::new(uri.clone(), version);
+            let (before, after) = (Rope::from(before), Rope::from(after));
+            DocumentChange::new("rust".into(), document, vec![delta], before, after)
+        };
+        catalog.handle_did_open_text_document(TextDocumentItem {
+            uri: uri.clone(),
+            language_id: "rust".into(),
+            version: 1,
+            text: "a".into(),
+        });
+        catalog.handle_did_change_text_document(change(2, "a", "ab"));
+
+        let volt = VoltID {
+            author: "test".into(),
+            name: "volt".into(),
+        };
+        let (io_tx, _io_rx) = crossbeam_channel::unbounded();
+        let server = PluginServerRpcHandler::new(volt, None, None, io_tx);
+        let loaded = PluginCatalogNotification::PluginServerLoaded(server.clone());
+        catalog.handle_notification(loaded);
+        catalog.handle_did_change_text_document(change(3, "ab", "abc"));
+
+        let told: Vec<_> = server
+            .queued()
+            .into_iter()
+            .filter_map(|rpc| match rpc {
+                PluginServerRpc::ServerNotification { params, .. } => {
+                    let params = serde_json::to_value(params).unwrap();
+                    let document = &params["textDocument"];
+                    let (version, text) = (&document["version"], &document["text"]);
+                    Some(format!("open {version} {text}"))
+                }
+                PluginServerRpc::DidChangeTextDocument(change) => {
+                    let part = &change.parts()[0];
+                    let version = change.document.version;
+                    Some(format!("change {version} {:?}", part.text))
+                }
+                // Every server is asked to initialize first.
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told, [r#"open 2 "ab""#, r#"change 3 "c""#]);
     }
 }

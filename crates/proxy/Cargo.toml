@@ -25,12 +25,14 @@ tracing           = { workspace = true }
 
 lsp-types = { workspace = true }
 
-floem_rope  = { workspace = true }
-buffer      = { workspace = true }
-paths       = { workspace = true }
-plugin_host = { workspace = true }
-pty         = { workspace = true }
-rpc         = { workspace = true }
+floem_rope        = { workspace = true }
+floem-editor-core = { workspace = true }
+buffer            = { workspace = true }
+encoding          = { workspace = true }
+paths             = { workspace = true }
+plugin_host       = { workspace = true }
+pty               = { workspace = true }
+rpc               = { workspace = true }
 
 # deleting files
 trash = "3.0.6"

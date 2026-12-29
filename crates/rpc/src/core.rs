@@ -68,7 +68,15 @@ pub enum CoreNotification {
         paths: Vec<PathObject>,
     },
     WorkspaceFileChange,
+    /// The proxy has another text of an open file than the app, whose edits it can no longer
+    /// follow. The app sends the whole text.
+    TextNeeded {
+        path: PathBuf,
+    },
+    /// All that `server` knows about a file, in place of what it has said before. What the others
+    /// have said stays: each speaks of the text at the version it names.
     PublishDiagnostics {
+        server: PluginId,
         diagnostics: PublishDiagnosticsParams,
     },
     ServerStatus {
@@ -333,8 +341,19 @@ impl CoreRpcHandler {
         });
     }
 
-    pub fn publish_diagnostics(&self, diagnostics: PublishDiagnosticsParams) {
-        self.notification(CoreNotification::PublishDiagnostics { diagnostics });
+    pub fn text_needed(&self, path: PathBuf) {
+        self.notification(CoreNotification::TextNeeded { path });
+    }
+
+    pub fn publish_diagnostics(
+        &self,
+        server: PluginId,
+        diagnostics: PublishDiagnosticsParams,
+    ) {
+        self.notification(CoreNotification::PublishDiagnostics {
+            server,
+            diagnostics,
+        });
     }
 
     pub fn server_status(&self, params: ServerStatusParams) {

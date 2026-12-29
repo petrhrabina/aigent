@@ -1,11 +1,14 @@
 //! The backend of the window over real data. For now it has the workspaces and the state of the
-//! window, both in `store`, and files and git, by the proxy of each folder. The rest comes by the phases of `docs/plan.md`, until then it is not offered.
+//! window, both in `store`, and files, open documents and git, by the proxy of each folder. The rest
+//! comes by the phases of `docs/plan.md`, until then it is not offered.
 //!
 //! The calls wait for the answer of the proxy and for the disk, so they belong to a background thread, as those of
 //! every [`Backend`] do.
 
+mod documents;
 mod git;
 mod handle;
+mod language_server;
 mod notifications;
 
 use std::collections::HashMap;
@@ -16,12 +19,12 @@ use std::time::Duration;
 use std::{env, fs, io};
 
 use domain::{
-    Backend, BackendError, BackendEvent, ChatOptions, Diagnostic, EventSender,
-    Feature, FileEntry, FileMatches, GitStatus, Listing, NewProject, NewRun,
-    NewThread, Page, PageScope, Profile, ProfileId, Project, ProjectId, Result, Run,
-    RunId, SearchQuery, TaskInfo, Terminal, TerminalId, Thread, ThreadDetail,
-    ThreadId, Workflow, Workspace, WorkspaceId, Worktree, WorktreeId, checked_name,
-    folder_name,
+    Backend, BackendError, BackendEvent, ChatOptions, Diagnostic, DocumentText,
+    EventSender, Feature, FileEntry, FileMatches, GitStatus, Listing, NewProject,
+    NewRun, NewThread, OpenedDocument, Page, PageScope, Profile, ProfileId, Project,
+    ProjectId, Result, Run, RunId, SearchQuery, TaskInfo, Terminal, TerminalId,
+    Thread, ThreadDetail, ThreadId, Workflow, Workspace, WorkspaceId, Worktree,
+    WorktreeId, checked_name, folder_name,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use parking_lot::Mutex;
@@ -54,9 +57,6 @@ pub struct LocalBackend {
 impl LocalBackend {
     /// Starts nothing yet, the proxy of a folder starts with the first call for it.
     pub fn new(store: Store) -> Self {
-        // A plugin has work only once a document is opened, which phase 2 does. Until then those
-        // that are installed would start their language servers for nothing.
-        plugin_host::wasi::set_plugins_disabled();
         Self {
             store,
             proxies: Mutex::default(),
@@ -268,7 +268,7 @@ impl Backend for LocalBackend {
         Ok(listing)
     }
 
-    fn file_text(&self, cwd: &Path, path: &str) -> Result<String> {
+    fn open_document(&self, cwd: &Path, path: &str) -> Result<OpenedDocument> {
         let file = cwd.join(path);
         let metadata = fs::metadata(&file)
             .map_err(|error| cannot_read(&format!("The file {path}"), error))?;
@@ -284,14 +284,21 @@ impl Backend for LocalBackend {
             )));
         }
 
-        let what = format!("The file {path}");
-        let request = ProxyRequest::ReadDiskText { path: file };
-        match self.ask(cwd, |proxy| proxy.request(request))? {
-            Ok(ProxyResponse::DiskText { content, .. }) => Ok(content),
-            Ok(_) => Err(no_answer(&what, NoAnswer::Unexpected)),
+        match self.ask(cwd, |proxy| proxy.open_document(file))? {
+            Ok(opened) => Ok(opened),
             Err(NoAnswer::Refused(error)) if error.code == RpcError::NOT_TEXT => {
                 Err(BackendError::refused(format!("{path} is not a text file")))
             }
+            Err(error) => Err(no_answer(&format!("The file {path}"), error)),
+        }
+    }
+
+    fn document_text(&self, cwd: &Path, path: &str) -> Result<DocumentText> {
+        let what = format!("The document {path}");
+        let file = cwd.join(path);
+        match self.ask(cwd, |proxy| proxy.document_text(&file))? {
+            Ok(Some(text)) => Ok(text),
+            Ok(None) => Err(BackendError::not_found(what)),
             Err(error) => Err(no_answer(&what, error)),
         }
     }
@@ -530,7 +537,7 @@ mod tests {
         backend.files(&a, "").unwrap();
         backend.git_status(&a).unwrap();
         assert_eq!(running(), std::slice::from_ref(&a));
-        backend.file_text(&b, "none.txt").unwrap_err();
+        backend.open_document(&b, "none.txt").err().unwrap();
         assert_eq!(running(), std::slice::from_ref(&a), "no file, no proxy");
         backend.files(&b, "").unwrap();
         assert_eq!(running(), [a.clone(), b.clone()]);
@@ -558,25 +565,5 @@ mod tests {
         assert_eq!(error.kind, domain::ErrorKind::Failed);
         assert_eq!(error.causes(), ["the proxy of the folder has ended"]);
         backend.files(&cwd, "").unwrap();
-    }
-
-    /// One that is installed would start its language server though no document is open.
-    #[test]
-    fn an_installed_plugin_is_not_started() {
-        let folder = tempfile::tempdir().unwrap();
-        paths::Directory::set_home(folder.path().to_path_buf()).unwrap();
-        let plugin = paths::Directory::plugins_directory().unwrap().join("p");
-        fs::create_dir(&plugin).unwrap();
-        fs::write(
-            plugin.join("volt.toml"),
-            "name = \"p\"\nversion = \"1.0.0\"\nauthor = \"me\"\n\
-             display-name = \"P\"\ndescription = \"\"\nwasm = \"p.wasm\"\n",
-        )
-        .unwrap();
-        fs::write(plugin.join("p.wasm"), "").unwrap();
-        let found = || plugin_host::wasi::find_all_volts(&[]).len();
-        assert_eq!(found(), 1);
-        let _backend = LocalBackend::new(store(folder.path()));
-        assert_eq!(found(), 0);
     }
 }

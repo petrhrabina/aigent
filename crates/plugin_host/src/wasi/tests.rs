@@ -14,7 +14,7 @@ use rpc::{
 };
 use serde_json::{Value, json};
 
-use super::{find_volts, load_volt, start_or_tell, start_volt, unflatten_map};
+use super::{load_volt, start_or_tell, start_volt, unflatten_map};
 use crate::{
     PluginCatalogNotification, PluginCatalogRpc, PluginCatalogRpcHandler,
     psp::PluginServerRpcHandler,
@@ -254,25 +254,6 @@ fn test_load_volt() {
             activation: None,
             config: None
         }
-    );
-}
-
-#[test]
-fn disabled_plugins_find_no_volt_in_the_plugins_folder_or_the_extra_paths() {
-    let plugins = std::env::current_dir().unwrap().join("src/wasi/plugins");
-    let extra = [plugins.join("some_author.test-plugin-one")];
-    let names = |disabled| -> Vec<String> {
-        find_volts(disabled, Some(plugins.clone()), &extra)
-            .into_iter()
-            .map(|meta| meta.name)
-            .collect()
-    };
-    let enabled = names(false);
-    assert!(!enabled.is_empty(), "plugins found when enabled");
-    assert_eq!(
-        names(true),
-        Vec::<String>::new(),
-        "plugins found when disabled"
     );
 }
 

@@ -1,0 +1,407 @@
+//! A language server that is strict about the protocol: it keeps the text only by what it is told,
+//! and marks each `BAD` in it. As `rust-analyzer` does with the words of `cargo check`, it adds what
+//! it has found on the disk, each `OLD`, always in the places from the start.
+//!
+//! It is this very program, started by a volt over a script, see [`the_server`].
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+
+use plugin_host::test_support::volt_that;
+use proptest::prelude::*;
+use proptest::strategy::ValueTree;
+use proptest::test_runner::TestRunner;
+use serde_json::{Value, json};
+
+use super::*;
+
+const FOLDER: &str = "AIGENT_TEST_SERVER";
+
+/// The folder of the volt, which the server writes to and reads from.
+struct Server(PathBuf);
+
+impl Server {
+    /// Installs a volt for Rust that starts the server. It has to be there before the proxy.
+    fn install() -> Self {
+        let folder = paths::Directory::plugins_directory().unwrap().join("volt");
+        fs::create_dir(&folder).unwrap();
+        fs::write(
+            folder.join("volt.toml"),
+            "name = \"volt\"\nversion = \"0.1.0\"\nauthor = \"test\"\n\
+             display-name = \"Volt\"\ndescription = \"\"\nwasm = \"volt.wat\"\n\
+             [activation]\nlanguage = [\"rust\"]\n",
+        )
+        .unwrap();
+        // What a test prints is no part of the protocol, the server has the third output.
+        let script = folder.join("server");
+        let program = std::env::current_exe().unwrap();
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nexport {FOLDER}={folder:?}\n\
+                 exec {program:?} --exact server::the_server 3>&1 >/dev/null\n"
+            ),
+        )
+        .unwrap();
+        let start = json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "host/startLspServer",
+            "params": {
+                "serverUri": format!("file://{}", script.display()),
+                "serverArgs": [],
+                "documentSelector": [{ "language": "rust" }],
+                "options": null,
+            },
+        })
+        .to_string();
+        let then = format!(
+            "(call $write (i32.const 1) (i32.const 5000) (i32.const {}))
+             (call $host_handle_rpc)",
+            start.len()
+        );
+        let texts = [(5000, start.as_str())];
+        let volt = volt_that("wasi_snapshot_preview1", 1, &texts, &then);
+        fs::write(folder.join("volt.wat"), volt).unwrap();
+        Self(folder)
+    }
+
+    /// The text as the server has it, and its version. `None` before a document was opened.
+    fn seen(&self) -> Option<DocumentText> {
+        let seen = fs::read(self.0.join("seen")).ok()?;
+        let seen: Value = serde_json::from_slice(&seen).unwrap();
+        Some(DocumentText {
+            text: seen["text"].as_str().unwrap().to_string(),
+            revision: seen["version"].as_u64().unwrap(),
+        })
+    }
+
+    /// While it is quiet it follows the text and says nothing.
+    fn be_quiet(&self, is_quiet: bool) {
+        let quiet = self.0.join("quiet");
+        match is_quiet {
+            true => fs::write(quiet, "").unwrap(),
+            false => fs::remove_file(quiet).unwrap(),
+        }
+    }
+}
+
+/// The server, when the script starts it. As a test it has nothing to do.
+#[test]
+fn the_server() {
+    let Some(folder) = std::env::var_os(FOLDER) else {
+        return;
+    };
+    let folder = Path::new(&folder);
+    let mut input = BufReader::new(std::io::stdin());
+    let mut output = fs::File::options().write(true).open("/dev/fd/3").unwrap();
+    let (mut text, mut on_disk) = (String::new(), Vec::new());
+    while let Some(message) = read(&mut input) {
+        let params = &message["params"];
+        let document = &params["textDocument"];
+        match message["method"].as_str() {
+            Some("initialize") => {
+                // As a real one, which has much to read first.
+                while folder.join("busy").exists() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                let sync = json!({ "openClose": true, "change": 2 });
+                let result = json!({ "capabilities": { "textDocumentSync": sync } });
+                let id = &message["id"];
+                let answer = json!({ "jsonrpc": "2.0", "id": id, "result": result });
+                write(&mut output, &answer);
+            }
+            Some("textDocument/didOpen") => {
+                text = document["text"].as_str().unwrap().to_string();
+                on_disk = marks(&text, "OLD", "rustc");
+                look(folder, document, &text, &on_disk, &mut output);
+            }
+            Some("textDocument/didChange") => {
+                for change in params["contentChanges"].as_array().unwrap() {
+                    let new = change["text"].as_str().unwrap();
+                    let range = &change["range"];
+                    let range = match range.is_null() {
+                        true => 0..text.len(),
+                        false => {
+                            offset(&text, &range["start"])
+                                ..offset(&text, &range["end"])
+                        }
+                    };
+                    text.replace_range(range, new);
+                }
+                look(folder, document, &text, &on_disk, &mut output);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn read(input: &mut impl BufRead) -> Option<Value> {
+    let mut length = None;
+    loop {
+        let mut line = String::new();
+        if input.read_line(&mut line).unwrap() == 0 {
+            return None;
+        }
+        match line.trim().split_once(": ") {
+            Some(("Content-Length", value)) => length = value.parse().ok(),
+            Some(_) => {}
+            None => break,
+        }
+    }
+    let mut message = vec![0; length.unwrap()];
+    input.read_exact(&mut message).unwrap();
+    Some(serde_json::from_slice(&message).unwrap())
+}
+
+fn write(output: &mut impl Write, message: &Value) {
+    let message = message.to_string();
+    write!(output, "Content-Length: {}\r\n\r\n{message}", message.len()).unwrap();
+}
+
+fn marks(text: &str, word: &str, source: &str) -> Vec<Value> {
+    let found = text.match_indices(word);
+    let marks = found.map(|(start, word)| {
+        json!({
+            "range": {
+                "start": position(text, start),
+                "end": position(text, start + word.len()),
+            },
+            "severity": 1,
+            "source": source,
+            "message": "it is bad",
+        })
+    });
+    marks.collect()
+}
+
+/// Writes down what it has, and tells of all that is wrong with it.
+fn look(
+    folder: &Path,
+    document: &Value,
+    text: &str,
+    on_disk: &[Value],
+    output: &mut impl Write,
+) {
+    let version = &document["version"];
+    let seen = json!({ "version": version, "text": text }).to_string();
+    // A half of the file must not be read.
+    fs::write(folder.join("new"), seen).unwrap();
+    fs::rename(folder.join("new"), folder.join("seen")).unwrap();
+    if folder.join("quiet").exists() {
+        return;
+    }
+    let diagnostics = [&marks(text, "BAD", "strict"), on_disk].concat();
+    let params = json!({
+        "uri": document["uri"],
+        "version": version,
+        "diagnostics": diagnostics,
+    });
+    let method = "textDocument/publishDiagnostics";
+    let message = json!({ "jsonrpc": "2.0", "method": method, "params": params });
+    write(output, &message);
+}
+
+/// The lines by the protocol: `\n`, `\r\n` and `\r` alone end one. Without their ends.
+fn lines(text: &str) -> Vec<Range<usize>> {
+    let bytes = text.as_bytes();
+    let (mut lines, mut start, mut at) = (Vec::new(), 0, 0);
+    while at < bytes.len() {
+        let end = match &bytes[at..] {
+            [b'\r', b'\n', ..] => 2,
+            [b'\r' | b'\n', ..] => 1,
+            _ => 0,
+        };
+        if end > 0 {
+            lines.push(start..at);
+            start = at + end;
+        }
+        at += end.max(1);
+    }
+    lines.push(start..bytes.len());
+    lines
+}
+
+/// A column past the end of the line is its end, as the protocol says. A line that is not there or
+/// a place inside of a character is a mistake of the client.
+fn offset(text: &str, position: &Value) -> usize {
+    let number = |name: &str| position[name].as_u64().unwrap() as usize;
+    let line = lines(text)[number("line")].clone();
+    let mut left = number("character");
+    for (at, character) in text[line.clone()].char_indices() {
+        if left == 0 {
+            return line.start + at;
+        }
+        left = left.checked_sub(character.len_utf16()).unwrap();
+    }
+    line.end
+}
+
+fn position(text: &str, offset: usize) -> Value {
+    let lines = lines(text);
+    let line = lines.iter().rposition(|line| line.start <= offset).unwrap();
+    let before = &text[lines[line].start..offset];
+    json!({ "line": line, "character": before.encode_utf16().count() })
+}
+
+impl Test {
+    /// Waits for what comes by itself, and hears of it.
+    fn wait_for(
+        &self,
+        open: &Open,
+        cx: &mut TestAppContext,
+        what: &str,
+        mut is_there: impl FnMut(&mut TestAppContext) -> bool,
+    ) {
+        let started = std::time::Instant::now();
+        loop {
+            self.hear(open, cx);
+            if is_there(cx) {
+                return;
+            }
+            assert!(started.elapsed() < Duration::from_secs(20), "no {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+impl Open {
+    /// The parts of the text that the editor underlines.
+    fn underlined(&self, cx: &mut TestAppContext) -> Vec<String> {
+        cx.update(|cx| {
+            let editor = self.editor.read(cx);
+            let marks = editor.diagnostics().unwrap().iter();
+            marks
+                .map(|mark| editor.text().slice(mark.range.clone()).to_string())
+                .collect()
+        })
+    }
+}
+
+/// The server starts while the user already writes, so its first text is one of the later ones.
+#[gpui_kit::test]
+async fn a_server_sees_the_text_of_the_editor(cx: &mut TestAppContext) {
+    let test = Test::plain("document-server", cx);
+    let server = Server::install();
+    let busy = server.0.join("busy");
+    fs::write(&busy, "").unwrap();
+    let open = test.open("fn main() {}\r\n", cx);
+    let mut runner = TestRunner::deterministic();
+    let mut write_some = |cx: &mut TestAppContext| {
+        let acts = prop::collection::vec(properties::act(), 1..8);
+        for _ in 0..50 {
+            let acts = acts.new_tree(&mut runner).unwrap().current();
+            test.act(&open, acts, cx);
+        }
+    };
+    write_some(cx);
+    assert_eq!(server.seen(), None);
+    // While it takes its first text, and with it running.
+    fs::remove_file(busy).unwrap();
+    write_some(cx);
+    test.wait_for(&open, cx, "first text", |_| server.seen().is_some());
+    write_some(cx);
+    test.assert_same(&open, cx);
+    let copy = test.copy();
+    test.wait_for(&open, cx, "last text", |_| {
+        server.seen().is_some_and(|it| it.revision == copy.revision)
+    });
+    assert_eq!(server.seen(), Some(copy));
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn a_diagnostic_comes_and_moves_with_its_text(cx: &mut TestAppContext) {
+    let test = Test::new("document-diagnostic", cx);
+    let server = Server::install();
+    let open = test.open("// é😀\r\nlet a😀 = BAD; BAD\n", cx);
+    let underlined = |cx: &mut TestAppContext| open.underlined(cx);
+    test.wait_for(&open, cx, "diagnostic", |cx| {
+        underlined(cx) == ["BAD", "BAD"]
+    });
+    // The kit draws them.
+    test.draw(cx);
+
+    // From now on only what is written moves them.
+    server.be_quiet(true);
+    let first = |cx: &mut TestAppContext| {
+        cx.update(|cx| open.editor.read(cx).text().to_string().find("BAD"))
+            .unwrap()
+    };
+    // Before it: a line above, and text right in front of it on its line.
+    test.caret(&open, 0, cx);
+    test.write(&open, "// ěš\n\n", cx);
+    assert_eq!(underlined(cx), ["BAD", "BAD"]);
+    let at = first(cx);
+    test.caret(&open, at, cx);
+    test.write(&open, "😀 ", cx);
+    assert_eq!(underlined(cx), ["BAD", "BAD"]);
+    // Inside of it.
+    let at = first(cx);
+    test.caret(&open, at + 1, cx);
+    test.write(&open, "é", cx);
+    assert_eq!(underlined(cx), ["BéAD", "BAD"]);
+    test.run(Backspace, cx);
+    assert_eq!(underlined(cx), ["BAD", "BAD"]);
+    // After it, right beside it.
+    test.caret(&open, at + 3, cx);
+    test.write(&open, "x\n", cx);
+    assert_eq!(underlined(cx), ["BAD", "BAD"]);
+    // A dead key: nothing blinks while the letter is composed, nor once it is written.
+    for text in ["´", "é"] {
+        test.edit(&open, cx, |editor, window, cx| {
+            editor.replace_and_mark_text_in_range(None, text, None, window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(underlined(cx), ["BAD", "BAD"], "with {text}");
+    }
+    test.write(&open, "é", cx);
+    assert_eq!(underlined(cx), ["BAD", "BAD"]);
+    // Its text is gone, and comes back without it until the server says so.
+    test.edit(&open, cx, |editor, _, cx| {
+        editor.set_selected_range(at..at + 3, cx);
+    });
+    test.run(Backspace, cx);
+    assert_eq!(underlined(cx), ["BAD"]);
+    test.run(Undo, cx);
+    assert_eq!(underlined(cx), ["BAD"]);
+
+    // The server speaks again, and of a text that is older than what is written meanwhile.
+    server.be_quiet(false);
+    test.caret(&open, 0, cx);
+    test.write(&open, " ", cx);
+    let revision = test.copy().revision;
+    test.write(&open, "// new\n", cx);
+    test.wait_for(&open, cx, "word of the change", |_| {
+        server.seen().is_some_and(|it| it.revision > revision)
+    });
+    test.wait_for(&open, cx, "both again", |cx| {
+        underlined(cx) == ["BAD", "BAD"]
+    });
+    test.assert_same(&open, cx);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn what_a_tool_has_read_from_the_disk_moves_too(cx: &mut TestAppContext) {
+    let test = Test::new("document-disk", cx);
+    let server = Server::install();
+    let open = test.open("let a = 1;\nOLD; OLD\n", cx);
+    let underlined = |cx: &mut TestAppContext| open.underlined(cx);
+    test.wait_for(&open, cx, "diagnostic", |cx| {
+        underlined(cx) == ["OLD", "OLD"]
+    });
+    // The server says the same places over and over, of a text that has none of this.
+    for text in ["/", "/", " BAD 😀", "\n", "\n"] {
+        test.caret(&open, 0, cx);
+        test.write(&open, text, cx);
+        let revision = test.copy().revision;
+        test.wait_for(&open, cx, "word of the change", |_| {
+            server.seen().is_some_and(|it| it.revision == revision)
+        });
+    }
+    test.wait_for(&open, cx, "all", |cx| {
+        underlined(cx) == ["BAD", "OLD", "OLD"]
+    });
+    test.capture.expect_errors(&[]);
+}
