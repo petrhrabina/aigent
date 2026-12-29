@@ -1,0 +1,47 @@
+#:schema https://www.schemastore.org/bunfig.json
+
+env = false
+
+[install]
+exact = true
+
+[test]
+pathIgnorePatterns = ["**/node_modules/**", "**/var/**"]
+coverage = true
+coverageThreshold = 0.9
+coverageDir = "var/coverage"
+coverageReporter = ["text", "lcov"]
+coverageSkipTestFiles = true
+onlyFailures = true
+reporter.dots = true
+
+[lint]
+plugins = ["import", "@typescript-eslint"]
+typeCheck = true
+typeAware = true
+maxWarnings = 0
+config = "eslint.config.ts"
+
+[fmt]
+printWidth = 300
+tabWidth = 2
+useTabs = false
+semi = true
+singleQuote = true
+jsxSingleQuote = false
+quoteProps = "as-needed"
+trailingComma = "all"
+bracketSpacing = true
+bracketSameLine = false
+arrowParens = "always"
+objectWrap = "preserve"
+singleAttributePerLine = false
+proseWrap = "preserve"
+endOfLine = "lf"
+htmlWhitespaceSensitivity = "css"
+embeddedLanguageFormatting = "auto"
+experimentalTernaries = false
+experimentalOperatorPosition = "start"
+sortPackageJson = true
+# What is in Rust has the format of the rest of Aigent.
+ignorePatterns = ["*.md", "crate"]

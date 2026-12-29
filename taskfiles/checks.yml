@@ -18,7 +18,7 @@ tasks:
       - task: verify
 
   merge:
-    desc: 'Před sloučením do main: licence závislostí, příklady v komentářích a tisíce náhodných vstupů'
+    desc: 'Před sloučením do main: licence závislostí, příklady v komentářích, tisíce náhodných vstupů a sestavený sidecar'
     summary: |
       Pouští ji git hook před sloučením větve do main, nad už sloučeným kódem. Hook před ní pustí i checks:verify.
       Testy starého okna zmizely s Floemem, testy nového sem přidá fáze 1 z docs/plan.md.
@@ -26,6 +26,7 @@ tasks:
       - task: lint:licenses
       - task: :test:doc
       - task: :test:property
+      - task: :sidecar:checks:merge
 
   build:
     desc: 'Před vydáním: vše z checks:commit a checks:merge a k tomu nejdražší kontroly'
@@ -47,27 +48,31 @@ tasks:
     desc: 'Opravy z checks:commit: zformátuje, opraví, co clippy umí, a zkrátí seznam starých nálezů'
     cmds:
       - task: fmt
+      - task: :sidecar:fmt
       - task: lint:fix
       - task: fmt
       - task: lint:structure
 
   verify:
-    desc: 'Kontroly z checks:commit, nic nemění: pravopis, závislosti, překlad, testy'
+    desc: 'Kontroly z checks:commit, nic nemění: pravopis, závislosti, překlad, sidecar, testy'
     cmds:
       - task: spell
       - task: lint:deps
       - task: lint:xtask
       - task: check
+      - task: :sidecar:checks:commit
       - task: :test:unit
 
   check:
     desc: Rychle najde chyby překladu, nic nevyrobí
+    deps: [':sidecar:build']
     # Stejný seznam mají crates.yml a test.yml: mezi soubory ho Task sdílet neumí.
     sources: &rust-sources
       - crates/**/*
       - defaults/**/*
       - extra/**/*
       - icons/**/*
+      - sidecar/{crate/**/*,src/*,package.json,bun.lock}
       - Cargo.toml
       - Cargo.lock
       - .cargo/config.toml
@@ -79,6 +84,7 @@ tasks:
       Běží v terminálu vedle editoru a ukazuje jen chyby. Klávesy: w check, c clippy, t testy, q konec.
       Úlohy jsou v .config/bacon.toml.
     interactive: true
+    deps: [':sidecar:build']
     preconditions:
       - sh: command -v bacon
         msg: '{{.MISSING_TOOL}}'
@@ -94,10 +100,12 @@ tasks:
 
   lint:
     desc: Vypíše podezřelý kód a proč je podezřelý, nic neopravuje (clippy)
+    deps: [':sidecar:build']
     cmd: cargo clippy {{.CI_BUILD}} {{.CLI_ARGS}}
 
   lint:fix:
     desc: Opraví podezřelý kód, který opravit umí, zbytek vypíše (clippy)
+    deps: [':sidecar:build']
     sources: *rust-sources
     cmds:
       # cargo fix občas uvázne a čeká navždy. Po limitu úlohu pusť znovu.
@@ -112,6 +120,7 @@ tasks:
       které četlo jen staré okno, v xtask/unread.txt. Vyřešené řádky úloha smaže sama, nové nálezy ji shodí.
     sources: &structure-sources
       - crates/**/*
+      - sidecar/crate/**/*
       - Cargo.toml
       - xtask/**/*
       - exclude: xtask/target/**/*
@@ -151,6 +160,7 @@ tasks:
     summary: |
       rust-analyzer je hlavně pomocník v editoru: doplňování, přechod na definici, chyby při psaní.
       Rozumí kódu méně než překladač, proto hlásí i chyby, které nejsou. Nepouští se nikde automaticky.
+    deps: [':sidecar:build']
     cmd: rust-analyzer diagnostics . --severity error
 
   spell:

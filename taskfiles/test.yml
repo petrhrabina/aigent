@@ -13,6 +13,7 @@ tasks:
       Bez názvu spustí všechny.
       Jen jeden crate: task test -- -p language. Výběr výrazem: task test -- -E 'test(/properties::/)'
       Co nextest umí: https://nexte.st, nastavení je v .config/nextest.toml.
+    deps: [':sidecar:build']
     preconditions: &nextest
       - sh: command -v cargo-nextest
         msg: '{{.MISSING_TOOL}}'
@@ -22,6 +23,7 @@ tasks:
     desc: 'Testy uvnitř kódu a crates (nextest)'
     summary: |
       Když se zdroje od posledního úspěšného běhu nezměnily, úloha se přeskočí: task --force test:unit
+    deps: [':sidecar:build']
     preconditions: *nextest
     # Stejný seznam jako u check v checks.yml.
     sources:
@@ -29,6 +31,7 @@ tasks:
       - defaults/**/*
       - extra/**/*
       - icons/**/*
+      - sidecar/{crate/**/*,src/*,package.json,bun.lock}
       - Cargo.toml
       - Cargo.lock
       - .cargo/config.toml
@@ -37,6 +40,7 @@ tasks:
 
   doc:
     desc: Zkusí příklady kódu v komentářích (cargo test --doc), nextest je neumí
+    deps: [':sidecar:build']
     cmd: cargo test --profile ci --workspace --doc --quiet
 
   property:
@@ -44,6 +48,7 @@ tasks:
     summary: |
       Testy jsou v modulech properties. V test:unit běží taky, jen s méně vstupy.
       Vstup, který test shodil, se uloží vedle zdrojáku do souboru .proptest-regressions a příště se zkusí první.
+    deps: [':sidecar:build']
     preconditions: *nextest
     env:
       PROPTEST_CASES: '{{.CASES | default "10000"}}'
@@ -56,6 +61,7 @@ tasks:
       Bere jen řádky změněné proti main, i bez commitu, nové soubory až po git add. Celý crate: task test:mutants -- -p buffer
       Příprava trvá asi 3 minuty, každé rozbití 5 až 40 sekund. Co se vynechává, je v .cargo/mutants.toml.
       Výsledky jsou v target/mutants/mutants.out. „Timeout“ nevadí: rozbitý kód uvázl, takže by si ho testy všimly.
+    deps: [':sidecar:build']
     preconditions:
       - sh: command -v cargo-mutants
         msg: '{{.MISSING_TOOL}}'
@@ -93,6 +99,7 @@ tasks:
     summary: |
       Spuštěný řádek ještě není ověřený řádek, to říká test:mutants. Hodí se k hledání kódu bez testů.
       Stránka je v target/coverage/html/index.html, otevře ji: task test:coverage -- --open
+    deps: [':sidecar:build']
     preconditions:
       - sh: command -v cargo-llvm-cov
         msg: '{{.MISSING_TOOL}}'

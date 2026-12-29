@@ -1,0 +1,10 @@
+{
+  "testRunner": "command",
+  "commandRunner": { "command": "bun --config=bunfig.nocoverage.toml test --timeout 20000 --bail" },
+  "mutate": ["src/*.ts", "!src/main.ts", "!src/testing.ts"],
+  "reporters": ["clear-text", "json"],
+  "clearTextReporter": { "logTests": false, "reportTests": false },
+  "concurrency": 3,
+  "timeoutMS": 60000,
+  "tempDirName": ".stryker"
+}

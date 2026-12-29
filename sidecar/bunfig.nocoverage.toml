@@ -1,0 +1,5 @@
+# For the tests over the compiled sidecar, which cannot reach the coverage bunfig.toml wants.
+[test]
+coverage = false
+onlyFailures = true
+reporter.dots = true

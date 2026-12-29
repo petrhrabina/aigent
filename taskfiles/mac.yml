@@ -16,6 +16,7 @@ tasks:
       UNIVERSAL=true přeloží pro Intel i Apple Silicon, spojí oba do jedné binárky a podepíše ji.
       Potřebuje oba cíle: rustup target add x86_64-apple-darwin aarch64-apple-darwin
     platforms: [darwin]
+    deps: [':sidecar:build']
     # Smaž, až crate s binárkou aigent zase vznikne. Ostatní úlohy tady začínají touhle.
     preconditions:
       - sh: 'false'

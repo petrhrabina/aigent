@@ -1802,7 +1802,7 @@ impl FetchedVolt {
                      {back:#}",
                     self.id
                 );
-                let kept = self.folder.into_path().join("old");
+                let kept = self.folder.keep().join("old");
                 return Err(not_put_back(&kept, &err));
             }
             return Err(err.into());

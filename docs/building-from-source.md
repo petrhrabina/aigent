@@ -1,10 +1,11 @@
 # Building from source
 
-Aigent is an application for macOS. It builds for Linux too, but only so that its tests can run in
-CI; no package is made there.
+Aigent is an application for macOS with Apple silicon and builds nowhere else.
 
 1. Install Rust with [rustup](https://rustup.rs/), the Command Line Tools of Xcode
-   (`xcode-select --install`) and [Task](https://taskfile.dev/).
+   (`xcode-select --install`), [Task](https://taskfile.dev/) and [Bun](https://bun.sh/), which
+   compiles the program inside the crate `claude-agent`. The tests of that crate need
+   [Claude Code](https://code.claude.com/docs) installed, not logged in.
 
 2. Clone the repository and set up its Git hooks:
 
