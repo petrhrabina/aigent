@@ -1793,13 +1793,104 @@ pub fn a_click_far_down_a_hatched_area_goes_to_the_line_above_it() {
             lapce.pointer_up("primary", x, y);
         }
         lapce.settle();
-        let At::Insert(from, to) = cursor_at(&lapce) else {
-            panic!("no insert mode");
+        let selected = match clicks {
+            1 => At::Insert((9, 0), (9, 0)),
+            2 => At::Insert((9, 0), (9, "line".len())),
+            _ => At::Insert((9, 0), (10, 0)),
         };
-        assert_eq!(from.0, 9, "{clicks} clicks, from {from:?} to {to:?}");
-        // Three clicks take the line with its end.
-        assert!([9, 10].contains(&to.0), "{clicks} clicks, to {to:?}");
-        assert_eq!(from == to, clicks == 1, "{clicks} clicks select");
+        assert_eq!(cursor_at(&lapce), selected, "{clicks} clicks");
+    }
+}
+
+pub fn a_drag_after_several_clicks_goes_by_words_and_by_lines() {
+    let text = "alpha beta gamma\none two\nlast\n";
+    let mut lapce = open_two_files("", text, 1500, 900);
+    // The middle of the letter at `col`.
+    let place = |lapce: &Lapce, line: usize, col: usize| {
+        let origin = sides(lapce).origin[1];
+        let point = diff_editor(lapce, move |diff| {
+            let editor = &diff.right.editor;
+            let left_of = |col| {
+                let offset = editor.offset_of_line_col(line, col);
+                editor.points_of_offset(offset, CursorAffinity::Backward).0
+            };
+            left_of(col).midpoint(left_of(col + 1))
+        });
+        (origin.x + point.x, origin.y + point.y + 5.0)
+    };
+    let from = (0, 7);
+    let cases = [
+        // Not even out of the letter: a hand that shakes.
+        (2, (0, 7), (0, 6), (0, 10)),
+        (2, (0, 13), (0, 6), (0, 16)),
+        (2, (0, 8), (0, 6), (0, 10)),
+        // Back over the word the drag began in, which stays selected.
+        (2, (0, 1), (0, 10), (0, 0)),
+        (2, (1, 1), (0, 6), (1, 3)),
+        (3, (0, 7), (0, 0), (1, 0)),
+        (3, (1, 1), (0, 0), (2, 0)),
+        (4, (0, 7), (0, 0), (1, 0)),
+        (1, (0, 9), (0, 7), (0, 9)),
+    ];
+    for (clicks, to, start, end) in cases {
+        // Elsewhere, so that the clicks before do not count.
+        let (x, y) = place(&lapce, 2, 1);
+        lapce.click_at(x, y);
+        let (x, y) = place(&lapce, from.0, from.1);
+        let (x, y) = (x - 1.0, y);
+        for click in 1..=clicks {
+            lapce.pointer_down("primary", x, y);
+            if click < clicks {
+                lapce.pointer_up("primary", x, y);
+            }
+        }
+        let (x, y) = place(&lapce, to.0, to.1);
+        let (x, y) = (x - 2.0, y);
+        move_pointer(&lapce, x, y);
+        lapce.settle();
+        lapce.pointer_up("primary", x, y);
+        lapce.settle();
+        assert_eq!(
+            cursor_at(&lapce),
+            At::Insert(start, end),
+            "{clicks} clicks on {from:?}, dragged to {to:?}"
+        );
+    }
+}
+
+pub fn a_click_in_an_input_puts_the_caret_there() {
+    let mut lapce = Lapce::start(Fixture::new());
+    lapce.run_command("Open Settings");
+    lapce.type_text("first");
+    let (x, y, _, h) = lapce.node_bounds("TextInput \"Search Settings\"");
+    lapce.click_at(x + 5.0, y + h / 2.0);
+    lapce.type_text("X");
+    let outline = lapce.snapshot();
+    let input = "TextInput \"Search Settings\" value=\"Xfirst\"";
+    assert!(has_node(&outline, input), "{outline}");
+}
+
+pub fn a_drag_after_a_double_click_in_an_input_goes_by_words() {
+    let mut lapce = Lapce::start(Fixture::new());
+    for (to, after) in [(16.0, "X second"), (60.0, "X")] {
+        lapce.run_command("Open Settings");
+        lapce.press_command_key("a", &[]);
+        lapce.type_text("first second");
+        let (x, y, _, h) = lapce.node_bounds("TextInput \"Search Settings\"");
+        let (x, y) = (x + 14.0, y + h / 2.0);
+        // Elsewhere, so that the clicks before do not count.
+        lapce.click_at(x + 200.0, y);
+        lapce.pointer_down("primary", x, y);
+        lapce.pointer_up("primary", x, y);
+        lapce.pointer_down("primary", x, y);
+        let x = x - 14.0 + to;
+        move_pointer(&lapce, x, y);
+        lapce.settle();
+        lapce.pointer_up("primary", x, y);
+        lapce.type_text("X");
+        let outline = lapce.snapshot();
+        let input = format!("TextInput \"Search Settings\" value={after:?}");
+        assert!(has_node(&outline, &input), "dragged to {to}: {outline}");
     }
 }
 

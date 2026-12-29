@@ -103,6 +103,7 @@ pub(crate) mod diff_lines;
 pub mod diff_rows;
 pub(crate) mod diff_scroll;
 pub mod doc;
+mod drag;
 pub mod editors;
 pub mod first_line;
 pub mod gutter;
@@ -159,6 +160,21 @@ struct MovedAlong {
     to: RefCell<Option<Cursor>>,
 }
 
+/// A drag that began with a double or a triple click.
+#[derive(Debug)]
+struct UnitDrag {
+    /// How many clicks: two select by words, three by lines.
+    clicks: u8,
+    /// The word or the line the drag began in.
+    first: (usize, usize),
+    /// The cursor before the click, to which the selection is added.
+    before: CursorMode,
+    /// The text the places are of.
+    rev: u64,
+    modify: bool,
+    new_cursor: bool,
+}
+
 /// Shares data between cloned instances as long as the signals aren't swapped out.
 #[derive(Clone, Debug)]
 pub struct EditorData {
@@ -174,6 +190,7 @@ pub struct EditorData {
     /// Set to have the view go to the caret, if it is not in view.
     pub show_caret: RwSignal<()>,
     moved_along: Rc<MovedAlong>,
+    unit_drag: Rc<RefCell<Option<UnitDrag>>>,
     pub first_line: Rc<FirstLine>,
     pub common: Rc<CommonData>,
     pub sticky_header_info: RwSignal<StickyHeaderInfo>,
@@ -203,6 +220,7 @@ impl EditorData {
             diff_editor_id: cx.create_rw_signal(diff_editor_id),
             confirmed,
             moved_along: Rc::default(),
+            unit_drag: Rc::default(),
             first_line: Rc::default(),
             snippet: cx.create_rw_signal(None),
             find_focus: cx.create_rw_signal(false),
@@ -2673,7 +2691,29 @@ impl EditorData {
 
     #[instrument]
     fn left_click(&self, pointer_event: &PointerButtonEvent) {
-        match pointer_event.state.count {
+        let state = &pointer_event.state;
+        // More clicks leave what three have selected, and a drag goes on by lines.
+        if state.count > 3 {
+            return;
+        }
+        self.editor.commit_preedit();
+        let before = self.cursor().with_untracked(|c| c.mode.clone());
+        self.unit_drag.take();
+        if matches!(before, CursorMode::Insert(_)) && state.count >= 2 {
+            let (offset, ..) =
+                self.offset_of_point(Mode::Insert, state.logical_point());
+            self.unit_drag.replace(Some(UnitDrag {
+                clicks: state.count,
+                first: self.unit_at(state.count, offset),
+                before,
+                rev: self.doc().rev(),
+                modify: state.modifiers.shift(),
+                new_cursor: state.modifiers.alt(),
+            }));
+            self.drag_by_units(offset);
+            return;
+        }
+        match state.count {
             1 => {
                 self.single_click(pointer_event);
             }
@@ -2725,7 +2765,9 @@ impl EditorData {
             point = self.dragged_point(point);
         }
         let (offset, is_inside, _) = self.offset_of_point(mode, point);
-        if self.active().get_untracked()
+        if self.active().get_untracked() && self.drag_by_units(offset) {
+            // The selection is there.
+        } else if self.active().get_untracked()
             && self.cursor().with_untracked(|c| c.offset()) != offset
         {
             self.cursor().update(|cursor| {
@@ -2776,6 +2818,40 @@ impl EditorData {
                 self.set_mouse_hover_timer(None);
             }
         }
+    }
+
+    /// The start and the end of what `clicks` clicks select at `offset`: a word or a line.
+    fn unit_at(&self, clicks: u8, offset: usize) -> (usize, usize) {
+        if clicks == 2 {
+            return self.editor.select_word(offset);
+        }
+        let line = self.editor.line_of_offset(offset);
+        let start_of = |line| self.editor.offset_of_line(line);
+        (start_of(line), start_of(line + 1))
+    }
+
+    /// Takes the selection of a drag that began with several clicks to the word or the line at
+    /// `offset`. False for another drag, which goes by letters.
+    fn drag_by_units(&self, offset: usize) -> bool {
+        let drag = self.unit_drag.borrow();
+        let Some(drag) = drag.as_ref().filter(|d| d.rev == self.doc().rev()) else {
+            return false;
+        };
+        let (start, end) =
+            drag::selected(drag.first, self.unit_at(drag.clicks, offset));
+        let mut cursor = self.cursor().get_untracked();
+        let earlier = std::mem::replace(&mut cursor.mode, drag.before.clone());
+        cursor.add_region(
+            start,
+            end,
+            CursorAffinity::Backward,
+            drag.modify,
+            drag.new_cursor,
+        );
+        if cursor.mode != earlier {
+            self.cursor().set(cursor);
+        }
+        true
     }
 
     /// Stops the timer that was to show a hover, and has `timer` in its place.

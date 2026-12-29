@@ -32,7 +32,9 @@ use language::{
     selection::Selection,
 };
 
-use crate::{DocSignal, EditorData, doc::Doc, editors::Editors, view::editor_style};
+use crate::{
+    DocSignal, EditorData, doc::Doc, drag, editors::Editors, view::editor_style,
+};
 use common::CommonData;
 use keypress::KeyPressFocus;
 use settings::{LapceConfig, color::LapceColor};
@@ -294,7 +296,7 @@ fn text_input_full<T: KeyPressFocus + 'static>(
         text_height,
         laid_out,
         applied_layout: (Size::ZERO, Rect::ZERO),
-        dragging: false,
+        dragging: None,
         text_layout: RwSignal::new(None),
         text_rect: Rect::ZERO,
         text_viewport: Rect::ZERO,
@@ -426,6 +428,16 @@ enum TextInputState {
     Placeholder(String),
 }
 
+/// What a drag in the input selects by.
+#[derive(Clone, Copy)]
+enum Drag {
+    Letters,
+    /// After a double click, on the word from and to these places.
+    Words((usize, usize)),
+    /// After a triple click, which has selected all there is.
+    All,
+}
+
 pub struct TextInput {
     id: ViewId,
     content: String,
@@ -440,7 +452,7 @@ pub struct TextInput {
     /// The layout `sync_layout` last applied.
     applied_layout: (Size, Rect),
     /// Whether a primary press that started here is still down.
-    dragging: bool,
+    dragging: Option<Drag>,
     text_layout: RwSignal<Option<TextLayout>>,
     text_rect: Rect,
     text_viewport: Rect,
@@ -749,7 +761,7 @@ impl View for TextInput {
         }
     }
 
-    fn event_capture(&mut self, cx: &mut EventCx) -> EventPropagation {
+    fn event(&mut self, cx: &mut EventCx) -> EventPropagation {
         self.sync_layout();
         let text_offset = self.text_viewport.origin().to_vec2();
         let event = cx.event.clone();
@@ -762,11 +774,13 @@ impl View for TextInput {
                     cursor.set_insert(Selection::caret(offset, affinity));
                 });
                 let primary = pointer.button == Some(PointerButton::Primary);
+                let mut drag = Drag::Letters;
                 if primary && pointer.state.count == 2 {
                     let (start, end) = self
                         .doc()
                         .buffer
                         .with_untracked(|buffer| buffer.select_word(offset));
+                    drag = Drag::Words((start, end));
                     self.cursor().update(|cursor| {
                         cursor.set_insert(Selection::region(
                             start,
@@ -774,7 +788,8 @@ impl View for TextInput {
                             CursorAffinity::Backward,
                         ));
                     });
-                } else if primary && pointer.state.count == 3 {
+                } else if primary && pointer.state.count >= 3 {
+                    drag = Drag::All;
                     self.cursor().update(|cursor| {
                         cursor.set_insert(Selection::region(
                             0,
@@ -783,23 +798,40 @@ impl View for TextInput {
                         ));
                     });
                 }
-                self.dragging = true;
+                self.dragging = Some(drag);
                 if let Some(pointer_id) = pointer.pointer.pointer_id {
                     cx.request_pointer_capture(pointer_id);
                 }
             }
             Event::Pointer(PointerEvent::Move(pointer)) => {
-                if self.dragging {
+                if let Some(drag) = self.dragging {
                     let pos = pointer.current.logical_point() + text_offset;
                     let offset = self.hit_index(pos);
-                    self.cursor().update(|cursor| {
-                        let affinity = cursor.affinity();
-                        cursor.set_offset(offset, affinity, true, false);
-                    });
+                    match drag {
+                        Drag::Letters => self.cursor().update(|cursor| {
+                            let affinity = cursor.affinity();
+                            cursor.set_offset(offset, affinity, true, false);
+                        }),
+                        Drag::Words(first) => {
+                            let to = self
+                                .doc()
+                                .buffer
+                                .with_untracked(|buffer| buffer.select_word(offset));
+                            let (start, end) = drag::selected(first, to);
+                            self.cursor().update(|cursor| {
+                                cursor.set_insert(Selection::region(
+                                    start,
+                                    end,
+                                    CursorAffinity::Backward,
+                                ));
+                            });
+                        }
+                        Drag::All => {}
+                    }
                 }
             }
             Event::Pointer(PointerEvent::Up(_) | PointerEvent::Cancel(_)) => {
-                self.dragging = false;
+                self.dragging = None;
             }
             Event::PointerWheel(event) => {
                 let delta = event.scroll_delta(None, None);

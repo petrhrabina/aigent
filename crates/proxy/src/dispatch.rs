@@ -1424,35 +1424,34 @@ impl Dispatcher {
         let Some(buffer) = self.buffers.get_mut(&path) else {
             return;
         };
-        if is_file {
-            let mod_time = get_mod_time(&path);
-            if !deleted && mod_time == buffer.mod_time {
-                return;
+        if is_file && !deleted && get_mod_time(&path) == buffer.mod_time {
+            return;
+        }
+        match read_if_there(&path) {
+            Ok(Some(read)) => {
+                buffer.mod_time = read.mod_time;
+                buffer.deleted = false;
+                let content = match String::from_utf8(read.bytes) {
+                    Ok(content) => FileChanged::Change(content),
+                    // The app is told that it is no text, which is all there is to say.
+                    Err(_) => FileChanged::Unreadable,
+                };
+                self.core_rpc.open_file_changed(path, content, read.stamp);
             }
-            match disk::read(&path) {
-                Ok(read) => {
-                    buffer.mod_time = read.mod_time;
-                    buffer.deleted = false;
-                    let content = match String::from_utf8(read.bytes) {
-                        Ok(content) => FileChanged::Change(content),
-                        // The app is told that it is no text, which is all there is to say.
-                        Err(_) => FileChanged::Unreadable,
-                    };
-                    self.core_rpc.open_file_changed(path, content, read.stamp);
-                }
-                Err(err) => {
-                    tracing::error!(
-                        "Failed to re-read file {path:?} after change notification: {err}"
-                    );
-                }
+            Ok(None) if buffer.mod_time.is_some() && !deleted => {
+                buffer.deleted = true;
+                self.core_rpc.open_file_changed(
+                    path,
+                    FileChanged::Delete,
+                    DiskStamp::NoFile,
+                );
             }
-        } else if buffer.mod_time.is_some() && !deleted {
-            buffer.deleted = true;
-            self.core_rpc.open_file_changed(
-                path,
-                FileChanged::Delete,
-                DiskStamp::NoFile,
-            );
+            Ok(None) => {}
+            Err(err) => {
+                tracing::error!(
+                    "Failed to re-read file {path:?} after change notification: {err}"
+                );
+            }
         }
     }
 
@@ -2279,6 +2278,15 @@ fn walked(
             }
             None
         }
+    }
+}
+
+/// Reads the file at `path`. `None` when there is none, also when it goes just before the read.
+fn read_if_there(path: &Path) -> std::io::Result<Option<disk::OnDisk>> {
+    match disk::read(path) {
+        Ok(read) => Ok(Some(read)),
+        Err(_) if !path.is_file() => Ok(None),
+        Err(err) => Err(err),
     }
 }
 
