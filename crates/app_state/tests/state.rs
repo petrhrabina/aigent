@@ -1,12 +1,18 @@
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use app_state::{
-    AppState, Layout, Panel, PanelSizes, Slot, TabKind, View, WindowPlace,
+    Answer, AppState, CloseWindow, Layout, Notice, NoticeLevel, Panel, PanelSizes,
+    Slot, TabKind, View, WindowPlace,
 };
 use diagnostics::{Capture, capture};
+use document::Document;
 use domain::{
-    Backend, BackendEvent, ProjectId, State, ThreadId, ThreadStatus, WorkflowId,
+    Backend, BackendError, BackendEvent, CopyError, DocumentOrigin, ProjectId,
+    Saved, State, ThreadId, ThreadStatus, WorkflowId,
 };
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use mock_backend::{MockBackend, long_conversation};
@@ -450,7 +456,7 @@ fn page_tab_is_always_there_and_files_come_after_it(cx: &mut TestAppContext) {
     test.act(cx, |state, cx| state.close_tab(0, cx));
     assert_eq!(tabs(cx), (1, None));
     test.act(cx, |state, cx| state.select_tab(0, cx));
-    assert!(test.read(cx, |state| state.file.ready().is_some()));
+    assert!(test.read(cx, |state| state.active_file().is_some()));
     // After the last file the page is left.
     test.act(cx, |state, cx| state.close_tab(0, cx));
     assert_eq!(tabs(cx), (0, None));
@@ -459,14 +465,14 @@ fn page_tab_is_always_there_and_files_come_after_it(cx: &mut TestAppContext) {
 
 /// Its language server works as long as the file is open.
 #[gpui_kit::test]
-fn a_file_is_open_in_the_backend_only_while_it_is_shown(cx: &mut TestAppContext) {
+fn a_file_is_open_in_the_backend_as_long_as_its_tab(cx: &mut TestAppContext) {
     let test = start("state-document", cx);
     let cwd = test.read(cx, |state| state.cwd().unwrap());
     let revision = |path: &str| {
         let text = test.backend.document_text(&cwd, path);
         text.ok().map(|text| text.revision)
     };
-    let readme = "README.md";
+    let (readme, tasks) = ("README.md", "Taskfile.yml");
     test.act(cx, |state, cx| state.open_file(readme.into(), cx));
     assert_eq!(revision(readme), Some(1));
     // The backend asks for the whole text, which has another number then.
@@ -477,15 +483,314 @@ fn a_file_is_open_in_the_backend_only_while_it_is_shown(cx: &mut TestAppContext)
     cx.run_until_parked();
     assert_eq!(revision(readme), Some(2));
 
-    test.act(cx, |state, cx| state.open_file("Taskfile.yml".into(), cx));
-    assert_eq!(
-        (revision(readme), revision("Taskfile.yml")),
-        (None, Some(1))
-    );
+    // It is the same document after the tab was left, and a second opening of the file goes to it.
+    test.act(cx, |state, cx| state.open_file(tasks.into(), cx));
     test.act(cx, |state, cx| state.select_page_tab(cx));
-    assert_eq!(revision("Taskfile.yml"), None);
-    test.act(cx, |state, cx| state.select_tab(0, cx));
-    assert_eq!(revision(readme), Some(1));
+    assert_eq!((revision(readme), revision(tasks)), (Some(2), Some(1)));
+    test.act(cx, |state, cx| state.open_file(readme.into(), cx));
+    assert_eq!(
+        test.read(cx, |state| (state.tabs.len(), state.tab)),
+        (2, Some(0))
+    );
+    test.act(cx, |state, cx| state.retry(Slot::File, cx));
+    assert_eq!(revision(readme), Some(2));
+    test.act(cx, |state, cx| state.close_tab(0, cx));
+    assert_eq!((revision(readme), revision(tasks)), (None, Some(1)));
+    test.capture.expect_errors(&[]);
+}
+
+const README: &str = "README.md";
+const TASKS: &str = "Taskfile.yml";
+
+impl Test {
+    fn cwd(&self, cx: &TestAppContext) -> PathBuf {
+        self.read(cx, |state| state.workspace.clone().unwrap().cwd)
+    }
+
+    fn document(&self, path: &str, cx: &TestAppContext) -> Entity<Document> {
+        self.read(cx, |state| {
+            let tab = state.tabs.iter().find(|it| it.path == path).unwrap();
+            let file = state.file_of(tab).unwrap();
+            file.document.ready().unwrap().clone()
+        })
+    }
+
+    /// Writes a letter to the start of the file. That needs an editor, and that needs a window.
+    fn write(&self, path: &str, text: &str, cx: &mut TestAppContext) {
+        let document = self.document(path, cx);
+        cx.update(gpui_kit::init);
+        let cx = cx.add_empty_window();
+        cx.update(|window, cx| {
+            let editor = document
+                .update(cx, |document, cx| document.editor(window, cx, |it| it));
+            editor.update(cx, |editor, cx| editor.insert(text, window, cx));
+        });
+        cx.run_until_parked();
+    }
+
+    /// Opens the file and writes `x` to its start.
+    fn open_unsaved(&self, path: &str, cx: &mut TestAppContext) {
+        self.act(cx, |state, cx| state.open_file(path.into(), cx));
+        self.write(path, "x", cx);
+    }
+
+    fn on_disk(&self, path: &str, cx: &TestAppContext) -> String {
+        self.backend.file_on_disk(&self.cwd(cx), path).unwrap()
+    }
+
+    /// The paths of the tabs, those with something unsaved have a star.
+    fn tabs(&self, cx: &TestAppContext) -> Vec<String> {
+        self.read(cx, |state| {
+            let tabs = state.tabs.iter().map(|tab| {
+                let file = state.file_of(tab);
+                let is_unsaved = file.is_some_and(|it| it.state.is_unsaved);
+                format!("{}{}", tab.path, if is_unsaved { "*" } else { "" })
+            });
+            tabs.collect()
+        })
+    }
+
+    /// The files of the question that waits for an answer.
+    fn asked(&self, cx: &TestAppContext) -> Option<Vec<String>> {
+        self.read(cx, |state| state.question.clone().map(|it| it.files))
+    }
+
+    fn answer(&self, answer: Answer, cx: &mut TestAppContext) {
+        self.act(cx, |state, cx| state.answer(answer, cx));
+    }
+
+    /// Counts how many times the window was to be closed.
+    fn count_closing(&self, cx: &mut TestAppContext) -> Rc<Cell<usize>> {
+        let count = Rc::new(Cell::new(0));
+        let counted = count.clone();
+        cx.update(|cx| {
+            cx.subscribe(&self.state, move |_, _: &CloseWindow, _| {
+                counted.set(counted.get() + 1);
+            })
+            .detach();
+        });
+        count
+    }
+}
+
+#[gpui_kit::test]
+fn an_unsaved_tab_is_closed_only_after_an_answer(cx: &mut TestAppContext) {
+    let test = start("state-close", cx);
+    test.open_unsaved(README, cx);
+    test.open_unsaved(TASKS, cx);
+    let close = |index: usize, cx: &mut TestAppContext| {
+        test.act(cx, |state, cx| state.close_tab(index, cx));
+    };
+    close(0, cx);
+    assert_eq!(test.asked(cx), Some(vec![README.to_string()]));
+    // Another wish does not take the place of the question.
+    close(1, cx);
+    assert_eq!(test.asked(cx), Some(vec![README.to_string()]));
+    test.answer(Answer::Cancel, cx);
+    assert_eq!(test.tabs(cx), ["README.md*", "Taskfile.yml*"]);
+
+    close(0, cx);
+    test.answer(Answer::Save, cx);
+    assert_eq!(test.tabs(cx), ["Taskfile.yml*"]);
+    assert!(test.on_disk(README, cx).starts_with('x'));
+    close(0, cx);
+    test.answer(Answer::Discard, cx);
+    assert_eq!((test.tabs(cx).len(), test.asked(cx)), (0, None));
+    assert!(!test.on_disk(TASKS, cx).starts_with('x'));
+
+    // One without anything unsaved is not asked about.
+    test.act(cx, |state, cx| state.open_file(README.into(), cx));
+    close(0, cx);
+    assert_eq!((test.tabs(cx).len(), test.asked(cx)), (0, None));
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_save_that_fails_keeps_what_was_to_be_closed(cx: &mut TestAppContext) {
+    let test = start("state-close-fails", cx);
+    let closing = test.count_closing(cx);
+    test.open_unsaved(README, cx);
+    test.open_unsaved(TASKS, cx);
+    test.act(cx, |state, cx| state.select_page_tab(cx));
+    let ends = [
+        Err(CopyError::Failed(BackendError::refused("The disk is full"))),
+        Ok(Saved::Broken {
+            message: "The disk is full".into(),
+            left: DocumentOrigin::new("a half".into()),
+        }),
+        Ok(Saved::Refused),
+    ];
+    for end in ends {
+        test.backend.end_next_save(end);
+        assert!(!test.state.update(cx, |state, cx| state.close_window(cx)));
+        cx.run_until_parked();
+        test.answer(Answer::Save, cx);
+        // The one that was not saved is in sight, the other one was saved.
+        assert_eq!(test.tabs(cx), ["README.md*", "Taskfile.yml"]);
+        assert_eq!(test.read(cx, |state| state.tab), Some(0));
+        assert_eq!((test.asked(cx), closing.get()), (None, 0));
+    }
+    // It broke off before, so the text is saved again though nothing was written since.
+    test.act(cx, |state, cx| state.save_file(cx));
+    let file = test.document(README, cx);
+    let state = cx.read(|cx| file.read(cx).state().clone());
+    assert_eq!(state, Default::default());
+    test.capture
+        .expect_errors(&["a document was not saved", "a save broke off"]);
+}
+
+#[gpui_kit::test]
+fn what_is_written_after_the_question_is_asked_about_too(cx: &mut TestAppContext) {
+    let test = start("state-asked-again", cx);
+    let closing = test.count_closing(cx);
+    test.open_unsaved(README, cx);
+    test.act(cx, |state, cx| state.open_file(TASKS.into(), cx));
+    test.act(cx, |state, cx| {
+        assert!(!state.close_window(cx));
+    });
+    assert_eq!(test.asked(cx), Some(vec![README.to_string()]));
+    test.write(TASKS, "y", cx);
+    test.answer(Answer::Discard, cx);
+    let both = Some(vec![README.to_string(), TASKS.to_string()]);
+    assert_eq!((test.asked(cx), closing.get()), (both, 0));
+    test.answer(Answer::Discard, cx);
+    assert_eq!((test.asked(cx), closing.get()), (None, 1));
+    // The end of the application asks again, there is nothing more to say.
+    assert!(test.state.update(cx, |state, cx| state.close_window(cx)));
+    test.capture.expect_errors(&[]);
+}
+
+/// The end of the process would cut its write in the middle.
+#[gpui_kit::test]
+fn a_window_waits_for_the_save_under_way(cx: &mut TestAppContext) {
+    let test = start("state-close-waits", cx);
+    let closing = test.count_closing(cx);
+    test.open_unsaved(README, cx);
+    let is_safe = test.state.update(cx, |state, cx| {
+        state.save_file(cx);
+        state.close_window(cx)
+    });
+    assert!(!is_safe && closing.get() == 0);
+    cx.run_until_parked();
+    // It has ended well, so there is nothing to ask.
+    assert_eq!((test.asked(cx), closing.get()), (None, 1));
+    assert!(test.on_disk(README, cx).starts_with('x'));
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn another_workspace_waits_for_the_answer(cx: &mut TestAppContext) {
+    let test = start("state-switch", cx);
+    let shown = |cx: &TestAppContext| {
+        test.read(cx, |state| state.workspace.clone().unwrap().id.to_string())
+    };
+    test.open_unsaved(README, cx);
+    test.select_workspace(1, cx);
+    assert_eq!(shown(cx), "aigent");
+    test.answer(Answer::Cancel, cx);
+    assert_eq!((shown(cx).as_str(), test.tabs(cx).len()), ("aigent", 1));
+
+    // A new one is added, but the switch to it asks.
+    test.act(cx, |state, cx| state.add_workspace("/code/shop".into(), cx));
+    assert_eq!(test.read(cx, |state| state.workspaces.items().len()), 6);
+    test.answer(Answer::Cancel, cx);
+    assert_eq!(shown(cx), "aigent");
+
+    // The shown one is loaded anew with its files.
+    test.select_workspace(0, cx);
+    assert_eq!(test.asked(cx), None);
+    assert_eq!(test.tabs(cx), ["README.md*"]);
+    assert_eq!(test.read(cx, |state| state.tab), Some(0));
+
+    // Removing another one closes nothing, removing this one does.
+    let remove = |index: usize, cx: &mut TestAppContext| {
+        let id = test.read(cx, |state| state.workspaces.items()[index].id.clone());
+        test.act(cx, |state, cx| state.remove_workspace(id, cx));
+    };
+    remove(5, cx);
+    assert_eq!(test.asked(cx), None);
+    remove(0, cx);
+    assert_eq!(test.asked(cx), Some(vec![README.to_string()]));
+    test.answer(Answer::Cancel, cx);
+    assert_eq!(shown(cx), "aigent");
+    remove(0, cx);
+    test.answer(Answer::Discard, cx);
+    assert_eq!((shown(cx).as_str(), test.tabs(cx).len()), ("builders", 0));
+
+    test.open_unsaved(README, cx);
+    test.select_workspace(1, cx);
+    test.answer(Answer::Save, cx);
+    assert_eq!((shown(cx).as_str(), test.tabs(cx).len()), ("phpilot", 0));
+    // The mock world has a workspace whose threads fail on the first load.
+    test.capture
+        .expect_errors(&["The threads cannot be loaded"]);
+}
+
+#[gpui_kit::test]
+fn the_files_of_a_removed_worktree_are_asked_about(cx: &mut TestAppContext) {
+    let test = start("state-close-worktree", cx);
+    let worktree = test.read(cx, |state| state.worktrees.items()[0].clone());
+    test.open_unsaved(README, cx);
+    let root = Some(worktree.id.clone());
+    test.act(cx, |state, cx| state.select_root(root, cx));
+    // The same path in another folder is another file.
+    test.act(cx, |state, cx| state.open_file(README.into(), cx));
+    assert_eq!(test.tabs(cx), ["README.md*", "README.md"]);
+    let remove = |cx: &mut TestAppContext| {
+        let id = worktree.id.clone();
+        test.act(cx, |state, cx| state.remove_worktree(id, cx));
+    };
+    test.backend.write_file(&worktree.cwd, README, None);
+    cx.run_until_parked();
+    remove(cx);
+    assert_eq!(test.asked(cx), Some(vec![README.to_string()]));
+    test.answer(Answer::Discard, cx);
+    assert_eq!(test.tabs(cx), ["README.md*"]);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn all_unsaved_files_are_saved_and_a_refusal_is_told(cx: &mut TestAppContext) {
+    let test = start("state-save-all", cx);
+    let notices = Rc::new(RefCell::new(Vec::new()));
+    let seen = notices.clone();
+    cx.update(|cx| {
+        cx.subscribe(&test.state, move |_, notice: &Notice, _| {
+            seen.borrow_mut().push((notice.level, notice.title.clone()));
+        })
+        .detach();
+    });
+    test.open_unsaved(README, cx);
+    test.open_unsaved(TASKS, cx);
+    let clean = "CLAUDE.md";
+    test.act(cx, |state, cx| state.open_file(clean.into(), cx));
+    let cwd = test.cwd(cx);
+    test.backend.write_file(&cwd, TASKS, Some("theirs"));
+    // One that was removed is not brought back, nobody has asked for that.
+    test.backend.write_file(&cwd, clean, None);
+    cx.run_until_parked();
+    test.act(cx, |state, cx| state.save_all_files(cx));
+    assert_eq!(test.tabs(cx), ["README.md", "Taskfile.yml*", clean]);
+    assert_eq!(test.on_disk(TASKS, cx), "theirs");
+    assert_eq!(test.backend.file_on_disk(&cwd, clean), None);
+    let refused = (
+        NoticeLevel::Warning,
+        "Taskfile.yml was not saved".to_string(),
+    );
+    assert_eq!(notices.take(), [refused]);
+
+    // The answers work on the file that is seen.
+    test.act(cx, |state, cx| state.select_tab(1, cx));
+    test.act(cx, |state, cx| state.overwrite_file(cx));
+    assert!(test.on_disk(TASKS, cx).starts_with('x'));
+    test.write(TASKS, "y", cx);
+    test.backend.write_file(&cwd, TASKS, Some("theirs again"));
+    cx.run_until_parked();
+    test.act(cx, |state, cx| state.load_file_from_disk(cx));
+    let document = test.document(TASKS, cx);
+    let text = cx.read(|cx| document.read(cx).text());
+    assert_eq!(text, "theirs again");
+    assert_eq!(notices.take(), []);
     test.capture.expect_errors(&[]);
 }
 

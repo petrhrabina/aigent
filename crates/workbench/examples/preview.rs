@@ -25,7 +25,7 @@ use workbench::actions::{OpenCommands, OpenPalette, OpenThreads};
 type Prepare = fn(&mut AppState, &mut Context<AppState>);
 
 /// The name of the picture, the index of the workspace and what is done before drawing.
-const PAGES: [(&str, usize, Prepare); 30] = [
+const PAGES: [(&str, usize, Prepare); 32] = [
     ("overview", 0, |_, _| {}),
     ("overview-failed-threads", 2, |_, _| {}),
     ("collapsed", 0, |state, cx| state.toggle_sidebar(cx)),
@@ -77,6 +77,14 @@ const PAGES: [(&str, usize, Prepare); 30] = [
         state.open_panel(Panel::FileExplorer, cx);
         state.open_file("docs/projects.md".into(), cx);
         state.open_file("crates/mermaid/src/theme.rs".into(), cx);
+    }),
+    // `change_file` writes in the file and to the disk, `main` closes the tab of the second one.
+    ("file-conflict", 0, |state, cx| {
+        state.open_file("docs/projects.md".into(), cx);
+        state.open_file(CHANGED.into(), cx);
+    }),
+    ("file-question", 0, |state, cx| {
+        state.open_file(CHANGED.into(), cx)
     }),
     ("search", 0, |state, cx| {
         state.open_panel(Panel::Search, cx);
@@ -240,6 +248,31 @@ fn give_items(
         .expect("the window is still open");
         cx.run_until_parked();
     }
+}
+
+/// The file that both the user and another program change.
+const CHANGED: &str = "crates/mermaid/src/theme.rs";
+
+fn change_file(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    state: &Entity<AppState>,
+    backend: &MockBackend,
+) {
+    cx.run_until_parked();
+    let cwd = cx.update_window(window, |_, window, cx| {
+        let state = state.read(cx);
+        let file = state.active_file().expect("its tab is selected");
+        let document = file.document.ready().expect("it is loaded").clone();
+        let cwd = state.cwd().expect("a workspace is selected");
+        let editor =
+            document.update(cx, |document, cx| document.editor(window, cx, |it| it));
+        editor.update(cx, |editor, cx| editor.insert("// Mine\n", window, cx));
+        cwd
+    });
+    let cwd = cwd.expect("the window is still open");
+    backend.write_file(&cwd, CHANGED, Some("// Theirs\n"));
+    cx.run_until_parked();
 }
 
 /// The names of the pictures over a real folder, what is done before drawing and how the folder is.
@@ -421,6 +454,12 @@ fn main() {
         }
         if let Some(items) = items_of(name) {
             give_items(&mut cx, window, &state, &backend, items);
+        }
+        if name.starts_with("file-") {
+            change_file(&mut cx, window, &state, &backend);
+        }
+        if name == "file-question" {
+            cx.update(|cx| state.update(cx, |state, cx| state.close_tab(0, cx)));
         }
         let file = folder.join(format!("{name}.png"));
         save(&mut cx, window, &capture, &file, palette_of(name));

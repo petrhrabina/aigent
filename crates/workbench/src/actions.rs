@@ -32,6 +32,9 @@ actions!(
         NewThread,
         NewProject,
         NewTerminal,
+        /// Saves the file of the selected tab.
+        Save,
+        SaveAll,
         CloseTab,
         ShowOverview,
         ShowExplorer,
@@ -72,6 +75,12 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState) -> bool {
     if is(&CloseTab) {
         return state.tab.is_some();
     }
+    if is(&Save) {
+        return state.active_file().is_some_and(|it| it.state.can_save());
+    }
+    if is(&SaveAll) {
+        return state.has_unsaved_files();
+    }
     let needed: [(Feature, &[&dyn Action]); 9] = [
         (
             Feature::Threads,
@@ -107,6 +116,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-n", NewThread, None),
         KeyBinding::new("cmd-shift-n", NewProject, None),
         KeyBinding::new("ctrl-shift-`", NewTerminal, None),
+        KeyBinding::new("cmd-s", Save, None),
+        KeyBinding::new("cmd-alt-s", SaveAll, None),
         KeyBinding::new("cmd-w", CloseTab, None),
         KeyBinding::new("cmd-shift-e", ShowExplorer, None),
         KeyBinding::new("cmd-shift-f", ShowSearch, None),

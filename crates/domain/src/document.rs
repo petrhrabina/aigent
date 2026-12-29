@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::Severity;
+use crate::{BackendError, Severity};
 
 /// A file that was opened, see [`crate::Backend::open_document`].
 pub struct OpenedDocument {
@@ -14,7 +14,40 @@ pub struct OpenedDocument {
     /// The number of this text. Each change has a number greater by one.
     pub revision: u64,
     pub origin: DocumentOrigin,
+    /// Whether the file cannot be written.
+    pub is_read_only: bool,
     pub copy: Box<dyn DocumentCopy>,
+}
+
+/// What is on the disk under the name of an open document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OnDisk {
+    Text {
+        text: String,
+        origin: DocumentOrigin,
+        is_read_only: bool,
+    },
+    /// Something that the window cannot show, `reason` says why.
+    Unreadable {
+        reason: String,
+        origin: DocumentOrigin,
+    },
+    NoFile,
+}
+
+/// How a save ended that got as far as the disk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Saved {
+    /// The disk has the text, which comes from this now.
+    Written(DocumentOrigin),
+    /// Nothing was written: another program has written the file since the text was read from it.
+    Refused,
+    /// The write failed after it had begun, and this is what it has left. `message` says why, and
+    /// where a copy of the file from before is.
+    Broken {
+        message: String,
+        left: DocumentOrigin,
+    },
 }
 
 /// What was on the disk when the text was read from it. Only the backend understands it, the window
@@ -49,8 +82,34 @@ pub trait DocumentCopy: Send {
     /// The whole text, in place of what the copy has.
     fn replace(&self, text: String, revision: u64) -> Result<(), CopyEnded>;
 
-    /// The text comes from another state of the disk than the copy was made from.
+    /// The text comes from another state of the disk than the copy was made from. A save writes over
+    /// that one and over no other.
     fn comes_from(&self, origin: &DocumentOrigin) -> Result<(), CopyEnded>;
+
+    /// The text is that of the disk, which another program has written. Servers that check the files
+    /// on the disk do it then.
+    fn took_disk_text(&self) -> Result<(), CopyEnded>;
+
+    /// Writes the text with this number to the file. It asks at once, so that the save stands in the
+    /// order of the changes, and the answer is waited for elsewhere.
+    fn save(&self, revision: u64) -> Result<Answer<Saved>, CopyEnded>;
+
+    /// Reads the file again, in the order of the changes and the saves too.
+    fn read_disk(&self) -> Result<Answer<OnDisk>, CopyEnded>;
+}
+
+/// Waits for the answer, so it is called in the background.
+pub type Answer<T> = Box<dyn FnOnce() -> Result<T, CopyError> + Send>;
+
+/// Why a copy gave no answer.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CopyError {
+    /// Whether it still did what was asked is not known.
+    Ended,
+    /// The copy has another text than the one with that number, so it needs
+    /// [`DocumentCopy::replace`].
+    OutOfStep,
+    Failed(BackendError),
 }
 
 /// The copy is gone with the part of the backend that had it. The document has to be opened again.

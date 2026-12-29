@@ -5,7 +5,7 @@ use std::path::Path;
 use domain::{Result, SearchQuery, TerminalId, WorktreeId};
 use gpui_kit::{Context, Task};
 
-use crate::data::{EditorTab, Loadable, Location, Panel, TabKind, View};
+use crate::data::{EditorTab, Leaving, Loadable, Location, Panel, TabKind, View};
 use crate::loading::Slot;
 use crate::{AppState, NoticeLevel};
 
@@ -47,7 +47,14 @@ impl AppState {
         }
     }
 
-    /// After a switch of the workspace nothing of the previous one may stay.
+    /// The files of another workspace. Nobody is asked here any more, see [`Leaving`].
+    pub(crate) fn forget_tabs(&mut self) {
+        self.data.tabs.clear();
+        self.data.files.clear();
+        self.data.tab = None;
+    }
+
+    /// After a switch of the workspace nothing of the previous one may stay, but for its tabs.
     pub(crate) fn forget_code(&mut self) {
         let data = &mut self.data;
         data.root = None;
@@ -60,8 +67,6 @@ impl AppState {
         data.search = Loadable::Ready(Vec::new());
         data.file_query.clear();
         data.found_files = Loadable::Ready(Vec::new());
-        data.tabs.clear();
-        data.tab = None;
         data.back.clear();
         data.forward.clear();
         data.location = Location::default();
@@ -141,12 +146,20 @@ impl AppState {
         self.data.reveal.take()
     }
 
+    /// Closes the tab. When its text is not saved, the user is asked first.
     pub fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         self.note("close tab", index);
-        if index >= self.data.tabs.len() {
-            return;
+        if let Some(tab) = self.data.tabs.get(index).cloned() {
+            self.leave(Leaving::Tab(tab), cx);
         }
+    }
+
+    pub(crate) fn remove_tab(&mut self, tab: &EditorTab, cx: &mut Context<Self>) {
+        let Some(index) = self.data.tabs.iter().position(|it| it == tab) else {
+            return;
+        };
         self.data.tabs.remove(index);
+        self.data.files.remove(tab);
         let Some(selected) = self.data.tab else {
             // The tab of the page is selected, and it stays so.
             self.changed(cx);
@@ -159,6 +172,13 @@ impl AppState {
             selected
         };
         self.after_tabs_changed(next, cx);
+    }
+
+    /// Shows the tab, if it is still there.
+    pub(crate) fn select(&mut self, tab: &EditorTab, cx: &mut Context<Self>) {
+        if let Some(index) = self.data.tabs.iter().position(|it| it == tab) {
+            self.show_tab(index, None, cx);
+        }
     }
 
     fn after_tabs_changed(&mut self, next: usize, cx: &mut Context<Self>) {

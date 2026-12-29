@@ -19,13 +19,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use domain::{
-    Backend, BackendError, BackendEvent, Change, ChatOptions, Diagnostic,
-    DocumentText, EventSender, Feature, FileEntry, FileMatches, GitStatus, Item,
-    Listing, NewProject, NewRun, NewThread, OpenedDocument, Page, PageScope,
-    Profile, ProfileId, Project, ProjectId, Result, Run, RunId, SearchQuery, State,
-    TaskInfo, Terminal, TerminalId, Thread, ThreadDetail, ThreadId, ThreadStatus,
-    Workflow, Workspace, WorkspaceId, Worktree, WorktreeId, checked_name,
-    folder_name, main_thread, parse_taskfile,
+    Backend, BackendError, BackendEvent, Change, ChatOptions, CopyError, Diagnostic,
+    DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature, FileEntry,
+    FileMatches, GitStatus, Item, Listing, NewProject, NewRun, NewThread,
+    OpenedDocument, Page, PageScope, Profile, ProfileId, Project, ProjectId, Result,
+    Run, RunId, Saved, SearchQuery, State, TaskInfo, Terminal, TerminalId, Thread,
+    ThreadDetail, ThreadId, ThreadStatus, Workflow, Workspace, WorkspaceId,
+    Worktree, WorktreeId, checked_name, folder_name, main_thread, parse_taskfile,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use serde_json::Value;
@@ -138,6 +138,25 @@ impl MockBackend {
             thread: thread.clone(),
         });
         Ok(())
+    }
+
+    /// Writes a file as another program does, `None` removes it. An open document is told of it.
+    pub fn write_file(&self, cwd: &Path, path: &str, text: Option<&str>) {
+        self.documents.write(cwd, path, text);
+        self.send(&BackendEvent::DocumentFileChanged {
+            cwd: cwd.to_path_buf(),
+            path: path.to_string(),
+        });
+    }
+
+    /// The text of a file that was opened or written.
+    pub fn file_on_disk(&self, cwd: &Path, path: &str) -> Option<String> {
+        self.documents.on_disk(cwd, path)
+    }
+
+    /// Makes the next save end this way, whatever it would do.
+    pub fn end_next_save(&self, end: std::result::Result<Saved, CopyError>) {
+        self.documents.end_next_save(end);
     }
 
     fn git_changed(&self, cwd: &Path) {
@@ -1069,7 +1088,19 @@ impl Backend for MockBackend {
             self.send(&BackendEvent::Diagnostics(told));
         }
         let events = self.events.clone();
-        Ok(self.documents.open(cwd, path, text, events))
+        self.documents.open(cwd, path, text, events)
+    }
+
+    fn reopen_document(
+        &self,
+        cwd: &Path,
+        path: &str,
+        text: DocumentText,
+        origin: &DocumentOrigin,
+    ) -> Result<Box<dyn DocumentCopy>> {
+        self.answer().check_folder(cwd)?;
+        let events = self.events.clone();
+        Ok(self.documents.reopen(cwd, path, text, origin, events))
     }
 
     fn document_text(&self, cwd: &Path, path: &str) -> Result<DocumentText> {

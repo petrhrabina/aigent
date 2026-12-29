@@ -39,6 +39,12 @@ impl RpcError {
     /// The code of a read of a file that is no UTF-8 text.
     pub const NOT_TEXT: i64 = 2;
 
+    /// The code of a save of another text than the proxy has: the last changes were lost on the way.
+    pub const OUT_OF_STEP: i64 = 3;
+
+    /// The code of a read of a file that is not there.
+    pub const NO_FILE: i64 = 4;
+
     /// The error of a request that nobody is there to answer any more.
     pub const HAS_STOPPED: &str = "the plugin or language server has stopped";
 

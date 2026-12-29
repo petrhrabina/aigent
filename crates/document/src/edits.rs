@@ -1,10 +1,12 @@
 //! What has changed between two texts, and where a place of the one is in the other. No window.
 
 use std::ops::Range;
+use std::time::{Duration, Instant};
 
 use domain::Utf16Position;
 use encoding::offset_utf16_to_utf8;
 use gpui_kit::component::{Rope, RopeExt};
+use similar::{Algorithm, DiffTag, capture_diff_slices_deadline};
 
 /// A part of a text that another one has taken the place of, in bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,6 +98,107 @@ impl Span {
         };
         Some(start..end)
     }
+}
+
+pub(crate) fn is_same(a: &Rope, b: &Rope) -> bool {
+    // Mostly the lengths say it, and a rope shares its pieces with the one it was made from.
+    a.len() == b.len() && common_start(a, b) == a.len()
+}
+
+/// The edits that make `after` of `before`, each in `before`, in order and apart. By lines, so that
+/// a caret between two changed places stays where it is. A diff that would take too long is coarser.
+pub(crate) fn changes(before: &str, after: &str) -> Vec<(Range<usize>, String)> {
+    let (old, new) = (lines(before), lines(after));
+    let deadline = Instant::now() + LONGEST_DIFF;
+    let diff =
+        capture_diff_slices_deadline(Algorithm::Myers, &old, &new, Some(deadline));
+    let (old, new) = (starts(&old), starts(&new));
+    // The places are counted here. The library moves an insertion among equal lines and leaves its
+    // old place as it was.
+    let (mut old_line, mut new_line) = (0, 0);
+    let edits = diff.into_iter().filter_map(|it| {
+        let from = old[old_line]..old[old_line + it.old_range().len()];
+        let to = new[new_line]..new[new_line + it.new_range().len()];
+        old_line += it.old_range().len();
+        new_line += it.new_range().len();
+        if it.tag() == DiffTag::Equal {
+            return None;
+        }
+        let (removed, written) = (&before[from.clone()], &after[to]);
+        // Within a line only what differs.
+        let same = |pairs: &mut dyn Iterator<Item = (char, char)>| -> usize {
+            let same = pairs.take_while(|(a, b)| a == b);
+            same.map(|(a, _)| a.len_utf8()).sum()
+        };
+        let start = same(&mut removed.chars().zip(written.chars()));
+        let (removed, written) = (&removed[start..], &written[start..]);
+        let end = same(&mut removed.chars().rev().zip(written.chars().rev()));
+        let text = written[..written.len() - end].to_string();
+        Some((from.start + start..from.end - end, text))
+    });
+    edits.collect()
+}
+
+/// How long a diff may look for the smallest change.
+const LONGEST_DIFF: Duration = Duration::from_millis(500);
+
+fn lines(text: &str) -> Vec<&str> {
+    text.split_inclusive('\n').collect()
+}
+
+/// The byte where each line starts, and the end.
+fn starts(lines: &[&str]) -> Vec<usize> {
+    let ends = lines.iter().scan(0, |end, line| {
+        *end += line.len();
+        Some(*end)
+    });
+    std::iter::once(0).chain(ends).collect()
+}
+
+/// Whether the file ends all its lines with `\r\n`. Without any line break it does not.
+pub(crate) fn is_crlf(text: &Rope) -> bool {
+    let (mut before, mut found) = (0, false);
+    for byte in text.chunks().flat_map(str::bytes) {
+        if byte == b'\n' {
+            if before != b'\r' {
+                return false;
+            }
+            found = true;
+        }
+        before = byte;
+    }
+    found
+}
+
+/// The edits that put a `\r` before each `\n` without one.
+pub(crate) fn to_crlf(text: &Rope) -> Vec<(Range<usize>, String)> {
+    let mut before = 0;
+    let bytes = text.chunks().flat_map(str::bytes).enumerate();
+    let alone = bytes.filter_map(|(at, byte)| {
+        let is_alone = byte == b'\n' && before != b'\r';
+        before = byte;
+        is_alone.then(|| (at..at, "\r".to_string()))
+    });
+    alone.collect()
+}
+
+/// Where the ranges of the text before the edits are after them. One whose text is gone is empty.
+pub(crate) fn follow(
+    ranges: impl IntoIterator<Item = Range<usize>>,
+    edits: &[(Range<usize>, String)],
+) -> Vec<Range<usize>> {
+    let moved = ranges.into_iter().map(|range| {
+        // From the last one, so that the places of the others still hold.
+        edits.iter().rev().fold(range, |range, (old, new)| {
+            let span = Span {
+                start: old.start,
+                old_end: old.end,
+                new_end: old.start + new.len(),
+            };
+            span.moves(&range).unwrap_or(old.start..old.start)
+        })
+    });
+    moved.collect()
 }
 
 /// How many bytes at the start of both texts are the same.
@@ -273,6 +376,46 @@ mod tests {
     }
 
     #[test]
+    fn a_new_text_changes_only_the_lines_that_differ() {
+        let before = "use a;\nfn one() {}\nfn two() {}\nlast\nend\n";
+        let after = "use a;\nuse b;\nfn one() {}\nfn too() {}\nlast\n";
+        let edits = changes(before, after);
+        let edit = |range: Range<usize>, text: &str| (range, text.to_string());
+        assert_eq!(
+            edits,
+            [edit(7..7, "use b;\n"), edit(23..24, "o"), edit(36..40, "")]
+        );
+        // A caret at `one`, a selection over the name `two` and a caret in what is gone.
+        let kept = follow([10..10, 22..27, 38..38], &edits);
+        assert_eq!(kept, [17..17, 29..34, 43..43]);
+        assert_eq!(changes(before, before), []);
+
+        // The library names a wrong place for a line that comes among equal ones.
+        let mut made = "a\n\n\n".to_string();
+        for (range, text) in changes(&made, "\né\n\n\n").iter().rev() {
+            made.replace_range(range.clone(), text);
+        }
+        assert_eq!(made, "\né\n\n\n");
+    }
+
+    #[test]
+    fn a_line_break_alone_is_put_right_in_a_file_of_crlf() {
+        for (text, is) in [
+            ("a\r\nb\r\n", true),
+            ("a\r\nb\n", false),
+            ("a\n", false),
+            ("a\rb", false),
+            ("a", false),
+            ("\r\n", true),
+        ] {
+            assert_eq!(is_crlf(&Rope::from(text)), is, "{text:?}");
+        }
+        let edits = to_crlf(&Rope::from("a\r\nb\n\nc"));
+        let edits: Vec<_> = edits.into_iter().map(|(range, _)| range).collect();
+        assert_eq!(edits, [4..4, 5..5]);
+    }
+
+    #[test]
     fn a_position_of_a_server_counts_units_of_utf_16() {
         let text = Rope::from("a😀é\r\nb\n");
         let at = |line, column| offset_at(&text, Utf16Position { line, column });
@@ -297,6 +440,22 @@ mod properties {
     use super::*;
 
     proptest! {
+        #[test]
+        fn the_changes_by_lines_make_the_new_text(
+            before in "[ab\n\ré]{0,30}",
+            after in "[ab\n\ré]{0,30}",
+        ) {
+            let edits = changes(&before, &after);
+            let mut made = before.clone();
+            for (range, text) in edits.iter().rev() {
+                made.replace_range(range.clone(), text);
+            }
+            prop_assert_eq!(made, after);
+            for pair in edits.windows(2) {
+                prop_assert!(pair[0].0.end <= pair[1].0.start);
+            }
+        }
+
         #[test]
         fn a_change_between_two_texts_makes_the_one_of_the_other(
             before in "[ab\n\ré😀]{0,40}",

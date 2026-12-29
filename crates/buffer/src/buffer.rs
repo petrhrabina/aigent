@@ -8,7 +8,7 @@ use std::{
     time::SystemTime,
 };
 
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use floem_rope::{RopeDelta, rope::Rope};
 use rpc::{
     buffer::BufferId,
@@ -17,7 +17,8 @@ use rpc::{
 
 /// An edit that does not follow the text of the buffer: one before it was lost, or it came twice.
 /// The buffer stays as it was and has to be given the whole text.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("not the right rev")]
 pub struct OutOfStep;
 
 /// Why a file cannot be opened.
@@ -93,6 +94,24 @@ impl Buffer {
         }
     }
 
+    /// A buffer with the text of a document that was open before. It comes from `text_from`, whatever
+    /// is on the disk now.
+    pub fn reopened(
+        id: BufferId,
+        path: PathBuf,
+        text: &str,
+        rev: u64,
+        text_from: DiskStamp,
+    ) -> Buffer {
+        let mod_time = get_mod_time(&path);
+        Buffer {
+            rev,
+            mod_time,
+            text_from,
+            ..Buffer::of_text(id, path, text)
+        }
+    }
+
     /// Goes on as the file at `path`, whose name can be that of another language.
     pub fn set_path(&mut self, path: PathBuf) {
         self.language_id = language_id_from_path(&path).unwrap_or("");
@@ -150,7 +169,7 @@ impl Buffer {
         over: &Overwrite,
     ) -> Result<Saved> {
         if self.rev != rev {
-            return Err(anyhow!("not the right rev"));
+            return Err(OutOfStep.into());
         }
         let path = if self.path.is_symlink() {
             self.path.canonicalize()?

@@ -7,6 +7,7 @@ mod center;
 mod page;
 mod palette;
 mod place;
+mod question;
 mod status_bar;
 mod thread_panel;
 mod title_bar;
@@ -14,13 +15,16 @@ mod title_bar;
 use std::rc::Rc;
 use std::time::Duration;
 
-use app_state::{AppState, Notice, NoticeLevel, Panel, PanelSizes, update};
+use app_state::{
+    AppState, CloseWindow, Notice, NoticeLevel, Panel, PanelSizes, Question, update,
+};
 use diff_view::DiffView;
 use domain::{Feature, SearchQuery, ThreadId, WorkspaceId};
 use file_view::FileView;
 use gpui_kit::component::{
     ActiveTheme, Theme, WindowExt,
     command::CommandState,
+    dialog::DialogId,
     h_flex,
     input::CursorBlink,
     notification::Notification,
@@ -52,15 +56,15 @@ const THREAD_WIDTHS: std::ops::Range<Pixels> = px(360.)..px(900.);
 /// How long the palette waits for the next letter before it searches for files or a text.
 const SEARCH_DELAY: Duration = Duration::from_millis(200);
 
-/// A caret that nobody moves stops blinking after this long, so that a window at rest is not drawn.
-const BLINKING: Duration = Duration::from_secs(5);
+/// How long the caret blinks after the last key. Each blink draws the window, which is to be still
+/// at rest.
+const BLINKING: Duration = Duration::from_secs(10);
 
-/// Registers the keys of the window. Is called once at the start.
+/// Registers the keys of the window and stills its caret. Is called once at the start.
 pub fn init(cx: &mut App) {
     actions::init(cx);
-    Theme::update(cx, |theme| {
-        theme.cursor_blink = CursorBlink::default().with_idle_timeout(BLINKING);
-    });
+    let blink = CursorBlink::default().with_idle_timeout(BLINKING);
+    Theme::update(cx, |theme| theme.cursor_blink = blink);
 }
 
 /// The whole window. The sidebar and the pages do not know about each other, only `AppState` joins
@@ -79,8 +83,12 @@ pub struct Workbench {
     problems: Entity<ProblemsView>,
     /// The open palette. A new one each time it opens, so that it begins with an empty query.
     palette: Option<Entity<CommandState>>,
+    /// What had the focus before the palette, such as the editor. It gets it back.
+    focus_before: Option<FocusHandle>,
     /// The wait of the palette for the next letter, a new one takes its place and that ends it.
     palette_search: Option<Task<()>>,
+    /// The question that is shown, and its dialog.
+    question: Option<(Question, DialogId)>,
     /// The scroll of the tabs of threads in the status bar.
     thread_scroll: ScrollHandle,
     /// For which thread and for how many tabs the bar was scrolled the last time.
@@ -93,7 +101,19 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        cx.observe_in(&state, window, |this, _, window, cx| {
+            this.ask(window, cx);
+            cx.notify();
+        })
+        .detach();
+        window.on_window_should_close(cx, {
+            let state = state.clone();
+            move |_, cx| state.update(cx, AppState::close_window)
+        });
+        cx.subscribe_in(&state, window, |_, _, _: &CloseWindow, window, _| {
+            window.remove_window();
+        })
+        .detach();
         cx.subscribe_in(&state, window, |_, _, notice: &Notice, window, cx| {
             window.push_notification(notification(notice), cx);
         })
@@ -124,7 +144,9 @@ impl Workbench {
             terminal: cx.new(|cx| TerminalView::new(state.clone(), cx)),
             problems: cx.new(|cx| ProblemsView::new(state.clone(), cx)),
             palette: None,
+            focus_before: None,
             palette_search: None,
+            question: None,
             thread_scroll: ScrollHandle::new(),
             revealed: (None, 0),
             state,
@@ -139,6 +161,9 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.state.read(cx).note("open palette", prefix);
+        if self.palette.is_none() {
+            self.focus_before = window.focused(cx);
+        }
         let palette = cx.new(|cx| CommandState::new(window, cx));
         palette.update(cx, |palette, cx| {
             palette.set_query(prefix, window, cx);
@@ -158,7 +183,8 @@ impl Workbench {
                 }
             });
             // The keys of the window hold only with the focus inside of the window.
-            self.focus.focus(window, cx);
+            let focus = self.focus_before.take();
+            focus.as_ref().unwrap_or(&self.focus).focus(window, cx);
             cx.notify();
         }
     }
@@ -292,6 +318,8 @@ impl Workbench {
         let root = state_action!(root, ShowOverview, go_home);
         let root = state_action!(root, ShowProblems, open_problems);
         let root = state_action!(root, AddWorkspace, choose_workspace);
+        let root = state_action!(root, Save, save_file);
+        let root = state_action!(root, SaveAll, save_all_files);
         let root = panel_action!(root, ShowExplorer, Panel::FileExplorer);
         let root = panel_action!(root, ShowChanges, Panel::Changes);
         let root = panel_action!(root, ShowPages, Panel::Pages);

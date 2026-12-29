@@ -1,6 +1,8 @@
 //! A document in a window over the real backend: what the user writes, the thread of the proxy, the
 //! files on the disk, and language servers as processes.
 
+#[path = "real/disk.rs"]
+mod disk;
 #[path = "real/properties.rs"]
 mod properties;
 #[path = "real/server.rs"]
@@ -165,12 +167,14 @@ impl Test {
                     out_of_step += 1;
                     document.resend(cx);
                 }
+                BackendEvent::DocumentFileChanged { .. } => document.read_disk(cx),
                 BackendEvent::Diagnostics(told) if told.path == FILE => {
                     document.take_diagnostics(&told, cx);
                 }
                 _ => {}
             });
         }
+        cx.run_until_parked();
         out_of_step
     }
 
@@ -207,6 +211,10 @@ impl Test {
         })
         .unwrap();
         cx.run_until_parked();
+    }
+
+    fn text(&self, open: &Open, cx: &TestAppContext) -> String {
+        cx.read(|cx| open.editor.read(cx).text().to_string())
     }
 
     fn write(&self, open: &Open, text: &str, cx: &mut TestAppContext) {

@@ -18,6 +18,7 @@ tracing  = { workspace = true }
 
 app_state     = { workspace = true }
 diff_view     = { workspace = true }
+document      = { workspace = true }
 domain        = { workspace = true }
 file_view     = { workspace = true }
 overview      = { workspace = true }

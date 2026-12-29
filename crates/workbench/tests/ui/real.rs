@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use backend::LocalBackend;
 use diagnostics::capture_all_threads;
+use document::Trouble;
 use domain::ErrorKind;
 use gpui_kit::test::TestAppContextExt as _;
 use store::Store;
@@ -138,7 +139,7 @@ async fn files_of_the_disk_are_shown_and_a_new_one_appears(cx: &mut TestAppConte
 
     test.click_label("main.rs", cx);
     test.read(cx, |state| {
-        let document = state.file.ready().unwrap();
+        let document = state.active_file().unwrap().document.ready().unwrap();
         cx.read(|cx| assert_eq!(document.read(cx).text(), "src/main.rs"));
         let git = state.git.ready().unwrap();
         assert_eq!(git.branch.as_deref(), Some("main"));
@@ -225,9 +226,327 @@ async fn a_file_that_cannot_be_shown_and_what_is_not_offered_are_no_fault(
     assert_eq!(of_backend.count(), 0);
 
     test.act(cx, |state, cx| state.open_file("b.png".into(), cx));
-    let error = test.read(cx, |state| state.file.error().cloned()).unwrap();
+    let error = test.read(cx, |state| {
+        state.active_file().unwrap().document.error().cloned()
+    });
+    let error = error.unwrap();
     assert_eq!(error.kind, ErrorKind::Refused);
     assert_eq!(error.message, "b.png is not a text file");
+    test.capture.expect_errors(&[]);
+}
+
+impl Test<LocalBackend> {
+    /// Opens the file from the tree, as the user does.
+    fn open_file(&self, name: &str, cx: &mut TestAppContext) {
+        self.act(cx, |state, cx| state.open_panel(Panel::FileExplorer, cx));
+        self.click_label(name, cx);
+    }
+
+    /// The text of the editor in sight.
+    fn text(&self, cx: &TestAppContext) -> String {
+        self.read(cx, |state| {
+            let document = state.active_file().unwrap().document.ready().unwrap();
+            cx.read(|cx| document.read(cx).text())
+        })
+    }
+
+    /// The titles of the tabs of files. A file with something unsaved says so.
+    fn tabs(&self, cx: &mut TestAppContext) -> Vec<String> {
+        cx.update_window(self.window, |_, window, _| {
+            let tabs = window.find_all_by_role(gpui_kit::Role::Tab);
+            let labels = tabs.iter().filter_map(|tab| tab.label());
+            labels.skip(1).map(|label| label.to_string()).collect()
+        })
+        .unwrap()
+    }
+
+    fn close_window(&self, cx: &mut TestAppContext) -> bool {
+        let mut cx = VisualTestContext::from_window(self.window, cx);
+        cx.simulate_close()
+    }
+}
+
+#[gpui_kit::test]
+async fn a_file_is_written_and_saved_by_the_keys(cx: &mut TestAppContext) {
+    let disk = Disk::new();
+    let cwd = disk.folder("app", &["a.md", "b.md"]);
+    let read = |name: &str| fs::read_to_string(cwd.join(name)).unwrap();
+    let test = open_real("real-save", &[&cwd], cx);
+    test.open_file("a.md", cx);
+    // The editor has the focus right after the file was opened.
+    test.write("x", cx);
+    assert_eq!(test.text(cx), "xa.md");
+    assert_eq!(test.tabs(cx), ["a.md, not saved"]);
+    assert_eq!(test.count(("unsaved", 0usize), cx), 1);
+    assert!(test.commands(cx).contains(&"Save File".to_string()));
+    test.press("cmd-s", cx);
+    assert_eq!(read("a.md"), "xa.md");
+    assert_eq!(test.tabs(cx), ["a.md"]);
+    assert_eq!(test.count(("unsaved", 0usize), cx), 0);
+    // There is nothing to save, so there is no command for it.
+    assert!(!test.commands(cx).iter().any(|it| it.starts_with("Save")));
+
+    // The text of a tab that is left stays, with its caret, and the keys go to the one in sight.
+    test.click_center_tab(1, cx);
+    test.write("y", cx);
+    test.open_file("b.md", cx);
+    test.write("z", cx);
+    assert_eq!(test.tabs(cx), ["a.md, not saved", "b.md, not saved"]);
+    test.click_center_tab(1, cx);
+    test.write("!", cx);
+    assert_eq!(test.text(cx), "xy!a.md");
+    test.press("cmd-alt-s", cx);
+    assert_eq!(
+        (read("a.md"), read("b.md")),
+        ("xy!a.md".into(), "zb.md".into())
+    );
+    // The keys of the window hold also where no editor is seen.
+    test.click_center_tab(0, cx);
+    test.press("cmd-shift-p", cx);
+    assert_eq!(test.count("palette", cx), 1);
+    test.press("escape", cx);
+    test.click_center_tab(2, cx);
+    test.press("cmd-w", cx);
+    test.press("cmd-w", cx);
+    assert_eq!(test.tabs(cx), [""; 0]);
+    test.press("cmd-shift-p", cx);
+    assert_eq!(test.count("palette", cx), 1);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn a_change_on_the_disk_waits_for_the_answer_when_a_text_is_unsaved(
+    cx: &mut TestAppContext,
+) {
+    let disk = Disk::new();
+    let cwd = disk.folder("app", &["a.md"]);
+    let read = || fs::read_to_string(cwd.join("a.md")).unwrap();
+    let test = open_real("real-conflict", &[&cwd], cx);
+    test.open_file("a.md", cx);
+    write(&cwd, "a.md", "theirs");
+    let shows = |text: &'static str, cx: &TestAppContext| test.text(cx) == text;
+    // Nothing is unsaved, so the new text is simply there.
+    while !shows("theirs", cx) {
+        test.wait_for(cx, |_, state| {
+            state
+                .active_file()
+                .is_some_and(|it| it.document.ready().is_some())
+        })
+        .await;
+        std::thread::sleep(Duration::from_millis(10));
+        test.draw(cx);
+    }
+    assert_eq!(test.count("file-trouble", cx), 0);
+    assert_eq!(test.tabs(cx), ["a.md"]);
+
+    let conflict = |text: &str| write(&cwd, "a.md", text);
+    test.write("x", cx);
+    conflict("one");
+    test.wait_for(cx, |window, _| {
+        !window.find_all("overwrite-file").is_empty()
+    })
+    .await;
+    assert_eq!(test.tabs(cx), ["a.md (conflict), not saved"]);
+    test.press("cmd-s", cx);
+    assert_eq!(read(), "one", "the save was refused");
+    test.click("overwrite-file", cx);
+    assert_eq!(
+        (read(), test.tabs(cx)),
+        (test.text(cx), vec!["a.md".into()])
+    );
+    assert_eq!(test.count("file-trouble", cx), 0);
+
+    // The save itself finds what nobody has told of yet.
+    test.write("y", cx);
+    conflict("two");
+    test.press("cmd-s", cx);
+    assert_eq!(
+        (read().as_str(), test.count("file-trouble", cx)),
+        ("two", 1)
+    );
+    let mine = test.text(cx);
+    test.click("keep-file", cx);
+    assert_eq!((read().as_str(), test.text(cx)), ("two", mine.clone()));
+    assert_eq!(test.tabs(cx), ["a.md, not saved"]);
+    test.press("cmd-s", cx);
+    assert_eq!(read(), mine);
+
+    test.write("z", cx);
+    conflict("three");
+    test.press("cmd-s", cx);
+    test.click("load-file", cx);
+    assert_eq!(
+        (test.text(cx).as_str(), test.tabs(cx)),
+        ("three", vec!["a.md".into()])
+    );
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn a_switch_of_the_branch_changes_all_open_files(cx: &mut TestAppContext) {
+    let disk = Disk::new();
+    let names: Vec<_> = (0..12).map(|number| format!("f{number}.md")).collect();
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
+    let cwd = disk.folder("app", &names);
+    let test = open_real("real-branch", &[&cwd], cx);
+    for name in &names {
+        test.act(cx, |state, cx| state.open_file(name.to_string(), cx));
+    }
+    test.act(cx, |state, cx| state.select_tab(3, cx));
+    test.write("x", cx);
+    // Two are gone in the other branch.
+    for (number, name) in names.iter().enumerate() {
+        match number {
+            0 | 1 => fs::remove_file(cwd.join(name)).unwrap(),
+            _ => write(&cwd, name, "the other branch"),
+        }
+    }
+    let texts = test.read(cx, |state| {
+        let files = state.tabs.iter().map(|tab| state.file_of(tab).unwrap());
+        files
+            .map(|file| file.document.ready().unwrap().clone())
+            .collect::<Vec<_>>()
+    });
+    let started = std::time::Instant::now();
+    let is_done = |cx: &TestAppContext| {
+        cx.read(|cx| {
+            texts.iter().enumerate().all(|(number, document)| {
+                let document = document.read(cx);
+                let state = document.state();
+                match number {
+                    0 | 1 => state.trouble == Some(Trouble::Gone),
+                    3 => state.trouble == Some(Trouble::Changed),
+                    _ => document.text() == "the other branch" && !state.is_unsaved,
+                }
+            })
+        })
+    };
+    while !is_done(cx) {
+        assert!(started.elapsed() < LIMIT);
+        std::thread::sleep(Duration::from_millis(10));
+        test.draw(cx);
+    }
+    let tabs = test.tabs(cx);
+    assert_eq!(tabs[0], "f0.md (deleted)");
+    assert_eq!(tabs[3], "f3.md (conflict), not saved");
+    assert_eq!(tabs[4], "f4.md");
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn an_unsaved_tab_and_the_window_ask_before_they_close(
+    cx: &mut TestAppContext,
+) {
+    let disk = Disk::new();
+    let cwd = disk.folder("app", &["a.md", "b.md"]);
+    let read = |name: &str| fs::read_to_string(cwd.join(name)).unwrap();
+    let test = open_real("real-close", &[&cwd], cx);
+    let open_unsaved = |name: &str, cx: &mut TestAppContext| {
+        test.open_file(name, cx);
+        test.write("x", cx);
+    };
+    open_unsaved("a.md", cx);
+    // The button of the tab and the key ask the same. Escape closes nothing.
+    for answer in ["cancel-close", "escape"] {
+        match answer {
+            "escape" => test.press("cmd-w", cx),
+            _ => test.click(("close-tab", 0usize), cx),
+        }
+        assert_eq!(test.count("save-files", cx), 1);
+        match answer {
+            "escape" => test.press("escape", cx),
+            button => test.click(button, cx),
+        }
+        cx.executor().advance_clock(Duration::from_secs(1));
+        test.draw(cx);
+        assert_eq!(test.count("save-files", cx), 0, "{answer}");
+        assert_eq!(test.tabs(cx), ["a.md, not saved"]);
+    }
+    test.press("cmd-w", cx);
+    test.click("save-files", cx);
+    assert_eq!((test.tabs(cx).len(), read("a.md")), (0, "xa.md".into()));
+    open_unsaved("a.md", cx);
+    test.press("cmd-w", cx);
+    test.click("discard-files", cx);
+    assert_eq!((test.tabs(cx).len(), read("a.md")), (0, "xa.md".into()));
+
+    // The window asks about all of them at once, and a save that is refused keeps it open.
+    open_unsaved("a.md", cx);
+    open_unsaved("b.md", cx);
+    assert!(!test.close_window(cx));
+    test.draw(cx);
+    write(&cwd, "a.md", "theirs");
+    test.click("save-files", cx);
+    assert_eq!(cx.windows().len(), 1);
+    assert_eq!(
+        (read("a.md"), read("b.md")),
+        ("theirs".into(), "xb.md".into())
+    );
+    assert_eq!(test.tabs(cx), ["a.md (conflict), not saved", "b.md"]);
+    assert_eq!(test.count("file-trouble", cx), 1, "the tab is in sight");
+
+    assert!(!test.close_window(cx));
+    test.draw(cx);
+    cx.update_window(test.window, |_, window, cx| {
+        window.click("discard-files", cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 0);
+    assert_eq!(read("a.md"), "theirs");
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn a_read_only_file_says_so_and_takes_no_letters(cx: &mut TestAppContext) {
+    let disk = Disk::new();
+    let cwd = disk.folder("app", &["a.md"]);
+    let allow = |mode| {
+        let rights = fs::Permissions::from_mode(mode);
+        fs::set_permissions(cwd.join("a.md"), rights).unwrap();
+    };
+    allow(0o444);
+    let test = open_real("real-read-only", &[&cwd], cx);
+    test.open_file("a.md", cx);
+    assert_eq!(test.count("file-trouble", cx), 1);
+    test.write("x", cx);
+    assert_eq!(test.text(cx), "a.md");
+    test.click("check-file", cx);
+    assert_eq!(test.count("file-trouble", cx), 1);
+    allow(0o644);
+    test.click("check-file", cx);
+    assert_eq!(test.count("file-trouble", cx), 0);
+    test.click_center_tab(1, cx);
+    test.act(cx, |state, cx| state.select_page_tab(cx));
+    test.act(cx, |state, cx| state.select_tab(0, cx));
+    test.write("x", cx);
+    assert_eq!(test.text(cx), "xa.md");
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn unsaved_files_outlive_the_folder_of_their_workspace(
+    cx: &mut TestAppContext,
+) {
+    let disk = Disk::new();
+    let cwd = disk.folder("app", &["a.md"]);
+    let test = open_real("real-folder-gone", &[&cwd], cx);
+    test.open_file("a.md", cx);
+    test.write("x", cx);
+    let moved = cwd.with_file_name("moved");
+    fs::rename(&cwd, &moved).unwrap();
+    let look = |cx: &mut TestAppContext| {
+        test.act(cx, |state, cx| state.retry(app_state::Slot::Workspaces, cx));
+    };
+    look(cx);
+    assert!(test.read(cx, |state| state.workspace.clone().unwrap().missing));
+    assert_eq!(test.text(cx), "xa.md");
+    assert_eq!(test.tabs(cx), ["a.md (deleted), not saved"]);
+    fs::rename(&moved, &cwd).unwrap();
+    look(cx);
+    assert_eq!(test.tabs(cx), ["a.md, not saved"]);
+    test.press("cmd-s", cx);
+    assert_eq!(fs::read_to_string(cwd.join("a.md")).unwrap(), "xa.md");
     test.capture.expect_errors(&[]);
 }
 

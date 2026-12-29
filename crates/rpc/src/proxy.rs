@@ -67,6 +67,16 @@ pub enum ProxyRequest {
         buffer_id: BufferId,
         path: PathBuf,
     },
+    /// Goes on with a document that an earlier proxy had, with the text of the app. The file is not
+    /// read, so it can be gone or hold what is no text.
+    ReopenBuffer {
+        buffer_id: BufferId,
+        path: PathBuf,
+        content: String,
+        rev: u64,
+        /// What the text comes from.
+        on_disk: DiskStamp,
+    },
     BufferHead {
         path: PathBuf,
     },
@@ -547,6 +557,10 @@ pub enum ProxyResponse {
     },
     DiskText {
         content: String,
+        on_disk: DiskStamp,
+    },
+    /// What is on the disk is no UTF-8 text.
+    DiskNotText {
         on_disk: DiskStamp,
     },
     ReferencesResolveResponse {

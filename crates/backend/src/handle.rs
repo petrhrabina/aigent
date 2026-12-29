@@ -17,7 +17,10 @@ use proxy::dispatch::Dispatcher;
 use rpc::{
     RpcError,
     core::CoreRpcHandler,
-    proxy::{ProxyHandler, ProxyRequest, ProxyResponse, ProxyRpcHandler},
+    proxy::{
+        ProxyHandler, ProxyNotification, ProxyRequest, ProxyResponse,
+        ProxyRpcHandler,
+    },
     source_control::DiffInfo,
 };
 
@@ -42,13 +45,73 @@ pub(crate) type Ended = Receiver<Infallible>;
 
 /// A running proxy. It ends when this is dropped.
 pub(crate) struct Handle {
-    pub(crate) rpc: ProxyRpcHandler,
-    pub(crate) ended: Ended,
+    rpc: ProxyRpcHandler,
+    ended: Ended,
     git: KnownGit,
     /// Closed once the state of git is known.
     git_told: Ended,
     /// How long an answer may take. A longer one is an error and not a hang.
     limit: Duration,
+}
+
+/// The way to a proxy. It does not keep it running.
+#[derive(Clone)]
+pub(crate) struct Line {
+    rpc: ProxyRpcHandler,
+    ended: Ended,
+    limit: Duration,
+}
+
+impl Line {
+    /// Whether nobody would take a message. One sent right before the end is lost all the same.
+    pub fn has_ended(&self) -> bool {
+        is_closed(&self.ended)
+    }
+
+    /// The queue of the proxy takes the messages in the order they come and has no limit, so this
+    /// does not wait, however far behind the proxy is.
+    pub fn tell(&self, message: ProxyNotification) {
+        self.rpc.notification(message);
+    }
+
+    /// Puts a question into the same queue.
+    pub fn ask(&self, request: ProxyRequest) -> Asked {
+        let (sender, answer) = bounded(1);
+        self.rpc.request_async(request, move |result| {
+            if sender.send(result).is_err() {
+                tracing::debug!("an answer of the proxy came too late");
+            }
+        });
+        Asked {
+            answer,
+            ended: self.ended.clone(),
+            limit: self.limit,
+        }
+    }
+}
+
+/// A question whose answer is on its way.
+pub(crate) struct Asked {
+    answer: Receiver<Result<ProxyResponse, RpcError>>,
+    ended: Ended,
+    limit: Duration,
+}
+
+impl Asked {
+    pub fn wait(self) -> Result<ProxyResponse, NoAnswer> {
+        let Self {
+            answer,
+            ended,
+            limit,
+        } = self;
+        let result = select! {
+            recv(answer) -> result => result.map_err(|_| NoAnswer::Ended)?,
+            // It can have answered and then ended.
+            recv(ended) -> _ => answer.try_recv().map_err(|_| NoAnswer::Ended)?,
+            default(limit) => return Err(NoAnswer::Late(limit)),
+        };
+        result.map_err(NoAnswer::Refused)
+    }
 }
 
 /// Held by the thread of the proxy. Its drop, after a panic too, tells the others.
@@ -131,19 +194,15 @@ impl Handle {
 
     /// Asks the proxy and waits for the answer, so it is for a background thread only.
     pub fn request(&self, request: ProxyRequest) -> Result<ProxyResponse, NoAnswer> {
-        let (sender, answer) = bounded(1);
-        self.rpc.request_async(request, move |result| {
-            if sender.send(result).is_err() {
-                tracing::debug!("an answer of the proxy came after its time limit");
-            }
-        });
-        let result = select! {
-            recv(answer) -> result => result.map_err(|_| NoAnswer::Ended)?,
-            // It can have answered and then ended.
-            recv(self.ended) -> _ => answer.try_recv().map_err(|_| NoAnswer::Ended)?,
-            default(self.limit) => return Err(NoAnswer::Late(self.limit)),
-        };
-        result.map_err(NoAnswer::Refused)
+        self.line().ask(request).wait()
+    }
+
+    pub fn line(&self) -> Line {
+        Line {
+            rpc: self.rpc.clone(),
+            ended: self.ended.clone(),
+            limit: self.limit,
+        }
     }
 
     /// The last known state of git. The first time waits until the proxy has looked at it, so the
@@ -177,7 +236,7 @@ impl Handle {
     }
 }
 
-pub(crate) fn is_closed(end: &Ended) -> bool {
+fn is_closed(end: &Ended) -> bool {
     end.try_recv() == Err(TryRecvError::Disconnected)
 }
 
@@ -196,7 +255,7 @@ fn name_of(cwd: &Path) -> std::path::Display<'_> {
 mod tests {
     use std::time::Instant;
 
-    use rpc::{RequestId, proxy::ProxyNotification};
+    use rpc::RequestId;
 
     use super::*;
 

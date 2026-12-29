@@ -848,7 +848,8 @@ fn search_result_opens_the_file_on_its_line(cx: &mut TestAppContext) {
     );
     // The backend told of the error as the file was opened, and the editor underlines it.
     let underlined = cx.update_window(test.window, |_, window, cx| {
-        let document = test.state.read(cx).file.ready().unwrap().clone();
+        let file = test.state.read(cx).active_file().unwrap();
+        let document = file.document.ready().unwrap().clone();
         let editor = document.update(cx, |document, cx| {
             document.editor(window, cx, |editor| editor)
         });

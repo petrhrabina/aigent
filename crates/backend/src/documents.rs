@@ -1,40 +1,62 @@
 //! The open documents of one proxy: the way to the copy of each.
 
+use std::fs::OpenOptions;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use domain::{
-    CopyEnded, DocumentCopy, DocumentEdit, DocumentOrigin, DocumentText,
-    OpenedDocument,
+    Answer, BackendError, CopyEnded, CopyError, DocumentCopy, DocumentEdit,
+    DocumentOrigin, DocumentText, OnDisk, OpenedDocument, Saved,
 };
 use floem_rope::{Rope, RopeDelta};
 use rpc::{
+    RpcError,
     buffer::BufferId,
-    disk::DiskStamp,
-    proxy::{ProxyNotification, ProxyRequest, ProxyResponse, ProxyRpcHandler},
+    disk::{DiskStamp, Overwrite},
+    proxy::{ProxyNotification, ProxyRequest, ProxyResponse},
 };
 
-use crate::handle::{Ended, Handle, NoAnswer, is_closed};
+use crate::handle::{Handle, Line, NoAnswer};
 use crate::language_server::number;
 
-/// The queue of the proxy takes the messages in the order they come and has no limit, so a call does
-/// not wait however far behind the proxy is.
+/// A larger file is not opened. Phase 2 measures where the editor has its limit.
+const LARGEST_FILE: u64 = 16 * 1024 * 1024;
+
+/// Why a file of this length is not opened.
+pub(crate) fn too_big(length: u64) -> Option<String> {
+    const MB: u64 = 1024 * 1024;
+    (length > LARGEST_FILE).then(|| {
+        let (has, limit) = (length.div_ceil(MB), LARGEST_FILE / MB);
+        format!("it has {has} MB and the limit is {limit} MB")
+    })
+}
+
 struct OpenCopy {
-    rpc: ProxyRpcHandler,
-    ended: Ended,
+    line: Line,
     /// Another opening of the same file has another one.
     id: BufferId,
     path: PathBuf,
 }
 
 impl OpenCopy {
+    fn check(&self) -> Result<(), CopyEnded> {
+        match self.line.has_ended() {
+            true => Err(CopyEnded),
+            false => Ok(()),
+        }
+    }
+
     /// A message that was sent right before the proxy has ended is lost and nobody says so, the next
     /// one is an error.
     fn send(&self, message: ProxyNotification) -> Result<(), CopyEnded> {
-        if is_closed(&self.ended) {
-            return Err(CopyEnded);
-        }
-        self.rpc.notification(message);
+        self.check()?;
+        self.line.tell(message);
         Ok(())
+    }
+
+    fn name(&self) -> String {
+        let name = self.path.file_name().unwrap_or_default();
+        name.to_string_lossy().into_owned()
     }
 }
 
@@ -69,17 +91,95 @@ impl DocumentCopy for OpenCopy {
     }
 
     fn comes_from(&self, origin: &DocumentOrigin) -> Result<(), CopyEnded> {
-        match serde_json::from_str::<DiskStamp>(origin.as_str()) {
-            Ok(on_disk) => self.send(ProxyNotification::TextComesFrom {
+        match stamp_of(origin) {
+            Some(on_disk) => self.send(ProxyNotification::TextComesFrom {
                 path: self.path.clone(),
                 on_disk,
             }),
-            // Only `origin_of` makes them.
-            Err(error) => {
-                tracing::error!(%error, "the origin of a document is not known");
-                Ok(())
-            }
+            None => self.check(),
         }
+    }
+
+    fn took_disk_text(&self) -> Result<(), CopyEnded> {
+        let path = self.path.clone();
+        self.send(ProxyNotification::TookDiskText { path })
+    }
+
+    fn save(&self, revision: u64) -> Result<Answer<Saved>, CopyEnded> {
+        self.check()?;
+        let asked = self.line.ask(ProxyRequest::Save {
+            rev: revision,
+            path: self.path.clone(),
+            // A folder that is gone is made again, the user wants the file to be there.
+            create_parents: true,
+            autosave: false,
+            // What it may write over says `comes_from`.
+            over: Overwrite::Nothing,
+        });
+        let name = self.name();
+        Ok(Box::new(move || match asked.wait() {
+            Ok(ProxyResponse::SaveResponse { on_disk }) => {
+                Ok(Saved::Written(origin_of(on_disk)))
+            }
+            Ok(ProxyResponse::SaveRefused { .. }) => Ok(Saved::Refused),
+            Ok(ProxyResponse::SaveBroken { message, on_disk }) => {
+                let left = origin_of(on_disk);
+                Ok(Saved::Broken { message, left })
+            }
+            Ok(_) => Err(failed(&name, "saved", NoAnswer::Unexpected)),
+            Err(error) => Err(failed(&name, "saved", error)),
+        }))
+    }
+
+    fn read_disk(&self) -> Result<Answer<OnDisk>, CopyEnded> {
+        self.check()?;
+        let path = self.path.clone();
+        let asked = self.line.ask(ProxyRequest::ReadDiskText { path });
+        let (path, name) = (self.path.clone(), self.name());
+        Ok(Box::new(move || match asked.wait() {
+            Ok(ProxyResponse::DiskText { content, on_disk }) => {
+                let origin = origin_of(Some(on_disk));
+                Ok(match too_big(content.len() as u64) {
+                    Some(reason) => OnDisk::Unreadable { reason, origin },
+                    None => OnDisk::Text {
+                        text: content,
+                        origin,
+                        is_read_only: is_read_only(&path),
+                    },
+                })
+            }
+            Ok(ProxyResponse::DiskNotText { on_disk }) => Ok(OnDisk::Unreadable {
+                reason: "it is not a text file".to_string(),
+                origin: origin_of(Some(on_disk)),
+            }),
+            Err(NoAnswer::Refused(error)) if error.code == RpcError::NO_FILE => {
+                Ok(OnDisk::NoFile)
+            }
+            Ok(_) => Err(failed(&name, "read", NoAnswer::Unexpected)),
+            Err(error) => Err(failed(&name, "read", error)),
+        }))
+    }
+}
+
+fn failed(name: &str, what: &str, error: NoAnswer) -> CopyError {
+    match error {
+        NoAnswer::Ended => CopyError::Ended,
+        NoAnswer::Refused(error) if error.code == RpcError::OUT_OF_STEP => {
+            CopyError::OutOfStep
+        }
+        error => {
+            let message = format!("{name} cannot be {what}: {error}");
+            CopyError::Failed(BackendError::failed(message, error))
+        }
+    }
+}
+
+/// Whether the file is there and cannot be written. Asked by opening it, as only that knows of the
+/// rights, the owner, a lock and a disk that is for reading only. Nothing is written.
+fn is_read_only(path: &Path) -> bool {
+    match OpenOptions::new().write(true).open(path) {
+        Ok(_) => false,
+        Err(error) => error.kind() != ErrorKind::NotFound,
     }
 }
 
@@ -100,12 +200,22 @@ fn origin_of(on_disk: Option<DiskStamp>) -> DocumentOrigin {
     DocumentOrigin::new(serde_json::json!(on_disk).to_string())
 }
 
+/// Only `origin_of` makes them, so one that cannot be read is a fault of ours. Without it a save is
+/// refused when there is a file.
+fn stamp_of(origin: &DocumentOrigin) -> Option<DiskStamp> {
+    let stamp = serde_json::from_str(origin.as_str());
+    stamp
+        .inspect_err(|error| {
+            tracing::error!(%error, "the origin of a document is not known");
+        })
+        .ok()
+}
+
 impl Handle {
     pub fn open_document(&self, path: PathBuf) -> Result<OpenedDocument, NoAnswer> {
         // Before the request: an opening whose answer nobody took is closed all the same.
         let copy = OpenCopy {
-            rpc: self.rpc.clone(),
-            ended: self.ended.clone(),
+            line: self.line(),
             id: BufferId::next(),
             path: path.clone(),
         };
@@ -123,10 +233,32 @@ impl Handle {
                 text: content,
                 revision: rev,
                 origin: origin_of(text_from),
+                is_read_only: is_read_only(&copy.path),
                 copy: Box::new(copy),
             }),
             _ => Err(NoAnswer::Unexpected),
         }
+    }
+
+    pub fn reopen_document(
+        &self,
+        path: PathBuf,
+        text: DocumentText,
+        origin: &DocumentOrigin,
+    ) -> Result<Box<dyn DocumentCopy>, NoAnswer> {
+        let copy = OpenCopy {
+            line: self.line(),
+            id: BufferId::next(),
+            path: path.clone(),
+        };
+        self.request(ProxyRequest::ReopenBuffer {
+            buffer_id: copy.id,
+            path,
+            content: text.text,
+            rev: text.revision,
+            on_disk: stamp_of(origin).unwrap_or(DiskStamp::NoFile),
+        })?;
+        Ok(Box::new(copy))
     }
 
     /// `None` when the file is not open.

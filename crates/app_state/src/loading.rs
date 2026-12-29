@@ -1,19 +1,17 @@
 //! The calls of the backend in the background.
 
 use std::error::Error;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use diagnostics::BACKEND;
-use document::Document;
 use domain::{
-    Backend, BackendError, BackendEvent, ErrorKind, Feature, Listing,
-    OpenedDocument, Result, Run, State, Thread, ThreadStatus,
+    Backend, BackendError, BackendEvent, ErrorKind, Feature, Listing, Result, Run,
+    State, Thread, ThreadStatus,
 };
-use gpui_kit::{AppContext, Context, Entity, Task};
+use gpui_kit::{AppContext, Context, Task};
 
-use crate::data::{Data, EditorTab, Loadable, TabKind, View};
+use crate::data::{Data, Loadable, TabKind, View};
 use crate::{AppState, NoticeLevel, update};
 
 /// A slower call is written down as a warning.
@@ -48,7 +46,7 @@ pub enum Slot {
     /// The files the palette found by name.
     FoundFiles,
     Terminals,
-    /// The contents of the selected tab of a file or a diff.
+    /// The contents of the selected tab. A file that is open already stays as it is.
     File,
     Diff,
 }
@@ -150,7 +148,8 @@ impl AppState {
             BackendEvent::FilesChanged { .. } | BackendEvent::GitChanged { .. } => {}
             // They need no redraw of the window, the editor asks for its own.
             BackendEvent::Diagnostics(told) => {
-                if let Some(document) = self.document(&told.cwd, &told.path, cx) {
+                let document = self.document(told.cwd.clone(), told.path.clone());
+                if let Some(document) = document {
                     document.update(cx, |document, cx| {
                         document.take_diagnostics(&told, cx);
                     });
@@ -158,8 +157,13 @@ impl AppState {
                 self.known_diagnostics.keep(told);
             }
             BackendEvent::DocumentOutOfStep { cwd, path } => {
-                if let Some(document) = self.document(&cwd, &path, cx) {
+                if let Some(document) = self.document(cwd, path) {
                     document.update(cx, |document, cx| document.resend(cx));
+                }
+            }
+            BackendEvent::DocumentFileChanged { cwd, path } => {
+                if let Some(document) = self.document(cwd, path) {
+                    document.update(cx, |document, cx| document.read_disk(cx));
                 }
             }
         }
@@ -350,7 +354,7 @@ impl AppState {
         };
         let params = format!("{} {}", tab.cwd.display(), tab.path);
         match tab.kind {
-            TabKind::File => self.load_document(tab, params, cx),
+            TabKind::File => self.open_document(tab, cx),
             TabKind::Diff => self.load_one(
                 Slot::Diff,
                 "diff",
@@ -360,44 +364,6 @@ impl AppState {
                 cx,
             ),
         }
-    }
-
-    fn load_document(
-        &mut self,
-        tab: EditorTab,
-        params: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.data.file = Loadable::Loading;
-        let EditorTab { cwd, path, .. } = tab;
-        let of = (cwd.clone(), path.clone());
-        let done = move |this: &mut Self,
-                         result: Result<OpenedDocument>,
-                         cx: &mut Context<Self>| {
-            let document = result.map(|opened| {
-                let (cwd, path) = of;
-                let backend = this.backend();
-                cx.new(|cx| {
-                    let mut document = Document::new(backend, cwd, path, opened);
-                    this.known_diagnostics.give_to(&mut document, cx);
-                    document
-                })
-            });
-            this.data.file = this.loadable("open_document", document, cx);
-        };
-        let call = move |backend: &dyn Backend| backend.open_document(&cwd, &path);
-        self.load(Slot::File, "open_document", params, false, call, done, cx);
-    }
-
-    /// The open document of the file, if there is one.
-    fn document(
-        &self,
-        cwd: &Path,
-        path: &str,
-        cx: &Context<Self>,
-    ) -> Option<Entity<Document>> {
-        let document = self.data.file.ready()?;
-        document.read(cx).is_of(cwd, path).then(|| document.clone())
     }
 
     /// Starts a call in the background and hands its result back to the main thread. What the

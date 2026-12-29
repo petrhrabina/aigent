@@ -66,7 +66,7 @@ Jak tyhle potíže řeší Zed a co z toho máme my. Zed má licenci GPL: je př
 
 | Otázka | Zed a proč | My |
 | --- | --- | --- |
-| Kdy je soubor neuložený | Porovná verzi textu s verzí při posledním uložení. Příznak by po vrácení všech změn zůstal viset. Soubor jen pro čtení neuložený být nemůže, nový nebo smazaný jen s nějakým textem | Stejně, ale porovná se text: návrat zpět u nás dá textu nové číslo revize. Udělá to `rewrite/document` |
+| Kdy je soubor neuložený | Porovná verzi textu s verzí při posledním uložení. Příznak by po vrácení všech změn zůstal viset. Soubor jen pro čtení neuložený být nemůže, nový nebo smazaný jen s nějakým textem | Stejně, ale porovná se text: návrat zpět u nás dá textu nové číslo revize. |
 | Kdy je konflikt s diskem | Disk má jiný čas než při uložení a zároveň jsou v editoru neuložené úpravy. Smazaný soubor konflikt není | Místo času otisk obsahu (`DocumentOrigin`), proxy ho porovná těsně před zápisem. Čas se změní i bez změny obsahu, třeba přepnutím větve tam a zpět |
 | Soubor se změnil na disku | Bez neuložených úprav se sám načte znovu, s nimi se na něj nesáhne a uživatel se rozhodne | Stejně |
 | Načtení znovu | Na pozadí spočítá rozdíl a použije ho jako obyčejnou úpravu, jen když se text mezitím nezměnil. Zůstane historie i kurzor | Stejně: `replace_ranges`, nikdy `set_value`, ten historii smaže a o změně neřekne |
@@ -76,7 +76,7 @@ Jak tyhle potíže řeší Zed a co z toho máme my. Zed má licenci GPL: je př
 | Jak rozsahy drží na místě | Kotva patří ke vloženému kousku textu, ne k číslu. Kit kotvy pro cizí data nemá | Rozsahy v bajtech posune každá úprava. Text připsaný těsně před nebo za rozsah do něj nepatří, rozsah s celým smazaným textem zanikne |
 | Číslo verze a servery | Pro každý server zvlášť si pamatuje poslední snímky s čísly. Odpověď umístí do snímku, o kterém mluví, a posune ji na dnešní text. Neznámé číslo zahodí | Číslo je jedno pro všechny, protože změny posílá proxy všem ve stejném pořadí. Dokument si pamatuje posledních 500 změn. Neznámé číslo zahodí, novější odpověď je na cestě |
 | Diagnostika z `cargo check` | Mluví o souboru na disku, i když ji pošle server s číslem dnešního textu. Posouvá se od uložené verze | Stejně, podle zdroje `rustc` a `clippy`. Bez toho se s každou zprávou serveru vracela na místo ze začátku |
-| Konce řádků | V paměti má jen `\n`, pamatuje si jeden druh konce pro celý soubor a při uložení tak sjednotí i smíšený | Editor, proxy i disk mají bajty přesně stejné. Kit ani proxy je nemění, převod by byl jen další místo, kde se kopie rozejdou. Enter v kitu ale vždy vloží `\n`: u souboru, který byl celý v CRLF, to má před uložením srovnat `rewrite/document`, smíšený soubor zůstane, jak je |
+| Konce řádků | V paměti má jen `\n`, pamatuje si jeden druh konce pro celý soubor a při uložení tak sjednotí i smíšený | Editor, proxy i disk mají bajty přesně stejné. Kit ani proxy je nemění, převod by byl jen další místo, kde se kopie rozejdou. Enter v kitu ale vždy vloží `\n`: u souboru, který byl celý v CRLF, to srovná uložení, smíšený soubor zůstane, jak je |
 
 ## Přepis na gpui-kit
 
@@ -175,7 +175,6 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
 - **Diagnostika chodí po jednotlivých serverech** (`PublishDiagnostics` nese server). Sloučený seznam míchal zprávy o různých verzích textu.
 - **Pozice v UTF-16 se převádí na dvou místech:** odpovědi v `document` (`offset_at`), úpravy pro servery v `plugin_host` (`document_change.rs`), obojí přes `encoding`. Osamělé `\r` je podle protokolu konec řádku, podle kitu ne. Server proto u takového souboru dostává celý text a diagnostika v něm může být o řádky vedle.
 - **Pluginy běží, ale jazykový server až pro otevřený dokument.** Otevření složky přečte jen popisy nainstalovaných pluginů. Vypínač `set_plugins_disabled` zanikl. Plugin s jazykem spustí jen dokument v tom jazyce. `workspace-contains` se hledá ve složce jen pro pluginy bez jazyka, a jen jednou. Dřív kvůli tomu proxy při startu prošel celou složku.
-- **Otevřený je jen soubor vybrané záložky a editor je dál jen ke čtení**, dokud nejde uložit. Jinak by šlo napsat něco, co se ztratí přepnutím záložky. `rewrite/document` bude držet dokument pro každou záložku a editor odemkne.
 - **`Backend::file_text` nahradilo `open_document`.** Soubor, který nejde přečíst, je chyba. Dřív proxy vrátil prázdný text a uložení by soubor smazalo.
 - **Soubor ve sledované složce nemá vlastní sledování.** macOS při každé změně seznamu zastaví hlášení všech ostatních a vlákno proxy asi na 0,1 s, tolik stálo každé otevření souboru.
 - **Server, který naběhne pozdě, dostane text z katalogu pluginů**, ne z proxy. Dřív se ho ptal proxy a změny, které už čekaly ve frontě, pak dostal dvakrát.
@@ -192,4 +191,18 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
 - **Diagramy a vzorce jsou pluginy `TextView` v crate `thread_view`** a kreslí se na pozadí, diagramy po jednom. Obrázek je pro stejný zdroj a barvy jen jeden. Diagram je do uzavření bloku kód; když nejde nakreslit, zůstane zdroj a pod ním důvod. Vzorec, který nejde vysázet, zůstane jako zdroj. Do vlastního crate půjdou, až je bude číst i fáze 5. Široký diagram se posouvá, zmenšený by nešel číst.
 - **`$5 a pak $10` není vzorec**, i když ho za něj parser kitu má. Platí pravidlo Pandocu: uvnitř nesmí být mezera na kraji a za posledním `$` číslice.
 - **Syntaxe `TextView` pro chat stačí (A.22).** Doplněno: upozornění `> [!NOTE]`, vzorce, Mermaid a neznámé značky (`Vec<String>` kit vynechal). Chybí a chatu nevadí: `details` se nesbalí a je celé vidět, `{#id}` u nadpisu se ukáže jako text, u kódu se neukáže soubor ani zvýrazněné řádky (`rust [src/main.rs] {1}`), číslovaný seznam uvnitř úkolu nemá čísla. Stránky ve fázi 5 je potřebují. Chybí i tlačítko na zkopírování kódu, kit na něj má `code_block_actions`.
-- **Kurzor v poli přestane po 5 s nečinnosti blikat** (`CursorBlink::with_idle_timeout`). Pole pro zprávu má po otevření threadu fokus a kvůli kurzoru se dvakrát za vteřinu kreslilo celé okno.
+- **Kurzor v poli přestane po 10 s nečinnosti blikat** (`CursorBlink::with_idle_timeout`). Pole pro zprávu má po otevření threadu fokus a kvůli kurzoru se dvakrát za vteřinu kreslilo celé okno.
+- **Dokument se drží pro každou záložku od prvního ukázání do jejího zavření.** Na neviditelném nic neběží, jen jeho jazykový server. Zamítnuto: držet jen vybraný, jeho text a historie by se přepnutím ztratily.
+- **Uložení a čtení z disku jdou stejnou frontou jako úpravy** (`DocumentCopy::save`, `read_disk`). Otázka se odešle hned z vlákna UI, na odpověď se čeká na pozadí. Zamítnuto: metoda `Backend` na pozadí, písmeno napsané hned po `cmd-s` by ji předběhlo a uložení by odmítla revize.
+- **Událost o změně souboru nenese text, dokument si ho přečte sám.** Text v události mohl být starší než naše uložení, které ho mezitím přepsalo, a dokument by ho načetl zpátky. Zamítnuto: porovnávat časy.
+- **Co smí uložení přepsat, říká jen původ textu** (`comes_from`). „Nechat moje“ znamená, že text ode dneška pochází z cizího souboru, a další uložení ho přepíše. Když se soubor změní znovu, uložení se zase odmítne. Zamítnuto: příznak „přepiš cokoli“.
+- **Potíž s diskem je pruh nad textem s tlačítky, ne dialog** (Overwrite, Load from Disk, Keep Mine). Odmítnuté uložení k němu přidá oznámení. Pruh nic nezastaví a platí stejně pro jeden soubor i pro dvacet po přepnutí větve.
+- **Smazaný soubor s textem se při zavření ptá, i když v něm nic neuloženého není**, protože jeho text už jinde není. `cmd-alt-s` ho ale sám nevrátí, po přepnutí větve by vyrobil soubory, které v ní nemají být.
+- **Uložení ukončí skládání písmene a uloží ho tak, jak je vidět.** Zamítnuto: uložit bez něj, zavření přes „Save“ by ho ztratilo.
+- **Konce řádků CRLF se srovnají při uložení**, jako jeden krok vrácení. Zamítnuto: u úpravy, každý Enter by měl krok navíc a jeho vrácení by se hned zase opravilo.
+- **Načtení z disku se počítá po řádcích** (crate `similar`, kterou má i kit), takže kurzor mezi dvěma změnami i místo na obrazovce zůstanou. Zamítnuto: jeden rozdíl od první do poslední změny.
+- **Neuložené se hlídá i ve stavu okna.** Workspace, jehož složka zmizí nebo se vrátí, si záložky nechá. Dřív by je nový seznam workspaces zavřel.
+- **Na konec aplikace se ptá i Quit v Docku a odhlášení.** GPUI 0.3 na to nemá místo: jeho delegát aplikace nemá metodu `applicationShouldTerminate:`, a systém proto aplikaci hned ukončí. `app/src/quit.rs` ji do třídy přidá za běhu přes `objc2`, je to 30 řádků s `unsafe`. Až ji GPUI bude mít, zmizí. Zamítnuto: fork GPUI, a nechat to být, byla by to nejběžnější cesta ke ztrátě práce.
+- **Okno se zavře, až doběhne rozdělané uložení**, jinak by konec procesu uťal zápis v půlce.
+- **Záloha neuložených textů není.** Po pádu nebo násilném ukončení je neuložené pryč.
+- **Po zavření palety se focus vrátí tam, kde byl**, třeba do editoru, a klik na záložku ho dá editoru.

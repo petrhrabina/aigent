@@ -3,10 +3,12 @@
 //! The files and diffs are after it.
 
 use app_state::{EditorTab, TabKind, View};
+use document::{DocumentState, Trouble};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
     ActiveTheme, Icon, Selectable, Sizable,
+    badge::Badge,
     button::{Button, ButtonVariants},
     diff::DiffMode,
     h_flex,
@@ -25,6 +27,7 @@ const TAB_WIDTH: Pixels = px(220.);
 impl Workbench {
     pub(crate) fn center(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let state = self.state.read(cx);
+        let theme = cx.theme();
         let page_tab = Tab::new()
             .label(state.title())
             .prefix(Icon::new(page_icon(&state.view)).xsmall().ml_2());
@@ -34,9 +37,27 @@ impl Workbench {
                 TabKind::File => IconName::File,
                 TabKind::Diff => IconName::FileDiff,
             };
+            let icon = Icon::new(icon).xsmall();
+            let file = state.file_of(tab).map(|it| it.state.clone());
+            let file = file.unwrap_or_default();
+            // A dot over the icon: the text is not saved.
+            let prefix = match file.is_unsaved {
+                true => div()
+                    .id(("unsaved", ix))
+                    .test_support()
+                    .child(Badge::new().dot().color(theme.primary).child(icon))
+                    .into_any_element(),
+                false => icon.into_any_element(),
+            };
+            let name = format!("{}{}", tab.name(), disk_mark(&file));
+            let spoken = match file.is_unsaved {
+                true => format!("{name}, not saved"),
+                false => name.clone(),
+            };
             Tab::new()
-                .label(tab.name().to_string())
-                .prefix(Icon::new(icon).xsmall().ml_2())
+                .label(name)
+                .aria_label(spoken)
+                .prefix(div().ml_2().child(prefix))
                 .suffix(
                     Button::new(("close-tab", ix))
                         .ghost()
@@ -51,18 +72,20 @@ impl Workbench {
                         }),
                 )
         });
-        let selecting = self.state.clone();
+        let (selecting, file_view) = (self.state.clone(), self.file.clone());
         let tabs = TabBar::new("center-tabs")
             .w_full()
             .flex_shrink_0()
             .max_width(TAB_WIDTH)
             // The tab of the page is the first, the indexes of the files are greater by one.
             .selected_index(state.tab.map_or(0, |ix| ix + 1))
-            .on_click(move |ix, _, cx| {
+            .on_click(move |ix, window, cx| {
                 selecting.update(cx, |state, cx| match ix.checked_sub(1) {
                     Some(file) => state.select_tab(file, cx),
                     None => state.select_page_tab(cx),
                 });
+                // Who clicks on a file wants to write in it, also when it is selected already.
+                file_view.update(cx, |file, cx| file.focus(window, cx));
             })
             .child(page_tab)
             .children(files);
@@ -167,6 +190,16 @@ impl Workbench {
                         .child(choice("diff-unified", "Unified", DiffMode::Unified)),
                 )
             })
+    }
+}
+
+/// What follows the name of a file: that the disk has something else than the tab.
+fn disk_mark(state: &DocumentState) -> &'static str {
+    match state.trouble {
+        Some(Trouble::Gone) => " (deleted)",
+        Some(Trouble::Changed | Trouble::Unreadable(_)) => " (conflict)",
+        Some(Trouble::Broken(_)) => " (not whole)",
+        None => "",
     }
 }
 

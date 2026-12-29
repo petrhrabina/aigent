@@ -21,8 +21,9 @@ pub use code::{
     TerminalSpan, added_file_patch, find_in_text, parse_taskfile,
 };
 pub use document::{
-    CodeDiagnostic, CopyEnded, DocumentCopy, DocumentEdit, DocumentOrigin,
-    DocumentText, FileDiagnostics, OpenedDocument, Utf16Position,
+    Answer, CodeDiagnostic, CopyEnded, CopyError, DocumentCopy, DocumentEdit,
+    DocumentOrigin, DocumentText, FileDiagnostics, OnDisk, OpenedDocument, Saved,
+    Utf16Position,
 };
 pub use error::{BackendError, ErrorKind, Result};
 pub use event::{BackendEvent, EventSender};

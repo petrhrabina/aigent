@@ -24,6 +24,10 @@ pub enum BackendEvent {
     /// [`crate::Backend::thread`] of `thread` has another answer. It may come as often as Claude says
     /// a word, the window gathers them.
     ThreadChanged { thread: ThreadId },
+    /// Another program has written, removed or brought back the file of an open document. What is
+    /// there says [`crate::DocumentCopy::read_disk`]: an answer in the order of the saves cannot be
+    /// older than one of them, as an event could.
+    DocumentFileChanged { cwd: PathBuf, path: String },
 }
 
 /// The side of the backend: hands each event to all who listen. Copies share the listeners.
