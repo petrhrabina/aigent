@@ -54,9 +54,12 @@ Test otevře celé okno v paměti nad vymyšleným světem z `mock_backend`, kli
 - **Svět začíná vždy stejně** a má schválně rozbité položky (`crates/mock_backend/src/world.rs`), na nich se zkouší, že se chyba ukáže.
 - `gpui-kit` s funkcí `test-support` patří jen do `[dev-dependencies]`.
 - **Klid zkouší `expect_rest`:** nechá doběhnout animace a pauzy, posune čas o deset minut a selže, když se okno mezitím kreslilo nebo si řeklo o snímek. Kreslení počítá `test.draws`.
+- **Rozhovor s libovolnými položkami** dá threadu `MockBackend::give_items`, vzory položek jsou `every_item` a `long_conversation`. Změna se v okně ukáže nejdřív za 30 ms falešného času.
 - **Dialog systému na výběr složky** test zodpoví přes `cx.simulate_path_prompt_response`.
 
-**Vzhled** ukáže `task preview`: nakreslí do `target/preview` 28 stránek nad vymyšleným světem a 5 (`real-*`) nad skutečnou dočasnou složkou, okno neotevře. Obrázky se zatím s ničím neporovnávají, prohlédni si je.
+**Vzhled** ukáže `task preview`: nakreslí do `target/preview` 30 stránek nad vymyšleným světem a 5 (`real-*`) nad skutečnou dočasnou složkou, okno neotevře. Obrázky se zatím s ničím neporovnávají, prohlédni si je.
+
+**Rychlost** dlouhého rozhovoru změří `cargo run --profile fastdev -p workbench --example transcript [-- počet položek]`: otevření, snímek, posun a krok streamu. Kreslí celé okno skutečným písmem, bez okna na obrazovce a bez práce grafické karty. Není to test, čísla závisí na tom, co počítač zrovna dělá.
 
 ### Okno nad skutečným backendem
 
