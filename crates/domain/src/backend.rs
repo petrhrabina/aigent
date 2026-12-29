@@ -1,0 +1,216 @@
+//! The interface that all the data are behind. TS: `interface Backend`.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use crate::{
+    BackendError, ChatOptions, ContextPage, Diagnostic, ErrorKind, FileEntry,
+    FileMatches, GitStatus, Page, PageScope, Profile, ProfileId, Project, ProjectId,
+    Result, Run, RunId, SearchQuery, TaskInfo, Terminal, TerminalId, Thread,
+    ThreadDetail, ThreadId, Workflow, WorkflowId, Workspace, WorkspaceId, Worktree,
+    WorktreeId,
+};
+
+/// A list and what failed while it was read. So one folder that cannot be read does not hide the
+/// rest, and is not lost either.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listing<T> {
+    pub items: Vec<T>,
+    pub problems: Vec<BackendError>,
+}
+
+impl<T> Default for Listing<T> {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            problems: Vec::new(),
+        }
+    }
+}
+
+impl<T> From<Vec<T>> for Listing<T> {
+    fn from(items: Vec<T>) -> Self {
+        Self {
+            items,
+            problems: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct NewProject {
+    pub workspace: WorkspaceId,
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct NewThread {
+    pub workspace: WorkspaceId,
+    pub profile: ProfileId,
+}
+
+#[derive(Clone, Debug)]
+pub struct NewRun {
+    pub workflow: WorkflowId,
+    pub project: ProjectId,
+    pub worktree: Option<WorktreeId>,
+}
+
+/// The methods can take long, so they are called in the background.
+pub trait Backend: Send + Sync {
+    /// The name for the log.
+    fn name(&self) -> &'static str;
+
+    fn workspaces(&self) -> Result<Listing<Workspace>>;
+    fn profiles(&self) -> Result<Listing<Profile>>;
+
+    /// The archived ones too.
+    fn projects(&self, workspace: &WorkspaceId) -> Result<Listing<Project>>;
+    fn create_project(&self, project: &NewProject) -> Result<Project>;
+    fn rename_project(&self, project: &ProjectId, name: &str) -> Result<()>;
+    fn set_project_archived(
+        &self,
+        project: &ProjectId,
+        is_archived: bool,
+    ) -> Result<()>;
+
+    /// The worktrees of all projects.
+    fn worktrees(&self, workspace: &WorkspaceId) -> Result<Listing<Worktree>>;
+    fn add_worktree(&self, project: &ProjectId, branch: &str) -> Result<Worktree>;
+    /// The threads of a removed worktree stay with the project.
+    fn remove_worktree(&self, worktree: &WorktreeId) -> Result<()>;
+
+    /// The archived ones too, the last used first.
+    fn threads(
+        &self,
+        workspace: &WorkspaceId,
+        profile: &ProfileId,
+    ) -> Result<Listing<Thread>>;
+    fn thread(&self, thread: &ThreadId) -> Result<ThreadDetail>;
+    /// A new thread in the main folder of the workspace. It cannot be made directly elsewhere.
+    fn create_thread(&self, thread: &NewThread) -> Result<Thread>;
+    /// The main thread of a worktree. Makes it when there is none under this profile.
+    fn worktree_thread(
+        &self,
+        worktree: &WorktreeId,
+        profile: &ProfileId,
+    ) -> Result<Thread>;
+    fn set_thread_archived(
+        &self,
+        thread: &ThreadId,
+        is_archived: bool,
+    ) -> Result<()>;
+    fn assign_thread(
+        &self,
+        thread: &ThreadId,
+        project: Option<&ProjectId>,
+    ) -> Result<()>;
+
+    /// Sends a message. Puts it into the queue when Claude is answering just now.
+    fn send_message(&self, thread: &ThreadId, text: &str) -> Result<()>;
+    /// Stops the answer. The queue stays and goes on only after the next message.
+    fn stop_thread(&self, thread: &ThreadId) -> Result<()>;
+    fn answer_permission(&self, thread: &ThreadId, is_allowed: bool) -> Result<()>;
+    fn set_chat_options(
+        &self,
+        thread: &ThreadId,
+        options: ChatOptions,
+    ) -> Result<()>;
+    /// Takes a message out of the queue and returns its text for editing.
+    fn take_queued(&self, thread: &ThreadId, index: usize) -> Result<String>;
+
+    /// The contents of one folder, the root has an empty id.
+    fn pages(&self, scope: &PageScope, folder: &str) -> Result<Listing<Page>>;
+    fn search_pages(&self, scope: &PageScope, query: &str) -> Result<Listing<Page>>;
+    /// The text of a document in Markdown.
+    fn page(&self, scope: &PageScope, id: &str) -> Result<String>;
+
+    fn workflows(&self, workspace: &WorkspaceId) -> Result<Listing<Arc<Workflow>>>;
+    /// The runs of all projects, the newest first, the archived ones too.
+    fn runs(&self, workspace: &WorkspaceId) -> Result<Listing<Run>>;
+    fn start_run(&self, run: &NewRun) -> Result<RunId>;
+    fn stop_run(&self, run: &RunId) -> Result<()>;
+    fn archive_run(&self, run: &RunId) -> Result<()>;
+
+    /// The contents of one folder, `folder` is the path from `cwd`.
+    fn files(&self, cwd: &Path, folder: &str) -> Result<Listing<FileEntry>>;
+    fn search_files(&self, cwd: &Path, query: &str) -> Result<Listing<FileEntry>>;
+    fn file_text(&self, cwd: &Path, path: &str) -> Result<String>;
+    /// Searches in the contents of files.
+    fn search_text(
+        &self,
+        cwd: &Path,
+        query: &SearchQuery,
+    ) -> Result<Listing<FileMatches>>;
+
+    /// The branch and the files that differ from the last commit.
+    fn git_status(&self, cwd: &Path) -> Result<GitStatus>;
+    /// The patch of one file against the last commit, with the whole file as its context.
+    fn diff(&self, cwd: &Path, path: &str) -> Result<String>;
+    fn set_staged(&self, cwd: &Path, path: &str, is_staged: bool) -> Result<()>;
+    /// Commits what is `staged`.
+    fn commit(&self, cwd: &Path, message: &str) -> Result<()>;
+
+    /// The tasks of `Taskfile.yml` in the folder.
+    fn tasks(&self, cwd: &Path) -> Result<Listing<TaskInfo>>;
+    /// The errors and warnings in the code from the language servers.
+    fn diagnostics(&self, cwd: &Path) -> Result<Listing<Diagnostic>>;
+
+    fn terminals(&self, workspace: &WorkspaceId) -> Result<Listing<Terminal>>;
+    /// A new terminal in the folder. With `task` it runs that task at once.
+    fn open_terminal(
+        &self,
+        workspace: &WorkspaceId,
+        cwd: &Path,
+        task: Option<&str>,
+    ) -> Result<TerminalId>;
+    fn close_terminal(&self, terminal: &TerminalId) -> Result<()>;
+    /// Sends a line the user has typed to the terminal.
+    fn write_terminal(&self, terminal: &TerminalId, line: &str) -> Result<()>;
+
+    /// What an agent working on a project gets: the documentation of the workspace and then of the
+    /// project.
+    fn agent_context(
+        &self,
+        workspace: &WorkspaceId,
+        project: &ProjectId,
+    ) -> Result<Listing<ContextPage>> {
+        let mut context = Listing::default();
+        for scope in [
+            PageScope::Workspace(workspace.clone()),
+            PageScope::Project(project.clone()),
+        ] {
+            let mut folders = vec![String::new()];
+            while let Some(folder) = folders.pop() {
+                let pages = match self.pages(&scope, &folder) {
+                    Ok(pages) => pages,
+                    // A subfolder that cannot be read must not hide the rest of the context.
+                    Err(error)
+                        if error.kind != ErrorKind::NotFound
+                            && !folder.is_empty() =>
+                    {
+                        context.problems.push(error);
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
+                context.problems.extend(pages.problems);
+                let mut inner = Vec::new();
+                for page in pages.items {
+                    if page.is_folder {
+                        inner.push(page.id);
+                    } else {
+                        context.items.push(ContextPage {
+                            scope: scope.clone(),
+                            page,
+                        });
+                    }
+                }
+                // The stack is taken from its end, reversing keeps the order of the tree.
+                folders.extend(inner.into_iter().rev());
+            }
+        }
+        Ok(context)
+    }
+}

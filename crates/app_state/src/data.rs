@@ -1,0 +1,430 @@
+//! The data of the application and questions about them.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use domain::{
+    BackendError, ContextPage, Diagnostic, FileEntry, FileMatches, GitStatus,
+    PageScope, Place, Profile, Project, ProjectId, Run, RunId, SearchQuery,
+    Severity, State, TaskInfo, Terminal, TerminalId, Thread, ThreadDetail, ThreadId,
+    ThreadStatus, Workflow, WorkflowId, Workspace, Worktree, WorktreeId,
+    main_thread, place,
+};
+use serde_json::{Value, json};
+
+/// Data that are loaded in the background. TS: `{ status: "loading" } | { status: "ready", value: T
+/// } | { status: "failed", error }`.
+#[derive(Clone, Debug, Default)]
+pub enum Loadable<T> {
+    #[default]
+    Loading,
+    Ready(T),
+    Failed(BackendError),
+}
+
+impl<T> Loadable<T> {
+    pub fn ready(&self) -> Option<&T> {
+        match self {
+            Self::Ready(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    pub fn error(&self) -> Option<&BackendError> {
+        match self {
+            Self::Failed(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl<T: Clone> Loadable<Vec<T>> {
+    /// Only the items that meet the condition.
+    pub fn filtered(&self, is_kept: impl Fn(&T) -> bool) -> Self {
+        match self {
+            Self::Loading => Self::Loading,
+            Self::Failed(error) => Self::Failed(error.clone()),
+            Self::Ready(items) => {
+                Self::Ready(items.iter().filter(|it| is_kept(it)).cloned().collect())
+            }
+        }
+    }
+}
+
+impl<T> Loadable<Vec<T>> {
+    /// The loaded items, or nothing. A failure has to be shown on its own.
+    pub fn items(&self) -> &[T] {
+        self.ready().map_or(&[], Vec::as_slice)
+    }
+
+    fn summary(&self) -> Value {
+        match self {
+            Self::Loading => json!("loading"),
+            Self::Ready(items) => json!(items.len()),
+            Self::Failed(error) => {
+                json!({ "failed": error.message, "causes": error.causes() })
+            }
+        }
+    }
+}
+
+impl<T> Loadable<T> {
+    fn status(&self) -> Value {
+        match self {
+            Self::Loading => json!("loading"),
+            Self::Ready(_) => json!("ready"),
+            Self::Failed(error) => {
+                json!({ "failed": error.message, "causes": error.causes() })
+            }
+        }
+    }
+}
+
+/// What the tab of the page in the center shows. Files and diffs have tabs next to it, a thread is
+/// in the panel on the right.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum View {
+    #[default]
+    Overview,
+    /// The project the user has entered.
+    Project,
+    Page {
+        scope: PageScope,
+        id: String,
+        title: String,
+    },
+    Workflow(WorkflowId),
+    Problems,
+}
+
+/// What the sidebar shows between its header and its footer.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Panel {
+    #[default]
+    Main,
+    FileExplorer,
+    /// Search in the contents of files.
+    Search,
+    /// The changes in git and the commit.
+    Changes,
+    Pages,
+    Workflows,
+    Project,
+    ProjectPages,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabKind {
+    File,
+    /// The difference of a file from the last commit.
+    Diff,
+}
+
+/// The tab of a file or of a diff. It carries its folder, so files of different worktrees can be
+/// next to each other.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EditorTab {
+    pub cwd: PathBuf,
+    /// The path from `cwd`.
+    pub path: String,
+    pub kind: TabKind,
+}
+
+impl EditorTab {
+    pub fn name(&self) -> &str {
+        self.path.rsplit('/').next().unwrap_or(&self.path)
+    }
+}
+
+/// A place the arrows back and forward can return to.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Location {
+    pub project: Option<ProjectId>,
+    pub view: View,
+}
+
+#[derive(Default)]
+pub struct Data {
+    pub workspaces: Loadable<Vec<Workspace>>,
+    pub profiles: Loadable<Vec<Profile>>,
+    pub projects: Loadable<Vec<Project>>,
+    pub worktrees: Loadable<Vec<Worktree>>,
+    pub threads: Loadable<Vec<Thread>>,
+    pub workflows: Loadable<Vec<Arc<Workflow>>>,
+    pub runs: Loadable<Vec<Run>>,
+
+    /// The selected workspace. `None` until they are loaded or when there is none.
+    pub workspace: Option<Workspace>,
+    pub profile: Option<Profile>,
+    /// The project the user has entered.
+    pub project: Option<ProjectId>,
+    pub view: View,
+    pub panel: Panel,
+    pub is_sidebar_collapsed: bool,
+    /// The bottom panel with the terminals.
+    pub is_bottom_open: bool,
+    /// The way the user came here, and where they returned from.
+    pub back: Vec<Location>,
+    pub forward: Vec<Location>,
+    pub(crate) location: Location,
+
+    /// The thread selected for the panel on the right. It stays selected when the panel is closed.
+    pub selected_thread: Option<ThreadId>,
+    pub is_thread_open: bool,
+    /// The contents of the selected thread.
+    pub thread: Loadable<ThreadDetail>,
+    /// The threads that finished while the user was not looking at them. Opening one removes the
+    /// mark.
+    pub unseen: HashSet<ThreadId>,
+
+    /// The contents of the open page.
+    pub page: Loadable<String>,
+    pub context: Loadable<Vec<ContextPage>>,
+
+    /// The worktree that the Explorer, search, git, tasks and new terminals work over. `None` is
+    /// the main folder of the workspace.
+    pub root: Option<WorktreeId>,
+    pub git: Loadable<GitStatus>,
+    pub tasks: Loadable<Vec<TaskInfo>>,
+    /// The errors and warnings in the code. The problems of the application itself are in
+    /// `diagnostics()`.
+    pub code_problems: Loadable<Vec<Diagnostic>>,
+    pub search_query: SearchQuery,
+    pub search: Loadable<Vec<FileMatches>>,
+    pub terminals: Loadable<Vec<Terminal>>,
+    pub terminal: Option<TerminalId>,
+
+    /// The tabs of files and diffs, and the index of the selected one. `None` is the tab of the
+    /// page.
+    pub tabs: Vec<EditorTab>,
+    pub tab: Option<usize>,
+    /// The contents of the selected tab: the text of a file, or a patch.
+    pub file: Loadable<String>,
+    pub diff: Loadable<String>,
+    /// The line the editor is to jump to once the file is loaded, from one.
+    pub reveal: Option<usize>,
+    /// What the palette searches for in the names of files, and what it found.
+    pub file_query: String,
+    pub found_files: Loadable<Vec<FileEntry>>,
+
+    /// What the next run of a workflow will work over.
+    pub run_project: Option<ProjectId>,
+    pub run_worktree: Option<WorktreeId>,
+    /// The run that is open on the page of the workflow.
+    pub run: Option<RunId>,
+}
+
+impl Data {
+    /// The title of the open page, it is on its tab.
+    pub fn title(&self) -> String {
+        match &self.view {
+            View::Overview => "Overview".into(),
+            View::Project => self
+                .current_project()
+                .map_or_else(|| "Project".into(), |project| project.name.clone()),
+            View::Page { title, .. } => title.clone(),
+            View::Workflow(id) => self
+                .find_workflow(id)
+                .map_or_else(|| "Workflow".into(), |workflow| workflow.name.clone()),
+            View::Problems => "Problems".into(),
+        }
+    }
+
+    /// The folder the tools work over: the selected worktree, or else the main folder.
+    pub fn cwd(&self) -> Option<PathBuf> {
+        let worktree = self.root.as_ref().and_then(|id| self.find_worktree(id));
+        match worktree {
+            Some(worktree) => Some(worktree.cwd.clone()),
+            None => self.workspace.as_ref().map(|it| it.cwd.clone()),
+        }
+    }
+
+    pub fn active_tab(&self) -> Option<&EditorTab> {
+        self.tabs.get(self.tab?)
+    }
+
+    pub fn active_terminal(&self) -> Option<&Terminal> {
+        let id = self.terminal.as_ref()?;
+        self.terminals.items().iter().find(|it| it.id == *id)
+    }
+
+    /// How many errors and how many warnings the code has.
+    pub fn code_problem_counts(&self) -> (usize, usize) {
+        let problems = self.code_problems.items();
+        let errors = problems.iter().filter(|it| it.severity == Severity::Error);
+        let errors = errors.count();
+        (errors, problems.len() - errors)
+    }
+
+    pub fn current_project(&self) -> Option<&Project> {
+        self.find_project(self.project.as_ref()?)
+    }
+
+    pub fn find_project(&self, id: &ProjectId) -> Option<&Project> {
+        self.projects.items().iter().find(|it| it.id == *id)
+    }
+
+    pub fn find_worktree(&self, id: &WorktreeId) -> Option<&Worktree> {
+        self.worktrees.items().iter().find(|it| it.id == *id)
+    }
+
+    pub fn find_thread(&self, id: &ThreadId) -> Option<&Thread> {
+        self.threads.items().iter().find(|it| it.id == *id)
+    }
+
+    pub fn find_workflow(&self, id: &WorkflowId) -> Option<&Arc<Workflow>> {
+        self.workflows.items().iter().find(|it| it.id == *id)
+    }
+
+    pub fn find_run(&self, id: &RunId) -> Option<&Run> {
+        self.runs.items().iter().find(|it| it.id == *id)
+    }
+
+    pub fn worktrees_of(&self, project: &ProjectId) -> Vec<&Worktree> {
+        let worktrees = self.worktrees.items().iter();
+        worktrees.filter(|it| it.project == *project).collect()
+    }
+
+    pub fn runs_of(&self, project: &ProjectId) -> Vec<&Run> {
+        let runs = self.runs.items().iter();
+        runs.filter(|it| it.project == *project).collect()
+    }
+
+    /// The threads and their places. Without the worktrees a place would be wrong, so it waits for
+    /// both.
+    pub fn placed_threads(&self) -> Loadable<Vec<(&Thread, Place)>> {
+        match (&self.threads, &self.worktrees) {
+            (Loadable::Failed(error), _) | (_, Loadable::Failed(error)) => {
+                Loadable::Failed(error.clone())
+            }
+            (Loadable::Ready(threads), Loadable::Ready(worktrees)) => {
+                Loadable::Ready(
+                    threads
+                        .iter()
+                        .map(|thread| (thread, place(thread, worktrees)))
+                        .collect(),
+                )
+            }
+            _ => Loadable::Loading,
+        }
+    }
+
+    /// The threads of a project that are not archived, those outside of its worktrees too.
+    pub fn threads_of(&self, project: &ProjectId) -> Vec<(&Thread, Place)> {
+        let Loadable::Ready(threads) = self.placed_threads() else {
+            return Vec::new();
+        };
+        threads
+            .into_iter()
+            .filter(|(thread, place)| {
+                !thread.archived && place.project() == Some(project)
+            })
+            .collect()
+    }
+
+    /// The thread that is seen in the panel.
+    pub fn shown_thread(&self) -> Option<&ThreadId> {
+        self.selected_thread
+            .as_ref()
+            .filter(|_| self.is_thread_open)
+    }
+
+    /// The tabs of the status bar: the threads of the whole workspace that are not archived, the
+    /// oldest first. The order is that of their creation, a message does not move the tab of its
+    /// thread.
+    pub fn thread_tabs(&self) -> Vec<&Thread> {
+        let threads = self.threads.items().iter();
+        let mut tabs: Vec<_> = threads.filter(|it| !it.archived).collect();
+        tabs.sort_by(|a, b| (a.created, &a.id).cmp(&(b.created, &b.id)));
+        tabs
+    }
+
+    /// The project a thread belongs to: by the folder, or else by the link.
+    pub fn project_of(&self, thread: &Thread) -> Option<&Project> {
+        let place = place(thread, self.worktrees.items());
+        self.find_project(place.project()?)
+    }
+
+    /// The main thread of a worktree under the selected profile.
+    pub fn main_thread_of(&self, worktree: &Worktree) -> Option<&Thread> {
+        main_thread(worktree, self.threads.items())
+    }
+
+    /// The worktree whose main thread this is.
+    pub fn worktree_of(&self, thread: &ThreadId) -> Option<&Worktree> {
+        self.worktrees.items().iter().find(|worktree| {
+            self.main_thread_of(worktree)
+                .is_some_and(|main| main.id == *thread)
+        })
+    }
+
+    /// The threads of a project that are not archived and are the main one of no worktree: moved to
+    /// the project, from removed worktrees, and older ones from the disk.
+    pub fn other_threads_of(&self, project: &ProjectId) -> Vec<(&Thread, Place)> {
+        let mut threads = self.threads_of(project);
+        threads.retain(|(thread, _)| self.worktree_of(&thread.id).is_none());
+        threads
+    }
+
+    /// How many threads of a project wait for the user.
+    pub fn waiting_in(&self, project: &ProjectId) -> usize {
+        self.threads_of(project)
+            .iter()
+            .filter(|(thread, _)| thread.status == ThreadStatus::Waiting)
+            .count()
+    }
+
+    pub fn running_run(&self) -> Option<&Run> {
+        let mut runs = self.runs.items().iter();
+        runs.find(|run| run.state == State::Running)
+    }
+
+    /// What is added to a problem. Without the texts of documents and messages, those would flood
+    /// the journal.
+    pub fn snapshot(&self) -> Value {
+        json!({
+            "workspace": self.workspace.as_ref().map(|it| it.id.as_str()),
+            "profile": self.profile.as_ref().map(|it| it.id.as_str()),
+            "project": self.project.as_ref().map(ProjectId::as_str),
+            "view": format!("{:?}", self.view),
+            "panel": format!("{:?}", self.panel),
+            "sidebar_collapsed": self.is_sidebar_collapsed,
+            "bottom_open": self.is_bottom_open,
+            "thread": self.selected_thread.as_ref().map(ThreadId::as_str),
+            "thread_open": self.is_thread_open,
+            "unseen": self.unseen.len(),
+            "root": self.root.as_ref().map(WorktreeId::as_str),
+            "tabs": self.tabs.iter().map(|it| format!("{:?} {}", it.kind, it.path)).collect::<Vec<_>>(),
+            "tab": self.tab,
+            "terminal": self.terminal.as_ref().map(TerminalId::as_str),
+            "search": self.search_query.text,
+            "history": [self.back.len(), self.forward.len()],
+            "run": self.run.as_ref().map(RunId::as_str),
+            "run_project": self.run_project.as_ref().map(ProjectId::as_str),
+            "run_worktree": self.run_worktree.as_ref().map(WorktreeId::as_str),
+            "loaded": {
+                "workspaces": self.workspaces.summary(),
+                "profiles": self.profiles.summary(),
+                "projects": self.projects.summary(),
+                "worktrees": self.worktrees.summary(),
+                "threads": self.threads.summary(),
+                "workflows": self.workflows.summary(),
+                "runs": self.runs.summary(),
+                "terminals": self.terminals.summary(),
+                "tasks": self.tasks.summary(),
+                "code_problems": self.code_problems.summary(),
+                "search": self.search.summary(),
+                "found_files": self.found_files.summary(),
+                "git": self.git.status(),
+            },
+            "opened": {
+                "thread": self.thread.status(),
+                "page": self.page.status(),
+                "file": self.file.status(),
+                "diff": self.diff.status(),
+                "context": self.context.status(),
+            },
+        })
+    }
+}

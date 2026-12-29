@@ -1,0 +1,307 @@
+//! The status bar: on the left the switch of the bottom panel, the branch and the errors, in the
+//! middle the tabs of threads and the button of a new one, on the right the cursor and the language
+//! of the open file.
+
+use app_state::{AppState, Slot, TabKind};
+use domain::{Thread, ThreadStatus};
+use file_view::FileStatus;
+use gpui_kit::assets::IconName;
+use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::component::{
+    ActiveTheme, Icon, Selectable, Sizable,
+    button::{Button, ButtonVariants},
+    h_flex,
+    menu::{DropdownMenu, PopupMenuItem},
+    spinner::Spinner,
+    status_bar::StatusBar,
+    tooltip::Tooltip,
+    v_flex,
+};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+
+use crate::Workbench;
+use crate::actions::{NewThread, ShowProblems, ToggleBottom};
+
+/// The height of the bar. The tabs of threads take all of it, so that the mark of the state lies on
+/// the bottom edge.
+const HEIGHT: Pixels = px(28.);
+const TAB_HEIGHT: Pixels = px(27.);
+
+/// A longer name of a thread is cut on the tab, the tooltip has it whole.
+const TAB_WIDTH: Pixels = px(190.);
+
+/// How thick the mark of the state on the bottom edge of a tab is.
+const MARK: Pixels = px(2.);
+
+impl Workbench {
+    pub(crate) fn status_bar(
+        &self,
+        file: Option<FileStatus>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let data = self.state.read(cx);
+        let bottom = Button::new("toggle-bottom")
+            .ghost()
+            .xsmall()
+            .icon(IconName::PanelBottom)
+            .selected(data.is_bottom_open)
+            .tooltip("Terminal")
+            .on_click(|_, window, cx| {
+                window.dispatch_action(Box::new(ToggleBottom), cx)
+            });
+
+        StatusBar::new()
+            .h(HEIGHT)
+            .py_0()
+            .left(bottom)
+            .left(root_menu(&self.state, cx))
+            .left(problems(&self.state, cx))
+            .child(self.thread_tabs(cx))
+            .map(|bar| match (file, data.active_tab().map(|tab| tab.kind)) {
+                (Some(file), Some(TabKind::File)) => bar
+                    .right(format!("Ln {}, Col {}", file.line, file.column))
+                    .right("LF")
+                    .right(file.language),
+                (_, Some(TabKind::Diff)) => bar.right("Diff vs. HEAD"),
+                // A page has neither a cursor nor a language.
+                _ => bar,
+            })
+    }
+
+    /// A tab for each thread of the workspace that is not archived, and after them the button of a
+    /// new one. When they do not fit, the bar scrolls and `Workbench` shows the open one in it.
+    fn thread_tabs(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let data = self.state.read(cx);
+        let theme = cx.theme();
+        let tabs = data.thread_tabs().into_iter().map(|thread| {
+            let project = data.project_of(thread).map(|it| it.name.clone());
+            let is_shown = data.shown_thread() == Some(&thread.id);
+            let is_unseen = data.unseen.contains(&thread.id);
+            thread_tab(thread, project, is_shown, is_unseen, &self.state, cx)
+        });
+        let retrying = self.state.clone();
+        let failed = data.threads.error().map(|error| {
+            h_flex()
+                .id("retry-threads")
+                .test_support()
+                .flex_shrink_0()
+                .gap_1()
+                .px_2()
+                .cursor_pointer()
+                .text_color(theme.danger)
+                .child(Icon::new(IconName::TriangleAlert).xsmall())
+                .child(format!("{}, click to retry", error.message))
+                .on_click(move |_, _, cx| {
+                    retrying.update(cx, |state, cx| state.retry(Slot::Threads, cx));
+                })
+        });
+
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .h(TAB_HEIGHT)
+            .child(
+                // The line on the left is on the wrapper. On the scrolled bar it would shift by its
+                // width the tab that the bar is to show whole.
+                h_flex()
+                    .h_full()
+                    .min_w_0()
+                    .border_l_1()
+                    .border_color(theme.border)
+                    .child(
+                        h_flex()
+                            .id("thread-tabs")
+                            .test_support()
+                            .h_full()
+                            .min_w_0()
+                            .overflow_x_scroll()
+                            .track_scroll(&self.thread_scroll)
+                            .children(tabs),
+                    ),
+            )
+            .children(failed)
+            .child(
+                Button::new("new-thread")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Plus)
+                    .tooltip("New thread")
+                    .mx_1()
+                    .flex_shrink_0()
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(NewThread), cx)
+                    }),
+            )
+    }
+}
+
+/// The tab of a thread. Its state is seen without reading: a spinner at work, on the bottom edge
+/// yellow waits for the user, red is an error and faint green "finished while you were not
+/// looking".
+fn thread_tab(
+    thread: &Thread,
+    project: Option<String>,
+    is_shown: bool,
+    is_unseen: bool,
+    state: &Entity<AppState>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let theme = cx.theme();
+    let mark = match thread.status {
+        ThreadStatus::Waiting => Some(theme.warning),
+        ThreadStatus::Failed => Some(theme.danger),
+        ThreadStatus::Idle if is_unseen => Some(theme.success.opacity(0.45)),
+        ThreadStatus::Idle | ThreadStatus::Working => None,
+    };
+    let is_working = thread.status == ThreadStatus::Working;
+    // A thread that works or asks has to be stopped or answered first.
+    let can_archive =
+        !matches!(thread.status, ThreadStatus::Working | ThreadStatus::Waiting);
+    let title = SharedString::from(thread.title.clone());
+    let (tip_title, tip_project) = (title.clone(), project.map(SharedString::from));
+    let (opening, opened) = (state.clone(), thread.id.clone());
+    let (archiving, archived) = (state.clone(), thread.id.clone());
+
+    h_flex()
+        .id(SharedString::from(format!("thread-tab-{}", thread.id)))
+        .test_support()
+        .relative()
+        .flex_shrink_0()
+        .h_full()
+        .max_w(TAB_WIDTH)
+        .gap_1p5()
+        .pl_2()
+        .pr_1()
+        .border_r_1()
+        .border_color(theme.border)
+        .cursor_pointer()
+        .hover(|this| this.bg(theme.secondary_hover))
+        .when(is_shown, |this| {
+            this.bg(theme.background).text_color(theme.foreground)
+        })
+        .when(is_working, |this| {
+            this.child(div().flex_shrink_0().child(Spinner::new().xsmall()))
+        })
+        .child(div().min_w_0().truncate().child(title))
+        .map(|this| match can_archive {
+            true => this.child(
+                Button::new(SharedString::from(format!(
+                    "archive-tab-{}",
+                    thread.id
+                )))
+                .ghost()
+                .xsmall()
+                .icon(IconName::Archive)
+                .tooltip("Archive")
+                .flex_shrink_0()
+                .on_click(move |_, _, cx| {
+                    // A click would open the thread as well.
+                    cx.stop_propagation();
+                    archiving.update(cx, |state, cx| {
+                        state.set_thread_archived(archived.clone(), true, cx);
+                    });
+                }),
+            ),
+            // Without the button the name has the same margin on the right as on the left.
+            false => this.pr_2(),
+        })
+        .children(mark.map(|color| {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(MARK)
+                .bg(color)
+        }))
+        .tooltip(move |window, cx| {
+            let (title, project) = (tip_title.clone(), tip_project.clone());
+            Tooltip::element(move |_, cx| {
+                v_flex().child(title.clone()).children(project.clone().map(
+                    |project| {
+                        div().text_color(cx.theme().muted_foreground).child(project)
+                    },
+                ))
+            })
+            .build(window, cx)
+        })
+        .on_click(move |_, _, cx| {
+            opening.update(cx, |state, cx| state.toggle_thread(opened.clone(), cx));
+        })
+}
+
+/// The branch of the folder the tools work over. The menu switches to another worktree.
+fn root_menu(state: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
+    let data = state.read(cx);
+    let branch = data.git.ready().map(|git| git.branch.clone());
+    let selected = data.root.clone();
+    let worktrees: Vec<_> = data
+        .worktrees
+        .items()
+        .iter()
+        .filter(|it| !it.missing)
+        .map(|it| (it.id.clone(), it.name.clone()))
+        .collect();
+    let entity = state.clone();
+
+    Button::new("root")
+        .ghost()
+        .xsmall()
+        .icon(IconName::GitBranch)
+        .label(branch.unwrap_or_else(|| "…".to_string()))
+        .tooltip("Folder of the explorer, search, changes and terminals")
+        .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
+            let main = entity.clone();
+            let menu = menu.scrollable(true).item(
+                PopupMenuItem::new("Main folder")
+                    .checked(selected.is_none())
+                    .on_click(move |_, _, cx| {
+                        main.update(cx, |state, cx| state.select_root(None, cx))
+                    }),
+            );
+            worktrees.iter().fold(menu, |menu, (id, name)| {
+                let (state, clicked) = (entity.clone(), id.clone());
+                menu.item(
+                    PopupMenuItem::new(name.clone())
+                        .checked(selected.as_ref() == Some(id))
+                        .on_click(move |_, _, cx| {
+                            state.update(cx, |state, cx| {
+                                state.select_root(Some(clicked.clone()), cx);
+                            });
+                        }),
+                )
+            })
+        })
+}
+
+/// The errors and warnings in the code, and with them the problems of the application itself. All
+/// of it opens Problems.
+fn problems(state: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
+    let data = state.read(cx);
+    let theme = cx.theme();
+    let (errors, warnings) = data.code_problem_counts();
+    let of_app = data.diagnostics().problems().len();
+    let count = |icon: IconName, count: usize, color: Hsla| {
+        h_flex()
+            .gap_1()
+            .when(count > 0, |this| this.text_color(color))
+            .child(Icon::new(icon).xsmall())
+            .child(count.to_string())
+    };
+
+    h_flex()
+        .id("problems")
+        .test_support()
+        .gap_2()
+        .px_1()
+        .rounded(theme.radius)
+        .cursor_pointer()
+        .hover(|this| this.bg(theme.secondary_hover))
+        .child(count(IconName::CircleX, errors, theme.danger))
+        .child(count(IconName::TriangleAlert, warnings, theme.warning))
+        .when(of_app > 0, |this| {
+            this.child(count(IconName::Bug, of_app, theme.danger))
+        })
+        .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowProblems), cx))
+}

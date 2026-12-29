@@ -1,7 +1,4 @@
 # What `cargo xtask lint` found when a rule was added. Only gets shorter.
-module-cycle language language
-module-cycle language syntax
-module-cycle language syntax::highlight
 module-cycle plugin_host lsp
 module-cycle plugin_host psp
 module-cycle plugin_host wasi

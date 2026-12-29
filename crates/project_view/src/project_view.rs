@@ -1,0 +1,563 @@
+//! The page of a project: worktrees, threads, runs and what an agent gets.
+
+use app_state::{AppState, Loadable, Slot};
+use domain::{PageScope, Place, Project, Worktree};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Icon, IconName, Sizable, StyledExt,
+    button::{Button, ButtonVariants},
+    h_flex,
+    menu::{DropdownMenu, PopupMenuItem},
+    tag::Tag,
+    v_flex,
+};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use ui::{
+    Field, ago, confirm, failed, loading, message, open_form, row, run_status,
+    section, thread_icon,
+};
+
+/// How many documents of the context are listed, the rest is only counted.
+const SHOWN_PAGES: usize = 12;
+
+pub struct ProjectView {
+    state: Entity<AppState>,
+}
+
+/// The form of a new project, the sidebar opens it too.
+pub fn new_project(state: Entity<AppState>, window: &mut Window, cx: &mut App) {
+    let fields = vec![
+        Field {
+            label: "Name",
+            placeholder: "Invoice export",
+            value: String::new(),
+        },
+        Field {
+            label: "Description",
+            placeholder: "What the project is about",
+            value: String::new(),
+        },
+    ];
+    state.read(cx).note("open form", "new project");
+    open_form(
+        "New project",
+        "Create",
+        fields,
+        move |mut values, cx| {
+            let description = values.pop().unwrap_or_default();
+            let name = values.pop().unwrap_or_default();
+            let created = state
+                .update(cx, |state, cx| state.create_project(name, description, cx));
+            cx.background_spawn(async move { created.await.map(|_| ()) })
+        },
+        window,
+        cx,
+    );
+}
+
+impl ProjectView {
+    pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        Self { state }
+    }
+
+    fn header(
+        &self,
+        project: &Project,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        h_flex()
+            .w_full()
+            .items_start()
+            .justify_between()
+            .gap_4()
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .gap_1()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_2xl()
+                                    .font_semibold()
+                                    .child(project.name.clone()),
+                            )
+                            .when(project.archived, |this| {
+                                this.child(
+                                    Tag::secondary().small().child("Archived"),
+                                )
+                            }),
+                    )
+                    .child(message(project.description.clone(), cx)),
+            )
+            .child(self.actions(project, cx))
+    }
+
+    fn actions(
+        &self,
+        project: &Project,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let workflows: Vec<_> = self
+            .state
+            .read(cx)
+            .workflows
+            .items()
+            .iter()
+            .map(|workflow| (workflow.id.clone(), workflow.name.clone()))
+            .collect();
+        let (run_state, rename_state, archive_state) =
+            (self.state.clone(), self.state.clone(), self.state.clone());
+        let (rename, archive) = (project.clone(), project.clone());
+
+        h_flex()
+            .flex_shrink_0()
+            .gap_2()
+            .child(
+                Button::new("rename-project")
+                    .small()
+                    .icon(assets::IconName::Pencil)
+                    .tooltip("Rename")
+                    .on_click(move |_, window, cx| {
+                        rename_project(
+                            rename_state.clone(),
+                            rename.clone(),
+                            window,
+                            cx,
+                        );
+                    }),
+            )
+            .child(
+                Button::new("archive-project")
+                    .small()
+                    .map(|this| {
+                        if project.archived {
+                            this.icon(assets::IconName::ArchiveRestore)
+                                .tooltip("Unarchive")
+                        } else {
+                            this.icon(assets::IconName::Archive).tooltip("Archive")
+                        }
+                    })
+                    .on_click(move |_, window, cx| {
+                        archive_project(
+                            archive_state.clone(),
+                            archive.clone(),
+                            window,
+                            cx,
+                        );
+                    }),
+            )
+            .child(
+                Button::new("run-workflow")
+                    .small()
+                    .primary()
+                    .label("Run workflow")
+                    .disabled(project.archived || workflows.is_empty())
+                    .dropdown_caret(true)
+                    .dropdown_menu(move |menu, _, _| {
+                        workflows.iter().fold(menu, |menu, (id, name)| {
+                            let (state, id) = (run_state.clone(), id.clone());
+                            menu.item(PopupMenuItem::new(name.clone()).on_click(
+                                move |_, _, cx| {
+                                    state.update(cx, |state, cx| {
+                                        state.open_workflow(id.clone(), cx);
+                                    });
+                                },
+                            ))
+                        })
+                    }),
+            )
+    }
+
+    fn worktrees(&self, project: &Project, cx: &Context<Self>) -> AnyElement {
+        let state = self.state.read(cx);
+        let content = match &state.worktrees {
+            Loadable::Loading => loading(cx),
+            Loadable::Failed(error) => {
+                failed("retry-worktrees", error, self.retry(Slot::Worktrees))
+            }
+            Loadable::Ready(_) => {
+                let worktrees = state.worktrees_of(&project.id);
+                if worktrees.is_empty() {
+                    message(
+                        "The project works in the main folder of the workspace.",
+                        cx,
+                    )
+                } else {
+                    v_flex()
+                        .gap_1()
+                        .children(
+                            worktrees.into_iter().map(|it| self.worktree(it, cx)),
+                        )
+                        .into_any_element()
+                }
+            }
+        };
+
+        let (state, id) = (self.state.clone(), project.id.clone());
+        let add = Button::new("add-worktree")
+            .xsmall()
+            .ghost()
+            .icon(IconName::Plus)
+            .label("Add worktree")
+            .on_click(move |_, window, cx| {
+                state.read(cx).note("open form", "new worktree");
+                let (state, id) = (state.clone(), id.clone());
+                open_form(
+                    "New worktree",
+                    "Add",
+                    vec![Field {
+                        label: "Branch",
+                        placeholder: "invoice-export",
+                        value: String::new(),
+                    }],
+                    move |mut values, cx| {
+                        let branch = values.pop().unwrap_or_default();
+                        let added = state.update(cx, |state, cx| {
+                            state.add_worktree(id.clone(), branch, cx)
+                        });
+                        cx.background_spawn(async move { added.await.map(|_| ()) })
+                    },
+                    window,
+                    cx,
+                );
+            });
+        section("Worktrees", add, content).into_any_element()
+    }
+
+    fn worktree(
+        &self,
+        worktree: &Worktree,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (open_state, remove_state) = (self.state.clone(), self.state.clone());
+        let (opened, removed) = (worktree.id.clone(), worktree.clone());
+        let thread = self.state.read(cx).main_thread_of(worktree);
+        let id =
+            |action: &str| SharedString::from(format!("{action}-{}", worktree.id));
+
+        row(id("worktree"), cx)
+            .when(worktree.missing, |this| this.opacity(0.6))
+            .cursor_pointer()
+            .hover(|this| this.bg(cx.theme().muted))
+            .on_click(move |_, _, cx| {
+                open_state
+                    .update(cx, |state, cx| state.open_worktree(opened.clone(), cx));
+            })
+            .child(Icon::new(assets::IconName::GitBranch).small())
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().child(worktree.branch.clone()))
+                    .child(
+                        div()
+                            .text_xs()
+                            .truncate()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(worktree.cwd.display().to_string()),
+                    ),
+            )
+            .children(thread.map(|thread| {
+                h_flex()
+                    .max_w(relative(0.5))
+                    .min_w_0()
+                    .gap_2()
+                    .child(thread_icon(thread.status, cx).small())
+                    .child(div().min_w_0().truncate().child(thread.title.clone()))
+                    .child(message(ago(thread.modified), cx))
+            }))
+            .when(worktree.missing, |this| {
+                this.child(
+                    Tag::warning()
+                        .outline()
+                        .small()
+                        .child("The folder is missing"),
+                )
+            })
+            .child(
+                Button::new(id("remove"))
+                    .xsmall()
+                    .ghost()
+                    .icon(assets::IconName::Trash)
+                    .tooltip("Remove worktree")
+                    .on_click(move |_, window, cx| {
+                        // A click would open the worktree as well.
+                        cx.stop_propagation();
+                        remove_worktree(remove_state.clone(), &removed, window, cx);
+                    }),
+            )
+    }
+
+    /// The threads that are the main one of no worktree. Mostly there are none, and the part is not
+    /// shown.
+    fn threads(&self, project: &Project, cx: &Context<Self>) -> Option<AnyElement> {
+        let state = self.state.read(cx);
+        let content = match state.placed_threads() {
+            Loadable::Loading => loading(cx),
+            Loadable::Failed(error) => {
+                failed("retry-project-threads", &error, self.retry(Slot::Threads))
+            }
+            Loadable::Ready(_) => {
+                let threads = state.other_threads_of(&project.id);
+                if threads.is_empty() {
+                    return None;
+                } else {
+                    let rows = threads.into_iter().map(|(thread, place)| {
+                        let (entity, id) = (self.state.clone(), thread.id.clone());
+                        let folder = match &place {
+                            Place::Worktree(_, worktree) => state
+                                .find_worktree(worktree)
+                                .map_or_else(String::new, |it| it.name.clone()),
+                            _ => "Main folder".to_string(),
+                        };
+                        row(SharedString::from(thread.id.to_string()), cx)
+                            .cursor_pointer()
+                            .hover(|this| this.bg(cx.theme().muted))
+                            .child(thread_icon(thread.status, cx).small())
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(thread.title.clone()),
+                            )
+                            .child(message(folder, cx))
+                            .child(message(ago(thread.modified), cx))
+                            .on_click(move |_, _, cx| {
+                                entity.update(cx, |state, cx| {
+                                    state.open_thread(id.clone(), cx)
+                                });
+                            })
+                    });
+                    v_flex().gap_1().children(rows).into_any_element()
+                }
+            }
+        };
+
+        Some(section("Other threads", div(), content).into_any_element())
+    }
+
+    fn runs(&self, project: &Project, cx: &Context<Self>) -> AnyElement {
+        let state = self.state.read(cx);
+        let content = match &state.runs {
+            Loadable::Loading => loading(cx),
+            Loadable::Failed(error) => {
+                failed("retry-project-runs", error, self.retry(Slot::Runs))
+            }
+            Loadable::Ready(_) => {
+                let runs = state.runs_of(&project.id);
+                if runs.is_empty() {
+                    message("No workflow has run over the project.", cx)
+                } else {
+                    let rows = runs.into_iter().map(|run| {
+                        let (entity, id) = (self.state.clone(), run.id.clone());
+                        row(SharedString::from(run.id.to_string()), cx)
+                            .cursor_pointer()
+                            .hover(|this| this.bg(cx.theme().muted))
+                            .child(
+                                div()
+                                    .w(px(120.))
+                                    .truncate()
+                                    .child(run.workflow.name.clone()),
+                            )
+                            .child(run_status(run))
+                            .child(div().flex_1())
+                            .when(run.archived, |this| {
+                                this.child(message("Archived", cx))
+                            })
+                            .child(message(ago(run.started), cx))
+                            .on_click(move |_, _, cx| {
+                                entity.update(cx, |state, cx| {
+                                    state.open_run(id.clone(), cx)
+                                });
+                            })
+                    });
+                    v_flex().gap_1().children(rows).into_any_element()
+                }
+            }
+        };
+        section("Runs", div(), content).into_any_element()
+    }
+
+    /// The documentation of the workspace and of the project that an agent gets.
+    fn context(&self, cx: &Context<Self>) -> AnyElement {
+        let state = self.state.read(cx);
+        let content = match &state.context {
+            Loadable::Loading => loading(cx),
+            Loadable::Failed(error) => {
+                failed("retry-context", error, self.retry(Slot::Context))
+            }
+            Loadable::Ready(pages) => {
+                let of_project =
+                    |scope: &PageScope| matches!(scope, PageScope::Project(_));
+                let group = |label: &'static str, is_project: bool| {
+                    let pages: Vec<_> = pages
+                        .iter()
+                        .filter(|it| of_project(&it.scope) == is_project)
+                        .collect();
+                    let hidden = pages.len().saturating_sub(SHOWN_PAGES);
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(message(format!("{label} · {}", pages.len()), cx))
+                        .children(pages.into_iter().take(SHOWN_PAGES).map(|it| {
+                            let (entity, it) = (self.state.clone(), it.clone());
+                            h_flex()
+                                .id(SharedString::from(format!(
+                                    "{label}-{}",
+                                    it.page.id
+                                )))
+                                .gap_2()
+                                .text_sm()
+                                .cursor_pointer()
+                                .hover(|this| this.text_color(cx.theme().link))
+                                .child(
+                                    Icon::new(assets::IconName::FileText).xsmall(),
+                                )
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .child(it.page.title.clone()),
+                                )
+                                .on_click(move |_, _, cx| {
+                                    let it = it.clone();
+                                    entity.update(cx, |state, cx| {
+                                        state.open_page(it.scope, it.page, cx);
+                                    });
+                                })
+                        }))
+                        .when(hidden > 0, |this| {
+                            this.child(message(format!("and {hidden} more"), cx))
+                        })
+                };
+                h_flex()
+                    .items_start()
+                    .gap_6()
+                    .child(group("From the project", true))
+                    .child(group("From the workspace", false))
+                    .into_any_element()
+            }
+        };
+        section("Agent context", div(), content).into_any_element()
+    }
+
+    fn retry(
+        &self,
+        slot: Slot,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let state = self.state.clone();
+        move |_, _, cx| state.update(cx, |state, cx| state.retry(slot, cx))
+    }
+}
+
+fn rename_project(
+    state: Entity<AppState>,
+    project: Project,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    state.read(cx).note("open form", "rename project");
+    open_form(
+        "Rename project",
+        "Rename",
+        vec![Field {
+            label: "Name",
+            placeholder: "",
+            value: project.name,
+        }],
+        move |mut values, cx| {
+            let name = values.pop().unwrap_or_default();
+            state.update(cx, |state, cx| {
+                state.rename_project(project.id.clone(), name, cx)
+            })
+        },
+        window,
+        cx,
+    );
+}
+
+/// A return from the archive takes nothing away, so it asks only before archiving.
+fn archive_project(
+    state: Entity<AppState>,
+    project: Project,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let archive = move |is_archived: bool, cx: &mut App| {
+        state.update(cx, |state, cx| {
+            state.set_project_archived(project.id.clone(), is_archived, cx);
+        });
+    };
+    if project.archived {
+        return archive(false, cx);
+    }
+    confirm(
+        "Archive project",
+        format!(
+            "“{}” moves to the archive. Its pages and threads stay.",
+            project.name
+        ),
+        "Archive",
+        move |cx| archive(true, cx),
+        window,
+        cx,
+    );
+}
+
+fn remove_worktree(
+    state: Entity<AppState>,
+    worktree: &Worktree,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let id = worktree.id.clone();
+    confirm(
+        "Remove worktree",
+        format!(
+            "“{}” is removed. Its threads stay with the project.",
+            worktree.name
+        ),
+        "Remove",
+        move |cx| {
+            state.update(cx, |state, cx| state.remove_worktree(id.clone(), cx))
+        },
+        window,
+        cx,
+    );
+}
+
+impl Render for ProjectView {
+    fn render(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let state = self.state.read(cx);
+        let page = div().id("project").size_full().overflow_y_scroll();
+        let Some(project) = state.current_project() else {
+            return page.child(match &state.projects {
+                Loadable::Failed(error) => {
+                    failed("retry-projects", error, self.retry(Slot::Projects))
+                }
+                Loadable::Loading => loading(cx),
+                Loadable::Ready(_) => message("The project does not exist.", cx),
+            });
+        };
+        page.child(
+            v_flex()
+                .w_full()
+                .gap_6()
+                .pb_4()
+                .child(self.header(project, cx))
+                .child(self.worktrees(project, cx))
+                .children(self.threads(project, cx))
+                .child(self.runs(project, cx))
+                .child(self.context(cx)),
+        )
+    }
+}

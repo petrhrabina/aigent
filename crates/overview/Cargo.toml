@@ -1,0 +1,20 @@
+[package]
+name         = "overview"
+description  = "The page of a workspace"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "overview"
+path = "src/overview.rs"
+
+[dependencies]
+gpui-kit = { workspace = true }
+
+app_state = { workspace = true }
+domain    = { workspace = true }
+ui        = { workspace = true }

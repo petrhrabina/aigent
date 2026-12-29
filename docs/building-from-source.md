@@ -22,5 +22,5 @@ Aigent is an application for macOS with Apple silicon and builds nowhere else.
    task test
    ```
 
-There is no application to start until the new window comes, see the [plan](plan.md). The one with the
-old window is built from the git tag `floem-final`.
+4. Start it with `task run`. The window is over made-up data until it gets the real backend, see the
+   [plan](plan.md). The application with the old window is built from the git tag `floem-final`.

@@ -80,6 +80,8 @@ impl Workspace {
             }
             let mut files = Vec::new();
             rust_files(&root, &dir, &mut files)?;
+            let data = dir.join("data");
+            files.retain(|file| !file.starts_with(&data));
             let (src, bin) = (dir.join("src"), dir.join("src/bin"));
             let (library_files, others): (Vec<_>, Vec<_>) =
                 files.into_iter().partition(|file| {
@@ -137,7 +139,8 @@ fn list(value: &Value) -> Result<&Vec<Value>> {
     value.as_array().context("cargo metadata has another shape")
 }
 
-/// The `.rs` files below `dir`, in order.
+/// The `.rs` files below `dir`, in order. Without the folder `data` of the crate: what is there is
+/// read by the code, such as the files of the made-up workspaces of `mock_backend`.
 fn rust_files(root: &Path, dir: &Path, into: &mut Vec<PathBuf>) -> Result<()> {
     let mut paths = Vec::new();
     for entry in root.join(dir).read_dir()? {

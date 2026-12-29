@@ -139,11 +139,11 @@ tasks:
     cmd: cargo shear {{.CLI_ARGS}}
 
   lint:licenses:
-    desc: Najde závislosti s nepovolenou licencí nebo z neznámého zdroje, bez sítě (cargo-deny)
+    desc: Najde závislosti s nepovolenou licencí, z neznámého zdroje a druhou verzi GPUI nebo tracing, bez sítě (cargo-deny)
     preconditions: &cargo-deny
       - sh: command -v cargo-deny
         msg: '{{.MISSING_TOOL}}'
-    cmd: cargo deny --offline --log-level error --config .config/deny.toml check licenses sources
+    cmd: cargo deny --offline --log-level error --config .config/deny.toml check licenses sources bans
 
   lint:xtask:
     desc: Zkontroluje a otestuje samotný nástroj xtask

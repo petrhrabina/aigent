@@ -1,0 +1,21 @@
+[package]
+name         = "workflow_view"
+description  = "The pages of a workflow and its runs"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "workflow_view"
+path = "src/workflow_view.rs"
+
+[dependencies]
+gpui-kit = { workspace = true }
+tracing  = { workspace = true }
+
+app_state = { workspace = true }
+domain    = { workspace = true }
+ui        = { workspace = true }

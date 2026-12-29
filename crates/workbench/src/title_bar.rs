@@ -1,0 +1,204 @@
+//! The title bar of the window. The application draws it, the system adds only its three buttons.
+
+use app_state::AppState;
+use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Icon, IconName, Selectable, Sizable, StyledExt,
+    TitleBar,
+    button::{Button, ButtonVariants},
+    h_flex,
+    kbd::Kbd,
+    menu::{DropdownMenu, PopupMenuItem},
+};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+
+use crate::actions::{
+    GoBack, GoForward, OpenExtensions, OpenPalette, OpenSettings, OpenThemes,
+    ToggleSidebar,
+};
+
+const NAME: &str = "Aigent";
+
+/// The place for the buttons of macOS.
+const WINDOW_BUTTONS: Pixels = px(80.);
+
+const PALETTE_WIDTH: Pixels = px(520.);
+
+/// A window whose title bar the application draws.
+pub fn window_options() -> WindowOptions {
+    WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            // The bar does not show the title, it is for the switcher of windows and Mission
+            // Control.
+            title: Some(NAME.into()),
+            ..TitleBar::title_bar_options()
+        }),
+        ..TitleBar::window_options()
+    }
+}
+
+/// Above the sidebar the bar has its colour and width, so the two look like one, and in it are the
+/// switch of the sidebar and the arrows of the history. In the middle is the field that opens the
+/// palette, on the right the tasks of the Taskfile and the menu of the application.
+pub(crate) fn title_bar(
+    state: &Entity<AppState>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let data = state.read(cx);
+    let theme = cx.theme();
+    let arrow = |id: &'static str,
+                 icon: IconName,
+                 tooltip: &'static str,
+                 is_enabled: bool| {
+        Button::new(id)
+            .ghost()
+            .xsmall()
+            .icon(icon)
+            .tooltip(tooltip)
+            .disabled(!is_enabled)
+    };
+    let sidebar = Button::new("toggle-sidebar")
+        .ghost()
+        .xsmall()
+        .icon(IconName::PanelLeft)
+        .selected(!data.is_sidebar_collapsed)
+        .tooltip("Sidebar")
+        .on_click(|_, window, cx| {
+            window.dispatch_action(Box::new(ToggleSidebar), cx)
+        });
+    let back = arrow(
+        "go-back",
+        IconName::ArrowLeft,
+        "Back",
+        !data.back.is_empty(),
+    )
+    .on_click(|_, window, cx| window.dispatch_action(Box::new(GoBack), cx));
+    let forward = arrow(
+        "go-forward",
+        IconName::ArrowRight,
+        "Forward",
+        !data.forward.is_empty(),
+    )
+    .on_click(|_, window, cx| window.dispatch_action(Box::new(GoForward), cx));
+
+    TitleBar::new()
+        .pl_0()
+        .bg(theme.title_bar)
+        .child(
+            h_flex()
+                .h_full()
+                .flex_shrink_0()
+                .justify_between()
+                .pl(WINDOW_BUTTONS)
+                .pr_2()
+                .when(!data.is_sidebar_collapsed, |this| this.w(sidebar::WIDTH))
+                .when(data.is_sidebar_collapsed, |this| this.gap_3())
+                .bg(theme.sidebar)
+                .border_r_1()
+                .border_color(theme.sidebar_border)
+                .child(div().text_sm().font_semibold().child(NAME))
+                .child(h_flex().gap_0p5().child(sidebar).child(back).child(forward)),
+        )
+        .child(
+            h_flex()
+                .h_full()
+                .flex_1()
+                .min_w_0()
+                .justify_center()
+                .px_3()
+                .child(palette_field(state, cx)),
+        )
+        .child(
+            h_flex()
+                .h_full()
+                .flex_shrink_0()
+                .gap_1()
+                .pr_2()
+                .child(run_menu(state, cx))
+                .child(app_menu()),
+        )
+}
+
+/// The field in the middle of the bar: where the user is, and the key of the palette. A click opens
+/// it in the mode of files.
+fn palette_field(state: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
+    let data = state.read(cx);
+    let theme = cx.theme();
+    let workspace = data.workspace.as_ref().map(|it| it.name.clone());
+    let project = data.current_project().map(|it| it.name.clone());
+    let place = match (workspace, project) {
+        (Some(workspace), Some(project)) => format!("{workspace}  ›  {project}"),
+        (Some(workspace), None) => workspace,
+        (None, _) => "Open a workspace".to_string(),
+    };
+
+    h_flex()
+        .id("palette-field")
+        .test_support()
+        .w(PALETTE_WIDTH)
+        .max_w_full()
+        .h_6()
+        .gap_2()
+        .px_2()
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.background)
+        .text_xs()
+        .text_color(theme.muted_foreground)
+        .cursor_pointer()
+        .hover(|this| this.border_color(theme.ring))
+        .child(Icon::new(IconName::Search).xsmall())
+        .child(div().flex_1().min_w_0().truncate().child(place))
+        .child(
+            Kbd::new(
+                Keystroke::parse("cmd-p").expect("the key of the palette is valid"),
+            )
+            .appearance(false),
+        )
+        // A press in the bar would begin to move the window.
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPalette), cx))
+}
+
+/// The tasks of the Taskfile of the folder that is worked over. The selected one runs in a new
+/// terminal.
+fn run_menu(state: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
+    let tasks = state.read(cx).tasks.items().to_vec();
+    let entity = state.clone();
+    Button::new("run-task")
+        .ghost()
+        .xsmall()
+        .icon(assets::IconName::Play)
+        .tooltip("Run a task of the Taskfile")
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            if tasks.is_empty() {
+                return menu.item(
+                    PopupMenuItem::new("No tasks in this folder").disabled(true),
+                );
+            }
+            tasks.iter().fold(menu.scrollable(true), |menu, task| {
+                let (state, name) = (entity.clone(), task.name.clone());
+                let label = format!("{}  ·  {}", task.name, task.description);
+                menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                    state.update(cx, |state, cx| state.run_task(name.clone(), cx));
+                }))
+            })
+        })
+}
+
+/// The menu of the application. The items open nothing yet, but they have an action and are in the
+/// palette too.
+fn app_menu() -> impl IntoElement {
+    Button::new("app-menu")
+        .ghost()
+        .xsmall()
+        .icon(IconName::ChevronDown)
+        .tooltip("Menu")
+        .dropdown_menu_with_anchor(Anchor::TopRight, |menu, _, _| {
+            menu.menu("Settings", Box::new(OpenSettings))
+                .menu("Themes", Box::new(OpenThemes))
+                .menu("Extensions", Box::new(OpenExtensions))
+        })
+}

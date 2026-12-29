@@ -1,0 +1,21 @@
+[package]
+name         = "thread_view"
+description  = "The conversation with Claude in the right panel"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "thread_view"
+path = "src/thread_view.rs"
+
+[dependencies]
+gpui-kit = { workspace = true }
+tracing  = { workspace = true }
+
+app_state = { workspace = true }
+domain    = { workspace = true }
+ui        = { workspace = true }

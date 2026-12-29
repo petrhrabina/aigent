@@ -1,0 +1,321 @@
+use std::time::Duration;
+
+use domain::{
+    Backend, Chat, ChatOptions, ErrorKind, MessageContent, Mode, NewProject, NewRun,
+    NewThread, PageScope, Place, ProfileId, ProjectId, State, ThreadDetail,
+    ThreadId, ThreadStatus, WorkflowId, WorkspaceId, place,
+};
+use mock_backend::MockBackend;
+
+const AIGENT: &str = "aigent";
+
+fn backend() -> MockBackend {
+    MockBackend::new(Duration::ZERO)
+}
+
+fn aigent() -> WorkspaceId {
+    WorkspaceId::new(AIGENT)
+}
+
+fn project(backend: &MockBackend, workspace: &str, name: &str) -> ProjectId {
+    let projects = backend.projects(&WorkspaceId::new(workspace)).unwrap();
+    let project = projects.items.into_iter().find(|it| it.name == name);
+    project.unwrap().id
+}
+
+#[test]
+fn threads_are_in_all_places_and_survive_their_worktree() {
+    let backend = backend();
+    let main = ProfileId::new("main");
+    let threads = backend.threads(&aigent(), &main).unwrap().items;
+    let worktrees = backend.worktrees(&aigent()).unwrap().items;
+    let places: Vec<_> = threads.iter().map(|it| place(it, &worktrees)).collect();
+    assert!(places.iter().any(|it| matches!(it, Place::Workspace)));
+    assert!(places.iter().any(|it| matches!(it, Place::Project(_))));
+    assert!(places.iter().any(|it| matches!(it, Place::Worktree(..))));
+
+    let worktree = worktrees[0].clone();
+    let inside: Vec<_> = threads
+        .iter()
+        .filter(|it| it.cwd == worktree.cwd)
+        .map(|it| it.id.clone())
+        .collect();
+    assert!(!inside.is_empty());
+    backend.remove_worktree(&worktree.id).unwrap();
+    let worktrees = backend.worktrees(&aigent()).unwrap().items;
+    for thread in backend.threads(&aigent(), &main).unwrap().items {
+        if inside.contains(&thread.id) {
+            assert_eq!(
+                place(&thread, &worktrees),
+                Place::Project(worktree.project.clone())
+            );
+        }
+    }
+}
+
+fn new_thread(backend: &MockBackend) -> ThreadId {
+    let new = NewThread {
+        workspace: aigent(),
+        profile: ProfileId::new("main"),
+    };
+    backend.create_thread(&new).unwrap().id
+}
+
+fn chat(backend: &MockBackend, id: &ThreadId) -> (ThreadDetail, Chat) {
+    let detail = backend.thread(id).unwrap();
+    let chat = detail.chat.clone().unwrap();
+    (detail, chat)
+}
+
+#[test]
+fn new_thread_belongs_to_the_workspace_and_moves_only_inside_it() {
+    let backend = backend();
+    let id = new_thread(&backend);
+    let thread = backend.thread(&id).unwrap().thread;
+    assert_eq!(place(&thread, &[]), Place::Workspace);
+
+    let research = project(&backend, AIGENT, "Rewrite to GPUI");
+    backend.assign_thread(&id, Some(&research)).unwrap();
+    let thread = backend.thread(&id).unwrap().thread;
+    assert_eq!(place(&thread, &[]), Place::Project(research));
+    let other = project(&backend, "builders", "One interface");
+    let error = backend.assign_thread(&id, Some(&other)).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Refused);
+}
+
+#[test]
+fn worktree_has_one_main_thread() {
+    let backend = backend();
+    let main = ProfileId::new("main");
+    let mermaid = project(&backend, AIGENT, "Mermaid diagrams in the chat");
+    let worktree = backend
+        .add_worktree(&mermaid, "mermaid-second-try")
+        .unwrap();
+    let thread = backend.worktree_thread(&worktree.id, &main).unwrap();
+    assert_eq!(thread.cwd, worktree.cwd);
+    let again = backend.worktree_thread(&worktree.id, &main).unwrap();
+    assert_eq!(again.id, thread.id);
+
+    let worktrees = backend.worktrees(&aigent()).unwrap().items;
+    let threads = backend.threads(&aigent(), &main).unwrap().items;
+    for worktree in &worktrees {
+        let count = threads.iter().filter(|it| it.cwd == worktree.cwd).count();
+        assert_eq!(count, usize::from(!worktree.missing), "{}", worktree.name);
+    }
+    let missing = worktrees.iter().find(|it| it.missing).unwrap();
+    let error = backend.worktree_thread(&missing.id, &main).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Refused);
+}
+
+#[test]
+fn answer_grows_and_the_queue_follows_it() {
+    let backend = backend();
+    let id = new_thread(&backend);
+    assert!(backend.send_message(&id, "  ").is_err());
+    backend.send_message(&id, "Fix the total\nplease").unwrap();
+    backend.send_message(&id, "And the invoices").unwrap();
+    backend.send_message(&id, "Not this one").unwrap();
+    assert_eq!(backend.take_queued(&id, 1).unwrap(), "Not this one");
+    assert!(backend.take_queued(&id, 1).is_err());
+
+    let (detail, state) = chat(&backend, &id);
+    assert_eq!(detail.thread.title, "Fix the total");
+    assert_eq!(detail.thread.status, ThreadStatus::Working);
+    assert_eq!(state.queue, ["And the invoices"]);
+
+    backend.skip(Duration::from_secs(60));
+    let (detail, state) = chat(&backend, &id);
+    assert_eq!(detail.thread.status, ThreadStatus::Idle);
+    assert!(state.queue.is_empty());
+    let asked: Vec<_> = detail
+        .messages
+        .iter()
+        .filter(|it| matches!(it.content, MessageContent::User(_)))
+        .collect();
+    assert_eq!(asked.len(), 2);
+    assert!(detail.messages.is_sorted_by_key(|it| it.time));
+    let last = &detail.messages.last().unwrap().content;
+    assert!(matches!(last, MessageContent::Assistant(_)));
+}
+
+#[test]
+fn manual_mode_asks_and_waits_for_the_answer() {
+    let backend = backend();
+    let ask = || {
+        let id = new_thread(&backend);
+        let options = ChatOptions {
+            mode: Mode::Manual,
+            ..ChatOptions::default()
+        };
+        backend.set_chat_options(&id, options).unwrap();
+        backend.send_message(&id, "Fix it").unwrap();
+        backend.skip(Duration::from_secs(60));
+        let (detail, chat) = chat(&backend, &id);
+        assert_eq!(detail.thread.status, ThreadStatus::Waiting);
+        assert!(chat.request.unwrap().command.starts_with("Edit"));
+        id
+    };
+
+    // The permission holds for one step only, the command asks again.
+    let allowed = ask();
+    backend.answer_permission(&allowed, true).unwrap();
+    backend.skip(Duration::from_secs(60));
+    let request = chat(&backend, &allowed).1.request.unwrap();
+    assert!(request.command.contains("cargo test"));
+
+    let rejected = ask();
+    backend.answer_permission(&rejected, false).unwrap();
+    backend.skip(Duration::from_secs(60));
+    let (detail, _) = chat(&backend, &rejected);
+    assert_eq!(detail.thread.status, ThreadStatus::Idle);
+    assert!(detail.messages.iter().any(
+        |it| matches!(&it.content, MessageContent::Tool(tool) if tool.is_error)
+    ));
+    assert!(backend.answer_permission(&rejected, true).is_err());
+
+    // Switching to Auto answers for the user.
+    let switched = ask();
+    backend
+        .set_chat_options(&switched, ChatOptions::default())
+        .unwrap();
+    backend.skip(Duration::from_secs(60));
+    let (detail, _) = chat(&backend, &switched);
+    assert_eq!(detail.thread.status, ThreadStatus::Idle);
+}
+
+#[test]
+fn stopped_and_failed_answers_keep_the_queue() {
+    let backend = backend();
+    let id = new_thread(&backend);
+    backend.send_message(&id, "Fix it").unwrap();
+    backend.send_message(&id, "Next").unwrap();
+    backend.stop_thread(&id).unwrap();
+    assert!(backend.stop_thread(&id).is_err());
+    backend.skip(Duration::from_secs(60));
+    let (detail, state) = chat(&backend, &id);
+    assert_eq!(detail.thread.status, ThreadStatus::Idle);
+    assert_eq!(state.queue, ["Next"]);
+    assert_eq!(
+        detail.messages.last().unwrap().content,
+        MessageContent::Stopped
+    );
+
+    backend.send_message(&id, "Now fail").unwrap();
+    backend.skip(Duration::from_secs(60));
+    let (detail, state) = chat(&backend, &id);
+    assert_eq!(detail.thread.status, ThreadStatus::Failed);
+    assert_eq!(state.queue, ["Next"]);
+}
+
+#[test]
+fn agent_gets_pages_of_the_workspace_and_then_of_its_project() {
+    let backend = backend();
+    let acp = project(&backend, AIGENT, "Remove ACP");
+    let context = backend.agent_context(&aigent(), &acp).unwrap().items;
+    let of_project: Vec<_> = context
+        .iter()
+        .map(|it| matches!(it.scope, PageScope::Project(_)))
+        .collect();
+    assert!(of_project.is_sorted());
+    assert_eq!(of_project.iter().filter(|it| **it).count(), 2);
+    // Folders are walked through, but they are not in the context themselves.
+    assert!(context.iter().any(|it| it.page.id == "panels/projects"));
+    assert!(context.iter().all(|it| !it.page.is_folder));
+}
+
+#[test]
+fn one_run_at_a_time_and_a_new_one_after_archiving() {
+    let backend = backend();
+    let research = project(&backend, AIGENT, "Rewrite to GPUI");
+    let new = |workflow: &str| NewRun {
+        workflow: WorkflowId::new(workflow),
+        project: research.clone(),
+        worktree: None,
+    };
+    let refused = |new: &NewRun| {
+        backend.start_run(new).unwrap_err().kind == ErrorKind::Refused
+    };
+    let run = backend.start_run(&new("context")).unwrap();
+
+    assert!(refused(&new("review")));
+    assert!(backend.archive_run(&run).is_err());
+    assert!(backend.set_project_archived(&research, true).is_err());
+
+    backend.skip(Duration::from_secs(900));
+    let runs = backend.runs(&aigent()).unwrap().items;
+    assert_eq!((&runs[0].id, runs[0].state), (&run, State::Done));
+    assert!(refused(&new("context")));
+    assert!(backend.stop_run(&run).is_err());
+    backend.archive_run(&run).unwrap();
+    backend.start_run(&new("context")).unwrap();
+
+    // An archived run stays in the history.
+    assert!(
+        backend
+            .runs(&aigent())
+            .unwrap()
+            .items
+            .iter()
+            .any(|it| it.id == run && it.archived)
+    );
+    // A workflow of another workspace cannot be run.
+    assert!(backend.start_run(&new("release")).is_err());
+}
+
+#[test]
+fn broken_things_say_why() {
+    let backend = backend();
+    let empty = WorkspaceId::new("phpilot");
+    let main = ProfileId::new("main");
+    assert_eq!(
+        backend.threads(&empty, &main).unwrap_err().causes().len(),
+        2
+    );
+    assert!(backend.threads(&empty, &main).is_ok());
+    assert!(backend.workflows(&empty).unwrap().items.is_empty());
+
+    let builders = backend
+        .threads(&WorkspaceId::new("builders"), &main)
+        .unwrap();
+    assert_eq!(builders.problems.len(), 1);
+    assert!(!builders.items.is_empty());
+
+    let scope = PageScope::Workspace(aigent());
+    assert!(backend.page(&scope, "release/rollback").is_err());
+
+    let threads = backend.threads(&aigent(), &main).unwrap().items;
+    let locked = threads
+        .iter()
+        .find(|it| it.title.contains("locked"))
+        .unwrap();
+    assert!(backend.set_thread_archived(&locked.id, true).is_err());
+
+    let worktrees = backend.worktrees(&aigent()).unwrap().items;
+    let missing = worktrees.iter().find(|it| it.missing).unwrap();
+    assert!(backend.files(&missing.cwd, "").is_err());
+
+    let builders = WorkspaceId::new("builders");
+    let failed = backend.runs(&builders).unwrap().items.remove(0);
+    assert_eq!(failed.failure().unwrap().0.name, "Publish");
+}
+
+#[test]
+fn names_are_checked() {
+    let backend = backend();
+    let new = |name: &str| NewProject {
+        workspace: aigent(),
+        name: name.to_string(),
+        description: String::new(),
+    };
+    assert!(backend.create_project(&new("  ")).is_err());
+    assert!(
+        backend
+            .create_project(&new("mermaid DIAGRAMS in the chat"))
+            .is_err()
+    );
+    let project = backend.create_project(&new(" Returns ")).unwrap();
+    assert_eq!(project.name, "Returns");
+    assert!(backend.add_worktree(&project.id, "with space").is_err());
+    backend.add_worktree(&project.id, "returns").unwrap();
+    assert!(backend.add_worktree(&project.id, "returns").is_err());
+}

@@ -1,0 +1,22 @@
+[package]
+name         = "sidebar"
+description  = "The left panel of the window"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "sidebar"
+path = "src/sidebar.rs"
+
+[dependencies]
+gpui-kit = { workspace = true }
+tracing  = { workspace = true }
+
+app_state    = { workspace = true }
+domain       = { workspace = true }
+project_view = { workspace = true }
+ui           = { workspace = true }

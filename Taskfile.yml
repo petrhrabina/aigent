@@ -13,8 +13,10 @@ includes:
     dir: ./sidecar
 
 vars:
-  # Překlad pro kontroly a testy: profil ci, všechny cíle včetně testů.
-  CI_BUILD: --profile ci --workspace --all-targets
+  # Překlad pro kontroly a testy: profil ci, všechny cíle včetně testů, i s vymyšlenými daty okna.
+  CI_BUILD: --profile ci --workspace --all-targets --features app/mock
+  # Okno nad vymyšlenými daty. Balíček se skutečným backendem funkci mock smaže.
+  APP_BUILD: --profile fastdev --package app --bin aigent --features mock
   # Nightly překladač, ve kterém je Miri. Pevný, aby výsledek nezávisel na dni.
   MIRI_TOOLCHAIN: nightly-2026-11-17
   MISSING_TOOL: 'Chybí nástroj pro tuhle úlohu: task repo:setup:tools'
@@ -30,3 +32,23 @@ tasks:
     desc: Vypíše tasky
     silent: true
     cmd: '{{.TASK_EXE}} --list --sort none'
+
+  run:
+    desc: Přeloží a spustí Aigent, zatím nad vymyšlenými daty
+    summary: |
+      Log a deník chyb jsou v ~/.aigent/logs, jinou složku určí AIGENT_HOME.
+      AIGENT_MOCK_DELAY_MS mění, jak dlouho vymyšlená data odpovídají (výchozí 100).
+    cmd: cargo run {{.APP_BUILD}}
+
+  build:
+    desc: Přeloží Aigent pro task run do target/fastdev, bez spuštění a bez kontrol
+    cmd: cargo build {{.APP_BUILD}}
+
+  errors:
+    desc: 'Vypíše chyby posledního běhu Aigentu, celý záznam N-té od konce: task errors -- N'
+    silent: true
+    cmd: cargo run --quiet --package diagnostics --bin errors -- {{.CLI_ARGS}}
+
+  preview:
+    desc: 'Nakreslí stránky okna do target/preview, bez otevření okna: task preview [-- část názvu]'
+    cmd: cargo run --quiet --profile fastdev --package workbench --example preview -- {{.CLI_ARGS}}

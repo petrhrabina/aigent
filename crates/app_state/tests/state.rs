@@ -1,0 +1,573 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use app_state::{AppState, Panel, Slot, TabKind, View};
+use diagnostics::{Capture, capture};
+use domain::{ProjectId, State, ThreadId, ThreadStatus, WorkflowId};
+use gpui_kit::{AppContext as _, Entity, TestAppContext};
+use mock_backend::MockBackend;
+
+struct Test {
+    capture: Capture,
+    backend: Arc<MockBackend>,
+    state: Entity<AppState>,
+}
+
+fn start(name: &str, cx: &mut TestAppContext) -> Test {
+    let capture = capture(name);
+    let backend = Arc::new(MockBackend::new(Duration::ZERO));
+    let state =
+        cx.new(|cx| AppState::new(backend.clone(), capture.diagnostics.clone(), cx));
+    cx.run_until_parked();
+    Test {
+        capture,
+        backend,
+        state,
+    }
+}
+
+impl Test {
+    /// Does an action and waits until everything is loaded.
+    fn act(
+        &self,
+        cx: &mut TestAppContext,
+        action: impl FnOnce(&mut AppState, &mut gpui_kit::Context<AppState>),
+    ) {
+        self.state.update(cx, action);
+        cx.run_until_parked();
+    }
+
+    fn read<T>(&self, cx: &TestAppContext, read: impl FnOnce(&AppState) -> T) -> T {
+        cx.read(|cx| read(self.state.read(cx)))
+    }
+
+    fn select_workspace(&self, index: usize, cx: &mut TestAppContext) {
+        let workspace =
+            self.read(cx, |state| state.workspaces.items()[index].clone());
+        self.act(cx, |state, cx| state.select_workspace(workspace, cx));
+    }
+
+    fn project(&self, name: &str, cx: &TestAppContext) -> ProjectId {
+        self.read(cx, |state| {
+            let project = state.projects.items().iter().find(|it| it.name == name);
+            project.unwrap().id.clone()
+        })
+    }
+}
+
+#[gpui_kit::test]
+fn everything_of_the_first_workspace_is_loaded(cx: &mut TestAppContext) {
+    let test = start("state-loads", cx);
+    test.read(cx, |state| {
+        assert_eq!(state.workspace.as_ref().unwrap().name, "aigent");
+        assert_eq!(state.projects.items().len(), 4);
+        assert_eq!(state.workflows.items().len(), 3);
+        assert!(state.placed_threads().ready().is_some());
+        assert_eq!(state.view, View::Overview);
+    });
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn failure_is_kept_shown_and_written_with_what_led_to_it(cx: &mut TestAppContext) {
+    let test = start("state-fails", cx);
+    test.select_workspace(2, cx);
+    let error = test
+        .read(cx, |state| state.threads.error().cloned())
+        .unwrap();
+    assert_eq!(error.message, "The threads cannot be loaded");
+
+    let problem = test.capture.diagnostics.problems().pop().unwrap();
+    let actions = problem.record["actions"].as_array().unwrap();
+    assert_eq!(actions.last().unwrap()["message"], "select workspace");
+    assert_eq!(actions.last().unwrap()["fields"]["detail"], "phpilot");
+    assert_eq!(problem.record["state"]["workspace"], "phpilot");
+    assert_eq!(problem.record["error"].as_array().unwrap().len(), 3);
+    assert_eq!(problem.record["spans"][0]["fields"]["operation"], "threads");
+
+    // The second attempt succeeds and the error goes away.
+    test.act(cx, |state, cx| state.retry(Slot::Threads, cx));
+    assert!(test.read(cx, |state| state.threads.ready().is_some()));
+    test.capture
+        .expect_errors(&["The threads cannot be loaded"]);
+}
+
+#[gpui_kit::test]
+fn damaged_thread_is_reported_once_and_the_others_are_shown(
+    cx: &mut TestAppContext,
+) {
+    let test = start("state-partial", cx);
+    test.select_workspace(1, cx);
+    test.act(cx, |state, cx| state.reload(Slot::Threads, cx));
+    let problems = test.capture.diagnostics.problems();
+    assert_eq!(problems.len(), 1);
+    assert_eq!((problems[0].level(), problems[0].repeated), ("WARN", 0));
+    assert!(!test.read(cx, |state| state.threads.items().is_empty()));
+}
+
+#[gpui_kit::test]
+fn project_is_created_and_opened(cx: &mut TestAppContext) {
+    let test = start("state-project", cx);
+    test.act(cx, |state, cx| {
+        state
+            .create_project("Returns".into(), "No task yet".into(), cx)
+            .detach();
+    });
+    test.read(cx, |state| {
+        assert_eq!(state.current_project().unwrap().name, "Returns");
+        assert_eq!((&state.view, state.panel), (&View::Project, Panel::Project));
+        assert!(!state.context.items().is_empty());
+    });
+
+    // The rules refuse the same name, that is only a warning.
+    test.act(cx, |state, cx| {
+        state
+            .create_project("returns".into(), String::new(), cx)
+            .detach();
+    });
+    let problem = test.capture.diagnostics.problems().pop().unwrap();
+    assert_eq!(problem.level(), "WARN");
+    assert!(problem.summary().contains("already exists"));
+
+    test.act(cx, |state, cx| state.close_panel(cx));
+    test.read(cx, |state| {
+        assert_eq!((&state.view, state.panel), (&View::Overview, Panel::Main));
+        assert_eq!(state.project, None);
+    });
+}
+
+#[gpui_kit::test]
+fn thread_moves_between_the_workspace_and_a_project(cx: &mut TestAppContext) {
+    let test = start("state-thread", cx);
+    let project = test.project("Rewrite to GPUI", cx);
+    let count = |cx: &TestAppContext| {
+        test.read(cx, |state| state.threads_of(&project).len())
+    };
+    let thread = test.read(cx, |state| {
+        let mut threads = state.threads.items().iter();
+        let thread = threads.find(|it| it.title.contains("mdx"));
+        thread.unwrap().id.clone()
+    });
+
+    let before = count(cx);
+    test.act(cx, |state, cx| {
+        state.assign_thread(thread.clone(), Some(project.clone()), cx);
+    });
+    assert_eq!(count(cx), before + 1);
+    test.act(cx, |state, cx| {
+        state.assign_thread(thread.clone(), None, cx)
+    });
+    assert_eq!(count(cx), before);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn failed_run_is_written_and_kept_in_the_history(cx: &mut TestAppContext) {
+    let test = start("state-run", cx);
+    test.select_workspace(1, cx);
+    test.act(cx, |state, cx| {
+        state.open_workflow(WorkflowId::new("release"), cx);
+        state.start_run(cx);
+    });
+    let run = test.read(cx, |state| state.run.clone()).unwrap();
+    let run_state = |cx: &TestAppContext| {
+        test.read(cx, |state| state.find_run(&run).unwrap().state)
+    };
+    assert_eq!(run_state(cx), State::Running);
+
+    test.backend.skip(Duration::from_secs(60));
+    cx.executor().advance_clock(Duration::from_millis(250));
+    cx.run_until_parked();
+    assert_eq!(run_state(cx), State::Failed);
+    test.capture.expect_errors(&["the workflow Release failed"]);
+}
+
+#[gpui_kit::test]
+fn main_thread_of_a_worktree_is_created_once(cx: &mut TestAppContext) {
+    let test = start("state-worktree", cx);
+    let mermaid = test.project("Mermaid diagrams in the chat", cx);
+    test.act(cx, |state, cx| {
+        state
+            .add_worktree(mermaid, "second-try".into(), cx)
+            .detach();
+    });
+    let worktree = test.read(cx, |state| {
+        let worktree = state
+            .worktrees
+            .items()
+            .iter()
+            .find(|it| it.name == "second-try");
+        worktree.unwrap().clone()
+    });
+    let count =
+        |cx: &TestAppContext| test.read(cx, |state| state.threads.items().len());
+    let before = count(cx);
+    for _ in 0..2 {
+        test.act(cx, |state, cx| state.open_worktree(worktree.id.clone(), cx));
+        test.act(cx, |state, cx| state.open_home(cx));
+    }
+    assert_eq!(count(cx), before + 1);
+    test.act(cx, |state, cx| state.open_worktree(worktree.id.clone(), cx));
+    test.read(cx, |state| {
+        let main = state.main_thread_of(&worktree).unwrap();
+        assert_eq!(state.shown_thread(), Some(&main.id));
+        assert_eq!(state.worktree_of(&main.id), Some(&worktree));
+    });
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn answer_is_read_until_it_ends_and_a_failure_is_written(cx: &mut TestAppContext) {
+    let test = start("state-chat", cx);
+    test.act(cx, |state, cx| state.create_thread(cx));
+    let thread =
+        test.read(cx, |state| state.thread.ready().unwrap().thread.id.clone());
+    let status = |cx: &TestAppContext| {
+        test.read(cx, |state| state.find_thread(&thread).unwrap().status)
+    };
+    let pass = |cx: &mut TestAppContext| {
+        test.backend.skip(Duration::from_secs(60));
+        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.run_until_parked();
+    };
+
+    let send = |text: &'static str, cx: &mut TestAppContext| {
+        let thread = thread.clone();
+        test.act(cx, move |state, cx| {
+            state.send_message(thread, text.into(), cx).detach();
+        });
+    };
+    send("Fix the total", cx);
+    assert_eq!(status(cx), ThreadStatus::Working);
+    pass(cx);
+    assert_eq!(status(cx), ThreadStatus::Idle);
+    // It finished before the user's eyes, so it has no mark.
+    assert!(test.read(cx, |state| state.unseen.is_empty()));
+    test.capture.expect_errors(&[]);
+
+    send("Now fail", cx);
+    pass(cx);
+    assert_eq!(status(cx), ThreadStatus::Failed);
+    test.capture.expect_errors(&["the thread failed"]);
+}
+
+#[gpui_kit::test]
+fn tools_follow_the_opened_thread_and_tabs_keep_their_folder(
+    cx: &mut TestAppContext,
+) {
+    let test = start("state-root", cx);
+    let branch = |cx: &TestAppContext| {
+        test.read(cx, |state| state.git.ready().unwrap().branch.clone())
+    };
+    assert_eq!(branch(cx), "macos-only");
+    test.act(cx, |state, cx| state.open_file("README.md".into(), cx));
+
+    let worktree = test.read(cx, |state| state.worktrees.items()[0].clone());
+    test.act(cx, |state, cx| state.open_worktree(worktree.id.clone(), cx));
+    test.read(cx, |state| {
+        assert_eq!(state.root, Some(worktree.id.clone()));
+        assert_eq!(state.cwd(), Some(worktree.cwd.clone()));
+        assert_eq!(state.git.ready().unwrap().changes.len(), 4);
+    });
+    assert_eq!(branch(cx), "remove-acp");
+    test.act(cx, |state, cx| {
+        state.open_diff("docs/agent-panel.md".into(), cx)
+    });
+    test.read(cx, |state| {
+        // The file from the main folder stayed open next to the diff from the worktree.
+        let tabs: Vec<_> = state.tabs.iter().map(|it| (it.kind, &it.cwd)).collect();
+        let main = &state.workspace.as_ref().unwrap().cwd;
+        assert_eq!(
+            tabs,
+            [(TabKind::File, main), (TabKind::Diff, &worktree.cwd)]
+        );
+        assert!(
+            state
+                .diff
+                .ready()
+                .unwrap()
+                .contains("+++ b/docs/agent-panel.md")
+        );
+    });
+
+    test.act(cx, |state, cx| state.select_root(None, cx));
+    assert_eq!(branch(cx), "macos-only");
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn commit_takes_the_staged_files_and_closes_their_diffs(cx: &mut TestAppContext) {
+    let test = start("state-commit", cx);
+    let changes = |cx: &TestAppContext| {
+        test.read(cx, |state| {
+            let changes = state.git.ready().unwrap().changes.iter();
+            changes.map(|it| it.path.clone()).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(changes(cx), ["docs/testing.md", "Taskfile.yml"]);
+    for path in ["docs/testing.md", "Taskfile.yml"] {
+        test.act(cx, |state, cx| state.open_diff(path.into(), cx));
+    }
+
+    // Without selected files the commit is refused, that is only a warning.
+    test.act(cx, |state, cx| {
+        state.commit("docs: tools".into(), cx).detach()
+    });
+    assert_eq!(changes(cx).len(), 2);
+    test.act(cx, |state, cx| {
+        state.set_staged("docs/testing.md".into(), true, cx)
+    });
+    test.act(cx, |state, cx| {
+        state.commit("docs: tools".into(), cx).detach()
+    });
+    assert_eq!(changes(cx), ["Taskfile.yml"]);
+    test.read(cx, |state| {
+        let tabs: Vec<_> = state.tabs.iter().map(|it| it.path.as_str()).collect();
+        assert_eq!(tabs, ["Taskfile.yml"]);
+        assert!(state.diff.ready().unwrap().contains("Taskfile.yml"));
+    });
+    let problem = test.capture.diagnostics.problems().pop().unwrap();
+    assert!(problem.summary().contains("Nothing is staged"));
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn back_and_forward_return_to_the_places_with_their_project(
+    cx: &mut TestAppContext,
+) {
+    let test = start("state-history", cx);
+    let project = test.project("Remove ACP", cx);
+    let place = |cx: &TestAppContext| {
+        test.read(cx, |state| (state.project.clone(), state.view.clone()))
+    };
+    test.act(cx, |state, cx| state.open_project(project.clone(), cx));
+    test.act(cx, |state, cx| state.open_problems(cx));
+    test.act(cx, |state, cx| state.close_panel(cx));
+    assert_eq!(place(cx), (None, View::Overview));
+
+    test.act(cx, |state, cx| state.go_back(cx));
+    assert_eq!(place(cx), (Some(project.clone()), View::Problems));
+    assert_eq!(test.read(cx, |state| state.panel), Panel::Project);
+    test.act(cx, |state, cx| state.go_back(cx));
+    assert_eq!(place(cx), (Some(project.clone()), View::Project));
+    test.act(cx, |state, cx| state.go_back(cx));
+    assert_eq!(place(cx), (None, View::Overview));
+    assert!(test.read(cx, |state| state.back.is_empty()));
+    test.act(cx, |state, cx| state.go_back(cx));
+
+    test.act(cx, |state, cx| state.go_forward(cx));
+    assert_eq!(place(cx), (Some(project), View::Project));
+    // A new place drops the way forward.
+    test.act(cx, |state, cx| state.go_home(cx));
+    assert!(test.read(cx, |state| state.forward.is_empty()));
+
+    // Another workspace starts with an empty history.
+    test.select_workspace(1, cx);
+    assert!(test.read(cx, |state| state.back.is_empty() && state.tabs.is_empty()));
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn thread_opens_in_the_panel_and_the_page_stays(cx: &mut TestAppContext) {
+    let test = start("state-panel", cx);
+    let project = test.project("Remove ACP", cx);
+    test.act(cx, |state, cx| state.open_project(project.clone(), cx));
+    let history = test.read(cx, |state| state.back.len());
+    let thread = test.read(cx, |state| state.thread_tabs()[0].id.clone());
+    let panel = |cx: &TestAppContext| {
+        test.read(cx, |state| {
+            (state.is_thread_open, state.shown_thread().cloned())
+        })
+    };
+
+    test.act(cx, |state, cx| state.open_thread(thread.clone(), cx));
+    assert_eq!(panel(cx), (true, Some(thread.clone())));
+    test.read(cx, |state| {
+        // A thread is no page: neither the center nor the history changed.
+        assert_eq!((&state.view, state.back.len()), (&View::Project, history));
+        assert_eq!(state.thread.ready().unwrap().thread.id, thread);
+    });
+
+    // A second click on the same tab closes the panel, the thread stays selected.
+    test.act(cx, |state, cx| state.toggle_thread(thread.clone(), cx));
+    assert_eq!(panel(cx), (false, None));
+    assert_eq!(
+        test.read(cx, |state| state.selected_thread.clone()),
+        Some(thread.clone())
+    );
+    test.act(cx, |state, cx| state.toggle_thread_panel(cx));
+    assert_eq!(panel(cx), (true, Some(thread.clone())));
+    let other = test.read(cx, |state| state.thread_tabs()[1].id.clone());
+    test.act(cx, |state, cx| state.toggle_thread(other.clone(), cx));
+    assert_eq!(panel(cx), (true, Some(other)));
+
+    test.act(cx, |state, cx| state.go_back(cx));
+    assert_eq!(test.read(cx, |state| state.view.clone()), View::Overview);
+    assert!(panel(cx).0);
+    // The thread belonged to the workspace, another one closes the panel.
+    test.select_workspace(1, cx);
+    assert_eq!(panel(cx), (false, None));
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn page_tab_is_always_there_and_files_come_after_it(cx: &mut TestAppContext) {
+    let test = start("state-tabs", cx);
+    let tabs =
+        |cx: &TestAppContext| test.read(cx, |state| (state.tabs.len(), state.tab));
+    assert_eq!(tabs(cx), (0, None));
+    test.act(cx, |state, cx| state.open_file("README.md".into(), cx));
+    assert_eq!(tabs(cx), (1, Some(0)));
+
+    // A new page is shown in its tab, the file stays open next to it.
+    test.act(cx, |state, cx| state.open_problems(cx));
+    assert_eq!(tabs(cx), (1, None));
+    test.act(cx, |state, cx| state.select_tab(0, cx));
+    assert_eq!(tabs(cx), (1, Some(0)));
+    test.act(cx, |state, cx| state.go_back(cx));
+    assert_eq!(tabs(cx), (1, None));
+    assert_eq!(test.read(cx, |state| state.view.clone()), View::Overview);
+
+    test.act(cx, |state, cx| state.open_file("Taskfile.yml".into(), cx));
+    assert_eq!(tabs(cx), (2, Some(1)));
+    test.act(cx, |state, cx| state.select_page_tab(cx));
+    // A closed file does not switch away from the tab of the page.
+    test.act(cx, |state, cx| state.close_tab(0, cx));
+    assert_eq!(tabs(cx), (1, None));
+    test.act(cx, |state, cx| state.select_tab(0, cx));
+    assert!(test.read(cx, |state| state.file.ready().is_some()));
+    // After the last file the page is left.
+    test.act(cx, |state, cx| state.close_tab(0, cx));
+    assert_eq!(tabs(cx), (0, None));
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn thread_that_finished_unseen_is_marked_until_it_is_opened(
+    cx: &mut TestAppContext,
+) {
+    let test = start("state-unseen", cx);
+    test.act(cx, |state, cx| state.create_thread(cx));
+    let thread = test.read(cx, |state| state.selected_thread.clone().unwrap());
+    let other = test.read(cx, |state| {
+        let mut threads = state.threads.items().iter();
+        let idle =
+            threads.find(|it| it.status == ThreadStatus::Idle && it.id != thread);
+        idle.unwrap().id.clone()
+    });
+    let is_unseen = |id: &ThreadId, cx: &TestAppContext| {
+        test.read(cx, |state| state.unseen.contains(id))
+    };
+
+    let sent = thread.clone();
+    test.act(cx, move |state, cx| {
+        state
+            .send_message(sent, "Fix the total".into(), cx)
+            .detach();
+    });
+    // The user leaves for another thread and the first one finishes meanwhile.
+    test.act(cx, |state, cx| state.open_thread(other.clone(), cx));
+    test.backend.skip(Duration::from_secs(60));
+    cx.executor().advance_clock(Duration::from_secs(3));
+    cx.run_until_parked();
+    test.read(cx, |state| {
+        assert_eq!(
+            state.find_thread(&thread).unwrap().status,
+            ThreadStatus::Idle
+        );
+    });
+    assert!(is_unseen(&thread, cx) && !is_unseen(&other, cx));
+
+    test.act(cx, |state, cx| state.open_thread(thread.clone(), cx));
+    assert!(!is_unseen(&thread, cx));
+
+    // With the panel closed no thread is in sight, so even the selected one gets the mark.
+    let sent = thread.clone();
+    test.act(cx, move |state, cx| {
+        state
+            .send_message(sent, "And the invoices".into(), cx)
+            .detach();
+    });
+    test.act(cx, |state, cx| state.close_thread_panel(cx));
+    test.backend.skip(Duration::from_secs(60));
+    cx.executor().advance_clock(Duration::from_secs(3));
+    cx.run_until_parked();
+    assert!(is_unseen(&thread, cx));
+    test.act(cx, |state, cx| state.toggle_thread_panel(cx));
+    assert!(!is_unseen(&thread, cx));
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn thread_tabs_keep_the_order_of_creation(cx: &mut TestAppContext) {
+    let test = start("state-thread-tabs", cx);
+    let tabs = |cx: &TestAppContext| {
+        test.read(cx, |state| {
+            let tabs = state.thread_tabs().into_iter();
+            tabs.map(|it| it.id.clone()).collect::<Vec<_>>()
+        })
+    };
+    let before = tabs(cx);
+    test.read(cx, |state| {
+        let active = state.threads.items().iter().filter(|it| !it.archived);
+        assert_eq!(before.len(), active.count());
+        // The list starts with the last used, the tabs with the oldest.
+        assert_eq!(state.threads.items()[0].id, *before.last().unwrap());
+    });
+
+    // A message in the oldest thread moves it up in the list, but not its tab.
+    let oldest = before[0].clone();
+    test.act(cx, |state, cx| {
+        state
+            .send_message(oldest.clone(), "Fix the total".into(), cx)
+            .detach();
+    });
+    test.act(cx, |state, cx| state.reload(Slot::Threads, cx));
+    assert_eq!(
+        test.read(cx, |state| state.threads.items()[0].id.clone()),
+        oldest
+    );
+    assert_eq!(tabs(cx), before);
+
+    // A new thread is made in the main folder even when the tools work over a worktree, and its tab
+    // is the last.
+    let worktree = test.read(cx, |state| state.worktrees.items()[0].clone());
+    test.act(cx, |state, cx| {
+        state.select_root(Some(worktree.id.clone()), cx)
+    });
+    test.act(cx, |state, cx| state.create_thread(cx));
+    test.read(cx, |state| {
+        let new = *state.thread_tabs().last().unwrap();
+        assert_eq!(state.shown_thread(), Some(&new.id));
+        assert_eq!(Some(&new.cwd), state.workspace.as_ref().map(|it| &it.cwd));
+        assert_eq!(state.root, None);
+        assert_eq!(state.thread_tabs().len(), before.len() + 1);
+    });
+    assert_eq!(tabs(cx)[..before.len()], before);
+
+    // An archived thread has no tab.
+    let archived = before[1].clone();
+    test.act(cx, |state, cx| {
+        state.set_thread_archived(archived.clone(), true, cx)
+    });
+    assert!(!tabs(cx).contains(&archived));
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn files_are_found_by_a_part_of_their_path(cx: &mut TestAppContext) {
+    let test = start("state-find-files", cx);
+    let found = |cx: &TestAppContext| {
+        test.read(cx, |state| {
+            let files = state.found_files.items().iter();
+            files.map(|it| it.path.clone()).collect::<Vec<_>>()
+        })
+    };
+    assert!(found(cx).is_empty());
+    test.act(cx, |state, cx| state.find_files("mermaid theme".into(), cx));
+    assert_eq!(found(cx), ["crates/mermaid/src/theme.rs"]);
+    // Without a query nothing is searched for.
+    test.act(cx, |state, cx| state.find_files(String::new(), cx));
+    assert!(found(cx).is_empty());
+    test.capture.expect_errors(&[]);
+}

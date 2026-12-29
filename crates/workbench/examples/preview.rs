@@ -1,0 +1,290 @@
+//! Draws the pages over the mock world to `target/preview/*.png`, without opening a window.
+
+use std::cell::RefCell;
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+use std::{env, fs};
+
+use app_state::{AppState, Panel};
+use domain::{Page, PageScope, SearchQuery, ThreadId, ThreadStatus, WorkflowId};
+use gpui_kit::*;
+use mock_backend::MockBackend;
+use workbench::Workbench;
+use workbench::actions::{OpenCommands, OpenPalette, OpenThreads};
+
+type Prepare = fn(&mut AppState, &mut Context<AppState>);
+
+/// The name of the picture, the index of the workspace and what is done before drawing.
+const PAGES: [(&str, usize, Prepare); 27] = [
+    ("overview", 0, |_, _| {}),
+    ("overview-failed-threads", 2, |_, _| {}),
+    ("collapsed", 0, |state, cx| state.toggle_sidebar(cx)),
+    ("project", 0, |state, cx| open_project(state, 1, cx)),
+    ("project-long", 1, |state, cx| open_project(state, 0, cx)),
+    ("project-pages", 1, |state, cx| {
+        open_project(state, 0, cx);
+        state.open_panel(Panel::ProjectPages, cx);
+    }),
+    ("thread-waiting", 0, |state, cx| {
+        open_thread(state, ThreadStatus::Waiting, cx);
+    }),
+    ("thread-failed", 0, |state, cx| {
+        open_thread(state, ThreadStatus::Failed, cx);
+    }),
+    ("thread-working", 0, |state, cx| {
+        let thread = open_thread(state, ThreadStatus::Working, cx);
+        // Claude is working, so the message stays in the queue.
+        state
+            .send_message(thread, "And add a header".into(), cx)
+            .detach();
+    }),
+    ("thread-idle", 0, |state, cx| {
+        open_thread(state, ThreadStatus::Idle, cx);
+    }),
+    ("thread-new", 0, |state, cx| state.create_thread(cx)),
+    ("pages", 0, |state, cx| state.open_panel(Panel::Pages, cx)),
+    ("workflows", 0, |state, cx| {
+        state.open_panel(Panel::Workflows, cx);
+        state.open_workflow(WorkflowId::new("review"), cx);
+    }),
+    ("page", 0, |state, cx| {
+        open_page(state, "panels/agent", "Agent", cx);
+    }),
+    ("page-failed", 0, |state, cx| {
+        open_page(state, "release/rollback", "Rollback", cx);
+    }),
+    ("explorer", 0, |state, cx| {
+        state.open_panel(Panel::FileExplorer, cx);
+        state.open_file("docs/projects.md".into(), cx);
+        state.open_file("crates/mermaid/src/theme.rs".into(), cx);
+    }),
+    ("search", 0, |state, cx| {
+        state.open_panel(Panel::Search, cx);
+        let query = SearchQuery {
+            text: "bridge".into(),
+            ..SearchQuery::default()
+        };
+        state.search(query, cx);
+        state.open_file_at("docs/agent-panel.md".into(), 7, cx);
+    }),
+    ("changes", 0, |state, cx| {
+        open_thread(state, ThreadStatus::Waiting, cx);
+        state.open_panel(Panel::Changes, cx);
+        state.open_diff("docs/agent-panel.md".into(), cx);
+    }),
+    ("terminal", 0, |state, cx| {
+        open_thread(state, ThreadStatus::Idle, cx);
+        state.toggle_bottom(cx);
+        state.run_task("build".into(), cx);
+    }),
+    ("thread-with-file", 0, |state, cx| {
+        state.open_panel(Panel::FileExplorer, cx);
+        state.open_file("docs/projects.md".into(), cx);
+        state.open_file("crates/mermaid/src/theme.rs".into(), cx);
+        open_thread(state, ThreadStatus::Waiting, cx);
+    }),
+    ("thread-over-page-and-terminal", 0, |state, cx| {
+        open_project(state, 0, cx);
+        open_thread(state, ThreadStatus::Failed, cx);
+        state.toggle_bottom(cx);
+    }),
+    // The tabs in all states, `finish_unseen` makes the one that "finished unseen".
+    ("status-threads", 0, |state, cx| {
+        // Fewer tabs, so that all the states fit next to each other.
+        for title in ["mdx", "Compare"] {
+            let mut threads = state.threads.items().iter();
+            let thread = threads.find(|it| it.title.contains(title));
+            let thread = thread.expect("the mock world has this thread").id.clone();
+            state.set_thread_archived(thread, true, cx);
+        }
+        state.create_thread(cx);
+    }),
+    // An action of the window opens the palette, see `main`.
+    ("palette", 0, |_, _| {}),
+    ("palette-commands", 0, |_, _| {}),
+    ("palette-threads", 0, |_, _| {}),
+    ("workflow", 0, |state, cx| {
+        state.open_workflow(WorkflowId::new("review"), cx);
+    }),
+    ("workflow-failed", 1, |state, cx| {
+        let run = state.runs.items()[0].id.clone();
+        state.open_run(run, cx);
+    }),
+];
+
+fn open_project(state: &mut AppState, index: usize, cx: &mut Context<AppState>) {
+    let project = state.projects.items()[index].id.clone();
+    state.open_project(project, cx);
+}
+
+fn open_thread(
+    state: &mut AppState,
+    status: ThreadStatus,
+    cx: &mut Context<AppState>,
+) -> ThreadId {
+    let mut threads = state.threads.items().iter();
+    let thread = threads.find(|it| it.status == status);
+    let thread = thread.expect("the mock world has each status").id.clone();
+    state.open_thread(thread.clone(), cx);
+    thread
+}
+
+fn open_page(
+    state: &mut AppState,
+    id: &str,
+    title: &str,
+    cx: &mut Context<AppState>,
+) {
+    let workspace = state.workspace.as_ref().expect("a workspace is selected");
+    let scope = PageScope::Workspace(workspace.id.clone());
+    let page = Page {
+        id: id.into(),
+        title: title.into(),
+        is_folder: false,
+    };
+    state.open_panel(Panel::Pages, cx);
+    state.open_page(scope, page, cx);
+}
+
+/// A new thread gets a message, the user opens another one and the time moves: the first finishes
+/// unseen and its tab gets the green mark.
+fn finish_unseen(
+    cx: &mut HeadlessAppContext,
+    state: &Entity<AppState>,
+    backend: &MockBackend,
+) {
+    cx.run_until_parked();
+    cx.update(|cx| {
+        state.update(cx, |state, cx| {
+            let new = state
+                .selected_thread
+                .clone()
+                .expect("the new thread is open");
+            state
+                .send_message(new, "Write the release notes".into(), cx)
+                .detach();
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        state.update(cx, |state, cx| {
+            open_thread(state, ThreadStatus::Waiting, cx);
+        });
+    });
+    cx.run_until_parked();
+    backend.skip(Duration::from_secs(60));
+    cx.advance_clock(Duration::from_secs(3));
+    cx.run_until_parked();
+    cx.update(|cx| state.update(cx, |state, cx| state.close_thread_panel(cx)));
+}
+
+/// Draws only the pages whose name contains the first argument, without it all of them.
+fn main() {
+    let folder =
+        Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/preview"));
+    fs::create_dir_all(folder).expect("the folder for previews can be written");
+    let folder = folder.canonicalize().expect("the folder was made");
+    let wanted = env::args().nth(1).unwrap_or_default();
+
+    let mut cx = HeadlessAppContext::with_platform(
+        platform::current_platform(true).text_system(),
+        Arc::new(assets::AllAssets),
+        platform::current_headless_renderer,
+    );
+    cx.update(|cx| {
+        init(cx);
+        ui::apply_theme(cx);
+        workbench::init(cx);
+        cx.set_reduce_motion(true);
+    });
+
+    let problems = (
+        "problems",
+        2,
+        (|state, cx| state.open_problems(cx)) as Prepare,
+    );
+    for (name, workspace, prepare) in PAGES.into_iter().chain([problems]) {
+        if !name.contains(&wanted) {
+            continue;
+        }
+        let file = folder.join(format!("{name}.png"));
+        let capture = diagnostics::capture(&format!("preview-{name}"));
+        let backend = Arc::new(MockBackend::new(Duration::ZERO));
+        let opened = Rc::new(RefCell::new(None));
+
+        cx.update(|cx| {
+            let bounds = Bounds {
+                origin: Point::default(),
+                size: size(px(1440.), px(900.)),
+            };
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                focus: false,
+                show: false,
+                ..Default::default()
+            };
+            let (diagnostics, opened) =
+                (capture.diagnostics.clone(), opened.clone());
+            let backend = backend.clone();
+            let window = open_window(options, cx, {
+                let opened = opened.clone();
+                move |window, cx| {
+                    let state = cx.new(|cx| AppState::new(backend, diagnostics, cx));
+                    *opened.borrow_mut() =
+                        Some((window.window_handle(), state.clone()));
+                    cx.new(|cx| Workbench::new(state, window, cx))
+                }
+            });
+            window.detach_and_log_err(cx);
+        });
+        cx.run_until_parked();
+        let (window, state) = opened.borrow().clone().expect("the window is open");
+
+        if workspace > 0 {
+            cx.update(|cx| {
+                state.update(cx, |state, cx| {
+                    let workspace = state.workspaces.items()[workspace].clone();
+                    state.select_workspace(workspace, cx);
+                });
+            });
+            cx.run_until_parked();
+        }
+        cx.update(|cx| state.update(cx, prepare));
+        if name == "status-threads" {
+            finish_unseen(&mut cx, &state, &backend);
+        }
+        let palette: Option<Box<dyn Action>> = match name {
+            "palette" => Some(Box::new(OpenPalette)),
+            "palette-commands" => Some(Box::new(OpenCommands)),
+            "palette-threads" => Some(Box::new(OpenThreads)),
+            _ => None,
+        };
+        if let Some(action) = palette {
+            cx.update_window(window, |_, window, cx| {
+                window.dispatch_action(action, cx)
+            })
+            .expect("the window is still open");
+        }
+        // The animations and the tree need a few frames.
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.advance_clock(Duration::from_millis(400));
+            cx.update_window(window, |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            })
+            .expect("the window is still open");
+        }
+        cx.capture_screenshot(window)
+            .and_then(|image| Ok(image.save(&file)?))
+            .expect("the page can be rendered");
+        cx.update_window(window, |_, window, _| window.remove_window())
+            .expect("the window is still open");
+        for problem in capture.diagnostics.problems() {
+            println!("  {}", problem.summary());
+        }
+        println!("{}", file.display());
+    }
+}

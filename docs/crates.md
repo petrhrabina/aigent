@@ -1,8 +1,9 @@
 # The workspace's crates
 
-Aigent's code is a Cargo workspace of the crates in `crates/` and of `claude-agent` in `sidecar/crate`. Now it holds only the backend: the
-window is being rewritten from Floem to gpui-kit, see the [plan](plan.md). The old window and all its
-crates are in the git tag `floem-final`: `git show floem-final:crates/workbench/src/workbench.rs`.
+Aigent's code is a Cargo workspace of the crates in `crates/` and of `claude-agent` in
+`sidecar/crate`. The backend and the window do not meet yet: the window is over the made-up world of
+`mock_backend`, see the [plan](plan.md). The old window, which was in Floem, and all its crates are in
+the git tag `floem-final`: `git show floem-final:crates/workbench/src/workbench.rs`.
 
 ## The crate map
 
@@ -23,16 +24,35 @@ of one part then rebuilds that part and what is above it, not the whole applicat
 | `plugin_host` | 0 backend | Plugins, the language servers and debug adapters they start. | `buffer`, `encoding`, `http_client`, `meta`, `paths`, `rpc` |
 | `proxy` | 0 backend | The backend of a folder, on a thread of its own: files, git, search, plugins, terminals. | `buffer`, `paths`, `plugin_host`, `pty`, `rpc` |
 | `claude-agent` | 0 backend | Claude Code: conversations, steps with a typed output, tools of the application. In `sidecar/crate`, with a program in TypeScript inside. | none |
-| `language` | 0 backend | The table of languages, grammars and syntax. | `paths`, `rpc` |
+| `language` | 0 backend | The table of languages, their grammars and queries from the folder of the application. gpui-kit draws the colours. | `paths` |
 | `app_types` | 1 foundation | What the UI crates share: the open folder, an answer of a language server as Markdown, `answer`, which logs a request to the proxy that got no answer. No views. | `rpc` |
 | `text_util` | 1 foundation | Fuzzy matching (`fuzzy`) and snippets (`snippet`). | none |
+| `domain` | 1 foundation | The model of the window: workspaces, projects, worktrees, threads, workflows, code. Its rules and the trait `Backend`, behind which all data are. No GPUI. | none |
+| `diagnostics` | 1 foundation | The log of a run and the journal of problems, and the binary `errors`, which prints it. No GPUI. | `paths` |
+| `mock_backend` | 1 foundation | `Backend` over a made-up world in memory: for the tests of the window, and for `task run` until there is a real backend. The files of its workspaces are in `data/`. | `domain` |
 | `math` | 1 foundation | A formula as SVG. | none |
 | `mermaid` | 1 foundation | A diagram as SVG. | none |
+| `app_state` | 2 base UI | The state of the window, all its actions and the calls of the backend. | `diagnostics`, `domain` |
+| `ui` | 2 base UI | What the pages share: numbers, states, errors, forms, tools, the theme. | `app_state`, `domain` |
 | `settings` | 2 base UI | `LapceConfig`: the default settings, the user's file over them, saving a change, the watcher of the file. No themes and no icons, those are of gpui-kit. | `app_types`, `paths`, `rpc` |
 | `terminal` | 3 domain | A terminal's screen (`RawTerminal`) and the events that update it. | `rpc` |
+| `sidebar` | 3 domain | The left panel: the workspace, its projects, worktrees and runs, the tools (Explorer, Search, Changes, Pages, Workflows). | `app_state`, `domain`, `project_view`, `ui` |
+| `overview` | 3 domain | The page of a workspace. | `app_state`, `domain`, `ui` |
+| `project_view` | 3 domain | The page of a project. | `app_state`, `domain`, `ui` |
+| `workflow_view` | 3 domain | The page of a workflow: the graph of steps, the Observatory, the detail of an agent. | `app_state`, `domain`, `ui` |
+| `problems_view` | 3 domain | The page of problems: those in the code and those of the application, from the journal. | `app_state`, `diagnostics`, `domain`, `ui` |
+| `thread_view` | 3 domain | The conversation with Claude. | `app_state`, `domain`, `ui` |
+| `file_view` | 3 domain | The editor of a file. | `app_state`, `domain`, `ui` |
+| `diff_view` | 3 domain | The changes of a file against the last commit. | `app_state`, `ui` |
+| `terminal_view` | 3 domain | A terminal in the bottom panel, a sample until phase 6. | `app_state`, `domain`, `ui` |
+| `workbench` | 4 shell | The window: its bars, panels and tabs put together, actions, keys, the palette. | the crates of layer 3 but `terminal`, `app_state`, `domain`, `ui` |
+| `app` | 5 app | The start of the application and the binary `aigent`. | `app_state`, `diagnostics`, `domain`, `meta`, `mock_backend` by the feature `mock`, `paths`, `ui`, `workbench` |
 
 `floem_rope` and `floem-editor-core` are plain data types from the repository of Floem, the rope and
 its lines. They need nothing of the UI framework: `cargo tree --workspace -i floem` finds nothing.
+
+`terminal` is the screen of a terminal by `alacritty_terminal`, `terminal_view` draws one in the window.
+They join in phase 6, now they do not know about each other.
 
 `claude-agent` was a project of its own and keeps a few habits: its name has a dash, its lints are
 stricter (`missing_docs`, `clippy::pedantic`, a warning fails `task sidecar:checks:clippy`), its
@@ -47,7 +67,10 @@ examples use its whole API, and they count as readers.
 
 - A crate depends only on crates of its own layer or of a lower one. The rule `layers` of
   `cargo xtask lint` checks it by the table `LAYERS` in `xtask/src/layers.rs`, in which every crate
-  of the workspace is. Layers 4 (the window) and 5 (the application) come with the new window.
+  of the workspace is.
+- GPUI comes only through gpui-kit, as `gpui_kit::*`. Another crate over GPUI would bring a version of
+  it with types of its own; `task checks:lint:licenses` fails on a second version of `gpui`, and of
+  `tracing-core`, whose logs would be lost.
 - A lower crate that needs something from a higher one takes it as a value, a function or a trait.
 - Each manifest lists what the crate's own code uses, so a heavy dependency stays in the crates
   that need it.
@@ -73,6 +96,7 @@ What a machine can decide fails the commit hook:
 - What was there before the rules is in `xtask/baseline.txt`. New findings fail, resolved lines
   are removed by the task, so the list only gets shorter. `task checks:lint:structure:fix -- --all` makes
   every unused export private.
+- A folder `data` in a crate is no code of its own: `mock_backend` has sources of other projects there.
 - The exports that only the old window read are in `xtask/unread.txt`. The new window takes them off
   as it reads them. What is left after the last phase of the plan is deleted from the code. Until
   then `lint:structure:fix -- --all` would close them too, so do not run it.
@@ -98,8 +122,10 @@ What takes judgement is a report:
    `{ workspace = true }`. `cargo shear` fails on a line that no crate uses.
 3. Add the crate to `LAYERS` in `xtask/src/layers.rs`, in the lowest layer above every workspace
    crate it depends on.
-4. If the crate uses `toml` (the workspace asks for `*`), check that `Cargo.lock` gives it the
+4. Add the crate to `OWN_CRATES` in `crates/diagnostics/src/diagnostics.rs`, or its log is written
+   only from WARN on. A test there fails without it.
+5. If the crate uses `toml` (the workspace asks for `*`), check that `Cargo.lock` gives it the
    version the other workspace crates have, not the older one a third-party crate needs.
-5. Paths to `defaults/`, `icons/` and `extra/` in `include_str!`, `include_dir!` and
+6. Paths to `defaults/`, `icons/` and `extra/` in `include_str!`, `include_dir!` and
    `CARGO_MANIFEST_DIR` count from the file: from `crates/<name>/src/x.rs` the repository root
    is `../../..`.

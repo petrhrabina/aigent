@@ -1,20 +1,41 @@
 # Aigent
 
 - Editor kódu s terminálem v Rustu, fork [lapce/lapce](https://github.com/lapce/lapce) (Apache 2.0).
-- Okno se přepisuje z Floemu na gpui-kit podle [docs/plan.md](docs/plan.md). V repozitáři je teď jen backend, binárka a okno vzniknou ve fázi 1. Starý kód i jeho dokumentace jsou v tagu `floem-final`: `git show floem-final:crates/…`.
+- Okno se přepisuje z Floemu na gpui-kit podle [docs/plan.md](docs/plan.md). Okno zatím běží nad vymyšlenými daty z `mock_backend`, se skutečným backendem ho spojí další balíčky fáze 1. Starý kód i jeho dokumentace jsou v tagu `floem-final`: `git show floem-final:crates/…`.
 - Kód je v `crates/`. Mapa crates a pravidla závislostí: [docs/crates.md](docs/crates.md).
 - `sidecar/` je crate `claude-agent` nad Claude Agent SDK, uvnitř s malým programem v TypeScriptu: [sidecar/README.md](sidecar/README.md). Bez `sidecar/dist` se workspace nepřeloží: úlohy Tasku si ho vyrobí samy, před samotným `cargo` pusť `task sidecar:build`. Placené `sidecar:e2e`, `sidecar:chat` a `sidecar:workflow` pouští jen uživatel.
 - Výchozí nastavení a klávesy jsou v `defaults/`.
-- Příkazy vypíše `task`. `Taskfile.yml` má jen sdílené proměnné, úlohy jsou podle tématu v `taskfiles/`.
+- Příkazy vypíše `task`, aplikaci spustí `task run`. `Taskfile.yml` má jen úlohy aplikace a sdílené proměnné, ostatní úlohy jsou podle tématu v `taskfiles/`.
 - Uživatel vidí jméno Aigent. V kódu zůstává Lapce: typy `Lapce…`, proměnné `LAPCE_*` (nová je `AIGENT_HOME`, složka místo `~/.aigent`), složka `.lapce` v projektu a rozhraní pluginů.
 - Aigent je aplikace jen pro macOS. Větev podle systému smí být jen tam, kde bez ní nejde překlad nebo test. Hlídá to `task checks:lint:structure`.
 - Kód a komentáře piš anglicky.
 - Chybu nejdřív potvrď testem, který kvůli ní padá, a teprve pak oprav kód. V commitu napiš, který test to je.
-- Chyby nezamlčuj, loguj je.
+- Chyby nezamlčuj: žádné `.ok()`, `let _ =` ani `unwrap_or_default()` nad `Result` bez záznamu.
+- Log každého běhu a deník problémů jsou v `~/.aigent/logs`. `task errors` vypíše problémy posledního běhu, `task errors -- 3` celý třetí od konce: co uživatel dělal, co předcházelo, stav a řetěz příčin. Když v souboru běhu chybí poslední řádek „the run ended“, aplikace spadla.
 - Každé tlačítko má tooltip, který řekne, co udělá. Pravidlo, které to hlídá, je do fáze 11 vypnuté.
 - `pub` má v knihovně jen to, co čte jiný crate, jinak `pub(crate)`. Moduly netvoří kruhy. Hlídá to `task checks:lint:structure`, starší nálezy v `xtask/baseline.txt` a exporty, které četlo jen staré okno, v `xtask/unread.txt` se smí jen ubírat.
 - Kontroly jsou podle okamžiku: `task checks:commit` pouští hook před commitem, `task checks:merge` hook před sloučením do `main`. `task checks:build` před vydáním pouští uživatel, agent jen na jeho výslovný pokyn. Druhy testů a kam který patří: [docs/testing.md](docs/testing.md).
 - Než rozdělíš crate, podívej se na `task crates:analyze` (co ušetří překlad) a `task crates:exports` (co patří jinam).
+
+## Okno
+
+| Pojem | Co to je |
+|---|---|
+| Workspace | codebase s hlavní složkou, má stránky, workflows, projekty a vlastní threads |
+| Project | dlouhodobý kontext práce, nezaniká |
+| Worktree | místo práce na projektu s vlastní složkou a větví, vzniká a zaniká, má jeden hlavní thread |
+| Thread | rozhovor s Claudem. Řadí se podle složky (`cwd`), odkaz na projekt platí, jen když složka není žádný worktree |
+| Agent | agent uvnitř workflow, řídí ho program |
+| `View` | co ukazuje záložka stránky: přehled, projekt, stránka dokumentace (`Page`), workflow, problémy |
+
+- **Tok dat:** views (`sidebar`, `thread_view`, …) stav jen čtou a volají akce `AppState`, ten volá `domain::Backend`. O sobě navzájem nevědí, skládá je `workbench`.
+- **Nová data:** metoda v `Backend`, `Slot` a pole v `Data` (`app_state/src/data.rs`), načtení v `loading.rs`, odpověď v `mock_backend`.
+- **Nová akce:** metoda v `app_state/src/actions.rs` nebo `code.rs`, začíná `note`, aby byla v deníku.
+- **Nový příkaz:** akce a klávesa ve `workbench/src/actions.rs`, obsluha ve `Workbench::with_actions`, položka v `palette.rs`.
+- **Střed** má jeden pruh záložek, první je vždy stránka a zavřít nejde. Thread není stránka: je v panelu vpravo a jeho záložka ve status baru.
+- **Kořen** (`root`) je worktree nebo hlavní složka, nad kterou pracují nástroje, a následuje otevřený thread. Záložka souboru si drží vlastní `cwd`.
+- **Kit:** GPUI jen přes `gpui_kit::*`, žádný jiný crate nad GPUI. Dokumentace kitu není přesná, platí zdrojáky v `~/.cargo/registry/src/*/gpui-component-1.2.0`. Z kódu Zedu nic nekopíruj, je pod GPL.
+- Jak psát test okna: [docs/testing.md](docs/testing.md#okno). Jak okno vypadá, ukáže `task preview`.
 
 ## Pracovní postup
 

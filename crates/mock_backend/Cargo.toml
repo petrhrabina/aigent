@@ -1,0 +1,16 @@
+[package]
+name         = "mock_backend"
+description  = "A made-up world behind the trait of the backend, for tests and for now for the window"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "mock_backend"
+path = "src/mock_backend.rs"
+
+[dependencies]
+domain = { workspace = true }

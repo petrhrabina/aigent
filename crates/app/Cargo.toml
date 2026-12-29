@@ -1,0 +1,42 @@
+[package]
+name         = "app"
+description  = "The start of Aigent and its binary"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "app"
+path = "src/app.rs"
+
+[[bin]]
+name = "aigent"
+path = "src/main.rs"
+
+[dependencies]
+gpui-kit   = { workspace = true }
+serde_json = { workspace = true }
+tracing    = { workspace = true }
+
+app_state    = { workspace = true }
+diagnostics  = { workspace = true }
+domain       = { workspace = true }
+meta         = { workspace = true }
+mock_backend = { workspace = true, optional = true }
+paths        = { workspace = true }
+ui           = { workspace = true }
+workbench    = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+paths = { workspace = true, features = ["test-support"] }
+
+[features]
+default = []
+# The window over the made-up world of `mock_backend`. It is here until the package that brings the
+# real backend: then `mock_backend` is a dependency of tests alone and this feature goes away.
+mock = ["dep:mock_backend"]
