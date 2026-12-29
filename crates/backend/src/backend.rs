@@ -5,6 +5,7 @@
 //! The calls wait for the answer of the proxy and for the disk, so they belong to a background thread, as those of
 //! every [`Backend`] do.
 
+mod colours;
 mod documents;
 mod git;
 mod handle;
@@ -29,6 +30,8 @@ use domain::{
     folder_name,
 };
 use futures::channel::mpsc::UnboundedReceiver;
+use grammars::Grammars;
+use language::{Grammar, Language};
 use parking_lot::Mutex;
 use rpc::{
     RpcError,
@@ -53,6 +56,8 @@ pub struct LocalBackend {
     /// The proxy of each folder that was used, a main folder or a worktree.
     proxies: Mutex<HashMap<PathBuf, Arc<Handle>>>,
     events: EventSender,
+    /// Without it only the languages that are compiled in the kit have colours.
+    grammars: Option<Grammars>,
 }
 
 impl LocalBackend {
@@ -62,6 +67,15 @@ impl LocalBackend {
             store,
             proxies: Mutex::default(),
             events: EventSender::default(),
+            grammars: None,
+        }
+    }
+
+    /// With the grammars that are not compiled in the kit, which come from the network.
+    pub fn with_grammars(self, grammars: Grammars) -> Self {
+        Self {
+            grammars: Some(grammars),
+            ..self
         }
     }
 
@@ -313,6 +327,10 @@ impl Backend for LocalBackend {
             Ok(None) => Err(BackendError::not_found(what)),
             Err(error) => Err(no_answer(&what, error)),
         }
+    }
+
+    fn grammars(&self, language: &'static Language) -> Result<Vec<Grammar>> {
+        colours::load(self.grammars.as_ref(), language)
     }
 
     fn git_status(&self, cwd: &Path) -> Result<GitStatus> {

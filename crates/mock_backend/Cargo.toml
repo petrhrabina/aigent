@@ -16,4 +16,5 @@ path = "src/mock_backend.rs"
 futures    = { workspace = true }
 serde_json = { workspace = true }
 
-domain = { workspace = true }
+domain   = { workspace = true }
+language = { workspace = true }

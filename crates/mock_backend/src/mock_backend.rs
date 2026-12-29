@@ -28,6 +28,7 @@ use domain::{
     Worktree, WorktreeId, checked_name, folder_name, main_thread, parse_taskfile,
 };
 use futures::channel::mpsc::UnboundedReceiver;
+use language::{Grammar, Language};
 use serde_json::Value;
 use simulation::Simulation;
 
@@ -1101,6 +1102,11 @@ impl Backend for MockBackend {
         self.answer().check_folder(cwd)?;
         let events = self.events.clone();
         Ok(self.documents.reopen(cwd, path, text, origin, events))
+    }
+
+    /// The languages that are compiled in the kit have their colours without it.
+    fn grammars(&self, _: &'static Language) -> Result<Vec<Grammar>> {
+        Ok(Vec::new())
     }
 
     fn document_text(&self, cwd: &Path, path: &str) -> Result<DocumentText> {

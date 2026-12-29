@@ -129,7 +129,7 @@ fn a_file_that_cannot_be_shown_says_why() {
     fs::write(cwd.join("a.bin"), [0xff, 0x00]).unwrap();
     // It takes no room on the disk.
     let big = fs::File::create(cwd.join("big.txt")).unwrap();
-    big.set_len(16 * 1024 * 1024 + 1).unwrap();
+    big.set_len(100 * 1024 * 1024 + 1).unwrap();
 
     let text = |path: &str| {
         let opened = test.backend.open_document(&cwd, path);
@@ -141,7 +141,7 @@ fn a_file_that_cannot_be_shown_says_why() {
         (
             "big.txt",
             ErrorKind::Refused,
-            "big.txt is too big to open, it has 17 MB and the limit is 16 MB",
+            "big.txt is too big to open, it has 101 MB and the limit is 100 MB",
         ),
         ("src", ErrorKind::Refused, "src is not a file"),
         ("b.rs", ErrorKind::NotFound, "The file b.rs does not exist"),

@@ -15,6 +15,7 @@ use backend::LocalBackend;
 use diagnostics::Diagnostics;
 use domain::{Backend, BackendError};
 use gpui_kit::*;
+use grammars::{Grammars, Release};
 use paths::Directory;
 use serde_json::json;
 use store::Store;
@@ -90,7 +91,12 @@ fn open_backend() -> domain::Result<(Arc<dyn Backend>, Layout)> {
     let path = Directory::database_path().map_err(|error| {
         BackendError::failed("The home folder of Aigent cannot be used", error)
     })?;
-    let backend = LocalBackend::new(Store::open(&path)?);
+    let grammars = Directory::grammars_directory().map_err(|error| {
+        BackendError::failed("The folder for grammars cannot be made", error)
+    })?;
+    let who = format!("{}/{}", meta::NAME, meta::VERSION);
+    let grammars = Grammars::new(grammars, Release::current(who));
+    let backend = LocalBackend::new(Store::open(&path)?).with_grammars(grammars);
     let layout = Layout::load(&backend);
     Ok((Arc::new(backend), layout))
 }
