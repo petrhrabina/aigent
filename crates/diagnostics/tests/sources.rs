@@ -3,7 +3,8 @@
 
 use std::fs;
 
-use language::LapceLanguage;
+use grammars::{Grammars, Release};
+use language::Language;
 use paths::Directory;
 use serde_json::{Value, json};
 
@@ -17,10 +18,13 @@ fn logs_of_the_backend_of_libraries_and_of_the_window_meet_in_one_file() {
     let diagnostics = diagnostics::init(&logs, json!({})).unwrap();
 
     // A crate of the backend: it tells what it loads and that the file is no library.
-    let library = format!("libtree-sitter-rust{}", std::env::consts::DLL_SUFFIX);
-    let library = Directory::grammars_directory().unwrap().join(library);
-    fs::write(library, "no library").unwrap();
-    assert!(LapceLanguage::Rust.grammar().is_none());
+    let library = format!("libtree-sitter-vue{}", std::env::consts::DLL_SUFFIX);
+    let folder = Directory::grammars_directory().unwrap();
+    let release = Release::current("test");
+    fs::create_dir(folder.join(release.name)).unwrap();
+    fs::write(folder.join(release.name).join(library), "no library").unwrap();
+    let vue = Language::called("vue").unwrap();
+    assert!(Grammars::new(folder, release).load(vue).is_err());
     // GPUI writes by `log`, gpui-kit and our crates by `tracing`.
     log::error!(target: "gpui::window", "from log");
     tracing::error!(target: "gpui_component::root", "from tracing");
@@ -38,8 +42,8 @@ fn logs_of_the_backend_of_libraries_and_of_the_window_meet_in_one_file() {
                 && line["message"].as_str().unwrap().contains(message)
         })
     };
-    assert!(has("language", "DEBUG", "Loading grammar"), "{text}");
-    assert!(has("language", "ERROR", "Failed to load"), "{text}");
+    assert!(has("grammars", "DEBUG", "a grammar is loaded"), "{text}");
+    assert!(has("grammars", "ERROR", "a grammar is broken"), "{text}");
     assert!(has("gpui::window", "ERROR", "from log"), "{text}");
     assert!(
         has("gpui_component::root", "ERROR", "from tracing"),
@@ -51,7 +55,7 @@ fn logs_of_the_backend_of_libraries_and_of_the_window_meet_in_one_file() {
     );
 
     let problems = fs::read_to_string(logs.join("problems.jsonl")).unwrap();
-    for told in ["Failed to load", "from log", "from tracing"] {
+    for told in ["a grammar is broken", "from log", "from tracing"] {
         assert!(problems.contains(told), "{told}: {problems}");
     }
 }

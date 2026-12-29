@@ -1,3 +1,6 @@
+use std::io::Write;
+use std::time::Duration;
+
 use anyhow::{Result, anyhow};
 
 static OFFLINE: std::sync::atomic::AtomicBool =
@@ -43,14 +46,30 @@ pub fn get_url<T: reqwest::IntoUrl + Clone>(
     )
 }
 
-fn fetch<T: reqwest::IntoUrl + Clone>(
-    offline: bool,
-    url: T,
-    user_agent: Option<&str>,
-) -> Result<reqwest::blocking::Response> {
-    if offline {
+/// Writes the body of the answer to `to`. A large file takes its time, so unlike [`get_url`] it may
+/// go on for `limit`. It is asked for once: who calls it knows best when to try again.
+pub fn download(
+    url: &str,
+    user_agent: &str,
+    limit: Duration,
+    to: &mut impl Write,
+) -> Result<()> {
+    if OFFLINE.load(std::sync::atomic::Ordering::Relaxed) {
         return Err(anyhow!(Offline));
     }
+    let client = client(Some(user_agent), limit)?;
+    let mut answer = client.get(url).send()?.error_for_status()?;
+    answer.copy_to(to)?;
+    Ok(())
+}
+
+/// How long a connection and a small answer may take.
+const LIMIT: Duration = Duration::from_secs(10);
+
+fn client(
+    user_agent: Option<&str>,
+    limit: Duration,
+) -> Result<reqwest::blocking::Client> {
     let proxy = match std::env::var("https_proxy") {
         Ok(proxy) => Some(proxy),
         // Most run without a proxy.
@@ -62,19 +81,27 @@ fn fetch<T: reqwest::IntoUrl + Clone>(
             None
         }
     };
-    let mut builder = if let Some(proxy) = proxy {
-        let proxy = reqwest::Proxy::all(proxy)?;
-        reqwest::blocking::Client::builder()
-            .proxy(proxy)
-            .timeout(std::time::Duration::from_secs(10))
-    } else {
-        reqwest::blocking::Client::builder()
-            .timeout(std::time::Duration::from_secs(10))
-    };
+    let mut builder = reqwest::blocking::Client::builder()
+        .connect_timeout(LIMIT)
+        .timeout(limit);
+    if let Some(proxy) = proxy {
+        builder = builder.proxy(reqwest::Proxy::all(proxy)?);
+    }
     if let Some(user_agent) = user_agent {
         builder = builder.user_agent(user_agent);
     }
-    let client = builder.build()?;
+    Ok(builder.build()?)
+}
+
+fn fetch<T: reqwest::IntoUrl + Clone>(
+    offline: bool,
+    url: T,
+    user_agent: Option<&str>,
+) -> Result<reqwest::blocking::Response> {
+    if offline {
+        return Err(anyhow!(Offline));
+    }
+    let client = client(user_agent, LIMIT)?;
     let mut try_time = 0;
     loop {
         let rs = client.get(url.clone()).send();

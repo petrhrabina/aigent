@@ -23,6 +23,7 @@ document        = { path = "crates/document" }
 domain          = { path = "crates/domain" }
 encoding        = { path = "crates/encoding" }
 file_view       = { path = "crates/file_view" }
+grammars        = { path = "crates/grammars" }
 http_client     = { path = "crates/http_client" }
 language        = { path = "crates/language" }
 math            = { path = "crates/math" }
@@ -63,13 +64,11 @@ once_cell          = { version = "1.19" }
 parking_lot        = { version = "0.12.5" }
 proptest           = { version = "1.12", default-features = false, features = ["std"] }
 regex              = { version = "1.10.5" }
-remain             = { version = "0.2" }
 reqwest            = { version = "0.11", features = ["blocking", "json", "socks"] }
 rusqlite           = { version = "0.44", default-features = false, features = ["bundled", "fallible_uint"] }
 serde              = { version = "1.0" }
 serde_json         = { version = "1.0" }
 similar            = { version = "2.7" }
-strum              = { version = "0.28" }
 strum_macros       = { version = "0.28" }
 tar                = { version = "0.4" }
 tempfile           = { version = "3.10.1" }
@@ -79,6 +78,8 @@ toml_edit          = { version = "0.20.2", features = ["serde"] }
 tracing            = { version = "0.1" }
 tracing-log        = { version = "0.2" }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std", "tracing-log"] }
+# Its library in C can be in the program only once, so this is the version of gpui-kit.
+tree-sitter        = { version = "0.27.2" }
 url                = { version = "2.5.0" }
 zstd               = { version = "0.11.2" }
 
@@ -93,9 +94,11 @@ version  = "1.2.0"
 features = [
   "tree-sitter-bash",
   "tree-sitter-css",
+  "tree-sitter-diff",
   "tree-sitter-go",
   "tree-sitter-html",
   "tree-sitter-javascript",
+  "tree-sitter-jsdoc",
   "tree-sitter-make",
   "tree-sitter-markdown",
   "tree-sitter-php",

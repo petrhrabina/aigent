@@ -18,6 +18,7 @@ const LAYERS: [(&str, u8); 37] = [
     ("buffer", 0),
     ("claude-agent", 0),
     ("encoding", 0),
+    ("grammars", 0),
     ("http_client", 0),
     ("language", 0),
     ("meta", 0),

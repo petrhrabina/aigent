@@ -7,11 +7,6 @@ unused-export app_types log_no_answer
 unused-export app_types path_from_url
 unused-export http_client log_network_error
 unused-export http_client set_offline
-unused-export language comment_token
-unused-export language from_name
-unused-export language from_tag
-unused-export language indent_unit
-unused-export language languages
 unused-export mermaid DEFAULT_FONT_SIZE
 unused-export mermaid get_or_render
 unused-export mermaid light

@@ -11,8 +11,7 @@
 //! ├── logs/              the log of a run and problems.jsonl
 //! ├── runs/              what the steps of a workflow said, <run>/<step>.jsonl
 //! ├── plugins/           the plugins, a folder for each
-//! ├── grammars/          the libraries of tree-sitter grammars
-//! ├── queries/           the queries of the grammars, a folder for each language
+//! ├── grammars/          the grammars of tree-sitter with their queries, a folder for each release
 //! └── themes/            the themes
 //! ```
 //!
@@ -69,10 +68,6 @@ impl Directory {
 
     pub fn grammars_directory() -> io::Result<PathBuf> {
         made(home()?.join("grammars"))
-    }
-
-    pub fn queries_directory() -> io::Result<PathBuf> {
-        made(home()?.join("queries"))
     }
 }
 
@@ -155,7 +150,6 @@ mod tests {
             ("logs", Directory::logs_directory()),
             ("plugins", Directory::plugins_directory()),
             ("grammars", Directory::grammars_directory()),
-            ("queries", Directory::queries_directory()),
         ] {
             let dir = dir.unwrap();
             assert_eq!(dir, home.join(name));
