@@ -131,7 +131,10 @@ fn a_file_that_cannot_be_shown_says_why() {
     let big = fs::File::create(cwd.join("big.txt")).unwrap();
     big.set_len(16 * 1024 * 1024 + 1).unwrap();
 
-    let text = |path: &str| test.backend.file_text(&cwd, path);
+    let text = |path: &str| {
+        let opened = test.backend.open_document(&cwd, path);
+        opened.map(|opened| opened.text)
+    };
     assert_eq!(text("src/a.rs").unwrap(), "src/a.rs");
     for (path, kind, message) in [
         ("a.bin", ErrorKind::Refused, "a.bin is not a text file"),

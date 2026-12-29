@@ -6,6 +6,7 @@
 
 mod backend;
 mod code;
+mod document;
 mod error;
 mod event;
 mod thread;
@@ -17,6 +18,10 @@ pub use code::{
     Change, ChangeKind, Diagnostic, FileMatches, GitStatus, LineCounts, LineMatch,
     SearchQuery, Severity, TaskInfo, Terminal, TerminalColor, TerminalLine,
     TerminalSpan, added_file_patch, find_in_text, parse_taskfile,
+};
+pub use document::{
+    CodeDiagnostic, CopyEnded, DocumentCopy, DocumentEdit, DocumentOrigin,
+    DocumentText, FileDiagnostics, OpenedDocument, Utf16Position,
 };
 pub use error::{BackendError, ErrorKind, Result};
 pub use event::{BackendEvent, EventSender};

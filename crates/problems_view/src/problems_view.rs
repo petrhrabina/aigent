@@ -110,6 +110,7 @@ fn code_problem(
     let (icon, color) = match problem.severity {
         Severity::Error => (assets::IconName::CircleX, theme.danger),
         Severity::Warning => (assets::IconName::TriangleAlert, theme.warning),
+        Severity::Info | Severity::Hint => (assets::IconName::Info, theme.info),
     };
     let place = format!("{}:{}:{}", problem.path, problem.line, problem.column);
     let (state, path, line) = (state.clone(), problem.path.clone(), problem.line);

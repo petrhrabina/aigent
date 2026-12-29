@@ -15,6 +15,7 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 use diagnostics::{ACTION, Diagnostics, SHOWN};
+use document::KnownDiagnostics;
 use domain::{Backend, BackendError, ErrorKind, Feature};
 use futures::StreamExt;
 use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
@@ -55,6 +56,7 @@ pub struct AppState {
     threads_ticker: Option<Task<()>>,
     /// The partial failures of lists that the user has already seen.
     known_problems: HashSet<String>,
+    known_diagnostics: KnownDiagnostics,
     /// A move back or forward is under way, so the change of the place is not kept in the history.
     is_travelling: bool,
     /// The layout that was saved last or waits for it.
@@ -113,6 +115,7 @@ impl AppState {
             chat_ticker: None,
             threads_ticker: None,
             known_problems: HashSet::new(),
+            known_diagnostics: KnownDiagnostics::default(),
             is_travelling: false,
             kept_layout: layout,
             saving_layout: None,
@@ -212,6 +215,14 @@ impl AppState {
 
     /// Is called after each change: renews the snapshot for the journal and redraws the views.
     fn changed(&mut self, cx: &mut Context<Self>) {
+        // A document that nobody sees would keep its language server at work.
+        if self
+            .data
+            .active_tab()
+            .is_none_or(|it| it.kind != TabKind::File)
+        {
+            self.data.file = Loadable::Loading;
+        }
         self.remember_location();
         self.diagnostics.set_state(self.data.snapshot());
         self.keep_layout(cx);

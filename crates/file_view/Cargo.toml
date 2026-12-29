@@ -16,5 +16,5 @@ path = "src/file_view.rs"
 gpui-kit = { workspace = true }
 
 app_state = { workspace = true }
-domain    = { workspace = true }
+document  = { workspace = true }
 ui        = { workspace = true }

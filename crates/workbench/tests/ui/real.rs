@@ -138,7 +138,8 @@ async fn files_of_the_disk_are_shown_and_a_new_one_appears(cx: &mut TestAppConte
 
     test.click_label("main.rs", cx);
     test.read(cx, |state| {
-        assert_eq!(state.file.ready().unwrap(), "src/main.rs");
+        let document = state.file.ready().unwrap();
+        cx.read(|cx| assert_eq!(document.read(cx).text(), "src/main.rs"));
         let git = state.git.ready().unwrap();
         assert_eq!(git.branch.as_deref(), Some("main"));
         assert!(git.changes.is_empty());

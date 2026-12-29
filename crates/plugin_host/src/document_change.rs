@@ -189,3 +189,92 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use lsp_types::Position;
+    use proptest::prelude::*;
+    use proptest::sample::Index;
+
+    use super::*;
+
+    /// The place as the protocol says it, without the code of the editor. `returns` is whether the
+    /// server takes a lone `\r` for the end of a line, as the protocol says and not all of them do.
+    fn offset(text: &str, position: Position, returns: bool) -> usize {
+        let (mut line, mut column, mut last) = (0, 0, ' ');
+        for (at, character) in text.char_indices() {
+            let ends_line =
+                last == '\n' || returns && last == '\r' && character != '\n';
+            if ends_line {
+                (line, column) = (line + 1, 0);
+            }
+            if (line, column) == (position.line, position.character) {
+                return at;
+            }
+            column += character.len_utf16() as u32;
+            last = character;
+        }
+        if last == '\n' || returns && last == '\r' {
+            (line, column) = (line + 1, 0);
+        }
+        assert_eq!((line, column), (position.line, position.character));
+        text.len()
+    }
+
+    fn text(most: usize) -> impl Strategy<Value = String> {
+        let piece = prop_oneof![
+            8 => "[a-z]{1,3}",
+            4 => Just("\n".to_string()),
+            4 => Just("\r\n".to_string()),
+            2 => Just("é😀".to_string()),
+        ];
+        // Only some of the texts have one, or almost all would be sent whole.
+        let last = prop_oneof![9 => Just(""), 1 => Just("\r")];
+        (prop::collection::vec(piece, 0..most), last)
+            .prop_map(|(pieces, last)| pieces.concat() + last)
+    }
+
+    proptest! {
+        #[test]
+        fn every_server_comes_to_the_text_of_the_editor(
+            before in text(12),
+            edits in prop::collection::vec(
+                (any::<Index>(), any::<Index>(), text(4)), 1..6
+            ),
+        ) {
+            let mut after = before.clone();
+            let mut deltas = Vec::new();
+            for (a, b, new) in edits {
+                let place = |at: Index| {
+                    after.floor_char_boundary(at.index(after.len() + 1))
+                };
+                let (a, b) = (place(a), place(b));
+                let range = a.min(b)..a.max(b);
+                let len = after.len();
+                deltas.push(RopeDelta::simple_edit(
+                    range.clone(), Rope::from(new.as_str()), len,
+                ));
+                after.replace_range(range, &new);
+            }
+            let uri = lsp_types::Url::parse("file:///a.txt").unwrap();
+            let change = DocumentChange::new(
+                String::new(),
+                VersionedTextDocumentIdentifier::new(uri, 2),
+                deltas,
+                Rope::from(before.as_str()),
+                Rope::from(after.as_str()),
+            );
+            for returns in [true, false] {
+                let mut text = before.clone();
+                for part in change.parts() {
+                    let range = part.range.map_or(0..text.len(), |range| {
+                        offset(&text, range.start, returns)
+                            ..offset(&text, range.end, returns)
+                    });
+                    text.replace_range(range, &part.text);
+                }
+                prop_assert_eq!(&text, &after);
+            }
+        }
+    }
+}

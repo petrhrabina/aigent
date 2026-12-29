@@ -38,12 +38,12 @@ pub(crate) enum NoAnswer {
 }
 
 /// Closed when the thread that holds the other end has ended, whatever the way.
-type Ended = Receiver<Infallible>;
+pub(crate) type Ended = Receiver<Infallible>;
 
 /// A running proxy. It ends when this is dropped.
 pub(crate) struct Handle {
-    rpc: ProxyRpcHandler,
-    ended: Ended,
+    pub(crate) rpc: ProxyRpcHandler,
+    pub(crate) ended: Ended,
     git: KnownGit,
     /// Closed once the state of git is known.
     git_told: Ended,
@@ -177,7 +177,7 @@ impl Handle {
     }
 }
 
-fn is_closed(end: &Ended) -> bool {
+pub(crate) fn is_closed(end: &Ended) -> bool {
     end.try_recv() == Err(TryRecvError::Disconnected)
 }
 

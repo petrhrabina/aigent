@@ -3,10 +3,11 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::FileDiagnostics;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
-/// It says only what changed. Who shows the thing asks for it again, so what nobody shows is not
-/// read.
+/// Mostly it says only what changed. Who shows the thing asks for it again, so what nobody shows is
+/// not read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BackendEvent {
     /// The list of workspaces: one came, went, moved or has another name.
@@ -15,6 +16,11 @@ pub enum BackendEvent {
     FilesChanged { cwd: PathBuf },
     /// [`crate::Backend::git_status`] of `cwd` has another answer.
     GitChanged { cwd: PathBuf },
+    /// A language server has looked at a file, open or not. This carries the data, as they are of one
+    /// text of the file, which can have another one by the time somebody asked.
+    Diagnostics(FileDiagnostics),
+    /// The copy of an open document could not follow its changes and needs the whole text.
+    DocumentOutOfStep { cwd: PathBuf, path: String },
 }
 
 /// The side of the backend: hands each event to all who listen. Copies share the listeners.

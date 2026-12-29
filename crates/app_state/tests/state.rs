@@ -457,6 +457,38 @@ fn page_tab_is_always_there_and_files_come_after_it(cx: &mut TestAppContext) {
     test.capture.expect_errors(&[]);
 }
 
+/// Its language server works as long as the file is open.
+#[gpui_kit::test]
+fn a_file_is_open_in_the_backend_only_while_it_is_shown(cx: &mut TestAppContext) {
+    let test = start("state-document", cx);
+    let cwd = test.read(cx, |state| state.cwd().unwrap());
+    let revision = |path: &str| {
+        let text = test.backend.document_text(&cwd, path);
+        text.ok().map(|text| text.revision)
+    };
+    let readme = "README.md";
+    test.act(cx, |state, cx| state.open_file(readme.into(), cx));
+    assert_eq!(revision(readme), Some(1));
+    // The backend asks for the whole text, which has another number then.
+    test.backend.send(&BackendEvent::DocumentOutOfStep {
+        cwd: cwd.clone(),
+        path: readme.into(),
+    });
+    cx.run_until_parked();
+    assert_eq!(revision(readme), Some(2));
+
+    test.act(cx, |state, cx| state.open_file("Taskfile.yml".into(), cx));
+    assert_eq!(
+        (revision(readme), revision("Taskfile.yml")),
+        (None, Some(1))
+    );
+    test.act(cx, |state, cx| state.select_page_tab(cx));
+    assert_eq!(revision("Taskfile.yml"), None);
+    test.act(cx, |state, cx| state.select_tab(0, cx));
+    assert_eq!(revision(readme), Some(1));
+    test.capture.expect_errors(&[]);
+}
+
 #[gpui_kit::test]
 fn thread_that_finished_unseen_is_marked_until_it_is_opened(
     cx: &mut TestAppContext,

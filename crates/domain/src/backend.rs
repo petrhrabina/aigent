@@ -7,11 +7,11 @@ use futures::channel::mpsc::UnboundedReceiver;
 use serde_json::Value;
 
 use crate::{
-    BackendError, BackendEvent, ChatOptions, ContextPage, Diagnostic, ErrorKind,
-    FileEntry, FileMatches, GitStatus, Page, PageScope, Profile, ProfileId, Project,
-    ProjectId, Result, Run, RunId, SearchQuery, TaskInfo, Terminal, TerminalId,
-    Thread, ThreadDetail, ThreadId, Workflow, WorkflowId, Workspace, WorkspaceId,
-    Worktree, WorktreeId,
+    BackendError, BackendEvent, ChatOptions, ContextPage, Diagnostic, DocumentText,
+    ErrorKind, FileEntry, FileMatches, GitStatus, OpenedDocument, Page, PageScope,
+    Profile, ProfileId, Project, ProjectId, Result, Run, RunId, SearchQuery,
+    TaskInfo, Terminal, TerminalId, Thread, ThreadDetail, ThreadId, Workflow,
+    WorkflowId, Workspace, WorkspaceId, Worktree, WorktreeId,
 };
 
 /// A list and what failed while it was read. So one folder that cannot be read does not hide the
@@ -191,8 +191,12 @@ pub trait Backend: Send + Sync {
     /// The contents of one folder, `folder` is the path from `cwd`, an empty one is `cwd` itself.
     fn files(&self, cwd: &Path, folder: &str) -> Result<Listing<FileEntry>>;
     fn search_files(&self, cwd: &Path, query: &str) -> Result<Listing<FileEntry>>;
-    /// A file that is no text or is too big is refused.
-    fn file_text(&self, cwd: &Path, path: &str) -> Result<String>;
+    /// Opens a file for the window and for the language servers. One that is no text or is too big
+    /// is refused.
+    fn open_document(&self, cwd: &Path, path: &str) -> Result<OpenedDocument>;
+    /// What the backend has as the text of an open document, once it has taken all that came before
+    /// this call.
+    fn document_text(&self, cwd: &Path, path: &str) -> Result<DocumentText>;
     /// Searches in the contents of files.
     fn search_text(
         &self,

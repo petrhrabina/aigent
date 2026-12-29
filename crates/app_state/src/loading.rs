@@ -1,17 +1,19 @@
 //! The calls of the backend in the background.
 
 use std::error::Error;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use diagnostics::BACKEND;
+use document::Document;
 use domain::{
-    Backend, BackendError, BackendEvent, ErrorKind, Feature, Listing, Result, Run,
-    State, Thread, ThreadDetail, ThreadStatus,
+    Backend, BackendError, BackendEvent, ErrorKind, Feature, Listing,
+    OpenedDocument, Result, Run, State, Thread, ThreadDetail, ThreadStatus,
 };
-use gpui_kit::{AppContext, Context, Task};
+use gpui_kit::{AppContext, Context, Entity, Task};
 
-use crate::data::{Data, Loadable, TabKind, View};
+use crate::data::{Data, EditorTab, Loadable, TabKind, View};
 use crate::{AppState, NoticeLevel, update};
 
 /// A slower call is written down as a warning.
@@ -146,6 +148,20 @@ impl AppState {
             // Of a folder that the tools do not work over. When they are switched to it,
             // everything is loaded anew.
             BackendEvent::FilesChanged { .. } | BackendEvent::GitChanged { .. } => {}
+            // They need no redraw of the window, the editor asks for its own.
+            BackendEvent::Diagnostics(told) => {
+                if let Some(document) = self.document(&told.cwd, &told.path, cx) {
+                    document.update(cx, |document, cx| {
+                        document.take_diagnostics(&told, cx);
+                    });
+                }
+                self.known_diagnostics.keep(told);
+            }
+            BackendEvent::DocumentOutOfStep { cwd, path } => {
+                if let Some(document) = self.document(&cwd, &path, cx) {
+                    document.update(cx, |document, cx| document.resend(cx));
+                }
+            }
         }
     }
 
@@ -334,14 +350,7 @@ impl AppState {
         };
         let params = format!("{} {}", tab.cwd.display(), tab.path);
         match tab.kind {
-            TabKind::File => self.load_one(
-                Slot::File,
-                "file_text",
-                params,
-                move |backend| backend.file_text(&tab.cwd, &tab.path),
-                |data| &mut data.file,
-                cx,
-            ),
+            TabKind::File => self.load_document(tab, params, cx),
             TabKind::Diff => self.load_one(
                 Slot::Diff,
                 "diff",
@@ -351,6 +360,44 @@ impl AppState {
                 cx,
             ),
         }
+    }
+
+    fn load_document(
+        &mut self,
+        tab: EditorTab,
+        params: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.data.file = Loadable::Loading;
+        let EditorTab { cwd, path, .. } = tab;
+        let of = (cwd.clone(), path.clone());
+        let done = move |this: &mut Self,
+                         result: Result<OpenedDocument>,
+                         cx: &mut Context<Self>| {
+            let document = result.map(|opened| {
+                let (cwd, path) = of;
+                let backend = this.backend();
+                cx.new(|cx| {
+                    let mut document = Document::new(backend, cwd, path, opened);
+                    this.known_diagnostics.give_to(&mut document, cx);
+                    document
+                })
+            });
+            this.data.file = this.loadable("open_document", document, cx);
+        };
+        let call = move |backend: &dyn Backend| backend.open_document(&cwd, &path);
+        self.load(Slot::File, "open_document", params, false, call, done, cx);
+    }
+
+    /// The open document of the file, if there is one.
+    fn document(
+        &self,
+        cwd: &Path,
+        path: &str,
+        cx: &Context<Self>,
+    ) -> Option<Entity<Document>> {
+        let document = self.data.file.ready()?;
+        document.read(cx).is_of(cwd, path).then(|| document.clone())
     }
 
     /// Starts a call in the background and hands its result back to the main thread. What the

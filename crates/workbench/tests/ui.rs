@@ -844,6 +844,19 @@ fn search_result_opens_the_file_on_its_line(cx: &mut TestAppContext) {
         test.read(cx, |state| state.active_tab().unwrap().path.clone()),
         "crates/keypress/src/key.rs"
     );
+    // The backend told of the error as the file was opened, and the editor underlines it.
+    let underlined = cx.update_window(test.window, |_, window, cx| {
+        let document = test.state.read(cx).file.ready().unwrap().clone();
+        let editor = document.update(cx, |document, cx| {
+            document.editor(window, cx, |editor| editor)
+        });
+        let marks = editor.read(cx).diagnostics().unwrap().iter();
+        marks.map(|it| it.message.to_string()).collect::<Vec<_>>()
+    });
+    assert_eq!(
+        underlined.unwrap(),
+        ["unresolved import `floem::ui_events`"]
+    );
     test.capture.expect_errors(&[]);
 }
 

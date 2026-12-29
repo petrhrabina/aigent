@@ -225,6 +225,8 @@ pub struct Terminal {
 pub enum Severity {
     Error,
     Warning,
+    Info,
+    Hint,
 }
 
 /// An error or a warning in the code, as a language server reports it.

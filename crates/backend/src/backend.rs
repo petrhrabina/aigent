@@ -1,11 +1,14 @@
 //! The backend of the window over real data. For now it has the workspaces and the state of the
-//! window, both in `store`, and files and git, by the proxy of each folder. The rest comes by the phases of `docs/plan.md`, until then it is not offered.
+//! window, both in `store`, and files, open documents and git, by the proxy of each folder. The rest
+//! comes by the phases of `docs/plan.md`, until then it is not offered.
 //!
 //! The calls wait for the answer of the proxy and for the disk, so they belong to a background thread, as those of
 //! every [`Backend`] do.
 
+mod documents;
 mod git;
 mod handle;
+mod language_server;
 mod notifications;
 
 use std::collections::HashMap;
@@ -16,12 +19,12 @@ use std::time::Duration;
 use std::{env, fs, io};
 
 use domain::{
-    Backend, BackendError, BackendEvent, ChatOptions, Diagnostic, EventSender,
-    Feature, FileEntry, FileMatches, GitStatus, Listing, NewProject, NewRun,
-    NewThread, Page, PageScope, Profile, ProfileId, Project, ProjectId, Result, Run,
-    RunId, SearchQuery, TaskInfo, Terminal, TerminalId, Thread, ThreadDetail,
-    ThreadId, Workflow, Workspace, WorkspaceId, Worktree, WorktreeId, checked_name,
-    folder_name,
+    Backend, BackendError, BackendEvent, ChatOptions, Diagnostic, DocumentText,
+    EventSender, Feature, FileEntry, FileMatches, GitStatus, Listing, NewProject,
+    NewRun, NewThread, OpenedDocument, Page, PageScope, Profile, ProfileId, Project,
+    ProjectId, Result, Run, RunId, SearchQuery, TaskInfo, Terminal, TerminalId,
+    Thread, ThreadDetail, ThreadId, Workflow, Workspace, WorkspaceId, Worktree,
+    WorktreeId, checked_name, folder_name,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use parking_lot::Mutex;
@@ -265,7 +268,7 @@ impl Backend for LocalBackend {
         Ok(listing)
     }
 
-    fn file_text(&self, cwd: &Path, path: &str) -> Result<String> {
+    fn open_document(&self, cwd: &Path, path: &str) -> Result<OpenedDocument> {
         let file = cwd.join(path);
         let metadata = fs::metadata(&file)
             .map_err(|error| cannot_read(&format!("The file {path}"), error))?;
@@ -281,14 +284,21 @@ impl Backend for LocalBackend {
             )));
         }
 
-        let what = format!("The file {path}");
-        let request = ProxyRequest::ReadDiskText { path: file };
-        match self.ask(cwd, |proxy| proxy.request(request))? {
-            Ok(ProxyResponse::DiskText { content, .. }) => Ok(content),
-            Ok(_) => Err(no_answer(&what, NoAnswer::Unexpected)),
+        match self.ask(cwd, |proxy| proxy.open_document(file))? {
+            Ok(opened) => Ok(opened),
             Err(NoAnswer::Refused(error)) if error.code == RpcError::NOT_TEXT => {
                 Err(BackendError::refused(format!("{path} is not a text file")))
             }
+            Err(error) => Err(no_answer(&format!("The file {path}"), error)),
+        }
+    }
+
+    fn document_text(&self, cwd: &Path, path: &str) -> Result<DocumentText> {
+        let what = format!("The document {path}");
+        let file = cwd.join(path);
+        match self.ask(cwd, |proxy| proxy.document_text(&file))? {
+            Ok(Some(text)) => Ok(text),
+            Ok(None) => Err(BackendError::not_found(what)),
             Err(error) => Err(no_answer(&what, error)),
         }
     }
@@ -527,7 +537,7 @@ mod tests {
         backend.files(&a, "").unwrap();
         backend.git_status(&a).unwrap();
         assert_eq!(running(), std::slice::from_ref(&a));
-        backend.file_text(&b, "none.txt").unwrap_err();
+        backend.open_document(&b, "none.txt").err().unwrap();
         assert_eq!(running(), std::slice::from_ref(&a), "no file, no proxy");
         backend.files(&b, "").unwrap();
         assert_eq!(running(), [a.clone(), b.clone()]);

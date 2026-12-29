@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use document::Document;
 use domain::{
     BackendError, ContextPage, Diagnostic, Feature, FileEntry, FileMatches,
     GitStatus, PageScope, Place, Profile, Project, ProjectId, Run, RunId,
@@ -11,6 +12,7 @@ use domain::{
     ThreadDetail, ThreadId, ThreadStatus, Workflow, WorkflowId, Workspace,
     WorkspaceId, Worktree, WorktreeId, main_thread, place,
 };
+use gpui_kit::Entity;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -242,8 +244,9 @@ pub struct Data {
     /// page.
     pub tabs: Vec<EditorTab>,
     pub tab: Option<usize>,
-    /// The contents of the selected tab: the text of a file, or a patch.
-    pub file: Loadable<String>,
+    /// What the selected tab shows: a file, or a patch. The file is open in the backend only while its
+    /// tab is selected, the next package keeps those of the other tabs too.
+    pub file: Loadable<Entity<Document>>,
     pub diff: Loadable<String>,
     /// The line the editor is to jump to once the file is loaded, from one.
     pub reveal: Option<usize>,
