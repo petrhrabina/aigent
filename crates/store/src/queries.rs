@@ -88,6 +88,20 @@ pub struct Rows {
     pub has_more: bool,
 }
 
+impl Rows {
+    /// Whether the column has only numbers, and at least one.
+    pub fn is_number(&self, column: usize) -> bool {
+        let mut cells = self
+            .rows
+            .iter()
+            .filter_map(|row| row.get(column))
+            .filter(|cell| **cell != Cell::Null)
+            .peekable();
+        cells.peek().is_some()
+            && cells.all(|cell| matches!(cell, Cell::Integer(_) | Cell::Real(_)))
+    }
+}
+
 /// A value as SQLite knows it. Written out, it is what a page shows.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cell {

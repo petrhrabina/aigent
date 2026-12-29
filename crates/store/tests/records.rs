@@ -155,7 +155,7 @@ fn a_broken_schema_is_told_and_the_others_work() {
             json!({ "type": "object" }),
             r#"needs "properties""#,
         ),
-        ("typo", json!({ "type": "objekt" }), "/type: "),
+        ("typo", json!({ "type": "thing" }), "/type: "),
         ("other_file", json!({ "$ref": "money.json" }), "money.json"),
         ("own", with("Key"), "has the column key already"),
         ("nameless", with(""), "cannot have the name"),

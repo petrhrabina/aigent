@@ -298,8 +298,11 @@ fn an_error_says_where_it_is() {
         error("select name\nfrom price_list\nwhere prise > 1"),
         "no such column: prise (line 3 of the query)"
     );
-    assert_eq!(error("select nane from price_list"), "no such column: nane");
-    assert!(error("selec 1").contains("near \"selec\": syntax error"));
+    assert_eq!(
+        error("select nothing from price_list"),
+        "no such column: nothing"
+    );
+    assert!(error("choose 1").contains("near \"choose\": syntax error"));
     assert!(error("select json_extract('{', '$')").contains("malformed JSON"));
     let more = error("select 1; select 2");
     assert!(more.contains("more than one query"), "{more}");

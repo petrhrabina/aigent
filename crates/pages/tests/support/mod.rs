@@ -1,0 +1,106 @@
+//! A database with prices of two workspaces, and pages over it.
+
+use std::fs;
+
+use domain::WorkspaceId;
+use pages::{Page, Problem, Template};
+use serde_json::{Value, json};
+use store::{Owner, Record, Store};
+use tempfile::TempDir;
+
+pub struct World {
+    _folder: TempDir,
+    pub store: Store,
+    /// Has the prices.
+    pub shop: Owner,
+    /// Has nothing.
+    pub empty: Owner,
+}
+
+impl World {
+    pub fn new() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("aigent.db")).unwrap();
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "name": { "type": "string" },
+                "price": { "type": "number" },
+                "active": { "type": "boolean" },
+            },
+            "required": ["name", "price", "active"],
+        });
+        let schemas = folder.path().join("schema");
+        fs::create_dir(&schemas).unwrap();
+        fs::write(schemas.join("price_list.json"), schema.to_string()).unwrap();
+        assert_eq!(store.load_schemas(&schemas).unwrap().problems, []);
+        let owner = |name: &str| Owner {
+            workspace: WorkspaceId::new(
+                store
+                    .add_workspace(name, format!("/code/{name}").as_ref())
+                    .unwrap()
+                    .id
+                    .as_str(),
+            ),
+            project: None,
+        };
+        let world = Self {
+            shop: owner("shop"),
+            empty: owner("empty"),
+            _folder: folder,
+            store,
+        };
+        world.write(
+            "apple",
+            json!({ "name": "Apple", "price": 12.5, "active": true }),
+        );
+        world.write(
+            "bread",
+            json!({ "name": "Bread | rye", "price": 40, "active": true }),
+        );
+        world.write(
+            "salt",
+            json!({ "name": "Salt", "price": 9, "active": false }),
+        );
+        world
+    }
+
+    pub fn write(&self, key: &str, data: Value) {
+        let record = Record {
+            kind: "price_list".to_string(),
+            owner: self.shop.clone(),
+            key: Some(key.to_string()),
+            data,
+            run: None,
+        };
+        self.store.write_records(vec![record]).unwrap();
+    }
+
+    pub fn page(&self, owner: &Owner, template: &str) -> Page {
+        let template = Template::parse("page", template);
+        let page =
+            template.evaluate(&mut self.store.queries(owner.clone()).unwrap());
+        // The quick answer is that of the whole page.
+        let mut queries = self.store.queries(owner.clone()).unwrap();
+        assert_eq!(template.is_offered(&mut queries), !page.blocks.is_empty());
+        page
+    }
+
+    pub fn markdown(&self, template: &str) -> String {
+        self.page(&self.shop, template).markdown()
+    }
+}
+
+/// All problems of the page, also those inside of sections.
+pub fn problems(blocks: &[pages::Block]) -> Vec<Problem> {
+    let mut found = Vec::new();
+    for block in blocks {
+        match block {
+            pages::Block::Problem(problem) => found.push(problem.clone()),
+            pages::Block::Section { blocks, .. }
+            | pages::Block::Details { blocks, .. } => found.extend(problems(blocks)),
+            _ => {}
+        }
+    }
+    found
+}

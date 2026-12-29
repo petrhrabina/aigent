@@ -15,8 +15,8 @@ use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use crate::{
     fault::{Attempt, Fault},
     migrations::{STEPS, migrate},
-    schemas::Schemas,
-    views::Listeners,
+    schema::Schemas,
+    views::{Listeners, ViewsChanged},
 };
 
 /// The open database. Copies share it and it closes with the last of them.
@@ -94,8 +94,19 @@ impl Store {
         &self.shared.schemas
     }
 
-    pub(crate) fn listeners(&self) -> &Listeners {
-        &self.shared.listeners
+    /// Calls `listener` after each change of what a page can read, once it is on the disk. It is called
+    /// on the thread that made the change, which waits for it, so it only passes the message on.
+    pub fn on_views_changed(
+        &self,
+        listener: impl Fn(&ViewsChanged) + Send + Sync + 'static,
+    ) {
+        self.shared.listeners.add(Arc::new(listener));
+    }
+
+    pub(crate) fn tell(&self, change: ViewsChanged) {
+        if !change.views.is_empty() {
+            self.shared.listeners.tell(&change);
+        }
     }
 }
 

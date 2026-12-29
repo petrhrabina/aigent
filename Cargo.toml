@@ -31,6 +31,7 @@ mermaid         = { path = "crates/mermaid" }
 meta            = { path = "crates/meta" }
 mock_backend    = { path = "crates/mock_backend" }
 overview        = { path = "crates/overview" }
+pages           = { path = "crates/pages" }
 paths           = { path = "crates/paths" }
 plugin_host     = { path = "crates/plugin_host" }
 problems_view   = { path = "crates/problems_view" }
@@ -59,6 +60,8 @@ indexmap           = { version = "2.0", features = ["serde"] }
 itertools          = { version = "0.12.1" }
 jiff               = { version = "1.1" }
 jsonschema         = { version = "0.68", default-features = false }
+# The parser of gpui-kit, so this is its version.
+markdown           = { version = "1.0" }
 notify             = { version = "5.2.0", features = ["serde"] }
 objc2              = { version = "0.6" }
 once_cell          = { version = "1.19" }
@@ -83,6 +86,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["r
 tree-sitter        = { version = "0.27.2" }
 url                = { version = "2.5.0" }
 uuid               = { version = "1.18", features = ["v4"] }
+yaml_serde         = { version = "0.10" }
 zstd               = { version = "0.11.2" }
 
 lsp-types = { version = "0.95.1", features = ["proposed"] }                                                  # not following semver, so should be locked to patch version updates only

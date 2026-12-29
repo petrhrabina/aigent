@@ -2,12 +2,10 @@
 
 use std::{
     collections::BTreeSet,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 use domain::WorkspaceId;
-
-use crate::database::Store;
 
 /// The views over the tables of the application, made by the migrations.
 pub(crate) const WORKSPACES: &str = "workspaces";
@@ -31,39 +29,25 @@ impl ViewsChanged {
     }
 }
 
-type Listener = Arc<dyn Fn(&ViewsChanged) + Send + Sync>;
+pub(crate) type Listener = Arc<dyn Fn(&ViewsChanged) + Send + Sync>;
 
 #[derive(Default)]
 pub(crate) struct Listeners(Mutex<Vec<Listener>>);
 
-impl Store {
-    /// Calls `listener` after each change of what a page can read, once it is on the disk. It is called
-    /// on the thread that made the change, which waits for it, so it only passes the message on.
-    pub fn on_views_changed(
-        &self,
-        listener: impl Fn(&ViewsChanged) + Send + Sync + 'static,
-    ) {
-        let mut listeners = self
-            .listeners()
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        listeners.push(Arc::new(listener));
+impl Listeners {
+    pub(crate) fn add(&self, listener: Listener) {
+        self.lock().push(listener);
     }
 
-    pub(crate) fn tell(&self, change: ViewsChanged) {
-        if change.views.is_empty() {
-            return;
-        }
+    pub(crate) fn tell(&self, change: &ViewsChanged) {
         // Copied, so that a listener can change something itself.
-        let listeners = self
-            .listeners()
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let listeners = self.lock().clone();
         for listener in listeners {
-            listener(&change);
+            listener(change);
         }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<Listener>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
