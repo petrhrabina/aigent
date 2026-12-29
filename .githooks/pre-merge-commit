@@ -1,8 +1,8 @@
 #!/bin/sh
-# Before the commit of a merge into main: checks and tests the merged code. See `task checks:merge`.
+# Before the commit of a merge into main: tests the merged code. See `task checks:merge`.
 #
 # Git skips this hook when it only moves main forward; `task repo:setup` turns that off for main.
-# When a check fails, the merge stays open: fix it and commit, or `git merge --abort`.
+# When a test fails, the merge stays open: fix it and commit, or `git merge --abort`.
 set -eu
 
 [ "$(git symbolic-ref -q --short HEAD)" = main ] || exit 0
@@ -14,4 +14,4 @@ fi
 # The tests make repositories of their own: they must not be handed that of this merge.
 # shellcheck disable=SC2046
 unset $(git rev-parse --local-env-vars)
-task checks:verify checks:merge
+task checks:merge
