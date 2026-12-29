@@ -678,6 +678,20 @@ rozhovoru, kvóta, víc účtů naráz.
 - po restartu jsou thready ve status baru a historie se ukáže bez spuštění Claude,
 - ručně se skutečným Claudem (na pokyn): rozhovor s úpravou souboru a povolením.
 
+**Stav: hotovo 29. 12. 2026, kromě placeného zkoušení.** Větve `rewrite/transcript`,
+`rewrite/claude-backend` a `rewrite/thread-controls`. Rozhodnutí jsou v [decisions.md](decisions.md).
+`task checks:phase` prošla (696 testů).
+
+- **Ověřeno testem s náhradou Clauda:** zpráva, stream, povolení ano, ne a natrvalo, víc dotazů
+  naráz, otázky, zastavení, pád a nový start, thready a rozepsaný text po restartu, fronta, dotaz
+  při ukončení, klid okna s otevřeným rozhovorem.
+- **Ověřeno skutečným Claude Code proti napodobenému API:** soubory rozhovorů, jména, archiv,
+  pokračování, schválení plánu, model a effort po restartu, `/compact` a `/context`.
+- **Neověřeno:** skutečný model (pouští jen uživatel), start z Finderu, Quit z Docku s pracujícím
+  threadem, formulář skutečného MCP serveru.
+- **Zbývá:** cesta ke Claude Code z `settings.toml` přijde s nastavením ve fázi 11, místo pro ni je
+  `ClaudeSettings::program`. `/model` napsaný jako zpráva model změní, tlačítko o tom neví.
+
 ### Fáze 4: změny a diff
 
 **Cíl:** změny v kořenu jdou projít, potvrdit a zahodit.
