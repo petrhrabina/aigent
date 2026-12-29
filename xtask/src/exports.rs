@@ -21,8 +21,8 @@ use crate::{
     workspace::{Crate, Workspace},
 };
 
-/// The crates that put the application together.
-const COMPOSERS: [&str; 2] = ["workbench", "lapce"];
+/// The crates that put the application together. They come with the new window, see docs/plan.md.
+const COMPOSERS: [&str; 2] = ["workbench", "app"];
 
 /// Something `pub` in a library.
 pub(crate) struct Export<'a> {

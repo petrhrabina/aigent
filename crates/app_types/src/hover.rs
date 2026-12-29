@@ -1,35 +1,4 @@
-use floem::{
-    peniko::kurbo::Rect,
-    reactive::{RwSignal, Scope},
-    views::editor::id::EditorId,
-};
 use lsp_types::{HoverContents, MarkedString, MarkupKind};
-use rpc::buffer::BufferId;
-
-#[derive(Clone)]
-pub struct HoverData {
-    pub active: RwSignal<bool>,
-    pub offset: RwSignal<usize>,
-    pub editor_id: RwSignal<EditorId>,
-    /// The file it is of, as a preview's editor takes one after the other.
-    pub buffer_id: RwSignal<Option<BufferId>>,
-    /// What the hover box shows, as Markdown source: see [`hover_markdown`].
-    pub content: RwSignal<String>,
-    pub layout_rect: RwSignal<Rect>,
-}
-
-impl HoverData {
-    pub fn new(cx: Scope) -> Self {
-        Self {
-            active: cx.create_rw_signal(false),
-            offset: cx.create_rw_signal(0),
-            content: cx.create_rw_signal(String::new()),
-            editor_id: cx.create_rw_signal(EditorId::next()),
-            buffer_id: cx.create_rw_signal(None),
-            layout_rect: cx.create_rw_signal(Rect::ZERO),
-        }
-    }
-}
 
 /// What separates the parts of a hover answer that has several: a thematic break.
 const PART_SEPARATOR: &str = "\n\n---\n\n";

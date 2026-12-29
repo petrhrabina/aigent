@@ -15,3 +15,6 @@ path = "src/encoding.rs"
 [dependencies]
 lsp-types         = { workspace = true }
 floem-editor-core = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

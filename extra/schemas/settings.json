@@ -15,168 +15,17 @@
                 "terminal": {
                     "$ref": "#/definitions/Terminal"
                 },
-                "agent": {
-                    "$ref": "#/definitions/Agent"
-                },
-                "bridge": {
-                    "$ref": "#/definitions/Bridge"
-                },
                 "ui": {
                     "$ref": "#/definitions/UI"
-                },
-                "color-theme": {
-                    "$ref": "file://./color-theme.json"
-                },
-                "icon-theme": {
-                    "$schema": "file://./icon-theme.json"
                 }
             },
             "required": [],
             "title": "Settings"
         },
-        "Base": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "white": {
-                    "type": "string"
-                },
-                "black": {
-                    "type": "string"
-                },
-                "grey": {
-                    "type": "string"
-                },
-                "blue": {
-                    "type": "string"
-                },
-                "red": {
-                    "type": "string"
-                },
-                "yellow": {
-                    "type": "string"
-                },
-                "orange": {
-                    "type": "string"
-                },
-                "green": {
-                    "type": "string"
-                },
-                "purple": {
-                    "type": "string"
-                },
-                "cyan": {
-                    "type": "string"
-                },
-                "magenta": {
-                    "type": "string"
-                }
-            },
-            "required": [],
-            "title": "Base"
-        },
-        "Syntax": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "comment": {
-                    "type": "string"
-                },
-                "constant": {
-                    "type": "string"
-                },
-                "type": {
-                    "type": "string"
-                },
-                "typeAlias": {
-                    "type": "string"
-                },
-                "number": {
-                    "type": "string"
-                },
-                "enum": {
-                    "type": "string"
-                },
-                "struct": {
-                    "type": "string"
-                },
-                "structure": {
-                    "type": "string"
-                },
-                "interface": {
-                    "type": "string"
-                },
-                "attribute": {
-                    "type": "string"
-                },
-                "constructor": {
-                    "type": "string"
-                },
-                "function": {
-                    "type": "string"
-                },
-                "method": {
-                    "type": "string"
-                },
-                "function.method": {
-                    "type": "string"
-                },
-                "keyword": {
-                    "type": "string"
-                },
-                "keyword.control": {
-                    "type": "string"
-                },
-                "selfKeyword": {
-                    "type": "string"
-                },
-                "field": {
-                    "type": "string"
-                },
-                "property": {
-                    "type": "string"
-                },
-                "enumMember": {
-                    "type": "string"
-                },
-                "enum-member": {
-                    "type": "string"
-                },
-                "variable.other.member": {
-                    "type": "string"
-                },
-                "string": {
-                    "type": "string"
-                },
-                "type.builtin": {
-                    "type": "string"
-                },
-                "builtinType": {
-                    "type": "string"
-                },
-                "escape": {
-                    "type": "string"
-                },
-                "embedded": {
-                    "type": "string"
-                },
-                "symbol": {
-                    "type": "string"
-                }
-            },
-            "required": [],
-            "title": "Syntax"
-        },
         "Core": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "color-theme": {
-                    "type": "string"
-                },
-                "icon-theme": {
-                    "type": "string"
-                },
                 "file-explorer-double-click": {
                     "type": "boolean"
                 },
@@ -209,13 +58,7 @@
                 "tab-width": {
                     "type": "integer"
                 },
-                "show-tab": {
-                    "type": "boolean"
-                },
                 "show-bread-crumbs": {
-                    "type": "boolean"
-                },
-                "show-markdown-preview": {
                     "type": "boolean"
                 },
                 "scroll-beyond-last-line": {
@@ -379,45 +222,6 @@
             "required": [],
             "title": "Terminal"
         },
-        "Agent": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "backend": {
-                    "type": "string",
-                    "enum": [
-                        "",
-                        "bridge",
-                        "acp"
-                    ],
-                    "description": "What runs the agent. Empty means the bridge when bridge.command is set, else the command here.",
-                    "default": ""
-                },
-                "command": {
-                    "type": "string",
-                    "description": "The program the Agent panel starts: an ACP agent. A name is looked up in PATH, a path may start with ~.",
-                    "default": "claude-agent-acp"
-                },
-                "args": {
-                    "type": "array",
-                    "description": "The arguments of the program.",
-                    "items": {
-                        "type": "string"
-                    },
-                    "default": []
-                },
-                "env": {
-                    "type": "object",
-                    "description": "Environment variables for the program, added to those of the editor.",
-                    "additionalProperties": {
-                        "type": "string"
-                    },
-                    "default": {}
-                }
-            },
-            "required": [],
-            "title": "Agent"
-        },
         "UI": {
             "type": "object",
             "additionalProperties": false,
@@ -431,38 +235,8 @@
                 "font-size": {
                     "type": "integer"
                 },
-                "icon-size": {
-                    "type": "integer"
-                },
-                "header-height": {
-                    "type": "integer"
-                },
-                "status-height": {
-                    "type": "integer"
-                },
-                "tab-separator-height": {
-                    "type": "string",
-                    "enum": [
-                        "Content",
-                        "Full"
-                    ]
-                },
-                "scroll-width": {
-                    "type": "integer"
-                },
-                "palette-width": {
-                    "type": "integer"
-                },
                 "trim-search-results-whitespace": {
                     "type": "boolean"
-                },
-                "tab-close-button": {
-                    "type": "string",
-                    "enum": [
-                        "Left",
-                        "Right",
-                        "Off"
-                    ]
                 }
             },
             "required": [],
@@ -492,32 +266,6 @@
                 }
             },
             "title": "TerminalProfile"
-        },
-        "Bridge": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "command": {
-                    "type": "string",
-                    "description": "The program of the bridge, such as \"bun\". Empty means that the bridge of Builders is not set up.",
-                    "default": ""
-                },
-                "args": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    },
-                    "default": []
-                },
-                "env": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    },
-                    "default": {}
-                }
-            },
-            "title": "Bridge"
         }
     }
 }

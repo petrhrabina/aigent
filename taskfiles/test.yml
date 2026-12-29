@@ -5,31 +5,27 @@ version: '3'
 
 vars:
   NEXTEST: cargo nextest run --cargo-profile ci --workspace
-  # UI testy mají vlastní spouštěč, jeho volby patří za --.
-  UI_TESTS: cargo test --profile ci -p lapce --features test-support --test app
 
 tasks:
   default:
-    desc: 'Spustí testy podle části názvu, i UI testy, každý v samostatném procesu (nextest): task test -- keymap'
+    desc: 'Spustí testy podle části názvu, každý v samostatném procesu (nextest): task test -- rename'
     summary: |
-      Bez názvu spustí všechny testy, které nic nestojí a nepotřebují okno ani Builders.
-      Jen jeden crate: task test -- -p language. Výběr výrazem: task test -- -E 'test(/snapshots::/)'
+      Bez názvu spustí všechny.
+      Jen jeden crate: task test -- -p language. Výběr výrazem: task test -- -E 'test(/properties::/)'
       Co nextest umí: https://nexte.st, nastavení je v .config/nextest.toml.
     preconditions: &nextest
       - sh: command -v cargo-nextest
         msg: '{{.MISSING_TOOL}}'
-    cmd: '{{.NEXTEST}} --features lapce/test-support {{.CLI_ARGS}}'
+    cmd: '{{.NEXTEST}} {{.CLI_ARGS}}'
 
   unit:
-    desc: 'Testy uvnitř kódu a crates, bez UI: nejrychlejší (nextest)'
+    desc: 'Testy uvnitř kódu a crates (nextest)'
     summary: |
       Když se zdroje od posledního úspěšného běhu nezměnily, úloha se přeskočí: task --force test:unit
-      UI testy vyžadují feature test-support, bez ní je cargo přeskočí.
     preconditions: *nextest
-    # Stejný seznam jako u check v checks.yml, bez UI testů.
+    # Stejný seznam jako u check v checks.yml.
     sources:
       - crates/**/*
-      - exclude: crates/lapce/tests/**/*
       - defaults/**/*
       - extra/**/*
       - icons/**/*
@@ -37,9 +33,6 @@ tasks:
       - Cargo.lock
       - .cargo/config.toml
       - .config/nextest.toml
-    env:
-      # Nový výsledek jen nahlásí, uloží ho až task test:snapshot:review.
-      INSTA_UPDATE: 'no'
     cmd: '{{.NEXTEST}}'
 
   doc:
@@ -56,66 +49,12 @@ tasks:
       PROPTEST_CASES: '{{.CASES | default "10000"}}'
     cmd: '{{.NEXTEST}} -E ''test(/properties::/)'' {{.CLI_ARGS}}'
 
-  snapshot:
-    desc: Porovná celé výsledky s uloženými a nové odloží ke schválení (insta)
-    summary: |
-      Testy jsou v modulech snapshots, uložené výsledky ve složkách snapshots/. Běží i v test:unit.
-      Změněný výsledek ukáže a uloží: task test:snapshot:review
-    preconditions: *nextest
-    env:
-      INSTA_UPDATE: new
-    cmd: '{{.NEXTEST}} -E ''test(/snapshots::/)'' {{.CLI_ARGS}}'
-
-  snapshot:review:
-    desc: Projde s vámi změněné výsledky, každý přijmete nebo odmítnete (insta)
-    interactive: true
-    preconditions:
-      - sh: command -v cargo-insta
-        msg: '{{.MISSING_TOOL}}'
-    cmd: cargo insta review
-
-  ui:
-    desc: 'UI testy: ovládají Aigent jako člověk, ale bez okna: task test:ui -- část_názvu'
-    cmd: '{{.UI_TESTS}} -- {{.CLI_ARGS}}'
-
-  visual:
-    desc: 'Porovná obrázky celých obrazovek s uloženými, bez okna: task test:visual -- část_názvu'
-    summary: |
-      Obrazovky ve tmavém i světlém tématu se kreslí bez grafické karty a písmem Aigentu, proto vyjdou pokaždé stejně.
-      Uložené jsou v crates/lapce/tests/app/snapshots. Změněný obrázek se odloží vedle jako .snap.new.png,
-      po prohlédnutí ho přijme task test:snapshot:review.
-    platforms: [darwin]
-    env:
-      INSTA_UPDATE: new
-    cmd: '{{.UI_TESTS}} -- --only visual {{.CLI_ARGS}}'
-
-  integration:
-    desc: 'UI testy nad skutečným bridge a Agent SDK z Builders, jen Claude je náhrada: task test:integration -- část_názvu'
-    aliases: [builders]
-    summary: |
-      Okno, proxy, proces bridge i Claude Agent SDK jsou skutečné. Program claude, Asanu, GitLab a Git
-      nahrazují programy z Builders, takže se nečerpá kvóta a nic neodchází z počítače.
-      BUILDERS je složka Builders s nainstalovanými závislostmi, relativní cesta platí od kořene projektu.
-      Test spouští Aigent, bridge i server, proto jich naráz běží jen pár.
-    vars: &builders-vars
-      BUILDERS: '{{.BUILDERS | default "../builders"}}'
-    env:
-      AIGENT_BUILDERS: '{{.BUILDERS}}'
-    preconditions: &builders
-      - sh: command -v bun
-        msg: 'Chybí Bun, bridge v něm běží: brew install oven-sh/bun/bun'
-      - sh: test -f "{{.BUILDERS}}/packages/bridge/src/main.ts"
-        msg: 'Builders nejsou ve složce {{.BUILDERS}}. Zadejte ji: BUILDERS=/cesta/k/builders'
-      - sh: test -d "{{.BUILDERS}}/node_modules"
-        msg: 'Builders ve složce {{.BUILDERS}} nemají závislosti: spusťte tam bun install'
-    cmd: '{{.UI_TESTS}} -- --only integration --test-threads 3 {{.CLI_ARGS}}'
-
   mutants:
     desc: 'Schválně rozbíjí změněný kód a hlásí, čeho si testy nevšimly (cargo-mutants)'
     summary: |
       Ověřuje testy, ne kód: „missed“ znamená, že kód šel rozbít a žádný test nespadl.
-      Bere jen řádky změněné proti main, i bez commitu, nové soubory až po git add. Celý crate: task test:mutants -- -p markdown
-      Příprava trvá asi 3 minuty, každé rozbití 5 až 40 sekund. Kód UI se vynechává, viz .cargo/mutants.toml.
+      Bere jen řádky změněné proti main, i bez commitu, nové soubory až po git add. Celý crate: task test:mutants -- -p buffer
+      Příprava trvá asi 3 minuty, každé rozbití 5 až 40 sekund. Co se vynechává, je v .cargo/mutants.toml.
       Výsledky jsou v target/mutants/mutants.out. „Timeout“ nevadí: rozbitý kód uvázl, takže by si ho testy všimly.
     preconditions:
       - sh: command -v cargo-mutants
@@ -161,29 +100,3 @@ tasks:
         msg: '{{.MISSING_TOOL}}'
     cmd: >-
       cargo llvm-cov nextest --cargo-profile ci --workspace --html --output-dir target/coverage {{.CLI_ARGS}}
-
-  system:
-    desc: 'OTEVÍRÁ OKNA: totéž se skutečnou aplikací ve skutečném okně: task test:system -- část_názvu'
-    summary: |
-      Program aigent se spustí tak jako u uživatele a testy ho ovládají přes jeho automatizační server.
-      Pustí se testy, které umí oboje, a ty, které bez okna nejdou: konec aplikace, víc oken, zavření okna.
-      Okna se otevírají pod ostatními a neberou klávesnici. Vidět jsou jen na prázdné ploše.
-    platforms: [darwin]
-    env:
-      LAPCE_TEST_BACKEND: window
-    cmd: '{{.UI_TESTS}} --features automation -- --only window --test-threads 4 {{.CLI_ARGS}}'
-
-  e2e:
-    desc: 'PLACENÉ: pár testů se skutečným Claudem na vašem účtu, čerpá kvótu: task test:e2e -- část_názvu'
-    summary: |
-      Ověří jen to, co náhrada ověřit neumí: že skutečný Claude odpoví, upraví soubor a po restartu si pamatuje.
-      Používá model Haiku, krátké zprávy, dočasný projekt a přihlášení z ~/.claude.
-      Pouští ji člověk, ne agent ani git hook.
-    prompt: E2E testy volají skutečného Clauda a čerpají vaši kvótu. Spustit?
-    vars: *builders-vars
-    env:
-      AIGENT_E2E: '1'
-      AIGENT_BUILDERS: '{{.BUILDERS}}'
-      LAPCE_TEST_BOUND_SECS: '170'
-    preconditions: *builders
-    cmd: '{{.UI_TESTS}} -- --only e2e --test-threads 1 {{.CLI_ARGS}}'

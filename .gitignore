@@ -23,9 +23,5 @@ instruction.md
 # The build of the project's own checks
 /xtask/target/
 
-# Changed snapshots that wait for `task test:snapshot:review`
-*.snap.new
-*.snap.new.png
-
 # Worktrees of the agents, one per branch
 /.claude/worktrees/

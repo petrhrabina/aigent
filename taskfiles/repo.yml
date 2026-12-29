@@ -28,7 +28,7 @@ tasks:
     cmds:
       - cmd: brew install cargo-binstall
         if: '! command -v cargo-binstall'
-      - for: [cargo-nextest, cargo-shear, cargo-deny, cargo-mutants, cargo-llvm-cov, cargo-insta, bacon]
+      - for: [cargo-nextest, cargo-shear, cargo-deny, cargo-mutants, cargo-llvm-cov, bacon]
         cmd: cargo binstall --no-confirm {{.ITEM}}
         if: '! command -v {{.ITEM}}'
       - for: { matrix: { TOOL: [{ name: sccache, formula: sccache }, { name: typos, formula: typos-cli }] } }

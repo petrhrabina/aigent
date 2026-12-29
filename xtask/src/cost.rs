@@ -93,9 +93,7 @@ impl Timings {
                         unit["sections"][0][1]["end"].as_f64().unwrap_or(total);
                     found.crates.insert(name.to_string(), Time { front, total });
                 }
-                target if name == "lapce" && target.ends_with("\"bin\"") => {
-                    found.link = total
-                }
+                target if target.ends_with("aigent \"bin\"") => found.link = total,
                 _ => {}
             }
         }

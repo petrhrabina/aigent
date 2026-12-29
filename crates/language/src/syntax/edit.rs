@@ -123,17 +123,17 @@ pub(crate) fn create_delete_edit(
 mod tests {
     use std::sync::{Arc, atomic::AtomicUsize};
 
-    use floem_rope::{Delta, Interval, Rope, RopeDelta};
-    use tree_sitter::{InputEdit, Point};
-
-    use super::SyntaxEdit;
-    use crate::{
+    use floem_editor_core::{
         buffer::{Buffer, rope_text::RopeText},
         cursor::CursorAffinity,
         editor::EditType,
         selection::{SelRegion, Selection},
-        syntax::{SyntaxLayers, highlight::HighlightConfiguration},
     };
+    use floem_rope::{Delta, Interval, Rope, RopeDelta};
+    use tree_sitter::{InputEdit, Point};
+
+    use super::SyntaxEdit;
+    use crate::syntax::{SyntaxLayers, highlight::HighlightConfiguration};
 
     /// A column counts the bytes from the start of its line.
     #[test]

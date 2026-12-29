@@ -42,4 +42,4 @@ tasks:
       RUSTC_WRAPPER: ''
     cmds:
       - cargo clean --quiet --workspace --profile ci --target-dir {{.TIMINGS_DIR}}
-      - cargo build --quiet --profile ci -p lapce --bin aigent --timings --target-dir {{.TIMINGS_DIR}}
+      - cargo build --quiet --profile ci --workspace --timings --target-dir {{.TIMINGS_DIR}}

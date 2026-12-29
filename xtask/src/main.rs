@@ -8,6 +8,7 @@ mod buttons;
 mod cost;
 mod exports;
 mod graph;
+mod layers;
 mod lint;
 mod modules;
 mod source;

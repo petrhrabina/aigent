@@ -10,7 +10,7 @@ tasks:
     cmd: { task: commit }
 
   commit:
-    desc: 'Před commitem: opraví formát a lint, pak levné kontroly a testy bez UI'
+    desc: 'Před commitem: opraví formát a lint, pak levné kontroly a testy'
     summary: |
       Pouští ji git hook před každým commitem. Mění soubory: formát a to, co umí opravit clippy.
     cmds:
@@ -18,21 +18,19 @@ tasks:
       - task: verify
 
   merge:
-    desc: 'Před sloučením do main: ovládání celé aplikace, její vzhled, spolupráce s Builders a skutečné okno'
+    desc: 'Před sloučením do main: licence závislostí, příklady v komentářích a tisíce náhodných vstupů'
     summary: |
-      Pouští ji git hook před sloučením větve do main, nad už sloučeným kódem. Zdarma, ale trvá minuty.
-      test:system na konci otevírá okna pod ostatními.
-      Potřebuje složku Builders: task checks:merge BUILDERS=/cesta/k/builders
+      Pouští ji git hook před sloučením větve do main, nad už sloučeným kódem. Hook před ní pustí i checks:verify.
+      Testy starého okna zmizely s Floemem, testy nového sem přidá fáze 1 z docs/plan.md.
     cmds:
-      - task: :test:visual
-      - task: :test:integration
-      - task: :test:ui
-      - task: :test:system
+      - task: lint:licenses
+      - task: :test:doc
+      - task: :test:property
 
   build:
-    desc: 'Před vydáním: vše z checks:commit a checks:merge a k tomu nejdražší kontroly, i placené'
+    desc: 'Před vydáním: vše z checks:commit a checks:merge a k tomu nejdražší kontroly'
     summary: |
-      Pouští ji člověk, ne agent. test:e2e se nejdřív zeptá, protože čerpá kvótu Clauda.
+      Pouští ji člověk, ne agent.
       Mutace berou změny od posledního vydání: task checks:build BASE=<tag nebo commit>
     requires:
       vars: [BASE]
@@ -40,11 +38,8 @@ tasks:
       - task: commit
       - task: merge
       - task: audit
-      - task: :test:doc
-      - task: :test:property
       - task: :test:coverage
       - task: :test:miri
-      - task: :test:e2e
       - task: :test:mutants
         vars: { BASE: '{{.BASE}}' }
 
@@ -57,7 +52,7 @@ tasks:
       - task: lint:structure
 
   verify:
-    desc: 'Kontroly z checks:commit, nic nemění: pravopis, závislosti, překlad, testy bez UI'
+    desc: 'Kontroly z checks:commit, nic nemění: pravopis, závislosti, překlad, testy'
     cmds:
       - task: spell
       - task: lint:deps
@@ -110,10 +105,11 @@ tasks:
         timeout: 8m
 
   lint:structure:
-    desc: Najde exporty, které nikdo nečte, nové kruhy mezi moduly a tlačítka bez tooltipu
+    desc: Najde exporty, které nikdo nečte, nové kruhy mezi moduly a závislosti na vyšší vrstvě
     summary: |
-      Pravidla unused-export, module-cycle, button-tooltip a other-system, viz docs/crates.md. Co platilo před zavedením pravidel,
-      je v xtask/baseline.txt. Vyřešené řádky z něj úloha smaže sama, nové nálezy ji shodí.
+      Pravidla unused-export, module-cycle, other-system a layers, viz docs/crates.md. Pravidlo button-tooltip
+      je do fáze 11 z docs/plan.md vypnuté. Co platilo před zavedením pravidel, je v xtask/baseline.txt, exporty,
+      které četlo jen staré okno, v xtask/unread.txt. Vyřešené řádky úloha smaže sama, nové nálezy ji shodí.
     sources: &structure-sources
       - crates/**/*
       - Cargo.toml
@@ -132,6 +128,13 @@ tasks:
         msg: '{{.MISSING_TOOL}}'
     sources: *structure-sources
     cmd: cargo shear {{.CLI_ARGS}}
+
+  lint:licenses:
+    desc: Najde závislosti s nepovolenou licencí nebo z neznámého zdroje, bez sítě (cargo-deny)
+    preconditions: &cargo-deny
+      - sh: command -v cargo-deny
+        msg: '{{.MISSING_TOOL}}'
+    cmd: cargo deny --offline --log-level error --config .config/deny.toml check licenses sources
 
   lint:xtask:
     desc: Zkontroluje a otestuje samotný nástroj xtask
@@ -161,7 +164,5 @@ tasks:
     desc: Hledá známé bezpečnostní díry a nepovolené licence v závislostech (cargo-deny)
     summary: |
       Seznam děr stahuje z https://rustsec.org. Co se už ví, je s důvodem v .config/deny.toml, nová díra úlohu shodí.
-    preconditions:
-      - sh: command -v cargo-deny
-        msg: '{{.MISSING_TOOL}}'
+    preconditions: *cargo-deny
     cmd: cargo deny --log-level error --config .config/deny.toml check {{.CLI_ARGS}}

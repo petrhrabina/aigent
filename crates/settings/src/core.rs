@@ -4,10 +4,6 @@ use structdesc::FieldNames;
 #[derive(FieldNames, Debug, Clone, Deserialize, Serialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub struct CoreConfig {
-    #[field_names(desc = "Set the color theme of Aigent")]
-    pub color_theme: String,
-    #[field_names(desc = "Set the icon theme of Aigent")]
-    pub icon_theme: String,
     #[field_names(
         desc = "Only allow double-click to open files in the file explorer"
     )]

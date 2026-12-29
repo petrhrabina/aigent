@@ -14,10 +14,12 @@ CI; no package is made there.
    task repo:setup
    ```
 
-3. Build and start it, with a folder to open:
+3. Build and test it:
 
    ```sh
-   task run -- ~/code/project
+   task checks:check
+   task test
    ```
 
-`task mac:install` puts `Aigent.app` into `/Applications`.
+There is no application to start until the new window comes, see the [plan](plan.md). The one with the
+old window is built from the git tag `floem-final`.

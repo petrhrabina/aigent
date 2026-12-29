@@ -3,21 +3,28 @@
 //! - `unused-export`: a library's `pub` is for what another crate names. `--fix` makes the rest
 //!   `pub(crate)`, and the compiler then finds what nothing uses at all.
 //! - `module-cycle`: modules that need each other cannot be split into crates.
-//! - `button-tooltip`: a button says what it does when the pointer rests on it, see [`buttons`].
+//! - `button-tooltip`: a button says what it does when the pointer rests on it, see [`buttons`]. It
+//!   is off, see [`BUTTONS`].
 //! - `other-system`: Aigent is for macOS, a branch for one system is what it cannot be built or
 //!   tested without, see [`systems`].
+//! - `layers`: a crate depends on none of a higher layer, see [`layers`].
 //!
-//! What was there before a rule is in `xtask/baseline.txt`. A rule fails on anything new, and a
-//! line that no longer holds is removed, so the list only gets shorter. `--bless` writes it anew.
+//! What was there before a rule is in `xtask/baseline.txt`, and the exports that lost their reader
+//! with the old window are in `xtask/unread.txt`. A rule fails on anything new, and a line that no
+//! longer holds is removed, so both lists only get shorter. `--bless` writes the baseline anew.
 
-use std::{collections::BTreeSet, fmt::Write as _, path::Path};
+use std::{
+    collections::BTreeSet,
+    fmt::Write as _,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result};
 
 use crate::{
     buttons,
     exports::{self, Export},
-    graph,
+    graph, layers,
     modules::Modules,
     source::Source,
     systems,
@@ -25,8 +32,11 @@ use crate::{
 };
 
 const BASELINE: &str = "xtask/baseline.txt";
-const HEADER: &str =
-    "# What `cargo xtask lint` found when a rule was added. Only gets shorter.\n";
+const UNREAD: &str = "xtask/unread.txt";
+
+/// Whether `button-tooltip` runs. The rule knows how a button is written in Floem, which is gone;
+/// phase 11 of docs/plan.md rewrites it for gpui-kit and turns it on.
+const BUTTONS: bool = false;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -45,12 +55,9 @@ struct Finding {
 
 /// Whether there is nothing new. `fix` mends what it can of the new, with `all` of the known too.
 pub(crate) fn run(workspace: &Workspace, mode: Mode) -> Result<bool> {
-    let path = workspace.root.join(BASELINE);
-    let text = std::fs::read_to_string(&path).context(BASELINE)?;
-    let known: BTreeSet<&str> = text
-        .lines()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .collect();
+    let baseline = List::read(&workspace.root, BASELINE)?;
+    let unread = List::read(&workspace.root, UNREAD)?;
+    let known: BTreeSet<&str> = baseline.keys().chain(unread.keys()).collect();
     let mut findings = Vec::new();
     for of in workspace.crates.values() {
         let mut unused = exports::unused(workspace, of);
@@ -65,18 +72,26 @@ pub(crate) fn run(workspace: &Workspace, mode: Mode) -> Result<bool> {
                 .extend(unused.iter().map(|export| unused_export(&of.name, export)));
         }
         findings.extend(module_cycles(&of.name, &Modules::of(of)));
-        findings.extend(of.library.iter().flat_map(bare_buttons));
+        if BUTTONS {
+            findings.extend(of.library.iter().flat_map(bare_buttons));
+        }
         findings.extend(of.library.iter().flat_map(system_branches));
     }
+    findings.extend(layers::faults(workspace).into_iter().map(|fault| Finding {
+        key: format!("layers {fault}"),
+        message: format!("layers: {fault}"),
+    }));
     if mode == Mode::Fix || mode == Mode::FixAll {
         return Ok(true);
     }
     if mode == Mode::Bless {
-        let keys = findings
+        let waiting: BTreeSet<&str> = unread.keys().collect();
+        let keys: BTreeSet<&str> = findings
             .iter()
             .map(|finding| finding.key.as_str())
+            .filter(|key| !waiting.contains(key))
             .collect();
-        write_baseline(&path, &keys)?;
+        baseline.write(&keys)?;
         println!("{BASELINE}: {} nálezů", keys.len());
         return Ok(true);
     }
@@ -84,18 +99,18 @@ pub(crate) fn run(workspace: &Workspace, mode: Mode) -> Result<bool> {
     for finding in &new {
         println!("{}\n", finding.message);
     }
-    if !gone.is_empty() {
-        let left = known
-            .iter()
-            .filter(|key| !gone.contains(key))
-            .copied()
-            .collect();
-        write_baseline(&path, &left)?;
-        println!(
-            "{BASELINE}: {} vyřešených řádků smazáno, zbývá {}",
-            gone.len(),
-            left.len()
-        );
+    for list in [&baseline, &unread] {
+        let left: BTreeSet<&str> =
+            list.keys().filter(|key| !gone.contains(key)).collect();
+        let solved = list.keys().count() - left.len();
+        if solved > 0 {
+            list.write(&left)?;
+            println!(
+                "{}: {solved} vyřešených řádků smazáno, zbývá {}",
+                list.name,
+                left.len()
+            );
+        }
     }
     if !new.is_empty() {
         println!("{} nových nálezů", new.len());
@@ -103,12 +118,36 @@ pub(crate) fn run(workspace: &Workspace, mode: Mode) -> Result<bool> {
     Ok(new.is_empty())
 }
 
-fn write_baseline(path: &Path, keys: &BTreeSet<&str>) -> Result<()> {
-    let mut text = HEADER.to_string();
-    for key in keys {
-        writeln!(text, "{key}")?;
+/// A file of known findings, one in a line, below a comment that says what it is.
+struct List {
+    name: &'static str,
+    path: PathBuf,
+    text: String,
+}
+
+impl List {
+    fn read(root: &Path, name: &'static str) -> Result<Self> {
+        let path = root.join(name);
+        let text = std::fs::read_to_string(&path).context(name)?;
+        Ok(Self { name, path, text })
     }
-    std::fs::write(path, text).context(BASELINE)
+
+    fn keys(&self) -> impl Iterator<Item = &str> {
+        self.text
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+    }
+
+    fn write(&self, keys: &BTreeSet<&str>) -> Result<()> {
+        let mut text = String::new();
+        for line in self.text.lines().filter(|line| line.starts_with('#')) {
+            writeln!(text, "{line}")?;
+        }
+        for key in keys {
+            writeln!(text, "{key}")?;
+        }
+        std::fs::write(&self.path, text).context(self.name)
+    }
 }
 
 fn compare<'a>(
@@ -402,5 +441,18 @@ mod tests {
             ["new"]
         );
         assert_eq!(gone, ["mended"]);
+    }
+
+    #[test]
+    fn a_list_keeps_what_it_says_of_itself() {
+        let dir = std::env::temp_dir().join(format!("xtask-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("list"), "# What it is.\n# More.\nb\na\n").unwrap();
+        let list = List::read(&dir, "list").unwrap();
+        assert_eq!(list.keys().collect::<Vec<_>>(), ["b", "a"]);
+        list.write(&BTreeSet::from(["b"])).unwrap();
+        let text = std::fs::read_to_string(dir.join("list")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(text, "# What it is.\n# More.\nb\n");
     }
 }

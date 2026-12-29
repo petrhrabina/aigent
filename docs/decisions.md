@@ -4,18 +4,19 @@ Co bylo při přestavbě Lapce na Aigent rozhodnuto bez uživatele, a proč. Co 
 
 ## Licence a převzatý obsah
 
-- **Ze Zedu se nekopíruje kód.** Jeho crates jsou GPL, Lapce je Apache 2.0. Výjimky mají volnou licenci: barvy tématu One (MIT, text v `defaults/one-dark-theme.LICENSE`) a protokol `agent-client-protocol` (Apache 2.0).
+- **Ze Zedu se nekopíruje kód.** Jeho crates jsou GPL, Lapce je Apache 2.0. Výjimka má volnou licenci: barvy tématu One (MIT). Do fáze 1 v repozitáři nejsou, vrátí se s motivem v podobě pro gpui-kit.
 - **Diagramy Mermaid kreslí `merman`.** Některé jeho nepřímé závislosti jsou pod MPL 2.0. Ta platí po souborech a na náš kód se nerozšiřuje.
 - **Lapce je v okně About mezi zdroji.** Jeho weby, Discord a Matrix tam nejsou, patří původnímu projektu.
 
 ## Crates
 
-- **Názvy crates jsou bez předpony.** Konfigurace je `settings`, klávesy `keypress`. Crate `lapce` a typy `Lapce…` zůstávají, aby šly přebírat změny z původního projektu.
-- **`workbench` se dál nedělí.** Dvacet dva jeho modulů tvoří kruh. Podle `task crates:analyze` se `workbench` překládá asi 8 s od nuly a po změně souboru trvá celý lokální překlad 5 až 9 s. Rozdělení by ušetřilo nejvýš pár sekund a znamenalo by přepsat vazby mezi oknem, panely a editory. Pravidlo `module-cycle` hlídá, že kruh neroste.
+- **Názvy crates jsou bez předpony.** Konfigurace je `settings`, klávesy `keypress`. Typy `Lapce…` zůstávají, aby šly přebírat změny z původního projektu.
 - **Co je `pub`, hlídá `cargo xtask lint` podle jmen.** Přesná analýza přes `rust-analyzer` trvá přes čtyři minuty, porovnání jmen tři sekundy. Něco přehlédne, ale nic si nevymyslí: všech 456 nálezů šlo zneveřejnit a projekt se přeložil.
 - **`xtask` je samostatný workspace**, aby ho překlad aplikace a její testy nepřekládaly.
 
-## Vzhled a chování
+## Vzhled a chování starého okna
+
+To, co popisují tyhle body, je jen v tagu `floem-final`. Zůstávají tu jako poučení pro nové okno.
 
 - **Agent má vlastní sloupec** mezi levými panely a středem, na celou výšku. Terminál je jen pod středem. Agent proto není mezi panely (`PanelKind`), nejde přesunout, a má vlastní `Focus::Agent`.
 - **Agent se spustí, až uživatel klikne do zprávy**, ne když je sloupec vidět. Jinak by běžel v každém otevřeném okně. Zobrazení sloupce tlačítkem ho nespustí, maximalizace ano, protože zprávu zaměří.
@@ -58,7 +59,6 @@ Co bylo při přestavbě Lapce na Aigent rozhodnuto bez uživatele, a proč. Co 
 
 - **Větve se slučují lokálně, GitHub se nepoužívá.** Čekání na něj zdržovalo. Kontroly pouští git hooky: `checks:commit` před commitem a `checks:merge` před sloučením do `main`.
 - **Windows ani Linux se nepodporují.** Uživatel je nepoužívá. Větve podle systému, které v kódu zbyly, jsou v `xtask/baseline.txt`.
-- **`cargo shear` nesmí odebrat `strum`.** Potřebuje ho kód, který vytvoří `strum_macros`, a to nástroj nevidí.
 
 ## Přepis na gpui-kit
 
@@ -66,3 +66,14 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
 
 - **Bránu do `main` tvoří hook `pre-merge-commit`.** Sloučení vždy dělá vlastní commit (`--no-ff`) a hook nad sloučeným kódem pustí `checks:verify` a `checks:merge`. Plán navrhoval úlohu `task merge` a hook `reference-transaction` se značkou ověřeného commitu. Hook už existoval, je jednodušší a nikdo na něj nemusí pamatovat. Zamítnuto i proto, že značky by se musely uklízet.
 - **`git commit` přímo do `main` brána nezastaví**, projde jen `checks:commit`. Přepis proto jde vždy přes větve `rewrite/…`.
+- **Exporty, které četlo jen staré okno, jsou v `xtask/unread.txt`.** Pravidlo `unused-export` jich po odstranění okna našlo 126. Je to rozhraní backendu, které nové okno zase bude číst, takže je nejde zneveřejnit ani smazat. Nové okno je odtud postupně ubírá a co zbude po fázi 11, smaže se. Zamítnuto: přidat je do `baseline.txt`, ten se smí jen zkracovat, a pravidlo vypnout, pak by přibývaly další.
+- **Vrstvy hlídá pravidlo `layers` v `cargo xtask lint`**, ne test. `xtask` už závislosti crates zná, test by je četl podruhé. Zvláštní pravidlo, že na `workbench` smí záviset jen aplikace, odpadlo: plyne z čísel vrstev.
+- **Motivy a ikony zmizely ze `settings` celé**, i s volbami `color-theme` a `icon-theme`, načítáním motivů z pluginů, schématy a výchozími soubory. Barvy a ikony dá gpui-kit (R24). Vlastní typ pro barvu proto nebyl potřeba. Zamítnuto: převést je na vlastní typ a nechat bez čtenáře.
+- **Ze `settings` zmizely volby starého okna:** `ui.icon-size`, `ui.header-height`, `ui.status-height`, `ui.tab-separator-height`, `ui.scroll-width`, `ui.palette-width`, `ui.tab-close-button`, `editor.show-tab` a `editor.show-markdown-preview`. Ostatní volby editoru a terminálu zůstaly, fáze 11 je projde proti tomu, co umí kit.
+- **`settings` nezávisí na `proxy` ani na `language`.** Proxy potřebovalo jen kvůli motivům z pluginů, `language` jen jako cestu k `paths`. Změna v jazycích ho tak nepřekládá.
+- **V `app_types` zůstaly čtyři moduly:** otevřená složka, odpověď serveru jako Markdown, cesta z URL a záznam nezodpovězeného dotazu. Zbytek byl stav panelů, záložek, rozdělení a uloženého sezení.
+- **Staré cesty přes `proxy::plugin`, `proxy::terminal` a `language::buffer` zmizely.** Držely se kvůli starému oknu. Kdo crate potřebuje, jmenuje ho přímo.
+- **V `icons/` zůstaly ikony souborů, složek a symbolů.** Ostatní má kit (Lucide). Ikony podle typu souboru tu nikdy nebyly, dodávaly je jen motivy z pluginů.
+- **Úlohy `run`, `build`, `release` a `errors` zmizely, `mac:*` zůstaly a řeknou, že není co sestavit.** První tři jsou jeden řádek a vrátí je fáze 1 s binárkou, deník chyb má PoC vlastní. Podpis a balení na macOS by se psaly znovu, proto zůstaly.
+- **`checks:merge` tvoří licence závislostí, příklady v komentářích a náhodné vstupy.** Licence jsou tu kvůli balíčkům, které přinese gpui-kit, a trvají vteřinu. `test:miri` zůstalo v `checks:build`: skoro minutu zkouší jeden crate, který se nemění.
+- **Test na náhodných vstupech má teď `encoding`.** Všechny dosavadní patřily odstraněným crates (`keypress`, `markdown`) a `test:property` by neměla co pustit. Převod pozic mezi UTF-8 a UTF-16 je místo, na kterém stojí spojení editoru s jazykovými servery. Porovnávání snímků (`insta`) zmizelo s posledním snímkem.

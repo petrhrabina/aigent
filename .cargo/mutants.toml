@@ -3,15 +3,8 @@
 test_tool = "nextest"
 profile   = "ci"
 
-# Views and what puts the application together are tested by the UI tests, a minute and a half for
-# each mutant. A mutant there would look missed only because the unit tests do not see it.
+# Tests are what is tried, not what is broken.
 exclude_globs = [
-  "crates/editor/**",
-  "crates/lapce/**",
-  "crates/terminal_view/**",
-  "crates/workbench/**",
-  "crates/**/view.rs",
-  "crates/**/view/**",
   "crates/**/tests.rs",
   "crates/**/*_tests.rs",
 ]
