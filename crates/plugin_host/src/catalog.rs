@@ -731,10 +731,11 @@ impl PluginCatalog {
                     }
                     Err(err) => {
                         self.tell_not_installed(volt.clone(), &err);
-                        // The version from before, if there is one.
+                        // The version from before, if there is one. Without a folder of
+                        // plugins there is none, and `err` has told of it.
                         let id = volt_id.to_string();
                         let is_there = Directory::plugins_directory()
-                            .is_some_and(|plugins| plugins.join(id).exists());
+                            .is_ok_and(|plugins| plugins.join(id).exists());
                         if is_there && !is_off {
                             self.handle_notification(EnableVolt(volt));
                         }

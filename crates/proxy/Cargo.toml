@@ -44,6 +44,7 @@ grep-regex    = "0.1"
 [dev-dependencies]
 # The tests of the catalog run on the dispatcher, so they are here.
 plugin_host = { workspace = true, features = ["test-support"] }
+paths       = { workspace = true, features = ["test-support"] }
 
 flate2       = { workspace = true }
 jsonrpc-lite = "0.6.0"

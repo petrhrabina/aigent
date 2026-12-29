@@ -62,7 +62,7 @@ impl Proxy {
         wat: impl FnOnce(&Path) -> String,
     ) -> Self {
         let folder = tempfile::tempdir().unwrap();
-        assert!(Directory::set_profile_dir(folder.path().join("profile")));
+        Directory::set_home(folder.path().join("home")).unwrap();
         let file = folder.path().join("workspace/a.rs");
         fs::create_dir(file.parent().unwrap()).unwrap();
         fs::write(&file, "").unwrap();
@@ -1216,7 +1216,7 @@ fn one_uninstalled_while_it_takes_its_place_goes_again() {
         return;
     }
     let folder = tempfile::tempdir().unwrap();
-    assert!(Directory::set_profile_dir(folder.path().join("profile")));
+    Directory::set_home(folder.path().join("home")).unwrap();
     let (mut catalog, proxy_rpc) = catalog();
     let volt = installed_volt("0.2.0");
     let place = volt.dir.clone().unwrap();
@@ -1244,7 +1244,7 @@ fn a_dropped_update_is_not_told_once_another_goes_on() {
         return;
     }
     let folder = tempfile::tempdir().unwrap();
-    assert!(Directory::set_profile_dir(folder.path().join("profile")));
+    Directory::set_home(folder.path().join("home")).unwrap();
     let (mut catalog, proxy_rpc) = catalog();
     let info = installed_volt("0.1.0").info();
     let mut told = |installing: Option<u64>| {
@@ -1266,7 +1266,7 @@ fn a_swap_that_fails_half_way_is_undone() {
         return;
     }
     let folder = tempfile::tempdir().unwrap();
-    assert!(Directory::set_profile_dir(folder.path().join("profile")));
+    Directory::set_home(folder.path().join("home")).unwrap();
     let volt = installed_volt("0.1.0");
     let plugins = Directory::plugins_directory().unwrap();
     // There is nothing in it to take the place.
@@ -1284,7 +1284,7 @@ fn swap_and(
     folder: &Path,
     meanwhile: impl FnOnce(&Path, &Path),
 ) -> (PathBuf, anyhow::Result<VoltMetadata>) {
-    assert!(Directory::set_profile_dir(folder.join("profile")));
+    Directory::set_home(folder.join("home")).unwrap();
     let volt = installed_volt("0.1.0");
     let place = volt.dir.clone().unwrap();
     let plugins = Directory::plugins_directory().unwrap();
@@ -1370,7 +1370,7 @@ fn a_theme_uninstalled_during_its_update_stays_away() {
         return;
     }
     let folder = tempfile::tempdir().unwrap();
-    assert!(Directory::set_profile_dir(folder.path().join("profile")));
+    Directory::set_home(folder.path().join("home")).unwrap();
     let volt = installed_volt("0.1.0");
     let (half, is_half) = std::sync::mpsc::channel();
     let (go_on, goes_on) = std::sync::mpsc::channel();

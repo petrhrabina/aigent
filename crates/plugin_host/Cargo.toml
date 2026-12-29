@@ -66,6 +66,9 @@ git = "https://github.com/lapce/wasi-experimental-http"
 rev = "167e0f002b4e90656d855ad87eb060344848116c"
 # path = "../../wasi-experimental-http/crates/wasi-experimental-http-wasmtime"
 
+[dev-dependencies]
+paths = { workspace = true, features = ["test-support"] }
+
 [features]
 default      = []
 # Lets the tests of `proxy`, which run the catalog on its dispatcher, reach what the tests here do.

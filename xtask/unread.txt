@@ -39,15 +39,6 @@ unused-export mermaid light
 unused-export mermaid rgb
 unused-export mermaid rgba
 unused-export meta RELEASE
-unused-export paths Copied
-unused-export paths cache_directory
-unused-export paths copy_from_lapce
-unused-export paths errors_directory
-unused-export paths errors_file_name
-unused-export paths local_socket
-unused-export paths logs_directory
-unused-export paths profile_dir
-unused-export paths themes_directory
 unused-export plugin_host dap
 unused-export plugin_host launch
 unused-export plugin_host plugins_disabled

@@ -250,9 +250,16 @@ pub(crate) fn load_all_volts(
 /// As well, this function skips any volt in the typical plugin directory that match the name
 /// of the dev plugin so as to support developing a plugin you actively use.
 pub fn find_all_volts(extra_plugin_paths: &[PathBuf]) -> Vec<VoltMetadata> {
+    let plugin_dir = match Directory::plugins_directory() {
+        Ok(dir) => Some(dir),
+        Err(err) => {
+            tracing::error!("no plugin is loaded: {err}");
+            None
+        }
+    };
     find_volts(
         PLUGINS_DISABLED.load(std::sync::atomic::Ordering::Relaxed),
-        Directory::plugins_directory(),
+        plugin_dir,
         extra_plugin_paths,
     )
 }

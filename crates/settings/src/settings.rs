@@ -90,7 +90,13 @@ impl LapceConfig {
     }
 
     pub fn settings_file() -> Option<PathBuf> {
-        let path = Directory::config_directory()?.join("settings.toml");
+        let path = match Directory::settings_path() {
+            Ok(path) => path,
+            Err(err) => {
+                tracing::error!("there is no file of settings: {err}");
+                return None;
+            }
+        };
 
         if !path.exists()
             && let Err(err) = std::fs::OpenOptions::new()
@@ -303,12 +309,12 @@ mod file_tests {
         std::fs::remove_file(path).unwrap();
     }
 
-    /// Set for the child of [`a_changed_setting_is_in_the_file_of_the_profile`].
+    /// Set for the child of [`a_changed_setting_is_in_the_file_of_the_home_folder`].
     const CHILD: &str = "LAPCE_TEST_SETTINGS_CHILD";
 
     #[test]
     #[ignore = "run in a child process"]
-    fn settings_are_changed_in_the_profile() {
+    fn settings_are_changed_in_the_home_folder() {
         if std::env::var_os(CHILD).is_none() {
             return;
         }
@@ -344,14 +350,14 @@ mod file_tests {
         assert_eq!(config.editor.font_family, "Fira Code");
     }
 
-    /// In a child, as the folder of the profile is one for the whole process.
+    /// In a child, as the home folder is one for the whole process.
     #[test]
-    fn a_changed_setting_is_in_the_file_of_the_profile() {
-        let profile = tempfile::tempdir().unwrap();
-        let name = "file_tests::settings_are_changed_in_the_profile";
+    fn a_changed_setting_is_in_the_file_of_the_home_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let name = "file_tests::settings_are_changed_in_the_home_folder";
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", name, "--ignored", "--nocapture"])
-            .env("LAPCE_PROFILE_DIR", profile.path())
+            .env("AIGENT_HOME", home.path())
             .env(CHILD, "1")
             .output()
             .unwrap();

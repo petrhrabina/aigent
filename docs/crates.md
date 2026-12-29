@@ -14,7 +14,7 @@ of one part then rebuilds that part and what is above it, not the whole applicat
 | --- | --- | --- | --- |
 | `release_channel` | 0 backend | The name of the build: stable, nightly, debug. | none |
 | `meta` | 0 backend | The version and the name of the application. | `release_channel` |
-| `paths` | 0 backend | The folders and files of the application. | `release_channel` |
+| `paths` | 0 backend | The home folder of the application, `~/.aigent` or that of `AIGENT_HOME`, and what lies in it. | none |
 | `http_client` | 0 backend | Requests to the web, with a proxy server, and a mode without a network. | none |
 | `encoding` | 0 backend | Places in a text between UTF-8 and the UTF-16 of language servers. | none |
 | `rpc` | 0 backend | The messages between the app, the proxy and the plugins. | none |

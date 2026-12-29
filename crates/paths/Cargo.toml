@@ -1,6 +1,6 @@
 [package]
 name         = "paths"
-description  = "The directories Lapce keeps its files in"
+description  = "The home folder of Aigent and what lies in it"
 license      = { workspace = true }
 version      = { workspace = true }
 authors      = { workspace = true }
@@ -12,15 +12,11 @@ publish      = { workspace = true }
 name = "paths"
 path = "src/paths.rs"
 
-[dependencies]
-directories = { workspace = true }
-tracing     = { workspace = true }
-
-release_channel = { workspace = true }
-
 [dev-dependencies]
 tempfile = { workspace = true }
 
 [features]
-default  = []
-portable = []
+default = []
+# For the dev-dependencies of the crates that use this one: a test that names no home folder gets
+# an error, and never the real one.
+test-support = []

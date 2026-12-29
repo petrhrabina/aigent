@@ -1833,28 +1833,30 @@ impl LapceLanguage {
         let grammar_name = self.grammar_name();
         let grammar_fn_name = self.grammar_fn_name();
 
-        if let Some(grammars_dir) = Directory::grammars_directory() {
-            match self::load_grammar(&grammar_name, &grammar_fn_name, &grammars_dir)
-            {
-                Ok(grammar) => {
-                    return Some(grammar);
-                }
-                // A language without a grammar is shown without highlighting, and where the
-                // grammar was looked for is logged by `load_grammar`.
-                Err(HighlightIssue::Error(reason))
-                    if reason == GRAMMAR_NOT_FOUND =>
-                {
-                    if self != &LapceLanguage::PlainText {
-                        tracing::warn!("{:?}: {reason}", self);
-                    }
-                }
-                Err(err) => {
-                    if self != &LapceLanguage::PlainText {
-                        tracing::error!("{:?} {:?}", self, err);
-                    }
-                }
+        let grammars_dir = match Directory::grammars_directory() {
+            Ok(dir) => dir,
+            Err(err) => {
+                tracing::error!("{self:?} is not highlighted: {err}");
+                return None;
             }
         };
+        match self::load_grammar(&grammar_name, &grammar_fn_name, &grammars_dir) {
+            Ok(grammar) => {
+                return Some(grammar);
+            }
+            // A language without a grammar is shown without highlighting, and where the
+            // grammar was looked for is logged by `load_grammar`.
+            Err(HighlightIssue::Error(reason)) if reason == GRAMMAR_NOT_FOUND => {
+                if self != &LapceLanguage::PlainText {
+                    tracing::warn!("{:?}: {reason}", self);
+                }
+            }
+            Err(err) => {
+                if self != &LapceLanguage::PlainText {
+                    tracing::error!("{:?} {:?}", self, err);
+                }
+            }
+        }
 
         None
     }
@@ -1886,23 +1888,25 @@ impl LapceLanguage {
     fn get_grammar_query(&self) -> (String, String) {
         let query_name = self.query_name();
 
-        // Try reading highlights from user config dir
-        if let Some(queries_dir) = Directory::queries_directory() {
-            return (
-                read_grammar_query(
-                    &queries_dir,
-                    &query_name,
-                    Self::HIGHLIGHTS_QUERIES_FILE_NAME,
-                ),
-                read_grammar_query(
-                    &queries_dir,
-                    &query_name,
-                    Self::HIGHLIGHTS_INJECTIONS_FILE_NAME,
-                ),
-            );
-        }
-
-        ("".to_string(), "".to_string())
+        let queries_dir = match Directory::queries_directory() {
+            Ok(dir) => dir,
+            Err(err) => {
+                tracing::error!("{self:?} is not highlighted: {err}");
+                return (String::new(), String::new());
+            }
+        };
+        (
+            read_grammar_query(
+                &queries_dir,
+                &query_name,
+                Self::HIGHLIGHTS_QUERIES_FILE_NAME,
+            ),
+            read_grammar_query(
+                &queries_dir,
+                &query_name,
+                Self::HIGHLIGHTS_INJECTIONS_FILE_NAME,
+            ),
+        )
     }
 
     pub(crate) fn new_highlight_config(

@@ -1757,8 +1757,7 @@ impl FetchedVolt {
             .and_then(|v| v.to_str().ok())
             == Some("application/zstd");
 
-        let plugins = Directory::plugins_directory()
-            .ok_or_else(|| anyhow!("can't get plugin directory"))?;
+        let plugins = Directory::plugins_directory()?;
         remove_left_installs(&plugins);
         let fetched = Self {
             id: volt.id(),
@@ -1784,9 +1783,7 @@ impl FetchedVolt {
     /// Takes the place of the version that is there, which has been stopped. If it cannot, that
     /// one stays as it is. The caller holds `CHANGES_PLUGINS`.
     pub fn put_in_place(self) -> Result<VoltMetadata> {
-        let place = Directory::plugins_directory()
-            .ok_or_else(|| anyhow!("can't get plugin directory"))?
-            .join(self.id.to_string());
+        let place = Directory::plugins_directory()?.join(self.id.to_string());
         let old = self.folder.path().join("old");
         // Of a link only the link is moved, and not the place where the plugin is developed.
         let is_there = place.symlink_metadata().is_ok();
@@ -1919,8 +1916,7 @@ fn installed_folder(volt: &VoltMetadata) -> Result<Option<PathBuf>> {
         return Ok(None);
     }
     // `folder` is where links lead to, which can be the place where a plugin is developed.
-    Directory::plugins_directory()
-        .ok_or(anyhow!("there is no folder of plugins"))?
+    Directory::plugins_directory()?
         .read_dir()?
         .filter_map(|entry| match entry {
             Ok(entry) => Some(entry.path()),
