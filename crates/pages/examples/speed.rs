@@ -48,7 +48,7 @@ fn main() {
             data: json!({
                 "name": format!("Item {}", number * 7919 % count),
                 "price": (number % 1000) as f64 / 10.0,
-                "active": number % 2 == 0,
+                "active": number.is_multiple_of(2),
                 "note": format!("A longer note of the item {number}, as an agent writes it"),
             }),
             run: None,

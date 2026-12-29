@@ -309,10 +309,7 @@ fn list(rows: &Rows, is_ordered: bool, cx: &App) -> AnyElement {
             true => format!("{}.", index + 1),
             false => "•".to_string(),
         };
-        let mut cells = row
-            .iter()
-            .filter(|it| **it != Cell::Null)
-            .map(|it| one_line(it));
+        let mut cells = row.iter().filter(|it| **it != Cell::Null).map(one_line);
         let first = cells.next().unwrap_or_default();
         let others = cells.map(|it| it.to_string()).collect::<Vec<_>>();
         h_flex()

@@ -70,7 +70,7 @@ impl Roots {
     }
 
     /// A proxy has started, for a folder that need not be shown.
-    pub fn wake(&self) {
+    pub(crate) fn wake(&self) {
         if self.keeper.send(()).is_err() {
             tracing::debug!("nobody ends the proxies of idle folders");
         }

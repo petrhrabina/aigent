@@ -156,10 +156,7 @@ impl MockBackend {
     pub fn write_file(&self, cwd: &Path, path: &str, text: Option<&str>) {
         // The world does not know all files, one it does not know is new.
         let files = self.data().files_in(cwd);
-        let committed = match files.and_then(|files| files.text(path)) {
-            Ok(text) => Some(text),
-            Err(_) => None,
-        };
+        let committed = files.and_then(|files| files.text(path)).ok();
         self.documents.write(cwd, path, text, committed);
         self.file_changed(cwd, path);
         self.git_changed(cwd);

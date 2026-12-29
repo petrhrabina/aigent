@@ -482,7 +482,7 @@ fn the_editor_marks_what_is_changed<B: World>(name: &str, cx: &mut TestAppContex
     let place = cx
         .update_window(test.window, |_, window, _| {
             let lines = window.find_all("source").into_iter();
-            let mut lines = lines.filter(|it| it.value().as_deref() == Some("E"));
+            let mut lines = lines.filter(|it| it.value() == Some("E"));
             lines.next_back().expect("the line is drawn").bounds()
         })
         .unwrap();

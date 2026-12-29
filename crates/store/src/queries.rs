@@ -245,11 +245,7 @@ impl Queries {
 
     fn read(&self, sql: &str, limit: usize) -> rusqlite::Result<Rows> {
         let mut statement = self.prepare(sql)?;
-        let columns: Vec<_> = statement
-            .column_names()
-            .into_iter()
-            .map(str::to_string)
-            .collect();
+        let columns: Vec<_> = statement.column_names().map(str::to_string).collect();
         let count = columns.len();
         let mut read = Rows {
             columns,

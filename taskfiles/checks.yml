@@ -29,6 +29,7 @@ tasks:
       - task: fmt
       - task: :sidecar:fmt
       - task: lint:fix
+      - task: lint:structure:fix
       - task: fmt
       - task: lint:structure
       - task: spell

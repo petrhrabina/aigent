@@ -234,12 +234,16 @@ impl Threads {
         Ok(())
     }
 
-    pub fn workspace_of(&self, id: &ThreadId) -> Result<WorkspaceId> {
+    pub(crate) fn workspace_of(&self, id: &ThreadId) -> Result<WorkspaceId> {
         Ok(self.shared.talk(id)?.state.lock().workspace.clone())
     }
 
     /// Puts the thread in a project, or in none.
-    pub fn assign(&self, id: &ThreadId, project: Option<&ProjectId>) -> Result<()> {
+    pub(crate) fn assign(
+        &self,
+        id: &ThreadId,
+        project: Option<&ProjectId>,
+    ) -> Result<()> {
         let talk = self.shared.talk(id)?;
         {
             // The user is to know when it is not kept.
@@ -460,7 +464,7 @@ impl Threads {
 
     /// Ends every Claude in a folder that is going away, whatever it does. Returns whether any thread is
     /// there, they all stay.
-    pub fn leave_folder(&self, folder: &Path) -> bool {
+    pub(crate) fn leave_folder(&self, folder: &Path) -> bool {
         let mut talks: Vec<_> = self.shared.talks.lock().values().cloned().collect();
         talks.retain(|it| it.state.lock().thread.cwd.starts_with(folder));
         for talk in &talks {

@@ -901,8 +901,17 @@ Všechny testy prošly při sloučení, `task checks:full` poběží až po fáz
 - ručně: `rust-analyzer` nad Aigentem a `typescript-language-server` nad `sidecar/src`,
 - psaní v souboru s diagnostikou nebliká.
 
-**Stav: kód hotový 29. 12. 2026.** Větev `rewrite/lsp-panels`, rozhodnutí jsou na konci
-`docs/decisions.md`. Zbývá ruční zkouška nad `rust-analyzer` a `typescript-language-server`.
+**Stav: hotovo 29. 12. 2026.** Větve `rewrite/lsp` a `rewrite/lsp-panels`. Rozhodnutí jsou
+v [decisions.md](decisions.md). `task checks:full` prošla nad fázemi 4 až 9 bez stránek (895 testů,
+náhodné testy se 100 tisíci vstupy).
+
+- **Ověřeno testem:** skriptovaný server přes skutečné proxy pro každý druh dotazu, stará odpověď,
+  zrušení, pád, start a konec, formátování i s pomalým serverem, v okně panel problémů, reference,
+  symboly, přejmenování přes víc souborů a klid okna.
+- **Ověřeno skutečnými servery** nad malými projekty: `rust-analyzer` a `typescript-language-server`
+  přes pluginy uživatele.
+- **Neověřeno:** velký projekt (Aigent, `sidecar/src`) a spuštěná aplikace.
+- **Omezení:** problémy ukáže jen server, který běží, tedy až po otevření souboru jeho jazyka.
 
 ### Fáze 10: workflows
 

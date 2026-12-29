@@ -589,7 +589,7 @@ impl Data {
         let folders = worktrees.chain(self.workspace.as_ref().map(|it| &it.cwd));
         let folders = folders.filter(|it| path.starts_with(it));
         let closest = folders.max_by_key(|it| it.components().count());
-        let from = |folder: &Path| Some(path.strip_prefix(folder).ok()?.to_str()?);
+        let from = |folder: &Path| path.strip_prefix(folder).ok()?.to_str();
         match closest.and_then(|it| Some((it.clone(), from(it)?.to_string()))) {
             Some(place) => place,
             None => (cwd.to_path_buf(), path.to_string_lossy().into_owned()),
