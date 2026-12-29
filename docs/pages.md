@@ -73,7 +73,7 @@ Celkem **2** položek.
 
 | Komponenta | Atributy | Co ukáže |
 | --- | --- | --- |
-| `Section` | `title` | nadpis a obsah |
+| `Section` | `title`, nepovinné `id` | nadpis a obsah. Podle `id` ji dostane agent ve [workflow](workflows.md) |
 | `Table` | `query` | řádky dotazu, nejvýš 5000 |
 | `List` | `query`, slovo `ordered` pro číslování | řádek je položka, sloupce jdou za sebou, nejvýš 200 |
 | `Value` | `query` | první sloupec prvního řádku, i uprostřed věty, prázdná hodnota je „–“ |
@@ -95,8 +95,10 @@ Celkem **2** položek.
 | každé schéma | `workspace`, `project`, `key` a jeden na každou vlastnost |
 | `workspaces` | `id`, `name`, `cwd`, `position` |
 | `threads` | `id`, `workspace`, `project`, `cwd`, `unread` |
+| `runs` | `id`, `workflow`, `workspace`, `project`, `name`, `state`, `started`, `ended`, `cost_usd` |
 
 - `threads` zná jen threads, u kterých si Aigent něco pamatuje: nepřečtené, rozepsanou zprávu, volby nebo frontu. Jména nemá, ta drží Claude Code.
+- `runs` jsou běhy [workflows](workflows.md). `state` je `running`, `done`, `failed` nebo `cancelled`. `started` a `ended` jsou časy v UTC, místní udělá `datetime(started, 'localtime')`.
 - Ano a ne je v SQL `1` a `0`. Seznam a objekt je text v JSON, projde ho `json_each`.
 - **Vzhled hodnot dělá SQL:** `printf('%,.2f', price)`, `date(day)`, `strftime('%d.%m.%Y', day)`, `iif(active, 'ano', 'ne')`. Sloupec, ve kterém jsou jen čísla, je zarovnaný doprava.
 

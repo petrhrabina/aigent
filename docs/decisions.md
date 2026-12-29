@@ -374,3 +374,20 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
 - **Úprava celého textu se rozloží na nejmenší části**, hlavně na mezery. Některé servery posílají celý soubor jako jednu úpravu a kurzor by skočil. Je to pořád jeden krok zpět.
 - **Seznam problémů se obnovuje nejvýš jednou za 300 ms** a jen když server řekl něco jiného. Hinty a poznámky jsou schované za tlačítkem s počtem, `rust-analyzer` jich má stovky. Varování ve status baru jsou jen varování, dřív se počítaly i hinty.
 - **Problémy jsou jen to, co server poslal sám.** Bez otevřeného souboru jazyka žádný server neběží a seznam je prázdný.
+- **P5 vyšel celý: spojení kroků jde ověřit při tvorbě.** Porovnává se jen to, co má jasný význam (`type`, `properties`, `required`, `items`, `additionalProperties`, `enum`, `const`), meze zkontroluje celé schéma za běhu a `anyOf` a podobné se odmítnou. Povinná vlastnost musí být povinná i na druhé straně, jinak by krok selhal, až když je předchozí zaplacený. Zamítnuto: hledat podmnožinu obecně, pro JSON Schema to nejde rozhodnout vždy a chyba by nebyla srozumitelná.
+- **Každou vlastnost vstupu dává právě jeden krok.** Když ji mají dva, workflow se odmítne. Zamítnuto: poslední vyhrává, nebylo by vidět, odkud hodnota je.
+- **Běh může dostat vstup** (`input` workflow, `NewRun::input`), kroky ho berou jako `from: ["run"]`. Bez něj by `fetch` na začátku neměl z čeho složit adresu a na každý úkol by bylo jiné workflow.
+- **Po chybě kroku nezačne žádný další, ani nezávislý.** Běh nejde navázat, takže by se platilo za práci, která se při opakování zaplatí znovu. Co běží, doběhne, zaplacené už je. Zamítnuto: nezávislé větve dokončit.
+- **Cena běhu má strop předem:** nic se neopakuje, každý krok běží nejvýš jednou a agent má `max_cost_usd` (výchozí 1 USD), `max_turns` a `minutes`. Model je povinný, výchozí model účtu může být ten nejdražší. Totéž workflow nejde v projektu pustit dvakrát naráz.
+- **Zastavení napřed řekne Claudovi, ať přestane, a čeká 5 s na cenu**, teprve pak ho ukončí. Zamítnuto: zahodit krok hned, cena by se nikdy nezjistila.
+- **Přerušený běh je `failed` s vysvětlením na kroku**, ne nový stav. Okno i šablony chybu kroku už ukazují. Že běh nikdo nevede, se pozná podle zámku souboru `runs/<běh>/lock`, takže druhý Aigent nad stejnou složkou cizí běh neukončí. Zamítnuto: číslo procesu v databázi, systém ho dá časem jinému.
+- **Agent čte jen ve své složce, protože čtecí nástroje nemá mezi povolenými.** Claude Code je ve složce dovolí sám a mimo ni by se ptal, což je v kroku zákaz. `Edit` a `Write` mají pravidlo s cestou složky. `Bash` omezit nejde a dokument to říká.
+- **Rozhovor kroku si Claude Code neukládá** (`persist_session`), jinak by každý krok byl mezi threads uživatele. Náš záznam je v `runs/`.
+- **Chyba kroku neobsahuje, co Claude napsal ani co server poslal**, protože okno chyby běhů píše do deníku. Kontrola schématu říká jen místo a důvod. Nevyhovující výstup zůstane v databázi u kroku.
+- **Tajemství v hlavičce je jméno proměnné prostředí.** Hodnota jde jen přes `https`, jen na server z workflow a ne za přesměrováním jinam, v odpovědi se nahradí. Zamítnuto: klíčenka systému, potřebuje vlastní okno na zadání.
+- **Server v adrese nesmí přijít ze vstupu.** Vstup může být z cizí odpovědi a určoval by, kam se pošle tajemství.
+- **Části odpovědi vybírá JSONPath** (crate `serde_json_path`, MIT, RFC 9535) nebo regulární výraz. Zamítnuto: vlastní zápis cest.
+- **Zkusit jde jen krok, který nic nestojí.** U agenta by zkouška byla placený běh bez záznamu a bez zastavení.
+- **Záznam z kroku je celý výstup** jako jeden záznam druhu svého schématu. Seznam uvnitř projde v šabloně `json_each`. Zamítnuto: záznam na každou položku seznamu, krok by potřeboval druhé schéma a další kontrolu.
+- **Co se psalo v běhu, se po 30 dnech maže při startu.** Řádek běhu s výstupy, chybami a cenou zůstane.
+- **Seznam běhů nečte soubory**, zná jen časy a ceny. Tokeny a nástroje dá `Backend::run` pro jeden běh.
