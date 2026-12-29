@@ -26,12 +26,14 @@ tasks:
 
   timings:
     internal: true
+    deps: [':sidecar:build']
     # Stejný seznam jako u check v checks.yml.
     sources:
       - crates/**/*
       - defaults/**/*
       - extra/**/*
       - icons/**/*
+      - sidecar/{crate/**/*,src/*,package.json,bun.lock}
       - Cargo.toml
       - Cargo.lock
       - .cargo/config.toml

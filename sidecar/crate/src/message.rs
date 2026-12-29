@@ -304,7 +304,9 @@ impl Message {
             Self::RateLimit(message) => Some(&message.uuid),
             Self::Stream(StreamEvent { other, .. })
             | Self::Result(TurnResult { other, .. })
-            | Self::System(System { other, .. }) => other.get("uuid").and_then(Value::as_str),
+            | Self::System(System { other, .. }) => {
+                other.get("uuid").and_then(Value::as_str)
+            }
             Self::Other(message) => message["uuid"].as_str(),
         }
     }
@@ -480,8 +482,9 @@ mod tests {
 
     #[test]
     fn a_stored_message_of_the_user_is_a_text() {
-        let message =
-            read(&json!({ "type": "user", "message": { "role": "user", "content": "Hi" } }));
+        let message = read(
+            &json!({ "type": "user", "message": { "role": "user", "content": "Hi" } }),
+        );
 
         assert_eq!(message.session_id(), None);
 
@@ -540,8 +543,9 @@ mod tests {
 
     #[test]
     fn news_keep_what_depends_on_their_subtype() {
-        let message =
-            read(&json!({ "type": "system", "subtype": "init", "session_id": "s", "model": "m" }));
+        let message = read(
+            &json!({ "type": "system", "subtype": "init", "session_id": "s", "model": "m" }),
+        );
 
         assert_eq!(message.session_id(), Some("s"));
 

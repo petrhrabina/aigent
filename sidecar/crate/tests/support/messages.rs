@@ -58,7 +58,8 @@ pub fn problem_with(raw: &Value) -> Option<String> {
         }
     }
 
-    lost(raw, &serde_json::to_value(&message).unwrap()).map(|path| format!("{kind}: lost {path}"))
+    lost(raw, &serde_json::to_value(&message).unwrap())
+        .map(|path| format!("{kind}: lost {path}"))
 }
 
 fn blocks_of(content: &Content) -> &[Block] {
@@ -75,16 +76,26 @@ fn lost(before: &Value, after: &Value) -> Option<String> {
             .iter()
             .filter(|(_, value)| !value.is_null())
             .find_map(|(name, value)| match after.get(name) {
-                Some(after) => lost(value, after).map(|path| format!(".{name}{path}")),
+                Some(after) => {
+                    lost(value, after).map(|path| format!(".{name}{path}"))
+                }
                 None => Some(format!(".{name}")),
             }),
-        (Value::Array(before), Value::Array(after)) if before.len() == after.len() => before
-            .iter()
-            .zip(after)
-            .find_map(|(before, after)| lost(before, after))
-            .map(|path| format!("[]{path}")),
+        (Value::Array(before), Value::Array(after))
+            if before.len() == after.len() =>
+        {
+            before
+                .iter()
+                .zip(after)
+                .find_map(|(before, after)| lost(before, after))
+                .map(|path| format!("[]{path}"))
+        }
         // `1` may come back as `1.0`.
-        (Value::Number(before), Value::Number(after)) if before.as_f64() == after.as_f64() => None,
+        (Value::Number(before), Value::Number(after))
+            if before.as_f64() == after.as_f64() =>
+        {
+            None
+        }
         _ => (before != after).then(String::new),
     }
 }

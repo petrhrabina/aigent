@@ -42,7 +42,9 @@ async fn review(source: &Arc<str>) -> Result<(), Box<dyn Error>> {
         step(
             &claude,
             source,
-            format!("Read the whole file and find {what}. Report only what you are sure of."),
+            format!(
+                "Read the whole file and find {what}. Report only what you are sure of."
+            ),
         )
     };
     let (bugs, names) = try_join!(look("bugs"), look("misleading names"))?;
@@ -105,7 +107,9 @@ async fn step(
             prompt,
             Options {
                 model: Some("haiku".to_owned()),
-                system_prompt: Some(SystemPrompt::Custom("You review source code.".to_owned())),
+                system_prompt: Some(SystemPrompt::Custom(
+                    "You review source code.".to_owned(),
+                )),
                 builtin_tools: Some(vec![]),
                 tools: vec![read],
                 allowed_tools: vec!["mcp__host__read_lines".to_owned()],

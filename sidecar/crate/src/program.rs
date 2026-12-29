@@ -89,8 +89,9 @@ fn find(path: Option<&OsStr>, home: Option<&Path>) -> Option<PathBuf> {
         .map(|folder| folder.join("claude"))
         .find(|program| {
             program.is_absolute()
-                && fs::metadata(program)
-                    .is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o111 != 0)
+                && fs::metadata(program).is_ok_and(|file| {
+                    file.is_file() && file.permissions().mode() & 0o111 != 0
+                })
         })
 }
 
@@ -224,7 +225,8 @@ mod tests {
         write_program(&plain, 0o644);
         fs::create_dir_all(directory.join("claude")).unwrap();
 
-        let path = std::env::join_paths([Path::new("relative"), &plain, &directory]).unwrap();
+        let path = std::env::join_paths([Path::new("relative"), &plain, &directory])
+            .unwrap();
 
         assert_eq!(find(Some(&path), Some(&home)), Some(expected));
     }

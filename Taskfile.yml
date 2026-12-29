@@ -8,6 +8,9 @@ includes:
   mac: ./taskfiles/mac.yml
   checks: ./taskfiles/checks.yml
   repo: ./taskfiles/repo.yml
+  sidecar:
+    taskfile: ./sidecar
+    dir: ./sidecar
 
 vars:
   # Překlad pro kontroly a testy: profil ci, všechny cíle včetně testů.

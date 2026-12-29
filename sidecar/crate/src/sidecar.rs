@@ -58,7 +58,10 @@ pub(crate) struct Feed {
 }
 
 impl Feed {
-    pub(crate) fn new(conversation: Option<String>, events: UnboundedSender<Event>) -> Self {
+    pub(crate) fn new(
+        conversation: Option<String>,
+        events: UnboundedSender<Event>,
+    ) -> Self {
         Self {
             conversation: Mutex::new(conversation),
             events: Mutex::new(Some(events)),
@@ -204,7 +207,12 @@ impl Sidecar {
     }
 
     /// Sends a request. Without a sender nobody waits for the answer.
-    pub(crate) fn post(&self, method: &str, params: &Value, sender: Option<Answer>) -> Result<()> {
+    pub(crate) fn post(
+        &self,
+        method: &str,
+        params: &Value,
+        sender: Option<Answer>,
+    ) -> Result<()> {
         let mut state = self.0.state();
 
         if state.has_ended {
@@ -269,7 +277,8 @@ impl Sidecar {
                 }
             }
             (Some("session/message"), _) => {
-                let MessageParams { session, message } = serde_json::from_str(params)?;
+                let MessageParams { session, message } =
+                    serde_json::from_str(params)?;
 
                 self.emit(session, Event::Message(message));
             }
@@ -303,15 +312,16 @@ impl Sidecar {
                     Event::Elicitation(elicitation.asked(Reply::new(self, id))),
                 );
             }
-            (Some("session/tool"), Some(id)) => self.call_tool(id, serde_json::from_str(params)?),
+            (Some("session/tool"), Some(id)) => {
+                self.call_tool(id, serde_json::from_str(params)?);
+            }
             (Some("$/cancelRequest"), _) => {
                 let CancelParams { id } = serde_json::from_str(params)?;
 
                 self.withdraw(id);
             }
             (Some(method), Some(id)) => {
-                let error =
-                    json!({ "code": -32601, "message": format!("Unknown method: {method}") });
+                let error = json!({ "code": -32601, "message": format!("Unknown method: {method}") });
                 let _ = self.send(json!({ "id": id, "error": error }));
             }
             (Some(_), None) => {}
@@ -518,15 +528,18 @@ pub(crate) mod tests {
 
     /// What a request gets after the sidecar wrote these lines.
     fn answer_after(lines: &[&str]) -> Result<Value> {
-        let lines: Vec<_> = lines.iter().map(|line| format!("echo '{line}'")).collect();
-        let sidecar = start(&format!("read -r line; {}; read -r line", lines.join("; ")));
+        let lines: Vec<_> =
+            lines.iter().map(|line| format!("echo '{line}'")).collect();
+        let sidecar =
+            start(&format!("read -r line; {}; read -r line", lines.join("; ")));
 
         block_on(sidecar.request("ask", json!({})))
     }
 
     #[test]
     fn a_program_that_is_no_sidecar_is_an_error() {
-        let start = |program: &str| block_on(Sidecar::start(Command::new(program))).err();
+        let start =
+            |program: &str| block_on(Sidecar::start(Command::new(program))).err();
 
         assert!(matches!(start("true"), Some(Error::Ended)));
         assert!(matches!(start("/no/such/program"), Some(Error::Start(_))));
@@ -627,7 +640,8 @@ pub(crate) mod tests {
     fn files_of_a_project_do_not_change_the_sidecar() {
         let project = tempfile::tempdir().unwrap();
         let elsewhere = tempfile::tempdir().unwrap();
-        let stand_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/testing.ts");
+        let stand_in =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/testing.ts");
 
         fs::write(project.path().join(".env"), "FROM_PROJECT=yes").unwrap();
         fs::write(
@@ -652,11 +666,14 @@ pub(crate) mod tests {
 
         block_on(async {
             let sidecar = Sidecar::start(command).await.unwrap();
-            let (session, mut events, _) = Session::open(sidecar, options).await.unwrap();
+            let (session, mut events, _) =
+                Session::open(sidecar, options).await.unwrap();
 
             session.send("env FROM_PROJECT").await.unwrap();
 
-            let Some(Event::Message(Message::Assistant(answer))) = events.next().await else {
+            let Some(Event::Message(Message::Assistant(answer))) =
+                events.next().await
+            else {
                 panic!("no answer")
             };
 

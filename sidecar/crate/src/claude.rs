@@ -4,7 +4,8 @@ use futures::channel::oneshot;
 use serde_json::json;
 
 use crate::{
-    About, Conversations, Error, Events, Options, Result, Session, program, sidecar::Sidecar,
+    About, Conversations, Error, Events, Options, Result, Session, program,
+    sidecar::Sidecar,
 };
 
 /// Claude Code on this computer. One is enough for the whole application: it runs any number of
@@ -48,7 +49,10 @@ impl Claude {
     ///
     /// Claude Code needs a tenth to a half of a second to start. Open the session as soon as the user
     /// opens a panel, not when they send the first message, and the wait disappears.
-    pub async fn open(&self, mut options: Options) -> Result<(Session, Events, About)> {
+    pub async fn open(
+        &self,
+        mut options: Options,
+    ) -> Result<(Session, Events, About)> {
         options
             .other
             .entry("pathToClaudeCodeExecutable")
@@ -58,7 +62,10 @@ impl Claude {
     }
 
     /// Conversations stored on this computer: those of one project, or all of them.
-    pub fn conversations(&self, project: impl Into<Option<PathBuf>>) -> Conversations {
+    pub fn conversations(
+        &self,
+        project: impl Into<Option<PathBuf>>,
+    ) -> Conversations {
         Conversations::new(self.sidecar.clone(), project.into())
     }
 }

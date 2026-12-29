@@ -38,7 +38,8 @@ pub struct Permission {
 impl Permission {
     pub(crate) fn asked(mut self, reply: Reply) -> Self {
         self.id = reply.id();
-        self.reply = reply.or(json!({ "behavior": "deny", "message": "Nobody answered" }));
+        self.reply =
+            reply.or(json!({ "behavior": "deny", "message": "Nobody answered" }));
         self
     }
 

@@ -1,6 +1,6 @@
 # The workspace's crates
 
-Aigent's code is a Cargo workspace of the crates in `crates/`. Now it holds only the backend: the
+Aigent's code is a Cargo workspace of the crates in `crates/` and of `claude-agent` in `sidecar/crate`. Now it holds only the backend: the
 window is being rewritten from Floem to gpui-kit, see the [plan](plan.md). The old window and all its
 crates are in the git tag `floem-final`: `git show floem-final:crates/workbench/src/workbench.rs`.
 
@@ -22,6 +22,7 @@ of one part then rebuilds that part and what is above it, not the whole applicat
 | `pty` | 0 backend | The process of a terminal. | `rpc` |
 | `plugin_host` | 0 backend | Plugins, the language servers and debug adapters they start. | `buffer`, `encoding`, `http_client`, `meta`, `paths`, `rpc` |
 | `proxy` | 0 backend | The backend of a folder, on a thread of its own: files, git, search, plugins, terminals. | `buffer`, `paths`, `plugin_host`, `pty`, `rpc` |
+| `claude-agent` | 0 backend | Claude Code: conversations, steps with a typed output, tools of the application. In `sidecar/crate`, with a program in TypeScript inside. | none |
 | `language` | 0 backend | The table of languages, grammars and syntax. | `paths`, `rpc` |
 | `app_types` | 1 foundation | What the UI crates share: the open folder, an answer of a language server as Markdown, `answer`, which logs a request to the proxy that got no answer. No views. | `rpc` |
 | `text_util` | 1 foundation | Fuzzy matching (`fuzzy`) and snippets (`snippet`). | none |
@@ -32,6 +33,15 @@ of one part then rebuilds that part and what is above it, not the whole applicat
 
 `floem_rope` and `floem-editor-core` are plain data types from the repository of Floem, the rope and
 its lines. They need nothing of the UI framework: `cargo tree --workspace -i floem` finds nothing.
+
+`claude-agent` was a project of its own and keeps a few habits: its name has a dash, its lints are
+stricter (`missing_docs`, `clippy::pedantic`, a warning fails `task sidecar:checks:clippy`), its
+dependencies name their versions themselves, and some are newer than those of the workspace
+(`thiserror` 2, `zstd` 0.14). It builds only on macOS with Apple silicon, so the whole workspace does
+too. How it works inside: [sidecar/README.md](../sidecar/README.md).
+
+It has no reader in the application yet, and `unused-export` still finds nothing in it: its tests and
+examples use its whole API, and they count as readers.
 
 ## The rules
 

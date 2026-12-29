@@ -11,8 +11,9 @@ mod recorder;
 use std::{fs, path::PathBuf};
 
 use claude_agent::{
-    Block, Claude, Content, Effort, Error, Event, Events, Fork, Message, Options, Page, Permission,
-    PermissionMode, Position, Session, Settings, SystemPrompt, Tool, TurnResult,
+    Block, Claude, Content, Effort, Error, Event, Events, Fork, Message, Options,
+    Page, Permission, PermissionMode, Position, Session, Settings, SystemPrompt,
+    Tool, TurnResult,
 };
 use fake_api::{FakeApi, Reply, text, tool};
 use futures::{StreamExt, executor::block_on};
@@ -102,7 +103,9 @@ impl World {
     async fn open(&self, options: Options) -> (Session, Events) {
         let (session, events, about) = self.claude.open(options).await.unwrap();
 
-        assert!(!about.models.is_empty() && !about.models[0].display_name.is_empty());
+        assert!(
+            !about.models.is_empty() && !about.models[0].display_name.is_empty()
+        );
         assert!(!about.commands.is_empty() && !about.commands[0].name.is_empty());
 
         (session, events)
@@ -282,14 +285,13 @@ fn a_tool_in_rust_is_called() {
             ],
         )
         .await;
-        let get_code = Tool::new(
-            "get_code",
-            "Returns the code of a city",
-            |city: City| match city.name.as_str() {
-                "Brno" => Ok("XK-4917".to_owned()),
-                name => Err(format!("{name} does not exist")),
-            },
-        );
+        let get_code =
+            Tool::new("get_code", "Returns the code of a city", |city: City| {
+                match city.name.as_str() {
+                    "Brno" => Ok("XK-4917".to_owned()),
+                    name => Err(format!("{name} does not exist")),
+                }
+            });
         let (session, mut events) = world
             .open(Options {
                 tools: vec![get_code],
@@ -313,14 +315,20 @@ fn a_tool_in_rust_is_called() {
 
         let offered = world.api.requests()[0]["tools"].to_string();
 
-        assert!(offered.contains(name) && offered.contains("Returns the code of a city"));
+        assert!(
+            offered.contains(name) && offered.contains("Returns the code of a city")
+        );
         assert_eq!(session.mcp_servers().await.unwrap()[0].status, "connected");
         world.check();
     });
 }
 
 /// A turn in which Claude writes files.
-async fn writing(name: &str, files: &[&str], decide: impl FnMut(Permission)) -> (World, Turn) {
+async fn writing(
+    name: &str,
+    files: &[&str],
+    decide: impl FnMut(Permission),
+) -> (World, Turn) {
     let replies = files
         .iter()
         .map(|file| tool("Write", &json!({ "file_path": file, "content": "hi" })));
@@ -346,18 +354,19 @@ async fn writing(name: &str, files: &[&str], decide: impl FnMut(Permission)) -> 
 fn a_file_is_written_only_with_a_permission() {
     block_on(async {
         let mut decisions = [true, false].into_iter();
-        let (world, turn) = writing("permission", &["yes.txt", "no.txt"], |permission| {
-            assert_eq!(permission.tool_name, "Write");
-            assert_eq!(permission.tool_use_id, "toolu_Write");
-            assert_eq!(permission.input["content"], "hi");
+        let (world, turn) =
+            writing("permission", &["yes.txt", "no.txt"], |permission| {
+                assert_eq!(permission.tool_name, "Write");
+                assert_eq!(permission.tool_use_id, "toolu_Write");
+                assert_eq!(permission.input["content"], "hi");
 
-            if decisions.next().unwrap() {
-                permission.allow();
-            } else {
-                permission.deny("Not this one");
-            }
-        })
-        .await;
+                if decisions.next().unwrap() {
+                    permission.allow();
+                } else {
+                    permission.deny("Not this one");
+                }
+            })
+            .await;
 
         assert_eq!(turn.asked, 2);
         assert_eq!(
@@ -517,7 +526,8 @@ fn an_interrupted_answer_ends_and_the_next_one_comes() {
 #[test]
 fn a_turn_has_a_limit() {
     block_on(async {
-        let again = || tool("Write", &json!({ "file_path": "a.txt", "content": "hi" }));
+        let again =
+            || tool("Write", &json!({ "file_path": "a.txt", "content": "hi" }));
         let world = World::new("limit", [again(), again(), again()]).await;
         let (session, mut events) = world
             .open(Options {
@@ -578,7 +588,9 @@ fn the_session_takes_another_model_and_mode() {
 
         let context = session.context_usage().await.unwrap();
 
-        assert!(context.total_tokens > 0 && context.max_tokens >= context.total_tokens);
+        assert!(
+            context.total_tokens > 0 && context.max_tokens >= context.total_tokens
+        );
         assert!(context.model.contains("opus"));
         world.check();
     });
@@ -647,7 +659,9 @@ fn a_conversation_is_stored_and_goes_on() {
         assert_eq!(list[0].first_prompt.as_deref(), Some("Remember walrus"));
 
         let messages = stored.messages(&id, Page::default()).await.unwrap();
-        let [Message::User(question), Message::Assistant(answer)] = messages.as_slice() else {
+        let [Message::User(question), Message::Assistant(answer)] =
+            messages.as_slice()
+        else {
             panic!("{messages:?}")
         };
 
@@ -666,7 +680,9 @@ fn a_conversation_is_stored_and_goes_on() {
 
         let context = world.api.requests()[1]["messages"].to_string();
 
-        assert!(context.contains("Remember walrus") && context.contains("Remembered"));
+        assert!(
+            context.contains("Remember walrus") && context.contains("Remembered")
+        );
         world.check();
     });
 }
@@ -705,7 +721,9 @@ fn a_subagent_works_for_the_main_one() {
             .messages
             .iter()
             .filter_map(|message| match message {
-                Message::Assistant(answer) if answer.parent_tool_use_id.is_some() => {
+                Message::Assistant(answer)
+                    if answer.parent_tool_use_id.is_some() =>
+                {
                     Some(answer.text())
                 }
                 _ => None,
@@ -735,7 +753,9 @@ fn a_command_goes_on_in_the_background_and_is_stopped() {
             "Bash",
             &json!({ "command": "sleep 60", "description": "Sleep" }),
         );
-        let world = World::new("background", [sleep, text("Later"), text("It was stopped")]).await;
+        let world =
+            World::new("background", [sleep, text("Later"), text("It was stopped")])
+                .await;
         let (session, mut events) = world
             .open(Options {
                 builtin_tools: Some(vec!["Bash".to_owned()]),
@@ -764,10 +784,15 @@ fn a_command_goes_on_in_the_background_and_is_stopped() {
     });
 }
 
-async fn next_news(events: &mut Events, subtype: &str) -> serde_json::Map<String, Value> {
+async fn next_news(
+    events: &mut Events,
+    subtype: &str,
+) -> serde_json::Map<String, Value> {
     loop {
         match events.next().await.unwrap() {
-            Event::Message(Message::System(news)) if news.subtype == subtype => return news.other,
+            Event::Message(Message::System(news)) if news.subtype == subtype => {
+                return news.other;
+            }
             Event::Closed(error) => panic!("closed: {error:?}"),
             _ => {}
         }
@@ -776,15 +801,20 @@ async fn next_news(events: &mut Events, subtype: &str) -> serde_json::Map<String
 
 /// What the model was told by the user and what it said, without what Claude Code adds.
 fn dialogue(request: &Value) -> Vec<String> {
-    let blocks = request["messages"].as_array().unwrap().iter().flat_map(
-        |message| match &message["content"] {
-            Value::Array(blocks) => blocks
-                .iter()
-                .map(|block| block["text"].as_str().unwrap_or_default().to_owned())
-                .collect(),
-            content => vec![content.as_str().unwrap_or_default().to_owned()],
-        },
-    );
+    let blocks =
+        request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|message| match &message["content"] {
+                Value::Array(blocks) => blocks
+                    .iter()
+                    .map(|block| {
+                        block["text"].as_str().unwrap_or_default().to_owned()
+                    })
+                    .collect(),
+                content => vec![content.as_str().unwrap_or_default().to_owned()],
+            });
 
     blocks
         .filter(|text| text.starts_with("Q:") || text.starts_with("A:"))
@@ -800,7 +830,11 @@ fn answers(count: usize) -> Vec<Reply> {
 }
 
 /// Sends messages one after another and returns their ids.
-async fn talk(session: &Session, events: &mut Events, questions: &[&str]) -> Vec<String> {
+async fn talk(
+    session: &Session,
+    events: &mut Events,
+    questions: &[&str],
+) -> Vec<String> {
     let mut ids = vec![];
 
     for question in questions {
@@ -951,7 +985,9 @@ mod edit {
         block_on(async {
             let world = World::new("edit_compacted", answers(6)).await;
             let (session, mut events) = world.open(world.options()).await;
-            let ids = talk(&session, &mut events, &["Q:1", "Q:2", "/compact", "Q:3"]).await;
+            let ids =
+                talk(&session, &mut events, &["Q:1", "Q:2", "/compact", "Q:3"])
+                    .await;
             let original = session.conversation().unwrap();
             let whole = ["Q:1", "A:1", "Q:2", "A:2", "(summary)", "Q:3"];
 
@@ -980,7 +1016,8 @@ mod edit {
     #[test]
     fn stops_what_claude_does_and_its_questions() {
         block_on(async {
-            let write = tool("Write", &json!({ "file_path": "a.txt", "content": "hi" }));
+            let write =
+                tool("Write", &json!({ "file_path": "a.txt", "content": "hi" }));
             let world = World::new(
                 "edit_working",
                 [text("A:1"), write, Reply::Endless("A:2"), text("A:3")],
@@ -1070,7 +1107,8 @@ mod edit {
     fn break_start(world: &World, arguments: &str) {
         let program = world.folder.path().join("claude");
         let script = fs::read_to_string(&program).unwrap();
-        let check = format!("#!/bin/bash\ncase \"$*\" in {arguments}) exit 1;; esac");
+        let check =
+            format!("#!/bin/bash\ncase \"$*\" in {arguments}) exit 1;; esac");
 
         fs::write(&program, script.replacen("#!/bin/bash", &check, 1)).unwrap();
     }
@@ -1155,7 +1193,8 @@ fn a_copy_leaves_out_a_message() {
 #[test]
 fn a_waiting_message_is_taken_back() {
     block_on(async {
-        let world = World::new("cancel", [Reply::Endless("One two"), text("A:1")]).await;
+        let world =
+            World::new("cancel", [Reply::Endless("One two"), text("A:1")]).await;
         let (session, mut events) = world.open(world.options()).await;
         let first = session.send("Q:1").await.unwrap();
 
@@ -1275,7 +1314,8 @@ fn a_form_of_an_mcp_server_is_filled_in() {
             allowed_tools: vec![name.to_owned()],
             ..world.options()
         };
-        let server = json!({ "asking": { "command": "bun", "args": ["-e", ASKING_SERVER] } });
+        let server =
+            json!({ "asking": { "command": "bun", "args": ["-e", ASKING_SERVER] } });
 
         options.other.insert("mcpServers".to_owned(), server);
 
@@ -1302,10 +1342,15 @@ fn a_form_of_an_mcp_server_is_filled_in() {
                                 form.requested_schema.as_ref().unwrap()["required"],
                                 json!(["name"])
                             );
-                            form.accept(json!({ "name": "Ada" }).as_object().unwrap());
+                            form.accept(
+                                json!({ "name": "Ada" }).as_object().unwrap(),
+                            );
                         }
                         2 => {
-                            assert_eq!(form.url.as_deref(), Some("https://example.com/login"));
+                            assert_eq!(
+                                form.url.as_deref(),
+                                Some("https://example.com/login")
+                            );
                             assert_eq!(form.elicitation_id.as_deref(), Some("e1"));
                             form.open();
                         }

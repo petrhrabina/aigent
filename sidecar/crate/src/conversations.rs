@@ -164,10 +164,13 @@ impl Conversations {
         let last = match fork.until {
             None => None,
             Some(Position::After(message)) => Some(message),
-            Some(Position::Before(message)) => Some(self.before(id, &message).await?),
+            Some(Position::Before(message)) => {
+                Some(self.before(id, &message).await?)
+            }
         };
         let options = json!({ "upToMessageId": last, "title": fork.title });
-        let Copy { session_id } = self.call("forkSession", vec![json!(id)], options).await?;
+        let Copy { session_id } =
+            self.call("forkSession", vec![json!(id)], options).await?;
 
         Ok(session_id)
     }
@@ -218,10 +221,14 @@ impl Conversations {
 }
 
 /// Milliseconds since 1970, a file system may add their fractions.
-fn time<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<SystemTime>, D::Error> {
+fn time<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<SystemTime>, D::Error> {
     let milliseconds: Option<f64> = Option::deserialize(deserializer)?;
 
     Ok(milliseconds
-        .and_then(|milliseconds| Duration::try_from_secs_f64(milliseconds / 1000.0).ok())
+        .and_then(|milliseconds| {
+            Duration::try_from_secs_f64(milliseconds / 1000.0).ok()
+        })
         .and_then(|elapsed| SystemTime::UNIX_EPOCH.checked_add(elapsed)))
 }

@@ -12,7 +12,11 @@ const WITHOUT_MANAGED_SETTINGS: &str = "(version 1)(allow default)(deny file-rea
 
 /// Writes a program that runs Claude Code, and returns it with the file of the record. Given
 /// variables replace all those that belong to Claude Code in the environment of this process.
-pub fn recorder(folder: &Path, name: &str, variables: &[(&str, &str)]) -> (PathBuf, PathBuf) {
+pub fn recorder(
+    folder: &Path,
+    name: &str,
+    variables: &[(&str, &str)],
+) -> (PathBuf, PathBuf) {
     let program = folder.join("claude");
     let records = Path::new(env!("CARGO_MANIFEST_DIR")).join("../var/live");
     let record = records.join(format!("{name}.jsonl"));
@@ -23,7 +27,9 @@ pub fn recorder(folder: &Path, name: &str, variables: &[(&str, &str)]) -> (PathB
         // Only the values from this process, the SDK adds others under the same prefix.
         lines.extend(
             env::vars()
-                .filter(|(name, _)| name.starts_with("ANTHROPIC_") || name.starts_with("CLAUDE"))
+                .filter(|(name, _)| {
+                    name.starts_with("ANTHROPIC_") || name.starts_with("CLAUDE")
+                })
                 .map(|(name, value)| {
                     format!("[ \"${name}\" = {} ] && unset {name}", quote(&value))
                 }),

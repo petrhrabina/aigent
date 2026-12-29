@@ -1,17 +1,23 @@
-//! Hands the compiled sidecar over to `src/program.rs`. `task build` in the root of the project makes it.
+//! Hands the compiled sidecar over to `src/program.rs`. `task sidecar:build` in the root of Aigent
+//! makes it.
+//!
+//! `CLAUDE_AGENT_SIDECAR` is the path of one made elsewhere, for a copy of the repository without
+//! the files that are not in git.
 
 use std::{
     env, fs,
     hash::{DefaultHasher, Hash, Hasher},
-    path::Path,
+    path::{Path, PathBuf},
     time::SystemTime,
 };
 
 fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let packed = root.join("dist/sidecar.zst");
+    let packed = env::var_os("CLAUDE_AGENT_SIDECAR")
+        .map_or_else(|| root.join("dist/sidecar.zst"), PathBuf::from);
     let sources = root.join("src");
 
+    println!("cargo::rerun-if-env-changed=CLAUDE_AGENT_SIDECAR");
     println!("cargo::rerun-if-changed={}", packed.display());
     println!("cargo::rerun-if-changed={}", sources.display());
 
@@ -27,14 +33,15 @@ fn main() {
 
     let Ok(bytes) = fs::read(&packed) else {
         println!(
-            "cargo::error=dist/sidecar.zst is missing, run `task build` in the project claude-agent"
+            "cargo::error={} is missing, run `task sidecar:build` in the root of Aigent (it needs Bun, https://bun.sh)",
+            packed.display()
         );
         return;
     };
 
     if modified(&packed) < newest(&sources) {
         println!(
-            "cargo::warning=The sidecar is older than its sources, run `task build` in the project claude-agent"
+            "cargo::warning=The sidecar is older than its sources, run `task sidecar:build` in the root of Aigent"
         );
     }
 

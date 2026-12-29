@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { z } from 'zod';
@@ -180,10 +182,15 @@ describe('protocol', () => {
   });
 
   test('reads stored conversations and passes on an error of the SDK', async () => {
+    // Out of any repository: in one, the SDK lists the conversations of all its worktrees.
+    const dir = await mkdtemp(path.join(tmpdir(), 'agent-server-'));
+
     await using host = new Host();
 
-    const listed = await host.request('sdk/call', { method: 'listSessions', args: [{ dir: import.meta.dirname, limit: 1 }] });
+    const listed = await host.request('sdk/call', { method: 'listSessions', args: [{ dir, limit: 1 }] });
     const renamed = await host.request('sdk/call', { method: 'renameSession', args: ['not an id', 'title'] });
+
+    await rm(dir, { recursive: true });
 
     expect(listed.result).toEqual([]);
     expect(renamed.error?.code).toBe(-32000);

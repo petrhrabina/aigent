@@ -10,6 +10,8 @@ flowchart LR
   sdk -->|"proces na rozhovor"| claude["Claude Code"]
 ```
 
+Projekt je složka `sidecar/` v repozitáři Aigentu a crate patří do jeho workspace. Úlohy se pouští z kořene repozitáře, `task --list` je vypíše jako `sidecar:*`. Starší historie je v původním projektu `~/code/ade/claude-agent`.
+
 Stejné API stačí na panel agenta (dlouhý rozhovor s povoleními) i na workflow (jeden dotaz s typovaným výstupem). Běží jen na macOS s Apple Silicon.
 
 ## Co patří do TypeScriptu a co do Rustu
@@ -59,12 +61,12 @@ tests/                 # *.test.ts zadarmo, *.e2e.ts placené
 
 ## Vyzkoušení
 
-Na sestavení potřebuješ [Bun](https://bun.sh), Rust, [Task](https://taskfile.dev) a `cargo-llvm-cov`, na běh a testy nainstalovaný Claude Code, pro skutečné odpovědi i přihlášený (`claude`, potom `/login`).
+K tomu, co potřebuje Aigent, je na sestavení potřeba [Bun](https://bun.sh), na běh a testy nainstalovaný Claude Code, pro skutečné odpovědi i přihlášený (`claude`, potom `/login`).
 
 ```bash
-task checks     # Clauda nahrazuje skript, nic nestojí
-task chat       # rozhovor v terminálu, volá skutečného Clauda
-task workflow -- crate/src/tool.rs   # tři agenti, model haiku
+task sidecar:checks     # Clauda nahrazuje skript, nic nestojí
+task sidecar:chat       # rozhovor v terminálu, volá skutečného Clauda
+task sidecar:workflow -- sidecar/crate/src/tool.rs   # tři agenti, model haiku
 ```
 
 V rozhovoru fungují `/stop`, `/model haiku`, `/threads` a `/quit`. Na povolení se odpovídá `y` nebo `n`.
@@ -72,11 +74,15 @@ V rozhovoru fungují `/stop`, `/model haiku`, `/threads` a `/quit`. Na povolení
 ## Zapojení do aplikace
 
 ```toml
-claude-agent = { path = "../claude-agent/crate" }
+# Cargo.toml v kořeni, [workspace.dependencies]
+claude-agent = { path = "sidecar/crate" }
+
+# Cargo.toml crate, která ho používá
+claude-agent = { workspace = true }
 ```
 
 > [!WARNING]
-> Před `cargo build` musí existovat `dist/sidecar.zst`, vyrobí ho `task build`. V gitu není. Když chybí, překlad skončí chybou, a když je starší než `src/`, překlad varuje.
+> Před `cargo build` musí existovat `sidecar/dist/sidecar.zst`. V gitu není. Úlohy Aigentu si ho vyrobí samy, před samotným `cargo` pusť `task sidecar:build`. Když chybí, překlad skončí chybou, a když je starší než `src/`, překlad varuje.
 
 Async runtime crate nepotřebuje, poběží v GPUI, Floemu, Tokiu i pod `block_on`. Pro celou aplikaci stačí jeden `Claude`, zvládne víc rozhovorů naráz a klony sdílejí jeden proces.
 
@@ -172,7 +178,7 @@ Každý účet má vlastní `Claude` s proměnnou `CLAUDE_CONFIG_DIR` v `Setting
 
 ## Rychlost
 
-`task bench`, na Apple M3:
+`task sidecar:bench`, na Apple M3:
 
 | Co | Čas |
 | --- | --- |
@@ -180,30 +186,33 @@ Každý účet má vlastní `Claude` s proměnnou `CLAUDE_CONFIG_DIR` v `Setting
 | režie jednoho tahu tam a zpět | 0,07 ms |
 | první start, který sidecar rozbalí | 0,15 až 0,3 s |
 
-Sidecar se překládá volbou `--aot` rovnou do strojového kódu, bez ní startuje 60 ms a má 140 MB místo 75. Bun ji označuje za experimentální, proto testy protokolu běží i proti hotovému programu. Kdyby zlobila, v `Taskfile.yml` ji nahradí `--bytecode --format=esm` (start 22 ms).
+Sidecar se překládá volbou `--aot` rovnou do strojového kódu, bez ní startuje 60 ms a má 140 MB místo 75. Bun ji označuje za experimentální, proto testy protokolu běží i proti hotovému programu. Kdyby zlobila, v `sidecar/Taskfile.yml` ji nahradí `--bytecode --format=esm` (start 22 ms).
 
 ## Testy
 
 | Příkaz | Co pustí | Cena |
 | --- | --- | --- |
-| `task checks` | všechno níž | zadarmo |
-| `task checks:ts` | formát, typy, testy a `bunx phcs` | zadarmo |
-| `task checks:built` | testy protokolu proti sestavenému sidecaru a celá crate | zadarmo |
-| `task mutants` | vkládá do kopie projektu drobné chyby a vypíše ty, které testy nezachytily, trvá desítky minut; části jsou `mutants:rust` a `mutants:ts` | zadarmo |
-| `task checks:transcripts` | typy na všech rozhovorech uložených v tomhle počítači, vypíše jen počty a místa chyb | zadarmo |
-| `task e2e` | skutečný Claude přes sidecar i crate, model `haiku`, effort `low` | placené |
+| `task sidecar:checks` | formát, `phcs` a obě skupiny níž | zadarmo |
+| `task sidecar:checks:commit` | typy a testy TypeScriptu, přísnější lint crate | zadarmo |
+| `task sidecar:checks:merge` | testy protokolu proti sestavenému sidecaru, testy crate a jejich pokrytí | zadarmo |
+| `task test -- -p claude-agent` | jen testy crate | zadarmo |
+| `task sidecar:phcs` | společné kontroly z balíčku `@ph/phcs` | zadarmo |
+| `task sidecar:mutants` | vkládá do kopie repozitáře drobné chyby a vypíše ty, které testy nezachytily, trvá desítky minut; části jsou `sidecar:mutants:rust` a `sidecar:mutants:ts` | zadarmo |
+| `task sidecar:checks:transcripts` | typy na všech rozhovorech uložených v tomhle počítači, vypíše jen počty a místa chyb | zadarmo |
+| `task sidecar:e2e` | skutečný Claude přes sidecar i crate, model `haiku`, effort `low` | placené |
 
-- `task checks` soubory rovnou formátuje. Pokrytí musí být v TypeScriptu aspoň 90 % každého souboru, v Rustu 97 % řádků.
+- Obě skupiny pouští git hooky Aigentu a přeskočí je, když se v `sidecar/` nic nezměnilo. Co kdy běží, je v [docs/testing.md](../docs/testing.md).
+- Pokrytí musí být v TypeScriptu aspoň 90 % každého souboru, v Rustu 97 % řádků.
 - `StandInClaude` v `src/testing.ts` je i program: SDK v testech pouští ten soubor místo `claude`. Co má udělat, říká první slovo zprávy.
 - `crate/tests/real.rs` pouští nainstalovaný Claude Code proti API na localhostu, s vlastní složkou nastavení a falešným klíčem. Ověřuje průběžný text, nástroje, povolení, otázky, přerušení, uložení, subagenty i úlohy na pozadí. Každá zpráva, kterou Claude Code pošle, se musí vejít do typů a nic neztratit.
-- `crate/tests/samples/` má od každého tvaru zprávy jeden příklad: `stored.jsonl` z uložených rozhovorů, `live.jsonl` z nahrávek ve `var/live`. Vyrobí je `task samples`. Texty a čísla jsou nahrazené a zůstávají jen názvy, které jsou ve veřejných typech SDK. Hlídá to test.
-- Po aktualizaci Claude Code pusť `task checks` a `task checks:transcripts`. Když se objeví nový tvar, přidá ho `task samples`.
+- `crate/tests/samples/` má od každého tvaru zprávy jeden příklad: `stored.jsonl` z uložených rozhovorů, `live.jsonl` z nahrávek ve `var/live`. Vyrobí je `task sidecar:samples`. Texty a čísla jsou nahrazené a zůstávají jen názvy, které jsou ve veřejných typech SDK. Hlídá to test.
+- Po aktualizaci Claude Code pusť `task sidecar:checks` a `task sidecar:checks:transcripts`. Když se objeví nový tvar, přidá ho `task sidecar:samples`.
 - Testy se skutečným Claude Code nečtou spravované nastavení počítače (`/Library/Application Support/ClaudeCode`). Platí totiž pro každý Claude Code a jeho hooky a režimy by měnily výsledky.
 - Placené testy se samy nikdy nepustí: v TypeScriptu mají příponu `*.e2e.ts`, v Rustu `#[ignore]`.
 
-Společné kontroly dodává balíček `@ph/phcs` ze `~/code/packages/phcs`: lint, reuse-principle, knip, jscpd, dependency-cruiser a tvar složek. Jen jednu pustí například `bunx phcs knip`, opravy lintu `bunx phcs lint --fix`. Výjimky projektu jsou v `eslint.config.ts`, formát a pokrytí nastavuje `bunfig.toml`.
+Společné kontroly dodává balíček `@ph/phcs` ze `~/code/packages/phcs`: lint, reuse-principle, knip, jscpd, dependency-cruiser a tvar složek. Pouští se jen ručně, git hooky je vynechávají. Jen jednu pustí například `task sidecar:phcs -- knip`, opravy lintu `task sidecar:phcs -- lint --fix`. Výjimky projektu jsou v `eslint.config.ts`, formát a pokrytí nastavuje `bunfig.toml`. Rust má formát celého Aigentu.
 
-Novou verzi nainstaluje `bun add --dev --exact @ph/phcs@{verze}`. Je v lokálním registru Verdaccio, který při instalaci musí běžet: `task registry` ve složce balíčku.
+Novou verzi nainstaluje ve složce `sidecar/` příkaz `bun add --dev --exact @ph/phcs@{verze}`. Je v lokálním registru Verdaccio, který při tom musí běžet: `task registry` ve složce balíčku. Jednou stažená verze zůstane v cache Bunu a další instalace, i v novém worktree, registr nepotřebují. Po smazání cache (`bun pm cache rm`) ho jednou zase potřebují, jinak instalace a s ní commit skončí chybou `ConnectionRefused`.
 
 ## Protokol
 
@@ -252,4 +261,4 @@ Vnitřní věc mezi crate a sidecarem, aplikace ho nevidí. JSON-RPC 2.0, jedna 
 
 ## Aktualizace SDK
 
-Verze SDK je připnutá v `package.json` a opsaná v `sdkVersion` v `src/claude.ts`, shodu hlídá test. Po změně pusť `task checks`: TypeScript ohlásí metodu, která z SDK zmizela. Pak pusť `task e2e`, protože `StandInClaude` napodobuje jen část skutečného Clauda.
+Verze SDK je připnutá v `package.json` a opsaná v `sdkVersion` v `src/claude.ts`, shodu hlídá test. Po změně pusť `task sidecar:checks`: TypeScript ohlásí metodu, která z SDK zmizela. Pak pusť `task sidecar:e2e`, protože `StandInClaude` napodobuje jen část skutečného Clauda.

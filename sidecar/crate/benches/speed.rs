@@ -50,7 +50,9 @@ fn main() {
             }
         }
 
-        for (name, mut times) in [("start", starts), ("open", opens), ("turn", turns)] {
+        for (name, mut times) in
+            [("start", starts), ("open", opens), ("turn", turns)]
+        {
             times.sort();
             println!("{name:<6} {:>10.2?}", times[times.len() / 2]);
         }

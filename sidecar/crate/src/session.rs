@@ -20,8 +20,8 @@ use serde::{
 use serde_json::{Map, Value, json};
 
 use crate::{
-    About, ContextUsage, Effort, Elicitation, Error, Limits, McpServer, Message, Options, Page,
-    Permission, PermissionMode, Result, Rewind, TaskOutput, Tool,
+    About, ContextUsage, Effort, Elicitation, Error, Limits, McpServer, Message,
+    Options, Page, Permission, PermissionMode, Result, Rewind, TaskOutput, Tool,
     conversations::{Conversations, Fork},
     sidecar::{Feed, Sidecar, lock},
 };
@@ -73,7 +73,10 @@ pub enum Priority {
 }
 
 impl Session {
-    pub(crate) async fn open(sidecar: Sidecar, options: Options) -> Result<(Self, Events, About)> {
+    pub(crate) async fn open(
+        sidecar: Sidecar,
+        options: Options,
+    ) -> Result<(Self, Events, About)> {
         let (sender, events) = unbounded();
         // Exists before the answer, so a dropped future closes what it has begun to open.
         let session = Self {
@@ -91,7 +94,8 @@ impl Session {
 
     /// Starts Claude Code under the current id.
     async fn start(&self, options: Map<String, Value>) -> Result<About> {
-        let tools: Vec<_> = self.options.tools.iter().map(Tool::definition).collect();
+        let tools: Vec<_> =
+            self.options.tools.iter().map(Tool::definition).collect();
 
         self.listen();
         self.sidecar
@@ -137,7 +141,11 @@ impl Session {
     /// conversation begins. When it is from before a compaction, the conversation goes on in a copy.
     ///
     /// After an error the conversation is as it was. Dropping the future ends the session.
-    pub async fn edit(&self, message: &str, content: impl Into<Value>) -> Result<String> {
+    pub async fn edit(
+        &self,
+        message: &str,
+        content: impl Into<Value>,
+    ) -> Result<String> {
         let content = content.into();
         let original = self.conversation();
         let found = self.start_before(message).await?;
@@ -159,7 +167,8 @@ impl Session {
         self.listen();
         self.sidecar.forget(&old);
         // Otherwise the turn would go on for a moment and could ask the model once more.
-        let _: Result<IgnoredAny> = self.call_in(&old, "interrupt", &json!([])).await;
+        let _: Result<IgnoredAny> =
+            self.call_in(&old, "interrupt", &json!([])).await;
         self.close(&old).await?;
 
         let result = self.start_without(message, found).await;
@@ -176,7 +185,11 @@ impl Session {
         self.send(content).await
     }
 
-    async fn start_without(&self, message: &str, found: Option<Start>) -> Result<()> {
+    async fn start_without(
+        &self,
+        message: &str,
+        found: Option<Start>,
+    ) -> Result<()> {
         // Claude Code has ended, so now everything is stored. What still is not there never will be,
         // and the rest is what has to stay.
         let start = match found {
@@ -286,7 +299,11 @@ impl Session {
     }
 
     /// Sends a message and says when Claude takes it, if it works on another one now.
-    pub async fn send_with(&self, content: impl Into<Value>, priority: Priority) -> Result<String> {
+    pub async fn send_with(
+        &self,
+        content: impl Into<Value>,
+        priority: Priority,
+    ) -> Result<String> {
         self.post(json!({ "session": self.id(), "content": content.into(), "priority": priority }))
             .await
     }
@@ -356,7 +373,11 @@ impl Session {
     }
 
     /// Turns an MCP server on or off.
-    pub async fn toggle_mcp_server(&self, name: &str, is_enabled: bool) -> Result<()> {
+    pub async fn toggle_mcp_server(
+        &self,
+        name: &str,
+        is_enabled: bool,
+    ) -> Result<()> {
         self.change("toggleMcpServer", json!([name, is_enabled]))
             .await
     }
@@ -364,7 +385,11 @@ impl Session {
     /// Returns files to the state before a message, with
     /// [`enable_file_checkpointing`](crate::Options::enable_file_checkpointing). A dry run only says what
     /// would change.
-    pub async fn rewind_files(&self, message: &str, is_dry_run: bool) -> Result<Rewind> {
+    pub async fn rewind_files(
+        &self,
+        message: &str,
+        is_dry_run: bool,
+    ) -> Result<Rewind> {
         self.call("rewindFiles", json!([message, { "dryRun": is_dry_run }]))
             .await
     }
@@ -389,13 +414,14 @@ impl Session {
         let (sidecar, id, task) = (self.sidecar.clone(), self.id(), task.to_owned());
 
         thread::spawn(move || {
-            let params = json!({ "session": id, "method": "getTaskOutput", "args": [task] });
+            let params =
+                json!({ "session": id, "method": "getTaskOutput", "args": [task] });
             let mut last = TaskOutput::default();
 
             while !sender.is_closed() {
-                let Ok(output) =
-                    block_on(sidecar.request::<TaskOutput>("session/call", params.clone()))
-                else {
+                let Ok(output) = block_on(
+                    sidecar.request::<TaskOutput>("session/call", params.clone()),
+                ) else {
                     return;
                 };
 
@@ -433,7 +459,11 @@ impl Session {
         Ok(uuid)
     }
 
-    async fn call<T: DeserializeOwned>(&self, method: &str, args: Value) -> Result<T> {
+    async fn call<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        args: Value,
+    ) -> Result<T> {
         self.call_in(&self.id(), method, &args).await
     }
 
@@ -511,10 +541,11 @@ impl Drop for Unfinished<'_> {
             let error = "The session has ended in the middle of an edit";
 
             session.sidecar.forget(&session.id());
-            let _ =
-                session
-                    .sidecar
-                    .post("session/close", &json!({ "session": session.id() }), None);
+            let _ = session.sidecar.post(
+                "session/close",
+                &json!({ "session": session.id() }),
+                None,
+            );
             session.feed.close(Some(error.to_owned()));
         }
     }
@@ -629,7 +660,8 @@ mod tests {
             let edit = session.edit("m", "new");
 
             // The close is never answered.
-            let waited = futures::future::select(Box::pin(edit), Box::pin(pause())).await;
+            let waited =
+                futures::future::select(Box::pin(edit), Box::pin(pause())).await;
 
             assert!(matches!(waited, futures::future::Either::Right(_)));
             drop(waited);

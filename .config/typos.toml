@@ -8,6 +8,7 @@ extend-exclude = [
   "CLAUDE.md",
   "docs/decisions.md",
   "docs/plan.md",
+  "docs/testing.md",
   "sidecar/README.md",
 ]
 

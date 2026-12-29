@@ -10,8 +10,8 @@ use std::{
 };
 
 use claude_agent::{
-    About, Block, Claude, Effort, Error, Event, Events, Message, Options, PermissionMode, Priority,
-    Session, SettingSource, Settings, Tool, TurnResult,
+    About, Block, Claude, Effort, Error, Event, Events, Message, Options,
+    PermissionMode, Priority, Session, SettingSource, Settings, Tool, TurnResult,
 };
 use futures::{StreamExt, executor::block_on, future::join_all, try_join};
 use schemars::JsonSchema;
@@ -200,7 +200,8 @@ mod conversation {
 
             session.send(format!("raw {raw}")).await.unwrap();
 
-            let Some(Event::Message(Message::Stream(piece))) = events.next().await else {
+            let Some(Event::Message(Message::Stream(piece))) = events.next().await
+            else {
                 panic!("not a piece")
             };
 
@@ -211,7 +212,8 @@ mod conversation {
                 .await
                 .unwrap();
 
-            let Some(Event::Message(Message::Other(news))) = events.next().await else {
+            let Some(Event::Message(Message::Other(news))) = events.next().await
+            else {
                 panic!("not news")
             };
 
@@ -272,7 +274,8 @@ mod conversation {
                 let claude = claude.clone();
 
                 async move {
-                    let (session, mut events, _) = claude.open(options()).await.unwrap();
+                    let (session, mut events, _) =
+                        claude.open(options()).await.unwrap();
                     let text = format!("number {number}");
 
                     assert_eq!(
@@ -405,7 +408,8 @@ mod start {
     #[test]
     fn the_environment_reaches_claude_code() {
         block_on(async {
-            let claude = start_with(vec![("CLAUDE_CONFIG_DIR", "/another/account")]).await;
+            let claude =
+                start_with(vec![("CLAUDE_CONFIG_DIR", "/another/account")]).await;
             let (session, mut events, _) = claude.open(options()).await.unwrap();
 
             assert_eq!(
@@ -537,7 +541,10 @@ mod forms {
                     (form.server_name.as_str(), form.message.as_str()),
                     ("docs", "Who are you?")
                 );
-                assert_eq!(form.requested_schema.as_ref().unwrap()["type"], "object");
+                assert_eq!(
+                    form.requested_schema.as_ref().unwrap()["type"],
+                    "object"
+                );
                 assert!(form.url.is_none());
                 assert!(format!("{form:?}").contains("docs"));
 
@@ -581,7 +588,9 @@ mod forms {
 
             session.interrupt().await.unwrap();
 
-            while !matches!(events.next().await.unwrap(), Event::Withdrawn(id) if id == form.id) {}
+            while !matches!(events.next().await.unwrap(), Event::Withdrawn(id) if id == form.id)
+            {
+            }
         });
     }
 }
@@ -592,13 +601,14 @@ mod tools {
     #[test]
     fn are_functions_in_rust() {
         block_on(async {
-            let lookup = Tool::new("lookup", "Finds a value", |Key { key }| {
-                match key.as_str() {
-                    "known" => Ok("value".to_owned()),
-                    "crash" => panic!("a tool of a test crashes on purpose"),
-                    _ => Err("missing".to_owned()),
-                }
-            });
+            let lookup =
+                Tool::new("lookup", "Finds a value", |Key { key }| {
+                    match key.as_str() {
+                        "known" => Ok("value".to_owned()),
+                        "crash" => panic!("a tool of a test crashes on purpose"),
+                        _ => Err("missing".to_owned()),
+                    }
+                });
             let (session, mut events, _) = open(Options {
                 tools: vec![lookup],
                 ..options()
@@ -607,7 +617,10 @@ mod tools {
 
             let offered = ask(&session, &mut events, "tools").await;
 
-            assert!(offered.contains(r#""name":"lookup""#) && offered.contains("Finds a value"));
+            assert!(
+                offered.contains(r#""name":"lookup""#)
+                    && offered.contains("Finds a value")
+            );
 
             for (call, expected) in [
                 (r#"lookup {"key":"known"}"#, "value"),
@@ -801,7 +814,9 @@ mod control {
                 session.set_model(model).await.unwrap();
                 session.send("echo hi").await.unwrap();
 
-                let Some(Event::Message(Message::Assistant(answer))) = events.next().await else {
+                let Some(Event::Message(Message::Assistant(answer))) =
+                    events.next().await
+                else {
                     panic!("no answer")
                 };
 
@@ -951,14 +966,15 @@ mod stored {
     /// A folder of settings with one conversation in the project `/tmp/project`.
     async fn stored() -> (tempfile::TempDir, Conversations) {
         let folder = tempfile::tempdir().unwrap();
-        let project = folder
-            .path()
-            .join("project")
-            .canonicalize()
-            .unwrap_or_else(|_| {
-                fs::create_dir(folder.path().join("project")).unwrap();
-                folder.path().join("project").canonicalize().unwrap()
-            });
+        let project =
+            folder
+                .path()
+                .join("project")
+                .canonicalize()
+                .unwrap_or_else(|_| {
+                    fs::create_dir(folder.path().join("project")).unwrap();
+                    folder.path().join("project").canonicalize().unwrap()
+                });
         let name: String = project
             .to_str()
             .unwrap()
@@ -996,7 +1012,8 @@ mod stored {
             "content": [{ "type": "text", "text": "From a subagent" }], "usage": {},
         });
         let mut said: Value =
-            serde_json::from_str(&line(THIRD, None, "assistant", from_subagent)).unwrap();
+            serde_json::from_str(&line(THIRD, None, "assistant", from_subagent))
+                .unwrap();
 
         said["isSidechain"] = true.into();
         said["agentId"] = "a1".into();
@@ -1009,7 +1026,9 @@ mod stored {
         )
         .unwrap();
 
-        let claude = start_with(vec![("CLAUDE_CONFIG_DIR", folder.path().to_str().unwrap())]).await;
+        let claude =
+            start_with(vec![("CLAUDE_CONFIG_DIR", folder.path().to_str().unwrap())])
+                .await;
 
         (folder, claude.conversations(project))
     }
@@ -1024,7 +1043,10 @@ mod stored {
             assert_eq!(list[0].session_id, ID);
             assert_eq!(list[0].first_prompt.as_deref(), Some("What is it?"));
             assert_eq!(list[0].git_branch.as_deref(), Some("main"));
-            assert!(list[0].last_modified.unwrap().elapsed().unwrap() < Duration::from_mins(1));
+            assert!(
+                list[0].last_modified.unwrap().elapsed().unwrap()
+                    < Duration::from_mins(1)
+            );
             assert!(list[0].created_at.is_some());
 
             let nothing = Page {
@@ -1036,8 +1058,11 @@ mod stored {
             assert!(conversations.get(ID).await.unwrap().is_some());
             assert!(conversations.get(FIRST).await.unwrap().is_none());
 
-            let messages = conversations.messages(ID, Page::default()).await.unwrap();
-            let [Message::User(question), Message::Assistant(answer)] = messages.as_slice() else {
+            let messages =
+                conversations.messages(ID, Page::default()).await.unwrap();
+            let [Message::User(question), Message::Assistant(answer)] =
+                messages.as_slice()
+            else {
                 panic!("{messages:?}")
             };
 
@@ -1132,8 +1157,11 @@ mod stored {
     fn a_new_conversation_has_no_id_until_claude_code_says_it() {
         block_on(async {
             let (folder, _) = stored().await;
-            let claude =
-                start_with(vec![("CLAUDE_CONFIG_DIR", folder.path().to_str().unwrap())]).await;
+            let claude = start_with(vec![(
+                "CLAUDE_CONFIG_DIR",
+                folder.path().to_str().unwrap(),
+            )])
+            .await;
             let (session, mut events, _) = claude
                 .open(Options {
                     resume: Some(ID.to_owned()),
@@ -1180,7 +1208,8 @@ mod stored {
             );
 
             for message in [FIRST, THIRD] {
-                let error = conversations.fork(ID, before(message)).await.unwrap_err();
+                let error =
+                    conversations.fork(ID, before(message)).await.unwrap_err();
 
                 assert!(error.to_string().contains("nothing before"), "{error}");
             }

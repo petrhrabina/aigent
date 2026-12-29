@@ -7,6 +7,8 @@ profile   = "ci"
 exclude_globs = [
   "crates/**/tests.rs",
   "crates/**/*_tests.rs",
+  # Its tests need more than what is in git: `task sidecar:mutants`.
+  "sidecar/**",
 ]
 
 # Flags are joined by `|`, and `^` joins them the same when they are not the same flag.

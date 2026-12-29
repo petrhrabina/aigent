@@ -27,7 +27,10 @@ impl Tool {
             description: description.to_owned(),
             input_schema: schema_of::<Input>(),
             handler: Arc::new(move |input| {
-                handler(serde_json::from_value(input).map_err(|error| error.to_string())?)
+                handler(
+                    serde_json::from_value(input)
+                        .map_err(|error| error.to_string())?,
+                )
             }),
         }
     }
@@ -82,7 +85,8 @@ mod tests {
 
     #[test]
     fn a_tool_describes_its_input_without_references() {
-        let tool = Tool::new("code", "Finds a code", |place: Place| Ok(place.city.name));
+        let tool =
+            Tool::new("code", "Finds a code", |place: Place| Ok(place.city.name));
         let definition = tool.definition();
         let schema = &definition["inputSchema"];
 

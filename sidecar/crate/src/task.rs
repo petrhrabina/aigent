@@ -3,7 +3,9 @@ use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::{Claude, Error, Event, Message, Options, Result, TurnResult, tool::schema_of};
+use crate::{
+    Claude, Error, Event, Message, Options, Result, TurnResult, tool::schema_of,
+};
 
 /// What a task ended with.
 #[derive(Clone, Debug)]
@@ -38,8 +40,12 @@ impl Claude {
 
         loop {
             match events.next().await {
-                Some(Event::Message(Message::Result(result))) => return answer_of(result),
-                Some(Event::Closed(Some(error))) => return Err(Error::Failed(error)),
+                Some(Event::Message(Message::Result(result))) => {
+                    return answer_of(result);
+                }
+                Some(Event::Closed(Some(error))) => {
+                    return Err(Error::Failed(error));
+                }
                 Some(Event::Closed(None)) | None => return Err(Error::Ended),
                 Some(_) => {}
             }

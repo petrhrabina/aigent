@@ -9,7 +9,8 @@ mod recorder;
 use std::path::{Path, PathBuf};
 
 use claude_agent::{
-    Block, Claude, Effort, Event, Message, Options, PermissionMode, Settings, SystemPrompt, Tool,
+    Block, Claude, Effort, Event, Message, Options, PermissionMode, Settings,
+    SystemPrompt, Tool,
 };
 use futures::{StreamExt, executor::block_on};
 use messages::{messages_in, problem_with};
@@ -72,11 +73,12 @@ fn check(record: &Path) {
 fn a_task_uses_a_tool_in_rust_and_returns_a_typed_value() {
     block_on(async {
         let (_folder, claude, record) = start("paid_task").await;
-        let tool = Tool::new("get_code", "Returns the code of a city", |city: City| {
-            println!("  tool get_code {}", city.name);
-            assert_eq!(city.name, "Brno");
-            Ok("XK-4917".to_owned())
-        });
+        let tool =
+            Tool::new("get_code", "Returns the code of a city", |city: City| {
+                println!("  tool get_code {}", city.name);
+                assert_eq!(city.name, "Brno");
+                Ok("XK-4917".to_owned())
+            });
         let options = Options {
             tools: vec![tool],
             allowed_tools: vec!["mcp__host__get_code".to_owned()],
@@ -142,7 +144,10 @@ fn a_conversation_streams_asks_and_keeps_special_characters() {
                 }
                 Event::Message(Message::Result(result)) => break result,
                 Event::Permission(permission) => {
-                    println!("  asks for a permission to use {}", permission.tool_name);
+                    println!(
+                        "  asks for a permission to use {}",
+                        permission.tool_name
+                    );
                     asked.push(permission.tool_use_id.clone());
                     permission.allow();
                 }

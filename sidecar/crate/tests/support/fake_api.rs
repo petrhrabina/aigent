@@ -45,7 +45,8 @@ impl FakeApi {
     pub fn start(replies: impl IntoIterator<Item = Reply>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        let replies = Arc::new(Mutex::new(replies.into_iter().collect::<VecDeque<_>>()));
+        let replies =
+            Arc::new(Mutex::new(replies.into_iter().collect::<VecDeque<_>>()));
         let requests = Arc::new(Mutex::new(vec![]));
         let planned = Arc::clone(&replies);
         let seen = Arc::clone(&requests);
@@ -109,7 +110,9 @@ fn serve(
 
     let mut stream = reader.into_inner();
 
-    if !first.starts_with("POST /v1/messages?") && !first.starts_with("POST /v1/messages ") {
+    if !first.starts_with("POST /v1/messages?")
+        && !first.starts_with("POST /v1/messages ")
+    {
         return respond(&mut stream, 404, "application/json", "{}");
     }
 
@@ -128,7 +131,9 @@ fn serve(
                 .enumerate()
                 .map(|(index, block)| {
                     begin(index, block)
-                        + &event(&json!({ "type": "content_block_stop", "index": index }))
+                        + &event(
+                            &json!({ "type": "content_block_stop", "index": index }),
+                        )
                 })
                 .collect();
             let end = json!({
@@ -136,13 +141,16 @@ fn serve(
                 "delta": { "stop_reason": if is_tool { "tool_use" } else { "end_turn" }, "stop_sequence": null },
                 "usage": { "output_tokens": 5 },
             });
-            let events =
-                start(&model) + &events + &event(&end) + &event(&json!({ "type": "message_stop" }));
+            let events = start(&model)
+                + &events
+                + &event(&end)
+                + &event(&json!({ "type": "message_stop" }));
 
             respond(&mut stream, 200, "text/event-stream", &events)
         }
         Some(Reply::Endless(text)) => {
-            let events = start(&model) + &begin(0, &json!({ "type": "text", "text": text }));
+            let events =
+                start(&model) + &begin(0, &json!({ "type": "text", "text": text }));
 
             respond(&mut stream, 200, "text/event-stream", &events)?;
             // Until Claude Code hangs up.
@@ -156,7 +164,12 @@ fn serve(
     }
 }
 
-fn respond(stream: &mut TcpStream, status: u16, kind: &str, body: &str) -> Option<()> {
+fn respond(
+    stream: &mut TcpStream,
+    status: u16,
+    kind: &str,
+    body: &str,
+) -> Option<()> {
     let head = format!(
         "HTTP/1.1 {status} Status\r\ncontent-type: {kind}\r\nrequest-id: req_test\r\nconnection: close\r\n\r\n"
     );
@@ -232,6 +245,8 @@ fn pieces(whole: &Value, kind: &str, field: &str) -> Vec<Value> {
 
     letters
         .chunks(7)
-        .map(|piece| json!({ "type": kind, field: piece.iter().collect::<String>() }))
+        .map(
+            |piece| json!({ "type": kind, field: piece.iter().collect::<String>() }),
+        )
         .collect()
 }

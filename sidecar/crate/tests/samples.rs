@@ -103,7 +103,9 @@ fn anonymize(value: &Value, name: &str, words: &HashSet<String>) -> Value {
 
             Value::Array(result)
         }
-        Value::String(text) if KINDS.contains(&name) && words.contains(text) => value.clone(),
+        Value::String(text) if KINDS.contains(&name) && words.contains(text) => {
+            value.clone()
+        }
         // `text` is a kind of its own.
         Value::String(_) if KINDS.contains(&name) => json!("unknown"),
         Value::String(text) => json!(if text.is_empty() { "" } else { "text" }),
@@ -116,7 +118,11 @@ fn anonymize(value: &Value, name: &str, words: &HashSet<String>) -> Value {
         {
             json!(5_000_000_000_u64)
         }
-        Value::Number(number) if number.as_i64().is_some_and(|number| number < 0) => json!(-1),
+        Value::Number(number)
+            if number.as_i64().is_some_and(|number| number < 0) =>
+        {
+            json!(-1)
+        }
         Value::Number(_) => json!(1),
         Value::Bool(_) | Value::Null => value.clone(),
     }
@@ -149,7 +155,10 @@ fn features(value: &Value, path: &str, found: &mut BTreeSet<String>) {
 }
 
 /// The messages that show something the ones before them do not.
-fn select(messages: impl Iterator<Item = Value>, words: &HashSet<String>) -> Vec<Value> {
+fn select(
+    messages: impl Iterator<Item = Value>,
+    words: &HashSet<String>,
+) -> Vec<Value> {
     let mut known = BTreeSet::new();
     let mut seen = HashSet::new();
     let mut selected = vec![];
@@ -298,9 +307,11 @@ fn an_anonymous_message_tells_only_its_shape() {
 fn make_samples() {
     let words = public_words();
 
-    for (name, folder) in [("stored", transcripts()), ("live", root("../var/live"))] {
+    for (name, folder) in [("stored", transcripts()), ("live", root("../var/live"))]
+    {
         let files = files_in(&folder);
-        let selected = select(files.iter().flat_map(|file| messages_in(file)), &words);
+        let selected =
+            select(files.iter().flat_map(|file| messages_in(file)), &words);
         let lines: Vec<_> = selected.iter().map(Value::to_string).collect();
 
         println!("{name}: {} samples from {} files", lines.len(), files.len());
