@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use jsonschema::Validator;
+use jsonschema::{Validator, error::ValidationErrorKind};
 use serde_json::{Map, Value};
 
 pub(crate) struct Shape {
@@ -24,13 +24,19 @@ impl Shape {
         })
     }
 
-    /// Where and why `value` does not fit. The values themselves are not in it, they are nobody's to
-    /// read in a log.
+    /// Where and why `value` does not fit. The place of a property that is missing is that where it would
+    /// be. The values themselves are not in it, they are nobody's to read in a log.
     pub(crate) fn problems(&self, value: &Value) -> Vec<(String, String)> {
         self.validator
             .iter_errors(value)
             .map(|error| {
-                let place = error.instance_path().as_str().to_string();
+                let mut place = error.instance_path().as_str().to_string();
+                if let ValidationErrorKind::Required {
+                    property: Value::String(name),
+                } = error.kind()
+                {
+                    place = format!("{place}/{name}");
+                }
                 (place, error.masked().to_string())
             })
             .collect()
@@ -134,22 +140,46 @@ pub(crate) fn join(sources: &[&Shape], input: &Shape) -> Vec<String> {
                 continue;
             }
         };
-        if input.requires(property) && !source.requires(property) {
-            problems.push(format!("{property} can be missing in {}", source.name));
-            continue;
-        }
-        let compared = source
-            .side(property)
-            .and_then(|given| fits(given, input.side(property)?, 0));
-        if let Err(reason) = compared {
-            let reason = match reason.strip_prefix('/') {
-                Some(inside) => format!("{property}/{inside}"),
-                None => format!("{property}: {reason}"),
-            };
-            problems.push(reason);
-        }
+        problems.extend(compare(source, input, property).err());
     }
     problems
+}
+
+/// Whether the property of `input` can come from `source`, which has it too.
+fn compare(source: &Shape, input: &Shape, property: &str) -> Result<(), String> {
+    if input.requires(property) && !source.requires(property) {
+        return Err(format!("{property} can be missing in {}", source.name));
+    }
+    let given = source.side(property);
+    let compared = given.and_then(|given| fits(given, input.side(property)?, 0));
+    compared.map_err(|reason| match reason.strip_prefix('/') {
+        Some(inside) => format!("{property}/{inside}"),
+        None => format!("{property}: {reason}"),
+    })
+}
+
+/// Whether `source` can give a part of `input`. The rest of it can come from `others`, which are taken
+/// already, each with the id of its step. What nobody gives yet is told by [`join`].
+pub(crate) fn gives(
+    source: &Shape,
+    input: &Shape,
+    others: &[(&str, &Shape)],
+) -> Result<(), String> {
+    let mut is_of_use = false;
+    for property in input.properties().filter(|it| source.has(it)) {
+        if let Some((id, _)) = others.iter().find(|(_, it)| it.has(property)) {
+            return Err(format!("{property} comes from {id} already"));
+        }
+        compare(source, input, property)?;
+        is_of_use = true;
+    }
+    match is_of_use {
+        true => Ok(()),
+        false => Err(format!(
+            "{} has nothing of what {} takes",
+            source.name, input.name
+        )),
+    }
 }
 
 /// Only for people, or the place of other schemas.

@@ -9,7 +9,7 @@ use std::{
     time::SystemTime,
 };
 
-use domain::{ProjectId, Result, RunId, State, WorkflowId, WorkspaceId};
+use domain::{ProjectId, Result, RunId, State, WorkflowId, WorkspaceId, WorktreeId};
 use parking_lot::{Condvar, Mutex};
 use store::{StepRow, Store};
 
@@ -31,6 +31,7 @@ pub(crate) struct Shared {
     pub(crate) schemas: PathBuf,
     pub(crate) runs: PathBuf,
     pub(crate) changed: Changed,
+    pub(crate) ended: Changed,
     pub(crate) live: Mutex<HashMap<RunId, Live>>,
     /// Woken when a run leaves `live`.
     pub(crate) left: Condvar,
@@ -42,6 +43,9 @@ pub(crate) struct Live {
     pub(crate) workflow: WorkflowId,
     pub(crate) workspace: WorkspaceId,
     pub(crate) project: ProjectId,
+    pub(crate) worktree: Option<WorktreeId>,
+    /// Of the workflow.
+    pub(crate) name: String,
     pub(crate) stop: Stop,
 }
 

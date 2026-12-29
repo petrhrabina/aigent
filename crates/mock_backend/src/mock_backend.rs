@@ -22,19 +22,21 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use domain::{
-    Backend, BackendError, BackendEvent, ChatOption, CopyError, Decision,
-    DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature, FileEdit,
-    FileEntry, GitStatus, Item, Listing, LostFile, NewProject, NewRun, NewTerminal,
-    NewThread, NewWorktree, OpenedDocument, OpenedTerminal, Page, PageContent,
-    PageScope, Patch, Profile, ProfileId, Project, ProjectId, Result, Rows, Run,
-    RunId, Saved, SearchId, SearchQuery, State, TaskInfo, Thread, ThreadDetail,
-    ThreadId, ThreadStatus, Workflow, Workspace, WorkspaceId, Worktree, WorktreeId,
+    Backend, BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption, CopyError,
+    Decision, DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature,
+    FileEdit, FileEntry, GitStatus, Item, Joint, Listing, LostFile, NewProject,
+    NewRun, NewTerminal, NewThread, NewWorktree, OpenedDocument, OpenedTerminal,
+    Page, PageContent, PageScope, Patch, Profile, ProfileId, Project, ProjectId,
+    Result, Rows, Run, RunId, Saved, SchemaInfo, SearchId, SearchQuery, State,
+    TaskInfo, Thread, ThreadDetail, ThreadId, ThreadStatus, Trial, Workflow,
+    WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree, WorktreeId,
     WorktreeLoss, checked_name, folder_name, main_thread, parse_taskfile,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use language::{Grammar, Language};
 use serde_json::Value;
-use simulation::Simulation;
+use simulation::{Simulation, written};
+use workflow::Checker;
 
 use crate::pages::{MockPage, Pages};
 use chat::{Chat, Clock};
@@ -47,6 +49,14 @@ pub use terminal::MockTerminal;
 /// How long the world existed before the start. Even the oldest run has to fit into it.
 const HISTORY: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
+/// What a server says when a step is tried.
+const ANSWER: &str = r#"{
+  "author": { "name": "Jana" },
+  "description": "The discount is taken twice.",
+  "labels": ["bug", "orders"],
+  "title": "The total is wrong"
+}"#;
+
 struct RunRecord {
     id: RunId,
     simulation: Simulation,
@@ -57,6 +67,9 @@ struct RunRecord {
     started: Duration,
     stopped_after: Option<Duration>,
     archived: bool,
+    input: Option<Value>,
+    /// The window knows that it is over.
+    is_end_told: bool,
 }
 
 #[derive(Default)]
@@ -100,6 +113,7 @@ pub struct MockBackend {
     events: EventSender,
     documents: Documents,
     pages: Pages,
+    checker: Checker,
 }
 
 impl MockBackend {
@@ -114,6 +128,7 @@ impl MockBackend {
             events: EventSender::default(),
             documents: Documents::default(),
             pages: Pages::default(),
+            checker: Checker::default(),
         }
     }
 
@@ -130,6 +145,23 @@ impl MockBackend {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) += time;
         self.change_threads(|_, _| {});
+        self.tell_runs();
+    }
+
+    /// Tells of the runs that go on, and once of the end of each.
+    fn tell_runs(&self) {
+        let mut data = self.data();
+        for run in data.runs.iter_mut().filter(|run| !run.is_end_told) {
+            run.is_end_told = self.state(run) != State::Running;
+            let (workspace, id) = (run.workspace.clone(), run.id.clone());
+            self.send(&BackendEvent::RunChanged {
+                workspace: workspace.clone(),
+                run: id.clone(),
+            });
+            if run.is_end_told {
+                self.send(&BackendEvent::RunEnded { workspace, run: id });
+            }
+        }
     }
 
     /// Says that something has changed outside of the application, which the world does not do by
@@ -496,9 +528,8 @@ impl MockBackend {
             .iter()
             .find(|worktree| cwd.is_some_and(|cwd| worktree.cwd == Path::new(cwd)))
             .map(|worktree| worktree.id.clone());
-        let id = RunId::new(data.new_id("run"));
-        data.runs.push(RunRecord {
-            id,
+        let mut run = RunRecord {
+            id: RunId::new(data.new_id("run")),
             simulation,
             workspace,
             project: project.clone(),
@@ -506,7 +537,11 @@ impl MockBackend {
             started,
             stopped_after,
             archived,
-        });
+            input: None,
+            is_end_told: false,
+        };
+        run.is_end_told = self.state(&run) != State::Running;
+        data.runs.push(run);
     }
 
     fn snapshot(&self, record: &RunRecord) -> Run {
@@ -521,6 +556,7 @@ impl MockBackend {
             elapsed: snapshot.elapsed,
             expected: Some(snapshot.expected),
             state: snapshot.state,
+            input: None,
             steps: snapshot.steps,
             archived: record.archived,
         }
@@ -543,6 +579,10 @@ impl Data {
 
     fn workspace(&self, id: &WorkspaceId) -> Result<&(Workspace, Vec<Simulation>)> {
         Ok(&self.workspaces[self.workspace_index(id)?])
+    }
+
+    fn simulations(&self) -> impl Iterator<Item = &Simulation> {
+        self.workspaces.iter().flat_map(|(_, it)| it)
     }
 
     fn workspace_index(&self, id: &WorkspaceId) -> Result<usize> {
@@ -1199,6 +1239,99 @@ impl Backend for MockBackend {
             .into())
     }
 
+    fn bricks(&self) -> Result<Vec<BrickInfo>> {
+        Ok(self.checker.bricks())
+    }
+
+    fn schemas(&self) -> Result<Vec<SchemaInfo>> {
+        let schemas = written::schemas().into_iter();
+        let schemas = schemas.map(|(name, schema)| SchemaInfo {
+            name: name.to_string(),
+            schema,
+        });
+        Ok(schemas.collect())
+    }
+
+    fn workflow_definition(&self, id: &WorkflowId) -> Result<Value> {
+        let data = self.answer();
+        let found = data.simulations().find(|it| it.workflow.id == *id);
+        let found = found.map(|it| it.definition.as_ref().clone());
+        found.ok_or_else(|| BackendError::not_found(format!("The workflow {id}")))
+    }
+
+    fn check_workflow(
+        &self,
+        _: &WorkspaceId,
+        _: Option<&ProjectId>,
+        definition: &Value,
+    ) -> Result<Vec<WorkflowProblem>> {
+        let checked = self.checker.check(definition, written::schema);
+        Ok(checked.err().unwrap_or_default())
+    }
+
+    fn workflow_joints(&self, definition: &Value) -> Result<Vec<Joint>> {
+        Ok(self.checker.joints(definition, written::schema))
+    }
+
+    fn save_workflow(
+        &self,
+        workspace: &WorkspaceId,
+        project: Option<&ProjectId>,
+        id: Option<&WorkflowId>,
+        definition: &Value,
+    ) -> Result<WorkflowId> {
+        let checked = self.checker.check(definition, written::schema);
+        let checked = checked.map_err(|problems| {
+            let problems = problems.iter().map(ToString::to_string);
+            let problems = problems.collect::<Vec<_>>().join("; ");
+            BackendError::refused(format!("The workflow cannot run. {problems}"))
+        })?;
+        let mut data = self.answer();
+        let index = data.workspace_index(workspace)?;
+        let id = match id {
+            Some(id) => id.clone(),
+            None => WorkflowId::new(data.new_id("workflow")),
+        };
+        let saved =
+            Simulation::of(id.as_str(), project.cloned(), definition, &checked);
+        let simulations = &mut data.workspaces[index].1;
+        match simulations.iter_mut().find(|it| it.workflow.id == id) {
+            Some(known) => *known = saved,
+            None => simulations.push(saved),
+        }
+        Ok(id)
+    }
+
+    fn remove_workflow(&self, id: &WorkflowId) -> Result<()> {
+        for (_, simulations) in &mut self.answer().workspaces {
+            simulations.retain(|it| it.workflow.id != *id);
+        }
+        Ok(())
+    }
+
+    /// Asks nobody: the answer is always the same issue, and the output is a sample.
+    fn try_step(
+        &self,
+        _: &WorkspaceId,
+        _: Option<&ProjectId>,
+        step: &Value,
+        _: Option<&Value>,
+    ) -> Result<Trial> {
+        let bricks = self.checker.bricks();
+        let brick = bricks.iter().find(|it| step["brick"] == it.name.as_str());
+        if brick.is_none_or(|it| it.is_paid) {
+            return Err(BackendError::refused(
+                "A step of agent costs money, start the workflow to try it",
+            ));
+        }
+        let output = step["output"].as_str().and_then(written::schema);
+        Ok(Trial {
+            output: output.map(|it| written::sample_of(&it)),
+            content: Some(ANSWER.to_string()),
+            error: None,
+        })
+    }
+
     fn runs(&self, workspace: &WorkspaceId) -> Result<Listing<Run>> {
         let data = self.answer();
         data.workspace(workspace)?;
@@ -1218,12 +1351,27 @@ impl Backend for MockBackend {
     fn run(&self, id: &RunId) -> Result<Run> {
         let data = self.answer();
         let run = data.runs.iter().find(|run| run.id == *id);
-        run.map(|run| self.snapshot(run))
-            .ok_or_else(|| BackendError::not_found(format!("The run {id}")))
+        run.map(|run| Run {
+            input: run.input.clone(),
+            ..self.snapshot(run)
+        })
+        .ok_or_else(|| BackendError::not_found(format!("The run {id}")))
     }
 
-    /// Only one run runs at once, and a project has at most one run of each workflow that is not
-    /// archived. `builders` has the same rules.
+    fn busy_runs(&self) -> Vec<BusyRun> {
+        let data = self.data();
+        let busy = data.runs.iter();
+        let busy = busy.filter(|run| self.state(run) == State::Running);
+        let busy = busy.map(|run| BusyRun {
+            run: run.id.clone(),
+            workspace: run.workspace.clone(),
+            worktree: run.worktree.clone(),
+            name: run.simulation.workflow.name.clone(),
+        });
+        busy.collect()
+    }
+
+    /// By the rules of the engine: a workflow goes once at a time in a project.
     fn start_run(&self, new: &NewRun) -> Result<RunId> {
         let mut data = self.answer();
         let project = data.project(&new.project)?.clone();
@@ -1238,6 +1386,46 @@ impl Backend for MockBackend {
             .ok_or_else(|| {
                 BackendError::not_found(format!("The workflow {}", new.workflow))
             })?;
+        let workflow = &simulation.workflow;
+        if workflow
+            .project
+            .as_ref()
+            .is_some_and(|it| *it != project.id)
+        {
+            return Err(BackendError::refused(
+                "The workflow belongs to another project",
+            ));
+        }
+        match (&workflow.input, &new.input) {
+            (Some(input), Some(given)) => {
+                let required = input.schema["required"].as_array();
+                let mut names = required.into_iter().flatten();
+                let missing = names.find(|it| {
+                    it.as_str().is_some_and(|name| given.get(name).is_none())
+                });
+                if let Some(name) = missing {
+                    return Err(BackendError::refused(format!(
+                        "The input does not fit the schema {}: {name} is missing",
+                        input.name
+                    )));
+                }
+            }
+            (Some(input), None) => {
+                return Err(BackendError::refused(format!(
+                    "The workflow needs the input {}",
+                    input.name
+                )));
+            }
+            (None, Some(_)) => {
+                return Err(BackendError::refused("The workflow takes no input"));
+            }
+            (None, None) => {}
+        }
+        if workflow.max_cost_usd() > new.max_cost_usd {
+            return Err(BackendError::refused(
+                "The workflow can cost more by now than was agreed to",
+            ));
+        }
 
         if let Some(worktree) = &new.worktree {
             let worktree = data
@@ -1252,25 +1440,13 @@ impl Backend for MockBackend {
                 })?;
             data.check_folder(&worktree.cwd)?;
         }
-        if let Some(running) = data
-            .runs
-            .iter()
-            .find(|run| self.state(run) == State::Running)
-        {
-            return Err(BackendError::refused(format!(
-                "{} is running, one run goes at a time",
-                running.simulation.workflow.name
-            )));
-        }
-        let is_kept = data.runs.iter().any(|run| {
-            !run.archived
-                && run.project == new.project
+        let is_running = data.runs.iter().any(|run| {
+            run.project == new.project
                 && run.simulation.workflow.id == new.workflow
+                && self.state(run) == State::Running
         });
-        if is_kept {
-            return Err(BackendError::refused(
-                "Archive the last run to start a new one",
-            ));
+        if is_running {
+            return Err(BackendError::refused("The workflow is running already"));
         }
 
         let id = RunId::new(data.new_id("run"));
@@ -1283,7 +1459,11 @@ impl Backend for MockBackend {
             started: self.now(),
             stopped_after: None,
             archived: false,
+            input: new.input.clone(),
+            is_end_told: false,
         });
+        drop(data);
+        self.tell_runs();
         Ok(id)
     }
 
@@ -1295,6 +1475,8 @@ impl Backend for MockBackend {
             return Err(BackendError::refused("The run has already ended"));
         }
         run.stopped_after = Some(now.saturating_sub(run.started));
+        drop(data);
+        self.tell_runs();
         Ok(())
     }
 

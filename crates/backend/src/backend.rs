@@ -34,14 +34,14 @@ use std::time::Duration;
 use std::{env, fs, io};
 
 use domain::{
-    Backend, BackendError, BackendEvent, BrickInfo, ChatOption, Decision,
+    Backend, BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption, Decision,
     DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature, FileEdit,
-    FileEntry, GitStatus, Listing, NewProject, NewRun, NewTerminal, NewThread,
-    NewWorktree, OpenedDocument, OpenedTerminal, Page, PageContent, PageScope,
-    Patch, Profile, ProfileId, Project, ProjectId, Result, Run, RunId, SearchId,
-    SearchQuery, TaskInfo, Thread, ThreadDetail, ThreadId, Trial, Workflow,
-    WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree, WorktreeId,
-    WorktreeLoss, checked_name, folder_name,
+    FileEntry, GitStatus, Joint, Listing, NewProject, NewRun, NewTerminal,
+    NewThread, NewWorktree, OpenedDocument, OpenedTerminal, Page, PageContent,
+    PageScope, Patch, Profile, ProfileId, Project, ProjectId, Result, Run, RunId,
+    SchemaInfo, SearchId, SearchQuery, TaskInfo, Thread, ThreadDetail, ThreadId,
+    Trial, Workflow, WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree,
+    WorktreeId, WorktreeLoss, checked_name, folder_name,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use grammars::Grammars;
@@ -322,11 +322,6 @@ fn entry(folder: &str, path: &Path, is_folder: bool) -> Result<FileEntry> {
         name: name.to_string(),
         is_folder,
     })
-}
-
-/// The end of the calls that are not here yet.
-fn not_offered<T>(call: &str) -> Result<T> {
-    Err(BackendError::not_offered(call))
 }
 
 impl Backend for LocalBackend {
@@ -694,6 +689,19 @@ impl Backend for LocalBackend {
 
     fn bricks(&self) -> Result<Vec<BrickInfo>> {
         Ok(self.workflows("bricks of workflows")?.bricks())
+    }
+
+    fn schemas(&self) -> Result<Vec<SchemaInfo>> {
+        self.workflows("schemas of workflows")?.schemas()
+    }
+
+    fn workflow_joints(&self, definition: &Value) -> Result<Vec<Joint>> {
+        Ok(self.workflows("joints of a workflow")?.joints(definition))
+    }
+
+    fn busy_runs(&self) -> Vec<BusyRun> {
+        let workflows = self.workflows.as_ref();
+        workflows.map(Workflows::busy).unwrap_or_default()
     }
 
     fn workflow_definition(&self, id: &WorkflowId) -> Result<Value> {

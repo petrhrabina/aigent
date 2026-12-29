@@ -26,6 +26,7 @@
 | Worktree | místo práce na projektu s vlastní složkou a větví, vzniká a zaniká, má jeden hlavní thread |
 | Thread | rozhovor s Claudem. Řadí se podle složky (`cwd`), odkaz na projekt platí, jen když složka není žádný worktree |
 | Agent | agent uvnitř workflow, řídí ho program |
+| Draft workflow | `WorkflowDraft`: workflow otevřené v editoru, žije jako jeho záložka (`TabKind::Workflow`) |
 | `View` | co ukazuje záložka stránky: přehled, projekt, stránka dokumentace (`Page`), workflow, problémy |
 
 - **Tok dat:** views (`sidebar`, `thread_view`, …) stav jen čtou a volají akce `AppState`, ten volá `domain::Backend`. O sobě navzájem nevědí, skládá je `workbench`.
@@ -34,8 +35,9 @@
 - **Nový příkaz:** akce a klávesa ve `workbench/src/actions.rs`, obsluha ve `Workbench::with_actions`, položka v `palette.rs`. Kdy nemá co dělat, říká `actions::is_offered`: pak není v paletě a klávesa nic neudělá.
 - **Střed** má jeden pruh záložek, první je vždy stránka a zavřít nejde. Thread není stránka: je v panelu vpravo a jeho záložka ve status baru.
 - **Otevřený soubor** je `Document` (crate `document`) a žije tak dlouho jako jeho záložka. Sám ví, co je neuložené a co je jinak na disku. Views čtou `DocumentState` z `AppState::file_of`, tlačítka volají akce v `app_state/src/files.rs`.
-- **Co zavírá soubory** (záložka, přepnutí nebo odebrání workspace, worktree, okno), jde přes `AppState::leave`. Ten se napřed zeptá na neuložené, a když tím skončí Claude (okno, odebrání workspace), i na threads, kde pracuje. Jinou cestou se záložka souboru ani okno zavřít nesmí.
+- **Co zavírá soubory** (záložka, přepnutí nebo odebrání workspace, worktree, okno), jde přes `AppState::leave`. Ten se napřed zeptá na neuložené, a když tím skončí Claude (okno, odebrání workspace), i na threads, kde pracuje, a na běžící workflows. Jinou cestou se záložka souboru ani okno zavřít nesmí.
 - **Thread** je rozhovor Claude Code a má jeho id. Seznam a historie se čtou ze souborů bez spuštění Clauda, session se otevře s panelem a po 5 minutách bez práce se zavře, když na ni nikdo nekouká. Stav a změny chodí událostmi `ThreadListed` a `ThreadChanged`, na nic se nedotazuje. Co ztratí práci, když Claude skončí, říká `AppState::busy_threads`. Text zprávy ani jméno threadu nepatří do logu.
+- **Běh workflow** začíná v okně jen přes `AppState::ask_to_start`, dialog řekne nejvyšší cenu. Vstup ani výstup kroku nepatří do logu.
 - **Kořen** (`root`) je worktree nebo hlavní složka, nad kterou pracují nástroje, a následuje otevřený thread. Záložka souboru si drží vlastní `cwd`.
 - **Nový jazyk** je řádek v `language/src/table.rs`, jiná tabulka není. Gramatiky, které nejsou přeložené v kitu, stáhne `grammars` s prvním souborem, který je potřebuje.
 - **Nový příkaz editoru** patří do `workbench/src/editor.rs`: jméno v paletě, klávesa a kdy má co dělat.

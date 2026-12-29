@@ -38,12 +38,19 @@ impl Workbench {
                 TabKind::File => IconName::File,
                 TabKind::Diff => IconName::FileDiff,
                 TabKind::Edit(_) => IconName::FilePen,
+                TabKind::Workflow(_) => IconName::Workflow,
             };
             let icon = Icon::new(icon).xsmall();
             let file = state.file_of(tab).map(|it| it.state.clone());
             let file = file.unwrap_or_default();
+            let draft = match tab.kind {
+                TabKind::Workflow(number) => state.draft(number),
+                _ => None,
+            };
+            let is_unsaved =
+                file.is_unsaved || draft.is_some_and(|it| it.is_unsaved());
             // A dot over the icon: the text is not saved.
-            let prefix = match file.is_unsaved {
+            let prefix = match is_unsaved {
                 true => div()
                     .id(("unsaved", ix))
                     .test_support()
@@ -51,8 +58,8 @@ impl Workbench {
                     .into_any_element(),
                 false => icon.into_any_element(),
             };
-            let name = format!("{}{}", tab.name(), disk_mark(&file));
-            let spoken = match (file.is_unsaved, tab.kind) {
+            let name = format!("{}{}", state.tab_name(tab), disk_mark(&file));
+            let spoken = match (is_unsaved, tab.kind) {
                 (true, _) => format!("{name}, not saved"),
                 (_, TabKind::Edit(_)) => format!("{name}, a change by Claude"),
                 _ => name.clone(),
@@ -94,7 +101,7 @@ impl Workbench {
             .children(files);
 
         let content = match state.active_tab() {
-            Some(tab) => self.file_content(tab, cx).into_any_element(),
+            Some(tab) => self.file_content(tab, cx),
             None => self.page_content(cx).into_any_element(),
         };
         v_flex()
@@ -122,19 +129,21 @@ impl Workbench {
             .child(content)
     }
 
-    fn file_content(
-        &self,
-        tab: &EditorTab,
-        cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
+    fn file_content(&self, tab: &EditorTab, cx: &Context<Self>) -> AnyElement {
         let content = match tab.kind {
             TabKind::File => self.file.clone().into_any_element(),
             TabKind::Diff | TabKind::Edit(_) => self.diff.clone().into_any_element(),
+            // It is no file, so it has no path above it.
+            TabKind::Workflow(_) => {
+                let editor = self.workflow_editor.clone();
+                return div().size_full().p_4().child(editor).into_any_element();
+            }
         };
         v_flex()
             .size_full()
             .child(self.path_bar(tab, cx))
             .child(div().w_full().flex_1().min_h_0().child(content))
+            .into_any_element()
     }
 
     /// The path of a file by folders, for a diff the switch of its layout too.

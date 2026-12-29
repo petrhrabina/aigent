@@ -3,9 +3,9 @@
 use std::time::Duration;
 
 use domain::Call;
-use gpui_kit::component::{ActiveTheme, tooltip::Tooltip};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::*;
-use ui::{dollars, seconds, tool_color, verdict};
+use ui::{dollars, seconds, tool_color};
 
 /// The part of the run the axis shows.
 #[derive(Clone, Copy)]
@@ -60,14 +60,6 @@ pub(crate) fn call_bar(
     cx: &App,
 ) -> Vec<AnyElement> {
     let (start, end) = (call.start, call.end());
-    // The text does not fit into a shorter bar, the verdict is then seen in the detail of the
-    // agent.
-    let is_wide = range.position(end) - range.position(start) > 0.06;
-    let label = if is_wide {
-        verdict(call.verdict)
-    } else {
-        String::new()
-    };
     let tip = format!(
         "{} · {} · {} tools",
         seconds(call.elapsed),
@@ -80,15 +72,8 @@ pub(crate) fn call_bar(
         .id(("call", start.as_micros() as usize))
         .top(px(4.))
         .h(px(12.))
-        .px_1()
         .rounded(px(2.))
-        .overflow_hidden()
         .bg(color)
-        .text_size(px(10.))
-        .line_height(px(12.))
-        .text_color(cx.theme().background)
-        .whitespace_nowrap()
-        .child(label)
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
 
     let tools = call.tools.iter().map(|tool| {

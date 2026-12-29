@@ -95,7 +95,7 @@ impl World for MockBackend {
 }
 
 /// The folders for pages in the home folder of the test.
-fn folders() -> PageFolders {
+pub(super) fn folders() -> PageFolders {
     PageFolders {
         pages: paths::Directory::pages_directory().unwrap(),
         of_projects: paths::Directory::PROJECT_PAGES.into(),
@@ -187,7 +187,7 @@ fn titles_in(window: &gpui_kit::Window) -> Vec<String> {
     labels.map(|it| it.to_string()).collect()
 }
 
-fn table_of(state: &AppState) -> usize {
+pub(super) fn table_of(state: &AppState) -> usize {
     let Some(page) = state.page.ready() else {
         return 0;
     };

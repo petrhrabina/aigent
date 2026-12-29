@@ -190,6 +190,7 @@ impl AppState {
         match tab.kind {
             TabKind::Diff | TabKind::Edit(_) => self.load_diff(tab, cx),
             TabKind::File => self.look_at_changes(cx),
+            TabKind::Workflow(_) => {}
         }
     }
 

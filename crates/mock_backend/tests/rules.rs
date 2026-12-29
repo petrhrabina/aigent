@@ -4,8 +4,8 @@ mod project_rules;
 use std::time::Duration;
 
 use domain::{
-    Backend, Chat, ChatOption, Decision, ErrorKind, ItemContent, Mode, NewRun,
-    NewThread, Outcome, PageBlock, PageScope, Place, ProfileId, ProjectId,
+    Backend, BackendEvent, Chat, ChatOption, Decision, ErrorKind, ItemContent, Mode,
+    NewRun, NewThread, Outcome, PageBlock, PageScope, Place, ProfileId, ProjectId,
     RequestKind, State, ThreadDetail, ThreadId, ThreadStatus, ToolState, WorkflowId,
     WorkspaceId, WorktreeLoss, place,
 };
@@ -306,7 +306,7 @@ fn every_page_can_be_read_but_the_one_that_is_broken() {
 }
 
 #[test]
-fn one_run_at_a_time_and_a_new_one_after_archiving() {
+fn a_workflow_runs_once_at_a_time_and_its_end_is_told_once() {
     let backend = backend();
     let research = project(&backend, AIGENT, "Rewrite to GPUI");
     let new = |workflow: &str| NewRun {
@@ -314,13 +314,25 @@ fn one_run_at_a_time_and_a_new_one_after_archiving() {
         project: research.clone(),
         worktree: None,
         input: None,
+        max_cost_usd: 100.0,
     };
     let refused = |new: &NewRun| {
         backend.start_run(new).unwrap_err().kind == ErrorKind::Refused
     };
+    assert!(refused(&NewRun {
+        max_cost_usd: 1.0,
+        ..new("context")
+    }));
+    let mut events = backend.events();
     let run = backend.start_run(&new("context")).unwrap();
-
-    assert!(refused(&new("review")));
+    assert!(refused(&new("context")));
+    assert_eq!(backend.busy_runs()[0].run, run);
+    let mut ends = || {
+        let told = std::iter::from_fn(|| events.try_recv().ok());
+        let ends = told.filter(|it| matches!(it, BackendEvent::RunEnded { .. }));
+        ends.count()
+    };
+    assert_eq!(ends(), 0);
     assert!(backend.archive_run(&run).is_err());
     assert!(backend.set_project_archived(&research, true).is_err());
 
@@ -332,7 +344,9 @@ fn one_run_at_a_time_and_a_new_one_after_archiving() {
         (alone.id, alone.steps),
         (runs[0].id.clone(), runs[0].steps.clone())
     );
-    assert!(refused(&new("context")));
+    assert_eq!((ends(), backend.busy_runs().len()), (1, 0));
+    backend.skip(Duration::from_secs(1));
+    assert_eq!(ends(), 0);
     assert!(backend.stop_run(&run).is_err());
     backend.archive_run(&run).unwrap();
     backend.start_run(&new("context")).unwrap();
@@ -348,6 +362,61 @@ fn one_run_at_a_time_and_a_new_one_after_archiving() {
     );
     // A workflow of another workspace cannot be run.
     assert!(backend.start_run(&new("release")).is_err());
+}
+
+#[test]
+fn what_is_written_down_is_what_runs() {
+    let backend = backend();
+    let research = project(&backend, AIGENT, "Rewrite to GPUI");
+    // Those of the world can be written down too.
+    let workspaces = backend.workspaces().unwrap().items;
+    for workspace in &workspaces {
+        for workflow in backend.workflows(&workspace.id).unwrap().items {
+            let known = backend.workflow_definition(&workflow.id).unwrap();
+            let problems = backend.check_workflow(&workspace.id, None, &known);
+            assert_eq!(problems.unwrap(), [], "{}", workflow.name);
+        }
+    }
+    let step = |id: &str, from: &[&str], url: &str| {
+        serde_json::json!({ "id": id, "brick": "fetch", "from": from, "output": "note",
+            "settings": { "url": url } })
+    };
+    let definition = |url: &str| {
+        serde_json::json!({ "name": "Two", "input": "issue_ref", "steps": [
+            step("one", &[], "https://a.example"), step("two", &["one"], url) ] })
+    };
+    let save = |id: Option<&WorkflowId>, url: &str| {
+        backend.save_workflow(&aigent(), None, id, &definition(url))
+    };
+    assert_eq!(
+        save(None, "file:///a").unwrap_err().kind,
+        ErrorKind::Refused
+    );
+    let id = save(None, "https://b.example").unwrap();
+    let mut new = NewRun {
+        workflow: id.clone(),
+        project: research,
+        worktree: None,
+        input: None,
+        max_cost_usd: 0.0,
+    };
+    assert!(backend.start_run(&new).is_err());
+    new.input = Some(serde_json::json!({ "number": 5 }));
+    let run = backend.start_run(&new).unwrap();
+    backend.skip(Duration::from_secs(60));
+    let ended = backend.run(&run).unwrap();
+    assert_eq!((ended.state, &ended.input), (State::Done, &new.input));
+    let sample = serde_json::json!({ "text": "A sample" });
+    assert_eq!(ended.steps[1].output, Some(sample));
+
+    save(Some(&id), "https://b.example/fail").unwrap();
+    let run = backend.start_run(&new).unwrap();
+    backend.skip(Duration::from_secs(60));
+    let failed = backend.run(&run).unwrap();
+    assert_eq!(failed.failure().unwrap().0.name, "two");
+    backend.remove_workflow(&id).unwrap();
+    assert!(backend.workflow_definition(&id).is_err());
+    assert_eq!(backend.run(&run).unwrap().workflow.name, "Two");
 }
 
 #[test]

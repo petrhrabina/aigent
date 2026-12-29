@@ -412,3 +412,14 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
 - **Část stránky se hledá podle nadpisu v Markdownu**, takže jde přečíst i část textu, který žádnou `Section` nemá.
 - **Markdown s diagramy, vzorci a upozorněními je v `ui`**, chat a stránky mají stejný. V šabloně jsou vzorce jen mezi `$$`: se samotným `$` by dvě ceny na řádku schovaly komponentu mezi sebou.
 - **Odkazy v šabloně vedou podle cest souborů**, bez vlastní syntaxe. Cesta s `.mdx` je stránka, jiná je soubor ve složce, nad kterou pracují nástroje.
+- **Editor workflow je záložka vedle souborů, ne stránka.** Neuložené hlídá stejná otázka jako u souborů (`AppState::leave`), `cmd-s` a tečka fungují stejně. Zamítnuto: stránka (`View`), každý klik v postranním panelu by se musel ptát.
+- **Rozepsané workflow je JSON měněný na místě.** Pole, které okno nezná, tak zůstane. Zamítnuto: typ v Rustu, při uložení by se o neznámé přišlo. Co se zapsat nedá (nedopsaný JSON, dvě stejná jména kroků), zůstane jen v poli a uložení se do opravy odmítne.
+- **Formulář se tvoří ze schématu nastavení** a stejný je pro vstup běhu i zkoušku kroku. Víceřádkový text pozná podle `contentMediaType`. Zamítnuto: vlastní formulář pro každý brick, nový brick by potřeboval i okno.
+- **Kroky, ze kterých jde brát vstup, určuje engine** (`Backend::workflow_joints`), i s důvodem, proč to u ostatních nejde. Zamítnuto: porovnávat schémata v okně, byla by to druhá pravda.
+- **Brick kroku nejde změnit**, jen přidat jiný krok. Nastavení jednoho bricku druhému nic neříká a zmizelo by.
+- **Se startem jde do backendu nejvyšší cena, se kterou uživatel souhlasil** (`NewRun::max_cost_usd`). Když workflow mezitím může stát víc, běh nezačne.
+- **Konec běhu je vlastní událost** (`RunEnded`). Zamítnuto: porovnávat dva seznamy běhů, krátký běh by mezi nimi začal i skončil a o cizím workspace by se nevědělo. Oznámení dostane jen ten, kdo se na běh nedívá.
+- **Změny běhů se sbírají 200 ms a celý se čte jen otevřený běh.** Když něco běží, čte se jednou za sekundu, aby šel čas. Jinak žádný časovač není.
+- **Worktree, kde běží workflow, nejde odebrat**, dokud se běh nezastaví. Agent by přišel o složku uprostřed placené práce.
+- **`Verdict` a role agentů jsou pryč**, engine je nemá odkud vzít. Prompt v detailu agenta je ten, který Claude opravdu dostal.
+- **`mock_backend` kontroluje workflows stejným kódem jako engine** (`workflow::Checker`), jen stránky v kontextu agenta nehledá. Běhy si vymýšlí. Zamítnuto: vlastní zjednodušená kontrola, testy okna by zkoušely něco jiného než aplikace.

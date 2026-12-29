@@ -101,7 +101,7 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState) -> bool {
         return state.is_bottom_open && state.terminal.is_some();
     }
     if is(&Save) {
-        return state.active_file().is_some_and(|it| it.state.can_save());
+        return state.can_save();
     }
     if is(&RestartServers) {
         // They run only for the open files.

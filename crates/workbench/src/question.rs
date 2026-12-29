@@ -1,5 +1,5 @@
-//! The question before files with unsaved texts are closed, threads where Claude works and programs in
-//! terminals end, or a worktree is removed. A dialog of the kit and not of the system, which would hold the whole window up and no
+//! The question before files with unsaved texts are closed, threads where Claude works, programs in
+//! terminals and runs of workflows end, or a worktree is removed. A dialog of the kit and not of the system, which would hold the whole window up and no
 //! test could click in it.
 
 use app_state::{Answer, AppState, Question};
@@ -141,12 +141,28 @@ fn title(question: &Question) -> String {
 }
 
 fn stopped(question: &Question) -> String {
-    match (question.threads.len(), question.programs.as_slice()) {
-        (0, [program]) => format!("Stop {} and close?", program.name),
-        (0, programs) => format!("Stop {} programs and close?", programs.len()),
-        (1, []) => "Stop Claude and close?".to_string(),
-        (count, []) => format!("Stop Claude in {count} threads and close?"),
-        _ => "Stop Claude and the programs in terminals and close?".to_string(),
+    let of_claude = match question.threads.len() {
+        0 => None,
+        1 => Some("Claude".to_string()),
+        count => Some(format!("Claude in {count} threads")),
+    };
+    let programs = match question.programs.as_slice() {
+        [] => None,
+        [program] => Some(program.name.clone()),
+        programs => Some(format!("{} programs", programs.len())),
+    };
+    let runs = match question.runs.as_slice() {
+        [] => None,
+        [run] => Some(format!("the workflow {}", run.name)),
+        runs => Some(format!("{} workflows", runs.len())),
+    };
+    let parts: Vec<_> = [of_claude, programs, runs].into_iter().flatten().collect();
+    match parts.as_slice() {
+        [] => "Close?".to_string(),
+        [one] => format!("Stop {one} and close?"),
+        [parts @ .., last] => {
+            format!("Stop {} and {last}, and close?", parts.join(", "))
+        }
     }
 }
 
@@ -192,6 +208,14 @@ fn lines(question: &Question) -> Vec<String> {
         });
         let programs = question.programs.iter();
         lines.extend(named(programs.map(|it| format!("• {}", it.name))));
+    }
+    if !question.runs.is_empty() {
+        lines.push(
+            "These workflows stop. What they have cost is paid, and they cannot go on later:"
+                .to_string(),
+        );
+        let runs = question.runs.iter();
+        lines.extend(named(runs.map(|it| format!("• {}", it.name))));
     }
     lines
 }

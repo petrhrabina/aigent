@@ -8,13 +8,13 @@ use language::{Grammar, Language};
 use serde_json::Value;
 
 use crate::{
-    BackendError, BackendEvent, BrickInfo, ChatOption, ContextPage, Decision,
-    DocumentCopy, DocumentOrigin, DocumentText, ErrorKind, FileEdit, FileEntry,
-    GitStatus, NewTerminal, OpenedDocument, OpenedTerminal, Page, PageContent,
-    PageScope, Patch, Profile, ProfileId, Project, ProjectId, Result, Run, RunId,
-    SearchId, SearchQuery, TaskInfo, Thread, ThreadDetail, ThreadId, Trial,
-    Workflow, WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree,
-    WorktreeId, WorktreeLoss,
+    BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption, ContextPage,
+    Decision, DocumentCopy, DocumentOrigin, DocumentText, ErrorKind, FileEdit,
+    FileEntry, GitStatus, Joint, NewTerminal, OpenedDocument, OpenedTerminal, Page,
+    PageContent, PageScope, Patch, Profile, ProfileId, Project, ProjectId, Result,
+    Run, RunId, SchemaInfo, SearchId, SearchQuery, TaskInfo, Thread, ThreadDetail,
+    ThreadId, Trial, Workflow, WorkflowId, WorkflowProblem, Workspace, WorkspaceId,
+    Worktree, WorktreeId, WorktreeLoss,
 };
 
 /// A list and what failed while it was read. So one folder that cannot be read does not hide the
@@ -75,6 +75,8 @@ pub struct NewRun {
     pub worktree: Option<WorktreeId>,
     /// What the workflow is given at the start, when it takes something.
     pub input: Option<Value>,
+    /// The most that the user has agreed to pay. When the workflow can cost more by now, it is refused.
+    pub max_cost_usd: f64,
 }
 
 /// A part of what the window can do, by the calls it needs. A backend need not have all of them, see
@@ -256,6 +258,10 @@ pub trait Backend: Send + Sync {
     fn bricks(&self) -> Result<Vec<BrickInfo>> {
         Err(BackendError::not_offered("bricks of workflows"))
     }
+    /// The schemas that a workflow can name, by their names.
+    fn schemas(&self) -> Result<Vec<SchemaInfo>> {
+        Err(BackendError::not_offered("schemas of workflows"))
+    }
     /// The workflow as JSON, the way it is written: `docs/workflows.md`.
     fn workflow_definition(&self, _workflow: &WorkflowId) -> Result<Value> {
         Err(BackendError::not_offered("definition of a workflow"))
@@ -268,6 +274,11 @@ pub trait Backend: Send + Sync {
         _definition: &Value,
     ) -> Result<Vec<WorkflowProblem>> {
         Err(BackendError::not_offered("check a workflow"))
+    }
+    /// For each step, which of the others it can take its input from besides those it takes from already.
+    /// Empty for a definition that cannot be read.
+    fn workflow_joints(&self, _definition: &Value) -> Result<Vec<Joint>> {
+        Err(BackendError::not_offered("joints of a workflow"))
     }
     /// Keeps a workflow, a new one or in place of `workflow`. One that cannot run is refused.
     fn save_workflow(
@@ -300,6 +311,11 @@ pub trait Backend: Send + Sync {
     fn runs(&self, workspace: &WorkspaceId) -> Result<Listing<Run>>;
     /// One run with all that is known of it: the outputs, the tokens and the tools.
     fn run(&self, run: &RunId) -> Result<Run>;
+    /// The runs that go on now, of all workspaces. It does not wait, so it can be asked before the window
+    /// closes.
+    fn busy_runs(&self) -> Vec<BusyRun> {
+        Vec::new()
+    }
     fn start_run(&self, run: &NewRun) -> Result<RunId>;
     /// It does not wait for the end.
     fn stop_run(&self, run: &RunId) -> Result<()>;

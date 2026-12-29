@@ -100,6 +100,7 @@ impl AppState {
         self.data.files.clear();
         self.data.diffs.clear();
         self.data.edits.clear();
+        self.data.workflow_drafts.clear();
         self.data.tab = None;
     }
 
@@ -186,7 +187,10 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.data.tab = Some(index);
-        if let Some(tab) = self.data.tabs.get(index).cloned() {
+        let tab = self.data.tabs.get(index).cloned();
+        // A draft is gone with its tab, so nobody can come back to it.
+        let is_kept = |tab: &EditorTab| !matches!(tab.kind, TabKind::Workflow(_));
+        if let Some(tab) = tab.filter(is_kept) {
             self.data.recent_tabs.retain(|it| *it != tab);
             self.data.recent_tabs.insert(0, tab);
             self.data.recent_tabs.truncate(RECENT_LIMIT);
@@ -238,6 +242,9 @@ impl AppState {
         self.data.diffs.remove(tab);
         if let TabKind::Edit(number) = tab.kind {
             self.data.edits.remove(&number);
+        }
+        if let TabKind::Workflow(number) = tab.kind {
+            self.data.workflow_drafts.remove(&number);
         }
         let Some(selected) = self.data.tab else {
             // The tab of the page is selected, and it stays so.
@@ -341,7 +348,7 @@ impl AppState {
         match self.data.view.clone() {
             View::Page { .. } => self.reload(Slot::Page, cx),
             View::Workflow(workflow) => {
-                self.show_workflow(workflow);
+                self.show_workflow(workflow, cx);
                 self.changed(cx);
             }
             View::Overview | View::Project | View::Problems => {}

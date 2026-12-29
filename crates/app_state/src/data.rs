@@ -6,11 +6,12 @@ use std::sync::Arc;
 
 use document::{Document, DocumentState};
 use domain::{
-    BackendError, Change, ContextPage, Feature, FileEdit, FileMatches, GitStatus,
-    PageContent, PageScope, Patch, Place, Profile, Project, ProjectId, Run, RunId,
-    SearchId, SearchQuery, ServerWork, State, Symbol, TaskInfo, TerminalId, Thread,
-    ThreadDetail, ThreadId, ThreadStatus, Utf16Position, Workflow, WorkflowId,
-    Workspace, WorkspaceId, Worktree, WorktreeId, WorktreeLoss, main_thread, place,
+    BackendError, BrickInfo, BusyRun, Change, ContextPage, Feature, FileEdit,
+    FileMatches, GitStatus, PageContent, PageScope, Patch, Place, Profile, Project,
+    ProjectId, Run, RunId, SchemaInfo, SearchId, SearchQuery, ServerWork, State,
+    Symbol, TaskInfo, TerminalId, Thread, ThreadDetail, ThreadId, ThreadStatus,
+    Utf16Position, Workflow, WorkflowId, Workspace, WorkspaceId, Worktree,
+    WorktreeId, WorktreeLoss, main_thread, place,
 };
 use futures::channel::oneshot;
 use gpui_kit::{Entity, Subscription, Task};
@@ -19,77 +20,11 @@ use serde_json::{Value, json};
 use terminal::Terminal;
 
 use crate::code_data::{CodeProblems, Places, SymbolsOf};
+use crate::definition::WorkflowDraft;
+pub use crate::loadable::Loadable;
 
 /// How many last used threads have a tab. Each one costs time in every frame.
 const TABS: usize = 20;
-
-/// Data that are loaded in the background. TS: `{ status: "loading" } | { status: "ready", value: T
-/// } | { status: "failed", error }`.
-#[derive(Clone, Debug, Default)]
-pub enum Loadable<T> {
-    #[default]
-    Loading,
-    Ready(T),
-    Failed(BackendError),
-}
-
-impl<T> Loadable<T> {
-    pub fn ready(&self) -> Option<&T> {
-        match self {
-            Self::Ready(value) => Some(value),
-            _ => None,
-        }
-    }
-
-    pub fn error(&self) -> Option<&BackendError> {
-        match self {
-            Self::Failed(error) => Some(error),
-            _ => None,
-        }
-    }
-}
-
-impl<T: Clone> Loadable<Vec<T>> {
-    /// Only the items that meet the condition.
-    pub fn filtered(&self, is_kept: impl Fn(&T) -> bool) -> Self {
-        match self {
-            Self::Loading => Self::Loading,
-            Self::Failed(error) => Self::Failed(error.clone()),
-            Self::Ready(items) => {
-                Self::Ready(items.iter().filter(|it| is_kept(it)).cloned().collect())
-            }
-        }
-    }
-}
-
-impl<T> Loadable<Vec<T>> {
-    /// The loaded items, or nothing. A failure has to be shown on its own.
-    pub fn items(&self) -> &[T] {
-        self.ready().map_or(&[], Vec::as_slice)
-    }
-
-    fn summary(&self) -> Value {
-        match self {
-            Self::Loading => json!("loading"),
-            Self::Ready(items) => json!(items.len()),
-            Self::Failed(error) => {
-                json!({ "failed": error.message, "causes": error.causes() })
-            }
-        }
-    }
-}
-
-impl<T> Loadable<T> {
-    fn status(&self) -> Value {
-        match self {
-            Self::Loading => json!("loading"),
-            Self::Ready(_) => json!("ready"),
-            Self::Failed(error) => {
-                json!({ "failed": error.message, "causes": error.causes() })
-            }
-        }
-    }
-}
 
 /// What the tab of the page in the center shows. Files and diffs have tabs next to it, a thread is
 /// in the panel on the right.
@@ -150,6 +85,8 @@ pub enum TabKind {
     /// What Claude has changed in a file by one call or one turn. It does not change any more, so it stays
     /// after a commit and after later edits. The number is only of this run of the application.
     Edit(u32),
+    /// The editor of a workflow. The number is that of its draft.
+    Workflow(u32),
 }
 
 impl TabKind {
@@ -173,6 +110,7 @@ impl EditorTab {
     /// The path of the diff of all changes.
     pub const ALL: &'static str = "";
 
+    /// The name of the file. A workflow has its own, see [`Data::tab_name`].
     pub fn name(&self) -> &str {
         match (self.kind, self.path.as_str()) {
             (TabKind::Diff, Self::ALL) => "All Changes",
@@ -253,6 +191,8 @@ pub struct Question {
     pub threads: Vec<Thread>,
     /// What runs in the terminals and would end.
     pub programs: Vec<RunningProgram>,
+    /// The runs of workflows that would end, and cannot go on later.
+    pub runs: Vec<BusyRun>,
     /// The worktree that is to be removed, and what would be lost with it. It is asked about always.
     pub worktree: Option<(Worktree, WorktreeLoss)>,
     pub(crate) leaving: Leaving,
@@ -403,6 +343,12 @@ pub struct Data {
     pub threads: Loadable<Vec<Thread>>,
     pub workflows: Loadable<Vec<Arc<Workflow>>>,
     pub runs: Loadable<Vec<Run>>,
+    /// What steps are made of. Loaded with the first editor of a workflow.
+    pub bricks: Loadable<Vec<BrickInfo>>,
+    /// The schemas that a step can name.
+    pub schemas: Loadable<Vec<SchemaInfo>>,
+    /// The workflows in the editor, by the numbers of their tabs.
+    pub(crate) workflow_drafts: BTreeMap<u32, WorkflowDraft>,
 
     /// The selected workspace. `None` until they are loaded or when there is none.
     pub workspace: Option<Workspace>,
@@ -502,6 +448,8 @@ pub struct Data {
     pub run_worktree: Option<WorktreeId>,
     /// The run that is open on the page of the workflow.
     pub run: Option<RunId>,
+    /// All that is known of it, the list has less.
+    pub whole_run: Loadable<Run>,
 }
 
 impl Data {
@@ -518,7 +466,10 @@ impl Data {
             },
             View::Workflow(id) => self
                 .find_workflow(id)
-                .map_or_else(|| "Workflow".into(), |workflow| workflow.name.clone()),
+                .map(|it| it.name.clone())
+                // One that was removed is known only by its runs.
+                .or_else(|| self.shown_run().map(|it| it.workflow.name.clone()))
+                .unwrap_or_else(|| "Workflow".into()),
             View::Problems => "Problems".into(),
         }
     }
@@ -548,6 +499,42 @@ impl Data {
 
     pub fn active_tab(&self) -> Option<&EditorTab> {
         self.tabs.get(self.tab?)
+    }
+
+    /// The name on the tab.
+    pub fn tab_name(&self, tab: &EditorTab) -> String {
+        match tab.kind {
+            TabKind::Workflow(number) => {
+                let draft = self.workflow_drafts.get(&number);
+                draft.map_or("Workflow", |it| it.name()).to_string()
+            }
+            _ => tab.name().to_string(),
+        }
+    }
+
+    /// The workflow in the editor that is selected, with the number of its draft.
+    pub fn active_draft(&self) -> Option<(u32, &WorkflowDraft)> {
+        match self.active_tab()?.kind {
+            TabKind::Workflow(number) => self.draft(number).map(|it| (number, it)),
+            _ => None,
+        }
+    }
+
+    pub fn draft(&self, number: u32) -> Option<&WorkflowDraft> {
+        self.workflow_drafts.get(&number)
+    }
+
+    /// Whether the selected tab has something to save.
+    pub fn can_save(&self) -> bool {
+        let draft = self.active_draft();
+        self.active_file().is_some_and(|it| it.state.can_save())
+            || draft.is_some_and(|(_, it)| it.is_unsaved() && !it.is_saving)
+    }
+
+    /// The schema of the name.
+    pub fn find_schema(&self, name: &str) -> Option<&Value> {
+        let mut schemas = self.schemas.items().iter();
+        schemas.find(|it| it.name == name).map(|it| &it.schema)
     }
 
     /// The document of the selected tab. `None` for a tab of another kind.
@@ -611,6 +598,7 @@ impl Data {
 
     pub fn has_unsaved_files(&self) -> bool {
         self.files.values().any(|it| it.state.is_unsaved)
+            || self.workflow_drafts.values().any(WorkflowDraft::is_unsaved)
     }
 
     pub fn find_terminal(&self, id: &TerminalId) -> Option<&OpenTerminal> {
@@ -648,6 +636,13 @@ impl Data {
 
     pub fn find_run(&self, id: &RunId) -> Option<&Run> {
         self.runs.items().iter().find(|it| it.id == *id)
+    }
+
+    /// The run that is open, whole once it is read.
+    pub fn shown_run(&self) -> Option<&Run> {
+        let id = self.run.as_ref()?;
+        let whole = self.whole_run.ready().filter(|it| it.id == *id);
+        whole.or_else(|| self.find_run(id))
     }
 
     pub fn worktrees_of(&self, project: &ProjectId) -> Vec<&Worktree> {
@@ -823,6 +818,9 @@ impl Data {
             "places": self.places.count,
             "formats_on_save": self.formats_on_save,
             "history": [self.back.len(), self.forward.len()],
+            "workflow_drafts": self.workflow_drafts.values()
+                .map(|it| format!("{:?}, unsaved: {}", it.workflow, it.is_unsaved()))
+                .collect::<Vec<_>>(),
             "run": self.run.as_ref().map(RunId::as_str),
             "run_project": self.run_project.as_ref().map(ProjectId::as_str),
             "run_worktree": self.run_worktree.as_ref().map(WorktreeId::as_str),
@@ -844,6 +842,7 @@ impl Data {
                 "file": self.active_file().map(|it| it.document.status()),
                 "diff": self.active_diff().map(Loadable::status),
                 "context": self.context.status(),
+                "run": self.whole_run.status(),
             },
         })
     }

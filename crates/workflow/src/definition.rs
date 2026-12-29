@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::agent::{self, AGENT};
+
 /// In `from`, the input of the run itself.
 pub(crate) const RUN: &str = "run";
 
@@ -56,6 +58,14 @@ fn nothing() -> Value {
 }
 
 impl Step {
+    /// The most it may cost in one run.
+    pub fn max_cost_usd(&self) -> f64 {
+        match self.brick.as_str() {
+            AGENT => agent::limit_of(&self.settings),
+            _ => 0.0,
+        }
+    }
+
     /// The other steps it waits for.
     pub fn needs(&self) -> impl Iterator<Item = &str> {
         self.from.iter().map(String::as_str).filter(|it| *it != RUN)
@@ -63,6 +73,20 @@ impl Step {
 }
 
 impl Definition {
+    /// The most that a run can cost, each step is carried out at most once.
+    pub(crate) fn max_cost_usd(&self) -> f64 {
+        self.steps.iter().map(Step::max_cost_usd).sum()
+    }
+
+    /// The schema of what the step gives, or of what the run is given.
+    pub(crate) fn output_of(&self, id: &str) -> Option<&String> {
+        if id == RUN {
+            return self.input.as_ref();
+        }
+        let step = self.steps.iter().find(|it| it.id == id);
+        step.map(|it| &it.output)
+    }
+
     /// Puts each step after those it waits for, otherwise they keep their order. What is left over are
     /// the steps in a cycle and those that wait for them. A step that is not there counts as done.
     pub(crate) fn sort(&mut self) -> Vec<String> {

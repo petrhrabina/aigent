@@ -471,6 +471,7 @@ fn a_run_works_in_the_worktree_of_its_project() {
             project: project.clone(),
             worktree: worktree.map(|it| it.id.clone()),
             input: None,
+            max_cost_usd: 0.0,
         })
     };
     let refused =

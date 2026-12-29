@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use app_state::{
     AppState, CloseWindow, Notice, NoticeLevel, Panel, PanelSizes, Question,
-    SymbolsOf, ThrowAway, update,
+    StartAsked, SymbolsOf, ThrowAway, update,
 };
 use diff_view::DiffView;
 use domain::{Feature, ThreadId, WorkspaceId};
@@ -43,7 +43,7 @@ use terminal_view::{
     SplitTerminalRight, TerminalPanels,
 };
 use thread_view::ThreadView;
-use workflow_view::WorkflowView;
+use workflow_view::{WorkflowEditor, WorkflowView};
 
 use actions::*;
 use editor::{GoToLine, GoToProjectSymbol, GoToSymbol};
@@ -86,6 +86,7 @@ pub struct Workbench {
     page: page::OpenPage,
     thread: Entity<ThreadView>,
     workflow: Entity<WorkflowView>,
+    workflow_editor: Entity<WorkflowEditor>,
     file: Entity<FileView>,
     diff: Entity<DiffView>,
     terminals: Entity<TerminalPanels>,
@@ -140,6 +141,14 @@ impl Workbench {
             window.push_notification(notification(notice), cx);
         })
         .detach();
+        cx.subscribe_in(
+            &state,
+            window,
+            |_, state, asked: &StartAsked, window, cx| {
+                workflow_view::open_start(state.clone(), &asked.0, window, cx);
+            },
+        )
+        .detach();
         cx.observe_window_bounds(window, |this, window, cx| {
             let place = place::place_of(window, cx);
             this.state
@@ -162,6 +171,8 @@ impl Workbench {
             page: page::OpenPage::default(),
             thread: cx.new(|cx| ThreadView::new(state.clone(), window, cx)),
             workflow: cx.new(|cx| WorkflowView::new(state.clone(), cx)),
+            workflow_editor: cx
+                .new(|cx| WorkflowEditor::new(state.clone(), window, cx)),
             file,
             diff: cx.new(|cx| DiffView::new(state.clone(), cx)),
             terminals: cx.new(|cx| TerminalPanels::new(state.clone(), window, cx)),

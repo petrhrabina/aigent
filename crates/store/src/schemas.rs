@@ -7,7 +7,7 @@ use std::{
     sync::Arc,
 };
 
-use domain::{BackendError, Listing, Result};
+use domain::{BackendError, Listing, Result, SchemaInfo};
 use rusqlite::Connection;
 use serde_json::Value;
 
@@ -147,6 +147,16 @@ impl Store {
     /// The JSON Schema of a kind, `None` when there is none that can be used.
     pub fn schema(&self, kind: &str) -> Option<Value> {
         self.schemas().get(kind).map(|it| it.value().clone())
+    }
+
+    /// All that can be used, by their names.
+    pub fn known_schemas(&self) -> Vec<SchemaInfo> {
+        let schemas = self.schemas().lock();
+        let schemas = schemas.iter().map(|(name, schema)| SchemaInfo {
+            name: name.clone(),
+            schema: schema.value().clone(),
+        });
+        schemas.collect()
     }
 
     /// Makes the kinds of records those of the files `<kind>.json` in `folder`, from now on. A problem

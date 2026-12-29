@@ -106,134 +106,144 @@ struct Pick {
     all: bool,
 }
 
-impl Brick for Fetch {
-    fn info(&self) -> BrickInfo {
-        BrickInfo {
-            name: "fetch".to_string(),
-            description: "Asks a server and takes parts of its answer".to_string(),
-            is_paid: false,
-            settings: json!({
-                "type": "object",
-                "properties": {
-                    "url": {
-                        "type": "string",
-                        "minLength": 1,
-                        "description": "{{name}} is a property of the input"
-                    },
-                    "method": {
-                        "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"],
-                        "default": get()
-                    },
-                    "headers": {
-                        "type": "object",
-                        "description": "A secret is in a variable of the environment",
-                        "additionalProperties": {
-                            "anyOf": [
-                                { "type": "string" },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "variable": { "type": "string", "minLength": 1 },
-                                        "prefix": { "type": "string" }
-                                    },
-                                    "required": ["variable"],
-                                    "additionalProperties": false
-                                }
-                            ]
-                        }
-                    },
-                    "body": {
-                        "description": "Any JSON, {{name}} in its texts is a property of the input"
-                    },
-                    "seconds": {
-                        "type": "integer", "minimum": 1, "maximum": 300, "default": seconds()
-                    },
-                    "max_bytes": {
-                        "type": "integer", "minimum": 1, "maximum": 20 * 1024 * 1024,
-                        "default": max_bytes()
-                    },
-                    "pick": {
-                        "type": "object",
-                        "description": "Properties of the output and where they are in the answer. \
-                                        Without it the whole answer is the output",
-                        "additionalProperties": {
-                            "type": "object",
-                            "properties": {
-                                "path": { "type": "string", "description": "JSONPath, $.author.name" },
-                                "regex": {
-                                    "type": "string",
-                                    "description": "Its first group, or all of it"
+/// Its name and the schema of its settings.
+pub(crate) fn info() -> BrickInfo {
+    BrickInfo {
+        name: "fetch".to_string(),
+        description: "Asks a server and takes parts of its answer".to_string(),
+        is_paid: false,
+        settings: json!({
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "{{name}} is a property of the input"
+                },
+                "method": {
+                    "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"],
+                    "default": get()
+                },
+                "headers": {
+                    "type": "object",
+                    "description": "A secret is in a variable of the environment",
+                    "additionalProperties": {
+                        "anyOf": [
+                            { "type": "string" },
+                            {
+                                "type": "object",
+                                "properties": {
+                                    "variable": { "type": "string", "minLength": 1 },
+                                    "prefix": { "type": "string" }
                                 },
-                                "all": {
-                                    "type": "boolean", "default": false,
-                                    "description": "A list of all that is found, not only the first"
-                                }
-                            },
-                            "oneOf": [{ "required": ["path"] }, { "required": ["regex"] }],
-                            "additionalProperties": false
-                        }
+                                "required": ["variable"],
+                                "additionalProperties": false
+                            }
+                        ]
                     }
                 },
-                "required": ["url"],
-                "additionalProperties": false
-            }),
+                "body": {
+                    "description": "Any JSON, {{name}} in its texts is a property of the input"
+                },
+                "seconds": {
+                    "type": "integer", "minimum": 1, "maximum": 300, "default": seconds()
+                },
+                "max_bytes": {
+                    "type": "integer", "minimum": 1, "maximum": 20 * 1024 * 1024,
+                    "default": max_bytes()
+                },
+                "pick": {
+                    "type": "object",
+                    "description": "Properties of the output and where they are in the answer. \
+                                    Without it the whole answer is the output",
+                    "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                            "path": { "type": "string", "description": "JSONPath, $.author.name" },
+                            "regex": {
+                                "type": "string",
+                                "description": "Its first group, or all of it"
+                            },
+                            "all": {
+                                "type": "boolean", "default": false,
+                                "description": "A list of all that is found, not only the first"
+                            }
+                        },
+                        "oneOf": [{ "required": ["path"] }, { "required": ["regex"] }],
+                        "additionalProperties": false
+                    }
+                }
+            },
+            "required": ["url"],
+            "additionalProperties": false
+        }),
+    }
+}
+
+/// What the schema of the settings cannot say.
+pub(crate) fn check(plan: &Plan) -> Vec<Wrong> {
+    let settings: Settings = match read(plan.settings) {
+        Ok(settings) => settings,
+        Err(reason) => return vec![(String::new(), reason)],
+    };
+    let mut wrong = Vec::new();
+    if let Err(reason) = address(&settings.url) {
+        wrong.push(("url".to_string(), reason));
+    }
+    let mut names = names_in(&settings.url, "url");
+    if let Some(body) = &settings.body {
+        names_in_json(body, "body", &mut names);
+    }
+    for (place, name) in names {
+        let reason = match plan.input {
+            Some(input) if input.requires(&name) => continue,
+            Some(input) if input.has(&name) => {
+                format!("{name} can be missing in {}", input.name)
+            }
+            Some(input) => format!("{name} is not in {}", input.name),
+            None => format!("the step has no input to take {name} from"),
+        };
+        wrong.push((place, reason));
+    }
+    for (name, header) in &settings.headers {
+        let small = name.to_ascii_lowercase();
+        let is_secret = SECRET_NAMES.iter().any(|it| small.contains(it));
+        if is_secret && matches!(header, Header::Plain(_)) {
+            wrong.push((
+                format!("headers/{name}"),
+                "it is a secret, so name a variable of the environment that has it: \
+                 { \"variable\": \"NAME\" }"
+                    .to_string(),
+            ));
         }
+    }
+    let Some(picks) = &settings.pick else {
+        return wrong;
+    };
+    for (name, pick) in picks {
+        let place = format!("pick/{name}");
+        if !plan.output.has(name) {
+            let reason = format!("{name} is not in {}", plan.output.name);
+            wrong.push((place.clone(), reason));
+        }
+        if let Err(reason) = Finder::new(pick) {
+            wrong.push((place, reason));
+        }
+    }
+    for name in plan.output.required().filter(|it| !picks.contains_key(*it)) {
+        let reason = format!("{} requires {name}", plan.output.name);
+        wrong.push(("pick".to_string(), reason));
+    }
+    wrong
+}
+
+impl Brick for Fetch {
+    fn info(&self) -> BrickInfo {
+        info()
     }
 
     fn check(&self, plan: &Plan) -> Vec<Wrong> {
-        let settings: Settings = match read(plan.settings) {
-            Ok(settings) => settings,
-            Err(reason) => return vec![(String::new(), reason)],
-        };
-        let mut wrong = Vec::new();
-        if let Err(reason) = address(&settings.url) {
-            wrong.push(("url".to_string(), reason));
-        }
-        let mut names = names_in(&settings.url, "url");
-        if let Some(body) = &settings.body {
-            names_in_json(body, "body", &mut names);
-        }
-        for (place, name) in names {
-            let reason = match plan.input {
-                Some(input) if input.requires(&name) => continue,
-                Some(input) if input.has(&name) => {
-                    format!("{name} can be missing in {}", input.name)
-                }
-                Some(input) => format!("{name} is not in {}", input.name),
-                None => format!("the step has no input to take {name} from"),
-            };
-            wrong.push((place, reason));
-        }
-        for (name, header) in &settings.headers {
-            let small = name.to_ascii_lowercase();
-            let is_secret = SECRET_NAMES.iter().any(|it| small.contains(it));
-            if is_secret && matches!(header, Header::Plain(_)) {
-                wrong.push((
-                    format!("headers/{name}"),
-                    "it is a secret, so name a variable of the environment that has it: \
-                     { \"variable\": \"NAME\" }"
-                        .to_string(),
-                ));
-            }
-        }
-        let Some(picks) = &settings.pick else {
-            return wrong;
-        };
-        for (name, pick) in picks {
-            let place = format!("pick/{name}");
-            if !plan.output.has(name) {
-                let reason = format!("{name} is not in {}", plan.output.name);
-                wrong.push((place.clone(), reason));
-            }
-            if let Err(reason) = Finder::new(pick) {
-                wrong.push((place, reason));
-            }
-        }
-        for name in plan.output.required().filter(|it| !picks.contains_key(*it)) {
-            let reason = format!("{} requires {name}", plan.output.name);
-            wrong.push(("pick".to_string(), reason));
-        }
-        wrong
+        check(plan)
     }
 
     fn run(&self, plan: &Plan, work: &Work) -> Result<Value, String> {

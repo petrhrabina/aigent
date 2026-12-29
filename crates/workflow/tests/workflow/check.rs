@@ -139,7 +139,7 @@ fn each_mistake_is_told_with_its_step_and_field() {
         (
             "/steps/1/settings",
             json!({ "model": "haiku" }),
-            "analysis settings: \"instructions\" is a required property",
+            "analysis settings/instructions: \"instructions\" is a required property",
         ),
         (
             "/steps/1/settings/effort",
@@ -301,4 +301,68 @@ fn the_input_of_a_run_is_checked_before_it_begins() {
     let error = world.start_with(&engine, &workflow, input).unwrap_err();
     assert!(error.message.contains("takes no input"), "{error}");
     assert_eq!(world.store.runs(&world.owner.workspace).unwrap(), []);
+}
+
+#[test]
+fn only_steps_that_can_give_something_are_offered() {
+    let world = world();
+    let engine = world.open();
+    let mut definition = definition();
+    let more = json!({ "id": "other", "brick": "fetch", "output": "titled",
+        "settings": { "url": "https://example.com" } });
+    definition["steps"].as_array_mut().unwrap().push(more);
+    engine.check(&definition, &world.owner).unwrap();
+    let said = |definition: &Value, step: &str| -> Vec<String> {
+        let joints = engine.joints(definition).into_iter();
+        let of_step = joints.filter(|it| it.step == step);
+        of_step
+            .map(|it| {
+                let problem = it.problem.unwrap_or_else(|| "fits".to_string());
+                format!("{}: {problem}", it.from)
+            })
+            .collect()
+    };
+    // What it takes already is no reason against itself.
+    assert_eq!(
+        said(&definition, "analysis"),
+        [
+            "run: id has nothing of what titled takes",
+            "ticket: fits",
+            "other: title comes from ticket already",
+        ]
+    );
+    assert_eq!(
+        said(&definition, "ticket")[1],
+        "analysis: analysis waits for this step"
+    );
+    // One that takes nothing can wait for anybody.
+    let waiting = said(&definition, "other");
+    assert!(waiting.iter().all(|it| it.ends_with(": fits")));
+    definition["steps"][1]["input"] = json!("numbered");
+    let found = said(&definition, "analysis");
+    assert_eq!(
+        found[1],
+        "ticket: title: it is string, and integer is wanted"
+    );
+    definition["input"] = Value::Null;
+    let found = said(&definition, "ticket");
+    assert_eq!(found[0], "run: the workflow has no input");
+    assert!(engine.joints(&json!({ "steps": 5 })).is_empty());
+}
+
+#[test]
+fn a_run_that_costs_more_than_was_agreed_does_not_begin() {
+    let world = world();
+    let engine = world.open();
+    let agent = |id: &str| {
+        json!({ "id": id, "brick": "agent", "output": "titled",
+            "settings": { "instructions": "a", "model": "haiku", "max_cost_usd": 5.5 } })
+    };
+    let definition = json!({ "name": "Test", "steps": [agent("a"), agent("b")] });
+    let workflow = world.save(&engine, &definition);
+    // The tests agree to ten dollars.
+    let error = world.start_with(&engine, &workflow, None).unwrap_err();
+    assert!(error.message.contains("can cost 11.00 USD"), "{error}");
+    assert_eq!(world.store.runs(&world.owner.workspace).unwrap(), []);
+    assert_eq!(engine.busy(), []);
 }

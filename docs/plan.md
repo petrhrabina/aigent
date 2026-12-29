@@ -958,9 +958,16 @@ náhodné testy se 100 tisíci vstupy).
 - výstup běhu se objeví na stránce ze šablony,
 - ručně (na pokyn): workflow se skutečným Claudem.
 
-**Stav: kroky 1 až 7 hotové 29. 12. 2026.** Větev `rewrite/workflow-engine`. Jak se workflow píše, je
-ve [workflows.md](workflows.md), rozhodnutí na konci [decisions.md](decisions.md). Zbývá okno
-(kroky 8 a 9) a ruční zkouška se skutečným Claudem.
+**Stav: hotovo 29. 12. 2026**, kromě ruční zkoušky se skutečným Claudem, tu pustí uživatel. Větve
+`rewrite/run-schema`, `rewrite/workflow-engine` a `rewrite/workflow-ui`. Jak se workflow skládá, je ve
+[workflows.md](workflows.md), rozhodnutí v [decisions.md](decisions.md).
+
+- **Ověřeno testem:** běh dvou kroků, nekompatibilní spojení, chyba kroku, zastavení, přerušený běh po
+  startu, omezení agenta na jeho složku, a v okně složení `fetch` a `agent` v editoru, běh s náhradou
+  Clauda a jeho záznam na otevřené stránce. Běh dražší, než s čím uživatel souhlasil, engine odmítne.
+- **Neověřeno:** skutečný model a skutečné ceny.
+- **Omezení:** Claude hlídá strop ceny mezi tahy, takže ho poslední tah může přesáhnout. Zastavený ani
+  přerušený běh nejde dokončit.
 
 ### Fáze 11: nastavení, klávesy, motivy
 

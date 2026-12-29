@@ -22,6 +22,8 @@ mod stand_in;
 mod terminals;
 #[path = "ui/transcript.rs"]
 mod transcript;
+#[path = "ui/workflows.rs"]
+mod workflows;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -410,13 +412,20 @@ fn workflow_is_started_and_stopped_by_its_buttons(cx: &mut TestAppContext) {
         state.open_project(research, cx);
         state.open_workflow(WorkflowId::new("statics"), cx);
     });
-    test.click("start-run", cx);
-    assert!(test.read(cx, |state| state.running_run().is_some()));
+    let start = |cx: &mut TestAppContext| {
+        test.click("start-run", cx);
+        assert!(test.read(cx, |state| state.running_run().is_none()));
+        test.click("confirm-start", cx);
+        // The dialog has gone with the start.
+        assert_eq!(test.count("confirm-start", cx), 0);
+        assert!(test.read(cx, |state| state.running_run().is_some()));
+    };
+    start(cx);
     test.click("stop-run", cx);
     assert!(test.read(cx, |state| state.running_run().is_none()));
     test.click("archive-run", cx);
-    test.click("start-run", cx);
-    assert!(test.read(cx, |state| state.running_run().is_some()));
+    assert!(test.read(cx, |state| state.run.is_none()));
+    start(cx);
     test.capture.expect_errors(&[]);
 }
 

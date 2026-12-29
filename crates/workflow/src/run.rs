@@ -158,6 +158,7 @@ impl Running {
         drop(self.lock);
         self.shared.forget(&self.id);
         self.shared.tell(&self.owner.workspace, &self.id);
+        (self.shared.ended)(&self.owner.workspace, &self.id);
     }
 
     /// Whether it is on the disk.

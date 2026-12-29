@@ -63,6 +63,7 @@ impl AppState {
         self.data.runs = Loadable::Loading;
         self.data.project = None;
         self.data.run = None;
+        self.data.whole_run = Loadable::Loading;
         self.data.run_project = None;
         self.data.run_worktree = None;
         self.set_view(View::Overview);
@@ -185,7 +186,7 @@ impl AppState {
     }
 
     /// Takes the workspace out of the list. Its folder and its threads stay on the disk, so only unsaved
-    /// files and the threads where Claude works are asked about.
+    /// files, the threads where Claude works and the runs of workflows are asked about.
     pub fn remove_workspace(
         &mut self,
         workspace: WorkspaceId,

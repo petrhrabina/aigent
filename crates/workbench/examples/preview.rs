@@ -206,7 +206,99 @@ const PAGES: &[(&str, usize, Prepare)] = &[
         let run = state.runs.items()[0].id.clone();
         state.open_run(run, cx);
     }),
+    // `show_workflow` saves the workflow of these and clicks in them.
+    ("workflow-editor-new", 0, |state, cx| state.new_workflow(cx)),
+    ("workflow-editor-agent", 0, |_, _| {}),
+    ("workflow-editor-fetch", 0, |_, _| {}),
+    ("workflow-start", 0, |_, _| {}),
+    ("workflow-running", 0, |_, _| {}),
+    ("workflow-step", 0, |_, _| {}),
+    ("workflow-question", 0, |_, _| {}),
 ];
+
+/// Saves a workflow of two steps and shows it as the name says.
+fn show_workflow(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    state: &Entity<AppState>,
+    backend: &MockBackend,
+    name: &str,
+) {
+    cx.run_until_parked();
+    let act = |cx: &mut HeadlessAppContext,
+               act: &dyn Fn(&mut AppState, &mut Context<AppState>)| {
+        cx.update(|cx| state.update(cx, |state, cx| act(state, cx)));
+        cx.run_until_parked();
+        // The pause before the check.
+        cx.advance_clock(Duration::from_millis(500));
+        cx.run_until_parked();
+    };
+    let click = |cx: &mut HeadlessAppContext, id: ElementId| {
+        cx.update_window(window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.click(id, cx);
+        })
+        .expect("the window is still open");
+        cx.run_until_parked();
+    };
+    let workspace = cx.update(|cx| state.read(cx).workspace.clone());
+    let workspace = workspace.expect("a workspace is selected").id;
+    let definition = json!({ "name": "Issue review", "input": "issue_ref",
+        "description": "Finds what is not clear in an issue", "steps": [
+        { "id": "issue", "brick": "fetch", "from": ["run"], "input": "issue_ref",
+            "output": "issue", "description": "Loads the issue", "settings": {
+                "url": "https://gitlab.example.com/api/v4/projects/1/issues/{{number}}",
+                "headers": { "PRIVATE-TOKEN": { "variable": "GITLAB_TOKEN" } },
+                "pick": { "title": { "path": "$.title" }, "text": { "path": "$.description" },
+                    "labels": { "path": "$.labels[*]", "all": true } } } },
+        { "id": "analysis", "brick": "agent", "from": ["issue"], "input": "issue",
+            "output": "findings", "record": { "key": "title" }, "settings": {
+                "instructions": "Find the places by which nobody could begin to work.",
+                "context": [{ "page": "rules.mdx", "section": "writing" }],
+                "model": "sonnet", "effort": "medium", "max_cost_usd": 0.5 } }
+    ] });
+    let id = backend
+        .save_workflow(&workspace, None, None, &definition)
+        .expect("the workflow is right");
+    act(cx, &|state, cx| {
+        state.reload(app_state::Slot::Workflows, cx)
+    });
+    match name {
+        "workflow-editor-agent" => {
+            act(cx, &|state, cx| state.edit_workflow(id.clone(), cx));
+            click(cx, ("step", 1usize).into());
+        }
+        "workflow-editor-fetch" => {
+            act(cx, &|state, cx| state.edit_workflow(id.clone(), cx));
+            click(cx, ("step", 0usize).into());
+        }
+        "workflow-start" => {
+            act(cx, &|state, cx| state.ask_to_start(id.clone(), cx));
+        }
+        _ => {
+            act(cx, &|state, cx| {
+                state.open_workflow(id.clone(), cx);
+                let input = Some(json!({ "number": 5 }));
+                state.start_run(id.clone(), input, 1.0, cx).detach();
+            });
+            backend.skip(Duration::from_secs(3));
+            act(cx, &|_, _| {});
+            if name == "workflow-step" {
+                backend.skip(Duration::from_secs(60));
+                act(cx, &|_, _| {});
+                click(cx, ("node", 1usize).into());
+            }
+            if name == "workflow-question" {
+                for (_, thread) in backend.busy_threads() {
+                    backend.stop_thread(&thread.id).expect("it works");
+                }
+                act(cx, &|state, cx| {
+                    state.close_window(cx);
+                });
+            }
+        }
+    }
+}
 
 fn stage_first(state: &mut AppState, cx: &mut Context<AppState>) {
     let git = state.git.ready().expect("it is loaded");
@@ -956,6 +1048,15 @@ fn main() {
         }
         if let Some(items) = items_of(name) {
             give_items(&mut cx, window, &state, &backend, items);
+        }
+        let is_shown = [
+            "workflow",
+            "workflows",
+            "workflow-failed",
+            "workflow-editor-new",
+        ];
+        if name.starts_with("workflow") && !is_shown.contains(&name) {
+            show_workflow(&mut cx, window, &state, &backend, name);
         }
         if name == "problems-code" {
             cx.run_until_parked();

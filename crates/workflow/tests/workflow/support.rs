@@ -103,6 +103,7 @@ impl World {
                 (name == "TOKEN").then(|| SECRET.to_string())
             }),
             changed: Box::new(|_, _| {}),
+            ended: Box::new(|_, _| {}),
         };
         Engine::open(setup).unwrap()
     }
@@ -149,6 +150,7 @@ impl World {
             worktree: None,
             cwd: self.cwd(),
             input,
+            max_cost_usd: 10.0,
         })
     }
 

@@ -75,6 +75,8 @@ pub enum BackendEvent {
     /// [`crate::Backend::run`] of `run` has another answer: a step has begun or ended, or its agent has
     /// said something. It may come many times in a second.
     RunChanged { workspace: WorkspaceId, run: RunId },
+    /// The run is over, in whatever way. It comes once, after the last [`Self::RunChanged`].
+    RunEnded { workspace: WorkspaceId, run: RunId },
     /// Claude has ended before it took the message. The user gets its text back.
     MessageReturned { thread: ThreadId, text: String },
     /// Another program has written, removed or brought back the file of an open document. What is

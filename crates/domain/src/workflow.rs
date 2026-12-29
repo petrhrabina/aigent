@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
-use crate::{ProjectId, RunId, WorkflowId, WorktreeId};
+use crate::{ProjectId, RunId, WorkflowId, WorkspaceId, WorktreeId};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Workflow {
@@ -17,8 +17,19 @@ pub struct Workflow {
     pub description: String,
     /// What comes out of it in the end.
     pub result: String,
+    /// The only project that it runs over, `None` is any one of its workspace.
+    pub project: Option<ProjectId>,
+    /// What it is given at the start of a run. The workflow of a [`Run`] has only the name of the schema.
+    pub input: Option<SchemaInfo>,
     /// A step is always in the list after the steps it waits for.
     pub steps: Vec<Step>,
+}
+
+/// A JSON Schema of the user, which is also a kind of records.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SchemaInfo {
+    pub name: String,
+    pub schema: Value,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -35,20 +46,10 @@ pub struct Step {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Agent {
     pub name: String,
-    pub role: Role,
     pub model: String,
     pub effort: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Role {
-    Analyst,
-    Architect,
-    /// Judges the proposals of the others.
-    Challenger,
-    Writer,
-    /// It has only its instructions.
-    Other,
+    /// The most it may cost in one run.
+    pub max_cost_usd: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -74,6 +75,8 @@ pub struct Run {
     /// An estimate of the whole length, so that the time axis does not stretch during the run.
     pub expected: Option<Duration>,
     pub state: State,
+    /// What it was given at the start. Only [`crate::Backend::run`] reads it.
+    pub input: Option<Value>,
     /// In the same order as `Workflow::steps`.
     pub steps: Vec<StepRun>,
     pub archived: bool,
@@ -91,7 +94,7 @@ pub struct StepRun {
     pub error: Option<String>,
 }
 
-/// One call of an agent. In a duel the agents take turns, so each has more calls.
+/// One call of an agent, a step can ask it more times.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Call {
     /// The index of the agent in `Step::agents`.
@@ -100,9 +103,10 @@ pub struct Call {
     pub start: Duration,
     pub elapsed: Duration,
     pub cost_usd: f64,
-    /// Known only after the end, as is `verdict`.
+    /// Known only after the end.
     pub tokens: Tokens,
-    pub verdict: Verdict,
+    /// What it was asked, as far as it is known. Only [`crate::Backend::run`] reads it.
+    pub prompt: Option<String>,
     pub tools: Vec<ToolCall>,
     pub is_done: bool,
 }
@@ -112,16 +116,6 @@ pub struct Tokens {
     pub input: u64,
     pub output: u64,
     pub cached: u64,
-}
-
-/// How an agent in a duel answered the proposals.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Verdict {
-    pub proposed: usize,
-    pub agreed: usize,
-    pub objected: usize,
-    /// How many objections the proposer accepted.
-    pub accepted: usize,
 }
 
 /// A kind of step that a workflow is put together from.
@@ -144,6 +138,27 @@ pub struct WorkflowProblem {
     pub field: String,
     /// In a sentence without its capital letter and full stop.
     pub message: String,
+}
+
+/// Whether a step can take its input from another one, or from the run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Joint {
+    /// The id of the step that takes it.
+    pub step: String,
+    /// The id of the other one, or `run`.
+    pub from: String,
+    /// Why it cannot, in a sentence without its capital letter and full stop.
+    pub problem: Option<String>,
+}
+
+/// A run that goes on now, and would end with the application.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BusyRun {
+    pub run: RunId,
+    pub workspace: WorkspaceId,
+    pub worktree: Option<WorktreeId>,
+    /// That of its workflow.
+    pub name: String,
 }
 
 /// A step that was tried while it was being written.
@@ -201,6 +216,14 @@ impl Tool {
             Self::StructuredOutput => "StructuredOutput",
             Self::Other => "Tool",
         }
+    }
+}
+
+impl Workflow {
+    /// The most that one run can cost: each step is carried out at most once.
+    pub fn max_cost_usd(&self) -> f64 {
+        let agents = self.steps.iter().flat_map(|step| &step.agents);
+        agents.map(|agent| agent.max_cost_usd).sum()
     }
 }
 

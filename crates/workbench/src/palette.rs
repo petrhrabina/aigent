@@ -267,6 +267,10 @@ impl Palette {
                 TabKind::Edit(_) => {
                     (IconName::FilePen, format!("{}  ·  by Claude", tab.path))
                 }
+                TabKind::Workflow(_) => {
+                    let name = state.tab_name(tab);
+                    (IconName::Workflow, format!("{name}  ·  workflow"))
+                }
             };
             item(label, Icon::new(icon), move |state, cx| {
                 state.select_tab(ix, cx);

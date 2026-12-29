@@ -158,6 +158,7 @@ impl ProjectView {
                         .small()
                         .primary()
                         .label("Run workflow")
+                        .tooltip("Choose a workflow and say with what it starts")
                         .disabled(project.archived || workflows.is_empty())
                         .dropdown_caret(true)
                         .dropdown_menu(move |menu, _, _| {
@@ -166,7 +167,7 @@ impl ProjectView {
                                 menu.item(PopupMenuItem::new(name.clone()).on_click(
                                     move |_, _, cx| {
                                         state.update(cx, |state, cx| {
-                                            state.open_workflow(id.clone(), cx);
+                                            state.ask_to_start(id.clone(), cx);
                                         });
                                     },
                                 ))

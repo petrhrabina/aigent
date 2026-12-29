@@ -2,7 +2,7 @@
 
 use std::time::{Duration, SystemTime};
 
-use domain::{Agent, GitStatus, Role, Tokens, Tool, Verdict};
+use domain::{GitStatus, Tokens, Tool};
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::{App, Hsla};
 
@@ -47,30 +47,17 @@ pub fn short_number(number: u64) -> String {
     }
 }
 
-/// The verdict of a duel in short, such as `✓3 ✗1`.
-pub fn verdict(verdict: Verdict) -> String {
-    [
-        ("+", verdict.proposed),
-        ("✓", verdict.agreed),
-        ("✗", verdict.objected),
-        ("↺", verdict.accepted),
-    ]
-    .into_iter()
-    .filter(|(_, count)| *count > 0)
-    .map(|(sign, count)| format!("{sign}{count}"))
-    .collect::<Vec<_>>()
-    .join(" ")
-}
-
-pub fn agent_color(agents: &[Agent], ix: usize, cx: &App) -> Hsla {
+/// Those of one step differ, there are often more of them at once.
+pub fn agent_color(ix: usize, cx: &App) -> Hsla {
     let theme = cx.theme();
-    match agents[ix].role {
-        Role::Architect => theme.magenta,
-        Role::Challenger => theme.yellow,
-        Role::Writer => theme.red,
-        // There are often more of them at once, each has a colour of its own.
-        Role::Analyst | Role::Other => [theme.blue, theme.cyan, theme.green][ix % 3],
-    }
+    let colors = [
+        theme.blue,
+        theme.cyan,
+        theme.green,
+        theme.magenta,
+        theme.yellow,
+    ];
+    colors[ix % colors.len()]
 }
 
 pub fn tool_color(tool: Tool, cx: &App) -> Hsla {

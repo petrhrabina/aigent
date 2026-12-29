@@ -197,7 +197,8 @@ fn failed_run_is_written_and_kept_in_the_history(cx: &mut TestAppContext) {
     test.select_workspace(1, cx);
     test.act(cx, |state, cx| {
         state.open_workflow(WorkflowId::new("release"), cx);
-        state.start_run(cx);
+        let release = WorkflowId::new("release");
+        state.start_run(release, None, 100.0, cx).detach();
     });
     let run = test.read(cx, |state| state.run.clone()).unwrap();
     let run_state = |cx: &TestAppContext| {
@@ -209,6 +210,53 @@ fn failed_run_is_written_and_kept_in_the_history(cx: &mut TestAppContext) {
     cx.executor().advance_clock(Duration::from_millis(250));
     cx.run_until_parked();
     assert_eq!(run_state(cx), State::Failed);
+    test.capture.expect_errors(&["the workflow Release failed"]);
+}
+
+#[gpui_kit::test]
+fn a_run_out_of_sight_is_told_of_once_and_one_in_sight_is_not(
+    cx: &mut TestAppContext,
+) {
+    let test = start("state-run-notice", cx);
+    let told = Rc::new(RefCell::new(Vec::new()));
+    cx.update(|cx| {
+        let told = told.clone();
+        cx.subscribe(&test.state, move |_, notice: &Notice, _| {
+            told.borrow_mut().push(notice.title.clone());
+        })
+        .detach();
+    });
+    test.select_workspace(1, cx);
+    let release = WorkflowId::new("release");
+    let run = |cx: &mut TestAppContext| {
+        let release = release.clone();
+        test.act(cx, |state, cx| {
+            state.open_workflow(release.clone(), cx);
+            state.start_run(release, None, 100.0, cx).detach();
+        });
+    };
+    let end = |cx: &mut TestAppContext| {
+        test.backend.skip(Duration::from_secs(60));
+        cx.executor().advance_clock(Duration::from_millis(250));
+        cx.run_until_parked();
+        let titles = std::mem::take(&mut *told.borrow_mut());
+        titles.iter().filter(|it| *it == "Release failed").count()
+    };
+    told.borrow_mut().clear();
+    run(cx);
+    assert_eq!(end(cx), 0);
+    test.read(cx, |state| {
+        let run = state.shown_run().unwrap();
+        assert_eq!(run.state, State::Failed);
+        assert!(state.whole_run.ready().is_some());
+    });
+    run(cx);
+    test.act(cx, |state, cx| state.go_home(cx));
+    assert_eq!(end(cx), 1);
+    // Also from another workspace.
+    run(cx);
+    test.select_workspace(0, cx);
+    assert_eq!(end(cx), 1);
     test.capture.expect_errors(&["the workflow Release failed"]);
 }
 
