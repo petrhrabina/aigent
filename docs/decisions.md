@@ -287,3 +287,6 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
   Nad 400 tisíc se neměřilo, proto se okno ptá.
 - **Změny procházejí `f7` a `shift-f7`** (diff ve VS Code) a taky `alt-f5` a `alt-shift-f5` (editor ve VS Code). Obě dvojice platí všude.
 - **Diff souboru se po commitu nebo zahození zavře**, není co porovnávat. Zůstane ten, jehož soubor není uložený.
+- **Tři agenti ve worktree, ale jen jeden překlad naráz** (rozhodl uživatel 29. 12. 2026, nahrazuje jednoho agenta v hlavní složce). Psaní kódu je největší položka a souběhem se zkrátí, překlady se o jádra neperou díky zámku `lockf` v `one-build.sh`. Zavrženo: agenti bez překladu, chyby by se našly až při spojení. Cena: víc konfliktů při slučování a místo na disku.
+- **Agent pouští jen testy svého balíčku, všechny běží při sloučení** (rozhodl uživatel 29. 12. 2026).
+- **Fáze pro denní práci jdou první:** 4, 6, 8 a 9, potom 7, 5, 10 a 11 (rozhodl uživatel 29. 12. 2026).

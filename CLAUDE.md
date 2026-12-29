@@ -52,7 +52,7 @@
 - Po naklonování spusť `task repo:setup`. Zapne git hooky z `.githooks` a pravidla slučování.
 - Malou změnu commitni rovnou do `main`, větší nebo souběžná práce patří do větve.
 - Větev stačí vytvořit. Hook `post-checkout` ji posadí na nejnovější `main` a smaže sloučené větve a jejich worktree.
-- Před commitem pustí hook `task checks:commit`: jen formát a překlad. Opravený formát přidá do commitu sám. Testy crates, které měníš, pusť sám.
+- Před commitem pustí hook `task checks:commit`: jen formát a překlad. Opravený formát přidá do commitu sám. Testy, kterých se změna týká, pusť sám.
 - Hotovou větev sluč v hlavní složce: `git merge <větev>`, na pozadí a s dostatečným limitem času. Hook nad sloučeným kódem pustí `task checks:merge`. Nepoužívej `--ff`, hook by se přeskočil. Naráz smí běžet jen jedno sloučení.
 - Když kontrola při sloučení selže, sloučení zůstane rozdělané. Vrať ho `git merge --abort`, oprav příčinu ve větvi a sluč znovu.
 - Hooky nikdy nepřeskakuj přes `--no-verify`.
@@ -62,11 +62,11 @@
 
 ### Implementace z plan mode
 
-- Práci dělá vždy jen jeden agent na pozadí, v hlavní složce a rovnou na `main`, bez worktree a bez větve. Překlad tak zůstává v `target` a nic se nesestavuje dvakrát.
-- Dokud agent pracuje, hlavní session v hlavní složce nic nemění, nepřekládá ani necommituje.
-- Agent commituje po smysluplných krocích, pouští testy crates, které mění, a před odevzdáním jednou `task checks:merge`.
+- Nejvýš 3 agenti na pozadí naráz, každý ve vlastním worktree na vlastní větvi. Worktree zakládá jen nástroj `Agent` s `isolation: "worktree"` (nebo `EnterWorktree`), `git worktree add` je zakázaný. Agent hned na začátku větev přejmenuje a posadí na hlavní: `git branch -m <větev> && git reset --hard main`. Limit hlídá `.claude/hooks/limit-worktrees.ts`.
+- Překlad a testy běží vždy jen jedny pro všechny složky: `sh .githooks/scripts/one-build.sh <příkaz>`. Hooky si zámek berou samy. Čekání se počítá do limitu času příkazu, proto ho dej 10 minut.
+- Agent pouští jen testy, které napsal nebo změnil. Všechny testy běží jednou, při sloučení. Slučuje hlavní session, po jednom.
 - Zadání obsahuje jen to, co agent potřebuje: místo „přečti celý plán“ jmenuje konkrétní části a soubory. Agent nedostává historii rozhovoru.
-- Hlavní session pak projde commity agenta a případné chyby mu vrátí.
+- Hlavní session před sloučením projde diff agenta a případné chyby mu vrátí.
 
 ### Implementace mimo plan mode
 
