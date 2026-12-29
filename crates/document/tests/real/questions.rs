@@ -1,0 +1,507 @@
+//! The questions of the editor to a language server, through the real proxy. The server is the one of
+//! [`super::server`]. It answers by a script and writes down what it was asked.
+
+use document::Wish;
+use domain::{CopyError, Utf16Position};
+use gpui_kit::component::input::{
+    GoToDefinition, Rename, ShowHover, ToggleCodeActions,
+};
+use serde_json::{Value, json};
+
+use super::server::Server;
+use super::*;
+
+/// What the document has asked the window for.
+#[derive(Default)]
+struct Wishes(Vec<Wish>);
+
+fn range(line: u32, columns: Range<u32>) -> Value {
+    json!({
+        "start": { "line": line, "character": columns.start },
+        "end": { "line": line, "character": columns.end },
+    })
+}
+
+/// A server with all the abilities.
+fn capabilities() -> Value {
+    json!({
+        "completionProvider": { "triggerCharacters": ["."], "resolveProvider": true },
+        "signatureHelpProvider": { "triggerCharacters": ["("] },
+        "hoverProvider": true,
+        "definitionProvider": true,
+        "documentHighlightProvider": true,
+        "codeActionProvider": { "resolveProvider": true },
+        "executeCommandProvider": { "commands": ["fix"] },
+        "renameProvider": { "prepareProvider": true },
+        "inlayHintProvider": true,
+        "semanticTokensProvider": {
+            "legend": { "tokenTypes": ["keyword", "function"], "tokenModifiers": [] },
+            "full": true,
+        },
+    })
+}
+
+impl Test {
+    /// Opens the text over a server that answers so, and waits until it is known what it can do.
+    fn open_served(
+        &self,
+        text: &str,
+        answers: Value,
+        cx: &mut TestAppContext,
+    ) -> (Server, Open, Entity<Wishes>) {
+        self.open_served_by(text, &capabilities(), answers, cx)
+    }
+
+    fn open_served_by(
+        &self,
+        text: &str,
+        capabilities: &Value,
+        answers: Value,
+        cx: &mut TestAppContext,
+    ) -> (Server, Open, Entity<Wishes>) {
+        let server = Server::install();
+        server.script(capabilities, &answers);
+        let open = self.open(text, cx);
+        // Only an active window marks the other uses of a name.
+        cx.update_window(self.window.get(), |_, window, _| window.activate_window())
+            .unwrap();
+        let wishes = cx.new(|cx| {
+            cx.subscribe(&open.document, |this: &mut Wishes, _, wish: &Wish, _| {
+                this.0.push(wish.clone());
+            })
+            .detach();
+            Wishes::default()
+        });
+        self.pass_until(&open, cx, "abilities", |cx| {
+            cx.read(|cx| open.document.read(cx).state().servers.completes)
+        });
+        (server, open, wishes)
+    }
+
+    /// Waits as `wait_for`, with the time of the window going on too.
+    fn pass_until(
+        &self,
+        open: &Open,
+        cx: &mut TestAppContext,
+        what: &str,
+        mut is_there: impl FnMut(&mut TestAppContext) -> bool,
+    ) {
+        self.wait_for(open, cx, what, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(20));
+            self.draw(cx);
+            is_there(cx)
+        });
+    }
+}
+
+fn is_menu_open(open: &Open, cx: &TestAppContext) -> bool {
+    cx.read(|cx| open.editor.read(cx).completion_menu_state().open)
+}
+
+#[gpui_kit::test]
+async fn each_question_of_the_editor_gets_its_answer(cx: &mut TestAppContext) {
+    let test = Test::plain("questions-all", cx);
+    let elsewhere = test.cwd.join("src/[b].rs");
+    let elsewhere = format!("file://{}", elsewhere.display());
+    let answers = json!({
+        "textDocument/completion": [{ "label": "push" }, { "label": "pop" }],
+        "textDocument/hover": {
+            "contents": { "kind": "markdown", "value": "**one**" },
+            "range": range(0, 3..6),
+        },
+        "textDocument/definition": [{
+            "targetUri": elsewhere,
+            "targetRange": range(4, 0..9),
+            "targetSelectionRange": range(4, 3..6),
+        }],
+        "textDocument/signatureHelp": { "signatures": [{ "label": "one(a: u8)" }] },
+        "textDocument/documentHighlight": [{ "range": range(0, 3..6), "kind": 3 }],
+        "textDocument/codeAction": [
+            { "title": "Fix it", "data": 1 },
+            { "title": "Not now", "disabled": { "reason": "no" } },
+        ],
+        "codeAction/resolve": {
+            "title": "Fix it",
+            "edit": { "changes": { elsewhere.clone(): [
+                { "range": range(0, 0..0), "newText": "x" },
+            ]}},
+            "command": { "title": "", "command": "fix" },
+        },
+        "textDocument/prepareRename": range(0, 3..6),
+        "textDocument/rename": { "documentChanges": [{
+            "textDocument": { "uri": elsewhere, "version": null },
+            "edits": [{ "range": range(1, 0..3), "newText": "two" }],
+        }]},
+        "textDocument/inlayHint": [
+            { "position": { "line": 0, "character": 6 }, "label": "hint" },
+        ],
+        "textDocument/semanticTokens/full": { "data": [0, 0, 2, 0, 0, 0, 3, 3, 1, 0] },
+    });
+    let (server, open, wishes) = test.open_served("fn one() {}\n", answers, cx);
+    let asked = |method: &str| server.asked(method).len();
+
+    // What the whole text is asked about comes by itself, once.
+    test.pass_until(&open, cx, "colours", |cx| {
+        let coloured = cx.read(|cx| open.document.read(cx).coloured(cx));
+        coloured == [(3..6, "function")]
+    });
+    test.pass_until(&open, cx, "hints", |_| asked("textDocument/inlayHint") == 1);
+
+    test.caret(&open, 4, cx);
+    test.pass_until(&open, cx, "highlights", |_| {
+        asked("textDocument/documentHighlight") == 1
+    });
+    test.run(ShowHover, cx);
+    test.pass_until(&open, cx, "hover", |cx| {
+        cx.read(|cx| {
+            let hover = open.editor.read(cx).hover_popover();
+            hover.is_some_and(|it| it.symbol_range == (3..6))
+        })
+    });
+    test.run(GoToDefinition, cx);
+    test.pass_until(&open, cx, "definition", |cx| {
+        cx.read(|cx| {
+            let at = Utf16Position { line: 4, column: 3 };
+            matches!(&wishes.read(cx).0[..], [Wish::Show { path, at: place }]
+                if path == "src/[b].rs" && *place == at)
+        })
+    });
+
+    test.run(ToggleCodeActions, cx);
+    test.pass_until(&open, cx, "actions", |cx| {
+        cx.read(|cx| open.editor.read(cx).code_action_menu_state().open)
+    });
+    test.edit(&open, cx, |editor, window, cx| {
+        let items = editor.code_action_menu_state().items.clone();
+        assert_eq!(items[1].action.disabled.as_ref().unwrap().reason, "no");
+        editor.perform_code_action(&items[0], window, cx);
+    });
+    cx.run_until_parked();
+    let action = cx.read(|cx| match wishes.read(cx).0.last() {
+        Some(Wish::Act {
+            action,
+            revision: 1,
+        }) => action.clone(),
+        _ => panic!("no wish to act"),
+    });
+    let steps = test.answer(&open, cx, |document, cx| {
+        document.ask("action", |it| it.resolve_action(&action), cx)
+    });
+    let steps = steps.unwrap();
+    assert_eq!(steps.edit.unwrap().files[0].path, "src/[b].rs");
+    let command = steps.command.unwrap();
+    let ran = test.answer(&open, cx, |document, cx| {
+        document.ask("command", |it| it.run_command(&command), cx)
+    });
+    assert_eq!((ran, asked("workspace/executeCommand")), (Ok(()), 1));
+
+    test.run(Rename, cx);
+    test.pass_until(&open, cx, "field", |cx| {
+        cx.read(|cx| {
+            let session = open.editor.read(cx).rename_session();
+            session.is_some_and(|it| it.input().is_some())
+        })
+    });
+    let at = Utf16Position { line: 0, column: 3 };
+    let edit =
+        test.answer(&open, cx, |document, cx| document.ask_rename(at, "two", cx));
+    assert_eq!(edit.unwrap().files[0].changes[0].text, "two");
+    test.edit(&open, cx, |editor, window, cx| {
+        editor.close_rename(cx);
+        editor.focus(window, cx);
+    });
+
+    test.caret(&open, 10, cx);
+    test.write(&open, "one(", cx);
+    test.pass_until(&open, cx, "signature", |cx| {
+        cx.read(|cx| open.editor.read(cx).signature_help().is_some())
+    });
+    test.write(&open, "p", cx);
+    test.pass_until(&open, cx, "completions", |cx| is_menu_open(&open, cx));
+    // The list is whole, so the next letter needs no server.
+    let completions = asked("textDocument/completion");
+    test.write(&open, "u", cx);
+    test.draw(cx);
+    let labels = cx.read(|cx| {
+        let items = &open.editor.read(cx).completion_menu_state().items;
+        items.iter().map(|it| it.label.clone()).collect::<Vec<_>>()
+    });
+    assert_eq!(labels, ["push"]);
+    assert_eq!(asked("textDocument/completion"), completions);
+    test.capture.expect_errors(&[]);
+}
+
+impl Test {
+    /// The answer to what the document asks.
+    fn answer<T: 'static>(
+        &self,
+        open: &Open,
+        cx: &mut TestAppContext,
+        ask: impl FnOnce(
+            &mut document::Document,
+            &mut Context<document::Document>,
+        ) -> gpui_kit::Task<T>,
+    ) -> T {
+        let asked = open.document.update(cx, ask);
+        let answer = std::rc::Rc::new(RefCell::new(None));
+        let kept = answer.clone();
+        cx.spawn(async move |_| *kept.borrow_mut() = Some(asked.await))
+            .detach();
+        self.wait_for(open, cx, "answer", |_| answer.borrow().is_some());
+        answer.take().unwrap()
+    }
+}
+
+/// `rust-analyzer` says that it cannot resolve an item, and does it for each that has data.
+#[gpui_kit::test]
+async fn an_import_comes_from_a_server_that_does_not_offer_it(
+    cx: &mut TestAppContext,
+) {
+    let test = Test::plain("questions-import", cx);
+    let answers = json!({
+        "textDocument/completion": [{ "label": "HashMap", "data": 1 }],
+        "completionItem/resolve": {
+            "label": "HashMap",
+            "additionalTextEdits": [
+                { "range": range(0, 0..0), "newText": "use HashMap;\n" },
+            ],
+        },
+    });
+    let mut capabilities = capabilities();
+    capabilities["completionProvider"]["resolveProvider"] = false.into();
+    let (_server, open, _) =
+        test.open_served_by("fn one() {}\n", &capabilities, answers, cx);
+    test.caret(&open, 11, cx);
+    test.write(&open, "H", cx);
+    test.pass_until(&open, cx, "completions", |cx| is_menu_open(&open, cx));
+    test.run(
+        input::Enter {
+            secondary: false,
+            shift: false,
+        },
+        cx,
+    );
+    test.pass_until(&open, cx, "import", |cx| {
+        test.text(&open, cx) == "use HashMap;\nfn one() {}HashMap\n"
+    });
+    test.assert_same(&open, cx);
+    test.capture.expect_errors(&[]);
+}
+
+/// Of the questions about one text and the next one only the last is left to the server.
+#[gpui_kit::test]
+async fn a_question_about_an_older_text_is_given_up(cx: &mut TestAppContext) {
+    let test = Test::plain("questions-old", cx);
+    // It answers the hover only after it was told that nobody waits for it.
+    let answers = json!({
+        "textDocument/hover": { "$late": { "contents": "old" } },
+        "textDocument/completion": { "$never": true },
+    });
+    let (server, open, _) = test.open_served("fn one() {}\n", answers, cx);
+    test.caret(&open, 4, cx);
+    test.run(ShowHover, cx);
+    test.pass_until(&open, cx, "question", |_| {
+        !server.asked("textDocument/hover").is_empty()
+    });
+    test.write(&open, "p", cx);
+    let hover = server.asked("textDocument/hover")[0]["id"].clone();
+    let given_up = |id: &Value| {
+        let cancelled = server.asked("$/cancelRequest");
+        cancelled.iter().any(|it| it["params"]["id"] == *id)
+    };
+    test.pass_until(&open, cx, "end of the hover", |_| given_up(&hover));
+    let first = |server: &Server| server.asked("textDocument/completion");
+    test.pass_until(&open, cx, "completion", |_| first(&server).len() == 1);
+    test.write(&open, "u", cx);
+    test.pass_until(&open, cx, "next completion", |_| first(&server).len() == 2);
+    let [one, two] = &first(&server)[..] else {
+        panic!("more questions than letters");
+    };
+    test.pass_until(&open, cx, "end of the completion", |_| given_up(&one["id"]));
+    assert!(!given_up(&two["id"]), "the last one is still waited for");
+    // The late answer has come by now, and nothing shows it.
+    let hover = cx.read(|cx| open.editor.read(cx).hover_popover().is_some());
+    assert!(!hover);
+    test.assert_same(&open, cx);
+    test.capture.expect_errors(&[]);
+}
+
+/// The whole text is asked about only once the user rests, however many letters come.
+#[gpui_kit::test]
+async fn a_word_that_is_typed_asks_once_about_the_whole_text(
+    cx: &mut TestAppContext,
+) {
+    let test = Test::plain("questions-rest", cx);
+    let (server, open, _) = test.open_served("fn one() {}\n", json!({}), cx);
+    const WHOLE: [&str; 2] =
+        ["textDocument/semanticTokens/full", "textDocument/inlayHint"];
+    let asked = || WHOLE.map(|method| server.asked(method).len());
+    test.pass_until(&open, cx, "first look", |_| asked() == [1, 1]);
+    test.caret(&open, 10, cx);
+    for letter in ["a", "b", "c", "d", "e", "f"] {
+        test.write(&open, letter, cx);
+        cx.executor().advance_clock(Duration::from_millis(150));
+        test.draw(cx);
+        test.hear(&open, cx);
+    }
+    // The server has the last letter, so it would have written down what came before it.
+    let copy = test.copy();
+    test.wait_for(&open, cx, "last letter", |_| {
+        server.seen().is_some_and(|it| it == copy)
+    });
+    assert_eq!(asked(), [1, 1]);
+    test.pass_until(&open, cx, "second look", |_| asked() == [2, 2]);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn a_server_that_never_answers_ends_with_a_limit(cx: &mut TestAppContext) {
+    let test = Test::plain("questions-never", cx);
+    let answers = json!({ "textDocument/rename": { "$never": true } });
+    let (server, open, _) = test.open_served("fn one() {}\n", answers, cx);
+    let at = Utf16Position { line: 0, column: 3 };
+    let asked = open
+        .document
+        .update(cx, |document, cx| document.ask_rename(at, "two", cx));
+    test.pass_until(&open, cx, "question", |_| {
+        !server.asked("textDocument/rename").is_empty()
+    });
+    cx.executor().advance_clock(Duration::from_secs(31));
+    let Err(CopyError::Failed(error)) = asked.await else {
+        panic!("it has answered");
+    };
+    assert!(error.message.contains("30 seconds"), "{error}");
+    test.pass_until(&open, cx, "cancel", |_| {
+        !server.asked("$/cancelRequest").is_empty()
+    });
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn after_a_server_has_died_the_editor_goes_on_without_it(
+    cx: &mut TestAppContext,
+) {
+    let test = Test::plain("questions-died", cx);
+    let answers = json!({ "textDocument/hover": { "$die": true } });
+    let (_server, open, _) = test.open_served("fn one() {}\n", answers, cx);
+    test.caret(&open, 4, cx);
+    test.run(ShowHover, cx);
+    let servers = |cx: &TestAppContext| {
+        cx.read(|cx| open.document.read(cx).state().servers.clone())
+    };
+    test.pass_until(&open, cx, "end of the abilities", |cx| {
+        servers(cx) == domain::Abilities::default()
+    });
+    test.write(&open, "x", cx);
+    test.run(ShowHover, cx);
+    test.assert_same(&open, cx);
+    test.capture.expect_errors(&["stopped"]);
+}
+
+/// A command edits files by a request of the server, which waits for how it ended.
+#[gpui_kit::test]
+async fn a_command_asks_for_its_edit(cx: &mut TestAppContext) {
+    let test = Test::plain("questions-command", cx);
+    let uri = format!("file://{}", test.cwd.join(FILE).display());
+    let edit = json!({ "changes": { uri: [
+        { "range": range(0, 0..2), "newText": "async fn" },
+    ]}});
+    let answers = json!({
+        "workspace/executeCommand": { "$edit": edit },
+        "textDocument/completion": [{ "label": "one" }],
+    });
+    let (server, open, _) = test.open_served("fn one() {}\n", answers, cx);
+    let command = domain::ServerItem {
+        server: test.server_id(&open, cx),
+        item: json!({ "title": "", "command": "fix" }),
+    };
+    let ran = open.document.update(cx, |document, cx| {
+        document.ask("command", |it| it.run_command(&command), cx)
+    });
+    let started = std::time::Instant::now();
+    let (id, edit) = loop {
+        assert!(started.elapsed() < Duration::from_secs(20), "no edit");
+        cx.run_until_parked();
+        if let Ok(BackendEvent::EditAsked { id, edit, .. }) =
+            test.events.borrow_mut().try_recv()
+        {
+            break (id, edit);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    open.document.update(cx, |document, cx| {
+        let plan = document.plan(&edit.files[0], None, cx).unwrap();
+        document.change(&plan, cx);
+    });
+    cx.run_until_parked();
+    test.backend.answer_edit(&test.cwd, id, None).unwrap();
+    test.wait_for(&open, cx, "end", |_| !server.asked("$applied").is_empty());
+    assert_eq!(server.asked("$applied")[0]["result"]["applied"], true);
+    assert_eq!(ran.await, Ok(()));
+    assert_eq!(test.text(&open, cx), "async fn one() {}\n");
+    test.run(Undo, cx);
+    assert_eq!(test.text(&open, cx), "fn one() {}\n");
+    test.capture.expect_errors(&[]);
+}
+
+impl Test {
+    /// The number of the server, which each of its answers with an item carries.
+    fn server_id(&self, open: &Open, cx: &mut TestAppContext) -> u64 {
+        let at = Utf16Position::default();
+        let answer = self.answer(open, cx, |document, cx| {
+            document.ask("completions", |it| it.complete(at, None), cx)
+        });
+        answer.unwrap().items[0].item.server
+    }
+}
+
+/// An edit is for the text that the server knew. It is made in the text of now, or not at all.
+#[gpui_kit::test]
+async fn an_edit_for_an_older_text_finds_its_place_or_is_refused(
+    cx: &mut TestAppContext,
+) {
+    let test = Test::plain("questions-edit", cx);
+    let open = test.open("one two one\n", cx);
+    let change = |columns: Range<u32>, text: &str| domain::TextChange {
+        range: Utf16Position {
+            line: 0,
+            column: columns.start,
+        }..Utf16Position {
+            line: 0,
+            column: columns.end,
+        },
+        text: text.to_string(),
+    };
+    let edit = |revision, changes: &[domain::TextChange]| domain::EditOfFile {
+        path: FILE.to_string(),
+        revision,
+        changes: changes.to_vec(),
+    };
+    test.write(&open, "😀 ", cx);
+    let plan = |edit: &domain::EditOfFile, asked, cx: &TestAppContext| {
+        cx.read(|cx| open.document.read(cx).plan(edit, asked, cx))
+    };
+    let both = edit(Some(1), &[change(8..11, "ten"), change(0..3, "ten")]);
+    let made = plan(&both, None, cx).unwrap();
+    assert_eq!(made, [(5..8, "ten".into()), (13..16, "ten".into())]);
+    // The number that was asked about counts when the server says none.
+    let first = edit(None, &[change(0..3, "ten")]);
+    assert_eq!(plan(&first, Some(1), cx).unwrap(), [(5..8, "ten".into())]);
+    // Two insertions at one place stay in their order.
+    let twice = edit(Some(1), &[change(3..3, "a"), change(3..3, "b")]);
+    assert_eq!(plan(&twice, None, cx).unwrap(), [(8..8, "ab".into())]);
+
+    open.document
+        .update(cx, |document, cx| document.change(&made, cx));
+    cx.run_until_parked();
+    assert_eq!(test.text(&open, cx), "😀 ten two ten\n");
+    // The words were written over since.
+    plan(&both, None, cx).unwrap_err();
+    let over = edit(None, &[change(0..5, "a"), change(3..7, "b")]);
+    plan(&over, None, cx).unwrap_err();
+    plan(&edit(Some(99), &[]), None, cx).unwrap_err();
+    test.run(Undo, cx);
+    assert_eq!(test.text(&open, cx), "😀 one two one\n");
+    test.assert_same(&open, cx);
+    test.capture.expect_errors(&[]);
+}

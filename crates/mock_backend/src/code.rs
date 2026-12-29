@@ -90,6 +90,7 @@ pub(crate) fn of_file(
             code: None,
             source: Some(it.source.clone()),
             message: it.message.clone(),
+            item: serde_json::Value::Null,
         }
     });
     FileDiagnostics {

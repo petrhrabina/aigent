@@ -8,6 +8,7 @@ use domain::{CodeDiagnostic, FileDiagnostics, Severity};
 use gpui_kit::component::highlighter::{Diagnostic, DiagnosticSeverity};
 use gpui_kit::component::{Rope, RopeExt};
 
+use crate::convert::utf16_range;
 use crate::edits::Span;
 use crate::history::{History, In, NotKnown};
 
@@ -65,6 +66,22 @@ impl Marks {
                 true
             });
         }
+    }
+
+    /// Those that touch the range, with their places in `text`, which is the one of now.
+    pub(crate) fn at(
+        &self,
+        range: &Range<usize>,
+        text: &Rope,
+    ) -> Vec<CodeDiagnostic> {
+        let marks = self.by_server.values().flatten();
+        let touched = marks
+            .filter(|it| it.range.start <= range.end && range.start <= it.range.end);
+        let known = touched.map(|it| CodeDiagnostic {
+            range: utf16_range(text, &it.range),
+            ..it.about.clone()
+        });
+        known.collect()
     }
 
     pub fn is_empty(&self) -> bool {

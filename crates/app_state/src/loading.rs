@@ -184,6 +184,19 @@ impl AppState {
                     document.update(cx, |document, cx| document.resend(cx));
                 }
             }
+            BackendEvent::ServersChanged { cwd } => {
+                for document in self.documents_in(&cwd) {
+                    document.update(cx, |it, cx| it.look_for_servers(cx));
+                }
+            }
+            BackendEvent::ServersKnowMore { cwd } => {
+                for document in self.documents_in(&cwd) {
+                    document.update(cx, |it, cx| it.servers_know_more(cx));
+                }
+            }
+            BackendEvent::EditAsked { cwd, id, edit } => {
+                self.on_edit_asked(cwd, id, edit, cx);
+            }
             BackendEvent::DocumentFileChanged { cwd, path } => {
                 if let Some(document) = self.document(cwd, path) {
                     document.update(cx, |document, cx| document.read_disk(cx));

@@ -206,6 +206,7 @@ impl Document {
             is_only_here: is_unsaved || (trouble.is_some() && has_text),
             trouble,
             has_changes: self.has_changes(),
+            servers: self.servers.abilities.clone(),
         };
         if state == self.state {
             return;

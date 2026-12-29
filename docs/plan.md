@@ -858,14 +858,17 @@ Všechny testy prošly při sloučení, `task checks:full` poběží až po fáz
 **Kroky**
 
 1. Studium Zedu a zápis rozhodnutí: verze dokumentu u serveru, staré odpovědi, pořadí při
-   uložení, start a konec serveru.
+   uložení, start a konec serveru. *Hotovo kromě startu a konce serveru.*
 2. Volty: zkopíruj nainstalované do `~/.aigent/plugins` (ručně, jednou) a ověř start serveru.
+   *Start ověřený nad kopií ve složce testu, do `~/.aigent` je zkopíruje uživatel.*
 3. Převod typů mezi `lsp-types` 0.95 (proxy) a 0.97 (kit) a převod pozic (znaky ↔ UTF-16) na
-   jednom místě.
-4. Úložiště diagnostiky v `document`: posun s úpravami, vložení do editoru po každé úpravě.
+   jednom místě. *Hotovo: do typů `domain` v `backend/src/language_server.rs`, z nich do kitu
+   v `document/src/convert.rs`.*
+4. Úložiště diagnostiky v `document`: posun s úpravami, vložení do editoru po každé úpravě. *Hotovo už od fáze 2.*
 5. Adaptéry v pořadí: našeptávání a úryvky, hover, definice (i do jiného souboru), nápověda
-   k parametrům, stejný symbol, akce kódu, přejmenování, inlay hints, sémantické tokeny.
-6. Požadavek jen pro nejnovější revizi, starší se ruší (`LspCancel`).
+   k parametrům, stejný symbol, akce kódu, přejmenování, inlay hints, sémantické tokeny. *Hotovo, sémantické tokeny
+   nejdou přes trait kitu, viz [decisions.md](decisions.md).*
+6. Požadavek jen pro nejnovější revizi, starší se ruší (`LspCancel`). *Hotovo.*
 7. Panel problémů, seznam referencí, symboly dokumentu v paletě.
 8. Formátování přes `replace_ranges`, volitelně při uložení.
 9. Server startuje s první záložkou souboru jazyka v kořenu a končí po zavření poslední,

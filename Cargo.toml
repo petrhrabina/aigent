@@ -44,6 +44,7 @@ sidebar         = { path = "crates/sidebar" }
 store           = { path = "crates/store" }
 terminal        = { path = "crates/terminal" }
 terminal_view   = { path = "crates/terminal_view" }
+text_util       = { path = "crates/text_util" }
 thread_view     = { path = "crates/thread_view" }
 ui              = { path = "crates/ui" }
 workbench       = { path = "crates/workbench" }

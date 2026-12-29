@@ -1,0 +1,380 @@
+//! A made-up language server of the files in Rust and TypeScript. It knows words, not the languages,
+//! and only the files that were opened or written.
+
+use std::ops::Range;
+
+use domain::{
+    Abilities, ActionSteps, Asked, BackendError, CodeAction, CodeDiagnostic,
+    Coloured, Completion, Completions, CopyEnded, CopyError, Definition, EditOfFile,
+    FilesEdit, Highlight, Hint, Hover, LanguageServers, Parameter, ParameterLabel,
+    RenameTarget, ServerItem, Signature, Signatures, TextChange, Utf16Position,
+};
+use serde_json::{Value, json};
+
+use crate::documents::{MockCopy, serves};
+
+/// The number of the server among the others.
+const SERVER: u64 = 1;
+
+fn is_letter(it: char) -> bool {
+    it.is_alphanumeric() || it == '_'
+}
+
+fn position(text: &str, offset: usize) -> Utf16Position {
+    let before = &text[..offset];
+    let line = before.rsplit('\n').next().unwrap_or_default();
+    let small = |number: usize| u32::try_from(number).unwrap_or(u32::MAX);
+    Utf16Position {
+        line: small(before.matches('\n').count()),
+        column: small(line.encode_utf16().count()),
+    }
+}
+
+fn place(text: &str, range: Range<usize>) -> Range<Utf16Position> {
+    position(text, range.start)..position(text, range.end)
+}
+
+fn offset(text: &str, at: Utf16Position) -> usize {
+    let lines = text.split_inclusive('\n');
+    let start: usize = lines.take(at.line as usize).map(str::len).sum();
+    let mut left = at.column as usize;
+    let rest = text[start..].char_indices();
+    let mut rest = rest.skip_while(|(_, it)| {
+        let is_before = left > 0 && *it != '\n';
+        left = left.saturating_sub(it.len_utf16());
+        is_before
+    });
+    rest.next().map_or(text.len(), |(at, _)| start + at)
+}
+
+/// The word that touches the place.
+fn word_at(text: &str, at: Utf16Position) -> Option<Range<usize>> {
+    let at = offset(text, at);
+    let before = text[..at].chars().rev().take_while(|it| is_letter(*it));
+    let after = text[at..].chars().take_while(|it| is_letter(*it));
+    let start = at - before.map(char::len_utf8).sum::<usize>();
+    let end = at + after.map(char::len_utf8).sum::<usize>();
+    (start < end).then_some(start..end)
+}
+
+/// The places of the word, not as a part of another one.
+fn uses(text: &str, word: &str) -> Vec<Range<usize>> {
+    let found = text.match_indices(word).filter(|(at, _)| {
+        let before = text[..*at].chars().next_back();
+        let after = text[at + word.len()..].chars().next();
+        !before.is_some_and(is_letter) && !after.is_some_and(is_letter)
+    });
+    found.map(|(at, _)| at..at + word.len()).collect()
+}
+
+fn defined(text: &str, word: &str) -> Option<Range<usize>> {
+    uses(text, word).into_iter().find(|it| {
+        let before = text[..it.start].trim_end();
+        ["fn", "function", "struct", "const"]
+            .iter()
+            .any(|kind| before.ends_with(kind))
+    })
+}
+
+fn ready<T: Send + 'static>(answer: T) -> Result<Asked<T>, CopyEnded> {
+    Ok(Box::pin(async move { Ok(answer) }))
+}
+
+fn item(item: Value) -> ServerItem {
+    ServerItem {
+        server: SERVER,
+        item,
+    }
+}
+
+impl MockCopy {
+    fn text(&self) -> Result<String, CopyEnded> {
+        self.update(|copy| copy.text.clone())
+    }
+
+    /// The word at the place and the text around it.
+    fn word(
+        &self,
+        at: Utf16Position,
+    ) -> Result<(String, Option<Range<usize>>), CopyEnded> {
+        let text = self.text()?;
+        let word = word_at(&text, at).filter(|_| serves(&self.key.1));
+        Ok((text, word))
+    }
+}
+
+impl LanguageServers for MockCopy {
+    fn abilities(&self) -> Result<Asked<Abilities>, CopyEnded> {
+        self.update(|_| ())?;
+        if !serves(&self.key.1) {
+            return ready(Abilities::default());
+        }
+        ready(Abilities {
+            completes: true,
+            resolves_completions: true,
+            completion_triggers: vec![".".into()],
+            signature_triggers: vec!["(".into(), ",".into()],
+            explains_calls: true,
+            hovers: true,
+            defines: true,
+            highlights: true,
+            acts: true,
+            renames: true,
+            prepares_rename: true,
+            hints: true,
+            colours: true,
+        })
+    }
+
+    /// The other words of the file, and one that needs an import and can be of two crates.
+    fn complete(
+        &self,
+        at: Utf16Position,
+        _: Option<String>,
+    ) -> Result<Asked<Completions>, CopyEnded> {
+        let (text, word) = self.word(at)?;
+        let here = offset(&text, at);
+        let start = word.map_or(here, |word| word.start);
+        let mut words: Vec<_> = text
+            .split(|it| !is_letter(it))
+            .filter(|it| it.len() > 2 && !it.starts_with(char::is_numeric))
+            .filter(|it| *it != &text[start..here])
+            .collect();
+        words.sort_unstable();
+        words.dedup();
+        let range = place(&text, start..here);
+        let known = words.into_iter().map(|word| Completion {
+            label: word.to_string(),
+            text: word.to_string(),
+            range: Some(range.clone()),
+            additional: Some(Vec::new()),
+            item: item(Value::Null),
+            ..Completion::default()
+        });
+        let imported = ["std", "hashbrown"].map(|from| Completion {
+            label: "HashMap".to_string(),
+            detail: Some(from.to_string()),
+            documentation: Some(format!("The `HashMap` of **{from}**.")),
+            text: "HashMap".to_string(),
+            range: Some(range.clone()),
+            item: item(json!(format!("use {from}::HashMap;\n"))),
+            ..Completion::default()
+        });
+        ready(Completions {
+            items: known.chain(imported).collect(),
+            is_incomplete: false,
+        })
+    }
+
+    fn resolve_completion(
+        &self,
+        item: &ServerItem,
+    ) -> Result<Asked<Vec<TextChange>>, CopyEnded> {
+        self.update(|_| ())?;
+        let start = Utf16Position::default();
+        let import = item.item.as_str().map(|text| TextChange {
+            range: start..start,
+            text: text.to_string(),
+        });
+        ready(import.into_iter().collect())
+    }
+
+    fn hover(&self, at: Utf16Position) -> Result<Asked<Option<Hover>>, CopyEnded> {
+        let (text, word) = self.word(at)?;
+        ready(word.map(|word| Hover {
+            markdown: format!("The word `{}`", &text[word.clone()]),
+            range: Some(place(&text, word)),
+        }))
+    }
+
+    fn definitions(
+        &self,
+        at: Utf16Position,
+    ) -> Result<Asked<Vec<Definition>>, CopyEnded> {
+        let (text, word) = self.word(at)?;
+        let Some(origin) = word else {
+            return ready(Vec::new());
+        };
+        let word = text[origin.clone()].to_string();
+        let files = self.documents.texts(&self.key.0);
+        let found = files.into_iter().filter_map(|(path, _, other)| {
+            let range = defined(&other, &word)?;
+            Some(Definition {
+                path,
+                range: place(&other, range),
+                origin: Some(place(&text, origin.clone())),
+            })
+        });
+        ready(found.collect())
+    }
+
+    fn signatures(
+        &self,
+        at: Utf16Position,
+        _: Option<String>,
+    ) -> Result<Asked<Option<Signatures>>, CopyEnded> {
+        let text = self.text()?;
+        let before = &text[..offset(&text, at)];
+        let line = before.rsplit('\n').next().unwrap_or_default();
+        let call = line.rsplit_once('(').filter(|(_, it)| !it.contains(')'));
+        ready(call.map(|(name, arguments)| {
+            let name = name.rsplit(|it| !is_letter(it)).next();
+            let parameters = ["first", "second"].map(|it| Parameter {
+                label: ParameterLabel::Text(it.to_string()),
+                documentation: None,
+            });
+            let written = arguments.matches(',').count().min(1);
+            Signatures {
+                items: vec![Signature {
+                    label: format!("{}(first, second)", name.unwrap_or_default()),
+                    documentation: None,
+                    parameters: parameters.into(),
+                    active_parameter: u32::try_from(written).ok(),
+                }],
+                active: None,
+                active_parameter: None,
+            }
+        }))
+    }
+
+    fn highlights(
+        &self,
+        at: Utf16Position,
+    ) -> Result<Asked<Vec<Highlight>>, CopyEnded> {
+        let (text, word) = self.word(at)?;
+        let word = word.map(|word| text[word].to_string());
+        let all = word.map(|it| uses(&text, &it)).unwrap_or_default();
+        let all = all.into_iter().map(|range| Highlight {
+            range: place(&text, range),
+            is_write: false,
+        });
+        ready(all.collect())
+    }
+
+    fn actions(
+        &self,
+        range: Range<Utf16Position>,
+        _: Vec<CodeDiagnostic>,
+    ) -> Result<Asked<Vec<CodeAction>>, CopyEnded> {
+        self.update(|_| ())?;
+        ready(vec![
+            CodeAction {
+                title: "Comment the line above".to_string(),
+                disabled: None,
+                item: item(json!(range.start.line)),
+            },
+            CodeAction {
+                title: "Move to another file".to_string(),
+                disabled: Some("there is only one".to_string()),
+                item: item(Value::Null),
+            },
+        ])
+    }
+
+    fn resolve_action(
+        &self,
+        action: &ServerItem,
+    ) -> Result<Asked<ActionSteps>, CopyEnded> {
+        self.update(|_| ())?;
+        let line = action.item.as_u64().and_then(|it| u32::try_from(it).ok());
+        let start = Utf16Position {
+            line: line.unwrap_or_default(),
+            column: 0,
+        };
+        let edit = FilesEdit {
+            files: vec![EditOfFile {
+                path: self.key.1.clone(),
+                revision: None,
+                changes: vec![TextChange {
+                    range: start..start,
+                    text: "// See above.\n".to_string(),
+                }],
+            }],
+            has_file_operations: false,
+        };
+        ready(ActionSteps {
+            edit: Some(edit),
+            command: None,
+        })
+    }
+
+    fn run_command(&self, _: &ServerItem) -> Result<Asked<()>, CopyEnded> {
+        self.update(|_| ())?;
+        ready(())
+    }
+
+    fn prepare_rename(
+        &self,
+        at: Utf16Position,
+    ) -> Result<Asked<Option<RenameTarget>>, CopyEnded> {
+        let (text, word) = self.word(at)?;
+        ready(word.map(|word| RenameTarget {
+            range: Some(place(&text, word)),
+            name: None,
+        }))
+    }
+
+    /// In all the files that are known, by the text of the window where there is one.
+    fn rename(
+        &self,
+        at: Utf16Position,
+        new_name: &str,
+    ) -> Result<Asked<FilesEdit>, CopyEnded> {
+        let (text, word) = self.word(at)?;
+        let is_name = new_name.chars().all(is_letter);
+        let Some(word) = word.filter(|_| is_name) else {
+            let error = BackendError::refused(format!("{new_name} is not a name"));
+            return Ok(Box::pin(async move { Err(CopyError::Failed(error)) }));
+        };
+        let files = self.documents.texts(&self.key.0).into_iter();
+        let files = files.filter_map(|(path, revision, other)| {
+            let changes = uses(&other, &text[word.clone()]).into_iter();
+            let changes: Vec<_> = changes
+                .map(|range| TextChange {
+                    range: place(&other, range),
+                    text: new_name.to_string(),
+                })
+                .collect();
+            (!changes.is_empty()).then_some(EditOfFile {
+                path,
+                revision,
+                changes,
+            })
+        });
+        ready(FilesEdit {
+            files: files.collect(),
+            has_file_operations: false,
+        })
+    }
+
+    /// The type of each `let` without one.
+    fn hints(&self) -> Result<Asked<Vec<Hint>>, CopyEnded> {
+        let text = self.text()?;
+        let lets = text.match_indices("let ").filter_map(|(at, before)| {
+            let start = at + before.len();
+            let name = text[start..].find(|it| !is_letter(it))?;
+            text[start + name..].starts_with(" =").then_some(Hint {
+                at: position(&text, start + name),
+                label: ": Type".to_string(),
+                is_parameter: false,
+                has_space_before: false,
+                has_space_after: false,
+            })
+        });
+        ready(lets.filter(|_| serves(&self.key.1)).collect())
+    }
+
+    /// The names of the functions.
+    fn colours(&self) -> Result<Asked<Vec<Coloured>>, CopyEnded> {
+        let text = self.text()?;
+        let names = text.match_indices("fn ").filter_map(|(at, before)| {
+            let start = at + before.len();
+            let name = text[start..].find(|it| !is_letter(it))?;
+            (name > 0).then_some(Coloured {
+                range: start..start + name,
+                kind: "function".to_string(),
+            })
+        });
+        ready(names.collect())
+    }
+}

@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use domain::{
     Answer, BackendError, CopyEnded, CopyError, DocumentCopy, DocumentEdit,
-    DocumentOrigin, DocumentText, LineChange, OnDisk, OpenedDocument, Saved,
+    DocumentOrigin, DocumentText, LanguageServers, LineChange, OnDisk,
+    OpenedDocument, Saved,
 };
 use floem_rope::{Rope, RopeDelta};
 use rpc::{
@@ -33,15 +34,17 @@ pub(crate) fn too_big(length: u64) -> Option<String> {
     })
 }
 
-struct OpenCopy {
-    line: Line,
+pub(crate) struct OpenCopy {
+    pub(crate) line: Line,
+    /// The folder of the proxy.
+    pub(crate) cwd: PathBuf,
     /// Another opening of the same file has another one.
     id: BufferId,
-    path: PathBuf,
+    pub(crate) path: PathBuf,
 }
 
 impl OpenCopy {
-    fn check(&self) -> Result<(), CopyEnded> {
+    pub(crate) fn check(&self) -> Result<(), CopyEnded> {
         match self.line.has_ended() {
             true => Err(CopyEnded),
             false => Ok(()),
@@ -175,6 +178,10 @@ impl DocumentCopy for OpenCopy {
             Err(error) => Err(failed(&name, "compared", error)),
         }))
     }
+
+    fn servers(&self) -> &dyn LanguageServers {
+        self
+    }
 }
 
 /// What it is of a text for the domain.
@@ -241,6 +248,7 @@ impl Handle {
         // Before the request: an opening whose answer nobody took is closed all the same.
         let copy = OpenCopy {
             line: self.line(),
+            cwd: self.cwd().to_path_buf(),
             id: BufferId::next(),
             path: path.clone(),
         };
@@ -273,6 +281,7 @@ impl Handle {
     ) -> Result<Box<dyn DocumentCopy>, NoAnswer> {
         let copy = OpenCopy {
             line: self.line(),
+            cwd: self.cwd().to_path_buf(),
             id: BufferId::next(),
             path: path.clone(),
         };

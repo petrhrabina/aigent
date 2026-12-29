@@ -183,11 +183,14 @@ impl Proxy {
 
     fn hover(&self) -> Result<ProxyResponse, rpc::RpcError> {
         let (sender, answers) = std::sync::mpsc::channel();
-        let position = lsp_types::Position::new(0, 0);
-        self.proxy
-            .get_hover(1, self.file.clone(), position, move |answer| {
-                sender.send(answer).unwrap();
-            });
+        let hover = ProxyRequest::GetHover {
+            request_id: 1,
+            path: self.file.clone(),
+            position: lsp_types::Position::new(0, 0),
+        };
+        self.proxy.request_async(hover, move |answer| {
+            sender.send(answer).unwrap();
+        });
         let answer = answers.recv_timeout(Duration::from_secs(20));
         answer.expect("the hover is answered")
     }
@@ -1245,6 +1248,7 @@ fn catalog() -> (PluginCatalog, ProxyRpcHandler) {
         ended: HashSet::new(),
         open_files: HashMap::new(),
         without_files: HashSet::new(),
+        known_languages: None,
         extra_plugin_paths: Vec::new(),
     };
     (catalog, proxy_rpc)

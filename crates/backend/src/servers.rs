@@ -1,0 +1,362 @@
+//! The questions of an open document to the language servers that see it. They go through the queue
+//! of its changes, and each can be given up.
+
+use std::ops::Range;
+
+use domain::{
+    Abilities, ActionSteps, Asked, BackendError, CodeAction, CodeDiagnostic,
+    Coloured, Completions, CopyEnded, CopyError, Definition, FilesEdit, Highlight,
+    Hint, Hover, LanguageServers, RenameTarget, ServerItem, Signatures, TextChange,
+    Utf16Position,
+};
+use futures::channel::oneshot;
+use lsp_types::Diagnostic;
+use rpc::{
+    RequestId, RpcError,
+    plugin::PluginId,
+    proxy::{ProxyNotification, ProxyRequest, ProxyResponse},
+};
+use serde::de::DeserializeOwned;
+
+use crate::documents::OpenCopy;
+use crate::handle::{Line, NoAnswer};
+use crate::language_server as told;
+
+/// Tells the servers that nobody waits for the answer any more, unless it came.
+struct Waiting {
+    line: Line,
+    id: RequestId,
+    is_answered: bool,
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        if !self.is_answered {
+            self.line.tell(ProxyNotification::LspCancel { id: self.id });
+        }
+    }
+}
+
+impl OpenCopy {
+    /// Asks the servers. `read` takes the answer apart, `None` when it is one to another question.
+    fn ask_servers<T: Default + Send + 'static>(
+        &self,
+        request: ProxyRequest,
+        read: impl FnOnce(ProxyResponse) -> Option<T> + Send + 'static,
+    ) -> Result<Asked<T>, CopyEnded> {
+        self.check()?;
+        let (sender, answer) = oneshot::channel();
+        let id = self.line.ask_with(request, move |result| {
+            if sender.send(result).is_err() {
+                tracing::trace!("nobody waits for the answer of a language server");
+            }
+        });
+        let waiting = Waiting {
+            line: self.line.clone(),
+            id,
+            is_answered: false,
+        };
+        Ok(Box::pin(async move {
+            // The whole of it moves here, not only the flag: its drop is what gives the question up.
+            let mut waiting = waiting;
+            let answer = answer.await;
+            waiting.is_answered = true;
+            match answer {
+                // The proxy has dropped the question with its end.
+                Err(oneshot::Canceled) => Err(CopyError::Ended),
+                Ok(Ok(answer)) => {
+                    read(answer).ok_or_else(|| failed(NoAnswer::Unexpected))
+                }
+                Ok(Err(error)) if error.is_outdated() => Err(CopyError::OutOfStep),
+                // No server is for the file, or it has nothing to say.
+                Ok(Err(error)) if error.is_expected() => Ok(T::default()),
+                Ok(Err(error)) => Err(failed(NoAnswer::Refused(error))),
+            }
+        }))
+    }
+
+    /// The item as the server has sent it.
+    fn item<T: DeserializeOwned>(item: &ServerItem) -> Result<T, CopyError> {
+        serde_json::from_value(item.item.clone()).map_err(|error| {
+            // Only what a server has sent is ever kept, so this is a fault of ours.
+            let message = "What a language server has sent cannot be read again";
+            CopyError::Failed(BackendError::failed(message, error))
+        })
+    }
+}
+
+fn failed(error: NoAnswer) -> CopyError {
+    let message = match &error {
+        NoAnswer::Refused(RpcError { message, .. }) => {
+            format!("The language server has failed: {message}")
+        }
+        error => format!("The language server has failed: {error}"),
+    };
+    CopyError::Failed(BackendError::failed(message, error))
+}
+
+/// An answer that is an error at once.
+fn wrong<T: Send + 'static>(error: CopyError) -> Asked<T> {
+    Box::pin(async move { Err(error) })
+}
+
+impl LanguageServers for OpenCopy {
+    fn abilities(&self) -> Result<Asked<Abilities>, CopyEnded> {
+        let path = self.path.clone();
+        self.ask_servers(
+            ProxyRequest::GetAbilities { path },
+            |answer| match answer {
+                ProxyResponse::GetAbilitiesResponse { abilities } => {
+                    Some(told::abilities(abilities))
+                }
+                _ => None,
+            },
+        )
+    }
+
+    fn complete(
+        &self,
+        at: Utf16Position,
+        typed: Option<String>,
+    ) -> Result<Asked<Completions>, CopyEnded> {
+        let request = ProxyRequest::GetCompletions {
+            path: self.path.clone(),
+            position: told::to_lsp(at),
+            typed,
+        };
+        self.ask_servers(request, |answer| match answer {
+            ProxyResponse::GetCompletionsResponse { plugin_id, resp } => {
+                Some(told::completions(plugin_id, resp))
+            }
+            _ => None,
+        })
+    }
+
+    fn resolve_completion(
+        &self,
+        item: &ServerItem,
+    ) -> Result<Asked<Vec<TextChange>>, CopyEnded> {
+        let completion_item = match Self::item(item) {
+            Ok(item) => Box::new(item),
+            Err(error) => return Ok(wrong(error)),
+        };
+        let request = ProxyRequest::CompletionResolve {
+            plugin_id: PluginId(item.server),
+            completion_item,
+        };
+        self.ask_servers(request, |answer| match answer {
+            ProxyResponse::CompletionResolveResponse { item } => {
+                let edits = item.additional_text_edits.unwrap_or_default();
+                Some(edits.into_iter().map(told::change).collect())
+            }
+            _ => None,
+        })
+    }
+
+    fn hover(&self, at: Utf16Position) -> Result<Asked<Option<Hover>>, CopyEnded> {
+        let request = ProxyRequest::GetHover {
+            request_id: 0,
+            path: self.path.clone(),
+            position: told::to_lsp(at),
+        };
+        self.ask_servers(request, |answer| match answer {
+            ProxyResponse::HoverResponse { hover, .. } => Some(told::hover(hover)),
+            _ => None,
+        })
+    }
+
+    fn definitions(
+        &self,
+        at: Utf16Position,
+    ) -> Result<Asked<Vec<Definition>>, CopyEnded> {
+        let request = ProxyRequest::GetDefinition {
+            request_id: 0,
+            path: self.path.clone(),
+            position: told::to_lsp(at),
+        };
+        let cwd = self.cwd.clone();
+        self.ask_servers(request, move |answer| match answer {
+            ProxyResponse::GetDefinitionResponse { definition, .. } => {
+                Some(told::definitions(&cwd, definition))
+            }
+            _ => None,
+        })
+    }
+
+    fn signatures(
+        &self,
+        at: Utf16Position,
+        typed: Option<String>,
+    ) -> Result<Asked<Option<Signatures>>, CopyEnded> {
+        let request = ProxyRequest::GetSignature {
+            path: self.path.clone(),
+            position: told::to_lsp(at),
+            typed,
+        };
+        self.ask_servers(request, |answer| match answer {
+            ProxyResponse::GetSignatureResponse { help } => {
+                Some(told::signatures(help))
+            }
+            _ => None,
+        })
+    }
+
+    fn highlights(
+        &self,
+        at: Utf16Position,
+    ) -> Result<Asked<Vec<Highlight>>, CopyEnded> {
+        let request = ProxyRequest::GetDocumentHighlights {
+            path: self.path.clone(),
+            position: told::to_lsp(at),
+        };
+        self.ask_servers(request, |answer| match answer {
+            ProxyResponse::GetDocumentHighlights { highlights } => {
+                let all = highlights.unwrap_or_default().into_iter();
+                Some(all.map(told::highlight).collect())
+            }
+            _ => None,
+        })
+    }
+
+    fn actions(
+        &self,
+        range: Range<Utf16Position>,
+        diagnostics: Vec<CodeDiagnostic>,
+    ) -> Result<Asked<Vec<CodeAction>>, CopyEnded> {
+        let diagnostics = diagnostics.into_iter().filter_map(|about| {
+            let sent = serde_json::from_value::<Diagnostic>(about.item);
+            let mut diagnostic = sent
+                .inspect_err(|error| {
+                    // Some of them have none, as those that a test has made up.
+                    tracing::debug!(%error, "a diagnostic cannot be sent back");
+                })
+                .ok()?;
+            diagnostic.range = told::range_to_lsp(about.range);
+            Some(diagnostic)
+        });
+        let request = ProxyRequest::GetCodeActions {
+            path: self.path.clone(),
+            range: told::range_to_lsp(range),
+            diagnostics: diagnostics.collect(),
+        };
+        self.ask_servers(request, |answer| match answer {
+            ProxyResponse::GetCodeActionsResponse { plugin_id, resp } => {
+                let all = resp.into_iter();
+                Some(all.filter_map(|it| told::action(plugin_id, it)).collect())
+            }
+            _ => None,
+        })
+    }
+
+    fn resolve_action(
+        &self,
+        action: &ServerItem,
+    ) -> Result<Asked<ActionSteps>, CopyEnded> {
+        use lsp_types::CodeActionOrCommand::{CodeAction, Command};
+        let server = PluginId(action.server);
+        let cwd = self.cwd.clone();
+        let done = |steps| Ok(Box::pin(async move { steps }) as Asked<ActionSteps>);
+        let action = match Self::item(action) {
+            Ok(CodeAction(action)) => action,
+            Ok(Command(command)) => {
+                let steps = told::steps(&cwd, server, None, Some(command));
+                return done(steps);
+            }
+            Err(error) => return Ok(wrong(error)),
+        };
+        // One that says what it does is whole. Of the others only the server knows the rest.
+        if action.edit.is_some() || action.data.is_none() {
+            return done(told::steps(&cwd, server, action.edit, action.command));
+        }
+        let request = ProxyRequest::CodeActionResolve {
+            plugin_id: server,
+            action_item: Box::new(action),
+        };
+        let asked = self.ask_servers(request, move |answer| match answer {
+            ProxyResponse::CodeActionResolveResponse { item } => {
+                Some(Some(told::steps(&cwd, server, item.edit, item.command)))
+            }
+            _ => None,
+        })?;
+        Ok(Box::pin(async move {
+            asked.await?.unwrap_or_else(|| Ok(ActionSteps::default()))
+        }))
+    }
+
+    fn run_command(&self, command: &ServerItem) -> Result<Asked<()>, CopyEnded> {
+        let plugin_id = PluginId(command.server);
+        let command = match Self::item(command) {
+            Ok(command) => command,
+            Err(error) => return Ok(wrong(error)),
+        };
+        let request = ProxyRequest::ExecuteCommand { plugin_id, command };
+        self.ask_servers(request, |answer| match answer {
+            ProxyResponse::Success {} => Some(()),
+            _ => None,
+        })
+    }
+
+    fn prepare_rename(
+        &self,
+        at: Utf16Position,
+    ) -> Result<Asked<Option<RenameTarget>>, CopyEnded> {
+        let request = ProxyRequest::PrepareRename {
+            path: self.path.clone(),
+            position: told::to_lsp(at),
+        };
+        self.ask_servers(request, |answer| match answer {
+            ProxyResponse::PrepareRename { resp } => Some(told::rename_target(resp)),
+            _ => None,
+        })
+    }
+
+    fn rename(
+        &self,
+        at: Utf16Position,
+        new_name: &str,
+    ) -> Result<Asked<FilesEdit>, CopyEnded> {
+        let request = ProxyRequest::Rename {
+            path: self.path.clone(),
+            position: told::to_lsp(at),
+            new_name: new_name.to_string(),
+        };
+        let cwd = self.cwd.clone();
+        let asked = self.ask_servers(request, move |answer| match answer {
+            ProxyResponse::Rename { edit } => {
+                Some(Some(told::files_edit(&cwd, edit)))
+            }
+            _ => None,
+        })?;
+        Ok(Box::pin(async move {
+            asked.await?.unwrap_or_else(|| Ok(FilesEdit::default()))
+        }))
+    }
+
+    fn hints(&self) -> Result<Asked<Vec<Hint>>, CopyEnded> {
+        let path = self.path.clone();
+        self.ask_servers(ProxyRequest::GetInlayHints { path }, |answer| match answer
+        {
+            ProxyResponse::GetInlayHints { hints } => {
+                Some(hints.into_iter().map(told::hint).collect())
+            }
+            _ => None,
+        })
+    }
+
+    fn colours(&self) -> Result<Asked<Vec<Coloured>>, CopyEnded> {
+        let path = self.path.clone();
+        let request = ProxyRequest::GetSemanticTokens { path };
+        self.ask_servers(request, |answer| match answer {
+            ProxyResponse::GetSemanticTokens { styles } => {
+                let all = styles.styles.into_iter();
+                let coloured = all.filter_map(|it| {
+                    let kind = it.style.fg_color?;
+                    let range = it.start..it.end;
+                    Some(Coloured { range, kind })
+                });
+                Some(coloured.collect())
+            }
+            _ => None,
+        })
+    }
+}

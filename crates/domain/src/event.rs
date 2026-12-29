@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::{FileDiagnostics, Thread, ThreadId, ThreadStatus, WorkspaceId};
+use crate::{
+    FileDiagnostics, FilesEdit, Thread, ThreadId, ThreadStatus, WorkspaceId,
+};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
 /// Mostly it says only what changed. Who shows the thing asks for it again, so what nobody shows is
@@ -25,6 +27,19 @@ pub enum BackendEvent {
     Diagnostics(FileDiagnostics),
     /// The copy of an open document could not follow its changes and needs the whole text.
     DocumentOutOfStep { cwd: PathBuf, path: String },
+    /// A language server of `cwd` has started or ended, so [`crate::LanguageServers::abilities`] of
+    /// its documents can be others.
+    ServersChanged { cwd: PathBuf },
+    /// A language server knows more than before, so the hints and the colours are to be asked for
+    /// again.
+    ServersKnowMore { cwd: PathBuf },
+    /// A language server wants files to be edited, as a part of the command that it carries out. It
+    /// waits for [`crate::Backend::answer_edit`] with this number.
+    EditAsked {
+        cwd: PathBuf,
+        id: u64,
+        edit: FilesEdit,
+    },
     /// [`crate::Backend::thread`] of `thread` has another answer. It may come as often as Claude says
     /// a word, the window gathers them.
     ThreadChanged { thread: ThreadId },

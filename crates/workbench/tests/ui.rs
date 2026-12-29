@@ -10,6 +10,8 @@ mod claude;
 mod conversations;
 #[path = "ui/real.rs"]
 mod real;
+#[path = "ui/servers.rs"]
+mod servers;
 #[path = "../../backend/tests/support/stand_in.rs"]
 mod stand_in;
 #[path = "ui/terminals.rs"]

@@ -10,6 +10,7 @@ mod files;
 mod git;
 mod pages;
 mod samples;
+mod servers;
 mod simulation;
 mod terminal;
 mod world;
@@ -1169,9 +1170,18 @@ impl Backend for MockBackend {
         Ok(self.answer().files_in(cwd)?.search(query))
     }
 
+    /// It runs no commands, so it asks for no edits either.
+    fn answer_edit(&self, _: &Path, _: u64, _: Option<String>) -> Result<()> {
+        Ok(())
+    }
+
     fn open_document(&self, cwd: &Path, path: &str) -> Result<OpenedDocument> {
         let data = self.answer();
-        let text = data.files_in(cwd)?.text(path)?;
+        // A file that a test has written need not be one that the world knows.
+        let text = match self.documents.on_disk(cwd, path) {
+            Some(text) => text,
+            None => data.files_in(cwd)?.text(path)?,
+        };
         if let Some((_, all)) = code::main_folder(&data.diagnostics, cwd) {
             let told = code::of_file(cwd, path, all);
             self.send(&BackendEvent::Diagnostics(told));

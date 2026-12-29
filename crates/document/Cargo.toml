@@ -13,15 +13,22 @@ name = "document"
 path = "src/document.rs"
 
 [dependencies]
+anyhow   = { workspace = true }
 futures  = { workspace = true }
 gpui-kit = { workspace = true }
 regex    = { workspace = true }
 similar  = { workspace = true }
 tracing  = { workspace = true }
 
+percent-encoding = { version = "2.3.1" }
+
+# As the kit has it. The backend has an older one, whose types are others.
+lsp-types = { version = "0.97.0" }
+
 domain   = { workspace = true }
 encoding = { workspace = true }
 language = { workspace = true }
+text_util = { workspace = true }
 
 [dev-dependencies]
 gpui-kit   = { workspace = true, features = ["test-support"] }

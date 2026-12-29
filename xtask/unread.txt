@@ -1,8 +1,6 @@
 # The exports that only the old window read (git tag floem-final). The new one comes in phases, see
 # docs/plan.md, and takes them off here as it reads them. What is left after the last phase is
 # deleted from the code. Only gets shorter: no export is added.
-unused-export app_types escape_markdown
-unused-export app_types hover_markdown
 unused-export app_types log_no_answer
 unused-export app_types path_from_url
 unused-export http_client log_network_error
@@ -26,7 +24,6 @@ unused-export rpc LineStyles
 unused-export rpc RpcMessage
 unused-export rpc append_view_slice
 unused-export rpc as_renaming
-unused-export rpc code_action_resolve
 unused-export rpc create_directory
 unused-export rpc create_file
 unused-export rpc duplicate_path
@@ -75,7 +72,5 @@ unused-export settings terminal_line_height
 unused-export settings to_launch
 unused-export settings update_file
 unused-export text_util Letters
-unused-export text_util best
-unused-export text_util fuzzy
 unused-export text_util places_in
 unused-export text_util snippet

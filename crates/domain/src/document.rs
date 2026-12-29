@@ -5,7 +5,9 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::{BackendError, LineChange, Severity};
+use serde_json::Value;
+
+use crate::{BackendError, LanguageServers, LineChange, Severity};
 
 /// A file that was opened, see [`crate::Backend::open_document`].
 pub struct OpenedDocument {
@@ -100,6 +102,9 @@ pub trait DocumentCopy: Send {
     /// The lines that the last commit does not have so, in the text as it is when this is called.
     /// `None` when git does not know of the file.
     fn changes(&self) -> Result<Answer<Option<Vec<LineChange>>>, CopyEnded>;
+
+    /// The language servers that see the copy.
+    fn servers(&self) -> &dyn LanguageServers;
 }
 
 /// Waits for the answer, so it is called in the background.
@@ -137,7 +142,7 @@ pub struct DocumentText {
 }
 
 /// A place in a text as language servers count it: from zero, and in units of UTF-16.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Utf16Position {
     pub line: u32,
     pub column: u32,
@@ -163,4 +168,6 @@ pub struct CodeDiagnostic {
     pub code: Option<String>,
     pub source: Option<String>,
     pub message: String,
+    /// As the server has sent it. It gets it back when it is asked what to do with it.
+    pub item: Value,
 }

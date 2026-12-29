@@ -433,6 +433,7 @@ impl LspClient {
         match result {
             Ok(result) => {
                 self.host.server_capabilities = result.capabilities;
+                self.host.tell_abilities();
                 self.server_rpc.server_notification(
                     Initialized::METHOD,
                     InitializedParams {},

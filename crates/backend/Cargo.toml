@@ -29,6 +29,7 @@ lsp-types = { workspace = true }
 
 floem_rope = { workspace = true }
 
+app_types    = { workspace = true }
 claude-agent = { workspace = true }
 domain       = { workspace = true }
 grammars     = { workspace = true }

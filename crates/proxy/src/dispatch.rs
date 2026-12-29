@@ -21,9 +21,7 @@ use grep_regex::RegexMatcherBuilder;
 use grep_searcher::{SearcherBuilder, sinks::UTF8};
 use indexmap::IndexMap;
 use lsp_types::{
-    CancelParams, MessageType, NumberOrString, Position, Range, ShowMessageParams,
-    TextDocumentItem, Url,
-    notification::{Cancel, Notification},
+    MessageType, Position, Range, ShowMessageParams, TextDocumentItem, Url,
 };
 use parking_lot::Mutex;
 use plugin_host::{PluginCatalogRpcHandler, catalog::PluginCatalog};
@@ -137,22 +135,6 @@ impl ProxyHandler for Dispatcher {
                 for path in open {
                     self.open_file_reported(path);
                 }
-            }
-            Completion {
-                request_id,
-                path,
-                input,
-                position,
-            } => {
-                self.catalog_rpc
-                    .completion(request_id, &path, input, position);
-            }
-            SignatureHelp {
-                request_id,
-                path,
-                position,
-            } => {
-                self.catalog_rpc.signature_help(request_id, &path, position);
             }
             Shutdown {} => {
                 self.catalog_rpc.shutdown();
@@ -399,17 +381,9 @@ impl ProxyHandler for Dispatcher {
                     }
                 }
             }
-            LspCancel { id } => {
-                self.catalog_rpc.send_notification(
-                    None,
-                    Cancel::METHOD,
-                    CancelParams {
-                        id: NumberOrString::Number(id),
-                    },
-                    None,
-                    None,
-                    false,
-                );
+            LspCancel { id } => self.catalog_rpc.cancel(id),
+            EditApplied { id, failure } => {
+                self.catalog_rpc.edit_applied(id, failure);
             }
         }
     }
@@ -529,7 +503,7 @@ impl ProxyHandler for Dispatcher {
                 completion_item,
             } => {
                 let proxy_rpc = self.proxy_rpc.clone();
-                self.catalog_rpc.completion_resolve(
+                self.catalog_rpc.for_request(id).completion_resolve(
                     plugin_id,
                     *completion_item,
                     move |result| {
@@ -548,15 +522,74 @@ impl ProxyHandler for Dispatcher {
                 position,
             } => {
                 let proxy_rpc = self.proxy_rpc.clone();
-                self.catalog_rpc.hover(&path, position, move |_, result| {
-                    let result = result.map(|hover| ProxyResponse::HoverResponse {
-                        request_id,
-                        hover,
+                self.catalog_rpc.for_request(id).hover(
+                    &path,
+                    position,
+                    move |_, result| {
+                        let result = result.map(|hover| {
+                            ProxyResponse::HoverResponse { request_id, hover }
+                        });
+                        proxy_rpc.handle_response(id, result);
+                    },
+                );
+            }
+            GetCompletions {
+                path,
+                position,
+                typed,
+            } => {
+                let proxy_rpc = self.proxy_rpc.clone();
+                self.catalog_rpc.for_request(id).completion(
+                    &path,
+                    position,
+                    typed,
+                    move |plugin_id, result| {
+                        let result = result.map(|resp| {
+                            ProxyResponse::GetCompletionsResponse { plugin_id, resp }
+                        });
+                        proxy_rpc.handle_response(id, result);
+                    },
+                );
+            }
+            GetSignature {
+                path,
+                position,
+                typed,
+            } => {
+                let proxy_rpc = self.proxy_rpc.clone();
+                self.catalog_rpc.for_request(id).signature_help(
+                    &path,
+                    position,
+                    typed,
+                    move |_, result| {
+                        let result = result.map(|help| {
+                            ProxyResponse::GetSignatureResponse { help }
+                        });
+                        proxy_rpc.handle_response(id, result);
+                    },
+                );
+            }
+            GetAbilities { path } => {
+                let proxy_rpc = self.proxy_rpc.clone();
+                self.catalog_rpc.abilities(&path, move |result| {
+                    let result = result.map(|abilities| {
+                        ProxyResponse::GetAbilitiesResponse { abilities }
                     });
                     proxy_rpc.handle_response(id, result);
                 });
             }
-            GetSignature { .. } => {}
+            ExecuteCommand { plugin_id, command } => {
+                let proxy_rpc = self.proxy_rpc.clone();
+                self.catalog_rpc.for_request(id).execute_command(
+                    plugin_id,
+                    command,
+                    move |result| {
+                        // What a command returns is for who knows what it does.
+                        let result = result.map(|_| ProxyResponse::Success {});
+                        proxy_rpc.handle_response(id, result);
+                    },
+                );
+            }
             GetReferences { path, position } => {
                 let proxy_rpc = self.proxy_rpc.clone();
                 self.catalog_rpc.get_references(
@@ -632,7 +665,7 @@ impl ProxyHandler for Dispatcher {
                 position,
             } => {
                 let proxy_rpc = self.proxy_rpc.clone();
-                self.catalog_rpc.get_definition(
+                self.catalog_rpc.for_request(id).get_definition(
                     &path,
                     position,
                     move |_, result| {
@@ -705,12 +738,15 @@ impl ProxyHandler for Dispatcher {
                     end: RopeTextRef::new(&buffer.rope)
                         .offset_to_position(buffer.rope.len()),
                 };
-                self.catalog_rpc
-                    .get_inlay_hints(&path, range, move |_, result| {
+                self.catalog_rpc.for_request(id).get_inlay_hints(
+                    &path,
+                    range,
+                    move |_, result| {
                         let result = result
                             .map(|hints| ProxyResponse::GetInlayHints { hints });
                         proxy_rpc.handle_response(id, result);
-                    });
+                    },
+                );
             }
             GetInlineCompletions {
                 path,
@@ -762,7 +798,7 @@ impl ProxyHandler for Dispatcher {
                     };
 
                 let proxy_rpc = self.proxy_rpc.clone();
-                self.catalog_rpc.get_semantic_tokens(
+                self.catalog_rpc.for_request(id).get_semantic_tokens(
                     &path,
                     move |plugin_id, result| match result {
                         Ok(result) => {
@@ -781,13 +817,13 @@ impl ProxyHandler for Dispatcher {
             }
             GetCodeActions {
                 path,
-                position,
+                range,
                 diagnostics,
             } => {
                 let proxy_rpc = self.proxy_rpc.clone();
-                self.catalog_rpc.get_code_actions(
+                self.catalog_rpc.for_request(id).get_code_actions(
                     &path,
-                    position,
+                    range,
                     diagnostics,
                     move |plugin_id, result| {
                         let result = result.map(|resp| {
@@ -828,7 +864,7 @@ impl ProxyHandler for Dispatcher {
             }
             PrepareRename { path, position } => {
                 let proxy_rpc = self.proxy_rpc.clone();
-                self.catalog_rpc.prepare_rename(
+                self.catalog_rpc.for_request(id).prepare_rename(
                     &path,
                     position,
                     move |_, result| {
@@ -844,7 +880,7 @@ impl ProxyHandler for Dispatcher {
                 new_name,
             } => {
                 let proxy_rpc = self.proxy_rpc.clone();
-                self.catalog_rpc.rename(
+                self.catalog_rpc.for_request(id).rename(
                     &path,
                     position,
                     new_name,
@@ -1260,7 +1296,7 @@ impl ProxyHandler for Dispatcher {
                 plugin_id,
             } => {
                 let proxy_rpc = self.proxy_rpc.clone();
-                self.catalog_rpc.action_resolve(
+                self.catalog_rpc.for_request(id).action_resolve(
                     *action_item,
                     plugin_id,
                     move |result| {
@@ -1379,7 +1415,7 @@ impl ProxyHandler for Dispatcher {
             }
             GetDocumentHighlights { path, position } => {
                 let proxy_rpc = self.proxy_rpc.clone();
-                self.catalog_rpc.get_document_highlights(
+                self.catalog_rpc.for_request(id).get_document_highlights(
                     &path,
                     position,
                     move |_, result| {
@@ -2193,7 +2229,9 @@ mod tests {
     };
 
     use floem_rope::{Rope, RopeDelta};
-    use lsp_types::{InlineCompletionTriggerKind, Location, Position, Range, Url};
+    use lsp_types::{
+        Command, InlineCompletionTriggerKind, Location, Position, Range, Url,
+    };
     use parking_lot::Mutex;
     use rpc::{
         RpcError,
@@ -2319,9 +2357,24 @@ mod tests {
                 position,
                 new_name: "new".to_string(),
             },
-            GetCodeActions {
+            GetCompletions {
                 path: p(),
                 position,
+                typed: None,
+            },
+            GetSignature {
+                path: p(),
+                position,
+                typed: None,
+            },
+            GetAbilities { path: p() },
+            ExecuteCommand {
+                plugin_id: rpc::plugin::PluginId(1),
+                command: Command::default(),
+            },
+            GetCodeActions {
+                path: p(),
+                range: Range::new(position, position),
                 diagnostics: Vec::new(),
             },
             GetCodeLens { path: p() },
@@ -2635,23 +2688,16 @@ mod tests {
     fn a_notification_of_a_file_that_is_not_open_leaves_the_proxy_running() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("not/there.txt");
-        let position = Position::new(3, 3);
         use ProxyNotification::*;
         for notification in [
             OpenFileChanged { path: path.clone() },
             OpenPaths {
                 paths: vec![PathObject::from_path(path.clone(), false)],
             },
-            Completion {
-                request_id: 1,
-                path: path.clone(),
-                input: String::new(),
-                position,
-            },
-            SignatureHelp {
-                request_id: 1,
-                path: path.clone(),
-                position,
+            LspCancel { id: 1 },
+            EditApplied {
+                id: 1,
+                failure: None,
             },
             Update {
                 buffer_id: BufferId::next(),

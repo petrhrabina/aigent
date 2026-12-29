@@ -279,6 +279,14 @@ pub trait Backend: Send + Sync {
     /// list of them.
     fn open_terminal(&self, terminal: &NewTerminal) -> Result<OpenedTerminal>;
 
+    /// The end of the edit that [`BackendEvent::EditAsked`] has asked for, and why it was not done.
+    fn answer_edit(
+        &self,
+        cwd: &Path,
+        id: u64,
+        failure: Option<String>,
+    ) -> Result<()>;
+
     /// What an agent working on a project gets: the documentation of the workspace and then of the
     /// project.
     fn agent_context(

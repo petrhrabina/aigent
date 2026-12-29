@@ -19,18 +19,22 @@ use lsp_types::{
 use paths::Directory;
 use psp_types::Notification;
 use rpc::{
-    RpcError,
+    RequestId, RpcError,
     dap_types::{self, DapId, DapServer, SetBreakpointsResponse},
     plugin::{PluginId, VoltID, VoltInfo, VoltMetadata},
+    proxy::Abilities,
     style::LineStyle,
 };
 use serde_json::Value;
 
 use super::{
-    PluginCatalogNotification, PluginCatalogRpcHandler,
+    PluginCatalogNotification, PluginCatalogRpcHandler, abilities,
     dap::{DapClient, DapRpcHandler, DebuggerData},
     document_change::DocumentChange,
-    psp::{CloneableCallback, PluginServerRpc, PluginServerRpcHandler, RpcCallback},
+    psp::{
+        CloneableCallback, PluginServerRpc, PluginServerRpcHandler, ResponseHandler,
+        RpcCallback,
+    },
     volt_icon,
     wasi::{load_all_volts, reason, start_or_tell, tell_not_started},
 };
@@ -62,6 +66,8 @@ pub struct PluginCatalog {
     pub open_files: HashMap<PathBuf, OpenFile>,
     /// The volts for workspaces with files that this one did not have.
     pub without_files: HashSet<VoltID>,
+    /// The languages that the installed volts name, `None` until those are read.
+    pub known_languages: Option<HashSet<String>>,
     pub extra_plugin_paths: Vec<PathBuf>,
 }
 
@@ -105,6 +111,7 @@ impl PluginCatalog {
             ended: HashSet::new(),
             open_files: HashMap::new(),
             without_files: HashSet::new(),
+            known_languages: None,
             extra_plugin_paths: extra_plugin_paths.clone(),
         };
 
@@ -120,6 +127,7 @@ impl PluginCatalog {
         &mut self,
         plugin_id: Option<PluginId>,
         request_sent: Option<Arc<AtomicUsize>>,
+        asked_by: Option<RequestId>,
         method: Cow<'static, str>,
         params: Value,
         language_id: Option<String>,
@@ -129,15 +137,16 @@ impl PluginCatalog {
     ) {
         if let Some(plugin_id) = plugin_id {
             if let Some(plugin) = self.plugins.get(&plugin_id) {
-                plugin.server_request_async(
+                plugin.server_request_common(
                     method,
                     params,
                     language_id,
                     path,
                     check,
-                    move |result| {
+                    asked_by,
+                    ResponseHandler::Callback(Box::new(move |result| {
                         f(plugin_id, result);
-                    },
+                    })),
                 );
             } else {
                 f(
@@ -174,15 +183,16 @@ impl PluginCatalog {
         for (plugin_id, plugin) in self.plugins.iter() {
             let f = dyn_clone::clone_box(&*f);
             let plugin_id = *plugin_id;
-            plugin.server_request_async(
+            plugin.server_request_common(
                 method.clone(),
                 params.clone(),
                 language_id.clone(),
                 path.clone(),
                 check,
-                move |result| {
+                asked_by,
+                ResponseHandler::Callback(Box::new(move |result| {
                     f(plugin_id, result);
-                },
+                })),
             );
         }
     }
@@ -216,6 +226,21 @@ impl PluginCatalog {
                 check,
             );
         }
+    }
+
+    /// Tells the servers that nobody waits for the answer to a request of the app.
+    pub(crate) fn cancel(&self, asked_by: RequestId) {
+        for plugin in self.plugins.values() {
+            plugin.handle_rpc(PluginServerRpc::Cancel(asked_by));
+        }
+    }
+
+    /// What the servers of the file can be asked for.
+    pub(crate) fn abilities_for(&self, language_id: &str, path: &Path) -> Abilities {
+        let servers = self.plugins.values();
+        servers
+            .filter_map(|it| it.abilities_for(language_id, path))
+            .fold(Abilities::default(), abilities::both)
     }
 
     /// Ends `volt_id`, whatever it has got to, and lets it start no more until it is let again.
@@ -289,6 +314,31 @@ impl PluginCatalog {
             tracing::warn!("{} is not installed: {err:?}", volt.id());
         }
         self.plugin_rpc.core_rpc.volt_installing(volt, reason(err));
+    }
+
+    /// Writes down why a file of a language that the user counts on has no completion. Of the others
+    /// nobody expects it, and each text file would be a problem.
+    fn tell_without_plugin(&self, language_id: &str) {
+        const EXPECTED: [&str; 5] = [
+            "rust",
+            "typescript",
+            "typescriptreact",
+            "javascript",
+            "javascriptreact",
+        ];
+        let Some(known) = &self.known_languages else {
+            return;
+        };
+        if EXPECTED.contains(&language_id) && !known.contains(language_id) {
+            self.plugin_rpc.core_rpc.log(
+                rpc::core::LogLevel::Warn,
+                format!(
+                    "no plugin for {language_id} is installed, so its files have no \
+                     completion, no definitions and no errors"
+                ),
+                Some("plugin_host::catalog".to_string()),
+            );
+        }
     }
 
     /// Starts the volts that have something to do now. None has before a document is open.
@@ -396,6 +446,7 @@ impl PluginCatalog {
             }
         }
         self.check_unactivated_volts();
+        self.tell_without_plugin(&document.language_id);
 
         let path = document.uri.to_file_path().ok();
         for plugin in self.plugins.values() {
@@ -592,6 +643,15 @@ impl PluginCatalog {
         match notification {
             UnactivatedVolts(volts) => {
                 tracing::debug!("UnactivatedVolts {:?}", volts);
+                let known = self.known_languages.get_or_insert_default();
+                for volt in &volts {
+                    let activation = volt.activation.as_ref();
+                    let named = activation.and_then(|it| it.language.as_ref());
+                    known.extend(named.into_iter().flatten().cloned());
+                }
+                for open in self.open_files.values() {
+                    self.tell_without_plugin(&open.language_id);
+                }
                 for volt in volts {
                     let id = volt.id();
                     if !self.stopped.contains(&id) {

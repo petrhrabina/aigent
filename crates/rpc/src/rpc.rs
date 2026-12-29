@@ -63,13 +63,28 @@ impl RpcError {
 
     /// What the Language Server Protocol names RequestCancelled, ContentModified and
     /// ServerCancelled: the text or the server's state changed under the request.
-    const OUTDATED: [i64; 3] = [-32800, -32801, -32802];
+    const OUTDATED: [i64; 3] = [Self::CANCELLED, -32801, -32802];
+
+    /// The code of a request that was given up before its answer came.
+    const CANCELLED: i64 = -32800;
+
+    pub fn cancelled() -> Self {
+        Self {
+            code: Self::CANCELLED,
+            message: "the request was given up".to_string(),
+        }
+    }
+
+    /// Whether the answer would speak of a text or a state that is no more, so asking again can help.
+    pub fn is_outdated(&self) -> bool {
+        Self::OUTDATED.contains(&self.code)
+    }
 
     /// Whether the request ended so in ordinary use, with nothing wrong: no server has the
     /// feature or something to say, or the request is outdated. Why a server stopped is logged
     /// where it stops.
     pub fn is_expected(&self) -> bool {
-        Self::OUTDATED.contains(&self.code)
+        self.is_outdated()
             || [
                 Self::HAS_STOPPED,
                 Self::NO_PLUGIN,

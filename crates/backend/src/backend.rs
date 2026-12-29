@@ -13,6 +13,7 @@ mod git;
 mod handle;
 mod language_server;
 mod notifications;
+mod servers;
 mod terminal_output;
 mod terminals;
 mod threads;
@@ -40,7 +41,7 @@ use language::{Grammar, Language};
 use parking_lot::Mutex;
 use rpc::{
     RpcError,
-    proxy::{PathRequest, ProxyRequest, ProxyResponse},
+    proxy::{PathRequest, ProxyNotification, ProxyRequest, ProxyResponse},
 };
 use serde_json::Value;
 use store::{Store, WorkspaceRow};
@@ -683,6 +684,21 @@ impl Backend for LocalBackend {
         opened.map_err(|error| {
             BackendError::failed("The terminal cannot be opened", error)
         })
+    }
+
+    fn answer_edit(
+        &self,
+        cwd: &Path,
+        id: u64,
+        failure: Option<String>,
+    ) -> Result<()> {
+        let running = self.proxies.lock().get(cwd).cloned();
+        // The server that waits for it ends with its proxy.
+        if let Some(proxy) = running {
+            let answer = ProxyNotification::EditApplied { id, failure };
+            proxy.line().tell(answer);
+        }
+        Ok(())
     }
 }
 

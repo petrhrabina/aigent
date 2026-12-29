@@ -309,6 +309,10 @@ impl DocumentCopy for BadWay {
     fn changes(&self) -> Result<Answer<Option<Vec<LineChange>>>, CopyEnded> {
         self.copy.changes()
     }
+
+    fn servers(&self) -> &dyn domain::LanguageServers {
+        self.copy.servers()
+    }
 }
 
 #[gpui_kit::test]
@@ -378,6 +382,7 @@ fn told(text: &str, place: Range<usize>, revision: u64) -> FileDiagnostics {
         code: None,
         source: None,
         message: "here".into(),
+        item: serde_json::Value::Null,
     };
     FileDiagnostics {
         cwd: PathBuf::new(),

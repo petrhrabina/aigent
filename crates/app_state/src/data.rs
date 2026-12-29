@@ -9,9 +9,10 @@ use domain::{
     BackendError, Change, ContextPage, Diagnostic, Feature, FileEdit, FileEntry,
     FileMatches, GitStatus, PageScope, Patch, Place, Profile, Project, ProjectId,
     Run, RunId, SearchQuery, Severity, State, TaskInfo, TerminalId, Thread,
-    ThreadDetail, ThreadId, ThreadStatus, Workflow, WorkflowId, Workspace,
-    WorkspaceId, Worktree, WorktreeId, main_thread, place,
+    ThreadDetail, ThreadId, ThreadStatus, Utf16Position, Workflow, WorkflowId,
+    Workspace, WorkspaceId, Worktree, WorktreeId, main_thread, place,
 };
+use futures::channel::oneshot;
 use gpui_kit::{Entity, Subscription, Task};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -182,7 +183,9 @@ pub struct OpenFile {
     pub state: DocumentState,
     /// The load, and then the watch of the document. Both end with the tab.
     pub(crate) _opening: Option<Task<()>>,
-    pub(crate) _watch: Option<Subscription>,
+    pub(crate) _watch: Option<[Subscription; 2]>,
+    /// Those who wait for the end of the load.
+    pub(crate) waiting: Vec<oneshot::Sender<()>>,
 }
 
 /// The open files by their tabs.
@@ -263,6 +266,25 @@ pub struct ThrowAway {
 pub struct Location {
     pub project: Option<ProjectId>,
     pub view: View,
+    /// The place in a file that the user has jumped from.
+    pub file: Option<FilePlace>,
+}
+
+/// A place in a file, in characters and from one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FilePlace {
+    pub tab: EditorTab,
+    pub line: usize,
+    pub column: usize,
+}
+
+/// The place that the editor is to jump to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reveal {
+    /// The line and the column, in characters and from one.
+    Place(usize, usize),
+    /// As a language server says it. Only the text of the file tells the character.
+    Server(Utf16Position),
 }
 
 /// Where the window is, in the coordinates of its display.
@@ -367,7 +389,7 @@ pub struct Data {
     /// What the user has to answer before unsaved files are closed.
     pub question: Option<Question>,
     /// The line and the column the editor is to jump to once the file is loaded, from one.
-    pub reveal: Option<(usize, usize)>,
+    pub reveal: Option<Reveal>,
     /// What the palette searches for in the names of files, and what it found.
     pub file_query: String,
     pub found_files: Loadable<Vec<FileEntry>>,

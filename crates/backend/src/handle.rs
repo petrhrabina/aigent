@@ -7,7 +7,7 @@
 //! ```
 
 use std::convert::Infallible;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{io, thread};
 
@@ -15,7 +15,7 @@ use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded, select};
 use domain::EventSender;
 use proxy::dispatch::Dispatcher;
 use rpc::{
-    RpcError,
+    RequestId, RpcError,
     core::CoreRpcHandler,
     proxy::{
         ProxyHandler, ProxyNotification, ProxyRequest, ProxyResponse,
@@ -49,6 +49,7 @@ pub(crate) type Ended = Receiver<Infallible>;
 
 /// A running proxy. It ends when this is dropped.
 pub(crate) struct Handle {
+    cwd: PathBuf,
     rpc: ProxyRpcHandler,
     ended: Ended,
     git: KnownGit,
@@ -82,7 +83,7 @@ impl Line {
     /// Puts a question into the same queue.
     pub fn ask(&self, request: ProxyRequest) -> Asked {
         let (sender, answer) = bounded(1);
-        self.rpc.request_async(request, move |result| {
+        self.ask_with(request, move |result| {
             if sender.send(result).is_err() {
                 tracing::debug!("an answer of the proxy came too late");
             }
@@ -92,6 +93,18 @@ impl Line {
             ended: self.ended.clone(),
             limit: self.limit,
         }
+    }
+}
+
+impl Line {
+    /// The same for who does not wait on a thread. `answered` is dropped when the proxy ends. The
+    /// number is that of the request, see [`ProxyNotification::LspCancel`].
+    pub(crate) fn ask_with(
+        &self,
+        request: ProxyRequest,
+        answered: impl FnOnce(Result<ProxyResponse, RpcError>) + Send + 'static,
+    ) -> RequestId {
+        self.rpc.request_async(request, answered)
     }
 }
 
@@ -177,6 +190,7 @@ impl Handle {
             cwd.to_path_buf(),
             events,
             git.clone(),
+            rpc.clone(),
             telling,
             terminals.clone(),
         );
@@ -195,6 +209,7 @@ impl Handle {
             })?;
 
         Ok(Self {
+            cwd: cwd.to_path_buf(),
             rpc,
             ended,
             git,
@@ -224,6 +239,10 @@ impl Handle {
             ..self.line()
         };
         line.ask(request).wait()
+    }
+
+    pub(crate) fn cwd(&self) -> &Path {
+        &self.cwd
     }
 
     pub fn line(&self) -> Line {
@@ -283,8 +302,6 @@ fn name_of(cwd: &Path) -> std::path::Display<'_> {
 #[cfg(test)]
 mod tests {
     use std::time::Instant;
-
-    use rpc::RequestId;
 
     use super::*;
 

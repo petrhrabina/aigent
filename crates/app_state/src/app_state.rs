@@ -8,6 +8,7 @@ mod changes;
 mod code;
 mod conversation;
 mod data;
+mod edits;
 mod files;
 mod languages;
 mod layout;
@@ -28,9 +29,9 @@ use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
 
 pub use conversation::TranscriptChanged;
 pub use data::{
-    Answer, Data, EditorTab, Loadable, Location, OpenFile, OpenTerminal, Panel,
-    PanelSizes, Question, RunningProgram, TabKind, TerminalLayout, ThrowAway, View,
-    WindowPlace,
+    Answer, Data, EditorTab, FilePlace, Loadable, Location, OpenFile, OpenTerminal,
+    Panel, PanelSizes, Question, Reveal, RunningProgram, TabKind, TerminalLayout,
+    ThrowAway, View, WindowPlace,
 };
 pub use files::CloseWindow;
 pub use layout::Layout;
@@ -83,6 +84,8 @@ pub struct AppState {
     given_up_terminals: HashSet<TerminalId>,
     /// The number of the last terminal.
     next_terminal: usize,
+    /// The command of a language server that runs.
+    command: Option<edits::Command>,
     /// A move back or forward is under way, so the change of the place is not kept in the history.
     is_travelling: bool,
     /// The layout that was saved last or waits for it.
@@ -151,6 +154,7 @@ impl AppState {
             given_up: HashSet::new(),
             given_up_terminals: HashSet::new(),
             next_terminal: 0,
+            command: None,
             is_travelling: false,
             kept_layout: layout,
             saving_layout: None,
