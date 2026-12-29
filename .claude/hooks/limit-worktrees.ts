@@ -21,7 +21,7 @@ const worktrees = async () =>
     .map((line) => line.slice("worktree ".length));
 
 const [main] = await worktrees();
-await $`sh .github/scripts/prune-merged.sh`.cwd(main).nothrow().quiet();
+await $`sh .githooks/scripts/prune-merged.sh`.cwd(main).nothrow().quiet();
 const [, ...open] = await worktrees();
 if (open.length < LIMIT) process.exit(0);
 

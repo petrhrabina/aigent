@@ -269,7 +269,7 @@ the agent does (`+permission +chunks:3`), see `bridge::fake_bridge::script`.
 The two sides together are tested by `task test:integration` (`crates/lapce/tests/app/builders.rs`):
 the headless app over the real bridge, its Claude Agent SDK and its server, with stand-ins of
 Builders for the program `claude`, Asana, GitLab and Git. It needs the folder of Builders, `../builders`
-or `BUILDERS=PATH`, and runs neither in CI nor with the other tests. The real Claude cannot start in
+or `BUILDERS=PATH`, and does not run with the other tests. The real Claude cannot start in
 it: `BRIDGE_CLAUDE` in `[bridge.env]` names the program the bridge starts instead.
 
 The types can be checked against the real bridge and what it has. The check only reads and starts no

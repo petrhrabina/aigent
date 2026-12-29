@@ -1,6 +1,6 @@
 # Rozhodnutí
 
-Co bylo při přestavbě Lapce na Aigent rozhodnuto bez uživatele, a proč. Co rozhodl uživatel, je v popisech PR a v `CLAUDE.md`.
+Co bylo při přestavbě Lapce na Aigent rozhodnuto bez uživatele, a proč. Co rozhodl uživatel, je v `CLAUDE.md` a v [plan.md](plan.md).
 
 ## Licence a převzatý obsah
 
@@ -54,14 +54,15 @@ Co bylo při přestavbě Lapce na Aigent rozhodnuto bez uživatele, a proč. Co 
 - **Akce na stránce smí volat jen `workflow/` a `docs/`.** Stránka je obsah a nesmí se dostat k agentovi.
 - **Ikony stránek se mapují na nejbližší, které Aigent má.** Sada Lucide by se musela přibalit kvůli pár obrázkům.
 
-## CI a postup
+## Postup
 
-- **Větve se slučují lokálně, ne přes PR.** Čekání na CI zdržovalo. Kontroly pouští git hooky: `checks:commit` před commitem a `checks:merge` před sloučením do `main`.
-- **Windows nemá CI ani kód.** Uživatel ho nepoužívá.
-- **Linux slouží jen testům.** Klávesy, popisky, titulek okna i cestu výchozího profilu terminálu má z macOS, takže levné testy ověřují to, co uživatel vidí. Skutečné rozdíly systému (konec terminálu, sledování souborů) zůstaly a jsou vyjmenované v `xtask/baseline.txt`.
-- **Testy koše, rozpočtu práce a přihlašovacího shellu běží jen na Linuxu.** Koš na macOS patří Finderu a test by do něj házel uživateli soubory.
-- **Cache překladu ukládá jen `main`**, a to při změně závislostí a každých šest hodin. Cache z větví by přetekly limit 10 GB a vytlačily tu společnou.
-- **UI testy na Linuxu běží na čtyřech strojích, na macOS na jednom.** Strojů s macOS má GitHub málo a čeká se na ně, víc úloh by frontu prodloužilo.
+- **Větve se slučují lokálně, GitHub se nepoužívá.** Čekání na něj zdržovalo. Kontroly pouští git hooky: `checks:commit` před commitem a `checks:merge` před sloučením do `main`.
+- **Windows ani Linux se nepodporují.** Uživatel je nepoužívá. Větve podle systému, které v kódu zbyly, jsou v `xtask/baseline.txt`.
 - **`cargo shear` nesmí odebrat `strum`.** Potřebuje ho kód, který vytvoří `strum_macros`, a to nástroj nevidí.
-- **Některé PR stály na nesloučených větvích**, aby se nečekalo na CI. Je to výjimka z pravidla, že větev začíná na `origin/main`.
-- **PR #20 se sloučil bez CI.** GitHub počítá přeskočené kontroly draftu jako splněné. UI testy se pustily až na `main`. Draft má od té doby jednu kontrolu schválně červenou.
+
+## Přepis na gpui-kit
+
+Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
+
+- **Bránu do `main` tvoří hook `pre-merge-commit`.** Sloučení vždy dělá vlastní commit (`--no-ff`) a hook nad sloučeným kódem pustí `checks:verify` a `checks:merge`. Plán navrhoval úlohu `task merge` a hook `reference-transaction` se značkou ověřeného commitu. Hook už existoval, je jednodušší a nikdo na něj nemusí pamatovat. Zamítnuto i proto, že značky by se musely uklízet.
+- **`git commit` přímo do `main` brána nezastaví**, projde jen `checks:commit`. Přepis proto jde vždy přes větve `rewrite/…`.

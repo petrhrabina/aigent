@@ -10,7 +10,7 @@ includes:
   repo: ./taskfiles/repo.yml
 
 vars:
-  # Stejný překlad jako v CI: profil ci, všechny cíle včetně UI testů.
+  # Překlad pro kontroly a testy: profil ci, všechny cíle včetně UI testů.
   CI_BUILD: --profile ci --workspace --all-targets --features lapce/test-support
   # Nightly překladač, ve kterém je Miri. Pevný, aby výsledek nezávisel na dni.
   MIRI_TOOLCHAIN: nightly-2026-11-17

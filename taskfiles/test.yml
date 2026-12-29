@@ -178,7 +178,7 @@ tasks:
     summary: |
       Ověří jen to, co náhrada ověřit neumí: že skutečný Claude odpoví, upraví soubor a po restartu si pamatuje.
       Používá model Haiku, krátké zprávy, dočasný projekt a přihlášení z ~/.claude.
-      Pouští ji člověk, ne agent, CI ani git hook.
+      Pouští ji člověk, ne agent ani git hook.
     prompt: E2E testy volají skutečného Clauda a čerpají vaši kvótu. Spustit?
     vars: *builders-vars
     env:
@@ -187,19 +187,3 @@ tasks:
       LAPCE_TEST_BOUND_SECS: '170'
     preconditions: *builders
     cmd: '{{.UI_TESTS}} -- --only e2e --test-threads 1 {{.CLI_ARGS}}'
-
-  ci-failed:
-    desc: 'Spustí testy, které na této větvi selhaly v posledním běhu CI: task test:ci-failed [RUN=id]'
-    summary: |
-      Bere poslední dokončený běh CI aktuální větve. Když žádný není nebo prošel, nepustí nic.
-      RUN=id vezme konkrétní běh (gh run list).
-    vars:
-      FAILED_JSON:
-        sh: sh .github/scripts/failed-tests.sh {{.RUN}}
-      FAILED:
-        ref: fromJson .FAILED_JSON
-    cmds:
-      - cmd: '{{.UI_TESTS}} -- --exact {{join " " .FAILED.ui}}'
-        if: '{{if .FAILED.ui}}true{{else}}false{{end}}'
-      - cmd: cargo test --profile ci --workspace -- --exact {{join " " .FAILED.other}}
-        if: '{{if .FAILED.other}}true{{else}}false{{end}}'

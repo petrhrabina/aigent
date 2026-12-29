@@ -3,7 +3,7 @@
 //! Joins how long each crate compiles (cargo's timing report), what changes (git) and what each
 //! module uses. The savings replay the commits of the past on the split crate. They rank splits
 //! and do not promise seconds: the time of a crate is divided among its modules by their lines,
-//! and the report is of a build from nothing, as in CI. An incremental build takes a part of it.
+//! and the report is of a build from nothing. An incremental build takes a part of it.
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -312,7 +312,7 @@ pub(crate) fn report(workspace: &Workspace, options: &Options) -> Result<bool> {
     let (commits, large) = commits(&options.since)?;
     println!(
         "Historie od „{}“: {} commitů ({large} s více než {MAX_FILES} soubory se nepočítá).\n\
-         Časy jsou z překladu od nuly jako v CI, lokálně je díky inkrementálnímu překladu čekání \
+         Časy jsou z překladu od nuly, lokálně je díky inkrementálnímu překladu čekání \
          zhruba poloviční až třetinové.\n",
         options.since,
         commits.len()
