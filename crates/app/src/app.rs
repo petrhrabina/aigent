@@ -31,8 +31,7 @@ pub fn run() {
 
     quit::install();
 
-    // `AllAssets` has every icon of Lucide, the basic `Assets` only those of the components.
-    application().with_assets(assets::AllAssets).run(move |cx| {
+    application().with_assets(ui::Assets).run(move |cx| {
         init(cx);
         ui::init(cx);
         workbench::init(cx);

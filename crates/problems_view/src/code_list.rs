@@ -253,6 +253,7 @@ impl Rows {
             .gap_1()
             .text_sm()
             .child(Icon::new(chevron).size_4().text_color(muted))
+            .child(ui::file_icon(&file.path, cx).size_4())
             .child(div().flex_shrink_0().child(name.to_string()))
             .child(
                 div()

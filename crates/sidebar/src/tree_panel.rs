@@ -34,7 +34,7 @@ pub struct Node {
     /// The path from the root, it is unique.
     pub id: String,
     pub title: String,
-    /// The name of an icon, `Some(None)` is the usual one of a page. Files have none.
+    /// The name of an icon, `Some(None)` is the usual one of a page. A file has the one of its kind.
     pub icon: Option<Option<String>>,
     pub is_folder: bool,
 }
@@ -500,6 +500,10 @@ impl Render for TreePanel {
                         true => Some(Icon::new(chevron)),
                         false => icons.get(&item.id).cloned(),
                     };
+                    let muted = cx.theme().muted_foreground;
+                    let icon = icon.map(|icon| icon.text_color(muted));
+                    let icon = icon
+                        .or_else(|| is_page.then(|| ui::file_icon(&item.id, cx)));
 
                     ListItem::new(ix)
                         .w_full()
@@ -511,15 +515,12 @@ impl Render for TreePanel {
                             h_flex()
                                 .gap_1()
                                 .child(
-                                    // Files have a space in place of the arrow, so that the titles
-                                    // are aligned.
-                                    div().size_4().flex_shrink_0().children(
-                                        icon.map(|icon| {
-                                            icon.size_4().text_color(
-                                                cx.theme().muted_foreground,
-                                            )
-                                        }),
-                                    ),
+                                    // A row without an icon has a space, so that the titles are
+                                    // aligned.
+                                    div()
+                                        .size_4()
+                                        .flex_shrink_0()
+                                        .children(icon.map(|icon| icon.size_4())),
                                 )
                                 .child(
                                     div()

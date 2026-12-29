@@ -144,7 +144,7 @@ fn key(key: &'static str) -> Keystroke {
 fn open(folder: &Path) -> Bench {
     let mut cx = HeadlessAppContext::with_platform(
         platform::current_platform(true).text_system(),
-        Arc::new(assets::AllAssets),
+        Arc::new(ui::Assets),
         platform::current_headless_renderer,
     );
     // The proxy answers from its own threads.

@@ -145,6 +145,7 @@ impl ChangesPanel {
                         });
                     }),
             )
+            .child(ui::file_icon(&change.path, cx).size_4())
             .child(
                 div()
                     .flex_shrink_0()

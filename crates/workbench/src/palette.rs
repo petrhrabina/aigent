@@ -211,7 +211,7 @@ impl Palette {
         let (mode, rest) = Mode::of(query, state);
         let words = Words::new(rest);
         match mode {
-            Mode::Files => palette.files(state, rest),
+            Mode::Files => palette.files(state, rest, cx),
             Mode::Commands => palette.commands(state, &words),
             Mode::Threads => palette.threads(state, &words, cx),
             Mode::Places => palette.places(state, &words),
@@ -241,10 +241,10 @@ impl Palette {
 
     /// Without a query the open tabs and the files that were open, the last seen first. With one the
     /// files of the folder that is worked over, `main.rs:12:5` goes to a place in them.
-    fn files(&mut self, state: &AppState, query: &str) {
+    fn files(&mut self, state: &AppState, query: &str, cx: &App) {
         let (path, place) = place_in(query);
         if path.is_empty() {
-            return self.recent(state);
+            return self.recent(state, cx);
         }
         self.empty = match &state.found_files {
             Loadable::Loading => "Searching…",
@@ -259,7 +259,7 @@ impl Palette {
             };
             item(
                 label,
-                Icon::new(IconName::File),
+                ui::file_icon(path, cx),
                 move |state, cx| match place {
                     Some(place) => state.open_match(clicked.clone(), place, 0, cx),
                     None => state.open_file(clicked.clone(), cx),
@@ -269,7 +269,7 @@ impl Palette {
         self.group("Files", files);
     }
 
-    fn recent(&mut self, state: &AppState) {
+    fn recent(&mut self, state: &AppState, cx: &App) {
         self.empty = "Type a part of the path of a file";
         let recent = &state.recent_tabs;
         let mut open: Vec<_> = state.tabs.iter().enumerate().collect();
@@ -280,15 +280,17 @@ impl Palette {
         });
         let open = open.into_iter().map(|(ix, tab)| {
             let (icon, label) = match tab.kind {
-                TabKind::File => (IconName::File, tab.path.clone()),
-                TabKind::Diff => {
-                    (IconName::FileDiff, format!("{}  ·  diff", path_of(tab)))
-                }
-                TabKind::Edit(_) => {
-                    (IconName::FilePen, format!("{}  ·  by Claude", tab.path))
-                }
+                TabKind::File => (ui::file_icon(&tab.path, cx), tab.path.clone()),
+                TabKind::Diff => (
+                    Icon::new(IconName::FileDiff),
+                    format!("{}  ·  diff", path_of(tab)),
+                ),
+                TabKind::Edit(_) => (
+                    Icon::new(IconName::FilePen),
+                    format!("{}  ·  by Claude", tab.path),
+                ),
             };
-            item(label, Icon::new(icon), move |state, cx| {
+            item(label, icon, move |state, cx| {
                 state.select_tab(ix, cx);
             })
         });
@@ -302,7 +304,7 @@ impl Palette {
         };
         let closed = recent.iter().filter(is_closed).map(|tab| {
             let path = tab.path.clone();
-            item(path.clone(), Icon::new(IconName::File), move |state, cx| {
+            item(path.clone(), ui::file_icon(&path, cx), move |state, cx| {
                 state.open_file(path.clone(), cx)
             })
         });

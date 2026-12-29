@@ -10666,6 +10666,7 @@ dependencies = [
  "domain",
  "futures",
  "gpui-kit",
+ "language",
  "math",
  "mermaid",
  "serde_json",

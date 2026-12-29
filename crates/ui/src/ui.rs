@@ -3,6 +3,7 @@
 
 mod diagram;
 mod error;
+mod file_icons;
 mod form;
 mod format;
 mod formula;
@@ -14,6 +15,7 @@ mod theme;
 mod tools;
 
 pub use error::{failed, loading, message};
+pub use file_icons::{Assets, file_icon};
 pub use form::{Field, confirm, open_form};
 pub use format::{
     agent_color, ago, branch_name, dollars, seconds, short_number, tokens,

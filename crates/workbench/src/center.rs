@@ -35,11 +35,11 @@ impl Workbench {
         let files = state.tabs.iter().enumerate().map(|(ix, tab)| {
             let closing = self.state.clone();
             let icon = match tab.kind {
-                TabKind::File => IconName::File,
-                TabKind::Diff => IconName::FileDiff,
-                TabKind::Edit(_) => IconName::FilePen,
+                TabKind::File => ui::file_icon(&tab.path, cx),
+                TabKind::Diff => Icon::new(IconName::FileDiff),
+                TabKind::Edit(_) => Icon::new(IconName::FilePen),
             };
-            let icon = Icon::new(icon).xsmall();
+            let icon = icon.xsmall();
             let file = state.file_of(tab).map(|it| it.state.clone());
             let file = file.unwrap_or_default();
             // A dot over the icon: the text is not saved.
