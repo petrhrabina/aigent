@@ -14,7 +14,7 @@ includes:
 
 vars:
   # Překlad pro kontroly a testy: profil ci, všechny cíle včetně testů.
-  CI_BUILD: --profile ci --workspace --all-targets
+  CHECKS_BUILD: --profile checks --workspace --all-targets
   APP_BUILD: --profile fastdev --package app --bin aigent
   # Nightly překladač, ve kterém je Miri. Pevný, aby výsledek nezávisel na dni.
   MIRI_TOOLCHAIN: nightly-2026-11-17
@@ -39,6 +39,10 @@ tasks:
       AIGENT_HOME: AIGENT_HOME=/tmp/aigent task run
     cmd: cargo run {{.APP_BUILD}}
 
+  run:debug:
+    desc: Spustí Aigent s ladicími informacemi pro debugger, má vlastní sestavení
+    cmd: cargo run {{.APP_BUILD | replace "fastdev" "debugging"}}
+
   build:
     desc: Přeloží Aigent pro task run do target/fastdev, bez spuštění a bez kontrol
     cmd: cargo build {{.APP_BUILD}}
@@ -50,4 +54,4 @@ tasks:
 
   preview:
     desc: 'Nakreslí stránky okna do target/preview, bez otevření okna: task preview [-- část názvu]'
-    cmd: cargo run --quiet --profile fastdev --package workbench --example preview -- {{.CLI_ARGS}}
+    cmd: cargo run --quiet --profile checks --package workbench --example preview -- {{.CLI_ARGS}}

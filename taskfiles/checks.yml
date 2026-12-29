@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=https://taskfile.dev/schema.json
-# Kontroly podle okamžiku: checks:commit, checks:merge, checks:full a checks:build. Popis je v docs/testing.md.
+# Kontroly podle okamžiku: checks:commit, checks:full a checks:build. Popis je v docs/testing.md.
 # Jedna samostatně: task checks:lint
 
 version: '3'
@@ -10,21 +10,15 @@ tasks:
     cmd: { task: commit }
 
   commit:
-    desc: 'Před commitem jen to nejnutnější: opraví formát a ověří, že jde vše přeložit'
+    desc: 'Před commitem: opraví formát a otestuje, co mohla změna rozbít'
     summary: |
-      Pouští ji git hook před každým commitem. Mění soubory: formát.
-      Testy toho, na čem pracuješ, si pusť sám: task test -- -p <crate>
+      Pouští ji git hook před každým commitem, i před tím, který dokončuje sloučení. Mění soubory: formát.
+      Testuje crates, které se změnily, a všechno, co na nich stojí. Commit bez kódu netestuje nic.
     cmds:
       - task: fmt
       - task: :sidecar:fmt
-      - task: check
-
-  merge:
-    desc: 'Před sloučením do main jen to nejnutnější: testy'
-    summary: |
-      Pouští ji git hook před sloučením větve do main, nad už sloučeným kódem. Kdo commituje rovnou do main,
-      pustí ji sám, než práci odevzdá. Všechno ostatní je až v checks:full.
-    cmd: { task: ':test:unit' }
+      - task: :sidecar:checks:ts
+      - task: :test:changed
 
   full:
     desc: 'Po větším celku: všechny kontroly zdarma i s dlouhými náhodnými testy, opraví, co umí'
@@ -76,7 +70,7 @@ tasks:
       - Cargo.toml
       - Cargo.lock
       - .cargo/config.toml
-    cmd: cargo check {{.CI_BUILD}} {{.CLI_ARGS}}
+    cmd: cargo check {{.CHECKS_BUILD}} {{.CLI_ARGS}}
 
   watch:
     desc: Kontroluje kód po každém uložení, dokud ho neukončíte (bacon)
@@ -101,7 +95,7 @@ tasks:
   lint:
     desc: Vypíše podezřelý kód a proč je podezřelý, nic neopravuje (clippy)
     deps: [':sidecar:build']
-    cmd: cargo clippy {{.CI_BUILD}} {{.CLI_ARGS}}
+    cmd: cargo clippy {{.CHECKS_BUILD}} {{.CLI_ARGS}}
 
   lint:fix:
     desc: Opraví podezřelý kód, který opravit umí, zbytek vypíše (clippy)
@@ -109,7 +103,7 @@ tasks:
     sources: *rust-sources
     cmds:
       # cargo fix občas uvázne a čeká navždy. Po limitu úlohu pusť znovu.
-      - cmd: cargo clippy --fix --allow-dirty --allow-staged {{.CI_BUILD}}
+      - cmd: cargo clippy --fix --allow-dirty --allow-staged {{.CHECKS_BUILD}}
         timeout: 8m
 
   lint:structure:

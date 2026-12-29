@@ -1,5 +1,5 @@
 #!/bin/sh
-# Copies the builds of the first worktree into this one, which has none: `ci` for the checks and
+# Copies the builds of the first worktree into this one, which has none: `checks` for the checks and
 # the tests, `fastdev` for `task run`.
 #
 # The copy is a clone: on APFS and on file systems with reflinks it takes seconds and no space
@@ -21,7 +21,7 @@ first=$(git worktree list --porcelain | awk '/^worktree / { print substr($0, 10)
 # Made more than two minutes ago: the folder of git for this worktree is as old as the worktree.
 [ -n "$(find "$(git rev-parse --absolute-git-dir)/commondir" -mmin -2)" ] || exit 0
 
-for profile in ci fastdev; do
+for profile in checks fastdev; do
     from=$first/target/$profile
     to=$here/target/$profile
     [ -d "$from" ] || continue

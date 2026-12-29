@@ -4,7 +4,7 @@
 version: '3'
 
 vars:
-  NEXTEST: cargo nextest run --cargo-profile ci --workspace
+  NEXTEST: cargo nextest run --cargo-profile checks --workspace
 
 tasks:
   default:
@@ -38,10 +38,16 @@ tasks:
       - .config/nextest.toml
     cmd: '{{.NEXTEST}}'
 
+  changed:
+    desc: 'Testy crates, které se od posledního commitu změnily, a všeho, co na nich stojí'
+    deps: [':sidecar:build']
+    preconditions: *nextest
+    cmd: sh .githooks/scripts/test-changed.sh
+
   doc:
     desc: Zkusí příklady kódu v komentářích (cargo test --doc), nextest je neumí
     deps: [':sidecar:build']
-    cmd: cargo test --profile ci --workspace --doc --quiet
+    cmd: cargo test --profile checks --workspace --doc --quiet
 
   property:
     desc: 'Zkouší na tisících náhodných vstupů, co má platit vždy, a najde nejmenší, který to poruší (proptest)'
@@ -106,4 +112,4 @@ tasks:
       - sh: command -v cargo-nextest
         msg: '{{.MISSING_TOOL}}'
     cmd: >-
-      cargo llvm-cov nextest --cargo-profile ci --workspace --html --output-dir target/coverage {{.CLI_ARGS}}
+      cargo llvm-cov nextest --cargo-profile checks --workspace --html --output-dir target/coverage {{.CLI_ARGS}}

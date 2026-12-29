@@ -66,7 +66,7 @@ tasks:
     desc: 'ZADARMO: přísnější lint, který má jen tahle crate, varování jsou chyby (clippy)'
     deps: [build]
     sources: [crate/**/*]
-    cmd: cargo clippy --quiet --profile ci --package claude-agent --all-targets -- -D warnings
+    cmd: cargo clippy --quiet --profile checks --package claude-agent --all-targets -- -D warnings
 
   checks:built:
     desc: 'ZADARMO: testy protokolu proti sestavenému sidecaru'
@@ -80,7 +80,7 @@ tasks:
     desc: 'ZADARMO: testy crate, pokrytí řádků musí být aspoň 97 % (cargo-llvm-cov)'
     deps: [build]
     sources: [crate/**/*, src/*.ts, package.json, bun.lock]
-    cmd: cargo llvm-cov nextest --cargo-profile ci --package claude-agent --fail-under-lines 97
+    cmd: cargo llvm-cov nextest --cargo-profile checks --package claude-agent --fail-under-lines 97
 
   phcs:
     desc: 'ZADARMO: společné kontroly z balíčku @ph/phcs, jen jedna: task sidecar:phcs -- knip'

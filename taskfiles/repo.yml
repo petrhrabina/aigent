@@ -7,17 +7,17 @@ tasks:
   setup:
     desc: Zapne git hooky z .githooks a pravidla slučování (jednou po naklonování)
     summary: |
-      Sloučení do main vždy udělá vlastní commit: bez něj by git hook s checks:merge nepustil.
+      Sloučení do main se zastaví před commitem a dokončí ho git commit: jen tak nad ním git pustí hook pre-commit.
       Stažení main se naopak smí jen posunout dopředu.
       Pouští ji i Claude Code po založení worktree: cestu k hookům přitom přepíše na hlavní složku,
       ale každý worktree má používat hooky ze své větve.
     status:
       - test "$(git config --get core.hooksPath)" = .githooks
-      - test "$(git config --get branch.main.mergeOptions)" = --no-ff
+      - test "$(git config --get branch.main.mergeOptions)" = "--no-ff --no-commit"
       - test "$(git config --get pull.ff)" = only
     cmds:
       - git config core.hooksPath .githooks
-      - git config branch.main.mergeOptions --no-ff
+      - git config branch.main.mergeOptions '--no-ff --no-commit'
       - git config pull.ff only
 
   setup:tools:
@@ -47,6 +47,13 @@ tasks:
       - sh: command -v sccache
         msg: '{{.MISSING_TOOL}}'
     cmd: sccache --show-stats
+
+  sweep:
+    desc: Zmenší target/, když přerostl limit nebo dochází místo na disku
+    summary: |
+      Smaže naše crates a nechá přeložené knihovny. Složky mimo běžnou práci (debug, vydání, měření)
+      smaže po třech dnech bez použití. Pouští se sama před testy při sloučení, limit je ve skriptu.
+    cmd: sh .githooks/scripts/one-build.sh sh .githooks/scripts/sweep-build.sh
 
   clean:
     desc: Smaže target/, další překlad poběží celý znovu

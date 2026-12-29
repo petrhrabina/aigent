@@ -431,8 +431,7 @@ Nástroje pracují nad kořenem (worktree nebo hlavní složka), který následu
 
 14. Každá fáze přidá testy stavu (vzor `app_state/tests`) a testy celého okna nad `mock_backend`
     (vzor `workbench/tests/ui.rs`). Testy backendových crates musí procházet po celou dobu.
-15. Agent při práci pouští testy, které napsal nebo změnil. Hook před commitem hlídá formát a překlad,
-    hook před sloučením všechny testy. Všechny kontroly (`task checks:full`) běží v polovině zbývající práce a na konci.
+15. Agent před commitem nic nepouští, commit ověří hook testy všeho, co mohla změna rozbít. Všechny kontroly (`task checks:full`) běží v polovině zbývající práce a na konci.
     Hotovo je, co je v `main`.
 16. Skutečný Claude stojí peníze. Testy používají náhradu Clauda, kterou má `claude-agent` ve svých testech (`sidecar/crate/tests`).
     Placené běhy jen na pokyn uživatele.
@@ -1040,16 +1039,14 @@ a všechno probíhalo lokálně (R30):
 |---|---|
 | `.githooks/post-checkout` | posadí novou větev na lokální `main`, maže větve a worktree už sloučené do `main` |
 | `.githooks/pre-commit` | `task checks:commit` |
-| brána do `main` | hook `pre-merge-commit`: `checks:merge` nad sloučeným kódem. `task repo:setup` zapne `--no-ff`, takže se hook nepřeskočí |
+| brána do `main` | tentýž hook: `task repo:setup` zastaví `git merge` před commitem a dokončí ho `git commit` |
 | `.claude/settings.json` | worktree z lokálního `main` |
 | `CLAUDE.md`, `docs/testing.md` | postup z 9.4 |
 
 - Do `main` se nedostane větev, na které neprošly testy, a nikdo na ni nemusí pamatovat.
 - Sloučení jsou za sebou, nikdy souběžně.
-- Složení `checks:merge` smí orchestrátor upravit, když to zapíše do `docs/decisions.md`.
+- Složení `checks:commit` smí orchestrátor upravit, když to zapíše do `docs/decisions.md`.
   Placené úlohy pouští jen uživatel.
-- `task checks:merge` potřebuje složku Builders kvůli testům bridge, dokud ho neodstraní balíček
-  `rewrite/remove-floem`.
 
 ### 9.4 Proces jednoho balíčku
 
@@ -1058,21 +1055,23 @@ Změnil uživatel 29. 12. 2026, aby přepis skončil dřív.
 ```mermaid
 flowchart LR
     Z[zadání agentovi] --> W[worktree a větev z main]
-    W --> P[práce, commity, vlastní testy]
+    W --> P[práce a commity, hook je testuje]
     P --> K{code review orchestrátora}
     K -->|nesedí| P
-    K -->|sedí| M[git merge: hook pustí všechny testy]
+    K -->|sedí| M[git merge a git commit: tentýž hook]
     M -->|padá| P
     M -->|projde| S[sloučeno v main, worktree a větev smazány]
 ```
 
-1. **Nejvýš 3 agenti naráz**, model Opus se středním effortem, každý ve vlastním worktree.
+1. **Nejvýš 2 agenti naráz**, model Opus se středním effortem, každý ve vlastním worktree.
 2. **Překlad a testy běží vždy jen jedny** přes `.githooks/scripts/one-build.sh`. Ostatní čekají.
-3. **Agent** commituje po krocích (hook hlídá formát a překlad, žádné `--no-verify`) a pouští jen
-   testy, které napsal nebo změnil. Nepouští `checks:merge` ani `checks:full`, neslučuje.
+3. **Agent** před commitem nic nepouští, jen píše kód a testy. Commit ověří hook: formát, překlad
+   a testy všeho, co mohla změna rozbít (žádné `--no-verify`). Když spadne, agent opraví všechno
+   vypsané, každou spadlou věc ověří zvlášť a commit zopakuje, až projdou všechny. Neslučuje.
 4. **Code review orchestrátora:** diff proti zadání balíčku, proti „Nedělá se“ a „Hotovo, když“
    fáze, proti zásadám z kapitoly 5 a rozhodnutím z kapitoly 3. Čte kód, ne jen zprávu agenta.
-5. **Sloučení** po jednom v hlavní složce, hook nad sloučeným kódem pustí `task checks:merge`.
+5. **Sloučení** po jednom v hlavní složce přes `git commit`, takže projde stejným hookem. Náhledy okna
+   a rychlost měří orchestrátor.
 6. **`task checks:full`** běží jen dvakrát: zhruba v polovině zbývající práce a na konci.
 
 ### 9.5 Balíčky

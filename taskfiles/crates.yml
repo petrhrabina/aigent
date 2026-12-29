@@ -43,5 +43,5 @@ tasks:
       # Se sccache by se měřilo čtení cache, ne překlad.
       RUSTC_WRAPPER: ''
     cmds:
-      - cargo clean --quiet --workspace --profile ci --target-dir {{.TIMINGS_DIR}}
-      - cargo build --quiet --profile ci --workspace --timings --target-dir {{.TIMINGS_DIR}}
+      - cargo clean --quiet --workspace --profile checks --target-dir {{.TIMINGS_DIR}}
+      - cargo build --quiet --profile checks --workspace --timings --target-dir {{.TIMINGS_DIR}}

@@ -147,16 +147,22 @@ inherits      = "release"
 lto           = "thin"
 codegen-units = 16
 
-# A profile which compiles all (non-workspace) dependencies in release mode
-# but Lapce code in dev mode. This gives a good debugging experience for your
-# code and fast performance of other people's code. After the initial
-# build subsequent ones are as fast as dev mode builds.
-# See https://doc.rust-lang.org/cargo/reference/profiles.html
-# To use this profile:
-#   cargo build --profile fastdev
-#   cargo run --profile fastdev --bin aigent
+# All builds but the released ones come from this one. A panic says its line, a debugger would not see
+# variables: for that there is `debugging`.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# `task run`: our crates are quick to build, the libraries are quick to run.
+[profile.fastdev]
+inherits = "dev"
+
 [profile.fastdev.package."*"]
 opt-level = 3
 
-[profile.fastdev]
-inherits = "dev"
+# `task run:debug`: the same with all that a debugger needs of our crates.
+[profile.debugging]
+inherits = "fastdev"
+debug    = true

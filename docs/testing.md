@@ -4,23 +4,21 @@ Kontroly se dělí podle okamžiku, kdy se pouští. Každá skupina je jeden p�
 
 | Příkaz | Kdy | Kdo ji pouští |
 | --- | --- | --- |
-| `task checks:commit`, krátce `task checks` | před commitem | git hook `pre-commit` |
-| `task checks:merge` | před sloučením větve do `main` | git hook `pre-merge-commit`, nad sloučeným kódem |
+| `task checks:commit`, krátce `task checks` | před každým commitem, i tím, který dokončuje sloučení | git hook `pre-commit`, jediný |
 | `task checks:full` | po větším celku práce, ne po každé změně | ten, kdo práci řídí |
 | `task checks:build` | před vydáním | člověk, agent jen na jeho výslovný pokyn |
 
 Chybějící nástroje doinstaluje `task repo:setup:tools`.
 
-## Při práci, před commitem a před sloučením
+## Před commitem
 
-Jen to nejnutnější, aby práce nečekala.
+Jediná brána. Co je commitnuté, to prošlo, proto se před commitem nic nepouští ručně.
 
-| Kdy | Úloha | Co kontroluje |
-| --- | --- | --- |
-| při práci | `task test -- -p <crate>` | testy toho, co měníš, pouštíš je sám |
-| před commitem | `checks:fmt`, `sidecar:fmt` | formát, rovnou ho opraví |
-| před commitem | `checks:check` | jestli jde vše přeložit |
-| před sloučením | `test:unit` | logiku funkcí a crates, celé okno nad vymyšlenými daty, i testy `properties` s méně vstupy a testy `claude-agent` |
+| Úloha | Co kontroluje |
+| --- | --- |
+| `checks:fmt`, `sidecar:fmt` | formát, rovnou ho opraví |
+| `sidecar:checks:ts` | typy a testy TypeScriptu, jen když se `sidecar/` změnil |
+| `test:changed` | testy crates, které se změnily, a všech, co na nich stojí. Přeloží i ostatní testy a příklady. Commit bez kódu netestuje nic |
 
 ## Po větším celku
 
@@ -35,14 +33,14 @@ Jen to nejnutnější, aby práce nečekala.
 | `checks:lint:licenses` | licence a zdroje závislostí a že GPUI i tracing jsou v programu jen jednou, bez sítě |
 | `checks:lint:xtask` | samotný nástroj na kontrolu struktury |
 | `sidecar:checks:commit` | typy a testy TypeScriptu v `sidecar/` s pokrytím aspoň 90 % každého souboru, přísnější lint crate `claude-agent` |
-| `test:unit` | totéž, co před sloučením |
+| `test:unit` | všechny testy: logiku funkcí a crates, celé okno nad vymyšlenými daty, i testy `properties` s méně vstupy a testy `claude-agent` |
 | `test:doc` | příklady kódu v komentářích |
 | `test:property` | co má platit vždy, na 100 tisících náhodných vstupů, drahé testy na 5 tisících |
 | `sidecar:checks:merge` | testy protokolu proti sestavenému sidecaru, pokrytí crate `claude-agent` aspoň 97 % řádků |
 
 Testy okna běží v `test:unit`, viz níže. Testy starého okna jsou v tagu `floem-final` jako seznam scénářů (`git show floem-final:crates/lapce/tests/app/tests.rs`).
 
-Git hook se pustí, jen když sloučení dělá vlastní commit. Proto `task repo:setup` zakáže `main` posouvat dopředu (`--no-ff`). Sloučení po konfliktu a přes `--squash` zkontroluje hook `pre-commit`.
+Sloučení jde stejnou branou: `task repo:setup` nastaví `main` tak, že se `git merge` zastaví před commitem a dokončí ho `git commit`.
 
 ## Okno
 

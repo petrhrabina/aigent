@@ -361,3 +361,7 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
   | Seznam 100 tisíc souborů | | 0,2 s |
   | Jméno mezi 100 tisíci | | 7 až 66 ms |
   | Text ve 100 tisících souborů, není tam | | 2,6 s |
+- **Jediný hook je před commitem a agent sám nic nepouští** (rozhodl uživatel 29. 12. 2026, nahrazuje testy před sloučením). Dřív se totéž překládalo u agenta, v hooku a znovu při sloučení. Hook testuje změněné crates a všechno, co na nich stojí, sloučení jím prochází taky, protože `git merge` se zastaví před commitem. Po spadlém commitu ověřuje agent zvlášť jen to, co spadlo, a commit zopakuje, až projde všechno z toho. Cena: agent nevidí chybu překladu dřív než při commitu a neukáže, že nový test bez opravy padá. Náhledy a rychlost ověřuje hlavní session.
+- **`target/` se zmenšuje samo** (`sweep-build.sh`, rozhodl uživatel 29. 12. 2026). Cargo staré výsledky nemaže, za den jich bylo 235 GB. Nad limitem se smažou jen naše crates, knihovny zůstanou. Zamítnuto: `cargo-sweep`, verze 0.8 nezná nové rozložení složky a nic nenajde.
+- **Profil `ci` se jmenuje `checks` a ladicí informace jsou jen v profilu `debugging`** (rozhodl uživatel 29. 12. 2026). Ostatní mají jen čísla řádků, aby deník chyb řekl, kde aplikace spadla.
+- **Nejvýš dva worktree** (rozhodl uživatel 29. 12. 2026), kvůli místu na disku.

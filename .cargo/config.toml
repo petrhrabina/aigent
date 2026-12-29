@@ -1,4 +1,10 @@
-[profile.ci]
+# `task repo:setup:tools` installs it. It keeps built libraries for all worktrees and after a clean.
+# What is built incrementally it leaves alone.
+[build]
+rustc-wrapper = "sccache"
+
+# The checks and the tests: quick to build, slow to run.
+[profile.checks]
 inherits  = "dev"
 opt-level = 0
 debug     = false

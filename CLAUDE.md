@@ -14,7 +14,7 @@
 - Log každého běhu a deník problémů jsou v `~/.aigent/logs`. `task errors` vypíše problémy posledního běhu, `task errors -- 3` celý třetí od konce: co uživatel dělal, co předcházelo, stav a řetěz příčin. Když v souboru běhu chybí poslední řádek „the run ended“, aplikace spadla.
 - Každé tlačítko má tooltip, který řekne, co udělá. Pravidlo, které to hlídá, je do fáze 11 vypnuté.
 - `pub` má v knihovně jen to, co čte jiný crate, jinak `pub(crate)`. Moduly netvoří kruhy. Hlídá to `task checks:lint:structure`, starší nálezy v `xtask/baseline.txt` a exporty, které četlo jen staré okno, v `xtask/unread.txt` se smí jen ubírat.
-- Kontroly jsou podle okamžiku: `task checks:commit` (formát a překlad) pouští hook před commitem, `task checks:merge` (testy) hook před sloučením do `main`. `task checks:full`, tedy všechny kontroly zdarma i dlouhé náhodné testy, se pouští jen po velkém celku práce. `task checks:build` před vydáním pouští uživatel, agent jen na jeho výslovný pokyn. Druhy testů a kam který patří: [docs/testing.md](docs/testing.md).
+- Kód hlídá jediný hook, před commitem: `task checks:commit` opraví formát a otestuje, co mohla změna rozbít. `task checks:full`, tedy všechny kontroly zdarma i dlouhé náhodné testy, se pouští jen po velkém celku práce. `task checks:build` před vydáním pouští uživatel, agent jen na jeho výslovný pokyn. Druhy testů a kam který patří: [docs/testing.md](docs/testing.md).
 - Než rozdělíš crate, podívej se na `task crates:analyze` (co ušetří překlad) a `task crates:exports` (co patří jinam).
 
 ## Okno
@@ -52,19 +52,20 @@
 - Po naklonování spusť `task repo:setup`. Zapne git hooky z `.githooks` a pravidla slučování.
 - Malou změnu commitni rovnou do `main`, větší nebo souběžná práce patří do větve.
 - Větev stačí vytvořit. Hook `post-checkout` ji posadí na nejnovější `main` a smaže sloučené větve a jejich worktree.
-- Před commitem pustí hook `task checks:commit`: jen formát a překlad. Opravený formát přidá do commitu sám. Testy, kterých se změna týká, pusť sám.
-- Hotovou větev sluč v hlavní složce: `git merge <větev>`, na pozadí a s dostatečným limitem času. Hook nad sloučeným kódem pustí `task checks:merge`. Nepoužívej `--ff`, hook by se přeskočil. Naráz smí běžet jen jedno sloučení.
-- Když kontrola při sloučení selže, sloučení zůstane rozdělané. Vrať ho `git merge --abort`, oprav příčinu ve větvi a sluč znovu.
+- Před commitem hook opraví formát a pustí testy změněných crates a všeho, co na nich stojí. Ručně před commitem nic nepouštěj. Když neprojde, oprav všechno, co vypsal, a pouštěj jen to, co spadlo (překlad jedné crate, jeden test). Commit zkus znovu, až to projde. Trvá i minuty, pusť ho na pozadí nebo s limitem 10 minut.
+- Hotovou větev sluč v hlavní složce: `git merge <větev>` se zastaví před commitem, dokončí ho `git commit`, a tím projde stejným hookem. Naráz smí běžet jen jedno sloučení.
+- Když sloučení neprojde a příčina je ve větvi, vrať ho `git merge --abort`, oprav ji tam a sluč znovu.
 - Hooky nikdy nepřeskakuj přes `--no-verify`.
-- Nový worktree dostane od hooku klon `target/ci` (kontroly a testy) a `target/fastdev` (spuštění aplikace) z hlavní složky, takže překládá jen náš kód. Úlohy Tasku překládají přes `sccache`, když je nainstalovaný (`brew install sccache`).
+- Nový worktree dostane od hooku klon `target/checks` (kontroly a testy) a `target/fastdev` (spuštění aplikace) z hlavní složky, takže překládá jen náš kód. Úlohy Tasku překládají přes `sccache`, když je nainstalovaný (`brew install sccache`).
 - První commit v novém worktree i tak trvá pár minut, pusť ho na pozadí.
 - Push jen na pokyn uživatele.
 
 ### Implementace z plan mode
 
-- Nejvýš 3 agenti na pozadí naráz, každý ve vlastním worktree na vlastní větvi. Worktree zakládá jen nástroj `Agent` s `isolation: "worktree"` (nebo `EnterWorktree`), `git worktree add` je zakázaný. Agent hned na začátku větev přejmenuje a posadí na hlavní: `git branch -m <větev> && git reset --hard main`. Limit hlídá `.claude/hooks/limit-worktrees.ts`.
-- Překlad a testy běží vždy jen jedny pro všechny složky: `sh .githooks/scripts/one-build.sh <příkaz>`. Hooky si zámek berou samy. Čekání se počítá do limitu času příkazu, proto ho dej 10 minut.
-- Agent pouští jen testy, které napsal nebo změnil. Všechny testy běží jednou, při sloučení. Slučuje hlavní session, po jednom.
+- Nejvýš 2 agenti na pozadí naráz, každý ve vlastním worktree na vlastní větvi. Worktree zakládá jen nástroj `Agent` s `isolation: "worktree"` (nebo `EnterWorktree`), `git worktree add` je zakázaný. Agent hned na začátku větev přejmenuje a posadí na hlavní: `git branch -m <větev> && git reset --hard main`. Limit hlídá `.claude/hooks/limit-worktrees.ts`.
+- Agent před commitem nic nepouští: žádný překlad, testy, clippy ani náhledy. Napíše kód i testy a jeho cílem je commit, ten ověří hook. Teprve když commit neprojde, opraví vše, co hook vypsal, a každou spadlou věc si ověří zvlášť (klidně jich je víc). Commit zopakuje, až projdou všechny, a ten znovu ověří vše potřebné. Že test chybu opravdu chytá, náhledy okna a měření rychlosti ověřuje hlavní session.
+- Překlad běží vždy jen jeden pro všechny složky, hook si zámek bere sám. Kdo pouští něco ručně, použije `sh .githooks/scripts/one-build.sh <příkaz>`.
+- `target/` se zmenšuje samo při sloučení nebo když dochází místo na disku, ručně `task repo:sweep`.
 - Zadání obsahuje jen to, co agent potřebuje: místo „přečti celý plán“ jmenuje konkrétní části a soubory. Agent nedostává historii rozhovoru.
 - Hlavní session před sloučením projde diff agenta a případné chyby mu vrátí.
 
