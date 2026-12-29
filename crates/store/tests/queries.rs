@@ -299,8 +299,8 @@ fn an_error_says_where_it_is() {
         "no such column: prise (line 3 of the query)"
     );
     assert_eq!(
-        error("select nothing from price_list"),
-        "no such column: nothing"
+        error("select weight from price_list"),
+        "no such column: weight"
     );
     assert!(error("choose 1").contains("near \"choose\": syntax error"));
     assert!(error("select json_extract('{', '$')").contains("malformed JSON"));
