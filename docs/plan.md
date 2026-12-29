@@ -666,7 +666,7 @@ rozhovoru, kvóta, víc účtů naráz.
 
 **Kroky**
 
-1. Proxy: požadavek, který vrátí sjednocený patch mezi HEAD a pracovní kopií (text otevřeného
+1. (*hotovo, kroky 1 až 5*) Proxy: požadavek, který vrátí sjednocený patch mezi HEAD a pracovní kopií (text otevřeného
    bufferu má přednost před diskem) s celým souborem jako kontextem.
 2. Panel změn nad stavem z proxy (`DiffInfo` přichází sám jako událost).
 3. Diff komponentou kitu, sjednocený i ve dvou sloupcích. Klik na řádek otevře soubor na tom řádku.
@@ -1441,8 +1441,9 @@ Co se z toho dá postavit, i když to kit hotové nemá:
   zavolá git (zahodit) nebo zapíše volbu (zařadit do commitu). Diff se pak vykreslí z nového patche.
 - **Komentář pro agenta**: poznámka k řádkům se pošle do chatu i s odkazem na soubor a řádky.
   To dnes Aigent nemá a v prostředí, kde kód píše agent, je to hlavní užití diffu.
-- **Živý diff**: když agent nebo uživatel soubor změní, backend pošle nový patch a komponenta
-  přestaví jen řádky, které se liší.
+- **Živý diff**: když agent nebo uživatel soubor změní, backend pošle nový patch. Komponenta ho
+  bere jen celý: vrátí se nahoru, sbalí nezměněné části a barvy počítá znovu. Místo, na které se
+  uživatel dívá, proto vrací `diff_view`.
 
 Co se proti dnešku ztratí:
 
@@ -1516,7 +1517,8 @@ Co se proti dnešku ztratí:
 
 **Dopad**
 
-- Na backend přechod nesahá. Panel změn se přepíše (v PoC `ChangesPanel`).
+- Panel změn se přepíše (v PoC `ChangesPanel`). Commit a zahození jdou přes program `git`, `git2`
+  nepouští hooky a nepodepisuje.
 - Nový model přidává worktrees: vytvořit, odebrat, vypsat. `git2` to umí, v proxy to není.
 - Push a pull chybí i dnes. Když kód píše agent, dělá je agent nebo terminál.
 
