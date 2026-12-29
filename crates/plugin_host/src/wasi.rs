@@ -7,22 +7,19 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    process,
-    sync::Arc,
-    thread,
+    process, thread,
 };
 
 use anyhow::{Result, anyhow};
-use floem_rope::{Rope, RopeDelta};
+use floem_rope::Rope;
 use jsonrpc_lite::{Id, Params};
 use lsp_types::{
     DocumentFilter, InitializeParams, InitializedParams, MessageType,
-    ShowMessageParams, TextDocumentContentChangeEvent, TextDocumentIdentifier, Url,
-    VersionedTextDocumentIdentifier, WorkDoneProgressParams, WorkspaceFolder,
+    ShowMessageParams, TextDocumentIdentifier, Url, WorkDoneProgressParams,
+    WorkspaceFolder,
     notification::{Initialized, ShowMessage},
     request::Initialize,
 };
-use parking_lot::Mutex;
 use paths::Directory;
 use psp_types::{Notification, Request};
 use rpc::{
@@ -37,6 +34,7 @@ use wasmtime_wasi::{FsPerms, I32Exit, WasiCtxBuilder, p0, p1};
 use self::pipe::WasiPipe;
 use super::{
     PluginCatalogRpcHandler, client_capabilities,
+    document_change::DocumentChange,
     psp::{
         PluginHandlerNotification, PluginHostHandler, PluginServerHandler,
         PluginServerRpc, ResponseSender, RpcCallback, handle_plugin_server_message,
@@ -125,28 +123,8 @@ impl PluginServerHandler for Plugin {
         );
     }
 
-    fn handle_did_change_text_document(
-        &mut self,
-        language_id: String,
-        document: VersionedTextDocumentIdentifier,
-        delta: RopeDelta,
-        text: Rope,
-        new_text: Rope,
-        change: Arc<
-            Mutex<(
-                Option<TextDocumentContentChangeEvent>,
-                Option<TextDocumentContentChangeEvent>,
-            )>,
-        >,
-    ) {
-        self.host.handle_did_change_text_document(
-            language_id,
-            document,
-            delta,
-            text,
-            new_text,
-            change,
-        );
+    fn handle_did_change_text_document(&mut self, change: &DocumentChange) {
+        self.host.handle_did_change_text_document(change);
     }
 
     fn format_semantic_tokens(
@@ -257,33 +235,14 @@ pub fn find_all_volts(extra_plugin_paths: &[PathBuf]) -> Vec<VoltMetadata> {
             None
         }
     };
-    find_volts(
-        PLUGINS_DISABLED.load(std::sync::atomic::Ordering::Relaxed),
-        plugin_dir,
-        extra_plugin_paths,
-    )
-}
-
-static PLUGINS_DISABLED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-/// Makes Lapce find no plugin in this process: none is loaded or activated, and no plugin
-/// theme is read.
-pub fn set_plugins_disabled() {
-    PLUGINS_DISABLED.store(true, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Whether plugins are disabled in this process.
-pub fn plugins_disabled() -> bool {
-    PLUGINS_DISABLED.load(std::sync::atomic::Ordering::Relaxed)
+    find_volts(plugin_dir, extra_plugin_paths)
 }
 
 fn find_volts(
-    disabled: bool,
     plugin_dir: Option<PathBuf>,
     extra_plugin_paths: &[PathBuf],
 ) -> Vec<VoltMetadata> {
-    let Some(plugin_dir) = plugin_dir.filter(|_| !disabled) else {
+    let Some(plugin_dir) = plugin_dir else {
         return Vec::new();
     };
 

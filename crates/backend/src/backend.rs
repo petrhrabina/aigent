@@ -54,9 +54,6 @@ pub struct LocalBackend {
 impl LocalBackend {
     /// Starts nothing yet, the proxy of a folder starts with the first call for it.
     pub fn new(store: Store) -> Self {
-        // A plugin has work only once a document is opened, which phase 2 does. Until then those
-        // that are installed would start their language servers for nothing.
-        plugin_host::wasi::set_plugins_disabled();
         Self {
             store,
             proxies: Mutex::default(),
@@ -558,25 +555,5 @@ mod tests {
         assert_eq!(error.kind, domain::ErrorKind::Failed);
         assert_eq!(error.causes(), ["the proxy of the folder has ended"]);
         backend.files(&cwd, "").unwrap();
-    }
-
-    /// One that is installed would start its language server though no document is open.
-    #[test]
-    fn an_installed_plugin_is_not_started() {
-        let folder = tempfile::tempdir().unwrap();
-        paths::Directory::set_home(folder.path().to_path_buf()).unwrap();
-        let plugin = paths::Directory::plugins_directory().unwrap().join("p");
-        fs::create_dir(&plugin).unwrap();
-        fs::write(
-            plugin.join("volt.toml"),
-            "name = \"p\"\nversion = \"1.0.0\"\nauthor = \"me\"\n\
-             display-name = \"P\"\ndescription = \"\"\nwasm = \"p.wasm\"\n",
-        )
-        .unwrap();
-        fs::write(plugin.join("p.wasm"), "").unwrap();
-        let found = || plugin_host::wasi::find_all_volts(&[]).len();
-        assert_eq!(found(), 1);
-        let _backend = LocalBackend::new(store(folder.path()));
-        assert_eq!(found(), 0);
     }
 }

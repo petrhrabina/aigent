@@ -1,11 +1,8 @@
-use std::{
-    collections::{HashMap, HashSet},
-    path::PathBuf,
-};
+use std::collections::HashSet;
 
 use lsp_types::{
     ProgressParams, ProgressParamsValue, ProgressToken, PublishDiagnosticsParams,
-    WorkDoneProgress, WorkDoneProgressEnd,
+    Url, WorkDoneProgress, WorkDoneProgressEnd,
 };
 use rpc::{core::CoreRpcHandler, plugin::PluginId};
 
@@ -13,7 +10,8 @@ use rpc::{core::CoreRpcHandler, plugin::PluginId};
 /// each, so that one that ends takes its own along.
 pub struct Given {
     core_rpc: CoreRpcHandler,
-    diagnostics: HashMap<PathBuf, Vec<(PluginId, PublishDiagnosticsParams)>>,
+    /// The files that each has diagnostics of.
+    diagnostics: HashSet<(PluginId, Url)>,
     progress: HashSet<(PluginId, ProgressToken)>,
     ended: HashSet<PluginId>,
 }
@@ -22,7 +20,7 @@ impl Given {
     pub fn new(core_rpc: CoreRpcHandler) -> Self {
         Self {
             core_rpc,
-            diagnostics: HashMap::new(),
+            diagnostics: HashSet::new(),
             progress: HashSet::new(),
             ended: HashSet::new(),
         }
@@ -37,36 +35,12 @@ impl Given {
         if self.ended.contains(&plugin) {
             return;
         }
-        let uri = &diagnostics.uri;
-        let path = uri
-            .to_file_path()
-            .unwrap_or_else(|()| PathBuf::from(uri.as_str()));
-        let all = self.diagnostics.entry(path.clone()).or_default();
-        match all.iter_mut().find(|(of, _)| *of == plugin) {
-            Some((_, before)) => *before = diagnostics,
-            None => all.push((plugin, diagnostics)),
-        }
-        self.tell_of(&path);
-    }
-
-    /// Tells of all that is left for `path`, in one list.
-    fn tell_of(&mut self, path: &PathBuf) {
-        let Some(all) = self.diagnostics.get_mut(path) else {
-            return;
+        let file = (plugin, diagnostics.uri.clone());
+        match diagnostics.diagnostics.is_empty() {
+            true => self.diagnostics.remove(&file),
+            false => self.diagnostics.insert(file),
         };
-        let Some((_, last)) = all.last() else {
-            return;
-        };
-        let mut together = last.clone();
-        together.diagnostics = all
-            .iter()
-            .flat_map(|(_, of_one)| of_one.diagnostics.iter().cloned())
-            .collect();
-        all.retain(|(_, of_one)| !of_one.diagnostics.is_empty());
-        if all.is_empty() {
-            self.diagnostics.remove(path);
-        }
-        self.core_rpc.publish_diagnostics(together);
+        self.core_rpc.publish_diagnostics(plugin, diagnostics);
     }
 
     pub fn progress(&mut self, plugin: PluginId, progress: ProgressParams) {
@@ -95,15 +69,10 @@ impl Given {
                 value: ProgressParamsValue::WorkDone(end),
             });
         }
-        let mut paths = Vec::new();
-        for (path, all) in &mut self.diagnostics {
-            for (_, of_one) in all.iter_mut().filter(|(of, _)| *of == plugin) {
-                of_one.diagnostics.clear();
-                paths.push(path.clone());
-            }
-        }
-        for path in paths {
-            self.tell_of(&path);
+        let files = self.diagnostics.extract_if(|(of, _)| *of == plugin);
+        for (_, uri) in files {
+            let none = PublishDiagnosticsParams::new(uri, Vec::new(), None);
+            self.core_rpc.publish_diagnostics(plugin, none);
         }
     }
 }
@@ -136,17 +105,21 @@ mod tests {
         );
     }
 
-    /// The files told of since the last time, each with its errors.
-    fn told(core_rpc: &CoreRpcHandler) -> Vec<(String, Vec<String>)> {
+    /// The files told of since the last time, each with its server and the errors of that.
+    fn told(core_rpc: &CoreRpcHandler) -> Vec<(PluginId, String, Vec<String>)> {
         let mut told: Vec<_> = core_rpc
             .rx()
             .try_iter()
             .filter_map(|rpc| match rpc {
                 CoreRpc::Notification(notification) => match *notification {
-                    CoreNotification::PublishDiagnostics { diagnostics } => {
+                    CoreNotification::PublishDiagnostics {
+                        server,
+                        diagnostics,
+                    } => {
                         let file = diagnostics.uri.path_segments()?.next_back()?;
                         let errors = diagnostics.diagnostics.iter();
                         Some((
+                            server,
                             file.to_string(),
                             errors.map(|error| error.message.clone()).collect(),
                         ))
@@ -156,17 +129,22 @@ mod tests {
                 _ => None,
             })
             .collect();
-        told.sort();
+        told.sort_by_key(|(server, file, _)| (server.0, file.clone()));
         told
     }
 
-    fn file(name: &str, errors: &[&str]) -> (String, Vec<String>) {
+    fn file(
+        server: PluginId,
+        name: &str,
+        errors: &[&str],
+    ) -> (PluginId, String, Vec<String>) {
         let errors = errors.iter().map(|error| error.to_string());
-        (name.to_string(), errors.collect())
+        (server, name.to_string(), errors.collect())
     }
 
+    /// Each list speaks of the text at a version of its own, so they cannot be put together here.
     #[test]
-    fn each_servers_new_list_replaces_its_own_alone() {
+    fn the_list_of_each_server_is_told_as_its_own() {
         let core_rpc = CoreRpcHandler::new();
         let mut given = Given::new(core_rpc.clone());
         publish(&mut given, ONE, "a.rs", &["type", "borrow"]);
@@ -174,16 +152,12 @@ mod tests {
         assert_eq!(
             told(&core_rpc),
             [
-                file("a.rs", &["type", "borrow"]),
-                file("a.rs", &["type", "borrow", "spelling"]),
+                file(ONE, "a.rs", &["type", "borrow"]),
+                file(TWO, "a.rs", &["spelling"]),
             ]
         );
-        publish(&mut given, ONE, "a.rs", &["type"]);
-        assert_eq!(told(&core_rpc), [file("a.rs", &["type", "spelling"])]);
-        publish(&mut given, TWO, "a.rs", &[]);
-        assert_eq!(told(&core_rpc), [file("a.rs", &["type"])]);
         publish(&mut given, ONE, "a.rs", &[]);
-        assert_eq!(told(&core_rpc), [file("a.rs", &[])]);
+        assert_eq!(told(&core_rpc), [file(ONE, "a.rs", &[])]);
     }
 
     #[test]
@@ -198,7 +172,8 @@ mod tests {
         given.take_back(ONE);
         assert_eq!(
             told(&core_rpc),
-            [file("a.rs", &["spelling"]), file("b.rs", &[])]
+            [file(ONE, "a.rs", &[]), file(ONE, "b.rs", &[])],
+            "what the other one knows stays"
         );
         // What was on its way when it ended.
         publish(&mut given, ONE, "a.rs", &["type"]);

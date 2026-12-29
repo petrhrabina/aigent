@@ -60,7 +60,7 @@ mod tests {
 
         let opened = json!({
             "method": "new_buffer_response",
-            "params": { "content": "text", "read_only": false },
+            "params": { "content": "text", "rev": 1 },
         });
         let opened = serde_json::from_value(opened).unwrap();
         assert!(matches!(

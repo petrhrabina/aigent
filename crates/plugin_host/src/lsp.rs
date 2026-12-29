@@ -2,7 +2,6 @@ use std::{
     io::{BufRead, BufReader, BufWriter, Write},
     path::{Path, PathBuf},
     process::{self, Child, Command, Stdio},
-    sync::Arc,
     thread,
 };
 
@@ -15,7 +14,6 @@ use lsp_types::{
     request::{Initialize, Request},
     *,
 };
-use parking_lot::Mutex;
 use rpc::{
     RpcError,
     plugin::{PluginId, VoltID},
@@ -25,6 +23,7 @@ use serde_json::Value;
 
 use super::{
     client_capabilities,
+    document_change::DocumentChange,
     psp::{
         PluginHandlerNotification, PluginHostHandler, PluginServerHandler,
         PluginServerRpcHandler, ResponseSender, RpcCallback, STOPPED_EARLY,
@@ -116,28 +115,8 @@ impl PluginServerHandler for LspClient {
         );
     }
 
-    fn handle_did_change_text_document(
-        &mut self,
-        language_id: String,
-        document: lsp_types::VersionedTextDocumentIdentifier,
-        delta: floem_rope::RopeDelta,
-        text: floem_rope::Rope,
-        new_text: floem_rope::Rope,
-        change: Arc<
-            Mutex<(
-                Option<TextDocumentContentChangeEvent>,
-                Option<TextDocumentContentChangeEvent>,
-            )>,
-        >,
-    ) {
-        self.host.handle_did_change_text_document(
-            language_id,
-            document,
-            delta,
-            text,
-            new_text,
-            change,
-        );
+    fn handle_did_change_text_document(&mut self, change: &DocumentChange) {
+        self.host.handle_did_change_text_document(change);
     }
 
     fn format_semantic_tokens(

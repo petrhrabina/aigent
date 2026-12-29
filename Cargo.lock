@@ -793,7 +793,6 @@ dependencies = [
  "lsp-types 0.95.1",
  "parking_lot",
  "paths",
- "plugin_host",
  "proxy",
  "rpc",
  "serde_json",
@@ -990,14 +989,12 @@ name = "buffer"
 version = "0.4.6"
 dependencies = [
  "anyhow",
- "encoding",
- "floem-editor-core",
  "floem_rope",
- "lsp-types 0.95.1",
  "rpc",
  "serde_json",
  "sha2 0.10.8",
  "tempfile",
+ "thiserror 1.0.69",
  "tracing",
 ]
 
@@ -7527,7 +7524,9 @@ dependencies = [
  "anyhow",
  "buffer",
  "crossbeam-channel",
+ "encoding",
  "flate2",
+ "floem-editor-core",
  "floem_rope",
  "git2",
  "grep-matcher",

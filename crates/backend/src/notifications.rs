@@ -71,6 +71,7 @@ impl CoreHandler for Reader {
             // Nothing in the window reads these yet, each comes with its phase of docs/plan.md.
             // They are named so that a new one has to be thought of.
             CoreNotification::OpenFileChanged { .. }
+            | CoreNotification::TextNeeded { .. }
             | CoreNotification::CompletionResponse { .. }
             | CoreNotification::SignatureHelpResponse { .. }
             | CoreNotification::OpenPaths { .. }

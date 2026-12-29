@@ -12,21 +12,19 @@ use std::{
 use anyhow::{Result, anyhow};
 use crossbeam_channel::{Receiver, Sender};
 use dyn_clone::DynClone;
-use encoding::{offset_utf16_to_utf8, rope_text_pos::RopeTextPosition};
+use encoding::offset_utf16_to_utf8;
 use floem_editor_core::buffer::rope_text::{RopeText, RopeTextRef};
-use floem_rope::{Rope, RopeDelta};
+use floem_rope::Rope;
 use jsonrpc_lite::{Id, JsonRpc, Params};
 use lsp_types::{
     CancelParams, CodeActionProviderCapability, DidChangeTextDocumentParams,
     DidSaveTextDocumentParams, DocumentSelector, FoldingRangeProviderCapability,
     HoverProviderCapability, ImplementationProviderCapability, InitializeResult,
     LogMessageParams, MessageType, OneOf, ProgressParams, PublishDiagnosticsParams,
-    Range, Registration, RegistrationParams, SemanticTokens, SemanticTokensLegend,
+    Registration, RegistrationParams, SemanticTokens, SemanticTokensLegend,
     SemanticTokensServerCapabilities, ServerCapabilities, ShowMessageParams,
-    TextDocumentContentChangeEvent, TextDocumentIdentifier,
-    TextDocumentSaveRegistrationOptions, TextDocumentSyncCapability,
-    TextDocumentSyncKind, TextDocumentSyncSaveOptions,
-    VersionedTextDocumentIdentifier,
+    TextDocumentIdentifier, TextDocumentSaveRegistrationOptions,
+    TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncSaveOptions,
     notification::{
         Cancel, DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument,
         DidSaveTextDocument, Initialized, LogMessage, Notification, Progress,
@@ -62,6 +60,7 @@ use serde_json::Value;
 
 use super::{
     PluginCatalogRpcHandler,
+    document_change::DocumentChange,
     lsp::{DocumentFilter, LspClient},
     wasi::reason,
 };
@@ -72,7 +71,7 @@ pub enum ResponseHandler<Resp, Error> {
 }
 
 impl<Resp, Error> ResponseHandler<Resp, Error> {
-    pub fn invoke(self, result: Result<Resp, Error>) {
+    pub(crate) fn invoke(self, result: Result<Resp, Error>) {
         match self {
             ResponseHandler::Chan(tx) => {
                 if let Err(err) = tx.send(result) {
@@ -171,19 +170,7 @@ pub enum PluginServerRpc {
         text_document: TextDocumentIdentifier,
         text: Rope,
     },
-    DidChangeTextDocument {
-        language_id: String,
-        document: VersionedTextDocumentIdentifier,
-        delta: RopeDelta,
-        text: Rope,
-        new_text: Rope,
-        change: Arc<
-            Mutex<(
-                Option<TextDocumentContentChangeEvent>,
-                Option<TextDocumentContentChangeEvent>,
-            )>,
-        >,
-    },
+    DidChangeTextDocument(Arc<DocumentChange>),
     FormatSemanticTokens {
         tokens: SemanticTokens,
         text: Rope,
@@ -275,20 +262,7 @@ pub trait PluginServerHandler {
         text_document: TextDocumentIdentifier,
         text: Rope,
     );
-    fn handle_did_change_text_document(
-        &mut self,
-        language_id: String,
-        document: VersionedTextDocumentIdentifier,
-        delta: RopeDelta,
-        text: Rope,
-        new_text: Rope,
-        change: Arc<
-            Mutex<(
-                Option<TextDocumentContentChangeEvent>,
-                Option<TextDocumentContentChangeEvent>,
-            )>,
-        >,
-    );
+    fn handle_did_change_text_document(&mut self, change: &DocumentChange);
     fn format_semantic_tokens(
         &self,
         tokens: SemanticTokens,
@@ -606,22 +580,8 @@ impl PluginServerRpcHandler {
                         text,
                     );
                 }
-                PluginServerRpc::DidChangeTextDocument {
-                    language_id,
-                    document,
-                    delta,
-                    text,
-                    new_text,
-                    change,
-                } => {
-                    handler.handle_did_change_text_document(
-                        language_id,
-                        document,
-                        delta,
-                        text,
-                        new_text,
-                        change,
-                    );
+                PluginServerRpc::DidChangeTextDocument(change) => {
+                    handler.handle_did_change_text_document(&change);
                 }
                 PluginServerRpc::FormatSemanticTokens { tokens, text, f } => {
                     handler.format_semantic_tokens(tokens, text, f);
@@ -1313,22 +1273,13 @@ impl PluginHostHandler {
         );
     }
 
-    pub fn handle_did_change_text_document(
+    pub(crate) fn handle_did_change_text_document(
         &mut self,
-        language_id: String,
-        document: VersionedTextDocumentIdentifier,
-        delta: RopeDelta,
-        text: Rope,
-        new_text: Rope,
-        change: Arc<
-            Mutex<(
-                Option<TextDocumentContentChangeEvent>,
-                Option<TextDocumentContentChangeEvent>,
-            )>,
-        >,
+        change: &DocumentChange,
     ) {
-        let path = document.uri.to_file_path().ok();
-        if !self.document_supported(Some(&language_id), path.as_deref()) {
+        let path = change.document.uri.to_file_path().ok();
+        let language_id = &change.language_id;
+        if !self.document_supported(Some(language_id), path.as_deref()) {
             return;
         }
 
@@ -1339,49 +1290,19 @@ impl PluginHostHandler {
             }
             None => TextDocumentSyncKind::NONE,
         };
-
-        let mut existing = change.lock();
-        let change = match kind {
-            TextDocumentSyncKind::FULL => {
-                if let Some(c) = existing.0.as_ref() {
-                    c.clone()
-                } else {
-                    let change = TextDocumentContentChangeEvent {
-                        range: None,
-                        range_length: None,
-                        text: new_text.to_string(),
-                    };
-                    existing.0 = Some(change.clone());
-                    change
-                }
-            }
-            TextDocumentSyncKind::INCREMENTAL => {
-                if let Some(c) = existing.1.as_ref() {
-                    c.clone()
-                } else {
-                    let change = get_document_content_change(&text, &delta)
-                        .unwrap_or_else(|| TextDocumentContentChangeEvent {
-                            range: None,
-                            range_length: None,
-                            text: new_text.to_string(),
-                        });
-                    existing.1 = Some(change.clone());
-                    change
-                }
-            }
-            TextDocumentSyncKind::NONE => return,
+        let content_changes = match kind {
+            TextDocumentSyncKind::FULL => change.whole(),
+            TextDocumentSyncKind::INCREMENTAL => change.parts(),
             _ => return,
         };
-
         let params = DidChangeTextDocumentParams {
-            text_document: document,
-            content_changes: vec![change],
+            text_document: change.document.clone(),
+            content_changes,
         };
-
         self.server_rpc.server_notification(
             DidChangeTextDocument::METHOD,
             params,
-            Some(language_id),
+            Some(language_id.clone()),
             path,
             false,
         );
@@ -1485,52 +1406,6 @@ struct SpawnedLspInfo {
     resp: Option<ResponseSender>,
 }
 
-fn get_document_content_change(
-    text: &Rope,
-    delta: &RopeDelta,
-) -> Option<TextDocumentContentChangeEvent> {
-    let (interval, _) = delta.summary();
-    let (start, end) = interval.start_end();
-
-    let text = RopeTextRef::new(text);
-
-    // TODO: Handle more trivial cases like typing when there's a selection or transpose
-    if let Some(node) = delta.as_simple_insert() {
-        let (start, end) = interval.start_end();
-        let start = text.offset_to_position(start);
-
-        let end = text.offset_to_position(end);
-
-        let text = String::from(node);
-        let text_document_content_change_event = TextDocumentContentChangeEvent {
-            range: Some(Range { start, end }),
-            range_length: None,
-            text,
-        };
-
-        return Some(text_document_content_change_event);
-    }
-    // Or a simple delete
-    else if delta.is_simple_delete() {
-        let end_position = text.offset_to_position(end);
-
-        let start = text.offset_to_position(start);
-
-        let text_document_content_change_event = TextDocumentContentChangeEvent {
-            range: Some(Range {
-                start,
-                end: end_position,
-            }),
-            range_length: None,
-            text: String::new(),
-        };
-
-        return Some(text_document_content_change_event);
-    }
-
-    None
-}
-
 fn format_semantic_styles(
     text: &Rope,
     semantic_tokens_provider: Option<&SemanticTokensServerCapabilities>,
@@ -1591,15 +1466,11 @@ fn semantic_tokens_legend(
 
 #[cfg(test)]
 mod tests {
-    use std::{path::Path, sync::Arc, thread, time::Duration};
+    use std::{path::Path, thread, time::Duration};
 
-    use floem_rope::{Rope, RopeDelta};
+    use floem_rope::Rope;
     use jsonrpc_lite::{Id, JsonRpc, Params};
-    use lsp_types::{
-        SemanticTokens, TextDocumentContentChangeEvent, TextDocumentIdentifier,
-        VersionedTextDocumentIdentifier,
-    };
-    use parking_lot::Mutex;
+    use lsp_types::{SemanticTokens, TextDocumentIdentifier};
     use rpc::{
         core::CoreRpcHandler, plugin::VoltID, proxy::ProxyRpcHandler,
         style::LineStyle,
@@ -1607,9 +1478,9 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        PathBuf, PluginHandlerNotification, PluginHostHandler, PluginServerHandler,
-        PluginServerRpcHandler, ResponseSender, RpcCallback, RpcError,
-        handle_plugin_server_message,
+        DocumentChange, PathBuf, PluginHandlerNotification, PluginHostHandler,
+        PluginServerHandler, PluginServerRpcHandler, ResponseSender, RpcCallback,
+        RpcError, handle_plugin_server_message,
     };
     use crate::PluginCatalogRpcHandler;
 
@@ -1653,21 +1524,7 @@ mod tests {
         ) {
         }
 
-        fn handle_did_change_text_document(
-            &mut self,
-            _: String,
-            _: VersionedTextDocumentIdentifier,
-            _: RopeDelta,
-            _: Rope,
-            _: Rope,
-            _: Arc<
-                Mutex<(
-                    Option<TextDocumentContentChangeEvent>,
-                    Option<TextDocumentContentChangeEvent>,
-                )>,
-            >,
-        ) {
-        }
+        fn handle_did_change_text_document(&mut self, _: &DocumentChange) {}
 
         fn format_semantic_tokens(
             &self,

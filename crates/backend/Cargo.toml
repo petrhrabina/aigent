@@ -24,7 +24,6 @@ tracing           = { workspace = true }
 lsp-types = { workspace = true }
 
 domain      = { workspace = true }
-plugin_host = { workspace = true }
 proxy       = { workspace = true }
 rpc         = { workspace = true }
 store       = { workspace = true }

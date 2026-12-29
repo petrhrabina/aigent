@@ -19,7 +19,6 @@ unused-export mermaid rgba
 unused-export meta RELEASE
 unused-export plugin_host dap
 unused-export plugin_host launch
-unused-export plugin_host plugins_disabled
 unused-export plugin_host publish
 unused-export plugin_host read_message
 unused-export plugin_host stack_trace
