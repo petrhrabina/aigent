@@ -794,6 +794,8 @@ dependencies = [
  "plugin_host",
  "proxy",
  "rpc",
+ "serde_json",
+ "store",
  "tempfile",
  "thiserror 1.0.69",
  "tracing",
@@ -2057,6 +2059,7 @@ name = "domain"
 version = "0.4.6"
 dependencies = [
  "futures",
+ "serde_json",
 ]
 
 [[package]]
@@ -6007,6 +6010,7 @@ version = "0.4.6"
 dependencies = [
  "domain",
  "futures",
+ "serde_json",
 ]
 
 [[package]]
@@ -12303,6 +12307,7 @@ dependencies = [
  "problems_view",
  "project_view",
  "sidebar",
+ "store",
  "tempfile",
  "terminal_view",
  "thread_view",

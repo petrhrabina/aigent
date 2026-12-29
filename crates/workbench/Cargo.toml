@@ -37,3 +37,4 @@ backend      = { workspace = true }
 diagnostics  = { workspace = true }
 mock_backend = { workspace = true }
 paths        = { workspace = true, features = ["test-support"] }
+store        = { workspace = true }

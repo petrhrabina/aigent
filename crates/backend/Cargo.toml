@@ -1,6 +1,6 @@
 [package]
 name         = "backend"
-description  = "The backend of the window over the proxy: files and git of real folders"
+description  = "The backend of the window: the workspaces of the user, their files and git"
 license      = { workspace = true }
 version      = { workspace = true }
 authors      = { workspace = true }
@@ -17,6 +17,7 @@ crossbeam-channel = { workspace = true }
 futures           = { workspace = true }
 git2              = { workspace = true }
 parking_lot       = { workspace = true }
+serde_json        = { workspace = true }
 thiserror         = { workspace = true }
 tracing           = { workspace = true }
 
@@ -26,6 +27,7 @@ domain      = { workspace = true }
 plugin_host = { workspace = true }
 proxy       = { workspace = true }
 rpc         = { workspace = true }
+store       = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

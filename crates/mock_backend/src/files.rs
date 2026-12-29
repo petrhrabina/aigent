@@ -75,6 +75,12 @@ pub(crate) static ZED_FORK: Files = texts!("zed-fork":
 
 pub(crate) static GPUI: Files = texts!("gpui": "CLAUDE.md", "Taskfile.yml");
 
+/// A folder that the user has added, the world knows no files of it.
+pub(crate) static UNKNOWN: Files = Files {
+    paths: "",
+    texts: &[],
+};
+
 /// A file that cannot be read on purpose, each workspace has it.
 const LOCKED: &str = "locked.txt";
 

@@ -9,6 +9,8 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 /// read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BackendEvent {
+    /// The list of workspaces: one came, went, moved or has another name.
+    WorkspacesChanged,
     /// Files or folders came, went or were renamed under `cwd`. A change inside of a file is none.
     FilesChanged { cwd: PathBuf },
     /// [`crate::Backend::git_status`] of `cwd` has another answer.

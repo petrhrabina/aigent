@@ -1,6 +1,6 @@
 [package]
 name         = "mock_backend"
-description  = "A made-up world behind the trait of the backend, for tests and for now for the window"
+description  = "A made-up world behind the trait of the backend, for the tests of the window and its preview"
 license      = { workspace = true }
 version      = { workspace = true }
 authors      = { workspace = true }
@@ -13,6 +13,7 @@ name = "mock_backend"
 path = "src/mock_backend.rs"
 
 [dependencies]
-futures = { workspace = true }
+futures    = { workspace = true }
+serde_json = { workspace = true }
 
 domain = { workspace = true }

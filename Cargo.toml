@@ -35,6 +35,7 @@ pty             = { path = "crates/pty" }
 release_channel = { path = "crates/release_channel" }
 rpc             = { path = "crates/rpc" }
 sidebar         = { path = "crates/sidebar" }
+store           = { path = "crates/store" }
 terminal_view   = { path = "crates/terminal_view" }
 thread_view     = { path = "crates/thread_view" }
 ui              = { path = "crates/ui" }

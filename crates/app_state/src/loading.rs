@@ -131,6 +131,7 @@ impl AppState {
     pub(crate) fn on_event(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
         let shown = self.data.cwd();
         match event {
+            BackendEvent::WorkspacesChanged => self.reload(Slot::Workspaces, cx),
             BackendEvent::FilesChanged { cwd } if Some(&cwd) == shown.as_ref() => {
                 // The trees of files load themselves, they see by it that they are old.
                 self.data.files_version += 1;

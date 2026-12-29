@@ -31,6 +31,7 @@ pub use workflow::{
 };
 pub use workspace::{
     ContextPage, FileEntry, Page, PageScope, Profile, Project, Workspace, Worktree,
+    checked_name, folder_name,
 };
 
 /// An id is a text in a type of its own, so that the id of a project cannot be mistaken for that of

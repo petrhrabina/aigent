@@ -10,9 +10,10 @@ use std::path::{Path, PathBuf};
 
 use backend::LocalBackend;
 use diagnostics::capture_all_threads;
-use domain::{ErrorKind, Workspace, WorkspaceId};
+use domain::ErrorKind;
 use gpui_kit::test::TestAppContextExt as _;
 use gpui_kit::{Modifiers, VisualTestContext};
+use store::Store;
 
 use super::*;
 
@@ -72,14 +73,27 @@ fn open_real(
 ) -> Test<LocalBackend> {
     // The events come from other threads and in real time, which GPUI refuses otherwise.
     cx.executor().allow_parking();
-    let workspaces = folders.iter().map(|cwd| Workspace {
-        id: WorkspaceId::new(cwd.display().to_string()),
-        name: cwd.file_name().unwrap().to_string_lossy().into_owned(),
-        label: cwd.display().to_string(),
-        cwd: cwd.to_path_buf(),
-    });
-    let backend = Arc::new(LocalBackend::new(workspaces.collect()));
-    open_over(capture_all_threads(name), backend, cx)
+    let store = Store::open(&paths::Directory::database_path().unwrap()).unwrap();
+    let backend = LocalBackend::new(store);
+    for cwd in folders {
+        backend.add_workspace(cwd).unwrap();
+    }
+    open_over(capture_all_threads(name), Arc::new(backend), cx)
+}
+
+/// The window over a workspace whose folder was moved away after it was added.
+fn open_real_then(
+    name: &str,
+    cwd: &Path,
+    moved: &Path,
+    cx: &mut TestAppContext,
+) -> Test<LocalBackend> {
+    cx.executor().allow_parking();
+    let store = Store::open(&paths::Directory::database_path().unwrap()).unwrap();
+    let backend = LocalBackend::new(store);
+    backend.add_workspace(cwd).unwrap();
+    fs::rename(cwd, moved).unwrap();
+    open_over(capture_all_threads(name), Arc::new(backend), cx)
 }
 
 impl Test<LocalBackend> {
@@ -171,8 +185,7 @@ async fn a_folder_that_is_gone_is_told_once_and_found_by_retry(
     let disk = Disk::new();
     let cwd = disk.folder("app", &["a.txt"]);
     let moved = cwd.with_file_name("moved");
-    fs::rename(&cwd, &moved).unwrap();
-    let test = open_real("real-gone", &[&cwd], cx);
+    let test = open_real_then("real-gone", &cwd, &moved, cx);
     test.act(cx, |state, cx| state.open_panel(Panel::FileExplorer, cx));
     let kind = test.read(cx, |state| state.git.error().map(|error| error.kind));
     assert_eq!(kind, Some(ErrorKind::NotFound));

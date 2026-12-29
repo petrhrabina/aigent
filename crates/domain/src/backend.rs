@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use futures::channel::mpsc::UnboundedReceiver;
+use serde_json::Value;
 
 use crate::{
     BackendError, BackendEvent, ChatOptions, ContextPage, Diagnostic, ErrorKind,
@@ -60,7 +61,7 @@ pub struct NewRun {
 }
 
 /// A part of what the window can do, by the calls it needs. A backend need not have all of them, see
-/// [`Backend::offers`]; every one has workspaces and events.
+/// [`Backend::offers`]; every one has workspaces, the state of the window and events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Feature {
     Profiles,
@@ -84,6 +85,8 @@ pub enum Feature {
     Tasks,
     Diagnostics,
     Terminals,
+    /// The settings, the themes and the extensions. They have no call yet.
+    Settings,
 }
 
 /// The methods can take long, so they are called in the background.
@@ -99,7 +102,22 @@ pub trait Backend: Send + Sync {
     /// calls below has made, if there is an event for it.
     fn events(&self) -> UnboundedReceiver<BackendEvent>;
 
+    /// In the order of the user.
     fn workspaces(&self) -> Result<Listing<Workspace>>;
+    /// Adds a folder to the end of the list, with the name of the folder. One that is a workspace
+    /// already is refused.
+    fn add_workspace(&self, folder: &Path) -> Result<Workspace>;
+    fn rename_workspace(&self, workspace: &WorkspaceId, name: &str) -> Result<()>;
+    /// Forgets the workspace. Its folder stays on the disk as it is.
+    fn remove_workspace(&self, workspace: &WorkspaceId) -> Result<()>;
+    /// Moves the workspace so that it is at the index `to` of the list. The others keep their
+    /// order.
+    fn move_workspace(&self, workspace: &WorkspaceId, to: usize) -> Result<()>;
+
+    /// What the window keeps under `key` between two runs, its shape is up to the window.
+    fn ui_state(&self, key: &str) -> Result<Option<Value>>;
+    fn set_ui_state(&self, key: &str, value: &Value) -> Result<()>;
+
     fn profiles(&self) -> Result<Listing<Profile>>;
 
     /// The archived ones too.

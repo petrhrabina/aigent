@@ -1,8 +1,25 @@
 //! A workspace, projects, worktrees, documentation and files.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use crate::{ProfileId, ProjectId, WorkspaceId, WorktreeId};
+use crate::{BackendError, ProfileId, ProjectId, Result, WorkspaceId, WorktreeId};
+
+/// A name from the user without the spaces around it, an empty one is refused. `what` is whose name
+/// it is, such as `A project`.
+pub fn checked_name<'a>(name: &'a str, what: &str) -> Result<&'a str> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(BackendError::refused(format!("{what} needs a name")));
+    }
+    Ok(name)
+}
+
+/// The name of the workspace over `folder`, until the user gives it another.
+pub fn folder_name(folder: &Path) -> String {
+    // The root of the disk has no name.
+    let name = folder.file_name().unwrap_or(folder.as_os_str());
+    name.to_string_lossy().into_owned()
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Workspace {
@@ -12,6 +29,8 @@ pub struct Workspace {
     pub label: String,
     /// The main folder.
     pub cwd: PathBuf,
+    /// The folder is no longer on the disk, or its disk is not connected.
+    pub missing: bool,
 }
 
 /// A profile of Claude Code: an account, settings and threads of its own.

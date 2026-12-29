@@ -1,7 +1,7 @@
-//! The backend of the window over real folders. For now it has files and git, by the proxy of each
-//! folder. The rest comes by the phases of `docs/plan.md`, until then it is not offered.
+//! The backend of the window over real data. For now it has the workspaces and the state of the
+//! window, both in `store`, and files and git, by the proxy of each folder. The rest comes by the phases of `docs/plan.md`, until then it is not offered.
 //!
-//! The calls wait for the answer of the proxy, so they belong to a background thread, as those of
+//! The calls wait for the answer of the proxy and for the disk, so they belong to a background thread, as those of
 //! every [`Backend`] do.
 
 mod git;
@@ -13,14 +13,15 @@ use std::collections::hash_map::Entry;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
-use std::{fs, io};
+use std::{env, fs, io};
 
 use domain::{
     Backend, BackendError, BackendEvent, ChatOptions, Diagnostic, EventSender,
     Feature, FileEntry, FileMatches, GitStatus, Listing, NewProject, NewRun,
     NewThread, Page, PageScope, Profile, ProfileId, Project, ProjectId, Result, Run,
     RunId, SearchQuery, TaskInfo, Terminal, TerminalId, Thread, ThreadDetail,
-    ThreadId, Workflow, Workspace, WorkspaceId, Worktree, WorktreeId,
+    ThreadId, Workflow, Workspace, WorkspaceId, Worktree, WorktreeId, checked_name,
+    folder_name,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use parking_lot::Mutex;
@@ -28,6 +29,8 @@ use rpc::{
     RpcError,
     proxy::{PathRequest, ProxyRequest, ProxyResponse},
 };
+use serde_json::Value;
+use store::{Store, WorkspaceRow};
 
 use handle::{Handle, NoAnswer};
 
@@ -42,7 +45,7 @@ const LARGEST_FILE: u64 = 16 * 1024 * 1024;
 const LEFT_OUT: [&str; 6] = [".git", ".svn", ".hg", "CVS", ".DS_Store", "Thumbs.db"];
 
 pub struct LocalBackend {
-    workspaces: Vec<Workspace>,
+    store: Store,
     /// The proxy of each folder that was used, a main folder or a worktree.
     proxies: Mutex<HashMap<PathBuf, Arc<Handle>>>,
     events: EventSender,
@@ -50,12 +53,12 @@ pub struct LocalBackend {
 
 impl LocalBackend {
     /// Starts nothing yet, the proxy of a folder starts with the first call for it.
-    pub fn new(workspaces: Vec<Workspace>) -> Self {
+    pub fn new(store: Store) -> Self {
         // A plugin has work only once a document is opened, which phase 2 does. Until then those
         // that are installed would start their language servers for nothing.
         plugin_host::wasi::set_plugins_disabled();
         Self {
-            workspaces,
+            store,
             proxies: Mutex::default(),
             events: EventSender::default(),
         }
@@ -107,6 +110,27 @@ impl LocalBackend {
             running.remove();
         }
         Ok(answer)
+    }
+}
+
+/// The workspace by its record, with what only the disk knows.
+fn workspace(row: WorkspaceRow) -> Workspace {
+    Workspace {
+        id: row.id,
+        name: row.name,
+        label: short_path(&row.cwd, env::home_dir().as_deref()),
+        missing: !row.cwd.is_dir(),
+        cwd: row.cwd,
+    }
+}
+
+/// The path with `~` in place of the folder of the user.
+fn short_path(path: &Path, home: Option<&Path>) -> String {
+    let inside = home.and_then(|home| path.strip_prefix(home).ok());
+    match inside {
+        Some(inside) if inside.as_os_str().is_empty() => "~".to_string(),
+        Some(inside) => format!("~/{}", inside.display()),
+        None => path.display().to_string(),
     }
 }
 
@@ -164,7 +188,55 @@ impl Backend for LocalBackend {
     }
 
     fn workspaces(&self) -> Result<Listing<Workspace>> {
-        Ok(self.workspaces.clone().into())
+        let rows = self.store.workspaces()?;
+        Ok(rows.into_iter().map(workspace).collect::<Vec<_>>().into())
+    }
+
+    fn add_workspace(&self, folder: &Path) -> Result<Workspace> {
+        let what = format!("The folder {}", folder.display());
+        // A link and the folder it leads to are one workspace.
+        let cwd =
+            fs::canonicalize(folder).map_err(|error| cannot_read(&what, error))?;
+        if !cwd.is_dir() {
+            return Err(BackendError::refused(format!(
+                "{} is not a folder",
+                folder.display()
+            )));
+        }
+        let row = self.store.add_workspace(&folder_name(&cwd), &cwd)?;
+        self.events.send(&BackendEvent::WorkspacesChanged);
+        Ok(workspace(row))
+    }
+
+    fn rename_workspace(&self, id: &WorkspaceId, name: &str) -> Result<()> {
+        let name = checked_name(name, "A workspace")?;
+        self.store.rename_workspace(id, name)?;
+        self.events.send(&BackendEvent::WorkspacesChanged);
+        Ok(())
+    }
+
+    fn remove_workspace(&self, id: &WorkspaceId) -> Result<()> {
+        let rows = self.store.workspaces()?;
+        self.store.remove_workspace(id)?;
+        if let Some(removed) = rows.into_iter().find(|row| row.id == *id) {
+            self.close_root(&removed.cwd);
+        }
+        self.events.send(&BackendEvent::WorkspacesChanged);
+        Ok(())
+    }
+
+    fn move_workspace(&self, id: &WorkspaceId, to: usize) -> Result<()> {
+        self.store.move_workspace(id, to)?;
+        self.events.send(&BackendEvent::WorkspacesChanged);
+        Ok(())
+    }
+
+    fn ui_state(&self, key: &str) -> Result<Option<Value>> {
+        self.store.ui_state(key)
+    }
+
+    fn set_ui_state(&self, key: &str, value: &Value) -> Result<()> {
+        self.store.set_ui_state(key, value)
     }
 
     fn files(&self, cwd: &Path, folder: &str) -> Result<Listing<FileEntry>> {
@@ -410,6 +482,23 @@ fn no_answer(what: &str, error: NoAnswer) -> BackendError {
 mod tests {
     use super::*;
 
+    fn store(folder: &Path) -> Store {
+        Store::open(&folder.join("aigent.db")).unwrap()
+    }
+
+    #[test]
+    fn a_path_in_the_folder_of_the_user_is_short() {
+        let home = Path::new("/Users/me");
+        for (path, short) in [
+            ("/Users/me/code/app", "~/code/app"),
+            ("/Users/me", "~"),
+            ("/Users/meg/app", "/Users/meg/app"),
+        ] {
+            assert_eq!(short_path(Path::new(path), Some(home)), short);
+        }
+        assert_eq!(short_path(home, None), "/Users/me");
+    }
+
     /// Whether the threads of the proxy end, which they do only when nobody holds it.
     fn ends(handle: Arc<Handle>) -> bool {
         let ended = handle.ended();
@@ -425,13 +514,7 @@ mod tests {
         let [a, b] = ["a", "b"].map(|name| folder.path().join(name));
         fs::create_dir(&a).unwrap();
         fs::create_dir(&b).unwrap();
-        let workspace = |cwd: &PathBuf| Workspace {
-            id: WorkspaceId::new("w"),
-            name: "w".into(),
-            label: "w".into(),
-            cwd: cwd.clone(),
-        };
-        let backend = LocalBackend::new(vec![workspace(&a), workspace(&b)]);
+        let backend = LocalBackend::new(store(folder.path()));
         let running = || {
             let mut folders: Vec<_> =
                 backend.proxies.lock().keys().cloned().collect();
@@ -439,7 +522,9 @@ mod tests {
             folders
         };
 
-        assert_eq!(backend.workspaces().unwrap().items.len(), 2);
+        let added = backend.add_workspace(&a).unwrap();
+        // The folder of a test is behind a link, the workspace has the real path.
+        let a = added.cwd.clone();
         backend.files(&folder.path().join("gone"), "").unwrap_err();
         assert!(running().is_empty(), "nothing was used yet");
         backend.files(&a, "").unwrap();
@@ -451,7 +536,7 @@ mod tests {
         assert_eq!(running(), [a.clone(), b.clone()]);
 
         let (of_a, of_b) = (backend.proxy(&a).unwrap(), backend.proxy(&b).unwrap());
-        backend.close_root(&a);
+        backend.remove_workspace(&added.id).unwrap();
         assert_eq!(running(), [b]);
         assert!(ends(of_a));
         drop(backend);
@@ -464,7 +549,7 @@ mod tests {
         paths::Directory::set_home(folder.path().join("home")).unwrap();
         let cwd = folder.path().join("a");
         fs::create_dir(&cwd).unwrap();
-        let backend = LocalBackend::new(Vec::new());
+        let backend = LocalBackend::new(store(folder.path()));
         backend.files(&cwd, "").unwrap();
         // As if it had panicked: its threads end and the backend was not told.
         backend.proxy(&cwd).unwrap().shut_down();
@@ -491,7 +576,7 @@ mod tests {
         fs::write(plugin.join("p.wasm"), "").unwrap();
         let found = || plugin_host::wasi::find_all_volts(&[]).len();
         assert_eq!(found(), 1);
-        let _backend = LocalBackend::new(Vec::new());
+        let _backend = LocalBackend::new(store(folder.path()));
         assert_eq!(found(), 0);
     }
 }
