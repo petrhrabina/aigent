@@ -600,9 +600,10 @@ a `rewrite/workspaces`. Rozhodnutí jsou v [decisions.md](decisions.md), část 
    přejde do konfliktu s volbou „načíst z disku“ nebo „nechat moje“.
 6. Kontrola kopie: každá úprava nese revizi. Při neshodě pošli proxy celý text.
 7. Záložky editoru: editor na záložku, tečka u neuloženého, dotaz při zavření, `cmd-s`.
-8. **P3:** registrace jazyků do kitu z tabulky `language` a ze stažených gramatik. Pravidla
+8. **P3** (*vyšel, kroky 8 až 10 hotové*)**:** registrace jazyků do kitu z tabulky `language` a ze stažených gramatik. Pravidla
    úprav (závorky, odsazení, komentáře) z téže tabulky.
-9. **P8:** změř velké soubory. Nad zjištěnou mezí otevři soubor jen ke čtení bez zvýraznění.
+9. **P8** (*změřeno, meze 5, 50 a 100 MB*)**:** změř velké soubory. Nad zjištěnou mezí otevři soubor jen
+   ke čtení bez zvýraznění.
 10. Hledání v souboru: panel kitu. Klávesy pro akce editoru, které je v kitu nemají.
 
 **Nedělá se:** LSP (kromě P1), automatické uložení, formátování, víc editorů téhož souboru,

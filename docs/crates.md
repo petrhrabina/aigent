@@ -24,18 +24,19 @@ of one part then rebuilds that part and what is above it, not the whole applicat
 | `plugin_host` | 0 backend | Plugins, the language servers and debug adapters they start. | `buffer`, `encoding`, `http_client`, `meta`, `paths`, `rpc` |
 | `proxy` | 0 backend | The backend of a folder, on a thread of its own: files, git, search, plugins, terminals. | `buffer`, `encoding`, `paths`, `plugin_host`, `pty`, `rpc` |
 | `claude-agent` | 0 backend | Claude Code: conversations, steps with a typed output, tools of the application. In `sidecar/crate`, with a program in TypeScript inside. | none |
-| `language` | 0 backend | The table of languages, their grammars and queries from the folder of the application. gpui-kit draws the colours. | `paths` |
+| `language` | 0 backend | The table of languages, the only one: how a file is recognised, its comments, indent, brackets, and where its grammar is. gpui-kit draws the colours and does the edits. | none |
+| `grammars` | 0 backend | The grammars that are not compiled in gpui-kit: the download of their release, their libraries, and their queries with the names of the kit. | `http_client`, `language` |
 | `app_types` | 1 foundation | What the UI crates share: the open folder, an answer of a language server as Markdown, `answer`, which logs a request to the proxy that got no answer. No views. | `rpc` |
 | `text_util` | 1 foundation | Fuzzy matching (`fuzzy`) and snippets (`snippet`). | none |
-| `domain` | 1 foundation | The model of the window: workspaces, projects, worktrees, threads, workflows, code. Its rules and the trait `Backend`, behind which all data are. No GPUI. | none |
+| `domain` | 1 foundation | The model of the window: workspaces, projects, worktrees, threads, workflows, code. Its rules and the trait `Backend`, behind which all data are. No GPUI. | `language` |
 | `diagnostics` | 1 foundation | The log of a run and the journal of problems, and the binary `errors`, which prints it. No GPUI. | `paths` |
-| `mock_backend` | 1 foundation | `Backend` over a made-up world in memory: for the tests of the window and for `task preview`, never for the application. The files of its workspaces are in `data/`. | `domain` |
+| `mock_backend` | 1 foundation | `Backend` over a made-up world in memory: for the tests of the window and for `task preview`, never for the application. The files of its workspaces are in `data/`. | `domain`, `language` |
 | `store` | 1 foundation | What arises in the application, in one SQLite database: the workspaces and the state of the window. One thread writes, reads do not wait for it. No GPUI. | `domain` |
-| `backend` | 1 foundation | `Backend` over real data: the workspaces and the state of the window from `store`, and one proxy for each folder that is used, its answers, and its notifications as events of `domain`. For now files with their saves, git, and the copies of open documents that the language servers see. `TranscriptReader` makes the items of a conversation from the messages of Claude, nobody starts Claude yet. | `claude-agent`, `domain`, `proxy`, `rpc`, `store` |
+| `backend` | 1 foundation | `Backend` over real data: the workspaces and the state of the window from `store`, and one proxy for each folder that is used, its answers, and its notifications as events of `domain`. For now files with their saves, git, and the copies of open documents that the language servers see. The grammars for colours. `TranscriptReader` makes the items of a conversation from the messages of Claude, nobody starts Claude yet. | `claude-agent`, `domain`, `grammars`, `language`, `proxy`, `rpc`, `store` |
 | `math` | 1 foundation | A formula as SVG. | none |
 | `mermaid` | 1 foundation | A diagram as SVG. | none |
-| `document` | 2 base UI | An open file: the editor of the kit with its text, the copy of the text in the backend told of each change, the save and the changes of the file by other programs, and the diagnostics of the servers moved with the text. | `domain`, `encoding` |
-| `app_state` | 2 base UI | The state of the window, all its actions, the calls of the backend, the open files with the question before unsaved ones are closed, and the layout that comes back after a restart. | `diagnostics`, `document`, `domain` |
+| `document` | 2 base UI | An open file: the editor of the kit with its text, the copy of the text in the backend told of each change, the save and the changes of the file by other programs, the diagnostics of the servers moved with the text, the language with its rules and grammar given to the kit, and the limits of large files. | `domain`, `encoding`, `language` |
+| `app_state` | 2 base UI | The state of the window, all its actions, the calls of the backend, the open files with the question before unsaved ones are closed, the grammars that they need, and the layout that comes back after a restart. | `diagnostics`, `document`, `domain`, `language` |
 | `ui` | 2 base UI | What the pages share: numbers, states, errors, forms, tools, the theme. | `app_state`, `domain` |
 | `settings` | 2 base UI | `LapceConfig`: the default settings, the user's file over them, saving a change, the watcher of the file. No themes and no icons, those are of gpui-kit. | `app_types`, `paths`, `rpc` |
 | `terminal` | 3 domain | A terminal's screen (`RawTerminal`) and the events that update it. | `rpc` |
@@ -45,11 +46,11 @@ of one part then rebuilds that part and what is above it, not the whole applicat
 | `workflow_view` | 3 domain | The page of a workflow: the graph of steps, the Observatory, the detail of an agent. | `app_state`, `domain`, `ui` |
 | `problems_view` | 3 domain | The page of problems: those in the code and those of the application, from the journal. | `app_state`, `diagnostics`, `domain`, `ui` |
 | `thread_view` | 3 domain | The conversation with Claude: the list of its items, tools and their output, diagrams and formulas in Markdown, the composer. | `app_state`, `domain`, `math`, `mermaid`, `ui` |
-| `file_view` | 3 domain | The editor of a file, and above it what is wrong between the text and the disk. | `app_state`, `document`, `ui` |
+| `file_view` | 3 domain | The editor of a file, and above it what is wrong between the text and the disk, or that the file is too large. | `app_state`, `document`, `language`, `ui` |
 | `diff_view` | 3 domain | The changes of a file against the last commit. | `app_state`, `ui` |
 | `terminal_view` | 3 domain | A terminal in the bottom panel, a sample until phase 6. | `app_state`, `domain`, `ui` |
-| `workbench` | 4 shell | The window: its bars, panels and tabs put together, actions, keys, the palette. | the crates of layer 3 but `terminal`, `app_state`, `document`, `domain`, `ui` |
-| `app` | 5 app | The start of the application and the binary `aigent`: the log, the database, the environment of the login shell, a notice of a panic, the window of a failed start, and the question before the system ends the application. | `app_state`, `backend`, `diagnostics`, `domain`, `meta`, `paths`, `store`, `ui`, `workbench` |
+| `workbench` | 4 shell | The window: its bars, panels and tabs put together, actions, keys, the palette. | the crates of layer 3 but `terminal`, `app_state`, `document`, `domain`, `language`, `ui` |
+| `app` | 5 app | The start of the application and the binary `aigent`: the log, the database, the environment of the login shell, a notice of a panic, the window of a failed start, and the question before the system ends the application. | `app_state`, `backend`, `diagnostics`, `domain`, `grammars`, `meta`, `paths`, `store`, `ui`, `workbench` |
 
 `floem_rope` and `floem-editor-core` are plain data types from the repository of Floem, the rope and
 its lines. They need nothing of the UI framework: `cargo tree --workspace -i floem` finds nothing.

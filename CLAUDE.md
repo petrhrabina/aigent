@@ -36,6 +36,8 @@
 - **Otevřený soubor** je `Document` (crate `document`) a žije tak dlouho jako jeho záložka. Sám ví, co je neuložené a co je jinak na disku. Views čtou `DocumentState` z `AppState::file_of`, tlačítka volají akce v `app_state/src/files.rs`.
 - **Co zavírá soubory** (záložka, přepnutí nebo odebrání workspace, worktree, okno), jde přes `AppState::leave`. Ten se napřed zeptá na neuložené. Jinou cestou se záložka souboru ani okno zavřít nesmí.
 - **Kořen** (`root`) je worktree nebo hlavní složka, nad kterou pracují nástroje, a následuje otevřený thread. Záložka souboru si drží vlastní `cwd`.
+- **Nový jazyk** je řádek v `language/src/table.rs`, jiná tabulka není. Gramatiky, které nejsou přeložené v kitu, stáhne `grammars` s prvním souborem, který je potřebuje.
+- **Nový příkaz editoru** patří do `workbench/src/editor.rs`: jméno v paletě, klávesa a kdy má co dělat.
 - **Kit:** GPUI jen přes `gpui_kit::*`, žádný jiný crate nad GPUI. Dokumentace kitu není přesná, platí zdrojáky v `~/.cargo/registry/src/*/gpui-component-1.2.0`. Z kódu Zedu nic nekopíruj, je pod GPL.
 - **Co má přežít restart** (místo okna, panely, poslední workspace), patří do `Layout` (`app_state/src/layout.rs`), uloží se samo.
 - **V klidu se okno nekreslí.** Hlídá to `expect_rest` v testech okna.
