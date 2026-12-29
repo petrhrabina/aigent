@@ -1050,10 +1050,9 @@ Fáze 2:
 
 | Větev | Rozsah | Kdy |
 |---|---|---|
-| `rewrite/document-sync` | kroky 1 a 2: studium Zedu, pokus P1, jádro synchronizace editoru s proxy | první, sama |
-| `rewrite/document` | kroky 3 až 6: stav dokumentu, uložení, změna na disku, kontrola kopie | souběžně s další |
-| `rewrite/languages` | kroky 8 a 9: jazyky do kitu (P3), velké soubory (P8), stahování gramatik z tagu | souběžně s předchozí |
-| `rewrite/editor-tabs` | kroky 7 a 10: záložky, `cmd-s`, dotaz při zavření, hledání v souboru | poslední |
+| `rewrite/document-sync` | kroky 1 a 2: studium Zedu, pokus P1, jádro synchronizace editoru s proxy | první |
+| `rewrite/document` | kroky 3 až 7: stav dokumentu, uložení, změna na disku, dokument na záložku, `cmd-s`, dotaz při zavření. Editor se odemkne až s tím vším naráz | po `document-sync` |
+| `rewrite/languages` | kroky 8 až 10: jazyky do kitu (P3), velké soubory (P8), stahování gramatik z tagu, hledání v souboru, klávesy editoru | po `document` |
 
 ### 9.6 Zadání pro agenta
 
