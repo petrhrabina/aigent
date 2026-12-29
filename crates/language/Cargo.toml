@@ -35,10 +35,10 @@ hashbrown   = { workspace = true, features = ["raw"] }
 
 
 [dev-dependencies]
+paths            = { workspace = true, features = ["test-support"] }
 tree-sitter-json = "0.21.0"
 
 [features]
-default  = []
-portable = ["paths/portable"]
+default = []
 # Lets a test give a language a grammar that is in no folder.
 test-support = []

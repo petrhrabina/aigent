@@ -60,6 +60,8 @@ Vždy do nejlevnější skupiny, která chybu dokáže odhalit.
 - **Funkce nebo crate:** `#[test]` do `mod tests` v tom souboru. Když testů přibude na stovky řádků, patří do `tests.rs` vedle.
 - **Něco má platit vždy:** `proptest!` do modulu `properties`.
 
+Test nikdy nesahá na skutečnou domovskou složku `~/.aigent`. Když ji potřebuje, dá si vlastní: `Directory::set_home` nebo proměnná `AIGENT_HOME` v podprocesu, protože se za běhu nemění. Bez vlastní dostane chybu. Zařídí to funkce `test-support` crate `paths`, kterou má mít v `[dev-dependencies]` každý crate, který `paths` používá.
+
 Chyba se nejdřív potvrdí testem, který kvůli ní padá, a teprve pak se opraví.
 
 ## Nastavení nástrojů
