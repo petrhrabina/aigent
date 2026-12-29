@@ -56,6 +56,11 @@ impl Directory {
         Ok(made(home()?)?.join("aigent.db"))
     }
 
+    /// The schemas of the kinds of records, `<kind>.json`.
+    pub fn schema_directory() -> io::Result<PathBuf> {
+        made(home()?.join("schema"))
+    }
+
     /// The log of each run, `run-<time>.jsonl`, and `problems.jsonl` of all runs.
     pub fn logs_directory() -> io::Result<PathBuf> {
         made(home()?.join("logs"))
@@ -147,6 +152,7 @@ mod tests {
         );
         assert_eq!(Directory::database_path().unwrap(), home.join("aigent.db"));
         for (name, dir) in [
+            ("schema", Directory::schema_directory()),
             ("logs", Directory::logs_directory()),
             ("plugins", Directory::plugins_directory()),
             ("grammars", Directory::grammars_directory()),

@@ -45,6 +45,40 @@ pub(crate) const STEPS: &[&str] = &["
     ALTER TABLE thread_meta ADD COLUMN options TEXT CHECK (json_valid(options));
     -- The messages that wait until Claude finishes, an array of texts.
     ALTER TABLE thread_meta ADD COLUMN queue TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(queue));
+", "
+    -- What programs and agents found out, the data of pages. Each kind has a JSON Schema and a view.
+    CREATE TABLE record (
+        id        INTEGER PRIMARY KEY,
+        kind      TEXT NOT NULL,
+        -- NULL after the workspace was removed. A new one over its folder, `cwd`, takes the record back.
+        workspace TEXT REFERENCES workspace ON DELETE SET NULL,
+        cwd       TEXT,
+        -- NULL when it is of the whole workspace. Of phase 7, no table to point to yet.
+        project   TEXT,
+        -- A record with the same key is this one again. NULL in one that is never written anew.
+        key       TEXT,
+        data      TEXT NOT NULL CHECK (json_valid(data)),
+        -- When it was written last, in milliseconds since 1970.
+        time      INTEGER NOT NULL,
+        -- The run that wrote it, NULL when it was no run.
+        run       TEXT
+    ) STRICT;
+    CREATE INDEX record_owner ON record (kind, workspace, project);
+    CREATE UNIQUE INDEX record_key ON record (kind, workspace, key, coalesce(project, ''))
+        WHERE key IS NOT NULL;
+
+    -- The schemas by which the views of kinds were made, to know that one has changed or is gone.
+    CREATE TABLE schema (
+        kind   TEXT PRIMARY KEY NOT NULL,
+        schema TEXT NOT NULL CHECK (json_valid(schema))
+    ) STRICT;
+
+    -- What the templates of the user read. Their names and columns stay, a new column comes last.
+    CREATE VIEW workspaces (id, name, cwd, position) AS
+        SELECT id, name, cwd, position FROM workspace;
+    CREATE VIEW threads (id, workspace, project, cwd, unread) AS
+        SELECT conversation, workspace, project, cwd, unread FROM thread_meta
+        WHERE workspace IS NOT NULL;
 "];
 
 /// Takes the steps that the database does not have yet, each in a transaction of its own. The

@@ -9493,6 +9493,7 @@ name = "store"
 version = "0.4.6"
 dependencies = [
  "domain",
+ "jsonschema",
  "paths",
  "proptest",
  "rusqlite",
