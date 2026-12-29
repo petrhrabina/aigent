@@ -7,24 +7,19 @@ use std::time::{Duration, Instant};
 use diagnostics::BACKEND;
 use domain::{
     Backend, BackendError, BackendEvent, ErrorKind, Feature, Listing, Result, Run,
-    State, Thread, ThreadStatus,
+    State,
 };
 use gpui_kit::{AppContext, Context, Task};
 
 use crate::data::{Data, Loadable, TabKind, View};
-use crate::{AppState, NoticeLevel, update};
+use crate::{AppState, MessageReturned, NoticeLevel, update};
 
 /// A slower call is written down as a warning.
 const SLOW: Duration = Duration::from_millis(500);
 
-// These two polls are for `mock_backend`, whose threads and runs go on without telling, and so is the
-// one in `conversation.rs`. With the real ones, in phases 3 and 10 of `docs/plan.md`, events come instead.
-
-/// How often the state of a workflow is read while it runs.
+/// How often the state of a workflow is read while it runs. The runs of `mock_backend` go on without
+/// telling, with the real ones of phase 10 of `docs/plan.md` events come instead.
 const TICK: Duration = Duration::from_millis(200);
-
-/// How often the list of threads is read while one of them works.
-const THREADS_TICK: Duration = Duration::from_secs(2);
 
 /// The data that are loaded on their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -34,6 +29,8 @@ pub enum Slot {
     Projects,
     Worktrees,
     Threads,
+    /// Those of the other workspaces, for the palette.
+    ThreadsElsewhere,
     Workflows,
     Runs,
     Thread,
@@ -59,7 +56,9 @@ impl Slot {
             Self::Workspaces => return None,
             Self::Profiles => Feature::Profiles,
             Self::Projects | Self::Worktrees => Feature::Projects,
-            Self::Threads | Self::Thread => Feature::Threads,
+            Self::Threads | Self::ThreadsElsewhere | Self::Thread => {
+                Feature::Threads
+            }
             Self::Workflows | Self::Runs => Feature::Workflows,
             Self::Page | Self::Context => Feature::Pages,
             Self::Git => Feature::Git,
@@ -143,6 +142,14 @@ impl AppState {
             BackendEvent::ThreadChanged { thread } => {
                 self.on_thread_changed(&thread, cx);
             }
+            BackendEvent::ThreadListed {
+                workspace,
+                thread,
+                was,
+            } => self.on_thread_listed(&workspace, &thread, was, cx),
+            BackendEvent::MessageReturned { thread, text } => {
+                cx.emit(MessageReturned { thread, text });
+            }
             // Of a folder that the tools do not work over. When they are switched to it,
             // everything is loaded anew.
             BackendEvent::FilesChanged { .. } | BackendEvent::GitChanged { .. } => {}
@@ -221,7 +228,8 @@ impl AppState {
                     cx,
                 );
             }
-            Slot::Threads => self.load_threads(false, cx),
+            Slot::Threads => self.load_threads(cx),
+            Slot::ThreadsElsewhere => self.load_threads_elsewhere(cx),
             Slot::Workflows => {
                 let Some(id) = workspace else { return };
                 self.load_list(
@@ -464,7 +472,7 @@ impl AppState {
     }
 
     /// The items that could not be read. The list is renewed often, each of them is told once.
-    fn report_partial(
+    pub(crate) fn report_partial(
         &mut self,
         operation: &str,
         problems: &[BackendError],
@@ -478,115 +486,6 @@ impl AppState {
                 tracing::warn!(target: BACKEND, error = cause, "{operation} are not complete");
                 let title = format!("Not complete: {operation}");
                 self.show(NoticeLevel::Warning, &title, problem.message.clone(), cx);
-            }
-        }
-    }
-
-    /// The conversation is read more often than the list, so its state is copied to the list.
-    pub(crate) fn update_listed_thread(
-        &mut self,
-        thread: &Thread,
-        cx: &mut Context<Self>,
-    ) {
-        let mut threads = self.data.threads.items().to_vec();
-        let Some(listed) = threads.iter_mut().find(|it| it.id == thread.id) else {
-            return;
-        };
-        if listed == thread {
-            return;
-        }
-        *listed = thread.clone();
-        threads.sort_by_key(|it| std::cmp::Reverse(it.modified));
-        self.report_changed_threads(&threads, cx);
-        self.data.threads = Loadable::Ready(threads);
-        if self.threads_ticker.is_none() {
-            self.schedule_threads_tick(cx);
-        }
-    }
-
-    fn load_threads(&mut self, is_quiet: bool, cx: &mut Context<Self>) {
-        let workspace = self.data.workspace.as_ref().map(|it| it.id.clone());
-        let profile = self.data.profile.as_ref().map(|it| it.id.clone());
-        let (Some(id), Some(profile)) = (workspace, profile) else {
-            return;
-        };
-        if self.data.threads.error().is_some() {
-            self.data.threads = Loadable::Loading;
-        }
-        let done = |this: &mut Self,
-                    result: Result<Listing<Thread>>,
-                    cx: &mut Context<Self>| {
-            let threads = result.map(|listing| {
-                this.report_partial("threads", &listing.problems, cx);
-                listing.items
-            });
-            if let Ok(threads) = &threads {
-                this.report_changed_threads(threads, cx);
-            }
-            this.data.threads = this.loadable("threads", threads, cx);
-            this.schedule_threads_tick(cx);
-        };
-        self.load(
-            Slot::Threads,
-            "threads",
-            format!("{id}, profile {profile}"),
-            is_quiet,
-            move |backend| backend.threads(&id, &profile),
-            done,
-            cx,
-        );
-    }
-
-    fn schedule_threads_tick(&mut self, cx: &mut Context<Self>) {
-        let mut threads = self.data.threads.items().iter();
-        let is_working = threads.any(|it| it.status == ThreadStatus::Working);
-        self.threads_ticker = is_working.then(|| {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(THREADS_TICK).await;
-                update(&this, cx, |this, cx| this.load_threads(true, cx));
-            })
-        });
-    }
-
-    /// The threads that stopped working since the last read. The open one is in sight, the
-    /// notification and the mark "finished unseen" are only for the others.
-    fn report_changed_threads(
-        &mut self,
-        threads: &[Thread],
-        cx: &mut Context<Self>,
-    ) {
-        for thread in threads {
-            let was_working = self
-                .data
-                .find_thread(&thread.id)
-                .is_some_and(|before| before.status == ThreadStatus::Working);
-            if thread.status == ThreadStatus::Working {
-                // It works again, the old mark no longer holds.
-                self.data.unseen.remove(&thread.id);
-            }
-            if !was_working {
-                continue;
-            }
-            let is_shown = self.data.shown_thread() == Some(&thread.id);
-            let (level, title) = match thread.status {
-                ThreadStatus::Working => continue,
-                ThreadStatus::Idle => (NoticeLevel::Success, "The thread is done"),
-                ThreadStatus::Waiting => {
-                    (NoticeLevel::Warning, "The thread waits for you")
-                }
-                ThreadStatus::Failed => {
-                    tracing::error!(
-                        target: "aigent::thread", thread = thread.id.as_str(),
-                        title = thread.title, "the thread failed"
-                    );
-                    (NoticeLevel::Error, "The thread failed")
-                }
-            };
-            if !is_shown {
-                if thread.status == ThreadStatus::Idle {
-                    self.data.unseen.insert(thread.id.clone());
-                }
-                self.show(level, title, thread.title.clone(), cx);
             }
         }
     }

@@ -62,6 +62,9 @@ struct Data {
     worktrees: Vec<Worktree>,
     threads: Vec<(WorkspaceId, Thread)>,
     chats: HashMap<ThreadId, Chat>,
+    drafts: HashMap<ThreadId, String>,
+    /// The thread in sight, another one that finishes is unread.
+    watched: Option<ThreadId>,
     pages: HashMap<PageScope, Vec<MockPage>>,
     /// The files by the main folder of a workspace, its worktrees have the same ones.
     files: Vec<(PathBuf, &'static Files)>,
@@ -111,12 +114,13 @@ impl MockBackend {
         backend
     }
 
-    /// Moves the time, so that runs finish without waiting.
+    /// Moves the time, so that runs finish without waiting, and tells of the threads that went on.
     pub fn skip(&self, time: Duration) {
         *self
             .skipped
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) += time;
+        self.change_threads(|_, _| {});
     }
 
     /// Says that something has changed outside of the application, which the world does not do by
@@ -193,6 +197,33 @@ impl MockBackend {
         }
     }
 
+    /// Changes the threads, lets them go on and tells of those that are another now.
+    fn change_threads<T>(&self, change: impl FnOnce(&mut Data, Clock) -> T) -> T {
+        let mut data = self.answer();
+        let before = data.threads.clone();
+        let clock = self.clock();
+        let result = change(&mut data, clock);
+        data.advance_chats(clock);
+        let after = data.threads.clone();
+        drop(data);
+        for (workspace, thread) in after {
+            let known = before.iter().find(|(_, it)| it.id == thread.id);
+            let Some((_, known)) = known else { continue };
+            if known.status == ThreadStatus::Working || *known != thread {
+                let thread = thread.id.clone();
+                self.send(&BackendEvent::ThreadChanged { thread });
+            }
+            if *known != thread {
+                self.send(&BackendEvent::ThreadListed {
+                    workspace,
+                    thread,
+                    was: known.status,
+                });
+            }
+        }
+        result
+    }
+
     /// The data in which the conversations got as far as they should have.
     fn threads_now(&self) -> (MutexGuard<'_, Data>, Clock) {
         let mut data = self.answer();
@@ -207,10 +238,10 @@ impl MockBackend {
         id: &ThreadId,
         change: impl FnOnce(&mut Chat, Clock) -> Result<T>,
     ) -> Result<T> {
-        let (mut data, clock) = self.threads_now();
-        let result = change(data.chat_mut(id)?, clock);
-        data.advance_chats(clock);
-        result
+        self.change_threads(|data, clock| {
+            data.advance_chats(clock);
+            change(data.chat_mut(id)?, clock)
+        })
     }
 
     pub(crate) fn add_workspace_of_world(
@@ -350,6 +381,7 @@ impl MockBackend {
             created: modified,
             modified,
             archived,
+            unread: false,
         };
         data.chats.insert(thread.id.clone(), chat);
         data.threads.push((workspace.clone(), thread));
@@ -480,7 +512,17 @@ impl Data {
                 continue;
             };
             chat.advance(clock);
+            let was_busy = matches!(
+                thread.status,
+                ThreadStatus::Working | ThreadStatus::Waiting
+            );
             thread.status = chat.status();
+            if was_busy
+                && matches!(thread.status, ThreadStatus::Idle | ThreadStatus::Failed)
+                && self.watched.as_ref() != Some(&thread.id)
+            {
+                thread.unread = true;
+            }
             thread.modified = chat.modified().unwrap_or(thread.modified);
             // A new thread is named by its first message.
             if thread.title == NEW_THREAD
@@ -507,6 +549,7 @@ impl Data {
             created: SystemTime::now(),
             modified: SystemTime::now(),
             archived: false,
+            unread: false,
         };
         self.chats.insert(thread.id.clone(), Chat::empty());
         self.threads.push((workspace.clone(), thread.clone()));
@@ -855,6 +898,7 @@ impl Backend for MockBackend {
         Ok(ThreadDetail {
             items: chat.items(clock),
             chat: Some(chat.detail(&thread.cwd)),
+            draft: data.drafts.get(id).cloned().unwrap_or_default(),
             thread,
         })
     }
@@ -892,15 +936,51 @@ impl Backend for MockBackend {
     }
 
     fn send_message(&self, id: &ThreadId, text: &str) -> Result<()> {
-        self.change_chat(id, |chat, clock| chat.send(text, clock))
+        self.change_chat(id, |chat, clock| chat.send(text, clock))?;
+        self.data().drafts.remove(id);
+        Ok(())
     }
 
     fn stop_thread(&self, id: &ThreadId) -> Result<()> {
         self.change_chat(id, Chat::stop)
     }
 
-    fn answer_permission(&self, id: &ThreadId, is_allowed: bool) -> Result<()> {
-        self.change_chat(id, |chat, clock| chat.answer(is_allowed, clock))
+    fn answer_permission(
+        &self,
+        id: &ThreadId,
+        request: &str,
+        is_allowed: bool,
+    ) -> Result<()> {
+        self.change_chat(id, |chat, clock| chat.answer(request, is_allowed, clock))
+    }
+
+    fn watch_thread(&self, id: Option<&ThreadId>) {
+        self.change_threads(|data, _| {
+            data.watched = id.cloned();
+            for (_, thread) in &mut data.threads {
+                thread.unread &= Some(&thread.id) != id;
+            }
+        });
+    }
+
+    /// Nothing starts here, the simulation always runs.
+    fn start_thread(&self, id: &ThreadId) -> Result<()> {
+        self.answer().chat_mut(id).map(|_| ())
+    }
+
+    fn set_draft(&self, id: &ThreadId, text: &str) -> Result<()> {
+        let mut data = self.answer();
+        data.chat_mut(id)?;
+        data.drafts.insert(id.clone(), text.to_string());
+        Ok(())
+    }
+
+    fn busy_threads(&self) -> Vec<(WorkspaceId, Thread)> {
+        let mut threads = self.data().threads.clone();
+        threads.retain(|(_, it)| {
+            matches!(it.status, ThreadStatus::Working | ThreadStatus::Waiting)
+        });
+        threads
     }
 
     fn set_chat_options(&self, id: &ThreadId, options: ChatOptions) -> Result<()> {
@@ -912,6 +992,14 @@ impl Backend for MockBackend {
 
     fn take_queued(&self, id: &ThreadId, index: usize) -> Result<String> {
         self.change_chat(id, |chat, _| chat.take_queued(index))
+    }
+
+    fn rename_thread(&self, id: &ThreadId, title: &str) -> Result<()> {
+        let title = checked_name(title, "A thread")?;
+        self.change_threads(|data, _| {
+            data.thread_mut(id)?.1.title = title.to_string();
+            Ok(())
+        })
     }
 
     fn set_thread_archived(&self, id: &ThreadId, is_archived: bool) -> Result<()> {

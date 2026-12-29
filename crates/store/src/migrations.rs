@@ -8,7 +8,7 @@ use crate::fault::{Attempt, Fault};
 /// Each step moves the database one version on, `user_version` says how many it has behind it. What
 /// was released does not change any more, a change of the tables is a new step at the end.
 ///
-/// `icon` and `settings` of a workspace have no reader yet.
+/// `icon` and `settings` of a workspace and `project` of a thread have no reader yet.
 pub(crate) const STEPS: &[&str] = &["
     CREATE TABLE workspace (
         id       TEXT PRIMARY KEY NOT NULL DEFAULT (lower(hex(randomblob(16)))),
@@ -23,6 +23,22 @@ pub(crate) const STEPS: &[&str] = &["
     CREATE TABLE ui_state (
         key   TEXT PRIMARY KEY NOT NULL,
         value TEXT NOT NULL CHECK (json_valid(value))
+    ) STRICT;
+", "
+    -- What Aigent knows of a conversation of Claude Code, which itself has the rest. A row is here only
+    -- when it says something.
+    CREATE TABLE thread_meta (
+        conversation TEXT PRIMARY KEY NOT NULL,
+        -- NULL after the workspace was removed. The folder joins them again when it comes back.
+        workspace    TEXT REFERENCES workspace ON DELETE SET NULL,
+        cwd          TEXT NOT NULL,
+        -- Of phase 7, no table to point to yet.
+        project      TEXT,
+        unread       INTEGER NOT NULL DEFAULT 0 CHECK (unread IN (0, 1)),
+        -- The message that is being written.
+        draft        TEXT NOT NULL DEFAULT '',
+        -- In milliseconds since 1970, of a thread that Claude Code has no conversation of yet.
+        created      INTEGER
     ) STRICT;
 "];
 

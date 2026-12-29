@@ -6,13 +6,14 @@ use std::{
     path::{Path, PathBuf},
     process::{self, Command},
     thread,
+    time::{Duration, SystemTime},
 };
 
-use domain::{ErrorKind, WorkspaceId};
+use domain::{ErrorKind, ThreadId, WorkspaceId};
 use paths::Directory;
 use rusqlite::Connection;
 use serde_json::{Value, json};
-use store::{Store, WorkspaceRow};
+use store::{Store, ThreadMeta, WorkspaceRow};
 use tempfile::TempDir;
 
 /// A folder of the test and the path of its database.
@@ -254,4 +255,59 @@ fn a_confirmed_write_survives_the_end_of_the_process() {
         .unwrap();
     assert_eq!(output.status.code(), Some(7), "{output:?}");
     assert_eq!(names(&Store::open(&path).unwrap()), ["a"]);
+}
+
+fn meta(thread: &str, workspace: &WorkspaceId, cwd: &str) -> ThreadMeta {
+    ThreadMeta {
+        thread: ThreadId::new(thread),
+        workspace: Some(workspace.clone()),
+        cwd: cwd.into(),
+        unread: true,
+        draft: "Fix the …\nžluťoučký 🦭".into(),
+        created: Some(
+            SystemTime::UNIX_EPOCH + Duration::from_millis(1_700_000_000_123),
+        ),
+    }
+}
+
+#[test]
+fn what_is_known_of_a_thread_outlives_a_restart_and_its_workspace() {
+    let (_folder, path) = place();
+    let store = Store::open(&path).unwrap();
+    let ids = add(&store, &["app", "other"]);
+    let mut first = meta("a", &ids[0], "/code/app");
+    let second = meta("b", &ids[1], "/code/other");
+    store.set_thread_meta(&first).unwrap();
+    store.set_thread_meta(&second).unwrap();
+    first.unread = false;
+    first.created = None;
+    store.set_thread_meta(&first).unwrap();
+    drop(store);
+
+    let store = Store::open(&path).unwrap();
+    let known = || store.thread_metas().unwrap();
+    assert_eq!(known(), [first.clone(), second.clone()]);
+
+    // Nothing that was written is lost with the workspace.
+    store.remove_workspace(&ids[0]).unwrap();
+    first.workspace = None;
+    assert_eq!(known(), [first.clone(), second.clone()]);
+    // A workspace that went away meanwhile is no error.
+    first.workspace = Some(ids[0].clone());
+    store.set_thread_meta(&first).unwrap();
+    assert_eq!(known()[0].workspace, None);
+    first.workspace = Some(add(&store, &["app"])[0].clone());
+    store.set_thread_meta(&first).unwrap();
+    assert_eq!(known(), [first.clone(), second]);
+
+    // One that says nothing has no record.
+    first.draft.clear();
+    for _ in 0..2 {
+        store.set_thread_meta(&first).unwrap();
+        assert_eq!(known().len(), 1);
+    }
+    for _ in 0..2 {
+        store.remove_thread_meta(&ThreadId::new("b")).unwrap();
+        assert_eq!(known(), []);
+    }
 }

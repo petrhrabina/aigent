@@ -4,9 +4,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use crate::{Item, ProfileId, ProjectId, ThreadId, Worktree, WorktreeId};
+use crate::{
+    BackendError, Item, ProfileId, ProjectId, ThreadId, Worktree, WorktreeId,
+};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Thread {
     pub id: ThreadId,
     pub profile: ProfileId,
@@ -20,9 +22,11 @@ pub struct Thread {
     pub created: SystemTime,
     pub modified: SystemTime,
     pub archived: bool,
+    /// It finished or failed while the user was not looking at it.
+    pub unread: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThreadStatus {
     Idle,
     Working,
@@ -38,6 +42,8 @@ pub struct ThreadDetail {
     pub items: Vec<Arc<Item>>,
     /// `None` when the thread can only be read.
     pub chat: Option<Chat>,
+    /// The message that was being written and was not sent.
+    pub draft: String,
 }
 
 /// What Claude knows about the conversation besides its items.
@@ -49,6 +55,21 @@ pub struct Chat {
     pub request: Option<PermissionRequest>,
     /// The messages written meanwhile, they are sent when the answer is finished.
     pub queue: Vec<String>,
+    pub claude: ClaudeState,
+}
+
+/// How it is with the Claude of a thread. Reading a thread does not need it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum ClaudeState {
+    /// It does not run, a message starts it.
+    #[default]
+    Off,
+    Starting,
+    Ready,
+    /// It runs and is kept by something that can pass, such as no network. In words for the user.
+    Held(String),
+    /// It did not start.
+    Failed(BackendError),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,7 +88,12 @@ pub struct ContextUse {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PermissionRequest {
-    pub command: String,
+    /// The answer has to name it. Another request can take its place just as the user decides.
+    pub id: String,
+    /// The tool as Claude knows it, such as `Bash`.
+    pub tool: String,
+    /// All that it would be called with: the command, the file and its new text.
+    pub input: String,
     pub cwd: PathBuf,
 }
 
@@ -189,6 +215,7 @@ mod tests {
             created: SystemTime::UNIX_EPOCH,
             modified: SystemTime::UNIX_EPOCH,
             archived: false,
+            unread: false,
         };
         let worktrees = [worktree.clone()];
         let in_worktree = Place::Worktree(project.clone(), worktree.id.clone());

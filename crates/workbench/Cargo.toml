@@ -31,9 +31,11 @@ ui            = { workspace = true }
 workflow_view = { workspace = true }
 
 [dev-dependencies]
-git2     = { workspace = true }
-gpui-kit = { workspace = true, features = ["test-support"] }
-tempfile = { workspace = true }
+git2       = { workspace = true }
+gpui-kit   = { workspace = true, features = ["test-support"] }
+jiff       = { workspace = true }
+serde_json = { workspace = true }
+tempfile   = { workspace = true }
 
 backend      = { workspace = true }
 diagnostics  = { workspace = true }

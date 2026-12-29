@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::{FileDiagnostics, ThreadId};
+use crate::{FileDiagnostics, Thread, ThreadId, ThreadStatus, WorkspaceId};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
 /// Mostly it says only what changed. Who shows the thing asks for it again, so what nobody shows is
@@ -24,6 +24,15 @@ pub enum BackendEvent {
     /// [`crate::Backend::thread`] of `thread` has another answer. It may come as often as Claude says
     /// a word, the window gathers them.
     ThreadChanged { thread: ThreadId },
+    /// A thread in the list is another now: it is new, or has another state, name or time. `was` is its
+    /// state before. It carries the thread, reading the whole list for it would be slow.
+    ThreadListed {
+        workspace: WorkspaceId,
+        thread: Thread,
+        was: ThreadStatus,
+    },
+    /// Claude has ended before it took the message. The user gets its text back.
+    MessageReturned { thread: ThreadId, text: String },
     /// Another program has written, removed or brought back the file of an open document. What is
     /// there says [`crate::DocumentCopy::read_disk`]: an answer in the order of the saves cannot be
     /// older than one of them, as an event could.

@@ -10,6 +10,7 @@ mod data;
 mod files;
 mod layout;
 mod loading;
+mod threads;
 mod workspaces;
 
 use std::collections::{HashMap, HashSet};
@@ -18,7 +19,7 @@ use std::sync::Arc;
 
 use diagnostics::{ACTION, Diagnostics, SHOWN};
 use document::KnownDiagnostics;
-use domain::{Backend, BackendError, ErrorKind, Feature};
+use domain::{Backend, BackendError, ErrorKind, Feature, ThreadId};
 use futures::StreamExt;
 use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
 
@@ -30,6 +31,7 @@ pub use data::{
 pub use files::CloseWindow;
 pub use layout::Layout;
 pub use loading::{Slot, observe};
+pub use threads::MessageReturned;
 
 /// What the user is to see as a notification.
 #[derive(Clone, Debug)]
@@ -55,11 +57,13 @@ pub struct AppState {
     loads: HashMap<Slot, Task<()>>,
     /// Waiting for the next snapshot of a workflow run.
     ticker: Option<Task<()>>,
-    /// Waiting for the next read of the open conversation and of the list of threads.
+    /// Waiting for the next read of the open conversation.
     chat_ticker: Option<Task<()>>,
     /// The open conversation has changed since its last read began.
     is_thread_stale: bool,
-    threads_ticker: Option<Task<()>>,
+    /// The threads whose Claude starts.
+    starting: HashMap<ThreadId, Task<()>>,
+    drafts: threads::Drafts,
     /// The partial failures of lists that the user has already seen.
     known_problems: HashSet<String>,
     known_diagnostics: KnownDiagnostics,
@@ -123,7 +127,8 @@ impl AppState {
             ticker: None,
             chat_ticker: None,
             is_thread_stale: false,
-            threads_ticker: None,
+            starting: HashMap::new(),
+            drafts: threads::Drafts::default(),
             known_problems: HashSet::new(),
             known_diagnostics: KnownDiagnostics::default(),
             leaving: None,
@@ -153,6 +158,7 @@ impl AppState {
                 Feature::Profiles | Feature::Settings => true,
                 Feature::Projects
                 | Feature::Threads
+                | Feature::ThreadControls
                 | Feature::Pages
                 | Feature::Workflows
                 | Feature::Terminals => self.data.workspace.is_some(),

@@ -22,7 +22,7 @@ use gpui_kit::*;
 use ui::branch_name;
 
 use crate::Workbench;
-use crate::actions::{NewThread, ShowProblems, ToggleBottom};
+use crate::actions::{NewThread, OpenThreads, ShowProblems, ToggleBottom};
 
 /// The height of the bar. The tabs of threads take all of it, so that the mark of the state lies on
 /// the bottom edge.
@@ -73,16 +73,28 @@ impl Workbench {
             })
     }
 
-    /// A tab for each thread of the workspace that is not archived, and after them the button of a
-    /// new one. When they do not fit, the bar scrolls and `Workbench` shows the open one in it.
+    /// A tab for each thread of `Data::thread_tabs`, and after them the button that finds the others
+    /// and that of a new one. When they do not fit, the bar scrolls and `Workbench` shows the open one in it.
     fn thread_tabs(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let data = self.state.read(cx);
         let theme = cx.theme();
         let tabs = data.thread_tabs().into_iter().map(|thread| {
             let project = data.project_of(thread).map(|it| it.name.clone());
             let is_shown = data.shown_thread() == Some(&thread.id);
-            let is_unseen = data.unseen.contains(&thread.id);
-            thread_tab(thread, project, is_shown, is_unseen, &self.state, cx)
+            thread_tab(thread, project, is_shown, &self.state, cx)
+        });
+        let hidden = data.threads_without_tab();
+        let others = (hidden > 0).then(|| {
+            Button::new("other-threads")
+                .ghost()
+                .xsmall()
+                .label(format!("+{hidden}"))
+                .tooltip("Find one of the older threads")
+                .ml_1()
+                .flex_shrink_0()
+                .on_click(|_, window, cx| {
+                    window.dispatch_action(Box::new(OpenThreads), cx)
+                })
         });
         let retrying = self.state.clone();
         let failed = data.threads.error().map(|error| {
@@ -125,6 +137,7 @@ impl Workbench {
                     ),
             )
             .children(failed)
+            .children(others)
             .child(
                 Button::new("new-thread")
                     .ghost()
@@ -147,7 +160,6 @@ fn thread_tab(
     thread: &Thread,
     project: Option<String>,
     is_shown: bool,
-    is_unseen: bool,
     state: &Entity<AppState>,
     cx: &App,
 ) -> impl IntoElement + use<> {
@@ -155,7 +167,7 @@ fn thread_tab(
     let mark = match thread.status {
         ThreadStatus::Waiting => Some(theme.warning),
         ThreadStatus::Failed => Some(theme.danger),
-        ThreadStatus::Idle if is_unseen => Some(theme.success.opacity(0.45)),
+        ThreadStatus::Idle if thread.unread => Some(theme.success.opacity(0.45)),
         ThreadStatus::Idle | ThreadStatus::Working => None,
     };
     let is_working = thread.status == ThreadStatus::Working;
@@ -197,7 +209,7 @@ fn thread_tab(
                 .ghost()
                 .xsmall()
                 .icon(IconName::Archive)
-                .tooltip("Archive")
+                .tooltip("Archive the thread")
                 .flex_shrink_0()
                 .on_click(move |_, _, cx| {
                     // A click would open the thread as well.

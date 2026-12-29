@@ -1,6 +1,6 @@
 //! The data of the application and questions about them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -15,6 +15,9 @@ use domain::{
 use gpui_kit::{Entity, Subscription, Task};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+/// How many last used threads have a tab. Each one costs time in every frame.
+const TABS: usize = 20;
 
 /// Data that are loaded in the background. TS: `{ status: "loading" } | { status: "ready", value: T
 /// } | { status: "failed", error }`.
@@ -257,9 +260,10 @@ pub struct Data {
     pub is_thread_open: bool,
     /// The contents of the selected thread.
     pub thread: Loadable<ThreadDetail>,
-    /// The threads that finished while the user was not looking at them. Opening one removes the
-    /// mark.
-    pub unseen: HashSet<ThreadId>,
+    /// The id of the thread that was in the panel last, in the last run too. `None` when it was closed.
+    pub(crate) last_thread: Option<String>,
+    /// The threads of the other workspaces, as they were when the palette was opened.
+    pub threads_elsewhere: Vec<(Workspace, Vec<Thread>)>,
 
     /// The contents of the open page.
     pub page: Loadable<String>,
@@ -448,12 +452,29 @@ impl Data {
 
     /// The tabs of the status bar: the threads of the whole workspace that are not archived, the
     /// oldest first. The order is that of their creation, a message does not move the tab of its
-    /// thread.
+    /// thread. A folder can have hundreds of threads, so only [`TABS`] last used are there, the one in
+    /// the panel, and those that want the user to know of them.
     pub fn thread_tabs(&self) -> Vec<&Thread> {
         let threads = self.threads.items().iter();
         let mut tabs: Vec<_> = threads.filter(|it| !it.archived).collect();
+        tabs.sort_by_key(|it| std::cmp::Reverse(it.modified));
+        let mut index = 0;
+        tabs.retain(|it| {
+            index += 1;
+            index <= TABS
+                || it.unread
+                || it.status != ThreadStatus::Idle
+                || self.shown_thread() == Some(&it.id)
+        });
         tabs.sort_by(|a, b| (a.created, &a.id).cmp(&(b.created, &b.id)));
         tabs
+    }
+
+    /// How many threads that are not archived have no tab.
+    pub fn threads_without_tab(&self) -> usize {
+        let threads = self.threads.items().iter();
+        let open = threads.filter(|it| !it.archived).count();
+        open - self.thread_tabs().len()
     }
 
     /// The project a thread belongs to: by the folder, or else by the link.
@@ -520,7 +541,7 @@ impl Data {
             "bottom_open": self.is_bottom_open,
             "thread": self.selected_thread.as_ref().map(ThreadId::as_str),
             "thread_open": self.is_thread_open,
-            "unseen": self.unseen.len(),
+            "unread": self.threads.items().iter().filter(|it| it.unread).count(),
             "root": self.root.as_ref().map(WorktreeId::as_str),
             "tabs": self.tabs.iter().map(|it| format!("{:?} {}", it.kind, it.path)).collect::<Vec<_>>(),
             "tab": self.tab,

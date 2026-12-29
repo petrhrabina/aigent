@@ -179,6 +179,8 @@ export class Host implements AsyncDisposable {
  *
  * - `echo TEXT` answers with the text
  * - `run COMMAND` asks for permission to use Bash and answers with the decision
+ * - `use NAME JSON` calls a tool of Claude Code with a permission and answers with its output
+ * - `write TEXT` answers with the text in pieces and works until it is interrupted
  * - `tools` answers with the tools of the host
  * - `tool NAME JSON` calls a tool of the host and answers with its output
  * - `json JSON` ends with the value as the structured output
@@ -207,6 +209,8 @@ export class StandInClaude {
   static readonly #commandSchema = z.object({ command: z.string() });
 
   static readonly #decisionSchema = z.object({ behavior: z.string(), message: z.string().optional(), updatedInput: StandInClaude.#commandSchema.optional() });
+
+  static readonly #permissionSchema = z.object({ behavior: z.string(), message: z.string().optional() });
 
   static readonly #errorSchema = z.object({ message: z.string() });
 
@@ -266,8 +270,7 @@ export class StandInClaude {
       return this.#say(behavior === 'allow' ? `ran ${String(updatedInput?.command)}` : `denied: ${String(message)}`);
     },
     tool: async (value) => {
-      const [name = '', ...input] = value.split(' ');
-      const parameters = fieldsSchema.parse(JSON.parse(input.join(' ')));
+      const { input: parameters, name } = this.#parseCall(value);
       const { content, isError } = StandInClaude.#outputSchema.parse(await this.#callHost('tools/call', { name, arguments: parameters }));
 
       return this.#say(`${content}${isError ? ' (error)' : ''}`);
@@ -277,12 +280,42 @@ export class StandInClaude {
 
       return this.#say(JSON.stringify(list));
     },
+    use: async (value) => {
+      const { input, name } = this.#parseCall(value);
+      const id = randomUUID();
+
+      this.#emit({ type: 'assistant', message: { role: 'assistant', model: this.#model, content: [{ type: 'tool_use', id, name, input }] }, parent_tool_use_id: null });
+
+      const decision = await this.#ask({ subtype: 'can_use_tool', tool_name: name, input, tool_use_id: id, permission_suggestions: [] });
+      const { behavior, message } = StandInClaude.#permissionSchema.parse(decision);
+      const isAllowed = behavior === 'allow';
+      const text = isAllowed ? 'used' : String(message);
+
+      this.#emit({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: text, is_error: !isAllowed }] }, parent_tool_use_id: null });
+
+      return this.#say(`${name}: ${text}`);
+    },
+    write: async (text) => {
+      const event = (fields: Fields): void => {
+        this.#emit({ type: 'stream_event', event: fields, parent_tool_use_id: null });
+      };
+
+      event({ type: 'message_start', message: { id: randomUUID() } });
+
+      for (const word of text.split(/(?= )/u)) {
+        event({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: word } });
+      }
+
+      return this.#interruption.promise.then(() => {
+        throw new Error('interrupted');
+      });
+    },
   };
 
   public constructor(parts: StandInParts) {
     this.#parts = parts;
     this.#model = this.#flag('model') ?? 'default';
-    this.#session = this.#flag('resume') ?? randomUUID();
+    this.#session = this.#flag('resume') ?? this.#flag('session-id') ?? randomUUID();
   }
 
   public receive(line: string): void {
@@ -415,8 +448,14 @@ export class StandInClaude {
 
       this.#emit({ ...result, subtype: 'success', is_error: false, ...fields });
     } catch (error) {
-      this.#emit({ ...result, subtype: 'error_during_execution', is_error: true, errors: [String(error)] });
+      this.#emit({ ...result, subtype: 'error_during_execution', is_error: true, errors: [String(error)], ...(String(error).endsWith('interrupted') && { terminal_reason: 'aborted_streaming' }) });
     }
+  }
+
+  #parseCall(value: string): { readonly input: Fields; readonly name: string } {
+    const [name = '', ...input] = value.split(' ');
+
+    return { input: fieldsSchema.parse(JSON.parse(input.join(' '))), name };
   }
 
   #say(text: string): Fields {

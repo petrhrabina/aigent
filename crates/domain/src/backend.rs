@@ -69,6 +69,9 @@ pub enum Feature {
     Projects,
     /// Threads and the conversations in them.
     Threads,
+    /// The mode, the model and the effort of a thread, the use of its context, and messages that wait
+    /// until Claude finishes.
+    ThreadControls,
     Pages,
     /// Workflows and their runs.
     Workflows,
@@ -151,6 +154,7 @@ pub trait Backend: Send + Sync {
         worktree: &WorktreeId,
         profile: &ProfileId,
     ) -> Result<Thread>;
+    fn rename_thread(&self, thread: &ThreadId, title: &str) -> Result<()>;
     fn set_thread_archived(
         &self,
         thread: &ThreadId,
@@ -162,11 +166,31 @@ pub trait Backend: Send + Sync {
         project: Option<&ProjectId>,
     ) -> Result<()>;
 
-    /// Sends a message. Puts it into the queue when Claude is answering just now.
+    /// Says which thread is in sight, `None` is none. That one is read, and its Claude keeps running;
+    /// the Claude of another thread that does nothing is closed after a while. It does not wait, so it is
+    /// called on the thread of the window and in the order of what the user does.
+    fn watch_thread(&self, thread: Option<&ThreadId>);
+    /// Starts Claude for the thread and waits until it runs, so that the first message need not. Nothing
+    /// is said to it. How it ended is in [`Chat::claude`](crate::Chat::claude) too.
+    fn start_thread(&self, thread: &ThreadId) -> Result<()>;
+    /// Keeps the message that is being written, an empty one forgets it.
+    fn set_draft(&self, thread: &ThreadId, text: &str) -> Result<()>;
+    /// The threads that lose something when the application ends now: Claude works in them, waits for the
+    /// user, or has something running in the background. It does not wait.
+    fn busy_threads(&self) -> Vec<(WorkspaceId, Thread)>;
+
+    /// Sends a message. Puts it into the queue when Claude is answering just now, without
+    /// [`Feature::ThreadControls`] it is refused then. After an error nothing was sent.
     fn send_message(&self, thread: &ThreadId, text: &str) -> Result<()>;
     /// Stops the answer. The queue stays and goes on only after the next message.
     fn stop_thread(&self, thread: &ThreadId) -> Result<()>;
-    fn answer_permission(&self, thread: &ThreadId, is_allowed: bool) -> Result<()>;
+    /// `request` is the id of the [`PermissionRequest`](crate::PermissionRequest).
+    fn answer_permission(
+        &self,
+        thread: &ThreadId,
+        request: &str,
+        is_allowed: bool,
+    ) -> Result<()>;
     fn set_chat_options(
         &self,
         thread: &ThreadId,

@@ -86,7 +86,8 @@ fn first_text(value: &Value) -> Option<&str> {
     }
 }
 
-fn parameters(name: &str, input: &Value) -> String {
+/// All that a tool is called with, for a command only the command.
+pub(crate) fn parameters(name: &str, input: &Value) -> String {
     let Value::Object(fields) = input else {
         return String::new();
     };

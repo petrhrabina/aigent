@@ -59,7 +59,7 @@ Test otevře celé okno v paměti nad vymyšleným světem z `mock_backend`, kli
 - **Rozhovor s libovolnými položkami** dá threadu `MockBackend::give_items`, vzory položek jsou `every_item` a `long_conversation`. Změna se v okně ukáže nejdřív za 30 ms falešného času.
 - **Dialog systému na výběr složky** test zodpoví přes `cx.simulate_path_prompt_response`.
 
-**Vzhled** ukáže `task preview`: nakreslí do `target/preview` 32 stránek nad vymyšleným světem a 5 (`real-*`) nad skutečnou dočasnou složkou, okno neotevře. Obrázky se zatím s ničím neporovnávají, prohlédni si je.
+**Vzhled** ukáže `task preview`: nakreslí do `target/preview` 32 stránek nad vymyšleným světem a 7 (`real-*`) nad skutečnou dočasnou složkou, okno neotevře. Obrázky se zatím s ničím neporovnávají, prohlédni si je.
 
 **Rychlost** dlouhého rozhovoru změří `cargo run --profile fastdev -p workbench --example transcript [-- počet položek]`: otevření, snímek, posun a krok streamu. Kreslí celé okno skutečným písmem, bez okna na obrazovce a bez práce grafické karty. Není to test, čísla závisí na tom, co počítač zrovna dělá.
 
@@ -74,6 +74,16 @@ Test otevře celé okno v paměti nad vymyšleným světem z `mock_backend`, kli
 - **`expect_errors` tu vidí chyby všech vláken** (`capture_all_threads`). Test proto potřebuje vlastní proces, jak ho dává nextest, `cargo test` na to nestačí.
 
 Backend bez okna zkouší `crates/backend/tests/local.rs`.
+
+### Threads s Claudem
+
+Nic z toho nestojí peníze a nic nečte ani nemění rozhovory uživatele: `CLAUDE_CONFIG_DIR` je vždy v dočasné složce.
+
+- **Clauda hraje `StandInClaude`** (`sidecar/src/testing.ts`), sidecar i SDK jsou skutečné. První slovo zprávy říká, co udělá: `echo`, `write` (píše, dokud ho nikdo nezastaví), `use NÁSTROJ JSON` (ptá se na povolení), `crash`. Program a záznam jeho startů dělá `StandIn`, takže test pozná i to, že se Claude nespustil.
+- **Uložené rozhovory** zapíše `Conversations` ve formátu Claude Code. Náhrada sama nic neukládá.
+- **Kam test patří:** pravidla threadů do `crates/backend/tests/threads.rs`, cesta do okna do `crates/workbench/tests/ui/claude.rs`. `LocalBackend::new` bez `with_claude` threads nenabízí, ostatní testy se tak Clauda netýkají.
+- **Skutečný Claude Code proti vymyšlenému API** je v `crates/backend/tests/claude_code.rs`: soubory rozhovorů, jména, archiv, povolení a pokračování. Claude Code musí být nainstalovaný, přihlášený ne.
+- **Rychlost** seznamu stovek rozhovorů a rozhovoru o desítkách MB změří `cargo run --profile fastdev -p backend --example threads`.
 
 ### Dokument, proxy a jazykový server
 

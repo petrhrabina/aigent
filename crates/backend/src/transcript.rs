@@ -6,7 +6,7 @@
 //! an end that Claude itself did not say, such as the limit of turns.
 
 mod items;
-mod tool;
+pub(crate) mod tool;
 mod turn;
 mod words;
 
@@ -17,7 +17,9 @@ use std::time::{Duration, SystemTime};
 use claude_agent::{
     Assistant, Block, Content, Message, StreamEvent, System, TurnResult, User,
 };
-use domain::{Item, ItemContent, ItemId, Subagent, ToolState, ToolUse, TurnEnd};
+use domain::{
+    Item, ItemContent, ItemId, Outcome, Subagent, ToolState, ToolUse, TurnEnd,
+};
 use serde_json::{Map, Value};
 
 use items::Items;
@@ -167,6 +169,24 @@ impl TranscriptReader {
         self.items.take_changed()
     }
 
+    /// The message `id` was not taken by Claude after all, so it is not a part of the conversation.
+    pub(crate) fn take_back(&mut self, id: &str) {
+        let id = ItemId::new(id);
+        self.items.remove(&id);
+        if self.turn.as_ref().is_some_and(|turn| turn.first == id) {
+            self.turn = None;
+        }
+    }
+
+    /// How the last turn has ended, `None` when none has.
+    pub(crate) fn outcome(&self) -> Option<Outcome> {
+        let mut items = self.items.list().iter().rev();
+        items.find_map(|item| match &item.content {
+            ItemContent::TurnEnd(end) => Some(end.outcome),
+            _ => None,
+        })
+    }
+
     pub fn read(&mut self, message: &Message) -> Vec<ItemId> {
         match message {
             Message::Assistant(message) => self.assistant(message),
@@ -184,12 +204,7 @@ impl TranscriptReader {
     /// What a subagent said, from `conversations().subagent_messages`: a stored conversation does not
     /// have it inside. It belongs to the first empty subagent that was given the same task.
     pub fn read_subagent(&mut self, messages: &[Message]) -> Vec<ItemId> {
-        let prompt = messages.iter().find_map(|message| match message {
-            Message::User(user) => Some(user.message.content.text()),
-            _ => None,
-        });
-        let parent = prompt.and_then(|prompt| self.items.empty_subagent(&prompt));
-        let Some(parent) = parent else {
+        let Some(parent) = self.place_of_subagent(messages) else {
             tracing::warn!("the conversation does not have the call of a subagent");
             return Vec::new();
         };
@@ -214,6 +229,16 @@ impl TranscriptReader {
         self.items.take_changed()
     }
 
+    /// The call that the subagent with these messages was started by. One inside of another is known only
+    /// after that one was read.
+    pub(crate) fn place_of_subagent(&self, messages: &[Message]) -> Option<ItemId> {
+        let prompt = messages.iter().find_map(|message| match message {
+            Message::User(user) => Some(user.message.content.text()),
+            _ => None,
+        });
+        self.items.empty_subagent(&prompt?)
+    }
+
     /// The conversation is over, with a reason when that was not on purpose. What still ran does not
     /// any more.
     pub fn close(&mut self, error: Option<&str>) -> Vec<ItemId> {
@@ -231,7 +256,7 @@ impl TranscriptReader {
             return;
         };
         if message.error.is_some() || message.message.model == SYNTHETIC {
-            let text = message.text();
+            let text = words::with_advice(message.text(), message.error.as_deref());
             match text.trim() {
                 "" | NO_ANSWER => {}
                 _ if parent.is_some() => {

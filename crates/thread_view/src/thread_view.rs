@@ -12,8 +12,8 @@ mod transcript;
 
 use std::collections::HashMap;
 
-use app_state::{AppState, Loadable, Slot, TranscriptChanged};
-use domain::{Place, ThreadId, ThreadStatus, place};
+use app_state::{AppState, Loadable, MessageReturned, Slot, TranscriptChanged};
+use domain::{Feature, Place, Thread, ThreadId, ThreadStatus, place};
 use gpui_kit::component::{
     Icon, Sizable,
     button::{Button, ButtonVariants},
@@ -24,7 +24,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use ui::{failed, loading, message};
+use ui::{Field, failed, loading, message, open_form};
 
 use transcript::Transcript;
 
@@ -40,7 +40,9 @@ pub struct ThreadView {
     /// conversation.
     wants_focus: bool,
     is_working: bool,
-    /// The messages being written to the other threads.
+    /// The draft that the backend has kept is not in the field yet.
+    wants_draft: bool,
+    /// The messages being written to the other threads, those that were shown here.
     drafts: HashMap<ThreadId, SharedString>,
 }
 
@@ -58,14 +60,26 @@ impl ThreadView {
         });
         cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
             InputEvent::PressEnter { shift: false, .. } => this.send(window, cx),
-            // The send button changes by the text.
-            InputEvent::Change => cx.notify(),
+            InputEvent::Change => {
+                this.keep_draft(cx);
+                // The send button changes by the text.
+                cx.notify();
+            }
             _ => {}
         })
         .detach();
         cx.observe_in(&state, window, |this, _, window, cx| {
             this.update_thread(window, cx);
         })
+        .detach();
+        cx.subscribe_in(
+            &state,
+            window,
+            |this, _, returned: &MessageReturned, window, cx| {
+                let MessageReturned { thread, text } = returned;
+                this.put_back(thread.clone(), text.clone(), window, cx);
+            },
+        )
         .detach();
         // A streamed answer: only the transcript changes.
         cx.subscribe(&state, |this, state, _: &TranscriptChanged, cx| {
@@ -83,6 +97,7 @@ impl ThreadView {
             is_shown: false,
             wants_focus: false,
             is_working: false,
+            wants_draft: false,
             drafts: HashMap::new(),
         }
     }
@@ -93,6 +108,10 @@ impl ThreadView {
         let state = self.state.read(cx);
         let Some(id) = state.shown_thread().cloned() else {
             self.is_shown = false;
+            // The window takes the focus over. In a field that is not drawn no key would work.
+            if self.input.focus_handle(cx).is_focused(window) {
+                window.blur(cx);
+            }
             return;
         };
         if !std::mem::replace(&mut self.is_shown, true) {
@@ -106,6 +125,14 @@ impl ThreadView {
         if self.thread.as_ref() != Some(&id) {
             self.show_thread(id, window, cx);
             self.wants_focus = true;
+        }
+        if let Some(detail) = &detail
+            && std::mem::take(&mut self.wants_draft)
+            && self.input.read(cx).value().is_empty()
+        {
+            let draft = detail.draft.clone();
+            self.input
+                .update(cx, |input, cx| input.set_value(draft, window, cx));
         }
         if has_chat && std::mem::take(&mut self.wants_focus) {
             self.input.update(cx, |input, cx| input.focus(window, cx));
@@ -126,11 +153,12 @@ impl ThreadView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let draft = self.drafts.remove(&id).unwrap_or_default();
+        let draft = self.drafts.remove(&id);
+        // Only the first time, later what was written here is newer.
+        self.wants_draft = draft.is_none();
+        let draft = draft.unwrap_or_default();
         let written = self.input.read(cx).value();
-        if let Some(previous) = self.thread.replace(id)
-            && !written.is_empty()
-        {
+        if let Some(previous) = self.thread.replace(id) {
             self.drafts.insert(previous, written);
         }
         self.input
@@ -138,7 +166,21 @@ impl ThreadView {
         self.transcript.update(cx, |it, cx| it.clear(cx));
     }
 
+    /// The backend keeps what is in the field, so that it is there after a restart.
+    fn keep_draft(&mut self, cx: &mut Context<Self>) {
+        let Some(thread) = self.thread.clone() else {
+            return;
+        };
+        let text = self.input.read(cx).value().to_string();
+        self.state
+            .update(cx, |state, cx| state.keep_draft(thread, text, cx));
+    }
+
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Without a queue the message waits in the field until Claude finishes.
+        if !self.can_send(cx) {
+            return;
+        }
         let text = self.input.read(cx).value().to_string();
         let Some(thread) = self.thread.clone().filter(|_| !text.trim().is_empty())
         else {
@@ -157,6 +199,16 @@ impl ThreadView {
             }
         })
         .detach();
+    }
+
+    /// Whether a message can go now: Claude does nothing, or there is a queue for it.
+    pub(crate) fn can_send(&self, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        let detail = state.thread.ready();
+        let status = detail.map(|it| it.thread.status);
+        let is_busy =
+            matches!(status, Some(ThreadStatus::Working | ThreadStatus::Waiting));
+        !is_busy || state.offers(Feature::ThreadControls)
     }
 
     fn stop(&mut self, cx: &mut Context<Self>) {
@@ -196,6 +248,7 @@ impl ThreadView {
         cx: &mut Context<Self>,
     ) {
         let is_shown = self.thread.as_ref() == Some(&thread);
+        let has_panel = self.is_shown;
         let written = if is_shown {
             self.input.read(cx).value()
         } else {
@@ -209,10 +262,16 @@ impl ThreadView {
         if is_shown {
             self.input.update(cx, |input, cx| {
                 input.set_value(text, window, cx);
-                input.focus(window, cx);
+                if has_panel {
+                    input.focus(window, cx);
+                }
             });
+            // The field does not tell of a text that the user has not typed.
+            self.keep_draft(cx);
         } else {
-            self.drafts.insert(thread, text.into());
+            self.drafts.insert(thread.clone(), text.clone().into());
+            self.state
+                .update(cx, |state, cx| state.keep_draft(thread, text, cx));
         }
     }
 
@@ -249,7 +308,8 @@ impl ThreadView {
             .and_then(|project| state.find_project(project))
             .map_or_else(|| "Move to project".to_string(), |it| it.name.clone());
         // A thread in a worktree belongs where it runs and cannot be moved.
-        let can_move = !matches!(place, Place::Worktree(..));
+        let can_move =
+            !matches!(place, Place::Worktree(..)) && state.offers(Feature::Projects);
         let is_archived = thread.archived;
         let (move_state, archive_state) = (self.state.clone(), self.state.clone());
         let (moved, archived) = (thread.id.clone(), thread.id.clone());
@@ -291,6 +351,7 @@ impl ThreadView {
                         ),
                 )
             })
+            .child(self.rename_button(thread))
             .child(
                 Button::new("archive-thread")
                     .small()
@@ -298,9 +359,10 @@ impl ThreadView {
                     .map(|this| {
                         if is_archived {
                             this.icon(assets::IconName::ArchiveRestore)
-                                .tooltip("Unarchive")
+                                .tooltip("Take the thread back from the archive")
                         } else {
-                            this.icon(assets::IconName::Archive).tooltip("Archive")
+                            this.icon(assets::IconName::Archive)
+                                .tooltip("Archive the thread")
                         }
                     })
                     .on_click(move |_, _, cx| {
@@ -314,6 +376,40 @@ impl ThreadView {
                     }),
             )
             .into_any_element()
+    }
+}
+
+impl ThreadView {
+    fn rename_button(&self, thread: &Thread) -> impl IntoElement + use<> {
+        let (state, id, title) =
+            (self.state.clone(), thread.id.clone(), thread.title.clone());
+        Button::new("rename-thread")
+            .small()
+            .ghost()
+            .icon(assets::IconName::Pencil)
+            .tooltip("Rename the thread")
+            .on_click(move |_, window, cx| {
+                state.read(cx).note("open form", "rename thread");
+                let field = Field {
+                    label: "Name",
+                    placeholder: "",
+                    value: title.clone(),
+                };
+                let (state, id) = (state.clone(), id.clone());
+                open_form(
+                    "Rename thread",
+                    "Rename",
+                    vec![field],
+                    move |mut values, cx| {
+                        let title = values.pop().unwrap_or_default();
+                        state.update(cx, |state, cx| {
+                            state.rename_thread(id.clone(), title, cx)
+                        })
+                    },
+                    window,
+                    cx,
+                );
+            })
     }
 }
 

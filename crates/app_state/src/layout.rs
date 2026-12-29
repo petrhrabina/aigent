@@ -1,5 +1,5 @@
 //! What of the window is the same after the next start: its place, the sizes of its panels, which of
-//! them are open, and the workspace.
+//! them are open, the workspace and the thread.
 
 use std::error::Error;
 use std::time::Duration;
@@ -26,6 +26,8 @@ pub struct Layout {
     pub place: Option<WindowPlace>,
     /// The id of the last used workspace.
     pub(crate) workspace: Option<String>,
+    /// The id of the thread in the panel.
+    pub(crate) thread: Option<String>,
     pub(crate) panel: Panel,
     pub(crate) is_sidebar_collapsed: bool,
     pub(crate) is_bottom_open: bool,
@@ -56,6 +58,7 @@ impl Data {
     pub(crate) fn restored(layout: &Layout) -> Self {
         Self {
             last_workspace: layout.workspace.clone(),
+            last_thread: layout.thread.clone(),
             panel: layout.panel,
             is_sidebar_collapsed: layout.is_sidebar_collapsed,
             is_bottom_open: layout.is_bottom_open,
@@ -69,6 +72,7 @@ impl Data {
         Layout {
             place: self.place.clone(),
             workspace: self.last_workspace.clone(),
+            thread: self.last_thread.clone(),
             panel: match self.panel {
                 // The project is not open after a start.
                 Panel::Project | Panel::ProjectPages => Panel::Main,

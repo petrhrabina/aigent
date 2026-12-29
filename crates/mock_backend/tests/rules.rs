@@ -61,6 +61,10 @@ fn new_thread(backend: &MockBackend) -> ThreadId {
     backend.create_thread(&new).unwrap().id
 }
 
+fn request_of(backend: &MockBackend, id: &ThreadId) -> String {
+    chat(backend, id).1.request.unwrap().id
+}
+
 fn chat(backend: &MockBackend, id: &ThreadId) -> (ThreadDetail, Chat) {
     let detail = backend.thread(id).unwrap();
     let chat = detail.chat.clone().unwrap();
@@ -155,26 +159,28 @@ fn manual_mode_asks_and_waits_for_the_answer() {
         backend.skip(Duration::from_secs(60));
         let (detail, chat) = chat(&backend, &id);
         assert_eq!(detail.thread.status, ThreadStatus::Waiting);
-        assert!(chat.request.unwrap().command.starts_with("Edit"));
+        assert_eq!(chat.request.unwrap().tool, "Edit");
         id
     };
 
     // The permission holds for one step only, the command asks again.
     let allowed = ask();
-    backend.answer_permission(&allowed, true).unwrap();
+    let asked = request_of(&backend, &allowed);
+    backend.answer_permission(&allowed, &asked, true).unwrap();
     backend.skip(Duration::from_secs(60));
     let request = chat(&backend, &allowed).1.request.unwrap();
-    assert!(request.command.contains("cargo test"));
+    assert!(request.input.contains("cargo test"));
 
     let rejected = ask();
-    backend.answer_permission(&rejected, false).unwrap();
+    let asked = request_of(&backend, &rejected);
+    backend.answer_permission(&rejected, &asked, false).unwrap();
     backend.skip(Duration::from_secs(60));
     let (detail, _) = chat(&backend, &rejected);
     assert_eq!(detail.thread.status, ThreadStatus::Idle);
     assert!(detail.items.iter().any(
         |it| matches!(&it.content, ItemContent::Tool(tool) if tool.state == ToolState::Failed)
     ));
-    assert!(backend.answer_permission(&rejected, true).is_err());
+    assert!(backend.answer_permission(&rejected, &asked, true).is_err());
 
     // Switching to Auto answers for the user.
     let switched = ask();

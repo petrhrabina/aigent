@@ -808,6 +808,7 @@ dependencies = [
  "tempfile",
  "thiserror 1.0.69",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -12616,11 +12617,13 @@ dependencies = [
  "file_view",
  "git2",
  "gpui-kit",
+ "jiff 1.1.1",
  "mock_backend",
  "overview",
  "paths",
  "problems_view",
  "project_view",
+ "serde_json",
  "sidebar",
  "store",
  "tempfile",

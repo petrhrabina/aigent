@@ -1,15 +1,17 @@
 //! The backend of the window over real data. For now it has the workspaces and the state of the
-//! window, both in `store`, and files, open documents and git, by the proxy of each folder. The rest
-//! comes by the phases of `docs/plan.md`, until then it is not offered.
+//! window, both in `store`, files, open documents and git, by the proxy of each folder, and threads, by
+//! Claude Code. The rest comes by the phases of `docs/plan.md`, until then it is not offered.
 //!
-//! The calls wait for the answer of the proxy and for the disk, so they belong to a background thread, as those of
+//! The calls wait for the answer of the proxy, of Claude and for the disk, so they belong to a background thread, as those of
 //! every [`Backend`] do.
 
+mod claude;
 mod documents;
 mod git;
 mod handle;
 mod language_server;
 mod notifications;
+mod threads;
 mod transcript;
 
 use std::collections::HashMap;
@@ -39,6 +41,9 @@ use store::{Store, WorkspaceRow};
 
 use handle::{Handle, NoAnswer};
 
+use threads::Threads;
+
+pub use claude::ClaudeSettings;
 pub use transcript::TranscriptReader;
 
 /// How long an answer of the proxy may take. A large repository on a slow disk fits into it.
@@ -53,16 +58,40 @@ pub struct LocalBackend {
     /// The proxy of each folder that was used, a main folder or a worktree.
     proxies: Mutex<HashMap<PathBuf, Arc<Handle>>>,
     events: EventSender,
+    /// `None` offers no threads.
+    threads: Option<Threads>,
 }
 
 impl LocalBackend {
-    /// Starts nothing yet, the proxy of a folder starts with the first call for it.
+    /// Starts nothing yet, the proxy of a folder starts with the first call for it. It has no threads:
+    /// they are those of the person, so only [`Self::with_claude`] adds them.
     pub fn new(store: Store) -> Self {
         Self {
             store,
             proxies: Mutex::default(),
             events: EventSender::default(),
+            threads: None,
         }
+    }
+
+    /// Offers the threads of Claude Code too. It starts with the first use, and ends with the backend.
+    pub fn with_claude(mut self, settings: ClaudeSettings) -> Result<Self> {
+        let (store, events) = (self.store.clone(), self.events.clone());
+        self.threads = Some(Threads::new(settings, store, events)?);
+        Ok(self)
+    }
+
+    fn threads(&self, call: &str) -> Result<&Threads> {
+        let threads = self.threads.as_ref();
+        threads.ok_or_else(|| BackendError::not_offered(call))
+    }
+
+    /// The main folder of a workspace.
+    fn main_folder(&self, id: &WorkspaceId) -> Result<PathBuf> {
+        let rows = self.store.workspaces()?;
+        let row = rows.into_iter().find(|row| row.id == *id);
+        row.map(|row| row.cwd)
+            .ok_or_else(|| BackendError::not_found(format!("The workspace {id}")))
     }
 
     /// Ends the proxy of a folder that is no longer used, such as that of a removed workspace.
@@ -181,7 +210,11 @@ impl Backend for LocalBackend {
     }
 
     fn offers(&self, feature: Feature) -> bool {
-        matches!(feature, Feature::Files | Feature::Git)
+        match feature {
+            Feature::Files | Feature::Git => true,
+            Feature::Threads | Feature::Profiles => self.threads.is_some(),
+            _ => false,
+        }
     }
 
     fn events(&self) -> UnboundedReceiver<BackendEvent> {
@@ -221,6 +254,9 @@ impl Backend for LocalBackend {
         self.store.remove_workspace(id)?;
         if let Some(removed) = rows.into_iter().find(|row| row.id == *id) {
             self.close_root(&removed.cwd);
+        }
+        if let Some(threads) = &self.threads {
+            threads.forget(id);
         }
         self.events.send(&BackendEvent::WorkspacesChanged);
         Ok(())
@@ -331,7 +367,7 @@ impl Backend for LocalBackend {
     }
 
     fn profiles(&self) -> Result<Listing<Profile>> {
-        not_offered("profiles")
+        Ok(vec![self.threads("profiles")?.profile()].into())
     }
 
     fn projects(&self, _: &WorkspaceId) -> Result<Listing<Project>> {
@@ -362,40 +398,75 @@ impl Backend for LocalBackend {
         not_offered("remove worktree")
     }
 
-    fn threads(&self, _: &WorkspaceId, _: &ProfileId) -> Result<Listing<Thread>> {
-        not_offered("threads")
+    fn threads(
+        &self,
+        workspace: &WorkspaceId,
+        _: &ProfileId,
+    ) -> Result<Listing<Thread>> {
+        let cwd = self.main_folder(workspace)?;
+        self.threads("threads")?.list(workspace, &cwd)
     }
 
-    fn thread(&self, _: &ThreadId) -> Result<ThreadDetail> {
-        not_offered("thread")
+    fn thread(&self, id: &ThreadId) -> Result<ThreadDetail> {
+        self.threads("thread")?.detail(id)
     }
 
-    fn create_thread(&self, _: &NewThread) -> Result<Thread> {
-        not_offered("create thread")
+    fn create_thread(&self, new: &NewThread) -> Result<Thread> {
+        let cwd = self.main_folder(&new.workspace)?;
+        Ok(self.threads("create thread")?.create(&new.workspace, &cwd))
     }
 
     fn worktree_thread(&self, _: &WorktreeId, _: &ProfileId) -> Result<Thread> {
         not_offered("thread of a worktree")
     }
 
-    fn set_thread_archived(&self, _: &ThreadId, _: bool) -> Result<()> {
-        not_offered("archive thread")
+    fn rename_thread(&self, id: &ThreadId, title: &str) -> Result<()> {
+        self.threads("rename thread")?.rename(id, title)
+    }
+
+    fn set_thread_archived(&self, id: &ThreadId, is_archived: bool) -> Result<()> {
+        self.threads("archive thread")?
+            .set_archived(id, is_archived)
     }
 
     fn assign_thread(&self, _: &ThreadId, _: Option<&ProjectId>) -> Result<()> {
         not_offered("move thread")
     }
 
-    fn send_message(&self, _: &ThreadId, _: &str) -> Result<()> {
-        not_offered("send message")
+    fn watch_thread(&self, id: Option<&ThreadId>) {
+        if let Some(threads) = &self.threads {
+            threads.watch(id);
+        }
     }
 
-    fn stop_thread(&self, _: &ThreadId) -> Result<()> {
-        not_offered("stop thread")
+    fn start_thread(&self, id: &ThreadId) -> Result<()> {
+        self.threads("start thread")?.start(id)
     }
 
-    fn answer_permission(&self, _: &ThreadId, _: bool) -> Result<()> {
-        not_offered("answer permission")
+    fn set_draft(&self, id: &ThreadId, text: &str) -> Result<()> {
+        self.threads("keep a draft")?.set_draft(id, text)
+    }
+
+    fn busy_threads(&self) -> Vec<(WorkspaceId, Thread)> {
+        self.threads.as_ref().map(Threads::busy).unwrap_or_default()
+    }
+
+    fn send_message(&self, id: &ThreadId, text: &str) -> Result<()> {
+        self.threads("send message")?.send(id, text)
+    }
+
+    fn stop_thread(&self, id: &ThreadId) -> Result<()> {
+        self.threads("stop thread")?.stop(id)
+    }
+
+    fn answer_permission(
+        &self,
+        id: &ThreadId,
+        request: &str,
+        is_allowed: bool,
+    ) -> Result<()> {
+        self.threads("answer permission")?
+            .answer(id, request, is_allowed)
     }
 
     fn set_chat_options(&self, _: &ThreadId, _: ChatOptions) -> Result<()> {
