@@ -217,8 +217,11 @@ pub(crate) fn load_all_volts(
             Some(meta)
         })
         .collect();
+    // The catalog has ended, which is all that can go wrong here.
     if let Err(err) = plugin_rpc.unactivated_volts(volts) {
-        tracing::error!("{:?}", err);
+        tracing::debug!(
+            "the folder was closed before its plugins were found: {err}"
+        );
     }
 }
 
