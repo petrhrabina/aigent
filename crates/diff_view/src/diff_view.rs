@@ -24,7 +24,7 @@ use ui::{failed, loading, message};
 
 /// A longer patch is shown only when the user wants it, as the library prepares all of its lines on
 /// the thread of the window. Measured by `cargo run --release -p workbench --example large`.
-const LONG: usize = 100_000;
+const LONG: usize = 400_000;
 
 pub struct DiffView {
     state: Entity<AppState>,

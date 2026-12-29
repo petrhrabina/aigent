@@ -201,7 +201,7 @@ impl Handle {
     }
 
     /// As `request`, for what ends when the hooks of a repository do, and those can run for minutes.
-    pub fn request_long(
+    pub(crate) fn request_long(
         &self,
         request: ProxyRequest,
     ) -> Result<ProxyResponse, NoAnswer> {

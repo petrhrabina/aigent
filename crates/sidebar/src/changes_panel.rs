@@ -120,6 +120,7 @@ impl ChangesPanel {
             .id(("change", ix))
             .test_support()
             .group(group.clone())
+            .relative()
             .w_full()
             .h(ROW)
             .gap_2()
@@ -167,8 +168,11 @@ impl ChangesPanel {
                     .child(folder),
             )
             .child(
+                // Over the numbers, so that it takes no place from the name when it is not seen.
                 div()
-                    .flex_shrink_0()
+                    .absolute()
+                    .right_6()
+                    .bg(theme.sidebar_accent)
                     .invisible()
                     .group_hover(group, |this| this.visible())
                     .child(

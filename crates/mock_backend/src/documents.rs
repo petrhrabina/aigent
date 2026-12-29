@@ -2,24 +2,21 @@
 //! does: what does not fit is refused and the whole text asked for.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use domain::{
-    Answer, BackendError, BackendEvent, CopyEnded, CopyError, DocumentCopy,
+    Answer, BackendError, BackendEvent, Change, CopyEnded, CopyError, DocumentCopy,
     DocumentEdit, DocumentOrigin, DocumentText, EventSender, LineChange, OnDisk,
-    OpenedDocument, Result as BackendResult, Saved,
+    OpenedDocument, Patch, PatchFile, Result as BackendResult, Saved,
 };
 
-use crate::git::Tracked;
+use crate::git::{Key, Text, Tracked, line_changes};
 
-/// The folder and the path from it.
-pub(crate) type Key = (PathBuf, String);
-
-pub(crate) struct Open {
+struct Open {
     /// Another opening of the same file has another one.
     id: u64,
-    pub(crate) text: DocumentText,
+    text: DocumentText,
     comes_from: DocumentOrigin,
 }
 
@@ -28,29 +25,25 @@ pub(crate) struct Open {
 type Written = HashMap<Key, (u64, Option<String>)>;
 
 #[derive(Default)]
-pub(crate) struct State {
-    pub(crate) open: HashMap<Key, Open>,
+struct State {
+    open: HashMap<Key, Open>,
     written: Written,
     /// The files that git was asked of, in the order they came.
-    pub(crate) git: Vec<Tracked>,
+    git: Vec<Tracked>,
     last_id: u64,
     /// How the next save is to end, in place of what it would do.
     next_save: Option<Result<Saved, CopyError>>,
 }
 
 impl State {
-    pub(crate) fn write(
-        &mut self,
-        key: &Key,
-        text: Option<String>,
-    ) -> DocumentOrigin {
+    fn write(&mut self, key: &Key, text: Option<String>) -> DocumentOrigin {
         self.last_id += 1;
         self.written.insert(key.clone(), (self.last_id, text));
         self.origin(key)
     }
 
     /// The text on the disk, of a file that is known.
-    pub(crate) fn now(&self, key: &Key) -> Option<String> {
+    fn now(&self, key: &Key) -> Option<String> {
         self.written.get(key)?.1.clone()
     }
 
@@ -64,7 +57,7 @@ impl State {
 pub(crate) struct Documents(Arc<Mutex<State>>);
 
 impl Documents {
-    pub(crate) fn state(&self) -> MutexGuard<'_, State> {
+    fn state(&self) -> MutexGuard<'_, State> {
         self.0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -160,6 +153,119 @@ impl Documents {
     pub fn text(&self, cwd: &Path, path: &str) -> Option<DocumentText> {
         let key = (cwd.to_path_buf(), path.to_string());
         Some(self.state().open.get(&key)?.text.clone())
+    }
+}
+
+// What git says of the files.
+
+impl State {
+    /// Remembers what was committed of the file, unless it is known.
+    fn track(&mut self, key: &Key, head: Text) {
+        if !self.git.iter().any(|it| it.key == *key) {
+            self.git.push(Tracked {
+                key: key.clone(),
+                head,
+                index: None,
+            });
+        }
+    }
+
+    fn tracked(&mut self, cwd: &Path, path: &str) -> BackendResult<&mut Tracked> {
+        let mut all = self.git.iter_mut();
+        all.find(|it| it.key.0 == cwd && it.key.1 == path)
+            .ok_or_else(|| BackendError::not_found(format!("The change of {path}")))
+    }
+}
+
+impl Documents {
+    pub fn changes(&self, cwd: &Path) -> Vec<Change> {
+        let state = self.state();
+        let tracked = state.git.iter().filter(|it| it.key.0 == cwd);
+        tracked
+            .filter_map(|it| it.change(&state.now(&it.key)))
+            .collect()
+    }
+
+    /// The texts that are open go before those of the disk.
+    pub fn patch(&self, cwd: &Path, path: Option<&str>) -> Patch {
+        let state = self.state();
+        let mut patch = Patch::default();
+        let tracked = state.git.iter().filter(|it| it.key.0 == cwd);
+        for file in tracked.filter(|it| path.is_none_or(|path| path == it.key.1)) {
+            let now = state.now(&file.key).map(|on_disk| {
+                let open = state.open.get(&file.key);
+                open.map_or(on_disk, |open| open.text.text.clone())
+            });
+            let text = file.patch(&now);
+            if text.is_empty() {
+                continue;
+            }
+            patch.text.push_str(&text);
+            patch.files.push(PatchFile {
+                name: file.key.1.clone(),
+                path: file.key.1.clone(),
+            });
+        }
+        patch
+    }
+
+    /// Nothing for a file that was not committed, it is all new.
+    pub(crate) fn lines_against_head(
+        &self,
+        key: &Key,
+        text: &str,
+    ) -> Vec<LineChange> {
+        let state = self.state();
+        let file = state.git.iter().find(|it| it.key == *key);
+        match file {
+            Some(Tracked { head: Some(_), .. }) => {}
+            _ => return Vec::new(),
+        }
+        let head = file.and_then(|it| it.head.clone());
+        line_changes(&head, &Some(text.to_string()))
+    }
+
+    pub fn stage(
+        &self,
+        cwd: &Path,
+        paths: &[String],
+        is_staged: bool,
+    ) -> BackendResult<()> {
+        let mut state = self.state();
+        for path in paths {
+            let now = state.now(&(cwd.to_path_buf(), path.clone()));
+            let file = state.tracked(cwd, path)?;
+            file.index = is_staged.then_some(now);
+        }
+        Ok(())
+    }
+
+    pub fn commit(&self, cwd: &Path) -> BackendResult<()> {
+        let mut state = self.state();
+        let files = state.git.iter_mut().filter(|it| it.key.0 == cwd);
+        let mut is_empty = true;
+        for file in files {
+            if let Some(index) = file.index.take() {
+                file.head = index;
+                is_empty = false;
+            }
+        }
+        match is_empty {
+            true => Err(BackendError::refused("Nothing is staged for the commit")),
+            false => Ok(()),
+        }
+    }
+
+    /// The caller tells the open documents of it.
+    pub fn throw_away(&self, cwd: &Path, paths: &[String]) -> BackendResult<()> {
+        let mut state = self.state();
+        for path in paths {
+            let file = state.tracked(cwd, path)?;
+            file.index = None;
+            let head = file.head.clone();
+            state.write(&(cwd.to_path_buf(), path.clone()), head);
+        }
+        Ok(())
     }
 }
 

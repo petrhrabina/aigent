@@ -544,7 +544,7 @@ fn a_diff_stays_in_its_place<B: World>(name: &str, cx: &mut TestAppContext) {
         })
         .unwrap();
     let mut visual = VisualTestContext::from_window(test.window, cx);
-    visual.simulate_event(gpui_kit::ScrollWheelEvent {
+    visual.simulate_event(gpui_kit::ScrollEvent {
         position: place,
         delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-3000.))),
         ..Default::default()
