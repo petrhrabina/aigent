@@ -106,3 +106,10 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
 - **`task build` jen překládá a `task run` si překlad udělá samo.** Kontroly mají vlastní úlohy. `task release` nevznikla, stejné dělá `mac:binary`.
 - **Testy okna běží v `test:unit`, tedy už před commitem.** Je jich 17 a se 16 testy stavu přidají k běhu asi 3 s. Plán je chtěl aspoň před sloučením. Zamítnuto: vlastní úloha v `checks:merge`, chyba by se ukázala později.
 - **Obrázky z `task preview` jsou v `target/preview`**, kde git nic nesleduje a kam patří ostatní výstupy.
+- **`store` vrací chyby jako `domain::BackendError` a id workspace jako `domain::WorkspaceId`**, proto je ve vrstvě 1. Druhy chyb jsou stejné: neexistuje, pravidla to nedovolí, selhalo. Backend je jen předá dál. Zamítnuto: vlastní typ chyby, každé volání by ho převádělo.
+- **Každé čtení ze `store` si otevře vlastní spojení jen pro čtení.** Stojí to asi 0,1 ms a nečeká na zápis ani na jiné čtení. Zamítnuto: zásoba spojení, dokud čtení nebudou stovky za vteřinu.
+- **Každý zápis je jedna transakce a jde přes `Store::write`.** Až bude potřeba dát o změně vědět ostatním, patří to tam.
+- **Zahození posledního `Store` počká, až vlákno zavře databázi.** Soubor je pak celý a jde hned otevřít nebo zkopírovat. Zamítnuto: nechat vlákno doběhnout samo, konec by nešlo poznat.
+- **Migrace běží s vypnutými cizími klíči a každý krok pak zkontroluje, že žádný záznam neukazuje nikam.** SQLite neumí změnit každý sloupec, tabulka se někdy musí založit znovu, a se zapnutými klíči by to smazalo vše, co na ni ukazuje.
+- **Složka workspace se ukládá jako úplná cesta v UTF-8 bez koncového lomítka.** Jinak by jedna složka šla přidat dvakrát. Odkazy a velikost písmen `store` neřeší, skutečnou cestu mu dá volající. Zamítnuto: číst v `store` disk, workspace může být i na odpojeném.
+- **Sloupce `icon` a `settings` u workspace jsou v tabulce, ale API je zatím nemá.** Nic je nečte ani nemění, přidá je fáze, která je bude potřebovat.

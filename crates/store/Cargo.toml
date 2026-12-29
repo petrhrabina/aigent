@@ -1,0 +1,24 @@
+[package]
+name         = "store"
+description  = "What arises in the application, in one SQLite database"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "store"
+path = "src/store.rs"
+
+[dependencies]
+domain     = { workspace = true }
+rusqlite   = { workspace = true }
+serde_json = { workspace = true }
+tracing    = { workspace = true }
+
+[dev-dependencies]
+paths    = { workspace = true, features = ["test-support"] }
+proptest = { workspace = true }
+tempfile = { workspace = true }
