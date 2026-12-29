@@ -205,6 +205,7 @@ impl Document {
             too_large,
             is_only_here: is_unsaved || (trouble.is_some() && has_text),
             trouble,
+            has_changes: self.has_changes(),
         };
         if state == self.state {
             return;

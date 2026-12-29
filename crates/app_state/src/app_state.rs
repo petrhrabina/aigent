@@ -4,6 +4,7 @@
 //! backend is written down, and an error is always shown to the user too.
 
 mod actions;
+mod changes;
 mod code;
 mod conversation;
 mod data;
@@ -27,7 +28,7 @@ use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
 pub use conversation::TranscriptChanged;
 pub use data::{
     Answer, Data, EditorTab, Loadable, Location, OpenFile, Panel, PanelSizes,
-    Question, TabKind, View, WindowPlace,
+    Question, TabKind, ThrowAway, View, WindowPlace,
 };
 pub use files::CloseWindow;
 pub use layout::Layout;
@@ -56,6 +57,8 @@ pub struct AppState {
     /// The loads that run. A new load of the same data takes the place of the old one, which ends
     /// it.
     loads: HashMap<Slot, Task<()>>,
+    /// The last load of a diff.
+    diff_load: Option<changes::DiffLoad>,
     /// Waiting for the next snapshot of a workflow run.
     ticker: Option<Task<()>>,
     /// Waiting for the next read of the open conversation.
@@ -127,6 +130,7 @@ impl AppState {
             backend,
             diagnostics,
             loads: HashMap::new(),
+            diff_load: None,
             ticker: None,
             chat_ticker: None,
             is_thread_stale: false,

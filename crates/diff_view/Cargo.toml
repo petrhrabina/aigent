@@ -17,4 +17,7 @@ gpui-kit = { workspace = true }
 tracing  = { workspace = true }
 
 app_state = { workspace = true }
+document  = { workspace = true }
+domain    = { workspace = true }
+language  = { workspace = true }
 ui        = { workspace = true }

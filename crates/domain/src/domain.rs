@@ -9,6 +9,7 @@ mod code;
 mod document;
 mod error;
 mod event;
+mod git;
 mod thread;
 mod transcript;
 mod workflow;
@@ -16,9 +17,8 @@ mod workspace;
 
 pub use backend::{Backend, Feature, Listing, NewProject, NewRun, NewThread};
 pub use code::{
-    Change, ChangeKind, Diagnostic, FileMatches, GitStatus, LineCounts, LineMatch,
-    SearchQuery, Severity, TaskInfo, Terminal, TerminalColor, TerminalLine,
-    TerminalSpan, added_file_patch, find_in_text, parse_taskfile,
+    Diagnostic, FileMatches, LineMatch, SearchQuery, Severity, TaskInfo, Terminal,
+    TerminalColor, TerminalLine, TerminalSpan, find_in_text, parse_taskfile,
 };
 pub use document::{
     Answer, CodeDiagnostic, CopyEnded, CopyError, DocumentCopy, DocumentEdit,
@@ -27,6 +27,10 @@ pub use document::{
 };
 pub use error::{BackendError, ErrorKind, Result};
 pub use event::{BackendEvent, EventSender};
+pub use git::{
+    Change, ChangeKind, GitStatus, LeftOut, LineChange, LineCounts, Operation,
+    Patch, PatchFile, Staged,
+};
 pub use thread::{
     Chat, ChatOptions, ClaudeState, ContextUse, Effort, Mode, Model,
     PermissionRequest, Place, Thread, ThreadDetail, ThreadStatus, main_thread,

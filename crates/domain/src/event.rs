@@ -16,6 +16,10 @@ pub enum BackendEvent {
     FilesChanged { cwd: PathBuf },
     /// [`crate::Backend::git_status`] of `cwd` has another answer.
     GitChanged { cwd: PathBuf },
+    /// [`crate::Backend::diff`] and [`crate::DocumentCopy::changes`] can have another answer for the
+    /// files of `cwd`: something was written there, or committed. It comes also when the list of the
+    /// changes is the same.
+    PatchesChanged { cwd: PathBuf },
     /// A language server has looked at a file, open or not. This carries the data, as they are of one
     /// text of the file, which can have another one by the time somebody asked.
     Diagnostics(FileDiagnostics),

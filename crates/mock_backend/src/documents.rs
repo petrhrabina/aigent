@@ -7,17 +7,19 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use domain::{
     Answer, BackendError, BackendEvent, CopyEnded, CopyError, DocumentCopy,
-    DocumentEdit, DocumentOrigin, DocumentText, EventSender, OnDisk, OpenedDocument,
-    Result as BackendResult, Saved,
+    DocumentEdit, DocumentOrigin, DocumentText, EventSender, LineChange, OnDisk,
+    OpenedDocument, Result as BackendResult, Saved,
 };
 
-/// The folder and the path from it.
-type Key = (PathBuf, String);
+use crate::git::Tracked;
 
-struct Open {
+/// The folder and the path from it.
+pub(crate) type Key = (PathBuf, String);
+
+pub(crate) struct Open {
     /// Another opening of the same file has another one.
     id: u64,
-    text: DocumentText,
+    pub(crate) text: DocumentText,
     comes_from: DocumentOrigin,
 }
 
@@ -26,19 +28,30 @@ struct Open {
 type Written = HashMap<Key, (u64, Option<String>)>;
 
 #[derive(Default)]
-struct State {
-    open: HashMap<Key, Open>,
+pub(crate) struct State {
+    pub(crate) open: HashMap<Key, Open>,
     written: Written,
+    /// The files that git was asked of, in the order they came.
+    pub(crate) git: Vec<Tracked>,
     last_id: u64,
     /// How the next save is to end, in place of what it would do.
     next_save: Option<Result<Saved, CopyError>>,
 }
 
 impl State {
-    fn write(&mut self, key: &Key, text: Option<String>) -> DocumentOrigin {
+    pub(crate) fn write(
+        &mut self,
+        key: &Key,
+        text: Option<String>,
+    ) -> DocumentOrigin {
         self.last_id += 1;
         self.written.insert(key.clone(), (self.last_id, text));
         self.origin(key)
+    }
+
+    /// The text on the disk, of a file that is known.
+    pub(crate) fn now(&self, key: &Key) -> Option<String> {
+        self.written.get(key)?.1.clone()
     }
 
     fn origin(&self, key: &Key) -> DocumentOrigin {
@@ -51,7 +64,7 @@ impl State {
 pub(crate) struct Documents(Arc<Mutex<State>>);
 
 impl Documents {
-    fn state(&self) -> MutexGuard<'_, State> {
+    pub(crate) fn state(&self) -> MutexGuard<'_, State> {
         self.0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -74,6 +87,7 @@ impl Documents {
             }
             None => {
                 // Read again later, it has to be known.
+                state.track(&key, Some(text.clone()));
                 state.written.insert(key.clone(), (0, Some(text.clone())));
                 text
             }
@@ -119,9 +133,18 @@ impl Documents {
         })
     }
 
-    pub fn write(&self, cwd: &Path, path: &str, text: Option<&str>) {
+    /// `committed` is the text in git, for a file that is not known yet.
+    pub fn write(
+        &self,
+        cwd: &Path,
+        path: &str,
+        text: Option<&str>,
+        committed: Option<String>,
+    ) {
         let key = (cwd.to_path_buf(), path.to_string());
-        self.state().write(&key, text.map(str::to_string));
+        let mut state = self.state();
+        state.track(&key, committed);
+        state.write(&key, text.map(str::to_string));
     }
 
     pub fn end_next_save(&self, end: Result<Saved, CopyError>) {
@@ -239,7 +262,20 @@ impl DocumentCopy for MockCopy {
             }
             Ok(Saved::Written(origin))
         };
+        drop(state);
+        if matches!(end, Ok(Saved::Written(_))) {
+            let cwd = self.key.0.clone();
+            self.events
+                .send(&BackendEvent::GitChanged { cwd: cwd.clone() });
+            self.events.send(&BackendEvent::PatchesChanged { cwd });
+        }
         Ok(Box::new(move || end))
+    }
+
+    fn changes(&self) -> Result<Answer<Option<Vec<LineChange>>>, CopyEnded> {
+        let text = self.update(|copy| copy.text.clone())?;
+        let changes = self.documents.lines_against_head(&self.key, &text);
+        Ok(Box::new(move || Ok(Some(changes))))
     }
 
     fn read_disk(&self) -> Result<Answer<OnDisk>, CopyEnded> {

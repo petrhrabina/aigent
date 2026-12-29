@@ -1,13 +1,14 @@
-//! Actions over code: tabs of files, search, git, tasks, terminals and the history.
+//! Actions over code: tabs of files, search, tasks, terminals and the history. Those over git are in
+//! `changes`.
 
 use std::path::Path;
 
-use domain::{Result, SearchQuery, TerminalId, WorktreeId};
-use gpui_kit::{Context, Task};
+use domain::{SearchQuery, TerminalId, WorktreeId};
+use gpui_kit::Context;
 
+use crate::AppState;
 use crate::data::{EditorTab, Leaving, Loadable, Location, Panel, TabKind, View};
 use crate::loading::Slot;
-use crate::{AppState, NoticeLevel};
 
 /// How many places the history keeps.
 const HISTORY_LIMIT: usize = 50;
@@ -36,6 +37,7 @@ impl AppState {
         }
         self.data.root = root;
         self.data.git = Loadable::Loading;
+        self.data.commit_error = None;
         for slot in [Slot::Git, Slot::Tasks, Slot::CodeProblems] {
             self.reload(slot, cx);
         }
@@ -51,6 +53,7 @@ impl AppState {
     pub(crate) fn forget_tabs(&mut self) {
         self.data.tabs.clear();
         self.data.files.clear();
+        self.data.diffs.clear();
         self.data.tab = None;
     }
 
@@ -59,6 +62,8 @@ impl AppState {
         let data = &mut self.data;
         data.root = None;
         data.git = Loadable::Loading;
+        data.commit_error = None;
+        data.throw_away = None;
         data.tasks = Loadable::Loading;
         data.code_problems = Loadable::Loading;
         data.terminals = Loadable::Loading;
@@ -92,12 +97,7 @@ impl AppState {
         self.open_tab(path, TabKind::File, Some(line), cx);
     }
 
-    pub fn open_diff(&mut self, path: String, cx: &mut Context<Self>) {
-        self.note("open diff", &path);
-        self.open_tab(path, TabKind::Diff, None, cx);
-    }
-
-    fn open_tab(
+    pub(crate) fn open_tab(
         &mut self,
         path: String,
         kind: TabKind,
@@ -108,7 +108,16 @@ impl AppState {
             self.nothing_selected::<()>(cx).detach();
             return;
         };
-        let tab = EditorTab { cwd, path, kind };
+        self.show_file(EditorTab { cwd, path, kind }, line, cx);
+    }
+
+    /// Shows the tab, a new one when there is none yet.
+    pub(crate) fn show_file(
+        &mut self,
+        tab: EditorTab,
+        line: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
         let index = self.data.tabs.iter().position(|it| *it == tab);
         let index = index.unwrap_or_else(|| {
             self.data.tabs.push(tab);
@@ -137,6 +146,7 @@ impl AppState {
     ) {
         self.data.tab = Some(index);
         self.data.reveal = line.map(|line| (line, 1));
+        self.changed(cx);
         self.reload(Slot::File, cx);
     }
 
@@ -172,6 +182,7 @@ impl AppState {
         };
         self.data.tabs.remove(index);
         self.data.files.remove(tab);
+        self.data.diffs.remove(tab);
         let Some(selected) = self.data.tab else {
             // The tab of the page is selected, and it stays so.
             self.changed(cx);
@@ -193,42 +204,17 @@ impl AppState {
         }
     }
 
-    fn after_tabs_changed(&mut self, next: usize, cx: &mut Context<Self>) {
+    pub(crate) fn after_tabs_changed(
+        &mut self,
+        next: usize,
+        cx: &mut Context<Self>,
+    ) {
         if self.data.tabs.is_empty() {
             // After the last file the tab of the page is left.
             self.data.tab = None;
             self.changed(cx);
         } else {
             self.show_tab(next.min(self.data.tabs.len() - 1), None, cx);
-        }
-    }
-
-    /// After a commit or a discarded change there is nothing to compare, so the diff is closed.
-    pub(crate) fn close_stale_diffs(&mut self, cx: &mut Context<Self>) {
-        let (Some(cwd), Some(git)) = (self.data.cwd(), self.data.git.ready()) else {
-            return;
-        };
-        let changed: Vec<_> = git.changes.iter().map(|it| it.path.clone()).collect();
-        let selected = self.data.active_tab().cloned();
-        let count = self.data.tabs.len();
-        self.data.tabs.retain(|tab| {
-            tab.kind != TabKind::Diff
-                || tab.cwd != cwd
-                || changed.contains(&tab.path)
-        });
-        if self.data.tabs.len() == count {
-            return;
-        }
-        let Some(selected) = selected else {
-            // The tab of the page is selected, and it stays so.
-            return;
-        };
-        match self.data.tabs.iter().position(|it| *it == selected) {
-            // The selected tab stayed, it only moved.
-            Some(index) => self.data.tab = Some(index),
-            None => {
-                self.after_tabs_changed(self.data.tabs.len().saturating_sub(1), cx)
-            }
         }
     }
 
@@ -258,57 +244,6 @@ impl AppState {
         } else {
             self.reload(Slot::Search, cx);
         }
-    }
-
-    // Git
-
-    pub fn set_staged(
-        &mut self,
-        path: String,
-        is_staged: bool,
-        cx: &mut Context<Self>,
-    ) {
-        self.note("stage", format!("{path}, {is_staged}"));
-        let Some(cwd) = self.data.cwd() else {
-            self.nothing_selected::<()>(cx).detach();
-            return;
-        };
-        self.change(
-            "The change was not staged",
-            "set_staged",
-            format!("{} {path}, {is_staged}", cwd.display()),
-            move |backend| backend.set_staged(&cwd, &path, is_staged),
-            // The event of the backend loads the changes again.
-            |_, (), _| {},
-            cx,
-        )
-        .detach();
-    }
-
-    pub fn commit(
-        &mut self,
-        message: String,
-        cx: &mut Context<Self>,
-    ) -> Task<Result<()>> {
-        self.note("commit", &message);
-        let Some(cwd) = self.data.cwd() else {
-            return self.nothing_selected(cx);
-        };
-        self.change(
-            "The commit was not made",
-            "commit",
-            format!("{} {message}", cwd.display()),
-            move |backend| backend.commit(&cwd, &message),
-            |this, (), cx| {
-                this.show(
-                    NoticeLevel::Success,
-                    "Committed",
-                    "The staged changes are in a new commit.".into(),
-                    cx,
-                );
-            },
-            cx,
-        )
     }
 
     // Terminals and tasks

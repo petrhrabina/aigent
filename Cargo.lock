@@ -2047,7 +2047,10 @@ name = "diff_view"
 version = "0.4.6"
 dependencies = [
  "app_state",
+ "document",
+ "domain",
  "gpui-kit",
+ "language",
  "tracing",
  "ui",
 ]
@@ -6292,6 +6295,7 @@ dependencies = [
  "futures",
  "language",
  "serde_json",
+ "similar",
 ]
 
 [[package]]

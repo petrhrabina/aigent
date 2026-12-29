@@ -1,4 +1,4 @@
-//! The work with code in one folder: search, changes in git, tasks, terminals and diagnostics.
+//! The work with code in one folder: search, tasks, terminals and diagnostics.
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -63,57 +63,6 @@ pub fn find_in_text(text: &str, query: &SearchQuery) -> Vec<LineMatch> {
         })
     });
     found.collect()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ChangeKind {
-    Modified,
-    Added,
-    Deleted,
-}
-
-/// How many lines a change adds and removes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LineCounts {
-    pub added: usize,
-    pub removed: usize,
-}
-
-/// A file that differs from the last commit. What the backend does not know is `None`: it need not
-/// offer [`crate::Feature::Changes`].
-#[derive(Clone, Debug, PartialEq)]
-pub struct Change {
-    /// The path from `cwd`.
-    pub path: String,
-    pub kind: ChangeKind,
-    /// Whether it goes into the next commit.
-    pub staged: Option<bool>,
-    pub lines: Option<LineCounts>,
-}
-
-impl Change {
-    pub fn is_staged(&self) -> bool {
-        self.staged == Some(true)
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct GitStatus {
-    /// `None` in a folder that is in no repository.
-    pub branch: Option<String>,
-    pub changes: Vec<Change>,
-}
-
-/// The patch of a new file, in which all lines are added.
-pub fn added_file_patch(path: &str, text: &str) -> String {
-    let count = text.lines().count();
-    let mut patch = format!(
-        "diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{count} @@\n"
-    );
-    for line in text.lines() {
-        patch.push_str(&format!("+{line}\n"));
-    }
-    patch
 }
 
 /// A task of `Taskfile.yml`.
@@ -288,11 +237,5 @@ mod tests {
         let names: Vec<_> = tasks.iter().map(|it| it.name.as_str()).collect();
         assert_eq!(names, ["build", "logs:*"]);
         assert_eq!(tasks[1].description, "Follow the logs");
-    }
-
-    #[test]
-    fn new_file_is_a_patch_of_added_lines() {
-        let patch = added_file_patch("a/b.md", "one\ntwo\n");
-        assert!(patch.contains("@@ -0,0 +1,2 @@\n+one\n+two\n"));
     }
 }

@@ -56,6 +56,10 @@ impl CoreHandler for Reader {
                 self.telling = None;
                 self.events.send(&BackendEvent::GitChanged { cwd: cwd() });
             }
+            CoreNotification::PatchesChanged {} => {
+                self.events
+                    .send(&BackendEvent::PatchesChanged { cwd: cwd() });
+            }
 
             // What went wrong in the proxy and in the plugins belongs to the journal.
             CoreNotification::ShowMessage { title, message } => {
@@ -106,7 +110,6 @@ impl CoreHandler for Reader {
             | CoreNotification::VoltInstalled { .. }
             | CoreNotification::VoltInstalling { .. }
             | CoreNotification::VoltRemoved { .. }
-            | CoreNotification::DiffLines { .. }
             | CoreNotification::UpdateTerminal { .. }
             | CoreNotification::TerminalLaunchFailed { .. }
             | CoreNotification::TerminalProcessId { .. }

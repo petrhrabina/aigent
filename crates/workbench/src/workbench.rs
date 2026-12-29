@@ -4,6 +4,7 @@
 pub mod actions;
 mod bottom_panel;
 mod center;
+pub mod changes;
 pub mod editor;
 mod page;
 mod palette;
@@ -17,7 +18,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use app_state::{
-    AppState, CloseWindow, Notice, NoticeLevel, Panel, PanelSizes, Question, update,
+    AppState, CloseWindow, Notice, NoticeLevel, Panel, PanelSizes, Question,
+    ThrowAway, update,
 };
 use diff_view::DiffView;
 use domain::{Feature, SearchQuery, ThreadId, WorkspaceId};
@@ -93,6 +95,8 @@ pub struct Workbench {
     has_threads: bool,
     /// The question that is shown, and its dialog.
     question: Option<(Question, DialogId)>,
+    /// The same of the question before changes are thrown away.
+    throwing_away: Option<(ThrowAway, DialogId)>,
     /// The scroll of the tabs of threads in the status bar.
     thread_scroll: ScrollHandle,
     /// For which thread and for how many tabs the bar was scrolled the last time.
@@ -107,6 +111,7 @@ impl Workbench {
     ) -> Self {
         cx.observe_in(&state, window, |this, _, window, cx| {
             this.ask(window, cx);
+            this.ask_to_throw_away(window, cx);
             cx.notify();
         })
         .detach();
@@ -152,6 +157,7 @@ impl Workbench {
             palette_search: None,
             has_threads: false,
             question: None,
+            throwing_away: None,
             thread_scroll: ScrollHandle::new(),
             revealed: (None, 0),
             state,
@@ -348,6 +354,7 @@ impl Workbench {
         let root = palette_action!(root, OpenPlaces, Mode::Places);
         let root = palette_action!(root, GoToLine, Mode::Line);
         let root = self.with_editor_actions(root, cx);
+        let root = self.with_change_actions(root, cx);
         let root = prepared_action!(root, OpenSettings, "Settings");
         let root = prepared_action!(root, OpenThemes, "Themes");
         let root = prepared_action!(root, OpenExtensions, "Extensions");

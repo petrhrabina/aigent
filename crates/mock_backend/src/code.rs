@@ -1,11 +1,10 @@
-//! Made-up changes in git, terminals and diagnostics over the real texts of files.
+//! Made-up edits, terminals and diagnostics over the real texts of files.
 
 use std::path::{Path, PathBuf};
 
 use domain::{
-    Change, ChangeKind, CodeDiagnostic, Diagnostic, FileDiagnostics, GitStatus,
-    LineCounts, Severity, Terminal, TerminalColor, TerminalId, TerminalLine,
-    Utf16Position, added_file_patch,
+    Change, ChangeKind, CodeDiagnostic, Diagnostic, FileDiagnostics, Severity,
+    Terminal, TerminalColor, TerminalId, TerminalLine, Utf16Position,
 };
 
 /// An edit by which the working copy differs from the last commit. The numbers of lines are from
@@ -22,101 +21,38 @@ pub enum Edit {
     },
 }
 
-/// The git of one folder.
-#[derive(Default)]
-pub(crate) struct Repo {
-    pub branch: String,
-    pub changes: Vec<(Change, String)>,
-}
-
-impl Repo {
-    pub fn status(&self) -> GitStatus {
-        GitStatus {
-            branch: Some(self.branch.clone()),
-            changes: self.changes.iter().map(|(it, _)| it.clone()).collect(),
-        }
-    }
-}
-
-/// A changed file and its patch. The patch has the whole file as its context, the window folds the
-/// unchanged parts itself.
-pub fn modified(path: &str, text: &str, edits: &[Edit]) -> (Change, String) {
-    let mut body = String::new();
-    let (mut added, mut removed) = (0, 0);
+/// The text of the last commit, by that of now and the edits.
+pub fn before(text: &str, edits: &[Edit]) -> String {
+    let mut before = String::new();
+    let mut put = |line: &str| {
+        before.push_str(line);
+        before.push('\n');
+    };
     for (ix, line) in text.lines().enumerate() {
         let number = ix + 1;
-        let mut is_added = false;
+        let mut is_kept = true;
         for edit in edits {
             match edit {
                 Edit::Removed { before, lines } if *before == number => {
-                    for old in *lines {
-                        body.push_str(&format!("-{old}\n"));
-                    }
-                    removed += lines.len();
+                    lines.iter().for_each(|line| put(line));
                 }
                 Edit::Replaced { line, old } if *line == number => {
-                    body.push_str(&format!("-{old}\n"));
-                    removed += 1;
-                    is_added = true;
+                    put(old);
+                    is_kept = false;
                 }
                 Edit::Added { line, count }
                     if (*line..line + count).contains(&number) =>
                 {
-                    is_added = true;
+                    is_kept = false;
                 }
                 _ => {}
             }
         }
-        added += usize::from(is_added);
-        let sign = if is_added { '+' } else { ' ' };
-        body.push_str(&format!("{sign}{line}\n"));
+        if is_kept {
+            put(line);
+        }
     }
-
-    let new_count = text.lines().count();
-    let old_count = new_count + removed - added;
-    let patch = format!(
-        "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1,{old_count} +1,{new_count} @@\n{body}"
-    );
-    let change = Change {
-        path: path.to_string(),
-        kind: ChangeKind::Modified,
-        staged: Some(false),
-        lines: Some(LineCounts { added, removed }),
-    };
-    (change, patch)
-}
-
-pub fn added(path: &str, text: &str) -> (Change, String) {
-    let change = Change {
-        path: path.to_string(),
-        kind: ChangeKind::Added,
-        staged: Some(false),
-        lines: Some(LineCounts {
-            added: text.lines().count(),
-            removed: 0,
-        }),
-    };
-    (change, added_file_patch(path, text))
-}
-
-pub fn deleted(path: &str, text: &str) -> (Change, String) {
-    let count = text.lines().count();
-    let mut patch = format!(
-        "diff --git a/{path} b/{path}\ndeleted file mode 100644\n--- a/{path}\n+++ /dev/null\n@@ -1,{count} +0,0 @@\n"
-    );
-    for line in text.lines() {
-        patch.push_str(&format!("-{line}\n"));
-    }
-    let change = Change {
-        path: path.to_string(),
-        kind: ChangeKind::Deleted,
-        staged: Some(false),
-        lines: Some(LineCounts {
-            added: 0,
-            removed: count,
-        }),
-    };
-    (change, patch)
+    before
 }
 
 pub fn diagnostic(
@@ -248,13 +184,17 @@ fn git_status(branch: &str, changes: &[Change]) -> Vec<TerminalLine> {
         return lines;
     }
     for change in changes {
-        let (color, word) = match (change.is_staged(), change.kind) {
-            (true, ChangeKind::Modified) => (TerminalColor::Green, "modified:   "),
-            (true, ChangeKind::Added) => (TerminalColor::Green, "new file:   "),
-            (true, ChangeKind::Deleted) => (TerminalColor::Green, "deleted:    "),
-            (false, ChangeKind::Modified) => (TerminalColor::Red, "modified:   "),
-            (false, ChangeKind::Added) => (TerminalColor::Red, "untracked:  "),
-            (false, ChangeKind::Deleted) => (TerminalColor::Red, "deleted:    "),
+        let color = match change.is_staged() {
+            true => TerminalColor::Green,
+            false => TerminalColor::Red,
+        };
+        let word = match change.kind {
+            ChangeKind::Modified => "modified:   ",
+            ChangeKind::Added if change.is_staged() => "new file:   ",
+            ChangeKind::Added => "untracked:  ",
+            ChangeKind::Deleted => "deleted:    ",
+            ChangeKind::Renamed => "renamed:    ",
+            ChangeKind::Conflicted => "both modified:   ",
         };
         let text = format!("        {word}{}", change.path);
         lines.push(TerminalLine::default().with(color, false, text));
@@ -276,8 +216,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn patch_counts_what_was_added_and_removed() {
-        let text = "one\ntwo\nthree\nfour\n";
+    fn the_text_before_the_edits_is_known() {
         let edits = [
             Edit::Replaced { line: 2, old: "2" },
             Edit::Added { line: 3, count: 1 },
@@ -286,17 +225,8 @@ mod tests {
                 lines: &["gone", "too"],
             },
         ];
-        let (change, patch) = modified("a.txt", text, &edits);
-        assert_eq!(
-            change.lines,
-            Some(LineCounts {
-                added: 2,
-                removed: 3
-            })
-        );
-        assert!(patch.contains(
-            "@@ -1,5 +1,4 @@\n one\n-2\n+two\n+three\n-gone\n-too\n four\n"
-        ));
+        let before = before("one\ntwo\nthree\nfour\n", &edits);
+        assert_eq!(before, "one\n2\ngone\ntoo\nfour\n");
     }
 
     #[test]

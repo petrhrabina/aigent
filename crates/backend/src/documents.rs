@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use domain::{
     Answer, BackendError, CopyEnded, CopyError, DocumentCopy, DocumentEdit,
-    DocumentOrigin, DocumentText, OnDisk, OpenedDocument, Saved,
+    DocumentOrigin, DocumentText, LineChange, OnDisk, OpenedDocument, Saved,
 };
 use floem_rope::{Rope, RopeDelta};
 use rpc::{
@@ -14,6 +14,7 @@ use rpc::{
     buffer::BufferId,
     disk::{DiskStamp, Overwrite},
     proxy::{ProxyNotification, ProxyRequest, ProxyResponse},
+    source_control as told,
 };
 
 use crate::handle::{Handle, Line, NoAnswer};
@@ -159,6 +160,29 @@ impl DocumentCopy for OpenCopy {
             Ok(_) => Err(failed(&name, "read", NoAnswer::Unexpected)),
             Err(error) => Err(failed(&name, "read", error)),
         }))
+    }
+
+    fn changes(&self) -> Result<Answer<Option<Vec<LineChange>>>, CopyEnded> {
+        self.check()?;
+        let path = self.path.clone();
+        let asked = self.line.ask(ProxyRequest::GitLineChanges { path });
+        let name = self.name();
+        Ok(Box::new(move || match asked.wait() {
+            Ok(ProxyResponse::GitLineChangesResponse { changes }) => {
+                Ok(changes.map(|all| all.into_iter().map(line_change).collect()))
+            }
+            Ok(_) => Err(failed(&name, "compared", NoAnswer::Unexpected)),
+            Err(error) => Err(failed(&name, "compared", error)),
+        }))
+    }
+}
+
+/// What it is of a text for the domain.
+fn line_change(change: told::LineChange) -> LineChange {
+    LineChange {
+        start: change.start,
+        count: change.count,
+        removed: change.removed,
     }
 }
 

@@ -773,7 +773,9 @@ fn changed_file_opens_its_diff_and_the_tab_closes(cx: &mut TestAppContext) {
             (tab.path.as_str(), tab.kind),
             ("docs/testing.md", TabKind::Diff)
         );
-        assert!(state.tab == Some(0) && state.diff.ready().is_some());
+        assert!(
+            state.tab == Some(0) && state.active_diff().unwrap().ready().is_some()
+        );
     });
     test.click("diff-unified", cx);
     test.click(("stage", 0usize), cx);

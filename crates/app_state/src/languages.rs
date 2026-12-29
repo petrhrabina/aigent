@@ -65,6 +65,8 @@ impl AppState {
                     Ok(grammars) => {
                         document::add_grammars(grammars);
                         this.show_colours(language, cx);
+                        // A diff can have been waiting for it.
+                        this.changed(cx);
                     }
                     // Each file would tell the same.
                     Err(error) => {

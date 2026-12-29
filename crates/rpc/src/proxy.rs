@@ -31,7 +31,7 @@ use crate::{
     file::{FileNodeItem, PathObject},
     file_line::FileLine,
     plugin::{PluginId, VoltInfo, VoltMetadata},
-    source_control::FileDiff,
+    source_control::{LineChange, Patch},
     style::SemanticStyles,
     terminal::{TermId, TerminalProfile},
 };
@@ -107,9 +107,27 @@ pub enum ProxyRequest {
         path: PathBuf,
         positions: Vec<Position>,
     },
+    /// The patch between the last commit and the files, `None` is all that are changed. The text of
+    /// an open file goes before the disk.
+    GitPatch {
+        path: Option<PathBuf>,
+    },
+    /// The lines of an open file that the last commit has not so.
+    GitLineChanges {
+        path: PathBuf,
+    },
+    /// Puts the files into git's index as they are on the disk, or takes them back out of it.
+    GitStage {
+        paths: Vec<PathBuf>,
+        is_staged: bool,
+    },
+    /// Commits git's index. It answers once the hooks of the repository have ended.
     GitCommit {
         message: String,
-        diffs: Vec<FileDiff>,
+    },
+    /// Brings the files back to the last commit, what they are now goes to the trash.
+    GitThrowAway {
+        paths: Vec<PathBuf>,
     },
     GitGetRemoteFileUrl {
         file: PathBuf,
@@ -347,14 +365,6 @@ pub enum ProxyNotification {
     GitCheckout {
         reference: String,
     },
-    GitDiscardFilesChanges {
-        files: Vec<PathBuf>,
-    },
-    /// Takes the file back to its old name, once its new file is gone.
-    GitDiscardRename {
-        old: PathBuf,
-        new: PathBuf,
-    },
     GitInit {},
     LspCancel {
         id: i32,
@@ -428,6 +438,13 @@ fn on_disk() -> bool {
 pub enum ProxyResponse {
     GitGetRemoteFileUrl {
         file_url: String,
+    },
+    GitPatchResponse {
+        patch: Patch,
+    },
+    /// `None` where git does not know of the file: it is in no repository, or ignored.
+    GitLineChangesResponse {
+        changes: Option<Vec<LineChange>>,
     },
     NewBufferResponse {
         content: String,
@@ -698,15 +715,6 @@ impl ProxyRpcHandler {
 
     pub fn git_init(&self) {
         self.notification(ProxyNotification::GitInit {});
-    }
-
-    pub fn git_commit(
-        &self,
-        message: String,
-        diffs: Vec<FileDiff>,
-        f: impl ProxyCallback + 'static,
-    ) {
-        self.request_async(ProxyRequest::GitCommit { message, diffs }, f);
     }
 
     pub fn git_checkout(&self, reference: String) {
@@ -1223,14 +1231,6 @@ impl ProxyRpcHandler {
         configs: HashMap<String, HashMap<String, serde_json::Value>>,
     ) {
         self.notification(ProxyNotification::UpdatePluginConfigs { configs });
-    }
-
-    pub fn git_discard_files_changes(&self, files: Vec<PathBuf>) {
-        self.notification(ProxyNotification::GitDiscardFilesChanges { files });
-    }
-
-    pub fn git_discard_rename(&self, old: PathBuf, new: PathBuf) {
-        self.notification(ProxyNotification::GitDiscardRename { old, new });
     }
 
     pub fn get_selection_range(

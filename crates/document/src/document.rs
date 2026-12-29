@@ -11,8 +11,9 @@
 //! that do not wait. When it cannot follow, or is gone, it gets the whole text again.
 //!
 //! How the text and the file on the disk stay together is in `disk`, what the kit has to know about
-//! the language in `languages`.
+//! the language in `languages`. The marks of what the last commit does not have are in `changes`.
 
+mod changes;
 mod comments;
 mod disk;
 mod edits;
@@ -34,6 +35,7 @@ use gpui_kit::component::{Rope, RopeExt};
 use gpui_kit::*;
 use language::{Indent, Language};
 
+use changes::Changes;
 use disk::Disk;
 use edits::Span;
 use history::{History, NotKnown};
@@ -66,6 +68,7 @@ pub struct Document {
     copy: Link,
     disk: Disk,
     marks: Marks,
+    changes: Changes,
     /// Made when the document is first shown, as it needs a window.
     editor: Option<(Entity<EditorState>, AnyWindowHandle)>,
     watches: Vec<Subscription>,
@@ -84,6 +87,8 @@ pub struct DocumentState {
     /// By the text that was read from the disk, not by what was written since.
     pub too_large: Option<TooLarge>,
     pub trouble: Option<Trouble>,
+    /// The last commit has another text, as far as the marks in the margin know.
+    pub has_changes: bool,
     /// The text is nowhere but in the editor, so it would be lost with it.
     pub is_only_here: bool,
 }
@@ -116,6 +121,7 @@ impl Document {
             copy: Link::Open(opened.copy),
             disk,
             marks: Marks::default(),
+            changes: Changes::default(),
             editor: None,
             watches: Vec::new(),
             state: DocumentState::default(),
@@ -244,6 +250,8 @@ impl Document {
         ];
         self.editor = Some((editor.clone(), window.window_handle()));
         self.show_marks(cx);
+        self.changes.begin(&editor, cx);
+        self.look_at_changes(cx);
         editor
     }
 
@@ -279,6 +287,7 @@ impl Document {
         };
         self.after_telling(told, cx);
         self.text_changed(cx);
+        self.look_at_changes_soon(cx);
     }
 
     /// The copy has missed something, so it is given the whole text.
@@ -366,6 +375,7 @@ impl Document {
             Err(CopyEnded) => Link::Gone,
         };
         self.copy_is_back(cx);
+        self.look_at_changes(cx);
     }
 
     /// Takes all that a server knows about the file, in place of what it has said before.

@@ -54,7 +54,7 @@ fn write(cwd: &Path, file: &str, text: &str) {
 }
 
 /// Makes the folder a repository on the branch `main` and commits what is in it.
-fn commit_all(cwd: &Path) {
+pub fn commit_all(cwd: &Path) {
     let mut options = git2::RepositoryInitOptions::new();
     options.initial_head("main");
     let repository = git2::Repository::init_opts(cwd, &options).unwrap();
@@ -646,6 +646,7 @@ async fn only_what_is_offered_is_shown_and_other_keys_do_nothing(
         [
             "Show Overview",
             "Show Explorer",
+            "Show Changes",
             "Show Problems",
             "Toggle Sidebar",
             "Go to Workspace",
@@ -656,10 +657,11 @@ async fn only_what_is_offered_is_shown_and_other_keys_do_nothing(
     );
 
     assert_eq!(test.count_label("Explorer", cx), 1);
+    assert_eq!(test.count_label("Changes", cx), 1);
     for shown in ["branch", "problems", "browse-files", "workspace-switcher"] {
         assert_eq!(test.count(shown, cx), 1, "{shown}");
     }
-    for hidden in ["Search", "Changes", "Pages", "Workflows", "Projects"] {
+    for hidden in ["Search", "Pages", "Workflows", "Projects"] {
         assert_eq!(test.count_label(hidden, cx), 0, "{hidden}");
     }
     let hidden = [
@@ -686,7 +688,6 @@ async fn only_what_is_offered_is_shown_and_other_keys_do_nothing(
         "cmd-shift-n",
         "ctrl-shift-`",
         "cmd-shift-f",
-        "ctrl-shift-g",
         "cmd-,",
     ] {
         test.press(key, cx);
