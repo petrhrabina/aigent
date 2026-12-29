@@ -11,6 +11,7 @@ use domain::WorkspaceId;
 pub(crate) const WORKSPACES: &str = "workspaces";
 pub(crate) const THREADS: &str = "threads";
 pub(crate) const PROJECTS: &str = "projects";
+pub(crate) const RUNS: &str = "runs";
 
 /// Some views have other rows or columns now, or are gone. A query says which views it has read, so
 /// whoever shows its rows knows whether to ask again.

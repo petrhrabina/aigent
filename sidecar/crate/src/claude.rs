@@ -61,6 +61,13 @@ impl Claude {
         Session::open(self.sidecar.clone(), options).await
     }
 
+    /// Whether the process with the SDK has ended, so that nothing more can be asked and a new
+    /// [`Claude`] has to be started.
+    #[must_use]
+    pub fn has_ended(&self) -> bool {
+        self.sidecar.has_ended()
+    }
+
     /// Conversations stored on this computer: those of one project, or all of them.
     pub fn conversations(
         &self,

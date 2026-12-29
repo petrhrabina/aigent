@@ -755,6 +755,7 @@ impl AppState {
             workflow,
             project,
             worktree: self.data.run_worktree.clone(),
+            input: None,
         };
         self.note("start run", format!("{new:?}"));
         self.change(

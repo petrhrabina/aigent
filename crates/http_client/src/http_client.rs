@@ -1,7 +1,12 @@
-use std::io::Write;
-use std::time::Duration;
+use std::io::{Read, Write};
+use std::time::{Duration, Instant};
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
+use reqwest::{
+    Method,
+    header::{HeaderMap, HeaderName, HeaderValue},
+    redirect::Policy,
+};
 
 static OFFLINE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -63,6 +68,91 @@ pub fn download(
     Ok(())
 }
 
+/// A request that the user has put together, such as a step of a workflow.
+pub struct Request<'a> {
+    pub method: &'a str,
+    pub url: &'a str,
+    pub user_agent: &'a str,
+    /// Their values are in no error and in no log.
+    pub headers: &'a [(String, String)],
+    pub body: Option<String>,
+    /// Refuses to be sent on to another server, which would get the headers too.
+    pub stays_on_server: bool,
+    /// For all of it, with the body of the answer.
+    pub limit: Duration,
+    /// The most bytes that the body of the answer may have.
+    pub size: usize,
+}
+
+/// The answer to a [`Request`], whatever its status is.
+pub struct Answer {
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+/// Sends the request once: it can change something on the server.
+pub fn send(request: &Request) -> Result<Answer> {
+    if OFFLINE.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(anyhow!(Offline));
+    }
+    let end = Instant::now() + request.limit;
+    let mut headers = HeaderMap::new();
+    for (name, value) in request.headers {
+        let known = HeaderName::from_bytes(name.as_bytes())
+            .with_context(|| format!("{name:?} is no name of a header"))?;
+        let mut value = HeaderValue::from_str(value)
+            .with_context(|| format!("the header {name} cannot have its value"))?;
+        value.set_sensitive(true);
+        headers.append(known, value);
+    }
+    let method = Method::from_bytes(request.method.as_bytes())?;
+    let stays = request.stays_on_server;
+    let policy = Policy::custom(move |attempt| {
+        let from = attempt.previous().last().map(|it| it.origin());
+        if stays && from != Some(attempt.url().origin()) {
+            attempt.error("the server sends the request on to another one")
+        } else if attempt.previous().len() > REDIRECTS {
+            attempt.error("the server sends the request on and on")
+        } else {
+            attempt.follow()
+        }
+    });
+    let client = builder(Some(request.user_agent), request.limit)?
+        .redirect(policy)
+        .build()?;
+    let mut asked = client.request(method, request.url).headers(headers);
+    if let Some(body) = &request.body {
+        asked = asked.body(body.clone());
+    }
+    let mut answer = asked.send().map_err(reqwest::Error::without_url)?;
+
+    let status = answer.status().as_u16();
+    let mut body = Vec::new();
+    let mut piece = [0; 16 * 1024];
+    loop {
+        let count = answer
+            .read(&mut piece)
+            .context("the answer has not come whole")?;
+        if count == 0 {
+            return Ok(Answer { status, body });
+        }
+        body.extend_from_slice(&piece[..count]);
+        if body.len() > request.size {
+            return Err(anyhow!("the answer is larger than {} bytes", request.size));
+        }
+        // The limit of the client is for each piece.
+        if Instant::now() > end {
+            return Err(anyhow!(
+                "the answer has not come in {} s",
+                request.limit.as_secs()
+            ));
+        }
+    }
+}
+
+/// How many times a request may be sent on.
+const REDIRECTS: usize = 10;
+
 /// How long a connection and a small answer may take.
 const LIMIT: Duration = Duration::from_secs(10);
 
@@ -70,6 +160,13 @@ fn client(
     user_agent: Option<&str>,
     limit: Duration,
 ) -> Result<reqwest::blocking::Client> {
+    Ok(builder(user_agent, limit)?.build()?)
+}
+
+fn builder(
+    user_agent: Option<&str>,
+    limit: Duration,
+) -> Result<reqwest::blocking::ClientBuilder> {
     let proxy = match std::env::var("https_proxy") {
         Ok(proxy) => Some(proxy),
         // Most run without a proxy.
@@ -90,7 +187,7 @@ fn client(
     if let Some(user_agent) = user_agent {
         builder = builder.user_agent(user_agent);
     }
-    Ok(builder.build()?)
+    Ok(builder)
 }
 
 fn fetch<T: reqwest::IntoUrl + Clone>(

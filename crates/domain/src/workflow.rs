@@ -1,9 +1,12 @@
 //! Workflows, their runs and what agents did in them.
 
+use std::fmt;
 use std::iter::Sum;
 use std::ops::Add;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
+
+use serde_json::Value;
 
 use crate::{ProjectId, RunId, WorkflowId, WorktreeId};
 
@@ -44,6 +47,8 @@ pub enum Role {
     /// Judges the proposals of the others.
     Challenger,
     Writer,
+    /// It has only its instructions.
+    Other,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,6 +86,8 @@ pub struct StepRun {
     pub start: Duration,
     pub elapsed: Duration,
     pub calls: Vec<Call>,
+    /// What it gave. Only [`crate::Backend::run`] reads it.
+    pub output: Option<Value>,
     pub error: Option<String>,
 }
 
@@ -115,6 +122,50 @@ pub struct Verdict {
     pub objected: usize,
     /// How many objections the proposer accepted.
     pub accepted: usize,
+}
+
+/// A kind of step that a workflow is put together from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BrickInfo {
+    pub name: String,
+    pub description: String,
+    /// The JSON Schema of its settings, by which they are filled in.
+    pub settings: Value,
+    /// Whether a run of it can cost money.
+    pub is_paid: bool,
+}
+
+/// Why a workflow cannot run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkflowProblem {
+    /// The id of the step, `None` when it is of the whole workflow.
+    pub step: Option<String>,
+    /// Where it is in the step or in the workflow, such as `settings/url`. Empty when it is all of it.
+    pub field: String,
+    /// In a sentence without its capital letter and full stop.
+    pub message: String,
+}
+
+/// A step that was tried while it was being written.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trial {
+    pub output: Option<Value>,
+    /// The whole answer from which the output was taken, to choose its parts by.
+    pub content: Option<String>,
+    /// Why there is no output, or why it is not right.
+    pub error: Option<String>,
+}
+
+impl fmt::Display for WorkflowProblem {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(step) = &self.step {
+            write!(formatter, "The step {step}: ")?;
+        }
+        if !self.field.is_empty() {
+            write!(formatter, "{}: ", self.field)?;
+        }
+        formatter.write_str(&self.message)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

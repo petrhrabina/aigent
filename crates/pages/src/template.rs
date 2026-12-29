@@ -4,7 +4,7 @@
 //! only the text between them goes to the kit, as a piece of the source: the kit would draw a component
 //! by a plugin that gets neither its data nor what is inside of it.
 
-use std::ops::Range;
+use std::{cell::RefCell, collections::BTreeSet, ops::Range};
 
 use markdown::{
     Constructs, MdxSignal, ParseOptions,
@@ -37,6 +37,8 @@ pub(crate) enum Node {
     /// One block of Markdown.
     Text(Vec<Part>),
     Section {
+        /// The name by which others point to it.
+        id: Option<String>,
         title: String,
         nodes: Vec<Node>,
     },
@@ -86,7 +88,11 @@ impl Template {
         });
         match failure {
             Some(problem) => nodes.push(Node::Problem(problem)),
-            None => Reader { source }.blocks(blocks, &mut nodes),
+            None => Reader {
+                source,
+                ids: RefCell::default(),
+            }
+            .blocks(blocks, &mut nodes),
         }
         Self {
             title: head.title.unwrap_or_else(|| name.to_string()),
@@ -95,6 +101,25 @@ impl Template {
             nodes,
         }
     }
+
+    /// The page with nothing but the section `id`, whose queries are then the only ones that are asked.
+    /// `None` when there is no such section.
+    pub fn section(&self, id: &str) -> Option<Self> {
+        Some(Self {
+            nodes: vec![find_section(&self.nodes, id)?.clone()],
+            ..self.clone()
+        })
+    }
+}
+
+fn find_section<'a>(nodes: &'a [Node], id: &str) -> Option<&'a Node> {
+    nodes.iter().find_map(|node| match node {
+        Node::Section { id: Some(own), .. } if own == id => Some(node),
+        Node::Section { nodes, .. } | Node::Details { nodes, .. } => {
+            find_section(nodes, id)
+        }
+        _ => None,
+    })
 }
 
 fn options() -> ParseOptions {
@@ -146,6 +171,8 @@ fn syntax(message: &Message) -> Problem {
 
 struct Reader<'a> {
     source: &'a str,
+    /// Those of the sections so far.
+    ids: RefCell<BTreeSet<String>>,
 }
 
 /// An element of MDX, one between blocks or one in a text.
@@ -268,8 +295,15 @@ impl Reader<'_> {
 
         let query = || attributes.query().map(|sql| Query { sql, line });
         let title = attributes.title();
+        let id = attributes.id();
+        if let Some(id) = &id
+            && !self.ids.borrow_mut().insert(id.clone())
+        {
+            nodes.push(problem(line, format!("there are more sections {id}")));
+        }
         let read = match component {
             Component::Section => title.map(|title| Node::Section {
+                id,
                 title,
                 nodes: std::mem::take(&mut inside),
             }),

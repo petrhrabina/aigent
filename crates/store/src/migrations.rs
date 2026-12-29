@@ -110,6 +110,58 @@ pub(crate) const STEPS: &[&str] = &["
     CREATE VIEW projects (id, workspace, name, description, archived) AS
         SELECT project.id, workspace.id, project.name, project.description, project.archived
         FROM project JOIN workspace ON workspace.cwd = project.cwd;
+", "
+    -- The definition is JSON by docs/workflows.md. `cwd` is as in `record`.
+    CREATE TABLE workflow (
+        id         TEXT PRIMARY KEY NOT NULL,
+        workspace  TEXT REFERENCES workspace ON DELETE SET NULL,
+        cwd        TEXT,
+        -- NULL when it is of the whole workspace.
+        project    TEXT,
+        name       TEXT NOT NULL,
+        definition TEXT NOT NULL CHECK (json_valid(definition))
+    ) STRICT;
+    CREATE INDEX workflow_owner ON workflow (workspace);
+
+    -- It outlives its workflow, so it has the name and the definition by which it ran.
+    CREATE TABLE run (
+        id         TEXT PRIMARY KEY NOT NULL,
+        workflow   TEXT NOT NULL,
+        workspace  TEXT REFERENCES workspace ON DELETE SET NULL,
+        cwd        TEXT,
+        project    TEXT NOT NULL,
+        worktree   TEXT,
+        name       TEXT NOT NULL,
+        definition TEXT NOT NULL CHECK (json_valid(definition)),
+        input      TEXT CHECK (json_valid(input)),
+        state      TEXT NOT NULL CHECK (state IN ('running', 'done', 'failed', 'cancelled')),
+        -- Times are in milliseconds since 1970.
+        started    INTEGER NOT NULL,
+        ended      INTEGER,
+        archived   INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))
+    ) STRICT;
+    CREATE INDEX run_owner ON run (workspace, started);
+
+    CREATE TABLE run_step (
+        run      TEXT NOT NULL REFERENCES run ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        step     TEXT NOT NULL,
+        state    TEXT NOT NULL
+            CHECK (state IN ('waiting', 'running', 'done', 'failed', 'cancelled')),
+        started  INTEGER,
+        ended    INTEGER,
+        cost_usd REAL NOT NULL DEFAULT 0,
+        output   TEXT CHECK (json_valid(output)),
+        error    TEXT,
+        PRIMARY KEY (run, position),
+        UNIQUE (run, step)
+    ) STRICT;
+
+    CREATE VIEW runs (id, workflow, workspace, project, name, state, started, ended, cost_usd) AS
+        SELECT id, workflow, workspace, project, name, state,
+            datetime(started / 1000, 'unixepoch'), datetime(ended / 1000, 'unixepoch'),
+            (SELECT total(cost_usd) FROM run_step WHERE run_step.run = run.id)
+        FROM run WHERE workspace IS NOT NULL;
 "];
 
 /// Takes the steps that the database does not have yet, each in a transaction of its own. The

@@ -16,40 +16,60 @@ pub(crate) enum Component {
     Details,
 }
 
-/// What each component takes: texts, which it needs, and words, which can be left out.
-const ALL: [(Component, &str, &[&str], &[&str]); 5] = [
-    (Component::Section, "Section", &["title"], &[]),
-    (Component::Table, "Table", &[QUERY], &[]),
-    (Component::List, "List", &[QUERY], &["ordered"]),
-    (Component::Value, "Value", &[QUERY], &[]),
-    (Component::Details, "Details", &["title"], &["open"]),
+/// The attributes that a component takes.
+struct Spec {
+    component: Component,
+    name: &'static str,
+    /// Texts that it needs.
+    texts: &'static [&'static str],
+    /// Texts that can be left out.
+    optional: &'static [&'static str],
+    /// Words without a value, they are there or not.
+    words: &'static [&'static str],
+}
+
+const fn spec(
+    component: Component,
+    name: &'static str,
+    texts: &'static [&'static str],
+    optional: &'static [&'static str],
+    words: &'static [&'static str],
+) -> Spec {
+    Spec {
+        component,
+        name,
+        texts,
+        optional,
+        words,
+    }
+}
+
+const ALL: [Spec; 5] = [
+    spec(Component::Section, "Section", &["title"], &["id"], &[]),
+    spec(Component::Table, "Table", &[QUERY], &[], &[]),
+    spec(Component::List, "List", &[QUERY], &[], &["ordered"]),
+    spec(Component::Value, "Value", &[QUERY], &[], &[]),
+    spec(Component::Details, "Details", &["title"], &[], &["open"]),
 ];
 
 impl Component {
     /// The component of an element, or what is wrong with its name.
     pub(crate) fn find(name: Option<&str>) -> Result<Self, String> {
         let name = name.unwrap_or_default();
-        let known = ALL.iter().find(|(_, known, ..)| *known == name);
-        known.map(|(component, ..)| *component).ok_or_else(|| {
-            let names: Vec<_> = ALL.iter().map(|(_, name, ..)| *name).collect();
+        let known = ALL.iter().find(|it| it.name == name);
+        known.map(|it| it.component).ok_or_else(|| {
+            let names: Vec<_> = ALL.iter().map(|it| it.name).collect();
             format!("there is no component <{name}>, only {}", names.join(", "))
         })
     }
 
     pub(crate) fn name(self) -> &'static str {
-        self.spec().0
+        self.spec().name
     }
 
-    fn spec(
-        self,
-    ) -> (
-        &'static str,
-        &'static [&'static str],
-        &'static [&'static str],
-    ) {
-        let of = ALL.iter().find(|(component, ..)| *component == self);
-        let (_, name, texts, words) = of.expect("each component is in the table");
-        (name, texts, words)
+    fn spec(self) -> &'static Spec {
+        let of = ALL.iter().find(|it| it.component == self);
+        of.expect("each component is in the table")
     }
 
     /// Whether it has other text and components inside.
@@ -62,7 +82,13 @@ impl Component {
         self,
         given: &[AttributeContent],
     ) -> (Attributes, Vec<String>) {
-        let (component, texts, words) = self.spec();
+        let Spec {
+            name: component,
+            texts,
+            optional,
+            words,
+            ..
+        } = self.spec();
         let mut read = Attributes::default();
         let mut problems = Vec::new();
         // One whose value is wrong is not missing too.
@@ -76,9 +102,11 @@ impl Component {
                 }
             };
             let name = attribute.name.as_str();
-            let is_text = texts.contains(&name);
+            let is_optional = optional.contains(&name);
+            let is_text = is_optional || texts.contains(&name);
             if !is_text && !words.contains(&name) {
-                let known: Vec<_> = texts.iter().chain(words).copied().collect();
+                let all = texts.iter().chain(*optional).chain(*words);
+                let known: Vec<_> = all.copied().collect();
                 problems.push(format!(
                     "<{component}> has no attribute {name}, only {}",
                     known.join(", ")
@@ -96,6 +124,12 @@ impl Component {
             };
             let value = match (is_text, value) {
                 (true, Some(value)) if !value.is_empty() => value,
+                (true, _) if is_optional => {
+                    problems.push(format!(
+                        "the attribute {name} of <{component}> is empty"
+                    ));
+                    continue;
+                }
                 // It is missing, which is said below.
                 (true, _) => continue,
                 (false, None) => "",
@@ -110,7 +144,7 @@ impl Component {
                 problems.push(format!("<{component}> has {name} twice"));
             }
         }
-        for name in texts {
+        for name in *texts {
             if !read.has(name) && !wrong.contains(name) {
                 problems.push(format!("<{component}> needs the attribute {name}"));
             }
@@ -129,6 +163,10 @@ impl Attributes {
 
     pub(crate) fn title(&self) -> Option<String> {
         self.0.get("title").cloned()
+    }
+
+    pub(crate) fn id(&self) -> Option<String> {
+        self.0.get("id").cloned()
     }
 
     pub(crate) fn query(&self) -> Option<String> {

@@ -102,6 +102,7 @@ impl Simulation {
             start,
             elapsed: ran,
             calls,
+            output: None,
         }
     }
 

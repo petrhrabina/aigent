@@ -58,6 +58,7 @@ pub(crate) struct Schema {
     pub(crate) kind: Kind,
     /// As it is written, without spaces around.
     pub(crate) text: String,
+    value: Value,
     validator: Validator,
 }
 
@@ -94,8 +95,13 @@ impl Schema {
                 columns,
             },
             text: text.trim().to_string(),
+            value,
             validator,
         })
+    }
+
+    pub(crate) fn value(&self) -> &Value {
+        &self.value
     }
 
     /// Why `data` cannot be a record of this kind, `None` when they can.

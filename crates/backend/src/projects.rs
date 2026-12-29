@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 use domain::{
-    BackendError, LostFile, NewWorktree, Project, Result, Thread, WorkspaceId,
-    Worktree, WorktreeId, WorktreeLoss, checked_name, main_thread,
+    BackendError, LostFile, NewWorktree, Project, ProjectId, Result, Thread,
+    WorkspaceId, Worktree, WorktreeId, WorktreeLoss, checked_name, main_thread,
 };
 use proxy::worktrees::{self, Found, Head, Loss};
 use rpc::RpcError;
@@ -117,6 +117,38 @@ impl LocalBackend {
             }
         };
         Ok(found.into_iter().map(worktree).collect())
+    }
+
+    /// The folder for a run in the project: its worktree, or the main one of the workspace.
+    pub(crate) fn folder_of_run(
+        &self,
+        workspace: &WorkspaceId,
+        project: &ProjectId,
+        worktree: Option<&WorktreeId>,
+    ) -> Result<PathBuf> {
+        let main = self.workspace_row(workspace)?.cwd;
+        let project = self.store.project(project)?;
+        if project.main != main {
+            return Err(BackendError::refused(
+                "The project belongs to another workspace",
+            ));
+        }
+        if project.archived {
+            return Err(BackendError::refused("The project is archived"));
+        }
+        let Some(id) = worktree else {
+            return Ok(main);
+        };
+        let mut all = self.worktrees_of(workspace)?.into_iter();
+        let found = all
+            .find(|it| it.id == *id)
+            .ok_or_else(|| BackendError::not_found(format!("The worktree {id}")))?;
+        if found.project != Some(project.id) {
+            return Err(BackendError::refused(
+                "The worktree belongs to another project",
+            ));
+        }
+        Ok(found.cwd)
     }
 
     /// The worktree with its workspace. Two workspaces can be of one repository, then it is of the one

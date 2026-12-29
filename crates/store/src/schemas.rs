@@ -9,6 +9,7 @@ use std::{
 
 use domain::{BackendError, Listing, Result};
 use rusqlite::Connection;
+use serde_json::Value;
 
 use crate::{
     database::Store,
@@ -143,6 +144,11 @@ fn stored(connection: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
 }
 
 impl Store {
+    /// The JSON Schema of a kind, `None` when there is none that can be used.
+    pub fn schema(&self, kind: &str) -> Option<Value> {
+        self.schemas().get(kind).map(|it| it.value().clone())
+    }
+
     /// Makes the kinds of records those of the files `<kind>.json` in `folder`, from now on. A problem
     /// is what the user should know:
     ///

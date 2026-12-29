@@ -8,12 +8,13 @@ use language::{Grammar, Language};
 use serde_json::Value;
 
 use crate::{
-    BackendError, BackendEvent, ChatOption, ContextPage, Decision, DocumentCopy,
-    DocumentOrigin, DocumentText, ErrorKind, FileEdit, FileEntry, GitStatus,
-    NewTerminal, OpenedDocument, OpenedTerminal, Page, PageScope, Patch, Profile,
-    ProfileId, Project, ProjectId, Result, Run, RunId, SearchId, SearchQuery,
-    TaskInfo, Thread, ThreadDetail, ThreadId, Workflow, WorkflowId, Workspace,
-    WorkspaceId, Worktree, WorktreeId, WorktreeLoss,
+    BackendError, BackendEvent, BrickInfo, ChatOption, ContextPage, Decision,
+    DocumentCopy, DocumentOrigin, DocumentText, ErrorKind, FileEdit, FileEntry,
+    GitStatus, NewTerminal, OpenedDocument, OpenedTerminal, Page, PageScope, Patch,
+    Profile, ProfileId, Project, ProjectId, Result, Run, RunId, SearchId,
+    SearchQuery, TaskInfo, Thread, ThreadDetail, ThreadId, Trial, Workflow,
+    WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree, WorktreeId,
+    WorktreeLoss,
 };
 
 /// A list and what failed while it was read. So one folder that cannot be read does not hide the
@@ -72,6 +73,8 @@ pub struct NewRun {
     pub workflow: WorkflowId,
     pub project: ProjectId,
     pub worktree: Option<WorktreeId>,
+    /// What the workflow is given at the start, when it takes something.
+    pub input: Option<Value>,
 }
 
 /// A part of what the window can do, by the calls it needs. A backend need not have all of them, see
@@ -246,9 +249,56 @@ pub trait Backend: Send + Sync {
     fn page(&self, scope: &PageScope, id: &str) -> Result<String>;
 
     fn workflows(&self, workspace: &WorkspaceId) -> Result<Listing<Arc<Workflow>>>;
-    /// The runs of all projects, the newest first, the archived ones too.
+    /// The bricks that steps are made of.
+    fn bricks(&self) -> Result<Vec<BrickInfo>> {
+        Err(BackendError::not_offered("bricks of workflows"))
+    }
+    /// The workflow as JSON, the way it is written: `docs/workflows.md`.
+    fn workflow_definition(&self, _workflow: &WorkflowId) -> Result<Value> {
+        Err(BackendError::not_offered("definition of a workflow"))
+    }
+    /// All that is wrong with a definition. Without `project`, the workflow is of all projects.
+    fn check_workflow(
+        &self,
+        _workspace: &WorkspaceId,
+        _project: Option<&ProjectId>,
+        _definition: &Value,
+    ) -> Result<Vec<WorkflowProblem>> {
+        Err(BackendError::not_offered("check a workflow"))
+    }
+    /// Keeps a workflow, a new one or in place of `workflow`. One that cannot run is refused.
+    fn save_workflow(
+        &self,
+        _workspace: &WorkspaceId,
+        _project: Option<&ProjectId>,
+        _workflow: Option<&WorkflowId>,
+        _definition: &Value,
+    ) -> Result<WorkflowId> {
+        Err(BackendError::not_offered("save a workflow"))
+    }
+    /// Its runs stay.
+    fn remove_workflow(&self, _workflow: &WorkflowId) -> Result<()> {
+        Err(BackendError::not_offered("remove a workflow"))
+    }
+    /// Carries out one step of a definition that need not be saved, with this input, and waits for it.
+    /// A brick that is paid for is refused. What the step does to a server, it really does.
+    fn try_step(
+        &self,
+        _workspace: &WorkspaceId,
+        _project: Option<&ProjectId>,
+        _step: &Value,
+        _input: Option<&Value>,
+    ) -> Result<Trial> {
+        Err(BackendError::not_offered("try a step"))
+    }
+
+    /// The runs of all projects, the newest first, the archived ones too. A call of an agent has its
+    /// time and its price here, [`Backend::run`] knows the rest.
     fn runs(&self, workspace: &WorkspaceId) -> Result<Listing<Run>>;
+    /// One run with all that is known of it: the outputs, the tokens and the tools.
+    fn run(&self, run: &RunId) -> Result<Run>;
     fn start_run(&self, run: &NewRun) -> Result<RunId>;
+    /// It does not wait for the end.
     fn stop_run(&self, run: &RunId) -> Result<()>;
     fn archive_run(&self, run: &RunId) -> Result<()>;
 

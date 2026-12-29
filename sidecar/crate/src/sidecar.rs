@@ -206,6 +206,10 @@ impl Sidecar {
         Ok(serde_json::from_str(answer.get())?)
     }
 
+    pub(crate) fn has_ended(&self) -> bool {
+        self.0.state().has_ended
+    }
+
     /// Sends a request. Without a sender nobody waits for the answer.
     pub(crate) fn post(
         &self,

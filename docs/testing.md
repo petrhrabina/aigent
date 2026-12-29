@@ -99,6 +99,14 @@ Nic z toho nestojí peníze a nic nečte ani nemění rozhovory uživatele: `CLA
 - **View** zkouší `crates/page_view/tests/page_view.rs` nad vymyšlenými daty, bez databáze.
 - **Rychlost** nad sto tisíci záznamy změří `cargo run --release -p pages --example speed [-- počet záznamů]`.
 
+### Workflows
+
+- **Kroky, kontrola a `fetch`** zkouší `crates/workflow/tests/workflow.rs` nad skutečnou databází. Clauda hraje `StandInClaude`: `json {…}` na prvním řádku instrukcí je výstup kroku, `hold on` čeká na zastavení. Server je v testu.
+- **Pořadí kroků, souběh a zámky** jsou v `crates/workflow/src/engine/tests.rs` s brickem, který poslouchá test.
+- **Nová chyba, kterou má říct kontrola**, je řádek tabulky v `tests/workflow/check.rs`, nové porovnání schémat v `shape.rs`.
+- **Příklad z [workflows.md](workflows.md)** je test, změna dokumentu mění i jeho.
+- Volání okna zkouší `crates/backend/tests/workflows.rs`, složku a nástroje agenta se skutečným Claude Code `claude_code.rs`.
+
 ### Gramatiky
 
 Test nic nestahuje. `LocalBackend::new` gramatiky nemá, jen s `with_grammars`. Vydání nahrazuje `grammars::test_support::Server`: server na localhostu s malou gramatikou jazyka RON, kterou si test přeloží z `crates/grammars/tests/ron` přes `cc`. Umí i přerušené spojení, jiný archiv a nikoho na druhém konci. `parser.c` je vyrobený z `grammar.js` vedle (`tree-sitter generate --abi 14`).

@@ -1195,6 +1195,13 @@ impl Backend for MockBackend {
             .into())
     }
 
+    fn run(&self, id: &RunId) -> Result<Run> {
+        let data = self.answer();
+        let run = data.runs.iter().find(|run| run.id == *id);
+        run.map(|run| self.snapshot(run))
+            .ok_or_else(|| BackendError::not_found(format!("The run {id}")))
+    }
+
     /// Only one run runs at once, and a project has at most one run of each workflow that is not
     /// archived. `builders` has the same rules.
     fn start_run(&self, new: &NewRun) -> Result<RunId> {

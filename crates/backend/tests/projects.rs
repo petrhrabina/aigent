@@ -18,9 +18,9 @@ use std::time::{Duration, Instant};
 use backend::LocalBackend;
 use conversations::{Conversations, Said, uuid};
 use domain::{
-    Backend, BackendEvent, ErrorKind, Feature, NewWorktree, Place, ProfileId,
-    ProjectId, Thread, ThreadId, ThreadStatus, WorkspaceId, Worktree, WorktreeLoss,
-    place,
+    Backend, BackendEvent, ErrorKind, Feature, NewRun, NewWorktree, Place,
+    ProfileId, ProjectId, Thread, ThreadId, ThreadStatus, WorkspaceId, Worktree,
+    WorktreeLoss, place,
 };
 use project_rules::{add, create};
 use stand_in::StandIn;
@@ -443,4 +443,56 @@ fn a_folder_that_nobody_needs_is_left_after_a_while() {
     drop(document);
     thread::sleep(idle * 5);
     assert!(look(&other));
+}
+
+#[test]
+fn a_run_works_in_the_worktree_of_its_project() {
+    let world = World::new();
+    let test = world.open();
+    let backend = test.backend.with_workflows().unwrap();
+    let workspace = &test.workspace;
+    let schemas = paths::Directory::schema_directory().unwrap();
+    let schema =
+        r#"{ "type": "object", "properties": { "title": { "type": "string" } } }"#;
+    fs::write(schemas.join("page.json"), schema).unwrap();
+    let definition = serde_json::json!({ "name": "Load", "steps": [{
+        "id": "load", "brick": "fetch", "output": "page",
+        "settings": { "url": "http://localhost:1/" }
+    }] });
+    let workflow = backend
+        .save_workflow(workspace, None, None, &definition)
+        .unwrap();
+    let own = create(&backend, workspace, "Returns").unwrap().id;
+    let other = create(&backend, workspace, "Prices").unwrap().id;
+    let worktree = add(&backend, &own, "returns").unwrap();
+    let start = |project: &ProjectId, worktree: Option<&Worktree>| {
+        backend.start_run(&NewRun {
+            workflow: workflow.clone(),
+            project: project.clone(),
+            worktree: worktree.map(|it| it.id.clone()),
+            input: None,
+        })
+    };
+    let refused =
+        |result: domain::Result<domain::RunId>| result.unwrap_err().message;
+
+    let told = refused(start(&other, Some(&worktree)));
+    assert_eq!(told, "The worktree belongs to another project");
+    let elsewhere = backend.add_workspace(&world.root.join("other")).unwrap().id;
+    let foreign = create(&backend, &elsewhere, "Elsewhere").unwrap().id;
+    let told = refused(start(&foreign, None));
+    assert_eq!(told, "The project belongs to another workspace");
+    let run = start(&own, Some(&worktree)).unwrap();
+    assert_eq!(
+        backend.run(&run).unwrap().worktree,
+        Some(worktree.id.clone())
+    );
+    until(|| backend.run(&run).unwrap().state != domain::State::Running);
+
+    // The folder it would work in is that of the worktree.
+    fs::remove_dir_all(&worktree.cwd).unwrap();
+    let told = refused(start(&own, Some(&worktree)));
+    assert!(told.contains(worktree.cwd.to_str().unwrap()), "{told}");
+    backend.set_project_archived(&own, true).unwrap();
+    assert_eq!(refused(start(&own, None)), "The project is archived");
 }

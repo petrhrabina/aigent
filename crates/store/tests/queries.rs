@@ -219,7 +219,7 @@ fn what_is_private_cannot_be_read() {
     let error = world.query(&shop, "select * from thread_meta").unwrap_err();
     assert_eq!(
         error,
-        "thread_meta cannot be read. There are: price_list, projects, threads, workspaces"
+        "thread_meta cannot be read. There are: price_list, projects, runs, threads, workspaces"
     );
 }
 

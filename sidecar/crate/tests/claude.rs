@@ -13,7 +13,13 @@ use claude_agent::{
     About, Block, Claude, Effort, Error, Event, Events, Message, Options,
     PermissionMode, Priority, Session, SettingSource, Settings, Tool, TurnResult,
 };
-use futures::{StreamExt, executor::block_on, future::join_all, try_join};
+use futures::{
+    StreamExt,
+    channel::oneshot,
+    executor::block_on,
+    future::{join_all, pending, ready},
+    try_join,
+};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -839,6 +845,74 @@ mod tasks {
             assert!(matches!(error, Error::Failed(_)), "{error:?}");
             assert!(error.to_string().contains("/count: "), "{error}");
             assert!(matches!(run("echo no value").await, Error::Failed(_)));
+        });
+    }
+
+    #[test]
+    fn that_are_watched_tell_all_and_their_price_when_they_fail() {
+        block_on(async {
+            let mut heard = vec![];
+            let error = start()
+                .await
+                .run_watched(
+                    "echo no value",
+                    &json!({ "type": "object" }),
+                    options(),
+                    pending(),
+                    |message| heard.push(message.clone()),
+                )
+                .await
+                .unwrap_err();
+
+            assert!(matches!(error, Error::Failed(_)), "{error:?}");
+            assert!(heard.iter().any(
+                |it| matches!(it, Message::Assistant(it) if it.text() == "no value")
+            ));
+            assert!(matches!(
+                heard.last(),
+                Some(Message::Result(end)) if end.total_cost_usd > 0.0
+            ));
+        });
+    }
+
+    #[test]
+    fn that_are_stopped_say_what_they_have_cost() {
+        block_on(async {
+            let claude = start().await;
+            let schema = json!({ "type": "object" });
+            let (stop, stopped) = oneshot::channel();
+            let (mut stop, mut end) = (Some(stop), None);
+            let error = claude
+                .run_watched(
+                    "hold on",
+                    &schema,
+                    options(),
+                    async { stopped.await.unwrap() },
+                    |message| match message {
+                        Message::Assistant(_) => {
+                            stop.take().unwrap().send(()).unwrap();
+                        }
+                        Message::Result(result) => end = Some(result.clone()),
+                        _ => {}
+                    },
+                )
+                .await
+                .unwrap_err();
+
+            assert!(error.to_string().contains("interrupted"), "{error}");
+            assert!(end.unwrap().total_cost_usd > 0.0);
+
+            // Before it begins, it costs nothing.
+            let run = claude.run_watched(
+                "hold on",
+                &schema,
+                options(),
+                ready(()),
+                |message| panic!("it has begun: {message:?}"),
+            );
+
+            assert!(matches!(run.await, Err(Error::Failed(_))));
+            assert!(!claude.has_ended());
         });
     }
 

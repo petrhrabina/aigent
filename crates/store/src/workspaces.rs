@@ -11,7 +11,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::{
     database::Store,
     fault::{Attempt, Fault},
-    views::{PROJECTS, THREADS, ViewsChanged, WORKSPACES},
+    views::{PROJECTS, RUNS, THREADS, ViewsChanged, WORKSPACES},
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -52,8 +52,8 @@ impl Store {
         Ok(())
     }
 
-    /// Forgets the workspace. Its folder stays as it is, and its records and projects wait for a new
-    /// workspace over the folder.
+    /// Forgets the workspace. Its folder stays as it is, and its records, projects, workflows and runs
+    /// wait for a new workspace over the folder.
     pub fn remove_workspace(&self, id: &WorkspaceId) -> Result<()> {
         let id = id.clone();
         let what_failed = "The workspace could not be removed";
@@ -130,29 +130,43 @@ fn add(connection: &Connection, name: String, cwd: &Path) -> Attempt<WorkspaceRo
     })
 }
 
-/// Writes the folder to the records of a workspace that is going away, and says of which kinds they
-/// are.
+/// Besides the records, what waits for a new workspace over the same folder.
+const WAIT_TOO: [&str; 2] = ["workflow", "run"];
+
+/// Writes the folder to the records, the workflows and the runs of a workspace that is going away, and
+/// says which views had them.
 fn leave_records(
     connection: &Connection,
     id: &WorkspaceId,
 ) -> Attempt<BTreeSet<String>> {
-    let kinds = connection
+    let mut views: BTreeSet<String> = connection
         .prepare(
             "UPDATE record SET cwd = (SELECT cwd FROM workspace WHERE id = ?1)
              WHERE workspace = ?1 RETURNING kind",
         )?
         .query_map([id.as_str()], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    Ok(kinds)
+    for table in WAIT_TOO {
+        let count = connection.execute(
+            &format!(
+                "UPDATE {table} SET cwd = (SELECT cwd FROM workspace WHERE id = ?1)
+                 WHERE workspace = ?1"
+            ),
+            [id.as_str()],
+        )?;
+        if table == "run" && count > 0 {
+            views.insert(RUNS.to_string());
+        }
+    }
+    Ok(views)
 }
 
-/// Gives a new workspace the records that an earlier one over the same folder had, and says of which
-/// kinds they are.
+/// Gives a new workspace what an earlier one over the same folder had, and says which views have it.
 fn take_records_back(
     connection: &Connection,
     row: &WorkspaceRow,
 ) -> Attempt<BTreeSet<String>> {
-    let kinds = connection
+    let mut views: BTreeSet<String> = connection
         .prepare(
             "UPDATE record SET workspace = ?1, cwd = NULL
              WHERE workspace IS NULL AND cwd = ?2 RETURNING kind",
@@ -161,7 +175,19 @@ fn take_records_back(
             row.get(0)
         })?
         .collect::<rusqlite::Result<_>>()?;
-    Ok(kinds)
+    for table in WAIT_TOO {
+        let count = connection.execute(
+            &format!(
+                "UPDATE {table} SET workspace = ?1, cwd = NULL
+                 WHERE workspace IS NULL AND cwd = ?2"
+            ),
+            [row.id.as_str(), &row.cwd.to_string_lossy()],
+        )?;
+        if table == "run" && count > 0 {
+            views.insert(RUNS.to_string());
+        }
+    }
+    Ok(views)
 }
 
 fn rename(connection: &Connection, id: &WorkspaceId, name: &str) -> Attempt<()> {
