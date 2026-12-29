@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=https://taskfile.dev/schema.json
-# Kontroly podle okamžiku: checks:commit, checks:merge a checks:build. Popis je v docs/testing.md.
+# Kontroly podle okamžiku: checks:commit, checks:merge, checks:phase a checks:build. Popis je v docs/testing.md.
 # Jedna samostatně: task checks:lint
 
 version: '3'
@@ -10,58 +10,56 @@ tasks:
     cmd: { task: commit }
 
   commit:
-    desc: 'Před commitem: opraví formát a lint, pak levné kontroly a testy'
+    desc: 'Před commitem jen to nejnutnější: opraví formát a ověří, že jde vše přeložit'
     summary: |
-      Pouští ji git hook před každým commitem. Mění soubory: formát a to, co umí opravit clippy.
+      Pouští ji git hook před každým commitem. Mění soubory: formát.
+      Testy toho, na čem pracuješ, si pusť sám: task test -- -p <crate>
     cmds:
-      - task: fix
-      - task: verify
+      - task: fmt
+      - task: :sidecar:fmt
+      - task: check
 
   merge:
-    desc: 'Před sloučením do main: licence závislostí, příklady v komentářích, tisíce náhodných vstupů a sestavený sidecar'
+    desc: 'Před sloučením do main jen to nejnutnější: testy'
     summary: |
-      Pouští ji git hook před sloučením větve do main, nad už sloučeným kódem. Hook před ní pustí i checks:verify.
-      Testy starého okna zmizely s Floemem, testy nového sem přidá fáze 1 z docs/plan.md.
-    cmds:
-      - task: lint:licenses
-      - task: :test:doc
-      - task: :test:property
-      - task: :sidecar:checks:merge
+      Pouští ji git hook před sloučením větve do main, nad už sloučeným kódem.
+      Všechno ostatní je až v checks:phase.
+    cmd: { task: ':test:unit' }
 
-  build:
-    desc: 'Před vydáním: vše z checks:commit a checks:merge a k tomu nejdražší kontroly'
+  phase:
+    desc: 'Na konci fáze z docs/plan.md: všechny kontroly zdarma, opraví, co umí'
     summary: |
-      Pouští ji člověk, ne agent.
-      Mutace berou změny od posledního vydání: task checks:build BASE=<tag nebo commit>
-    requires:
-      vars: [BASE]
-    cmds:
-      - task: commit
-      - task: merge
-      - task: audit
-      - task: :test:coverage
-      - task: :test:miri
-      - task: :test:mutants
-        vars: { BASE: '{{.BASE}}' }
-
-  fix:
-    desc: 'Opravy z checks:commit: zformátuje, opraví, co clippy umí, a zkrátí seznam starých nálezů'
+      Mění soubory: formát, to, co umí opravit clippy, a zkrátí seznam starých nálezů.
     cmds:
       - task: fmt
       - task: :sidecar:fmt
       - task: lint:fix
       - task: fmt
       - task: lint:structure
-
-  verify:
-    desc: 'Kontroly z checks:commit, nic nemění: pravopis, závislosti, překlad, sidecar, testy'
-    cmds:
       - task: spell
       - task: lint:deps
+      - task: lint:licenses
       - task: lint:xtask
-      - task: check
       - task: :sidecar:checks:commit
       - task: :test:unit
+      - task: :test:doc
+      - task: :test:property
+      - task: :sidecar:checks:merge
+
+  build:
+    desc: 'Před vydáním: vše z checks:phase a k tomu nejdražší kontroly'
+    summary: |
+      Pouští ji člověk, ne agent.
+      Mutace berou změny od posledního vydání: task checks:build BASE=<tag nebo commit>
+    requires:
+      vars: [BASE]
+    cmds:
+      - task: phase
+      - task: audit
+      - task: :test:coverage
+      - task: :test:miri
+      - task: :test:mutants
+        vars: { BASE: '{{.BASE}}' }
 
   check:
     desc: Rychle najde chyby překladu, nic nevyrobí

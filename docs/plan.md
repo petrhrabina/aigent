@@ -431,8 +431,9 @@ Nástroje pracují nad kořenem (worktree nebo hlavní složka), který následu
 
 14. Každá fáze přidá testy stavu (vzor `app_state/tests`) a testy celého okna nad `mock_backend`
     (vzor `workbench/tests/ui.rs`). Testy backendových crates musí procházet po celou dobu.
-15. Agent při práci pouští `task checks` (rychlé kontroly). Celou pipeline pouští až sloučení
-    do `main` (9.4). Hotovo je, co je v `main`.
+15. Agent při práci pouští testy crates, které mění. Hook před commitem hlídá formát a překlad,
+    hook před sloučením testy. Všechny kontroly (`task checks:phase`) běží jednou, na konci fáze.
+    Hotovo je, co je v `main`.
 16. Skutečný Claude stojí peníze. Testy používají náhradu Clauda, kterou má `claude-agent` ve svých testech (`sidecar/crate/tests`).
     Placené běhy jen na pokyn uživatele.
 17. Na konci fáze napiš, co je ověřené testem, co jen ručně a co vůbec.
@@ -967,11 +968,11 @@ a všechno probíhalo lokálně (R30):
 |---|---|
 | `.githooks/post-checkout` | posadí novou větev na lokální `main`, maže větve a worktree už sloučené do `main` |
 | `.githooks/pre-commit` | `task checks:commit` |
-| brána do `main` | hook `pre-merge-commit`: `checks:verify` a `checks:merge` nad sloučeným kódem. `task repo:setup` zapne `--no-ff`, takže se hook nepřeskočí |
+| brána do `main` | hook `pre-merge-commit`: `checks:merge` nad sloučeným kódem. `task repo:setup` zapne `--no-ff`, takže se hook nepřeskočí |
 | `.claude/settings.json` | worktree z lokálního `main` |
 | `CLAUDE.md`, `docs/testing.md` | postup z 9.4 |
 
-- Do `main` se nedostane větev, na které neprošla pipeline, a nikdo na ni nemusí pamatovat.
+- Do `main` se nedostane větev, na které neprošly testy, a nikdo na ni nemusí pamatovat.
 - Sloučení jsou za sebou, nikdy souběžně.
 - Složení `checks:merge` smí orchestrátor upravit, když to zapíše do `docs/decisions.md`.
   Placené úlohy pouští jen uživatel.
@@ -995,7 +996,7 @@ flowchart LR
 1. **Worktree** zakládá jen nástroj `Agent` s `isolation: "worktree"` (nebo `EnterWorktree`).
    `git worktree add` je zakázaný. Větev se jmenuje podle 9.5 a stojí na lokálním `main`.
 2. **Agent** pracuje ve svém worktree, commituje (hook `pre-commit` pouští `task checks`, žádné
-   `--no-verify`) a vrátí zprávu. Nepouští celou pipeline, neslučuje a nepushuje.
+   `--no-verify`) a vrátí zprávu. Nepouští `checks:phase`, neslučuje a nepushuje.
 3. **Code review orchestrátora** ve worktree: rozdíl proti zadání balíčku, proti „Nedělá se“
    a „Hotovo, když“ fáze, proti zásadám z kapitoly 5 a rozhodnutím z kapitoly 3. Čte kód, ne jen
    zprávu agenta. Co nesedí, vrací stejnému agentovi.
@@ -1070,6 +1071,8 @@ Agent zná jen to, co dostane v zadání. Každé zadání obsahuje:
 | Zpráva | co změnil, co rozhodl mimo zadání, co je ověřené testem, co jen ručně, co vůbec |
 
 ### 9.7 Zpráva po fázi
+
+Fáze se uzavírá, až na `main` projde `task checks:phase`.
 
 Orchestrátor po sloučení posledního balíčku fáze zapíše do `docs/plan.md` pod fázi stav:
 datum, sloučené větve, co je ověřené testem, co jen ručně, co vůbec, a odkazy na rozhodnutí

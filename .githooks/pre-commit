@@ -1,11 +1,11 @@
 #!/bin/sh
-# Before a commit: formats the code and fixes what Clippy can fix, takes those fixes into the
-# commit, then checks and tests. See `task checks:commit`.
+# Before a commit: formats the code, takes that into the commit and checks that it compiles. See
+# `task checks:commit`; the tests run before a merge, all other checks at the end of a phase.
 #
 # A merge into main that ended in a conflict, or a squashed one, is committed by hand and passes
 # by pre-merge-commit, so its checks run here.
 #
-# The checks read the working tree, not the index: with part of a file staged, they see all of it.
+# The check reads the working tree, not the index: with part of a file staged, it sees all of it.
 set -eu
 
 if ! command -v task >/dev/null 2>&1; then
@@ -29,7 +29,7 @@ without_git_env() {
     )
 }
 
-without_git_env task checks:fix
+without_git_env task checks:commit
 
 git diff --name-only | grep -vxFf "$state/unstaged" >"$state/fixed" || true
 if [ -s "$state/fixed" ]; then
@@ -42,8 +42,6 @@ if ! git diff | cmp -s - "$state/unstaged.diff"; then
     echo "pre-commit: stage or stash those changes, then commit again." >&2
     exit 1
 fi
-
-without_git_env task checks:verify
 
 if [ "$(git symbolic-ref -q --short HEAD)" = main ] &&
     { [ -e "$(git rev-parse --git-path MERGE_HEAD)" ] || [ -e "$(git rev-parse --git-path SQUASH_MSG)" ]; }; then

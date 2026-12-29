@@ -6,13 +6,25 @@ Kontroly se dělí podle okamžiku, kdy se pouští. Každá skupina je jeden p�
 | --- | --- | --- |
 | `task checks:commit`, krátce `task checks` | před commitem | git hook `pre-commit` |
 | `task checks:merge` | před sloučením větve do `main` | git hook `pre-merge-commit`, nad sloučeným kódem |
+| `task checks:phase` | na konci fáze z [plan.md](plan.md) | ten, kdo fázi uzavírá |
 | `task checks:build` | před vydáním | člověk, agent jen na jeho výslovný pokyn |
 
 Chybějící nástroje doinstaluje `task repo:setup:tools`.
 
-## Před commitem
+## Při práci, před commitem a před sloučením
 
-Levné a rychlé kontroly. Opraví, co umí, a zbytek vypíše.
+Jen to nejnutnější, aby práce nečekala.
+
+| Kdy | Úloha | Co kontroluje |
+| --- | --- | --- |
+| při práci | `task test -- -p <crate>` | testy toho, co měníš, pouštíš je sám |
+| před commitem | `checks:fmt`, `sidecar:fmt` | formát, rovnou ho opraví |
+| před commitem | `checks:check` | jestli jde vše přeložit |
+| před sloučením | `test:unit` | logiku funkcí a crates, celé okno nad vymyšlenými daty, i testy `properties` s méně vstupy a testy `claude-agent` |
+
+## Na konci fáze
+
+Všechno, co nic nestojí. Opraví, co umí, a zbytek vypíše. Fáze je hotová, až to projde na `main`.
 
 | Úloha | Co kontroluje |
 | --- | --- |
@@ -20,25 +32,15 @@ Levné a rychlé kontroly. Opraví, co umí, a zbytek vypíše.
 | `checks:lint:structure` | nečtené exporty, kruhy mezi moduly, závislosti na vyšší vrstvě, větve podle systému |
 | `checks:spell` | překlepy |
 | `checks:lint:deps` | nepoužité závislosti |
-| `checks:lint:xtask` | samotný nástroj na kontrolu struktury |
-| `checks:check` | jestli jde vše přeložit |
-| `sidecar:checks:commit` | typy a testy TypeScriptu v `sidecar/` s pokrytím aspoň 90 % každého souboru, přísnější lint crate `claude-agent` |
-| `test:unit` | logiku funkcí a crates, celé okno nad vymyšlenými daty, i testy `properties` s méně vstupy a testy `claude-agent` |
-
-## Před sloučením do `main`
-
-Důkladnější kontroly nad sloučeným kódem. Nic nestojí a trvají krátce.
-
-| Úloha | Co kontroluje |
-| --- | --- |
 | `checks:lint:licenses` | licence a zdroje závislostí a že GPUI i tracing jsou v programu jen jednou, bez sítě |
+| `checks:lint:xtask` | samotný nástroj na kontrolu struktury |
+| `sidecar:checks:commit` | typy a testy TypeScriptu v `sidecar/` s pokrytím aspoň 90 % každého souboru, přísnější lint crate `claude-agent` |
+| `test:unit` | totéž, co před sloučením |
 | `test:doc` | příklady kódu v komentářích |
 | `test:property` | co má platit vždy, na tisících náhodných vstupů |
 | `sidecar:checks:merge` | testy protokolu proti sestavenému sidecaru, pokrytí crate `claude-agent` aspoň 97 % řádků |
 
-Hook před nimi pustí i všechno z `checks:verify`, tedy překlad a testy z první skupiny.
-
-Testy okna běží už před commitem v `test:unit`, viz níže. Testy starého okna jsou v tagu `floem-final` jako seznam scénářů (`git show floem-final:crates/lapce/tests/app/tests.rs`).
+Testy okna běží v `test:unit`, viz níže. Testy starého okna jsou v tagu `floem-final` jako seznam scénářů (`git show floem-final:crates/lapce/tests/app/tests.rs`).
 
 Git hook se pustí, jen když sloučení dělá vlastní commit. Proto `task repo:setup` zakáže `main` posouvat dopředu (`--no-ff`). Sloučení po konfliktu a přes `--squash` zkontroluje hook `pre-commit`.
 

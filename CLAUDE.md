@@ -14,7 +14,7 @@
 - Log každého běhu a deník problémů jsou v `~/.aigent/logs`. `task errors` vypíše problémy posledního běhu, `task errors -- 3` celý třetí od konce: co uživatel dělal, co předcházelo, stav a řetěz příčin. Když v souboru běhu chybí poslední řádek „the run ended“, aplikace spadla.
 - Každé tlačítko má tooltip, který řekne, co udělá. Pravidlo, které to hlídá, je do fáze 11 vypnuté.
 - `pub` má v knihovně jen to, co čte jiný crate, jinak `pub(crate)`. Moduly netvoří kruhy. Hlídá to `task checks:lint:structure`, starší nálezy v `xtask/baseline.txt` a exporty, které četlo jen staré okno, v `xtask/unread.txt` se smí jen ubírat.
-- Kontroly jsou podle okamžiku: `task checks:commit` pouští hook před commitem, `task checks:merge` hook před sloučením do `main`. `task checks:build` před vydáním pouští uživatel, agent jen na jeho výslovný pokyn. Druhy testů a kam který patří: [docs/testing.md](docs/testing.md).
+- Kontroly jsou podle okamžiku: `task checks:commit` (formát a překlad) pouští hook před commitem, `task checks:merge` (testy) hook před sloučením do `main`. `task checks:phase`, tedy všechny kontroly zdarma, se pouští jednou na konci fáze. `task checks:build` před vydáním pouští uživatel, agent jen na jeho výslovný pokyn. Druhy testů a kam který patří: [docs/testing.md](docs/testing.md).
 - Než rozdělíš crate, podívej se na `task crates:analyze` (co ušetří překlad) a `task crates:exports` (co patří jinam).
 
 ## Okno
@@ -47,7 +47,7 @@
 - Po naklonování spusť `task repo:setup`. Zapne git hooky z `.githooks` a pravidla slučování.
 - Malou změnu commitni rovnou do `main`, větší nebo souběžná práce patří do větve.
 - Větev stačí vytvořit. Hook `post-checkout` ji posadí na nejnovější `main` a smaže sloučené větve a jejich worktree.
-- Před commitem pustí hook `task checks:commit`: formát, clippy s opravami, pravopis, strukturu crates, závislosti, překlad a testy. Opravy přidá do commitu sám.
+- Před commitem pustí hook `task checks:commit`: jen formát a překlad. Opravený formát přidá do commitu sám. Testy crates, které měníš, pusť sám.
 - Hotovou větev sluč v hlavní složce: `git merge <větev>`, na pozadí a s dostatečným limitem času. Hook nad sloučeným kódem pustí `task checks:merge`. Nepoužívej `--ff`, hook by se přeskočil. Naráz smí běžet jen jedno sloučení.
 - Když kontrola při sloučení selže, sloučení zůstane rozdělané. Vrať ho `git merge --abort`, oprav příčinu ve větvi a sluč znovu.
 - Hooky nikdy nepřeskakuj přes `--no-verify`.
