@@ -24,6 +24,10 @@ extend-ignore-re = [
 ]
 
 [default.extend-identifiers]
+# Extensions of files in the table of languages
+mak = "mak"
+rcall = "rcall"
+tese = "tese"
 
 [default.extend-words]
 # Czech, in what xtask prints

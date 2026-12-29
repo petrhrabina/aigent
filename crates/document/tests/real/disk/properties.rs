@@ -127,9 +127,14 @@ async fn no_text_is_lost_in_silence(cx: &mut TestAppContext) {
                     let may_write = disk.is_none()
                         || disk == known.accepted
                         || disk.as_ref() == Some(&sent);
+                    // Only the line breaks were other than in the text it comes from, and the save has put
+                    // them right.
+                    let is_back = before.trouble.is_none()
+                        && known.accepted.as_ref() == Some(&sent);
                     match end {
                         // Nothing was to be saved, whatever is on the disk.
-                        Ok(()) if !before.can_save() && now == disk => {}
+                        Ok(()) if (!before.can_save() || is_back) && now == disk => {
+                        }
                         Ok(()) => {
                             assert_eq!(now.as_ref(), Some(&sent));
                             assert!(may_write, "{disk:?} was written over");

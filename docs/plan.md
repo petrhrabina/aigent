@@ -617,6 +617,26 @@ jiné kódování než UTF-8, code lens, přilepené hlavičky.
 - vrácení všech úprav zpět (undo) označí soubor zase jako čistý,
 - v `docs/decisions.md` jsou rozhodnutí podle Zedu.
 
+**Stav: hotovo 29. 12. 2026.** Větve `rewrite/document-sync`, `rewrite/document`
+a `rewrite/languages`. Rozhodnutí jsou v [decisions.md](decisions.md), části „Model dokumentu podle
+Zedu“ a „Přepis na gpui-kit“. `task checks:phase` prošla.
+
+- **Ověřeno testem (662 testů):** úpravy nad skutečným editorem a proxy, uložení, odmítnuté
+  a přerušené uložení, změna na disku u čistého i neuloženého dokumentu, zavření záložky a okna,
+  vrácení úprav, jazyk s gramatikou načtenou za běhu, hledání a nahrazení.
+- **Náhodné testy na konci fáze:** 10 000 pořadí úprav, uložení a změn na disku a 5 000 případů
+  ostatních. Našly jeden případ, kdy bylo pravidlo testu přísnější než správné chování.
+- **P1, P3 a P8 vyšly.** Gramatiku má 117 ze 122 jazyků. Nad 5 MB je soubor bez barev, nad 50 MB
+  jen ke čtení, nad 100 MB se neotevře.
+- **Jen ručně:** skutečný `rust-analyzer`, stažení skutečných gramatik, rychlost velkých souborů.
+- **Neověřeno:** Quit z Docku a odhlášení v běžící aplikaci, opravdu plný disk, metody vstupu macOS
+  při uložení během skládání znaku.
+- **Text jde pořád ztratit** pádem aplikace, násilným ukončením a výpadkem proudu. Záloha
+  neuložených textů v plánu není. Po ukončení uprostřed zápisu zbude vedle souboru kopie
+  `<jméno>.aigent-copy`, aplikace na ni při startu neupozorní.
+- **Omezení kitu:** dotaz na barvy se překládá na vlákně UI při otevření souboru, u nejhorších
+  jazyků (C#, Verilog) asi čtvrt sekundy.
+
 ### Fáze 3: chat
 
 **Cíl:** v aplikaci jde vést rozhovor s Claudem nad workspace.
@@ -1055,6 +1075,16 @@ Fáze 2:
 | `rewrite/document-sync` | kroky 1 a 2: studium Zedu, pokus P1, jádro synchronizace editoru s proxy | první |
 | `rewrite/document` | kroky 3 až 7: stav dokumentu, uložení, změna na disku, dokument na záložku, `cmd-s`, dotaz při zavření. Editor se odemkne až s tím vším naráz | po `document-sync` |
 | `rewrite/languages` | kroky 8 až 10: jazyky do kitu (P3), velké soubory (P8), stahování gramatik z tagu, hledání v souboru, klávesy editoru | po `document` |
+
+Fáze 3 a 4:
+
+| Větev | Rozsah | Kdy |
+|---|---|---|
+| `rewrite/transcript` | fáze 3, kroky 4 a 5: zprávy na položky přepisu, přepis (P7) | souběžně s `document` |
+| `rewrite/claude-backend` | fáze 3, kroky 1 až 3, 6, 10 a 11: Claude v backendu (P2), thready, historie, stavy | po `transcript` |
+| `rewrite/thread-controls` | fáze 3, kroky 7 až 9: povolení, otázky, model, effort, režim, kontext, fronta, dotaz při ukončení | po `claude-backend` |
+| `rewrite/changes` | fáze 4, kroky 1 až 5: patch, panel změn, diff, commit, zahození, značky v okraji | po `languages` |
+| `rewrite/chat-changes` | fáze 4, krok 6: diff a změněné soubory z chatu | po `thread-controls` a `changes` |
 
 ### 9.6 Zadání pro agenta
 

@@ -308,6 +308,8 @@ pub(crate) fn offset_at(text: &Rope, position: Utf16Position) -> usize {
 }
 
 #[cfg(test)]
+// A list of one range is what is meant.
+#[allow(clippy::single_range_in_vec_init)]
 mod tests {
     use super::*;
 

@@ -1,6 +1,8 @@
 //! A document in a window over the real backend: what the user writes, the thread of the proxy, the
 //! files on the disk, and language servers as processes.
 
+// A list of one range is what is meant.
+#[allow(clippy::single_range_in_vec_init)]
 #[path = "real/disk.rs"]
 mod disk;
 #[path = "real/properties.rs"]
