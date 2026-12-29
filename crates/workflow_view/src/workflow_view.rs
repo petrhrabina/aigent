@@ -138,6 +138,7 @@ impl WorkflowView {
                     .primary()
                     .icon(assets::IconName::Play)
                     .label("Start")
+                    .tooltip("Run the workflow in the chosen project and folder")
                     .disabled(!has_project)
                     .on_click(move |_, _, cx| {
                         state.update(cx, |state, cx| state.start_run(cx))
@@ -152,6 +153,7 @@ impl WorkflowView {
                     .small()
                     .danger()
                     .label("Stop")
+                    .tooltip("End the run and its agents")
                     .on_click(move |_, _, cx| {
                         state.update(cx, |state, cx| state.stop_run(id.clone(), cx));
                     }),
@@ -215,6 +217,7 @@ impl WorkflowView {
                     .small()
                     .outline()
                     .label(project_name)
+                    .tooltip("The project that the workflow runs for")
                     .disabled(projects.is_empty())
                     .dropdown_caret(true)
                     .dropdown_menu(move |menu, _, _| {
@@ -242,6 +245,7 @@ impl WorkflowView {
                     .outline()
                     .icon(assets::IconName::GitBranch)
                     .label(worktree_name)
+                    .tooltip("The folder that the workflow works in")
                     .dropdown_caret(true)
                     .dropdown_menu(move |menu, _, _| {
                         worktrees.iter().fold(menu, |menu, (id, name)| {

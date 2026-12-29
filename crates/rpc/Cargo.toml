@@ -13,7 +13,6 @@ name = "rpc"
 path = "src/rpc.rs"
 
 [dependencies]
-anyhow            = { workspace = true }
 crossbeam-channel = { workspace = true }
 parking_lot       = { workspace = true }
 serde             = { workspace = true }

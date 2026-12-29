@@ -363,7 +363,7 @@ mod tests {
         }
         // Nothing in the default file is unknown.
         let file = include_str!("../../../defaults/settings.toml");
-        assert_eq!(keys_of(&crate::read::values(file).unwrap()), table);
+        assert_eq!(keys_of(&crate::plain::values(file).unwrap()), table);
     }
 
     /// An editor that checks the settings by the schema calls what is not in it a mistake.

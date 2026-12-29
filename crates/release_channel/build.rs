@@ -15,7 +15,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     #[rustfmt::skip]
     let channel = format!(r#"
         pub const NAME: &str = "Aigent-{branch}";
-        pub const RELEASE: ReleaseType = ReleaseType::{branch};
     "#);
 
     fs::write(file, channel)?;

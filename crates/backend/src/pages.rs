@@ -130,7 +130,7 @@ impl Pages {
     }
 
     /// The events have a listener, so it can be told what was wrong before.
-    pub fn has_listener(&self) {
+    pub(crate) fn has_listener(&self) {
         tell(&self.news, News::Heard);
     }
 

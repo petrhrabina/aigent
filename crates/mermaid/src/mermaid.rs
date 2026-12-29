@@ -24,9 +24,8 @@
 //! - Math labels (`$$...$$`) are not rendered.
 //!
 //! Rendering is CPU-bound and can take a while for large diagrams: call it
-//! off the UI thread, ideally through a [`DiagramCache`].
+//! off the UI thread.
 
-mod cache;
 mod fonts;
 mod outline;
 mod theme;
@@ -46,8 +45,6 @@ use merman::{
     MermaidEngine, OperationControl, RenderError, RenderOutput, RenderRequest,
     Renderer, SourcePresentationConfig, SvgEnvironment, SvgRequest,
 };
-
-pub use cache::{CachedRender, DiagramCache};
 
 /// Width, in multiples of the font size, at which flowchart labels wrap.
 const LABEL_WRAP_EMS: f32 = 14.0;
@@ -69,11 +66,6 @@ impl Color {
     /// An opaque colour.
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b, a: 255 }
-    }
-
-    /// A colour with alpha.
-    pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
-        Self { r, g, b, a }
     }
 
     /// Formats the colour as `#RRGGBB`, or `#RRGGBBAA` when not opaque.
@@ -128,7 +120,7 @@ impl RenderOptions {
     /// GPU texture limits.
     pub(crate) const DEFAULT_MAX_SIZE: f32 = 4096.0;
     /// Default base font size in pixels.
-    pub const DEFAULT_FONT_SIZE: f32 = 14.0;
+    pub(crate) const DEFAULT_FONT_SIZE: f32 = 14.0;
     /// Default time limit for one render.
     pub(crate) const DEFAULT_TIME_LIMIT: Duration = Duration::from_secs(10);
 

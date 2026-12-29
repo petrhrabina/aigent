@@ -11,7 +11,8 @@ use terminal_view::{
     SplitTerminalRight,
 };
 
-use crate::{changes, editor};
+use crate::changes::{self, Command};
+use crate::editor;
 
 actions!(
     aigent,
@@ -95,9 +96,6 @@ actions!(
         Quit,
     ]
 );
-
-/// A command of the palette: its name there, its icon and what it does.
-pub(crate) type Command = (&'static str, IconName, Box<dyn Action>);
 
 /// All that the palette has. Each of them can have a key.
 pub(crate) fn commands() -> Vec<Command> {

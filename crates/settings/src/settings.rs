@@ -8,6 +8,7 @@
 mod edit;
 mod keys;
 mod model;
+mod plain;
 mod read;
 mod table;
 

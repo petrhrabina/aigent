@@ -11,9 +11,7 @@ use rpc::source_control::{
     FileDiff, FileDiffKind, LineChange, LineCounts, Operation, Patch, Staged,
 };
 
-use crate::git::{
-    file_get_head, git_diff_new, git_get_remote_file_url, has_no_head,
-};
+use crate::git::{git_diff_new, git_get_remote_file_url};
 use crate::git_patch::{Open, line_changes, patch};
 use crate::git_write::{Refused, commit, stage, throw_away};
 
@@ -154,17 +152,6 @@ fn changes_go_by_their_own_paths_whatever_is_opened_of_the_repository() {
         ];
         wanted.sort_by_key(|diff| diff.path().clone());
         assert_eq!(git_diff_new(&folder).unwrap().diffs, wanted, "{what}");
-    }
-}
-
-#[test]
-fn the_head_of_a_file_is_its_own_whatever_is_opened_of_the_repository() {
-    for (what, folder, root, _held) in opened() {
-        for file in ["a.txt", "sub/a.txt"] {
-            let head = file_get_head(&folder, &told(&folder, &root, file));
-            let text = head.map(|(_, text)| text).map_err(|e| e.to_string());
-            assert_eq!(text.as_deref(), Ok(file), "{what}");
-        }
     }
 }
 
@@ -393,33 +380,6 @@ fn a_new_file_unlike_the_deleted_one_is_not_that_renamed() {
             FileDiff::Deleted(root.join("old.txt")),
         ]
     );
-}
-
-#[test]
-fn a_file_without_a_commit_is_told_from_one_whose_commit_cannot_be_read() {
-    let (folder, repo) = repository(&["a.txt"]);
-    let has_none = |folder: &Path, file: &Path| {
-        has_no_head(&file_get_head(folder, file).unwrap_err())
-    };
-    let new = folder.path().join("new.txt");
-    fs::write(&new, "").unwrap();
-    assert!(has_none(folder.path(), &new), "git does not know it");
-
-    let other = tempfile::tempdir().unwrap();
-    let outside = other.path().join("b.txt");
-    assert!(has_none(folder.path(), &outside), "outside the repository");
-    assert!(has_none(other.path(), &outside), "no repository");
-    git2::Repository::init(other.path()).unwrap();
-    assert!(has_none(other.path(), &outside), "nothing is committed");
-
-    let file = folder.path().join("a.txt");
-    let tree = repo.head().unwrap().peel_to_tree().unwrap();
-    let id = tree.get_name("a.txt").unwrap().id().to_string();
-    fs::remove_file(repo.path().join("objects").join(&id[..2]).join(&id[2..]))
-        .unwrap();
-    assert!(!has_none(folder.path(), &file), "its content is lost");
-    fs::write(repo.path().join("HEAD"), "?").unwrap();
-    assert!(!has_none(folder.path(), &file), "HEAD cannot be read");
 }
 
 /// Commits all that is in the folder.

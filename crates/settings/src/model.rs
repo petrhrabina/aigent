@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::read;
+use crate::plain;
 
 /// The font of the system, by the name that the kit has for it.
 const SYSTEM_FONT: &str = ".SystemUIFont";
@@ -88,7 +88,7 @@ pub struct ClaudeSettings {
 
 /// The default settings. The file is a part of the program, so a mistake in it is found by the tests.
 pub(crate) static DEFAULTS: LazyLock<Settings> = LazyLock::new(|| {
-    let values = read::values(include_str!("../../../defaults/settings.toml"));
+    let values = plain::values(include_str!("../../../defaults/settings.toml"));
     let values = values.expect("the default settings are TOML");
     serde_json::from_value(values).expect("the default settings are whole")
 });

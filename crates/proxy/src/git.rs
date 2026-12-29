@@ -8,8 +8,8 @@ use std::{
 
 use anyhow::{Context, Result, anyhow};
 use git2::{
-    Delta, DiffFindOptions, DiffOptions, ErrorCode::NotFound, Oid, Repository,
-    RepositoryOpenFlags, RepositoryState,
+    Delta, DiffFindOptions, DiffOptions, Oid, Repository, RepositoryOpenFlags,
+    RepositoryState,
 };
 use lsp_types::Url;
 use rpc::source_control::{
@@ -576,39 +576,6 @@ pub(crate) fn plain(path: &Path) -> PathBuf {
         }
     }
     plain
-}
-
-pub(crate) fn file_get_head(
-    workspace_path: &Path,
-    path: &Path,
-) -> Result<(String, String)> {
-    let files = WorkspaceRepository::of(workspace_path)?;
-    let repo = &files.repo;
-    let head = repo.head()?;
-    let tree = head.peel_to_tree()?;
-    let tree_entry = tree.get_path(&files.path_in_git(path)?)?;
-    let blob = repo.find_blob(tree_entry.id())?;
-    let id = blob.id().to_string();
-    let content = std::str::from_utf8(blob.content())
-        .with_context(|| "content bytes to string")?
-        .to_string();
-    Ok((id, content))
-}
-
-/// Whether `err` of [`file_get_head`] says only that no commit has the file: git does not know it,
-/// nothing is committed yet, or there is no repository.
-pub(crate) fn has_no_head(err: &anyhow::Error) -> bool {
-    if err.is::<std::path::StripPrefixError>() {
-        return true;
-    }
-    err.downcast_ref::<git2::Error>().is_some_and(|err| {
-        match (err.code(), err.class()) {
-            // A file of the commit whose content is lost.
-            (NotFound, git2::ErrorClass::Odb) => false,
-            (NotFound | git2::ErrorCode::UnbornBranch, _) => true,
-            _ => false,
-        }
-    })
 }
 
 pub(crate) fn git_get_remote_file_url(

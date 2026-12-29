@@ -10,7 +10,6 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 use crate::Workbench;
-use crate::actions::Command;
 
 actions!(
     aigent,
@@ -23,6 +22,9 @@ actions!(
         ShowAllChanges,
     ]
 );
+
+/// A command of the palette: its name there, its icon and what it does.
+pub(crate) type Command = (&'static str, IconName, Box<dyn Action>);
 
 /// Those of the palette, by their names there.
 pub(crate) fn commands() -> [Command; 4] {

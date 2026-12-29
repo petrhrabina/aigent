@@ -1,19 +1,21 @@
 //! The buttons without a tooltip.
 //!
-//! A button is `Button::new()`, a view whose node is given `Role::Button`, and one that hears clicks
-//! and does not say what else it is. Its tooltip is `.does(…)`
-//! or `.tip(…)` in the same chain of calls, or `tooltip_label(…)` or `Tooltip::new(…)` around it.
-//! A button in the `.children(…)` of another needs its own.
+//! A button is one that the kit makes ([`BUTTONS`]), and an element that is given `Role::Button`. Its
+//! tooltip is `.tooltip(…)`, or another method that begins so, in the same chain of calls, also in the
+//! closure of a `.when(…)` or a `.map(…)` there. What is around a button or in it has a tooltip of its own.
 
 use proc_macro2::Span;
 use syn::{
-    Expr, ExprCall, ExprMacro, ExprMethodCall, ExprPath, Item, Path, Token,
+    Expr, ExprCall, ExprMethodCall, Item, Path, Token,
     punctuated::Punctuated,
     spanned::Spanned,
     visit::{self, Visit},
 };
 
 use crate::source::Source;
+
+/// The components whose `new` makes a button.
+const BUTTONS: [&str; 3] = ["Button", "DropdownButton", "Toggle"];
 
 pub(crate) struct Bare {
     /// The function it is in, and which of its bare buttons it is, from 1.
@@ -34,22 +36,11 @@ pub(crate) fn without_tooltip(source: &Source) -> Vec<Bare> {
 #[derive(Default)]
 struct Finder {
     function: String,
-    /// What is visited is in something with a tooltip.
-    has_tooltip: bool,
     found: Vec<Bare>,
 }
 
 impl Finder {
-    fn within(&mut self, has_tooltip: bool, visit: impl FnOnce(&mut Self)) {
-        let before = std::mem::replace(&mut self.has_tooltip, has_tooltip);
-        visit(self);
-        self.has_tooltip = before;
-    }
-
     fn found(&mut self, at: Span) {
-        if self.has_tooltip {
-            return;
-        }
         let of_function = |bare: &&Bare| bare.function == self.function;
         let number = self.found.iter().filter(of_function).count() + 1;
         self.found.push(Bare {
@@ -61,7 +52,7 @@ impl Finder {
 
     fn function(&mut self, name: String, visit: impl FnOnce(&mut Self)) {
         let before = std::mem::replace(&mut self.function, name);
-        self.within(false, visit);
+        visit(self);
         self.function = before;
     }
 }
@@ -86,53 +77,29 @@ impl<'ast> Visit<'ast> for Finder {
             calls.push(call);
             root = &call.receiver;
         }
-        let is_tooltip =
-            |call: &&ExprMethodCall| call.method == "does" || call.method == "tip";
-        let has_tooltip = self.has_tooltip || calls.iter().any(is_tooltip);
-        // A row of a list can be made of a button.
-        let has_role = calls
-            .iter()
-            .filter(|call| !call.method.to_string().starts_with("children"))
-            .any(|call| call.args.iter().any(sets_role));
-        let is_button = matches!(root, Expr::Call(call) if ends_with(&call.func, "Button", "new"));
-        if !(has_role && is_button) {
-            self.within(has_tooltip, |finder| finder.visit_expr(root));
+        let is_button = matches!(root, Expr::Call(call) if makes_button(call))
+            || calls.iter().any(|call| gives_role(call));
+        if is_button && !calls.iter().any(|call| gives_tooltip(call)) {
+            self.found(root.span());
         }
-        let names_button =
-            calls.iter().any(|call| call.args.iter().any(names_button));
-        if calls.iter().any(|call| hears_clicks(call))
-            && !(has_role || is_button || names_button)
-        {
-            self.within(has_tooltip, |finder| finder.found(last.method.span()));
+        match root {
+            // It is counted already, only what it is made of is left.
+            Expr::Call(call) if makes_button(call) => {
+                call.args.iter().for_each(|arg| self.visit_expr(arg));
+            }
+            root => self.visit_expr(root),
         }
-        for call in calls {
-            let is_inside = call.method.to_string().starts_with("children");
-            self.within(has_tooltip && !is_inside, |finder| {
-                call.args.iter().for_each(|arg| finder.visit_expr(arg));
-            });
+        for call in calls.iter().rev() {
+            call.args.iter().for_each(|arg| self.visit_expr(arg));
         }
     }
 
+    /// One that nothing is called on.
     fn visit_expr_call(&mut self, call: &'ast ExprCall) {
-        if ends_with(&call.func, "Button", "new") {
+        if makes_button(call) {
             self.found(call.span());
         }
-        let is_tooltip = ends_with(&call.func, "Tooltip", "new")
-            || matches!(&*call.func, Expr::Path(path)
-                if path.path.segments.last().is_some_and(|it| it.ident == "tooltip_label"));
-        self.within(self.has_tooltip || is_tooltip, |finder| {
-            visit::visit_expr_call(finder, call);
-        });
-    }
-
-    fn visit_expr_path(&mut self, path: &'ast ExprPath) {
-        if role(&path.path).as_deref() == Some("Button") {
-            self.found(path.span());
-        }
-    }
-
-    fn visit_expr_macro(&mut self, item: &'ast ExprMacro) {
-        self.visit_macro(&item.mac);
+        visit::visit_expr_call(self, call);
     }
 
     /// What is in `vec![…]` and others that take expressions.
@@ -141,7 +108,6 @@ impl<'ast> Visit<'ast> for Finder {
         if let Ok(list) = item.parse_body_with(list) {
             let mut inner = Finder {
                 function: self.function.clone(),
-                has_tooltip: self.has_tooltip,
                 found: std::mem::take(&mut self.found),
             };
             list.iter().for_each(|of| inner.visit_expr(of));
@@ -150,58 +116,66 @@ impl<'ast> Visit<'ast> for Finder {
     }
 }
 
-fn ends_with(function: &Expr, of: &str, name: &str) -> bool {
-    let Expr::Path(path) = function else {
+fn makes_button(call: &ExprCall) -> bool {
+    let Expr::Path(path) = &*call.func else {
         return false;
     };
     let mut names = path.path.segments.iter().rev().map(|it| &it.ident);
-    names.next().is_some_and(|it| it == name)
-        && names.next().is_some_and(|it| it == of)
+    names.next().is_some_and(|it| it == "new")
+        && names
+            .next()
+            .is_some_and(|it| BUTTONS.iter().any(|name| it == name))
 }
 
-/// `X` of `Role::X`.
-fn role(path: &Path) -> Option<String> {
-    let mut names = path.segments.iter().rev().map(|it| &it.ident);
-    let name = names.next()?;
-    (names.next()? == "Role").then(|| name.to_string())
-}
-
-fn hears_clicks(call: &ExprMethodCall) -> bool {
-    let is_click = |arg: &Expr| {
-        matches!(arg, Expr::Path(path)
-            if path.path.segments.last().is_some_and(|it| it.ident == "Click"))
+/// `.role(Role::Button)`.
+fn gives_role(call: &ExprMethodCall) -> bool {
+    let is_button = |path: &Path| {
+        let mut names = path.segments.iter().rev().map(|it| &it.ident);
+        names.next().is_some_and(|it| it == "Button")
+            && names.next().is_some_and(|it| it == "Role")
     };
-    call.method == "on_click"
-        || call.method.to_string().starts_with("on_event")
-            && call.args.first().is_some_and(is_click)
+    let mut args = call.args.iter();
+    call.method == "role"
+        && args.any(|arg| matches!(arg, Expr::Path(it) if is_button(&it.path)))
 }
 
-/// Whether a role other than that of a button is named in `expr`.
-fn sets_role(expr: &Expr) -> bool {
-    names_role(expr, |role| role != "Button")
-}
-
-fn names_button(expr: &Expr) -> bool {
-    names_role(expr, |role| role == "Button")
-}
-
-fn names_role(expr: &Expr, is_one: fn(&str) -> bool) -> bool {
-    struct Roles(bool, fn(&str) -> bool);
-    impl<'ast> Visit<'ast> for Roles {
-        fn visit_expr_path(&mut self, path: &'ast ExprPath) {
-            self.0 |= role(&path.path).is_some_and(|role| self.1(&role));
-        }
-
-        /// Children have roles of their own.
-        fn visit_expr_method_call(&mut self, call: &'ast ExprMethodCall) {
-            if !call.method.to_string().starts_with("children") {
-                visit::visit_expr_method_call(self, call);
-            }
-        }
+fn gives_tooltip(call: &ExprMethodCall) -> bool {
+    if call.method.to_string().starts_with("tooltip") {
+        return true;
     }
-    let mut roles = Roles(false, is_one);
-    roles.visit_expr(expr);
-    roles.0
+    let is_step =
+        call.method == "map" || call.method.to_string().starts_with("when");
+    is_step
+        && call.args.iter().any(|arg| match arg {
+            Expr::Closure(closure) => ends_with_tooltip(&closure.body),
+            _ => false,
+        })
+}
+
+/// Whether the closure `|this| this.tooltip(…)` gives one to what it has got.
+fn ends_with_tooltip(body: &Expr) -> bool {
+    match body {
+        Expr::MethodCall(call) => {
+            gives_tooltip(call) || ends_with_tooltip(&call.receiver)
+        }
+        Expr::Block(block) => match block.block.stmts.last() {
+            Some(syn::Stmt::Expr(last, None)) => ends_with_tooltip(last),
+            _ => false,
+        },
+        Expr::If(choice) => {
+            let in_block = |block: &syn::Block| match block.stmts.last() {
+                Some(syn::Stmt::Expr(last, None)) => ends_with_tooltip(last),
+                _ => false,
+            };
+            let other = choice.else_branch.as_ref();
+            in_block(&choice.then_branch)
+                && other.is_some_and(|(_, other)| ends_with_tooltip(other))
+        }
+        Expr::Match(choice) => {
+            choice.arms.iter().all(|arm| ends_with_tooltip(&arm.body))
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -211,7 +185,7 @@ mod tests {
     fn bare(body: &str) -> usize {
         let source = Source::parse(
             "a.rs".into(),
-            &format!("fn view() -> impl View {{ {body} }}"),
+            &format!("fn view() -> impl IntoElement {{ {body} }}"),
         );
         without_tooltip(&source.unwrap()).len()
     }
@@ -219,16 +193,18 @@ mod tests {
     #[test]
     fn a_button_without_a_tooltip_is_found() {
         for body in [
-            "Button::new().on_click(f)",
-            "floem::views::Button::new()",
-            "let button = Button::new().style(s); wrap(button)",
-            "Label::new(a).semantics(|node| node.set_role(Role::Button))",
-            "Label::new(a).accessible_role(accesskit::Role::Button)",
-            "vec![Button::new().on_click(f).into_any()]",
-            "move || list.map(|_| Button::new())",
-            "Label::new(a).on_click(f).style(s)",
-            "Label::new(a).on_event_stop(listener::Click, f)",
-            "Label::new(a).on_click(f).accessible_role(Role::Button)",
+            "Button::new(a)",
+            "Button::new(a).ghost().on_click(f)",
+            "gpui_kit::component::button::Button::new(a).icon(b)",
+            "let button = Button::new(a).label(b); wrap(button)",
+            "vec![Button::new(a).on_click(f).into_any_element()]",
+            "move || list.map(|_| Button::new(a))",
+            "DropdownButton::new(a).button(b)",
+            "Toggle::new(a).label(b)",
+            "div().id(a).role(Role::Button).on_click(f)",
+            "Button::new(a).when(b, |this| this.child(c.tooltip(d)))",
+            "Button::new(a).on_click(|_, _, _| b.tooltip(c))",
+            "Button::new(a).map(|this| if b { this.tooltip(c) } else { this })",
         ] {
             assert_eq!(bare(body), 1, "{body}");
         }
@@ -237,43 +213,33 @@ mod tests {
     #[test]
     fn a_button_with_a_tooltip_is_not() {
         for body in [
-            "Button::new().does(a, theme).on_click(f)",
-            "Button::new().on_click(f).tip(a).style(s)",
-            "Label::new(a).semantics(|node| node.set_role(Role::Button)).does(a, config)",
-            "tooltip_label(config, Button::new().on_click(f), a)",
-            "Tooltip::new(Label::new(a).accessible_role(Role::Button), tip)",
-            "vec![Button::new().does(a, theme).into_any()]",
-            "Label::new(a).does(a, config).on_click(f)",
-            "Label::new(a).accessible_role(Role::Link).on_click(f)",
-            "Label::new(a).on_event_stop(listener::PointerDown, f)",
+            "Button::new(a).tooltip(b).on_click(f)",
+            "Button::new(a).on_click(f).tooltip_with_action(b, &C, None)",
+            "div().role(Role::Button).tooltip(|window, cx| b)",
+            "vec![Button::new(a).tooltip(b).into_any_element()]",
+            "Button::new(a).map(|this| this.icon(b).tooltip(c))",
+            "Button::new(a).map(|this| match b { true => this.tooltip(c), _ => this.tooltip(d) })",
+            "Button::new(a).map(|this| if b { this.tooltip(c) } else { this.icon(d).tooltip(e) })",
+            "div().id(a).on_click(f)",
+            "div().role(Role::Link).on_click(f)",
         ] {
             assert_eq!(bare(body), 0, "{body}");
         }
     }
 
     #[test]
-    fn the_tooltip_of_a_button_is_not_that_of_one_in_it() {
-        let inner = "Button::new().children((Button::new(), text)).does(a, theme)";
+    fn what_is_around_a_button_does_not_speak_for_it() {
+        assert_eq!(bare("div().tooltip(a).child(Button::new(b).icon(c))"), 1);
+        let inner = "Button::new(a).tooltip(b).child(Button::new(c))";
         assert_eq!(bare(inner), 1);
-        assert_eq!(bare("Stack::new().children(Button::new()).tip(a)"), 1);
-    }
-
-    #[test]
-    fn a_row_made_of_a_button_is_none() {
-        let row =
-            "Button::new().semantics(|node| node.set_role(Role::ListBoxOption))";
-        assert_eq!(bare(row), 0);
-        let child =
-            "Button::new().children(Label::new(a).accessible_role(Role::Image))";
-        assert_eq!(bare(child), 1, "the role is that of what is in it");
     }
 
     #[test]
     fn the_buttons_of_a_function_are_counted() {
         let source = Source::parse(
             "a.rs".into(),
-            "fn a() { Button::new(); Button::new(); } fn b() { Button::new(); }
-             #[cfg(test)] mod tests { fn c() { Button::new(); } }",
+            "fn a() { Button::new(x); Button::new(x); } fn b() { Button::new(x); }
+             #[cfg(test)] mod tests { fn c() { Button::new(x); } }",
         );
         let found = without_tooltip(&source.unwrap());
         let found: Vec<_> = found

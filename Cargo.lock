@@ -435,10 +435,8 @@ name = "app_types"
 version = "0.4.6"
 dependencies = [
  "lsp-types 0.95.1",
- "percent-encoding",
  "rpc",
  "tracing",
- "url",
 ]
 
 [[package]]
@@ -8482,9 +8480,6 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 [[package]]
 name = "release_channel"
 version = "0.4.6"
-dependencies = [
- "strum_macros",
-]
 
 [[package]]
 name = "renderdoc-sys"
@@ -8647,7 +8642,6 @@ dependencies = [
 name = "rpc"
 version = "0.4.6"
 dependencies = [
- "anyhow",
  "crossbeam-channel",
  "floem_rope",
  "human-sort",
@@ -9927,10 +9921,7 @@ dependencies = [
 name = "text_util"
 version = "0.4.6"
 dependencies = [
- "anyhow",
  "nucleo",
- "once_cell",
- "regex",
 ]
 
 [[package]]

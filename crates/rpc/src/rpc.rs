@@ -6,25 +6,15 @@ pub(crate) mod counter;
 pub mod dap_types;
 pub mod disk;
 pub mod file;
-pub mod file_line;
 mod parse;
 pub mod plugin;
 pub mod proxy;
 pub mod source_control;
-pub mod stdio;
 pub mod style;
 pub mod terminal;
 
 pub use parse::{Call, RequestId, RpcObject};
 use serde::{Deserialize, Serialize};
-
-#[derive(Debug)]
-pub enum RpcMessage<Req, Notif, Resp> {
-    Request(RequestId, Req),
-    Response(RequestId, Resp),
-    Notification(Notif),
-    Error(RequestId, RpcError),
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RpcError {

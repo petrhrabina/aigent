@@ -29,7 +29,6 @@ use crate::{
     dap_types::{self, DapId, RunDebugConfig, SourceBreakpoint, ThreadId},
     disk::{DiskStamp, Overwrite},
     file::{FileNodeItem, PathObject},
-    file_line::FileLine,
     plugin::{PluginId, VoltInfo, VoltMetadata},
     source_control::{LineChange, Patch},
     style::SemanticStyles,
@@ -95,9 +94,6 @@ pub enum ProxyRequest {
         rev: u64,
         /// What the text comes from.
         on_disk: DiskStamp,
-    },
-    BufferHead {
-        path: PathBuf,
     },
     /// Starts a search in the files of the workspace, and in place of the disk in the texts of the
     /// open ones. The answer comes at once, what is found as `CoreNotification::TextFound`. A search
@@ -282,34 +278,6 @@ pub enum ProxyRequest {
     ReadDiskText {
         path: PathBuf,
     },
-    SaveBufferAs {
-        buffer_id: BufferId,
-        path: PathBuf,
-        rev: u64,
-        content: String,
-        /// Whether to create the parent directories if they do not exist.
-        create_parents: bool,
-    },
-    CreateFile {
-        path: PathBuf,
-    },
-    CreateDirectory {
-        path: PathBuf,
-    },
-    TrashPath {
-        path: PathBuf,
-    },
-    DuplicatePath {
-        existing_path: PathBuf,
-        new_path: PathBuf,
-    },
-    RenamePath {
-        from: PathBuf,
-        to: PathBuf,
-    },
-    TestCreateAtPath {
-        path: PathBuf,
-    },
     DapVariable {
         dap_id: DapId,
         reference: usize,
@@ -317,9 +285,6 @@ pub enum ProxyRequest {
     DapGetScopes {
         dap_id: DapId,
         frame_id: usize,
-    },
-    ReferencesResolve {
-        items: Vec<Location>,
     },
     GetDocumentHighlights {
         path: PathBuf,
@@ -515,10 +480,6 @@ pub enum ProxyResponse {
         #[serde(default)]
         text_from: Option<DiskStamp>,
     },
-    BufferHeadResponse {
-        version: String,
-        content: String,
-    },
     ReadDirResponse {
         dir: FileNodeItem,
         items: Vec<FileNodeItem>,
@@ -619,9 +580,6 @@ pub enum ProxyResponse {
     DapGetScopesResponse {
         scopes: Vec<(dap_types::Scope, Vec<dap_types::Variable>)>,
     },
-    CreatePathResponse {
-        path: PathBuf,
-    },
     Success {},
     SaveResponse {
         /// What the save left on disk.
@@ -644,9 +602,6 @@ pub enum ProxyResponse {
     /// What is on the disk is no UTF-8 text.
     DiskNotText {
         on_disk: DiskStamp,
-    },
-    ReferencesResolveResponse {
-        items: Vec<FileLine>,
     },
     GetDocumentHighlights {
         highlights: Option<Vec<DocumentHighlight>>,
@@ -691,16 +646,6 @@ pub trait ProxyCallback: Send + FnOnce(Result<ProxyResponse, RpcError>) {}
 
 impl<F: Send + FnOnce(Result<ProxyResponse, RpcError>)> ProxyCallback for F {}
 
-/// Makes a token that marks work as pending while it lives; the label names the work.
-pub type PendingHook =
-    Arc<dyn Fn(String) -> Box<dyn std::any::Any + Send> + Send + Sync>;
-
-/// A sent request's response handler, and its pending token if a hook made one.
-struct Pending {
-    handler: Box<dyn ProxyCallback>,
-    _token: Option<Box<dyn std::any::Any + Send>>,
-}
-
 pub trait ProxyHandler {
     fn handle_notification(&mut self, rpc: ProxyNotification);
     fn handle_request(&mut self, id: RequestId, rpc: ProxyRequest);
@@ -712,8 +657,7 @@ pub struct ProxyRpcHandler {
     rx: Receiver<ProxyRpc>,
     id: Arc<AtomicU64>,
     /// The requests with no answer yet, `None` once the proxy has shut down: none comes after that.
-    pending: Arc<Mutex<Option<HashMap<u64, Pending>>>>,
-    pending_hook: Arc<Mutex<Option<PendingHook>>>,
+    pending: Arc<Mutex<Option<HashMap<u64, Box<dyn ProxyCallback>>>>>,
 }
 
 impl ProxyRpcHandler {
@@ -724,14 +668,7 @@ impl ProxyRpcHandler {
             rx,
             id: Arc::new(AtomicU64::new(0)),
             pending: Arc::new(Mutex::new(Some(HashMap::new()))),
-            pending_hook: Arc::new(Mutex::new(None)),
         }
-    }
-
-    /// Marks each request sent from now on as pending, with a token from `hook`, until its
-    /// response handler has run.
-    pub fn set_pending_hook(&self, hook: PendingHook) {
-        *self.pending_hook.lock() = Some(hook);
     }
 
     pub fn rx(&self) -> &Receiver<ProxyRpc> {
@@ -767,17 +704,8 @@ impl ProxyRpcHandler {
         f: impl ProxyCallback + 'static,
     ) -> RequestId {
         let id = self.id.fetch_add(1, Ordering::Relaxed);
-        let hook = self.pending_hook.lock().clone();
-        let token = hook.map(|hook| hook(format!("proxy request {id}")));
-
         if let Some(pending) = self.pending.lock().as_mut() {
-            pending.insert(
-                id,
-                Pending {
-                    handler: Box::new(f),
-                    _token: token,
-                },
-            );
+            pending.insert(id, Box::new(f));
         } else {
             return id;
         }
@@ -799,7 +727,7 @@ impl ProxyRpcHandler {
         };
         if let Some(pending) = pending {
             // The token drops after the handler has run, so the work stays pending until then.
-            (pending.handler)(result);
+            pending(result);
         }
     }
 
@@ -867,54 +795,6 @@ impl ProxyRpcHandler {
         self.notification(ProxyNotification::TerminalClose { term_id });
     }
 
-    pub fn get_buffer_head(&self, path: PathBuf, f: impl ProxyCallback + 'static) {
-        self.request_async(ProxyRequest::BufferHead { path }, f);
-    }
-
-    pub fn create_file(&self, path: PathBuf, f: impl ProxyCallback + 'static) {
-        self.request_async(ProxyRequest::CreateFile { path }, f);
-    }
-
-    pub fn create_directory(&self, path: PathBuf, f: impl ProxyCallback + 'static) {
-        self.request_async(ProxyRequest::CreateDirectory { path }, f);
-    }
-
-    pub fn trash_path(&self, path: PathBuf, f: impl ProxyCallback + 'static) {
-        self.request_async(ProxyRequest::TrashPath { path }, f);
-    }
-
-    pub fn duplicate_path(
-        &self,
-        existing_path: PathBuf,
-        new_path: PathBuf,
-        f: impl ProxyCallback + 'static,
-    ) {
-        self.request_async(
-            ProxyRequest::DuplicatePath {
-                existing_path,
-                new_path,
-            },
-            f,
-        );
-    }
-
-    pub fn rename_path(
-        &self,
-        from: PathBuf,
-        to: PathBuf,
-        f: impl ProxyCallback + 'static,
-    ) {
-        self.request_async(ProxyRequest::RenamePath { from, to }, f);
-    }
-
-    pub fn test_create_at_path(
-        &self,
-        path: PathBuf,
-        f: impl ProxyCallback + 'static,
-    ) {
-        self.request_async(ProxyRequest::TestCreateAtPath { path }, f);
-    }
-
     pub fn check_save(
         &self,
         path: PathBuf,
@@ -924,37 +804,8 @@ impl ProxyRpcHandler {
         self.request_async(ProxyRequest::CheckSave { path, over }, f);
     }
 
-    pub fn read_disk_text(&self, path: PathBuf, f: impl ProxyCallback + 'static) {
-        self.request_async(ProxyRequest::ReadDiskText { path }, f);
-    }
-
     pub fn took_disk_text(&self, path: PathBuf) {
         self.notification(ProxyNotification::TookDiskText { path });
-    }
-
-    pub fn text_comes_from(&self, path: PathBuf, on_disk: DiskStamp) {
-        self.notification(ProxyNotification::TextComesFrom { path, on_disk });
-    }
-
-    pub fn save_buffer_as(
-        &self,
-        buffer_id: BufferId,
-        path: PathBuf,
-        rev: u64,
-        content: String,
-        create_parents: bool,
-        f: impl ProxyCallback + 'static,
-    ) {
-        self.request_async(
-            ProxyRequest::SaveBufferAs {
-                buffer_id,
-                path,
-                rev,
-                content,
-                create_parents,
-            },
-            f,
-        );
     }
 
     pub fn save(
@@ -1038,14 +889,6 @@ impl ProxyRpcHandler {
         f: impl ProxyCallback + 'static,
     ) {
         self.request_async(ProxyRequest::GetReferences { path, position }, f);
-    }
-
-    pub fn references_resolve(
-        &self,
-        items: Vec<Location>,
-        f: impl ProxyCallback + 'static,
-    ) {
-        self.request_async(ProxyRequest::ReferencesResolve { items }, f);
     }
 
     pub fn go_to_implementation(
@@ -1222,33 +1065,10 @@ impl Default for ProxyRpcHandler {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
+    use std::sync::Arc;
 
-    use super::{
-        ProxyHandler, ProxyNotification, ProxyRequest, ProxyRpc, ProxyRpcHandler,
-    };
-    use crate::{RequestId, RpcError};
-
-    /// A handler whose hook counts the live tokens it made.
-    fn counted() -> (ProxyRpcHandler, Arc<AtomicUsize>) {
-        struct Token(Arc<AtomicUsize>);
-        impl Drop for Token {
-            fn drop(&mut self) {
-                self.0.fetch_sub(1, Ordering::SeqCst);
-            }
-        }
-        let rpc = ProxyRpcHandler::new();
-        let live = Arc::new(AtomicUsize::new(0));
-        let made = live.clone();
-        rpc.set_pending_hook(Arc::new(move |_label| {
-            made.fetch_add(1, Ordering::SeqCst);
-            Box::new(Token(made.clone()))
-        }));
-        (rpc, live)
-    }
+    use super::{ProxyHandler, ProxyNotification, ProxyRequest, ProxyRpcHandler};
+    use crate::RequestId;
 
     #[test]
     fn no_request_is_pending_once_the_proxy_has_shut_down() {
@@ -1257,50 +1077,21 @@ mod tests {
             fn handle_notification(&mut self, _: ProxyNotification) {}
             fn handle_request(&mut self, _: RequestId, _: ProxyRequest) {}
         }
-        let (rpc, live) = counted();
-        let request = || ProxyRequest::BufferHead {
-            path: "a.txt".into(),
+        let rpc = ProxyRpcHandler::new();
+        // Whoever waits holds it, and so learns that no answer comes.
+        let waits = Arc::new(());
+        let ask = || {
+            let waits = waits.clone();
+            let request = ProxyRequest::GetOpenFilesContent {};
+            rpc.request_async(request, move |_| drop(waits));
         };
-        rpc.request_async(request(), |_| {});
+        ask();
         rpc.shutdown();
-        rpc.request_async(request(), |_| {});
-        assert_eq!(live.load(Ordering::SeqCst), 2);
+        ask();
+        assert_eq!(Arc::strong_count(&waits), 3);
         rpc.mainloop(&mut NoAnswer);
-        assert_eq!(live.load(Ordering::SeqCst), 0, "sent before the shutdown");
-        rpc.request_async(request(), |_| {});
-        assert_eq!(live.load(Ordering::SeqCst), 0, "sent after it");
-    }
-
-    #[test]
-    fn a_request_is_pending_from_sent_until_its_response_handler_has_run() {
-        let (rpc, live) = counted();
-        let during = Arc::new(AtomicUsize::new(usize::MAX));
-        let (seen, counter) = (during.clone(), live.clone());
-        rpc.request_async(
-            ProxyRequest::BufferHead {
-                path: "a.txt".into(),
-            },
-            move |_| seen.store(counter.load(Ordering::SeqCst), Ordering::SeqCst),
-        );
-        let after_send = live.load(Ordering::SeqCst);
-        let Ok(ProxyRpc::Request(id, _)) = rpc.rx().try_recv() else {
-            panic!("the request was not sent");
-        };
-        rpc.handle_response(
-            id,
-            Err(RpcError {
-                code: 0,
-                message: "test".to_string(),
-            }),
-        );
-        assert_eq!(
-            (
-                after_send,
-                during.load(Ordering::SeqCst),
-                live.load(Ordering::SeqCst)
-            ),
-            (1, 1, 0),
-            "pending requests (once sent, while its handler runs, after it)"
-        );
+        assert_eq!(Arc::strong_count(&waits), 1, "sent before the shutdown");
+        ask();
+        assert_eq!(Arc::strong_count(&waits), 1, "sent after it");
     }
 }

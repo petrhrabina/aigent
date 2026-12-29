@@ -158,6 +158,7 @@ impl ProjectView {
                         .small()
                         .primary()
                         .label("Run workflow")
+                        .tooltip("Choose a workflow to run in this project")
                         .disabled(project.archived || workflows.is_empty())
                         .dropdown_caret(true)
                         .dropdown_menu(move |menu, _, _| {

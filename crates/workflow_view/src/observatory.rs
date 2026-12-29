@@ -62,6 +62,7 @@ impl WorkflowView {
                             .small()
                             .icon(chevron(is_open))
                             .label("Observatory")
+                            .tooltip("Show or hide the steps of the run in time")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.observatory_open = !this.observatory_open;
                                 this.note(
@@ -113,6 +114,7 @@ impl WorkflowView {
                     .xsmall()
                     .ghost()
                     .label("Expand all")
+                    .tooltip("Show the agents of all steps")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.note("expand all steps", "", cx);
                         this.collapsed_steps.clear();
@@ -124,6 +126,7 @@ impl WorkflowView {
                     .xsmall()
                     .ghost()
                     .label("Collapse all")
+                    .tooltip("Leave only the steps, without their agents")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.note("collapse all steps", "", cx);
                         this.collapsed_steps = (0..count).collect();

@@ -359,13 +359,8 @@ impl PluginCatalog {
     }
 
     fn tell_not_installed(&self, volt: VoltInfo, err: &anyhow::Error) {
-        // The user is told with the plugin. That Lapce is offline is as the user asked, and
-        // any other failure to download is of the network or the server.
-        if err.is::<http_client::Offline>() {
-            tracing::debug!("{} is not installed: {err:?}", volt.id());
-        } else {
-            tracing::warn!("{} is not installed: {err:?}", volt.id());
-        }
+        // The user is told with the plugin. A failure to download is of the network or the server.
+        tracing::warn!("{} is not installed: {err:?}", volt.id());
         self.plugin_rpc.core_rpc.volt_installing(volt, reason(err));
     }
 

@@ -27,7 +27,7 @@ impl Given {
     }
 
     /// Takes the place of what `plugin` has published for the file before.
-    pub fn publish(
+    pub(crate) fn publish(
         &mut self,
         plugin: PluginId,
         diagnostics: PublishDiagnosticsParams,

@@ -683,7 +683,7 @@ fn parse_header(s: &str) -> Result<LspHeader> {
     }
 }
 
-pub fn read_message<T: BufRead>(reader: &mut T) -> Result<String> {
+pub(crate) fn read_message<T: BufRead>(reader: &mut T) -> Result<String> {
     let mut buffer = String::new();
     let mut content_length: Option<usize> = None;
 

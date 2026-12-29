@@ -3,15 +3,13 @@
 //! - `unused-export`: a library's `pub` is for what another crate names. `--fix` makes the rest
 //!   `pub(crate)`, and the compiler then finds what nothing uses at all.
 //! - `module-cycle`: modules that need each other cannot be split into crates.
-//! - `button-tooltip`: a button says what it does when the pointer rests on it, see [`buttons`]. It
-//!   is off, see [`BUTTONS`].
+//! - `button-tooltip`: a button says what it does when the pointer rests on it, see [`buttons`].
 //! - `other-system`: Aigent is for macOS, a branch for one system is what it cannot be built or
 //!   tested without, see [`systems`].
 //! - `layers`: a crate depends on none of a higher layer, see [`layers`].
 //!
-//! What was there before a rule is in `xtask/baseline.txt`, and the exports that lost their reader
-//! with the old window are in `xtask/unread.txt`. A rule fails on anything new, and a line that no
-//! longer holds is removed, so both lists only get shorter. `--bless` writes the baseline anew.
+//! What was there before a rule is in `xtask/baseline.txt`. A rule fails on anything new, and a line
+//! that no longer holds is removed, so the list only gets shorter. `--bless` writes the baseline anew.
 
 use std::{
     collections::BTreeSet,
@@ -32,11 +30,6 @@ use crate::{
 };
 
 const BASELINE: &str = "xtask/baseline.txt";
-const UNREAD: &str = "xtask/unread.txt";
-
-/// Whether `button-tooltip` runs. The rule knows how a button is written in Floem, which is gone;
-/// phase 11 of docs/plan.md rewrites it for gpui-kit and turns it on.
-const BUTTONS: bool = false;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -56,8 +49,7 @@ struct Finding {
 /// Whether there is nothing new. `fix` mends what it can of the new, with `all` of the known too.
 pub(crate) fn run(workspace: &Workspace, mode: Mode) -> Result<bool> {
     let baseline = List::read(&workspace.root, BASELINE)?;
-    let unread = List::read(&workspace.root, UNREAD)?;
-    let known: BTreeSet<&str> = baseline.keys().chain(unread.keys()).collect();
+    let known: BTreeSet<&str> = baseline.keys().collect();
     let mut findings = Vec::new();
     for of in workspace.crates.values() {
         let mut unused = exports::unused(workspace, of);
@@ -72,9 +64,7 @@ pub(crate) fn run(workspace: &Workspace, mode: Mode) -> Result<bool> {
                 .extend(unused.iter().map(|export| unused_export(&of.name, export)));
         }
         findings.extend(module_cycles(&of.name, &Modules::of(of)));
-        if BUTTONS {
-            findings.extend(of.library.iter().flat_map(bare_buttons));
-        }
+        findings.extend(of.library.iter().flat_map(bare_buttons));
         findings.extend(of.library.iter().flat_map(system_branches));
     }
     findings.extend(layers::faults(workspace).into_iter().map(|fault| Finding {
@@ -85,11 +75,9 @@ pub(crate) fn run(workspace: &Workspace, mode: Mode) -> Result<bool> {
         return Ok(true);
     }
     if mode == Mode::Bless {
-        let waiting: BTreeSet<&str> = unread.keys().collect();
         let keys: BTreeSet<&str> = findings
             .iter()
             .map(|finding| finding.key.as_str())
-            .filter(|key| !waiting.contains(key))
             .collect();
         baseline.write(&keys)?;
         println!("{BASELINE}: {} nálezů", keys.len());
@@ -99,18 +87,15 @@ pub(crate) fn run(workspace: &Workspace, mode: Mode) -> Result<bool> {
     for finding in &new {
         println!("{}\n", finding.message);
     }
-    for list in [&baseline, &unread] {
+    if !gone.is_empty() {
         let left: BTreeSet<&str> =
-            list.keys().filter(|key| !gone.contains(key)).collect();
-        let solved = list.keys().count() - left.len();
-        if solved > 0 {
-            list.write(&left)?;
-            println!(
-                "{}: {solved} vyřešených řádků smazáno, zbývá {}",
-                list.name,
-                left.len()
-            );
-        }
+            baseline.keys().filter(|key| !gone.contains(key)).collect();
+        baseline.write(&left)?;
+        println!(
+            "{BASELINE}: {} vyřešených řádků smazáno, zbývá {}",
+            gone.len(),
+            left.len()
+        );
     }
     if !new.is_empty() {
         println!("{} nových nálezů", new.len());
@@ -190,7 +175,7 @@ fn bare_buttons(source: &Source) -> Vec<Finding> {
                 key: format!("button-tooltip {path} {} {}", bare.function, bare.number),
                 message: format!(
                     "{path}:{}:{}: button-tooltip: tlačítko ve funkci „{}“ nemá tooltip. \
-                     Oprava: připoj .does(|| \"Co udělá\", …), nebo použij hotové tlačítko.",
+                     Oprava: připoj .tooltip(\"What it does\").",
                     at.line,
                     at.column + 1,
                     bare.function

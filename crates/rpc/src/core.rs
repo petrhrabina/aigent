@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    RequestId, RpcError, RpcMessage,
+    RequestId, RpcError,
     dap_types::{
         self, DapId, RunDebugConfig, Scope, StackFrame, Stopped, ThreadId, Variable,
     },
@@ -180,8 +180,6 @@ pub enum CoreRequest {}
 #[serde(rename_all = "snake_case")]
 #[serde(tag = "method", content = "params")]
 pub enum CoreResponse {}
-
-pub type CoreMessage = RpcMessage<CoreRequest, CoreNotification, CoreResponse>;
 
 pub trait CoreHandler {
     fn handle_notification(&mut self, rpc: CoreNotification);

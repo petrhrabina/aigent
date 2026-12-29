@@ -86,7 +86,7 @@ impl Fields {
         }
     }
 
-    pub fn set_fonts<V: 'static>(
+    pub(crate) fn set_fonts<V: 'static>(
         &mut self,
         names: Vec<String>,
         state: &Entity<AppState>,

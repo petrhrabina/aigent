@@ -312,7 +312,7 @@ impl Palette {
     }
 
     /// The theme that is highlighted after another word was written. The list tells only of a step in it.
-    pub fn first_theme(&self) -> Option<&ThemeRow> {
+    pub(crate) fn first_theme(&self) -> Option<&ThemeRow> {
         match self.runs.first()?.first()? {
             Run::Theme(row) => Some(row),
             _ => None,

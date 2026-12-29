@@ -151,12 +151,14 @@ impl Render for Form {
                     .child(
                         Button::new("cancel-form")
                             .label("Cancel")
+                            .tooltip("Close the form, nothing is changed")
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         Button::new("submit-form")
                             .primary()
                             .label(self.submit_label)
+                            .tooltip("Send what is filled in")
                             .loading(is_sending)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.send(window, cx)
