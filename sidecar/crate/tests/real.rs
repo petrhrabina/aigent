@@ -473,6 +473,71 @@ fn a_task_returns_a_typed_value() {
 }
 
 #[test]
+fn a_task_with_a_schema_from_data_returns_what_fits_it() {
+    block_on(async {
+        let world = World::new(
+            "schema",
+            [
+                tool("StructuredOutput", &json!({ "day": 1 })),
+                tool("StructuredOutput", &json!({ "day": "2026-12-29" })),
+                tool("StructuredOutput", &json!({ "day": "today" })),
+            ],
+        )
+        .await;
+        let mut schema = json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": { "day": { "$ref": "#/$defs/day" } },
+            "required": ["day"],
+            "$defs": { "day": { "type": "string", "format": "date" } },
+        });
+        let run = async |schema: &Value| {
+            world
+                .claude
+                .run_with_schema("Which day?", schema, world.options())
+                .await
+        };
+
+        // Claude Code refuses the first output by itself and the model tries again.
+        assert_eq!(
+            run(&schema).await.unwrap().output,
+            json!({ "day": "2026-12-29" })
+        );
+        assert!(world.told().contains("/day: must be string"));
+
+        // It does not check formats.
+        let error = run(&schema).await.unwrap_err();
+
+        assert!(
+            matches!(&error, Error::Failed(reason) if reason.contains("/day: "))
+        );
+
+        // The model gets the schema as it is, only without the name of the draft.
+        let requests = world.api.requests();
+        let given = requests[0]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "StructuredOutput")
+            .unwrap();
+
+        schema.as_object_mut().unwrap().remove("$schema");
+        assert_eq!(given["input_schema"], schema);
+
+        // A keyword it does not know ends the step before the model is asked.
+        schema["x-column"] = json!(1);
+
+        let error = run(&schema).await.unwrap_err();
+
+        assert!(
+            matches!(&error, Error::Refused(reason) if reason.contains("x-column"))
+        );
+        assert_eq!(world.api.requests().len(), 3);
+        world.check();
+    });
+}
+
+#[test]
 fn an_error_of_the_api_ends_the_turn() {
     block_on(async {
         // Claude Code tries other models too, so the API refuses everything for now.

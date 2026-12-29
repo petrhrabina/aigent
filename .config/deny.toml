@@ -42,3 +42,7 @@ allow = [
   "Unicode-3.0",
   "Zlib",
 ]
+exceptions = [
+  # The MIT licence without its only condition: by jsonschema, which claude-agent uses.
+  { crate = "borrow-or-share", allow = ["MIT-0"] },
+]

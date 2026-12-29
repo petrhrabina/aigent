@@ -722,6 +722,90 @@ mod tasks {
         });
     }
 
+    /// The schema, the prompt of the second step and everything between them are data.
+    #[test]
+    fn with_schemas_from_data_go_one_after_another() {
+        block_on(async {
+            let claude = start().await;
+            let ticket = json!({
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": { "title": { "$ref": "#/$defs/text" } },
+                "required": ["title"],
+                "additionalProperties": false,
+                "$defs": { "text": { "type": "string", "minLength": 1 } },
+            });
+            let findings = json!({
+                "type": "object",
+                "properties": {
+                    "ticket": ticket["$defs"]["text"],
+                    "findings": { "type": "array", "items": { "type": "string" } },
+                },
+                "required": ["ticket", "findings"],
+            });
+            let first = claude
+                .run_with_schema(r#"json {"title":"Crash"}"#, &ticket, options())
+                .await
+                .unwrap();
+
+            assert_eq!(first.output, json!({ "title": "Crash" }));
+            assert!(first.cost_usd > 0.0);
+            assert_eq!(first.conversation.len(), 36);
+
+            let input =
+                json!({ "ticket": first.output["title"], "findings": ["one"] });
+            let second = claude
+                .run_with_schema(format!("json {input}"), &findings, options())
+                .await
+                .unwrap();
+
+            assert_eq!(second.output, input);
+        });
+    }
+
+    #[test]
+    fn with_a_broken_schema_do_not_start_claude_code() {
+        block_on(async {
+            let claude = start_with(vec![("STAND_IN_REFUSES", "1")]).await;
+            let run = async |schema: Value| {
+                claude
+                    .run_with_schema("json {}", &schema, options())
+                    .await
+                    .unwrap_err()
+            };
+            let error = run(json!({ "type": "object", "required": "all" })).await;
+
+            assert!(matches!(error, Error::Schema(_)), "{error:?}");
+            assert!(error.to_string().contains("/required: "), "{error}");
+            assert!(matches!(
+                run(json!({ "type": "object" })).await,
+                Error::Refused(_)
+            ));
+        });
+    }
+
+    #[test]
+    fn with_a_schema_check_the_output() {
+        block_on(async {
+            let claude = start().await;
+            let schema = json!({
+                "type": "object",
+                "properties": { "count": { "type": "integer" } },
+            });
+            let run = async |prompt: &str| {
+                claude
+                    .run_with_schema(prompt, &schema, options())
+                    .await
+                    .unwrap_err()
+            };
+            let error = run(r#"json {"count":"many"}"#).await;
+
+            assert!(matches!(error, Error::Failed(_)), "{error:?}");
+            assert!(error.to_string().contains("/count: "), "{error}");
+            assert!(matches!(run("echo no value").await, Error::Failed(_)));
+        });
+    }
+
     #[test]
     fn never_ask_for_permissions() {
         block_on(async {

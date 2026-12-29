@@ -35,6 +35,7 @@ mod message;
 mod options;
 mod program;
 mod questions;
+mod schema;
 mod session;
 mod sidecar;
 mod task;
@@ -74,6 +75,9 @@ pub enum Error {
     /// The data have another shape than expected.
     #[error("unexpected data: {0}")]
     Data(#[from] serde_json::Error),
+    /// The JSON Schema for the output of a task is broken or not one Claude can answer to.
+    #[error("the schema of the output cannot be used: {0}")]
+    Schema(String),
     /// Claude ended a task without the output that was asked for.
     #[error("{0}")]
     Failed(String),

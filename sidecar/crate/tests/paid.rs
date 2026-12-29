@@ -17,6 +17,7 @@ use messages::{messages_in, problem_with};
 use recorder::recorder;
 use schemars::JsonSchema;
 use serde::Deserialize;
+use serde_json::json;
 
 #[derive(Deserialize, JsonSchema)]
 struct City {
@@ -92,6 +93,35 @@ fn a_task_uses_a_tool_in_rust_and_returns_a_typed_value() {
         println!("  {:?}, {:.4} USD", answer.output, answer.cost_usd);
         assert_eq!(answer.output.code, "XK-4917");
         assert!(answer.cost_usd > 0.0);
+        check(&record);
+    });
+}
+
+/// `FakeApi` takes any schema, only the real one says whether references may stay in it.
+#[test]
+#[ignore = "paid"]
+fn a_task_returns_what_fits_a_schema_from_data() {
+    block_on(async {
+        let (_folder, claude, record) = start("paid_schema").await;
+        let schema = json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": { "day": { "$ref": "#/$defs/day" } },
+            "required": ["day"],
+            "additionalProperties": false,
+            "$defs": { "day": { "type": "string", "format": "date" } },
+        });
+        let answer = claude
+            .run_with_schema(
+                "Return the last day of the year 2026.",
+                &schema,
+                options(),
+            )
+            .await
+            .unwrap();
+
+        println!("  {}, {:.4} USD", answer.output, answer.cost_usd);
+        assert_eq!(answer.output, json!({ "day": "2026-12-31" }));
         check(&record);
     });
 }
