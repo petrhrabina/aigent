@@ -1,0 +1,113 @@
+# Nastavení, klávesy a motivy
+
+Všechno, co jde v Aigentu nastavit, leží ve složce `~/.aigent` (jinou dá `AIGENT_HOME`):
+
+| Co | Kde | Výchozí hodnoty |
+|---|---|---|
+| nastavení | `settings.toml` | [defaults/settings.toml](../defaults/settings.toml) |
+| klávesy | `keymap.toml` | [defaults/keymap.toml](../defaults/keymap.toml) |
+| motivy | `themes/*.json` | motivy kitu a One Dark |
+
+Soubory nemusí existovat. Změna platí hned, bez restartu. Když je v souboru chyba, okno řekne řádek a důvod
+a platí poslední dobré hodnoty. Rozbitý soubor aplikace nikdy nepřepíše.
+
+## Nastavení
+
+Okno nastavení otevře `cmd-,`, soubor příkaz `Open Settings File`. Okno zapisuje jen to, co se liší od
+výchozí hodnoty, a nechá v souboru komentáře i klíče, které nezná. V souboru tedy stačí jen rozdíly:
+
+```toml
+[window]
+theme       = "system"        # dark, light, nebo podle systému
+light-theme = "Default Light"
+font-size   = 15
+
+[editor]
+font-family    = "JetBrains Mono"
+line-height    = 1.6
+format-on-save = true
+autosave-delay = 1000         # ms po posledním písmenu, 0 je nikdy
+
+[terminal]
+shell           = "/opt/homebrew/bin/fish"
+shell-arguments = ["-l"]
+
+[files]
+left-out = [".git", ".DS_Store", "*.min.js", "/dist"]
+
+[claude]
+program = "/opt/homebrew/bin/claude"
+```
+
+- Všechna nastavení s popisem jsou v okně a v [schématu](../extra/schemas/settings.json).
+- `font-family = ""` a `font-size = 0` v terminálu znamená písmo editoru. Vlastnosti motivu, které mění písmo,
+  neplatí, písmo je vždy z nastavení.
+- `tab-width` je šířka znaku tabulátoru. Odsazení mezerami se pozná ze souboru.
+- `left-out` má vzory jako `.gitignore`. Co jim odpovídá, není ve stromu, v seznamu souborů ani v hledání. Seznam
+  nahrazuje výchozí, nepřidává se k němu.
+- Automatické uložení soubor neformátuje a neuloží ho, když ho mezitím změnil jiný program.
+- `shell` platí pro nový terminál, `program` pro další spuštění Clauda.
+
+## Klávesy
+
+Jeden řádek souboru je klávesa, jméno akce a případně místo, kde platí. Soubor otevře `cmd-k cmd-s`. Jména akcí
+i klávesy, které teď platí, ukazuje okno nastavení na stránce Keys.
+
+```toml
+# Nová klávesa. Akorda jsou oddělená mezerou.
+[[keys]]
+key    = "cmd-k cmd-b"
+action = "aigent::ToggleSidebar"
+
+# S pomlčkou před jménem klávesa akci už nedělá.
+[[keys]]
+key    = "cmd-b"
+action = "-aigent::ToggleSidebar"
+
+# Jen v editoru souboru.
+[[keys]]
+key     = "cmd-shift-d"
+action  = "input::CopyLineDown"
+context = "Input && mode == editor"
+
+# V terminálu patří klávesa programu, který v něm běží.
+[[keys]]
+key     = "cmd-k"
+action  = "none"
+context = "Terminal"
+```
+
+- **Klávesa:** `cmd`, `ctrl`, `alt`, `shift` a písmeno nebo jméno (`enter`, `escape`, `tab`, `space`, `up`,
+  `pagedown`, `f7`, …), spojené pomlčkou.
+- **Místo (`context`):** `Terminal`, `ThreadRequest` (Claude se na něco ptá), `Input && mode == editor` (editor
+  souboru), `Input` (každé textové pole). Bez něj platí v celém okně, i tam, kde má klávesa jinou výchozí práci.
+- Pozdější řádek vyhrává. Dva řádky se stejnou klávesou i místem ohlásí okno jako chybu a platí druhý.
+- Paleta, pole v titulku i nabídka macOS ukazují klávesu, která právě platí.
+
+## Motivy
+
+Příkaz `Change Theme` (v paletě předpona `*`) ukazuje motiv na okně už při pohybu v seznamu, enter ho vybere
+a escape vrátí ten původní. Vlastní motiv je soubor JSON ve formátu gpui-component ve složce `~/.aigent/themes`,
+otevře ji příkaz `Show Themes Folder in Finder`:
+
+```json
+{
+  "name": "Moje motivy",
+  "themes": [
+    {
+      "name": "Noc",
+      "mode": "dark",
+      "colors": {
+        "background": "#101418",
+        "foreground": "#d8dee9",
+        "primary.background": "#88c0d0"
+      }
+    }
+  ]
+}
+```
+
+- Barva, která v souboru chybí, je z výchozího motivu kitu. Úplný příklad je
+  [One Dark](../crates/ui/themes/one-dark.json).
+- Tmavý a světlý motiv se volí zvlášť, `theme` říká, který z nich platí.
+- Motiv s neznámým jménem okno ohlásí a použije výchozí.

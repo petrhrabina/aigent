@@ -19,7 +19,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{
     BasePanel, Panel, PanelEvent, PanelInfo, PanelState,
 };
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, input, v_flex};
 use gpui_kit::*;
 use serde_json::json;
 use settings::Settings;
@@ -171,14 +171,14 @@ impl TerminalView {
         cx.stop_propagation();
     }
 
-    fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+    fn copy(&mut self, cx: &mut Context<Self>) {
         let selected = self.terminal.read(cx).screen().selected();
         if let Some(text) = selected {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
 
-    fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+    fn paste(&mut self, cx: &mut Context<Self>) {
         let text = cx.read_from_clipboard().and_then(|item| item.text());
         if let Some(text) = text {
             self.terminal.update(cx, |it, cx| it.paste(&text, cx));
@@ -325,8 +325,11 @@ impl Render for TerminalView {
             .size_full()
             .key_context(CONTEXT)
             .track_focus(&self.focus)
-            .on_action(cx.listener(Self::copy))
-            .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
+            .on_action(cx.listener(|this, _: &Paste, _, cx| this.paste(cx)))
+            // The menu of the application has one Copy and Paste for all, that of the text fields.
+            .on_action(cx.listener(|this, _: &input::Copy, _, cx| this.copy(cx)))
+            .on_action(cx.listener(|this, _: &input::Paste, _, cx| this.paste(cx)))
             .on_key_down(cx.listener(Self::on_key))
             .child(
                 div()

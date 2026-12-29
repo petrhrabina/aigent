@@ -153,7 +153,8 @@ pub(crate) fn key_of(
 #[cfg(test)]
 mod tests {
     use gpui_kit::TestAppContext;
-    use settings::KeyRow;
+    use gpui_kit::component::ThemeRegistry;
+    use settings::{Configuration, KeyRow};
 
     use super::{binding, init, load};
     use crate::actions;
@@ -180,6 +181,36 @@ mod tests {
                 let bound = binding(&row, cx).map(|_| ());
                 assert_eq!(bound, Ok(()), "{label} cannot have a key");
             }
+        });
+    }
+
+    /// What the user copies from `docs/settings.md` has to work.
+    #[gpui_kit::test]
+    fn the_examples_in_the_docs_are_right(cx: &mut TestAppContext) {
+        let docs = include_str!("../../../docs/settings.md");
+        let examples = |language: &str| -> Vec<_> {
+            let start = format!("```{language}\n");
+            let parts = docs.split(start.as_str()).skip(1);
+            parts.map(|it| it.split("```").next().unwrap()).collect()
+        };
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            init(cx);
+            let [settings, keys] = examples("toml")[..] else {
+                panic!("one example of the settings and one of the keys");
+            };
+            let read = Configuration::default().next(Ok(settings), Ok(keys));
+            assert_eq!(read.settings_problems, []);
+            assert_eq!(read.keys_problems, []);
+            assert!(read.settings.editor.format_on_save);
+            assert_eq!(read.keys.len(), 4);
+            assert_eq!(load(&read.keys, cx), []);
+            let [theme] = examples("json")[..] else {
+                panic!("one example of a theme");
+            };
+            let themes = ThemeRegistry::global_mut(cx);
+            themes.load_themes_from_str(theme).unwrap();
+            assert!(themes.themes().contains_key("Noc"));
         });
     }
 
