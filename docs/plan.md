@@ -570,7 +570,7 @@ a `rewrite/workspaces`. Rozhodnutí jsou v [decisions.md](decisions.md), část 
   monitor a celá obrazovka, spuštění `Aigent.app` z Finderu.
 - **Jinak, než plán čekal:** kit potřebuje tree-sitter 0.27, proto zvýraznění z `language` zmizelo
   už teď. Volání proxy čeká na odpověď a nevrací `Task`. Postranní panel má pevnou šířku.
-  `cmd-p` do fáze 8 otevírá příkazy. Pluginy jsou vypnuté, zapne je fáze 2.
+  `cmd-p` do fáze 8 otevírá příkazy. Pluginy zapnula fáze 2.
 - **Pro další fáze:** kdo spouští program (fáze 3, 6, 9), musí počkat na prostředí přihlašovacího
   shellu, `app::environment` na to zatím nemá signál.
 
@@ -585,8 +585,8 @@ a `rewrite/workspaces`. Rozhodnutí jsou v [decisions.md](decisions.md), část 
 
 **Kroky**
 
-1. Studium Zedu a zápis rozhodnutí podle tabulek v A.2.
-2. **P1:** otevři soubor v editoru kitu, úpravy posílej do proxy (`InputEditsEvent` → `RopeDelta`
+1. Studium Zedu a zápis rozhodnutí podle tabulek v A.2. *Hotovo, viz „Model dokumentu podle Zedu“ v `docs/decisions.md`.*
+2. **P1** (*vyšel*)**:** otevři soubor v editoru kitu, úpravy posílej do proxy (`InputEditsEvent` → `RopeDelta`
    → `Update` s revizí). Test: po sto náhodných úpravách je text v proxy (`GetOpenFilesContent`)
    shodný s textem editoru. S voltem `rust-analyzer` ověř, že přijde diagnostika a po úpravě
    sedí na správném místě. Výsledek zapiš, model dokumentu podle něj uprav.
@@ -1208,7 +1208,7 @@ Co je v Zedu vidět už teď (ověřeno čtením uvedených míst):
 | Načtení znovu | je to úprava jako každá jiná: spočítá rozdíl a aplikuje ho, takže zůstane historie i kurzor | tamtéž, `reload`, `did_reload` | nenahrazovat celý text (`set_value` v kitu maže historii) |
 | Co vidí jazykový server | pro každý buffer a **každý server zvlášť** se drží řada snímků textu s číslem verze. `didChange` se staví z úprav od posledního snímku poslaného tomu serveru | `project/src/lsp_store.rs`, `on_buffer_edited`, `buffer_snapshots` | odpověď serveru nese verzi, podle snímku se dá převést na dnešní text |
 | Pozice pro LSP | vlastní typ pozice v jednotkách UTF-16 vedle bajtové | `rope/src/point_utf16.rs` | převod na jednom místě v adaptéru, ne roztroušeně |
-| Změna konců řádků | po změně pošle serveru celý text, protože vnitřně drží text s `\n` | `on_buffer_edited` | stejná past nás čeká, kit i proxy konce řádků normalizují každý po svém **(ověřit)** |
+| Změna konců řádků | po změně pošle serveru celý text, protože vnitřně drží text s `\n` | `on_buffer_edited` | nás tahle past nečeká, ani kit, ani proxy konce řádků nemění (ověřeno). Jen Enter v kitu vždy vloží `\n` |
 | Diagnostika ze sestavení | čeká 1 s klidu, než ji přijme za hotovou | `lsp_store.rs`, `DISK_BASED_DIAGNOSTICS_DEBOUNCE` | diagnostiku z `cargo check` nezobrazovat po kouskách |
 | Průběh serveru | do UI nejvýš jednou za 100 ms | tamtéž, `SERVER_PROGRESS_THROTTLE_TIMEOUT` | status bar se nemá překreslovat s každou zprávou |
 
@@ -1239,6 +1239,8 @@ Rozdíly, které Zed řešit nemusí a my ano:
 
 | Past | Důsledek | Co s tím |
 |---|---|---|
+| Posun řádku (`MoveLineDown`) s kurzorem mezi `\r` a `\n` dá kurzor za konec textu, další písmeno je panika | pád okna. Klávesou se tam kurzor nedostane, jen když se samotné `\r` napíše těsně před `\n`, třeba ze schránky | chyba kitu 1.2.0, opravit v kitu. Náhodné testy tenhle krok vynechávají |
+| Mrtvá klávesa mění text bez `InputEditsEvent` a na konci hlásí výměnu celého dokumentu | po každém `ě` by šel serveru celý text | dokument porovná texty a pošle jen rozdíl |
 | Každá úprava smaže diagnostiku | vlnovky by při psaní blikaly | držet je v modelu dokumentu, po každé úpravě posunout a vložit znovu |
 | Otevřené hledání projde při každém stisku celý text na vlákně UI | u souboru v megabajtech se psaní zadrhne | nad určitou velikost hledat vlastním kódem na pozadí (`searchable(false)` nechá zkratku probublat) |
 | `value()` vyrobí celý text jako `String` | drahé při každém volání | číst `text()` (rope) a `InputEditsEvent` |
@@ -1344,7 +1346,8 @@ Záložní cesta, kdyby registrace za běhu nevyšla: vlastní `InputHighlighter
 **Podle Zedu** (2.4): synchronizace dokumentu se serverem, verze a zahazování starých odpovědí,
 uložení a životní cyklus serveru se navrhují podle tabulek v A.2. Klient v `plugin_host` dnes
 posílá přírůstkovou změnu jen pro jednoduché vložení nebo smazání, jinak celý text. Zed staví
-změnu z úprav od posledního snímku. Jestli to má cenu přenést i do proxy, ukáže pokus P1.
+změnu z úprav od posledního snímku. Od P1 posílá i proxy všechny úpravy po částech, celý text jen
+tam, kde by server mohl místo pochopit jinak.
 
 **Co při přepisu opravit** (strana UI se píše znovu, takže to nic navíc nestojí)
 

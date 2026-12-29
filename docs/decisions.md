@@ -60,6 +60,24 @@ To, co popisují tyhle body, je jen v tagu `floem-final`. Zůstávají tu jako p
 - **Větve se slučují lokálně, GitHub se nepoužívá.** Čekání na něj zdržovalo. Kontroly pouští git hooky: `checks:commit` před commitem a `checks:merge` před sloučením do `main`.
 - **Windows ani Linux se nepodporují.** Uživatel je nepoužívá. Větve podle systému, které v kódu zbyly, jsou v `xtask/baseline.txt`.
 
+## Model dokumentu podle Zedu
+
+Jak tyhle potíže řeší Zed a co z toho máme my. Zed má licenci GPL: je přečtený, popsaný vlastními slovy a nic z něj není převzaté. Kdo staví dál, vystačí s touhle tabulkou.
+
+| Otázka | Zed a proč | My |
+| --- | --- | --- |
+| Kdy je soubor neuložený | Porovná verzi textu s verzí při posledním uložení. Příznak by po vrácení všech změn zůstal viset. Soubor jen pro čtení neuložený být nemůže, nový nebo smazaný jen s nějakým textem | Stejně, ale porovná se text: návrat zpět u nás dá textu nové číslo revize. Udělá to `rewrite/document` |
+| Kdy je konflikt s diskem | Disk má jiný čas než při uložení a zároveň jsou v editoru neuložené úpravy. Smazaný soubor konflikt není | Místo času otisk obsahu (`DocumentOrigin`), proxy ho porovná těsně před zápisem. Čas se změní i bez změny obsahu, třeba přepnutím větve tam a zpět |
+| Soubor se změnil na disku | Bez neuložených úprav se sám načte znovu, s nimi se na něj nesáhne a uživatel se rozhodne | Stejně |
+| Načtení znovu | Na pozadí spočítá rozdíl a použije ho jako obyčejnou úpravu, jen když se text mezitím nezměnil. Zůstane historie i kurzor | Stejně: `replace_ranges`, nikdy `set_value`, ten historii smaže a o změně neřekne |
+| Co se uloží | Snímek textu s verzí. Po zápisu je uložená právě ta verze, ne to, co uživatel mezitím dopsal | Stejně, číslem je revize |
+| Jak se soubor zapisuje | Přímo do něj, ne přes dočasný soubor a přejmenování. To by rozbilo odkazy, práva a sledování. Atomicky píše jen vlastní nastavení | Taky přímo, ale vedle leží kopie, dokud zápis neuspěje. Pád v půlce tedy práci nevezme. Uměla to už crate `buffer` |
+| Kdo dokument vlastní | Editory. Sklad na ně jen ukazuje, dvě otevření naráz sdílí jedno načtení. S posledním editorem dokument zanikne a server dostane `didClose` | `AppState` drží `Entity<Document>`, zahození zavře i kopii v proxy. Soubor má jednu záložku, takže není co sdílet |
+| Jak rozsahy drží na místě | Kotva patří ke vloženému kousku textu, ne k číslu. Kit kotvy pro cizí data nemá | Rozsahy v bajtech posune každá úprava. Text připsaný těsně před nebo za rozsah do něj nepatří, rozsah s celým smazaným textem zanikne |
+| Číslo verze a servery | Pro každý server zvlášť si pamatuje poslední snímky s čísly. Odpověď umístí do snímku, o kterém mluví, a posune ji na dnešní text. Neznámé číslo zahodí | Číslo je jedno pro všechny, protože změny posílá proxy všem ve stejném pořadí. Dokument si pamatuje posledních 500 změn. Neznámé číslo zahodí, novější odpověď je na cestě |
+| Diagnostika z `cargo check` | Mluví o souboru na disku, i když ji pošle server s číslem dnešního textu. Posouvá se od uložené verze | Stejně, podle zdroje `rustc` a `clippy`. Bez toho se s každou zprávou serveru vracela na místo ze začátku |
+| Konce řádků | V paměti má jen `\n`, pamatuje si jeden druh konce pro celý soubor a při uložení tak sjednotí i smíšený | Editor, proxy i disk mají bajty přesně stejné. Kit ani proxy je nemění, převod by byl jen další místo, kde se kopie rozejdou. Enter v kitu ale vždy vloží `\n`: u souboru, který byl celý v CRLF, to má před uložením srovnat `rewrite/document`, smíšený soubor zůstane, jak je |
+
 ## Přepis na gpui-kit
 
 Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
@@ -120,7 +138,6 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
 - **Co backend umí, říká `Backend::offers(Feature)`.** Co neumí, na to se `AppState` neptá, slot dostane chybu `NotOffered` bez oznámení a bez záznamu. Volání přesto je chyba okna a zapíše se. Zamítnuto: prázdné seznamy, okno by tvrdilo, že projekty nejsou, i když je jen neumíme načíst.
 - **Co proxy neví, je v `domain` `None`:** co je připravené ke commitu, počty řádků jednotlivých souborů a větev složky bez repozitáře. Přejmenovaný soubor je smazaný a přidaný, tak ho má i git bez hledání přejmenování.
 - **Na první stav gitu se čeká.** Proxy o složce bez repozitáře mlčí, proto se `backend` nejdřív zeptá `git2`, jestli v nějakém je. Zamítnuto: vrátit do té doby stav beze změn, nebyla by to pravda.
-- **Pluginy jsou v `backend` do fáze 2 vypnuté** (`set_plugins_disabled`). Proxy by jinak při startu prošel celou složku a mohl spustit jazykové servery, i když žádný dokument není otevřený. Bez pluginů nespustí ani nestáhne nic, stojí jen vlákna. Nic z toho nevznikne dřív než s prvním použitím složky.
 - **Strom vynechává `.git`, `.svn`, `.hg`, `CVS`, `.DS_Store` a `Thumbs.db`**, výchozí hodnotu nastavení `files-exclude`. Nastavení začne platit ve fázi 11.
 - **Soubor nad 16 MB a soubor, který není text v UTF-8, se odmítne** (`Refused`, tedy varování, ne chyba). Skutečnou mez editoru změří P8. Proxy kvůli tomu dostal vlastní kód chyby `RpcError::NOT_TEXT`, chování se nezměnilo. Zamítnuto: poznat důvod podle textu chyby.
 - **Test nad skutečnými vlákny zachytí logy celého procesu** (`diagnostics::capture_all_threads`). `capture` vidí jen vlákno testu, chyba z proxy by v něm chyběla.
@@ -137,10 +154,22 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
 - **`cmd-p` otevře do fáze 8 paletu příkazů**, protože soubory ještě hledat nejde. Dotaz bez předpony a s předponou, kterou backend neumí, ukáže seznam režimů. Zamítnuto: prázdný režim souborů a klávesa, která nic neudělá.
 - **Nastavení, motivy a rozšíření mají vlastní `Feature::Settings`**, i když ještě nemají žádné volání. Jejich nabídka by v aplikaci nic neudělala, tak v ní není, a testy nad `mock_backend` ji mají dál.
 - **Příkaz, který zrovna nemá co dělat, není v paletě** (zpět bez historie, zavřít záložku bez souboru). Rozhoduje o tom stejná funkce jako o klávesách.
-- **Editor je do fáze 2 jen ke čtení** a ze status baru zmizelo napevno napsané `LF`, u souboru s CRLF lhalo.
+- **Ze status baru zmizelo napevno napsané `LF`**, u souboru s CRLF lhalo.
 - **Databáze se otevírá na pozadí a okno na ni čeká** (asi 25 ms), aby se rovnou otevřelo na svém místě. Zamítnuto: otevřít okno hned a pak ho přesunout.
 - **Když start selže, řekne to malé okno `Aigent cannot start`** s důvodem a cestou k logu, i když nejde založit ani log. Návratový kód zmizel, GPUI na macOS proces ukončí samo.
 - **Prostředí shellu se čte až po startu na pozadí**: `$SHELL -l -c`, tedy jako dřív jen přihlašovací shell a jen když Aigent nespustil terminál. Dřív na něj start čekal a bez časového limitu. Na tomhle počítači trvá 10 ms (celé i s převzetím do 100 ms), interaktivní shell 340 ms a dal stejnou `PATH`. Výstup profilu se oddělí značkou a proměnné nulovým bajtem, po 10 s se shell ukončí. Kdo bude spouštět programy (fáze 3, 6 a 9), musí na načtení počkat.
 - **První panika v běhu ukáže systémové oznámení přes `osascript`**, tedy z jiného procesu, který pád přežije. Podrobnosti má deník, vlastní soubory `crash-*.log` se nevrátily. Zamítnuto: volat CoreFoundation přímo, bylo by to `unsafe` kvůli jednomu dialogu.
 - **Obsluha paniky v `rayon` se nevrátila.** Naše crates ho už nepoužívají a GPUI přes něj nepouští úlohy, které by proces shodily.
 - **Start nad vymyšlenými daty zanikl i s funkcí `mock`.** Vzhled ukáže `task preview`. Kdyby fáze potřebovala vymyšlený svět ovládat rukou, je to příklad o deseti řádcích.
+- **P1 vyšel: kopie textu v proxy drží s editorem kitu.** Zpráva `Update` s `RopeDelta` a revizí zůstala, záložní cesta z přílohy D není potřeba. Náhodné úpravy (víc kurzorů, vracení, schránka, skládaná písmena, smíšené konce řádků) nad skutečným editorem a skutečným proxy zkouší `crates/document/tests/real/properties.rs`. Diagnostiku skriptovaného serveru `server.rs` vedle, skutečný `rust-analyzer` je vyzkoušený ručně.
+- **Pravdu má jen text editoru, dokument o ní proxy vypráví přes `DocumentCopy`.** Její volání nečekají a chodí z vlákna UI jedním kanálem, takže úpravy nejde přeházet. Ostatní metody `Backend` běží na pozadí a pořadí nezaručí. Zamítnuto: číslovat úpravy a v proxy je řadit, a posílat celý text.
+- **Jedna událost editoru je jedna revize**, i když má víc úprav (víc kurzorů, vrácení). Proxy přijme jen revizi o jedna větší a stejnou délku textu. Jinak nezmění nic, serverům nic neřekne a jednou požádá o celý text. **Ztrátu poslední úpravy pozná až další úprava nebo uložení**, proto uložení odmítnuté kvůli revizi znamená poslat text znovu a zkusit to ještě jednou.
+- **Úpravy z kitu se před odesláním porovnají s texty.** Po mrtvé klávese kit hlásí výměnu celého dokumentu. Dokument z ní vezme jen to, co se opravdu liší, jinak by po každém `ě` zmizela diagnostika a serveru by šel celý text. Skládané písmeno se neposílá, dokud není napsané.
+- **Když proxy spadne, dokument si kopii otevře znovu** a pošle jí svůj text i původ (`comes_from`). Pozdější uložení tak nepřepíše, co mezitím zapsal jiný program.
+- **Diagnostika chodí po jednotlivých serverech** (`PublishDiagnostics` nese server). Sloučený seznam míchal zprávy o různých verzích textu.
+- **Pozice v UTF-16 se převádí na dvou místech:** odpovědi v `document` (`offset_at`), úpravy pro servery v `plugin_host` (`document_change.rs`), obojí přes `encoding`. Osamělé `\r` je podle protokolu konec řádku, podle kitu ne. Server proto u takového souboru dostává celý text a diagnostika v něm může být o řádky vedle.
+- **Pluginy běží, ale jazykový server až pro otevřený dokument.** Otevření složky přečte jen popisy nainstalovaných pluginů. Vypínač `set_plugins_disabled` zanikl. Plugin s jazykem spustí jen dokument v tom jazyce. `workspace-contains` se hledá ve složce jen pro pluginy bez jazyka, a jen jednou. Dřív kvůli tomu proxy při startu prošel celou složku.
+- **Otevřený je jen soubor vybrané záložky a editor je dál jen ke čtení**, dokud nejde uložit. Jinak by šlo napsat něco, co se ztratí přepnutím záložky. `rewrite/document` bude držet dokument pro každou záložku a editor odemkne.
+- **`Backend::file_text` nahradilo `open_document`.** Soubor, který nejde přečíst, je chyba. Dřív proxy vrátil prázdný text a uložení by soubor smazalo.
+- **Soubor ve sledované složce nemá vlastní sledování.** macOS při každé změně seznamu zastaví hlášení všech ostatních a vlákno proxy asi na 0,1 s, tolik stálo každé otevření souboru.
+- **Server, který naběhne pozdě, dostane text z katalogu pluginů**, ne z proxy. Dřív se ho ptal proxy a změny, které už čekaly ve frontě, pak dostal dvakrát.
