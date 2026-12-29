@@ -23,8 +23,6 @@ pub enum WrapStyle {
     /// Wrap at the editor width
     #[default]
     EditorWidth,
-    // /// Wrap at the wrap-column
-    // WrapColumn,
     /// Wrap at a specific width
     WrapWidth,
 }
@@ -33,7 +31,6 @@ impl WrapStyle {
         match self {
             WrapStyle::None => "none",
             WrapStyle::EditorWidth => "editor-width",
-            // WrapStyle::WrapColumn => "wrap-column",
             WrapStyle::WrapWidth => "wrap-width",
         }
     }
@@ -42,7 +39,6 @@ impl WrapStyle {
         match s {
             "none" => Some(WrapStyle::None),
             "editor-width" => Some(WrapStyle::EditorWidth),
-            // "wrap-column" => Some(WrapStyle::WrapColumn),
             "wrap-width" => Some(WrapStyle::WrapWidth),
             _ => None,
         }
@@ -64,8 +60,6 @@ pub struct EditorConfig {
     pub font_family: String,
     #[field_names(desc = "Set the editor font size")]
     font_size: usize,
-    #[field_names(desc = "Set the font size in the code glance")]
-    pub code_glance_font_size: usize,
     #[field_names(
         desc = "Set the editor line height. If less than 5.0, line height will be a multiple of the font size."
     )]
@@ -92,8 +86,6 @@ pub struct EditorConfig {
     pub cursor_surrounding_lines: usize,
     #[field_names(desc = "The kind of wrapping to perform")]
     pub wrap_style: WrapStyle,
-    // #[field_names(desc = "The number of columns to wrap at")]
-    // pub wrap_column: usize,
     #[field_names(desc = "The number of pixels to wrap at")]
     pub wrap_width: usize,
     #[field_names(
@@ -103,21 +95,9 @@ pub struct EditorConfig {
     #[field_names(desc = "The number of pixels to show completion")]
     pub completion_width: usize,
     #[field_names(
-        desc = "If the editor should show the documentation of the current completion item"
-    )]
-    pub completion_show_documentation: bool,
-    #[field_names(
         desc = "Should the completion item use the `detail` field to replace the label `field`?"
     )]
     pub completion_item_show_detail: bool,
-    #[field_names(
-        desc = "If the editor should show the signature of the function as the parameters are being typed"
-    )]
-    pub show_signature: bool,
-    #[field_names(
-        desc = "If the signature view should put the codeblock into a label. This might not work nicely for LSPs which provide invalid code for their labels."
-    )]
-    pub signature_label_code_block: bool,
     #[field_names(
         desc = "Whether the editor should enable automatic closing of matching pairs"
     )]
@@ -175,10 +155,6 @@ pub struct EditorConfig {
     // TODO: Error lens but put entirely on the next line
     // TODO: error lens with indentation matching.
     #[field_names(
-        desc = "Set error lens font family. If empty, it uses the inlay hint font family."
-    )]
-    pub error_lens_font_family: String,
-    #[field_names(
         desc = "Set the error lens font size. If 0 it uses the inlay hint font size."
     )]
     pub error_lens_font_size: usize,
@@ -219,10 +195,6 @@ pub struct EditorConfig {
     )]
     pub autosave_interval: u64,
     #[field_names(
-        desc = "Whether the document should be formatted when an autosave is triggered (required Format on Save)"
-    )]
-    pub format_on_autosave: bool,
-    #[field_names(
         desc = "If enabled the cursor treats leading soft tabs as if they are hard tabs."
     )]
     pub atomic_soft_tabs: bool,
@@ -230,12 +202,6 @@ pub struct EditorConfig {
         desc = "Use a double click to interact with the file explorer.\nOptions: single (default), file or all."
     )]
     pub double_click: ClickMode,
-    #[field_names(desc = "Move the focus as you type in the global search box")]
-    pub move_focus_while_search: bool,
-    #[field_names(
-        desc = "Set the default number of visible lines above and below the diff block (-1 for infinite)"
-    )]
-    pub diff_context_lines: i32,
     #[field_names(desc = "Whether the editor colorizes brackets")]
     pub bracket_pair_colorization: bool,
     #[field_names(desc = "Bracket colorization Limit")]

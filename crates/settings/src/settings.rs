@@ -1268,6 +1268,44 @@ mod file_tests {
 }
 
 #[cfg(test)]
+mod schema_tests {
+    use std::collections::BTreeSet;
+
+    use super::DEFAULT_SETTINGS;
+
+    /// An editor that checks the settings by the schema calls what is not in it a mistake.
+    #[test]
+    fn the_schema_has_the_settings_there_are() {
+        let schema: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../extra/schemas/settings.json"
+        ))
+        .unwrap();
+        let settings: toml::Table = toml::from_str(DEFAULT_SETTINGS).unwrap();
+        for (section, settings) in &settings {
+            let settings = settings.as_table().unwrap();
+            let properties = &schema["definitions"]["Settings"]["properties"];
+            let definition = properties[section]["$ref"]
+                .as_str()
+                .unwrap_or_else(|| panic!("the schema has no [{section}]"))
+                .trim_start_matches("#/definitions/");
+            let mut in_schema: BTreeSet<&str> =
+                schema["definitions"][definition]["properties"]
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .map(String::as_str)
+                    .collect();
+            if ["agent", "bridge"].contains(&section.as_str()) {
+                assert!(in_schema.remove("env"), "{section}: only in a comment");
+            }
+            let there_are: BTreeSet<&str> =
+                settings.keys().map(String::as_str).collect();
+            assert_eq!(in_schema, there_are, "[{section}]");
+        }
+    }
+}
+
+#[cfg(test)]
 mod one_dark_tests {
     use super::*;
 

@@ -8,10 +8,7 @@ font-family = ""
 font-size = 13
 header-height = 35
 status-height = 25
-tab-min-width = 100
-activity-width = 50
 scroll-width = 10
-drop-shadow-width = 0
 
 [color-theme.base]
 black = "#383A42"
@@ -102,23 +99,15 @@ dim-text = "#A0A1A7"
 "lapce.button.primary.foreground" = "$white"
 
 # tab
-"lapce.tab.active.background" = "$primary-background"
-"lapce.tab.active.foreground" = "$text"
 "lapce.tab.active.underline" = "#528BFF"
 
-"lapce.tab.inactive.background" = "#EAEAEB"
-"lapce.tab.inactive.foreground" = "$text"
 "lapce.tab.inactive.underline" = "#528BFF77"
 
-"lapce.tab.separator" = "#B4B4B4"
 
 "lapce.icon.active" = "$text"
 "lapce.icon.inactive" = "$dim-text"
 
 
-"lapce.plugin.name" = "#444444"
-"lapce.plugin.description" = "$text"
-"lapce.plugin.author" = "#707070"
 
 "terminal.cursor" = "$text"
 "terminal.foreground" = "$text"
@@ -154,7 +143,6 @@ dim-text = "#A0A1A7"
 "editor.visible_whitespace" = "$grey"
 "editor.indent_guide" = "$grey"
 "editor.drag_drop_background" = "#79c1fc33"
-"editor.drag_drop_tab_background" = "#0b0e1433"
 "editor.sticky_header_background" = "$primary-background"
 
 "inlay_hint.foreground" = "$text"
@@ -177,17 +165,13 @@ dim-text = "#A0A1A7"
 "tooltip.foreground" = "$text"
 
 "palette.background" = "$secondary-background"
-"palette.foreground" = "$text"
 "palette.current.background" = "$current-background"
-"palette.current.foreground" = "$text"
 
 "completion.background" = "$secondary-background"
 "completion.current" = "$current-background"
 
 "hover.background" = "$secondary-background"
 
-"activity.background" = "$secondary-background"
-"activity.current" = "$primary-background"
 
 "debug.breakpoint" = "$red"
 "debug.breakpoint.hover" = "#E4564966"
@@ -196,12 +180,8 @@ dim-text = "#A0A1A7"
 "panel.foreground" = "$text"
 "panel.foreground.dim" = "$dim-text"
 "panel.current.background" = "$current-background"
-"panel.current.foreground" = "$text"
-"panel.current.foreground.dim" = "$dim-text"
 "panel.hovered.background" = "#CBCBCB"
 "panel.hovered.active.background" = "$dim-text"
-"panel.hovered.foreground" = "$text"
-"panel.hovered.foreground.dim" = "$dim-text"
 
 "status.background" = "$secondary-background"
 "status.foreground" = "$text"
