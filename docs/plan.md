@@ -699,7 +699,7 @@ rozhovoru, kvóta, víc účtů naráz.
 
 **Kroky**
 
-1. (*hotovo, kroky 1 až 5*) Proxy: požadavek, který vrátí sjednocený patch mezi HEAD a pracovní kopií (text otevřeného
+1. (*hotovo, kroky 1 až 6*) Proxy: požadavek, který vrátí sjednocený patch mezi HEAD a pracovní kopií (text otevřeného
    bufferu má přednost před diskem) s celým souborem jako kontextem.
 2. Panel změn nad stavem z proxy (`DiffInfo` přichází sám jako událost).
 3. Diff komponentou kitu, sjednocený i ve dvou sloupcích. Klik na řádek otevře soubor na tom řádku.
