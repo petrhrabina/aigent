@@ -1725,7 +1725,7 @@ fn folder_to_await_in(path: &Path) -> Option<&Path> {
 }
 
 /// What git, or the rules over it, have said against a request.
-fn git_error(error: &anyhow::Error) -> RpcError {
+pub(crate) fn git_error(error: &anyhow::Error) -> RpcError {
     let is_refused = error.downcast_ref::<Refused>().is_some();
     RpcError {
         code: match is_refused {
@@ -1983,7 +1983,7 @@ impl FileWatchNotifier {
 }
 
 /// Where the links in `path` lead, as far as it is there.
-fn without_links(path: &Path) -> PathBuf {
+pub(crate) fn without_links(path: &Path) -> PathBuf {
     path.ancestors()
         .find_map(|above| {
             let rest = path.strip_prefix(above).ok()?;
@@ -2016,7 +2016,12 @@ fn is_news_in_git_folder(path: &Path) -> bool {
         }
     }
     above.is_none_or(|name| {
-        name.ends_with("HEAD") || matches!(name, "index" | "packed-refs" | "config")
+        // The last two are of a worktree.
+        name.ends_with("HEAD")
+            || matches!(
+                name,
+                "index" | "packed-refs" | "config" | "locked" | "gitdir"
+            )
     })
 }
 
@@ -2792,6 +2797,8 @@ mod tests {
                 (&common, "info/exclude"),
                 (&common, "refs/heads/objects/new"),
                 (&common, "modules/logs/HEAD"),
+                (&common, "worktrees/other/HEAD"),
+                (&common, "worktrees/other/locked"),
             ] {
                 assert!(looks(&git.join(name), data), "{what}: {name}");
             }

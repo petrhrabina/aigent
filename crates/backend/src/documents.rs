@@ -18,7 +18,7 @@ use rpc::{
     source_control as told,
 };
 
-use crate::handle::{Handle, Line, NoAnswer};
+use crate::handle::{Handle, Line, NoAnswer, Use};
 use crate::language_server::number;
 
 /// A larger file is not opened: the text is in the memory of the window and of the proxy, and a search
@@ -35,6 +35,7 @@ pub(crate) fn too_big(length: u64) -> Option<String> {
 }
 
 pub(crate) struct OpenCopy {
+    _use: Use,
     pub(crate) line: Line,
     /// The folder of the proxy.
     pub(crate) cwd: PathBuf,
@@ -247,6 +248,7 @@ impl Handle {
     pub fn open_document(&self, path: PathBuf) -> Result<OpenedDocument, NoAnswer> {
         // Before the request: an opening whose answer nobody took is closed all the same.
         let copy = OpenCopy {
+            _use: self.a_use(),
             line: self.line(),
             cwd: self.cwd().to_path_buf(),
             id: BufferId::next(),
@@ -280,6 +282,7 @@ impl Handle {
         origin: &DocumentOrigin,
     ) -> Result<Box<dyn DocumentCopy>, NoAnswer> {
         let copy = OpenCopy {
+            _use: self.a_use(),
             line: self.line(),
             cwd: self.cwd().to_path_buf(),
             id: BufferId::next(),

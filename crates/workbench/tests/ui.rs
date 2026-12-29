@@ -8,6 +8,8 @@ mod changes;
 mod claude;
 #[path = "../../backend/tests/support/conversations.rs"]
 mod conversations;
+#[path = "ui/projects.rs"]
+mod projects;
 #[path = "ui/real.rs"]
 mod real;
 #[path = "ui/servers.rs"]
@@ -198,9 +200,10 @@ impl<B> Test<B> {
         .unwrap()
     }
 
-    /// The commands that the palette offers.
-    fn commands(&self, cx: &mut TestAppContext) -> Vec<String> {
+    /// The commands that the palette offers for what is typed. Only those in sight: the list is longer.
+    fn commands(&self, typed: &str, cx: &mut TestAppContext) -> Vec<String> {
         self.run(OpenCommands, cx);
+        self.write(typed, cx);
         let labels = cx
             .update_window(self.window, |_, window, _| {
                 let items = window.find_all_by_role(gpui_kit::Role::ListBoxOption);

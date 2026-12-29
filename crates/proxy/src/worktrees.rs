@@ -1,0 +1,442 @@
+//! The worktrees of a repository. libgit2 reads them, the program `git` makes and removes them, as only
+//! it runs the hooks and the filters of the user.
+//!
+//! No thread of a proxy does this: a hook of a checkout can run for minutes, and nothing else is to wait
+//! for it. The calls run where they are called.
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+use std::{fs, io};
+
+use anyhow::{Context, Result};
+use git2::{
+    BranchType, ErrorCode, Oid, Repository, Status, StatusOptions,
+    WorktreeLockStatus,
+};
+use rpc::RpcError;
+
+use crate::dispatch::{git_error, without_links};
+use crate::git::WorkspaceRepository;
+use crate::git_write::{git, keep_in_trash, refused};
+use crate::search::LEFT_OUT;
+
+/// More commits are not looked for, so many are not read one by one anyway.
+const COMMITS: usize = 1000;
+
+/// A worktree as git has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    /// Without links, as far as it is there.
+    pub path: PathBuf,
+    pub head: Head,
+    /// The folder is not on the disk.
+    pub is_missing: bool,
+    /// Why git was told to keep it. The reason can be empty.
+    pub locked: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Head {
+    Branch(String),
+    /// The id of the commit, it is on no branch.
+    Commit(String),
+}
+
+/// What goes away with a worktree.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Loss {
+    /// The branch it is on.
+    pub branch: Option<String>,
+    /// The changed files and those git does not know, from the folder, with the time of the last change.
+    pub files: Vec<(String, Option<SystemTime>)>,
+    /// What git ignores, a folder ends in `/`.
+    pub ignored: Vec<String>,
+    /// The commits that nothing but its branch leads to, the last one first.
+    pub commits: Vec<String>,
+}
+
+/// A worktree to be made.
+#[derive(Clone, Copy, Debug)]
+pub struct New<'a> {
+    pub branch: &'a str,
+    /// Where a new branch begins, `None` is the last commit of the folder that is asked.
+    pub from: Option<&'a str>,
+    /// The full path of its folder, which is not there yet.
+    pub path: &'a Path,
+}
+
+/// The worktrees of the repository of `folder`, but for the main one and the one that `folder` is in. A
+/// folder in no repository has none.
+pub fn list(folder: &Path) -> Result<Vec<Found>, RpcError> {
+    list_of(folder).map_err(|error| git_error(&error))
+}
+
+fn list_of(folder: &Path) -> Result<Vec<Found>> {
+    let files = match WorkspaceRepository::of(folder) {
+        Ok(files) => files,
+        Err(error) if is_absent(&error) => return Ok(Vec::new()),
+        Err(error) => return Err(error).context("The repository cannot be opened"),
+    };
+    let own = without_links(&files.root);
+    let mut found = Vec::new();
+    for name in files.repo.worktrees()?.iter() {
+        let Ok(Some(name)) = name else {
+            tracing::warn!("a worktree is left out, its name is no text");
+            continue;
+        };
+        match worktree(&files.repo, name) {
+            Ok(worktree) if worktree.path == own => {}
+            Ok(worktree) => found.push(worktree),
+            // git writes the files of a new one one by one, and another program can remove one now.
+            Err(error) => {
+                tracing::debug!("the worktree {name} is left out: {error:#}");
+            }
+        }
+    }
+    found.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(found)
+}
+
+fn is_absent(error: &anyhow::Error) -> bool {
+    let error = error.downcast_ref::<git2::Error>();
+    error.is_some_and(|error| error.code() == ErrorCode::NotFound)
+}
+
+fn worktree(repo: &Repository, name: &str) -> Result<Found> {
+    let known = repo.find_worktree(name)?;
+    // Read from there and not from the folder, which can be gone.
+    let head = repo.commondir().join("worktrees").join(name).join("HEAD");
+    let head = fs::read_to_string(&head)?;
+    let head = match head.trim().strip_prefix("ref: ") {
+        Some(name) => {
+            let branch = name.strip_prefix("refs/heads/").unwrap_or(name);
+            Head::Branch(branch.to_string())
+        }
+        None => Head::Commit(head.trim().to_string()),
+    };
+    Ok(Found {
+        path: without_links(known.path()),
+        head,
+        is_missing: !known.path().is_dir(),
+        locked: match known.is_locked()? {
+            WorktreeLockStatus::Unlocked => None,
+            WorktreeLockStatus::Locked(reason) => {
+                Some(reason.unwrap_or_default().trim().to_string())
+            }
+        },
+    })
+}
+
+/// Makes a worktree with its folder: over the branch when it exists, here or in a remote repository, and
+/// else over a new one.
+pub fn add(folder: &Path, new: New) -> Result<(), RpcError> {
+    add_to(folder, new).map_err(|error| git_error(&error))
+}
+
+fn add_to(folder: &Path, new: New) -> Result<()> {
+    let files = repository_of(folder)?;
+    let repo = &files.repo;
+    let is_known = match repo.find_branch(new.branch, BranchType::Local) {
+        Ok(_) => true,
+        // git itself says what is wrong with a name that cannot be.
+        Err(error)
+            if matches!(
+                error.code(),
+                ErrorCode::NotFound | ErrorCode::InvalidSpec
+            ) =>
+        {
+            new.from.is_none() && is_in_remote(repo, new.branch)?
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if is_known && new.from.is_some() {
+        return Err(refused(format!(
+            "The branch {} exists already, so it cannot begin elsewhere",
+            new.branch
+        )));
+    }
+    // git would make the branch first, refuse the folder then, and leave the branch behind.
+    let is_free = match fs::read_dir(new.path) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+    };
+    if !is_free {
+        let path = new.path.display();
+        return Err(refused(format!("{path} already exists")));
+    }
+    let [worktree, add] = ["worktree", "add"].map(OsStr::new);
+    let (branch, path) = (OsStr::new(new.branch), new.path.as_os_str());
+    let made = if is_known {
+        git(&files.root, &[worktree, add, path, branch])
+    } else {
+        let from = match new.from {
+            // As an id it cannot be an option of git.
+            Some(from) => {
+                let found = repo.revparse_single(from);
+                let commit = found.and_then(|it| it.peel_to_commit());
+                let commit = commit.map_err(|error| {
+                    tracing::debug!("{from} is no commit: {error}");
+                    refused(format!("There is no commit or branch {from}"))
+                })?;
+                commit.id().to_string()
+            }
+            None => "HEAD".to_string(),
+        };
+        let from = OsStr::new(&from);
+        git(
+            &files.root,
+            &[worktree, add, OsStr::new("-b"), branch, path, from],
+        )
+    };
+    let Err(error) = made else {
+        return Ok(());
+    };
+    // A hook that fails after the checkout leaves a worktree that can be worked in.
+    let path = without_links(new.path);
+    let is_there = list_of(folder)?
+        .iter()
+        .any(|it| it.path == path && !it.is_missing);
+    if is_there {
+        let path = new.path.display();
+        tracing::warn!("the worktree {path} was made, but: {error:#}");
+        return Ok(());
+    }
+    Err(error)
+}
+
+fn repository_of(folder: &Path) -> Result<WorkspaceRepository> {
+    WorkspaceRepository::of(folder).map_err(|error| match is_absent(&error) {
+        true => refused(format!("{} is in no git repository", folder.display())),
+        false => error,
+    })
+}
+
+/// Whether a remote repository had the branch when it was asked last. git makes a local one after it.
+fn is_in_remote(repo: &Repository, branch: &str) -> Result<bool> {
+    for known in repo.branches(Some(BranchType::Remote))? {
+        let (known, _) = known?;
+        let name = known.name()?.and_then(|name| name.split_once('/'));
+        if name.is_some_and(|(_, name)| name == branch) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Keeps git from taking the files in `path` for new ones of the repository of `folder`. It writes to
+/// `info/exclude`, which is only of this computer, and only when nothing else ignores them.
+pub fn ignore(folder: &Path, path: &Path) -> Result<(), RpcError> {
+    ignore_in(folder, path).map_err(|error| git_error(&error))
+}
+
+fn ignore_in(folder: &Path, path: &Path) -> Result<()> {
+    let files = repository_of(folder)?;
+    let Ok(inside) = path.strip_prefix(&files.root) else {
+        return Ok(());
+    };
+    // Whether it is a folder says only the slash, it need not be there.
+    let pattern = format!("{}/", inside.display());
+    if files.repo.is_path_ignored(&pattern)? {
+        return Ok(());
+    }
+    let info = files.repo.commondir().join("info");
+    fs::create_dir_all(&info)?;
+    let file = info.join("exclude");
+    let mut text = match fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error).context("info/exclude cannot be read"),
+    };
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&format!("/{pattern}\n"));
+    fs::write(&file, text).context("info/exclude cannot be written")
+}
+
+/// What would be lost with the worktree over `path`. One that must not be removed is refused.
+pub fn loss(folder: &Path, path: &Path) -> Result<Loss, RpcError> {
+    loss_of(folder, path)
+        .map(|(_, loss)| loss)
+        .map_err(|error| git_error(&error))
+}
+
+fn loss_of(folder: &Path, path: &Path) -> Result<(Found, Loss)> {
+    let all = list_of(folder)?;
+    let found = all.iter().find(|it| it.path == path).cloned();
+    let Some(found) = found else {
+        return Err(refused("git knows nothing of the worktree any more"));
+    };
+    if let Some(reason) = &found.locked {
+        let reason = match reason.as_str() {
+            "" => String::new(),
+            reason => format!(" ({reason})"),
+        };
+        return Err(refused(format!(
+            "The worktree is locked{reason}. When nothing works in it, `git worktree unlock` \
+             in a terminal lets it go"
+        )));
+    }
+    let is_inside = |it: &&Found| it.path != path && it.path.starts_with(path);
+    if let Some(inner) = all.iter().find(is_inside) {
+        return Err(refused(format!(
+            "Another worktree is in its folder, remove it first: {}",
+            inner.path.display()
+        )));
+    }
+
+    let repo = repository_of(folder)?.repo;
+    let mut loss = Loss {
+        commits: commits_only_of(&repo, &found.head)?,
+        ..Loss::default()
+    };
+    if let Head::Branch(branch) = &found.head {
+        loss.branch = Some(branch.clone());
+    }
+    if !found.is_missing {
+        files_of(path, &mut loss)?;
+    }
+    Ok((found, loss))
+}
+
+/// The commits that no other branch, no branch of a remote repository and no tag leads to.
+fn commits_only_of(repo: &Repository, head: &Head) -> Result<Vec<String>> {
+    let (tip, own) = match head {
+        Head::Commit(id) => (Oid::from_str(id)?, None),
+        Head::Branch(branch) => {
+            let name = format!("refs/heads/{branch}");
+            match repo.refname_to_id(&name) {
+                Ok(tip) => (tip, Some(name)),
+                // It has no commit yet.
+                Err(error) if error.code() == ErrorCode::NotFound => {
+                    return Ok(Vec::new());
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+    };
+    let mut walk = repo.revwalk()?;
+    walk.push(tip)?;
+    for reference in repo.references()? {
+        let reference = reference?;
+        let name = String::from_utf8_lossy(reference.name_bytes());
+        let is_lead = ["refs/heads/", "refs/remotes/", "refs/tags/"]
+            .iter()
+            .any(|kind| name.starts_with(kind));
+        if !is_lead || own.as_deref() == Some(&*name) {
+            continue;
+        }
+        // A tag can be of something else than of a commit.
+        if let Ok(commit) = reference.peel_to_commit() {
+            walk.hide(commit.id())?;
+        }
+    }
+    walk.take(COMMITS)
+        .map(|id| {
+            let commit = repo.find_commit(id?)?;
+            let summary = commit.summary_bytes().unwrap_or_default();
+            let id = commit.id().to_string();
+            Ok(format!("{} {}", &id[..7], String::from_utf8_lossy(summary)))
+        })
+        .collect()
+}
+
+fn files_of(path: &Path, loss: &mut Loss) -> Result<()> {
+    let repo = Repository::open(path)?;
+    if repo.path().join("modules").exists() {
+        return Err(refused(
+            "The worktree has submodules of its own. Remove it in a terminal",
+        ));
+    }
+    let mut options = StatusOptions::new();
+    options
+        .include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .include_ignored(true);
+    for entry in repo.statuses(Some(&mut options))?.iter() {
+        let name = String::from_utf8_lossy(entry.path_bytes()).into_owned();
+        let last = name.rsplit('/').find(|part| !part.is_empty());
+        if entry.status() == Status::IGNORED {
+            if !last.is_some_and(|name| LEFT_OUT.contains(&name)) {
+                loss.ignored.push(name);
+            }
+            continue;
+        }
+        if path.join(&name).join(".git").exists() {
+            return Err(refused(format!(
+                "{name} is a repository of its own in the worktree, move it elsewhere first"
+            )));
+        }
+        let modified = match path.join(&name).symlink_metadata() {
+            Ok(found) => Some(found.modified()?),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        loss.files.push((name, modified));
+    }
+    Ok(())
+}
+
+/// Removes the worktree over `path` with its folder, and its branch when `with_branch`. When it would
+/// lose something else than `agreed`, nothing is removed. What was in the files goes to the trash first.
+pub fn remove(
+    folder: &Path,
+    path: &Path,
+    agreed: &Loss,
+    with_branch: bool,
+) -> Result<(), RpcError> {
+    remove_from(folder, path, agreed, with_branch).map_err(|error| git_error(&error))
+}
+
+fn remove_from(
+    folder: &Path,
+    path: &Path,
+    agreed: &Loss,
+    with_branch: bool,
+) -> Result<()> {
+    let (found, loss) = loss_of(folder, path)?;
+    // What git ignores can come at any time, such as a log.
+    let is_agreed = loss.files == agreed.files
+        && loss.commits == agreed.commits
+        && loss.branch == agreed.branch;
+    if !is_agreed {
+        return Err(refused(
+            "The worktree has changed meanwhile, so nothing was removed",
+        ));
+    }
+    if !found.is_missing {
+        let files = WorkspaceRepository::of(path)?;
+        let ignored = loss.ignored.iter().filter(|it| !it.ends_with('/'));
+        let kept = loss.files.iter().map(|(path, _)| path).chain(ignored);
+        let kept: Vec<_> = kept.map(PathBuf::from).collect();
+        let head = match files.repo.head().and_then(|head| head.peel_to_tree()) {
+            Ok(head) => Some(head),
+            Err(error) if error.code() == ErrorCode::UnbornBranch => None,
+            Err(error) => {
+                return Err(error).context("The last commit cannot be read");
+            }
+        };
+        keep_in_trash(&files, head.as_ref(), kept.iter())?;
+    }
+
+    let root = repository_of(folder)?.root;
+    let mut arguments = vec!["worktree", "remove"];
+    // git refuses one with changes, and the user has agreed to these.
+    if !loss.files.is_empty() {
+        arguments.push("--force");
+    }
+    let mut arguments: Vec<_> = arguments.into_iter().map(OsStr::new).collect();
+    arguments.push(path.as_os_str());
+    git(&root, &arguments)?;
+
+    if let Some(branch) = loss.branch.filter(|_| with_branch) {
+        let arguments = ["branch", "--quiet", "-D", "--", &branch].map(OsStr::new);
+        git(&root, &arguments).map_err(|error| {
+            refused(format!(
+                "The worktree was removed, but its branch stays: {error:#}"
+            ))
+        })?;
+    }
+    Ok(())
+}

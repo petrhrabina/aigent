@@ -12,8 +12,8 @@ use diagnostics::{Capture, capture};
 use document::Document;
 use domain::{
     Backend, BackendError, BackendEvent, CopyError, DocumentOrigin, FileMatches,
-    ProjectId, Saved, SearchEnd, SearchId, SearchQuery, State, ThreadId,
-    ThreadStatus, WorkflowId,
+    NewWorktree, ProjectId, Saved, SearchEnd, SearchId, SearchQuery, State,
+    ThreadId, ThreadStatus, WorkflowId,
 };
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use mock_backend::{MockBackend, long_conversation};
@@ -217,9 +217,13 @@ fn main_thread_of_a_worktree_is_created_once(cx: &mut TestAppContext) {
     let test = start("state-worktree", cx);
     let mermaid = test.project("Mermaid diagrams in the chat", cx);
     test.act(cx, |state, cx| {
-        state
-            .add_worktree(mermaid, "second-try".into(), cx)
-            .detach();
+        let new = NewWorktree {
+            project: mermaid,
+            branch: "second-try".into(),
+            from: None,
+            folder: None,
+        };
+        state.add_worktree(new, cx).detach();
     });
     let worktree = test.read(cx, |state| {
         let worktree = state
@@ -766,9 +770,79 @@ fn the_files_of_a_removed_worktree_are_asked_about(cx: &mut TestAppContext) {
     test.backend.write_file(&worktree.cwd, README, None);
     cx.run_until_parked();
     remove(cx);
+    // Claude waits there for the user, and the files are changed.
     assert_eq!(test.asked(cx), Some(vec![README.to_string()]));
+    test.read(cx, |state| {
+        let question = state.question.as_ref().unwrap();
+        let (asked, loss) = question.worktree.as_ref().unwrap();
+        assert_eq!((asked, loss.files.is_empty()), (&worktree, false));
+        assert_eq!(question.threads.len(), 1);
+    });
+    test.answer(Answer::Cancel, cx);
+    assert_eq!(test.tabs(cx).len(), 2);
+    assert_eq!(
+        test.read(cx, |state| state.root.clone()),
+        Some(worktree.id.clone())
+    );
+
+    remove(cx);
     test.answer(Answer::Discard, cx);
     assert_eq!(test.tabs(cx), ["README.md*"]);
+    test.read(cx, |state| {
+        assert!(state.find_worktree(&worktree.id).is_none());
+        assert!(state.removed_worktrees.is_empty());
+        // The tools have nothing to work over there, and the threads stay with the project.
+        assert_eq!(state.root, None);
+        let project = worktree.project.as_ref().unwrap();
+        assert!(!state.other_threads_of(project).is_empty());
+    });
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_clean_worktree_is_asked_about_too_and_a_locked_one_stays(
+    cx: &mut TestAppContext,
+) {
+    let test = start("state-remove-worktree", cx);
+    let project = test.project("Remove ACP", cx);
+    let new = NewWorktree {
+        project,
+        branch: "clean".into(),
+        from: None,
+        folder: None,
+    };
+    test.act(cx, |state, cx| state.add_worktree(new, cx).detach());
+    let find = |cx: &TestAppContext| {
+        test.read(cx, |state| {
+            let mut worktrees = state.worktrees.items().iter();
+            worktrees.find(|it| it.name == "clean").cloned()
+        })
+    };
+    let clean = find(cx).unwrap();
+    let remove = |cx: &mut TestAppContext| {
+        let id = clean.id.clone();
+        test.act(cx, |state, cx| state.remove_worktree(id, cx));
+    };
+    test.backend
+        .lock_worktree(&clean.cwd, "an agent works there");
+    cx.run_until_parked();
+    remove(cx);
+    assert_eq!(test.asked(cx), None);
+    assert!(find(cx).unwrap().locked.is_some());
+
+    // One that is gone meanwhile is left by the tools.
+    let other = test.read(cx, |state| state.worktrees.items()[0].clone());
+    test.act(cx, |state, cx| {
+        state.select_root(Some(other.id.clone()), cx)
+    });
+    let loss = test.backend.worktree_loss(&other.id).unwrap();
+    test.backend
+        .remove_worktree(&other.id, &loss, false)
+        .unwrap();
+    test.backend
+        .send(&BackendEvent::WorktreesChanged { cwd: other.cwd });
+    cx.run_until_parked();
+    assert_eq!(test.read(cx, |state| state.root.clone()), None);
     test.capture.expect_errors(&[]);
 }
 

@@ -51,14 +51,16 @@ pub enum Place {
     Workspace,
     /// Belongs to a project, but runs outside of its worktrees.
     Project(ProjectId),
-    Worktree(ProjectId, WorktreeId),
+    /// The worktree need not belong to a project.
+    Worktree(Option<ProjectId>, WorktreeId),
 }
 
 impl Place {
     pub fn project(&self) -> Option<&ProjectId> {
         match self {
             Self::Workspace => None,
-            Self::Project(project) | Self::Worktree(project, _) => Some(project),
+            Self::Project(project) => Some(project),
+            Self::Worktree(project, _) => project.as_ref(),
         }
     }
 }
@@ -96,11 +98,12 @@ mod tests {
         let project = ProjectId::new("invoices");
         let worktree = Worktree {
             id: WorktreeId::new("invoices-1"),
-            project: project.clone(),
+            project: Some(project.clone()),
             name: "invoices-1".into(),
             branch: "invoices".into(),
             cwd: "/shop-invoices".into(),
             missing: false,
+            locked: None,
         };
         let thread = |cwd: &str, project: Option<&str>| Thread {
             id: ThreadId::new("1"),
@@ -115,7 +118,8 @@ mod tests {
             unread: false,
         };
         let worktrees = [worktree.clone()];
-        let in_worktree = Place::Worktree(project.clone(), worktree.id.clone());
+        let in_worktree =
+            Place::Worktree(Some(project.clone()), worktree.id.clone());
 
         assert_eq!(place(&thread("/shop", None), &worktrees), Place::Workspace);
         assert_eq!(
@@ -131,6 +135,14 @@ mod tests {
             place(&thread("/shop-invoices", Some("other")), &worktrees),
             in_worktree
         );
+        // One that is in no project does not get the project of its thread.
+        let loose = [Worktree {
+            project: None,
+            ..worktree.clone()
+        }];
+        let in_loose = place(&thread("/shop-invoices", Some("other")), &loose);
+        assert_eq!(in_loose, Place::Worktree(None, worktree.id.clone()));
+        assert_eq!(in_loose.project(), None);
 
         // The main one is the last that is not archived, never a thread of another folder.
         let mut threads = [

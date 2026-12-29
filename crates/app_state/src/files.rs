@@ -3,12 +3,13 @@
 use std::path::{Path, PathBuf};
 
 use document::{Document, DocumentState, NotSaved, Wish};
-use domain::{BackendError, Result, Thread};
+use domain::{BackendError, Result, Thread, Worktree, WorktreeLoss};
 use futures::future::join_all;
 use gpui_kit::{AppContext, Context, Entity, Task};
 
 use crate::data::{
-    Answer, EditorTab, Leaving, Loadable, OpenFile, Question, TabKind,
+    Answer, EditorTab, Leaving, Loadable, OpenFile, Question, RemovedWorktree,
+    TabKind,
 };
 use crate::loading::observe;
 use crate::{AppState, NoticeLevel, update};
@@ -341,10 +342,65 @@ impl AppState {
             }));
             return;
         }
+        // What is in a worktree only git can say, so it is asked first.
+        if let Leaving::RemovedWorktree(removed) = &leaving
+            && removed.agreed.is_none()
+        {
+            return self.look_at_worktree(removed.worktree.clone(), cx);
+        }
+        self.ask_or_go(leaving, None, cx);
+    }
+
+    /// Asks git what would be lost with the worktree, and then the user.
+    fn look_at_worktree(&mut self, worktree: Worktree, cx: &mut Context<Self>) {
+        let backend = self.backend();
+        let id = worktree.id.clone();
+        let looking = cx.background_spawn(async move {
+            observe(
+                backend.as_ref(),
+                "worktree_loss",
+                id.as_str(),
+                false,
+                |it| it.worktree_loss(&id),
+            )
+        });
+        self.leaving = Some(cx.spawn(async move |this, cx| {
+            let loss = looking.await;
+            update(&this, cx, |this, cx| {
+                this.leaving = None;
+                match loss {
+                    Ok(loss) => {
+                        let leaving = Leaving::RemovedWorktree(RemovedWorktree {
+                            worktree: worktree.clone(),
+                            agreed: None,
+                        });
+                        this.ask_or_go(leaving, Some((worktree, loss)), cx);
+                    }
+                    Err(error) => {
+                        this.forget_given_up();
+                        let title = "The worktree cannot be removed";
+                        this.report(title, &error, cx);
+                    }
+                }
+            });
+        }));
+    }
+
+    /// Asks when something would be lost, and always about a worktree.
+    fn ask_or_go(
+        &mut self,
+        leaving: Leaving,
+        worktree: Option<(Worktree, WorktreeLoss)>,
+        cx: &mut Context<Self>,
+    ) {
         let asked = self.at_risk(&leaving, cx);
         let threads = self.ended_by(&leaving);
         let programs = self.programs_ended_by(&leaving, cx);
-        if asked.is_empty() && threads.is_empty() && programs.is_empty() {
+        if worktree.is_none()
+            && asked.is_empty()
+            && threads.is_empty()
+            && programs.is_empty()
+        {
             return self.go(leaving, cx);
         }
         let files = asked.iter().map(|(tab, _)| tab.path.clone()).collect();
@@ -357,6 +413,7 @@ impl AppState {
             files,
             threads,
             programs,
+            worktree,
             leaving,
             asked,
         });
@@ -370,10 +427,11 @@ impl AppState {
         };
         self.note("answer about what would be lost", format!("{answer:?}"));
         let Question {
-            leaving,
+            mut leaving,
             asked,
             threads,
             programs,
+            worktree,
             ..
         } = question;
         self.given_up.extend(threads.into_iter().map(|it| it.id));
@@ -381,12 +439,19 @@ impl AppState {
         self.given_up_terminals.extend(programs);
         match answer {
             Answer::Cancel => self.forget_given_up(),
-            Answer::Discard => {
+            Answer::Discard | Answer::DiscardWithBranch => {
                 // What has become unsaved since was not on the list.
                 let now = self.at_risk(&leaving, cx);
                 let is_same = now.iter().all(|it| asked.contains(it))
                     && self.ended_by(&leaving).is_empty()
                     && self.programs_ended_by(&leaving, cx).is_empty();
+                if is_same
+                    && let Leaving::RemovedWorktree(removed) = &mut leaving
+                    && let Some((_, loss)) = worktree
+                {
+                    let with_branch = answer == Answer::DiscardWithBranch;
+                    removed.agreed = Some((loss, with_branch));
+                }
                 match is_same {
                     true => self.go(leaving, cx),
                     false => self.leave(leaving, cx),
@@ -414,7 +479,7 @@ impl AppState {
         self.changed(cx);
     }
 
-    fn forget_given_up(&mut self) {
+    pub(crate) fn forget_given_up(&mut self) {
         self.given_up.clear();
         self.given_up_terminals.clear();
     }
@@ -422,16 +487,13 @@ impl AppState {
     /// The tabs of files that it closes.
     fn closed_by(&self, leaving: &Leaving) -> Vec<&EditorTab> {
         let selected = self.data.workspace.as_ref().map(|it| &it.id);
-        let folder = match leaving {
-            Leaving::RemovedWorktree(id) => self.data.find_worktree(id),
-            _ => None,
-        };
         let is_closed = |tab: &&EditorTab| match leaving {
             Leaving::Tab(closed) => *tab == closed,
             Leaving::Workspace(next) => selected != Some(&next.id),
             Leaving::RemovedWorkspace(id) => selected == Some(id),
-            Leaving::RemovedWorktree(_) => {
-                folder.is_some_and(|it| it.cwd == tab.cwd)
+            // The main folder can have a file of it open too, as its folder is mostly inside.
+            Leaving::RemovedWorktree(it) => {
+                tab.cwd.join(&tab.path).starts_with(&it.worktree.cwd)
             }
             Leaving::Window => true,
             Leaving::Terminal(_) => false,
@@ -460,11 +522,15 @@ impl AppState {
         let mut threads = match leaving {
             Leaving::Window => self.busy_threads(None),
             Leaving::RemovedWorkspace(id) => self.busy_threads(Some(id)),
+            Leaving::RemovedWorktree(it) => {
+                let mut threads = self.busy_threads(None);
+                threads.retain(|thread| thread.cwd.starts_with(&it.worktree.cwd));
+                threads
+            }
             // Claude goes on when the window shows something else.
-            Leaving::Tab(_)
-            | Leaving::Terminal(_)
-            | Leaving::Workspace(_)
-            | Leaving::RemovedWorktree(_) => Vec::new(),
+            Leaving::Tab(_) | Leaving::Terminal(_) | Leaving::Workspace(_) => {
+                Vec::new()
+            }
         };
         threads.retain(|it| !self.given_up.contains(&it.id));
         threads.sort_by_key(|it| it.created);
@@ -508,10 +574,15 @@ impl AppState {
                 self.close_given_up(&leaving, cx);
                 self.forget_workspace(id, cx);
             }
-            Leaving::RemovedWorktree(ref id) => {
-                let id = id.clone();
+            Leaving::RemovedWorktree(ref removed) => {
+                let removed = removed.clone();
+                // All of its tabs and terminals: what is open there would start its proxy again.
                 self.close_given_up(&leaving, cx);
-                self.delete_worktree(id, cx);
+                let closed = self.closed_by(&leaving).into_iter().cloned();
+                for tab in closed.collect::<Vec<_>>() {
+                    self.remove_tab(&tab, cx);
+                }
+                self.delete_worktree(removed, cx);
             }
         }
     }
@@ -521,7 +592,7 @@ impl AppState {
         for (tab, _) in self.at_risk(leaving, cx) {
             self.remove_tab(&tab, cx);
         }
-        for terminal in self.terminals_closed_by(leaving) {
+        for terminal in self.terminals_closed_by(leaving, cx) {
             self.remove_terminal(&terminal, cx);
         }
     }

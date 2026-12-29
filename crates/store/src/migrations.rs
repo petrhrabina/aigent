@@ -8,7 +8,7 @@ use crate::fault::{Attempt, Fault};
 /// Each step moves the database one version on, `user_version` says how many it has behind it. What
 /// was released does not change any more, a change of the tables is a new step at the end.
 ///
-/// `icon` and `settings` of a workspace and `project` of a thread have no reader yet.
+/// `icon` and `settings` of a workspace have no reader yet.
 pub(crate) const STEPS: &[&str] = &["
     CREATE TABLE workspace (
         id       TEXT PRIMARY KEY NOT NULL DEFAULT (lower(hex(randomblob(16)))),
@@ -79,6 +79,37 @@ pub(crate) const STEPS: &[&str] = &["
     CREATE VIEW threads (id, workspace, project, cwd, unread) AS
         SELECT conversation, workspace, project, cwd, unread FROM thread_meta
         WHERE workspace IS NOT NULL;
+", "
+    -- A long-lived context of work.
+    CREATE TABLE project (
+        id          TEXT PRIMARY KEY NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+        -- The main folder of its workspace. By it a workspace that was removed and added again has its
+        -- projects back.
+        cwd         TEXT NOT NULL,
+        name        TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        archived    INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))
+    ) STRICT;
+    CREATE UNIQUE INDEX project_name ON project (cwd, name COLLATE NOCASE);
+
+    -- What git does not know of a worktree. The row stays after the worktree is gone, so that the
+    -- threads that ran in its folder are found and stay with the project.
+    CREATE TABLE worktree (
+        cwd     TEXT PRIMARY KEY NOT NULL,
+        -- The main folder of its workspace.
+        main    TEXT NOT NULL,
+        -- NULL when it is in none, as one that was made in a terminal.
+        project TEXT REFERENCES project ON DELETE SET NULL
+    ) STRICT;
+    CREATE INDEX worktree_main ON worktree (main);
+
+    -- Whether the user has said where the thread belongs. Then `project` holds also when it is NULL,
+    -- and otherwise the folder decides.
+    ALTER TABLE thread_meta ADD COLUMN placed INTEGER NOT NULL DEFAULT 0 CHECK (placed IN (0, 1));
+
+    CREATE VIEW projects (id, workspace, name, description, archived) AS
+        SELECT project.id, workspace.id, project.name, project.description, project.archived
+        FROM project JOIN workspace ON workspace.cwd = project.cwd;
 "];
 
 /// Takes the steps that the database does not have yet, each in a transaction of its own. The

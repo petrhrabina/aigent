@@ -29,9 +29,10 @@ const SIZE_LIMIT: usize = 16 * 1024 * 1024;
 /// The columns of tables that the views read. A page can read them through a view only, but that is
 /// not what keeps the rest private: a `WITH` can give itself the name of a view. What is not here,
 /// such as the drafts of messages, no query can read.
-const OPEN_COLUMNS: [(&str, &[&str]); 3] = [
+const OPEN_COLUMNS: [(&str, &[&str]); 4] = [
     ("record", &["kind", "workspace", "project", "key", "data"]),
     ("workspace", &["id", "name", "cwd", "position"]),
+    ("project", &["id", "cwd", "name", "description", "archived"]),
     (
         "thread_meta",
         &["conversation", "workspace", "project", "cwd", "unread"],
@@ -55,7 +56,7 @@ const FORBIDDEN_FUNCTIONS: [&str; 2] = ["load_extension", "fts3_tokenizer"];
 /// Queries for one page: all of them see the same state of the database.
 ///
 /// A query is one `SELECT`, also with a `WITH`. It reads views: one for each kind of records,
-/// `workspaces` and `threads`. The parameter `:workspace` is the workspace the page is drawn for and
+/// `workspaces`, `projects` and `threads`. The parameter `:workspace` is the workspace the page is drawn for and
 /// `:project` its project.
 pub struct Queries {
     connection: Connection,

@@ -227,17 +227,21 @@ impl AppState {
     }
 
     /// The terminals that it closes.
-    pub(crate) fn terminals_closed_by(&self, leaving: &Leaving) -> Vec<TerminalId> {
-        let worktree = match leaving {
-            Leaving::RemovedWorktree(id) => self.data.find_worktree(id),
-            _ => None,
-        };
+    pub(crate) fn terminals_closed_by(
+        &self,
+        leaving: &Leaving,
+        cx: &Context<Self>,
+    ) -> Vec<TerminalId> {
         let is_closed = |it: &&OpenTerminal| match leaving {
             Leaving::Terminal(id) => it.id == *id,
             Leaving::Window => true,
             Leaving::RemovedWorkspace(id) => it.workspace == *id,
-            Leaving::RemovedWorktree(_) => {
-                worktree.is_some_and(|worktree| worktree.cwd == it.cwd)
+            Leaving::RemovedWorktree(it_goes) => {
+                let folder = &it_goes.worktree.cwd;
+                // A command can have taken the shell there, and one that came back after a start is of
+                // the main folder.
+                it.cwd == *folder
+                    || it.terminal.read(cx).folder().starts_with(folder)
             }
             // They go on when the window shows something else.
             Leaving::Tab(_) | Leaving::Workspace(_) => false,
@@ -252,7 +256,7 @@ impl AppState {
         leaving: &Leaving,
         cx: &Context<Self>,
     ) -> Vec<RunningProgram> {
-        let closed = self.terminals_closed_by(leaving).into_iter();
+        let closed = self.terminals_closed_by(leaving, cx).into_iter();
         let closed = closed.filter(|id| !self.given_up_terminals.contains(id));
         let running = closed.filter_map(|terminal| {
             let open = self.data.find_terminal(&terminal)?;

@@ -1,10 +1,13 @@
+#[path = "../../backend/tests/support/project_rules.rs"]
+mod project_rules;
+
 use std::time::Duration;
 
 use domain::{
-    Backend, Chat, ChatOption, Decision, ErrorKind, ItemContent, Mode, NewProject,
-    NewRun, NewThread, Outcome, PageScope, Place, ProfileId, ProjectId, RequestKind,
-    State, ThreadDetail, ThreadId, ThreadStatus, ToolState, WorkflowId, WorkspaceId,
-    place,
+    Backend, Chat, ChatOption, Decision, ErrorKind, ItemContent, Mode, NewRun,
+    NewThread, Outcome, PageScope, Place, ProfileId, ProjectId, RequestKind, State,
+    ThreadDetail, ThreadId, ThreadStatus, ToolState, WorkflowId, WorkspaceId,
+    WorktreeLoss, place,
 };
 use mock_backend::MockBackend;
 
@@ -42,13 +45,14 @@ fn threads_are_in_all_places_and_survive_their_worktree() {
         .map(|it| it.id.clone())
         .collect();
     assert!(!inside.is_empty());
-    backend.remove_worktree(&worktree.id).unwrap();
+    let loss = backend.worktree_loss(&worktree.id).unwrap();
+    backend.remove_worktree(&worktree.id, &loss, false).unwrap();
     let worktrees = backend.worktrees(&aigent()).unwrap().items;
     for thread in backend.threads(&aigent(), &main).unwrap().items {
         if inside.contains(&thread.id) {
             assert_eq!(
                 place(&thread, &worktrees),
-                Place::Project(worktree.project.clone())
+                Place::Project(worktree.project.clone().unwrap())
             );
         }
     }
@@ -86,34 +90,48 @@ fn chat(backend: &MockBackend, id: &ThreadId) -> (ThreadDetail, Chat) {
 }
 
 #[test]
-fn new_thread_belongs_to_the_workspace_and_moves_only_inside_it() {
-    let backend = backend();
-    let id = new_thread(&backend);
-    let thread = backend.thread(&id).unwrap().thread;
-    assert_eq!(place(&thread, &[]), Place::Workspace);
-
-    let research = project(&backend, AIGENT, "Rewrite to GPUI");
-    backend.assign_thread(&id, Some(&research)).unwrap();
-    let thread = backend.thread(&id).unwrap().thread;
-    assert_eq!(place(&thread, &[]), Place::Project(research));
-    let other = project(&backend, "builders", "One interface");
-    let error = backend.assign_thread(&id, Some(&other)).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Refused);
+fn projects_are_named_described_and_archived() {
+    project_rules::projects_are_named_described_and_archived(&backend(), &aigent());
 }
 
 #[test]
-fn worktree_has_one_main_thread() {
+fn a_worktree_has_one_main_thread_which_survives_it() {
+    let backend = backend();
+    project_rules::a_worktree_has_one_main_thread_which_survives_it(
+        &backend,
+        &aigent(),
+    );
+}
+
+#[test]
+fn a_new_thread_moves_only_inside_its_workspace() {
+    project_rules::a_new_thread_moves_only_inside_its_workspace(
+        &backend(),
+        &aigent(),
+        &WorkspaceId::new("builders"),
+    );
+}
+
+#[test]
+fn nothing_goes_with_a_worktree_that_was_not_agreed_to() {
+    let backend = backend();
+    let worktree = backend.worktrees(&aigent()).unwrap().items.remove(0);
+    let loss = backend.worktree_loss(&worktree.id).unwrap();
+    assert!(!loss.files.is_empty());
+    let none = WorktreeLoss::default();
+    for agreed in [&none, &loss] {
+        if agreed == &loss {
+            backend.lock_worktree(&worktree.cwd, "an agent");
+        }
+        let error = backend.remove_worktree(&worktree.id, agreed, false);
+        assert_eq!(error.unwrap_err().kind, ErrorKind::Refused);
+    }
+}
+
+#[test]
+fn each_worktree_of_the_world_has_one_main_thread() {
     let backend = backend();
     let main = ProfileId::new("main");
-    let mermaid = project(&backend, AIGENT, "Mermaid diagrams in the chat");
-    let worktree = backend
-        .add_worktree(&mermaid, "mermaid-second-try")
-        .unwrap();
-    let thread = backend.worktree_thread(&worktree.id, &main).unwrap();
-    assert_eq!(thread.cwd, worktree.cwd);
-    let again = backend.worktree_thread(&worktree.id, &main).unwrap();
-    assert_eq!(again.id, thread.id);
-
     let worktrees = backend.worktrees(&aigent()).unwrap().items;
     let threads = backend.threads(&aigent(), &main).unwrap().items;
     for worktree in &worktrees {
@@ -336,25 +354,4 @@ fn broken_things_say_why() {
     let builders = WorkspaceId::new("builders");
     let failed = backend.runs(&builders).unwrap().items.remove(0);
     assert_eq!(failed.failure().unwrap().0.name, "Publish");
-}
-
-#[test]
-fn names_are_checked() {
-    let backend = backend();
-    let new = |name: &str| NewProject {
-        workspace: aigent(),
-        name: name.to_string(),
-        description: String::new(),
-    };
-    assert!(backend.create_project(&new("  ")).is_err());
-    assert!(
-        backend
-            .create_project(&new("mermaid DIAGRAMS in the chat"))
-            .is_err()
-    );
-    let project = backend.create_project(&new(" Returns ")).unwrap();
-    assert_eq!(project.name, "Returns");
-    assert!(backend.add_worktree(&project.id, "with space").is_err());
-    backend.add_worktree(&project.id, "returns").unwrap();
-    assert!(backend.add_worktree(&project.id, "returns").is_err());
 }

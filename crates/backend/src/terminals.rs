@@ -21,7 +21,7 @@ use rpc::proxy::ProxyNotification;
 use rpc::terminal::{TermId, TerminalProfile};
 use serde::Deserialize;
 
-use crate::handle::Line;
+use crate::handle::{Line, Use};
 use crate::terminal_output::{Running, Shell, Terminals};
 
 /// The files that the program `task` looks for, in its order.
@@ -139,6 +139,7 @@ struct ListedTask {
 
 /// Starts the terminal over the proxy. That it has not started comes with its output.
 pub(crate) fn open(
+    held: Use,
     line: Line,
     terminals: &Terminals,
     profile: TerminalProfile,
@@ -159,6 +160,7 @@ pub(crate) fn open(
     });
     OpenedTerminal {
         process: Arc::new(Process {
+            _use: held,
             term_id,
             line,
             terminals: terminals.clone(),
@@ -170,6 +172,7 @@ pub(crate) fn open(
 }
 
 struct Process {
+    _use: Use,
     term_id: TermId,
     line: Line,
     terminals: Terminals,

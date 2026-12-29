@@ -1,4 +1,4 @@
-//! What arises in the application, in one SQLite database: the workspaces, the state of the window,
+//! What arises in the application, in one SQLite database: the workspaces and their projects, the state of the window,
 //! what Claude Code does not know about its conversations, and the records that pages show. A page
 //! reads them by SQL from views, [`Queries`] says what is allowed to it.
 //!
@@ -8,6 +8,7 @@
 mod database;
 mod fault;
 mod migrations;
+mod projects;
 mod queries;
 mod records;
 mod schema;
@@ -18,6 +19,7 @@ mod views;
 mod workspaces;
 
 pub use database::Store;
+pub use projects::{ProjectRow, WorktreeRow};
 pub use queries::{Cell, Queries, QueryError, Rows};
 pub use records::{Owner, Record, Which};
 pub use schema::Kind;

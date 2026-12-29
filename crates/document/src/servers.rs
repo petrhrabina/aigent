@@ -77,7 +77,9 @@ pub enum Wish {
 
 /// Takes the end of a rename once: why it was not done.
 #[derive(Clone)]
-pub struct RenameEnd(Rc<Cell<Option<oneshot::Sender<Result<(), String>>>>>);
+pub struct RenameEnd(Rc<Cell<Option<Answer>>>);
+
+type Answer = oneshot::Sender<Result<(), String>>;
 
 impl RenameEnd {
     pub fn tell(&self, end: Result<(), String>) {

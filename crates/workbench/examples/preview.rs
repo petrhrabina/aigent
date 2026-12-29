@@ -39,6 +39,13 @@ const PAGES: &[(&str, usize, Prepare)] = &[
     ("overview-failed-threads", 2, |_, _| {}),
     ("collapsed", 0, |state, cx| state.toggle_sidebar(cx)),
     ("project", 0, |state, cx| open_project(state, 1, cx)),
+    // One that Claude has made and nobody has put in a project.
+    ("overview-worktrees", 4, |_, _| {}),
+    ("worktree-question", 0, |state, cx| {
+        open_project(state, 0, cx);
+        let worktree = state.worktrees.items()[0].id.clone();
+        state.remove_worktree(worktree, cx);
+    }),
     ("project-long", 1, |state, cx| open_project(state, 0, cx)),
     ("project-pages", 1, |state, cx| {
         open_project(state, 0, cx);

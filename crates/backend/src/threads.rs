@@ -4,7 +4,6 @@
 //! Every method may wait for Claude, but `watch` and `busy`, which the thread of the window calls.
 
 mod choices;
-mod keeper;
 mod request;
 mod talk;
 
@@ -22,16 +21,20 @@ use claude_agent::{
 use crossbeam_channel::Sender;
 use domain::{
     BackendError, BackendEvent, ChatOption, ChatOptions, ClaudeState, Decision,
-    ErrorKind, EventSender, Listing, Mode, Model, Profile, Result, Thread,
-    ThreadDetail, ThreadId, ThreadStatus, WorkspaceId, begins_anew, checked_name,
+    ErrorKind, EventSender, Listing, Mode, Model, Profile, ProjectId, Result,
+    Thread, ThreadDetail, ThreadId, ThreadStatus, WorkspaceId, begins_anew,
+    checked_name,
 };
 use futures::executor::block_on_stream;
+use futures::future::join_all;
 use parking_lot::Mutex;
+use proxy::worktrees;
 use serde_json::json;
-use store::{Store, ThreadMeta};
+use store::{Store, ThreadMeta, WorktreeRow};
 use uuid::Uuid;
 
 use crate::claude::{Account, ClaudeSettings, Fault, within};
+use crate::keeper;
 use crate::transcript::TranscriptReader;
 use choices::Choices;
 use talk::{NEW_THREAD, NOT_SENT, STOPPED, State, Talk};
@@ -88,7 +91,7 @@ impl Threads {
         let tidied = Arc::downgrade(&shared);
         // Without the threads there is nothing to come back to, and the next wait is the end.
         let tidy = move || tidied.upgrade()?.tidy();
-        keeper::start(woken, tidy).map_err(|error| {
+        keeper::start("idle threads of Claude", woken, tidy).map_err(|error| {
             BackendError::failed("The threads cannot be used", error)
         })?;
         Ok(Self { shared })
@@ -99,20 +102,40 @@ impl Threads {
     }
 
     /// The threads of the workspace over the folder `cwd`, also those of the other worktrees of its
-    /// repository, the last used first.
+    /// repository, and of those that are gone, the last used first.
     pub fn list(
         &self,
         workspace: &WorkspaceId,
         cwd: &Path,
     ) -> Result<Listing<Thread>> {
-        let folder = cwd.to_path_buf();
+        let known = self.shared.store.worktree_folders(cwd)?;
+        // Claude Code itself looks only to the worktrees that git has now.
+        let now = worktrees::list(cwd).unwrap_or_else(|error| {
+            tracing::debug!("the worktrees are not known: {}", error.message);
+            Vec::new()
+        });
+        let is_now =
+            |cwd: &Path| now.iter().any(|it| !it.is_missing && it.path == cwd);
+        let gone = known.iter().filter(|it| !is_now(&it.cwd));
+        let mut folders = vec![cwd.to_path_buf()];
+        folders.extend(gone.map(|it| it.cwd.clone()));
         let stored = self.shared.account.call(READING, move |claude| {
-            let conversations = claude.conversations(folder.clone());
-            async move { conversations.list(Page::default()).await }
+            let lists = folders.iter().map(|folder| {
+                let conversations = claude.conversations(folder.clone());
+                async move { conversations.list(Page::default()).await }
+            });
+            let lists = join_all(lists);
+            async move {
+                let lists = lists.await.into_iter();
+                let lists = lists.collect::<claude_agent::Result<Vec<_>>>()?;
+                Ok(lists.into_iter().flatten().collect::<Vec<_>>())
+            }
         });
         let stored = stored.map_err(|it| it.told("The threads cannot be loaded"))?;
         let metas = self.shared.store.thread_metas()?;
-        self.shared.take_over(workspace, cwd, &stored, metas);
+        self.shared
+            .take_over(workspace, cwd, &stored, metas, &known);
+        self.shared.keep_folders(workspace, cwd, &known);
         let talks = self.shared.talks_of(workspace);
         let mut threads: Vec<_> = talks
             .iter()
@@ -135,8 +158,8 @@ impl Threads {
     pub fn create(&self, workspace: &WorkspaceId, cwd: &Path) -> Thread {
         for talk in self.shared.talks_of(workspace) {
             let state = talk.state.lock();
-            if state.is_blank() && !state.thread.archived && state.thread.cwd == cwd
-            {
+            let is_free = state.is_blank() && !state.is_placed;
+            if is_free && !state.thread.archived && state.thread.cwd == cwd {
                 return state.thread.clone();
             }
         }
@@ -208,6 +231,30 @@ impl Threads {
         if is_blank && is_archived {
             self.shared.talks.lock().remove(id);
         }
+        Ok(())
+    }
+
+    pub fn workspace_of(&self, id: &ThreadId) -> Result<WorkspaceId> {
+        Ok(self.shared.talk(id)?.state.lock().workspace.clone())
+    }
+
+    /// Puts the thread in a project, or in none.
+    pub fn assign(&self, id: &ThreadId, project: Option<&ProjectId>) -> Result<()> {
+        let talk = self.shared.talk(id)?;
+        {
+            // The user is to know when it is not kept.
+            let _saving = talk.saving.lock();
+            let meta = ThreadMeta {
+                project: project.cloned(),
+                is_placed: true,
+                ..talk.state.lock().meta()
+            };
+            self.shared.store.set_thread_meta(&meta)?;
+        }
+        self.shared.change(&talk, |state| {
+            state.is_placed = true;
+            state.thread.project = project.cloned();
+        });
         Ok(())
     }
 
@@ -411,6 +458,30 @@ impl Threads {
         })
     }
 
+    /// Ends every Claude in a folder that is going away, whatever it does. Returns whether any thread is
+    /// there, they all stay.
+    pub fn leave_folder(&self, folder: &Path) -> bool {
+        let mut talks: Vec<_> = self.shared.talks.lock().values().cloned().collect();
+        talks.retain(|it| it.state.lock().thread.cwd.starts_with(folder));
+        for talk in &talks {
+            // One that is just starting is waited for, it could not be closed.
+            let _opening = talk.opening.lock();
+            let is_there = {
+                let state = talk.state.lock();
+                state.session.is_some() || state.has_work()
+            };
+            if !is_there {
+                continue;
+            }
+            let (returned, session) = self
+                .shared
+                .change(talk, |state| (state.close(None), state.put_away()));
+            drop(session);
+            self.shared.give_back(talk, returned);
+        }
+        !talks.is_empty()
+    }
+
     /// Ends every Claude of a workspace that was removed. The conversations stay on the disk, and what
     /// was being written stays in the store for when the folder comes back.
     pub fn forget(&self, workspace: &WorkspaceId) {
@@ -571,6 +642,7 @@ impl Shared {
         cwd: &Path,
         stored: &[Conversation],
         metas: Vec<ThreadMeta>,
+        folders: &[WorktreeRow],
     ) {
         let mut metas: HashMap<_, _> = metas
             .into_iter()
@@ -602,7 +674,9 @@ impl Shared {
 
         // What was written to a thread that has no conversation, never had one or lost it.
         metas.retain(|id, it| {
-            let is_here = it.cwd == cwd || it.workspace.as_ref() == Some(workspace);
+            let is_here = it.cwd == cwd
+                || it.workspace.as_ref() == Some(workspace)
+                || folders.iter().any(|folder| folder.cwd == it.cwd);
             is_here && !found.contains(id) && !self.talks.lock().contains_key(id)
         });
         for (id, meta) in metas {
@@ -623,6 +697,16 @@ impl Shared {
             restore(&mut talk.state.lock(), meta);
         }
 
+        // A thread that the user has put nowhere is in the project of its folder, also of one that is
+        // gone.
+        for talk in self.talks_of(workspace) {
+            let mut state = talk.state.lock();
+            if !state.is_placed {
+                let of = folders.iter().find(|it| it.cwd == state.thread.cwd);
+                state.thread.project = of.and_then(|it| it.project.clone());
+            }
+        }
+
         // Those that somebody has deleted meanwhile, such as Claude Code after a month.
         self.talks.lock().retain(|id, talk| {
             let state = talk.state.lock();
@@ -632,6 +716,32 @@ impl Shared {
                 || state.is_busy()
                 || found.contains(id)
         });
+    }
+
+    /// Remembers the worktrees that have a thread. After one is gone, nothing else leads to its threads.
+    fn keep_folders(
+        &self,
+        workspace: &WorkspaceId,
+        main: &Path,
+        known: &[WorktreeRow],
+    ) {
+        let talks = self.talks_of(workspace);
+        let mut folders: HashSet<_> = talks
+            .iter()
+            .map(|it| it.state.lock().thread.cwd.clone())
+            .collect();
+        folders.remove(main);
+        for row in known {
+            folders.remove(&row.cwd);
+        }
+        for cwd in folders {
+            if let Err(error) = self.store.keep_worktree_folder(&cwd, main) {
+                tracing::warn!(
+                    error = &error as &dyn std::error::Error,
+                    "the threads of a worktree will not be found without it"
+                );
+            }
+        }
     }
 
     /// Reads the stored conversation, when it was not read yet.
@@ -1076,6 +1186,8 @@ fn already_sent() -> BackendError {
 
 /// What was kept of a thread between two runs.
 fn restore(state: &mut State, meta: ThreadMeta) {
+    state.is_placed = meta.is_placed;
+    state.thread.project = meta.project;
     state.draft = meta.draft;
     state.options = meta.options.as_ref().map(choices::read).unwrap_or_default();
     state.restore_queue(meta.queue);

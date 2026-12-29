@@ -8,6 +8,7 @@
 
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 use std::{io, thread};
 
@@ -58,7 +59,12 @@ pub(crate) struct Handle {
     terminals: Terminals,
     /// How long an answer may take. A longer one is an error and not a hang.
     limit: Duration,
+    /// Copied to whoever needs the proxy to run.
+    uses: Use,
 }
+
+/// Held by an open document or a terminal, whose proxy must not end as an idle one.
+pub(crate) type Use = Arc<()>;
 
 /// The way to a proxy. It does not keep it running.
 #[derive(Clone)]
@@ -216,7 +222,17 @@ impl Handle {
             git_told,
             terminals,
             limit,
+            uses: Use::default(),
         })
+    }
+
+    pub(crate) fn a_use(&self) -> Use {
+        self.uses.clone()
+    }
+
+    /// Whether a document or a terminal of it is open.
+    pub(crate) fn is_used(&self) -> bool {
+        Arc::strong_count(&self.uses) > 1
     }
 
     /// The terminals of the folder whose output is read.

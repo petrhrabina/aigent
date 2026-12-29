@@ -18,7 +18,9 @@ mod transcript;
 mod workflow;
 mod workspace;
 
-pub use backend::{Backend, Feature, Listing, NewProject, NewRun, NewThread};
+pub use backend::{
+    Backend, Feature, Listing, NewProject, NewRun, NewThread, NewWorktree,
+};
 pub use chat::{
     Chat, ChatOption, ChatOptions, Choice, ClaudeState, ContextUse, Decision, Grant,
     Mode, Model, Permission, Question, Queue, Queued, Request, RequestKind,
@@ -58,8 +60,8 @@ pub use workflow::{
     Workflow,
 };
 pub use workspace::{
-    ContextPage, FileEntry, Page, PageScope, Profile, Project, Workspace, Worktree,
-    checked_name, folder_name,
+    ContextPage, FileEntry, LostFile, Page, PageScope, Profile, Project, Workspace,
+    Worktree, WorktreeLoss, checked_name, folder_name,
 };
 
 /// An id is a text in a type of its own, so that the id of a project cannot be mistaken for that of

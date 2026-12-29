@@ -1,4 +1,4 @@
-//! The thread that looks after idle Claudes. At rest it only waits.
+//! A thread that looks after what is to end when nobody needs it. At rest it only waits.
 
 use std::io;
 use std::thread;
@@ -8,7 +8,8 @@ use crossbeam_channel::{Receiver, RecvTimeoutError};
 
 /// Calls `tidy` each time it is woken, and at the time that `tidy` has asked for. Ends when nobody can
 /// wake it any more.
-pub(super) fn start(
+pub(crate) fn start(
+    name: &str,
     woken: Receiver<()>,
     tidy: impl Fn() -> Option<Instant> + Send + 'static,
 ) -> io::Result<()> {
@@ -30,7 +31,7 @@ pub(super) fn start(
         }
     };
     thread::Builder::new()
-        .name("idle threads of Claude".into())
+        .name(name.into())
         .spawn(run)
         .map(drop)
 }

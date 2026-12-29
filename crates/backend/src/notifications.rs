@@ -5,6 +5,7 @@ use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ::proxy::worktrees::{self, Found};
 use crossbeam_channel::Sender;
 use domain::{
     BackendEvent, EventSender, FileDiagnostics, FileMatches, LineMatch, SearchEnd,
@@ -39,6 +40,8 @@ pub(crate) struct Reader {
     /// What the servers are at, and the files that each has said something of. It ends with them.
     works: HashMap<(u64, String), ServerWork>,
     marked: HashSet<(u64, String)>,
+    /// Those the window could be told of last.
+    worktrees: Vec<Found>,
 }
 
 impl Drop for Reader {
@@ -71,6 +74,7 @@ impl Reader {
         terminals: Terminals,
     ) -> Self {
         Self {
+            worktrees: worktrees_of(&cwd),
             cwd,
             events,
             git,
@@ -88,6 +92,17 @@ impl Reader {
             .send(&BackendEvent::ServerWork { cwd, id, work });
     }
 
+    /// Whatever has changed in the repository or among the files, a worktree can have come or gone.
+    fn look_at_worktrees(&mut self) {
+        let now = worktrees_of(&self.cwd);
+        if now != self.worktrees {
+            self.worktrees = now;
+            self.events.send(&BackendEvent::WorktreesChanged {
+                cwd: self.cwd.clone(),
+            });
+        }
+    }
+
     /// The last that a terminal says.
     fn terminal_ended(&self, id: TermId, end: TerminalOutput) {
         if let Some(terminal) = self.terminals.lock().remove(&id) {
@@ -96,12 +111,21 @@ impl Reader {
     }
 }
 
+fn worktrees_of(cwd: &Path) -> Vec<Found> {
+    worktrees::list(cwd).unwrap_or_else(|error| {
+        // Who asks for the list gets the error, here it is only not told that it has changed.
+        tracing::debug!("the worktrees are not known: {}", error.message);
+        Vec::new()
+    })
+}
+
 impl CoreHandler for Reader {
     fn handle_notification(&mut self, notification: CoreNotification) {
         let cwd = || self.cwd.clone();
         match notification {
             CoreNotification::WorkspaceFileChange => {
                 self.events.send(&BackendEvent::FilesChanged { cwd: cwd() });
+                self.look_at_worktrees();
             }
             CoreNotification::DiffInfo { diff } => {
                 *self.git.lock() = Some(diff);
@@ -111,6 +135,7 @@ impl CoreHandler for Reader {
             CoreNotification::PatchesChanged {} => {
                 self.events
                     .send(&BackendEvent::PatchesChanged { cwd: cwd() });
+                self.look_at_worktrees();
             }
             CoreNotification::TextFound {
                 search: number,

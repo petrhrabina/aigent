@@ -2,15 +2,16 @@
 //! them.
 
 use domain::{
-    Backend, ChatOption, Decision, NewProject, NewRun, NewThread, Page, PageScope,
-    Profile, Project, ProjectId, Result, RunId, Thread, ThreadId, WorkflowId,
-    Worktree, WorktreeId, begins_anew,
+    Backend, ChatOption, Decision, NewProject, NewRun, NewThread, NewWorktree, Page,
+    PageScope, Profile, Project, ProjectId, Result, RunId, Thread, ThreadId,
+    WorkflowId, Worktree, WorktreeId, begins_anew,
 };
 use gpui_kit::{Context, Task};
 
-use crate::data::{Leaving, Loadable, Panel, View};
+use crate::changes::HOOKS;
+use crate::data::{Leaving, Loadable, Panel, RemovedWorktree, View};
 use crate::loading::Slot;
-use crate::{AppState, NoticeLevel};
+use crate::{AppState, NoticeLevel, update};
 
 impl AppState {
     pub fn select_profile(&mut self, profile: Profile, cx: &mut Context<Self>) {
@@ -206,48 +207,124 @@ impl AppState {
         .detach();
     }
 
-    pub fn add_worktree(
+    pub fn describe_project(
         &mut self,
         project: ProjectId,
-        branch: String,
+        description: String,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
+        self.note("describe project", &project);
+        self.change(
+            "The description was not changed",
+            "describe_project",
+            project.to_string(),
+            move |backend| backend.describe_project(&project, &description),
+            |this, (), cx| this.reload(Slot::Projects, cx),
+            cx,
+        )
+    }
+
+    /// It takes as long as the hooks of the repository do, the rest of the window works meanwhile.
+    pub fn add_worktree(
+        &mut self,
+        new: NewWorktree,
         cx: &mut Context<Self>,
     ) -> Task<Result<Worktree>> {
-        self.note("add worktree", format!("{project}, {branch}"));
-        self.change(
+        self.note("add worktree", format!("{new:?}"));
+        self.change_within(
+            HOOKS,
             "The worktree was not added",
             "add_worktree",
-            format!("{project}, {branch}"),
-            move |backend| backend.add_worktree(&project, &branch),
+            format!("{new:?}"),
+            move |backend| backend.add_worktree(&new),
             |this, _, cx| this.reload(Slot::Worktrees, cx),
             cx,
         )
     }
 
-    pub fn remove_worktree(&mut self, worktree: WorktreeId, cx: &mut Context<Self>) {
-        self.note("remove worktree", &worktree);
-        self.leave(Leaving::RemovedWorktree(worktree), cx);
-    }
-
-    pub(crate) fn delete_worktree(
+    /// Puts a worktree in a project, `None` takes it out of its own. Its threads go with it.
+    pub fn assign_worktree(
         &mut self,
         worktree: WorktreeId,
+        project: Option<ProjectId>,
         cx: &mut Context<Self>,
     ) {
-        if self.data.run_worktree.as_ref() == Some(&worktree) {
-            self.data.run_worktree = None;
-        }
+        self.note("move worktree", format!("{worktree} to {project:?}"));
         self.change(
-            "The worktree was not removed",
-            "remove_worktree",
-            worktree.to_string(),
-            move |backend| backend.remove_worktree(&worktree),
-            |this, (), cx| {
-                // The threads got a link to the project, so they are loaded too.
-                this.reload(Slot::Worktrees, cx);
-                this.reload(Slot::Threads, cx);
-            },
+            "The worktree was not moved",
+            "assign_worktree",
+            format!("{worktree} to {project:?}"),
+            move |backend| backend.assign_worktree(&worktree, project.as_ref()),
+            |this, (), cx| this.reload(Slot::Worktrees, cx),
             cx,
         )
+        .detach();
+    }
+
+    /// Asks the user with what would be lost, and then removes it.
+    pub fn remove_worktree(&mut self, worktree: WorktreeId, cx: &mut Context<Self>) {
+        self.note("remove worktree", &worktree);
+        let is_on_its_way = self.data.removed_worktrees.contains(&worktree);
+        let worktree = self.data.find_worktree(&worktree).cloned();
+        if let Some(worktree) = worktree.filter(|_| !is_on_its_way) {
+            let agreed = None;
+            let removed = RemovedWorktree { worktree, agreed };
+            self.leave(Leaving::RemovedWorktree(removed), cx);
+        }
+    }
+
+    /// The user has agreed. The tools leave it first, so that nothing starts there again.
+    pub(crate) fn delete_worktree(
+        &mut self,
+        removed: RemovedWorktree,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((loss, with_branch)) = removed.agreed else {
+            tracing::error!("a worktree is not removed before the user is asked");
+            return;
+        };
+        let id = removed.worktree.id;
+        if self.data.run_worktree.as_ref() == Some(&id) {
+            self.data.run_worktree = None;
+        }
+        if self.data.root.as_ref() == Some(&id) {
+            self.set_root(None, cx);
+        }
+        self.data.removed_worktrees.push(id.clone());
+        self.changed(cx);
+
+        let has_files = !loss.files.is_empty();
+        let ended = self.change_within(
+            HOOKS,
+            "The worktree was not removed",
+            "remove_worktree",
+            format!("{id}, with its branch: {with_branch}"),
+            {
+                let id = id.clone();
+                move |backend| backend.remove_worktree(&id, &loss, with_branch)
+            },
+            move |this, (), cx| {
+                let message = match has_files {
+                    true => "What was in its changed files is in the trash.",
+                    false => "Its threads stay.",
+                };
+                let title = "The worktree was removed";
+                this.show(NoticeLevel::Success, title, message.into(), cx);
+            },
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            // A failure was told, and git can have done a part of it.
+            let is_removed = ended.await.is_ok();
+            tracing::debug!(is_removed, "the removal of a worktree has ended");
+            update(&this, cx, |this, cx| {
+                this.data.removed_worktrees.retain(|it| *it != id);
+                this.forget_given_up();
+                // The threads belong elsewhere without it.
+                this.reload(Slot::Worktrees, cx);
+                this.reload(Slot::Threads, cx);
+            });
+        })
         .detach();
     }
 

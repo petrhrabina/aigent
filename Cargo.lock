@@ -7181,6 +7181,7 @@ dependencies = [
  "app_state",
  "domain",
  "gpui-kit",
+ "project_view",
  "ui",
 ]
 

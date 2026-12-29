@@ -28,6 +28,8 @@ extend-ignore-re = [
 # Extensions of files in the table of languages
 mak = "mak"
 rcall = "rcall"
+# A word half written, for the completion in a test
+Thi = "Thi"
 tese = "tese"
 
 [default.extend-words]

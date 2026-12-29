@@ -807,9 +807,9 @@ Všechny testy prošly při sloučení, `task checks:full` poběží až po fáz
 
 **Kroky**
 
-1. `store`: tabulky `project` a `worktree`, sloupec projektu v `thread_meta`.
-2. Proxy: výpis, přidání a odebrání worktree (`git2`).
-3. Projekt: založit, přejmenovat, archivovat. Worktree: přidat, odebrat.
+1. (*hotovo, kroky 1 až 5*) `store`: tabulky `project` a `worktree`, sloupec projektu v `thread_meta`.
+2. Worktrees: výpis čte `git2`, přidání a odebrání dělá program `git`, `git2` nepouští hooky.
+3. Projekt: založit, přejmenovat, popsat, archivovat. Worktree: přidat, odebrat, přesunout k projektu.
 4. Zařazení threadu podle `cwd`, přesun k projektu z panelu threadu, hlavní thread worktree.
 5. Kořen nástrojů následuje otevřený thread. Výběr kořene ve status baru.
 6. Šablony stránek projektu z `pages/projects/`, parametr `:project`.
@@ -821,6 +821,12 @@ Všechny testy prošly při sloučení, `task checks:full` poběží až po fáz
 - testy stavu z PoC pro model procházejí nad skutečným `store`,
 - worktree vytvořený v aplikaci je vidět v `git worktree list` a naopak,
 - Explorer, změny i terminál pracují nad worktree otevřeného threadu.
+
+**Stav: kroky 1 až 5 hotové 29. 12. 2026.** Větev `rewrite/projects`. Rozhodnutí jsou na konci
+`docs/decisions.md`. Zbývají stránky projektů (krok 6).
+
+- **Omezení:** zamčený worktree a worktree se submoduly se odebírá v terminálu. Přesunutý worktree
+  (`git worktree move`) přijde o projekt, je znám podle složky. Přejmenovat větev okno neumí.
 
 ### Fáze 8: hledání a paleta souborů
 

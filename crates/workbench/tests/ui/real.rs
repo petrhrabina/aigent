@@ -129,7 +129,7 @@ impl Test<LocalBackend> {
     }
 
     /// The names in the open tree of files, from the top.
-    fn tree(&self, cx: &mut TestAppContext) -> Vec<String> {
+    pub(super) fn tree(&self, cx: &mut TestAppContext) -> Vec<String> {
         cx.update_window(self.window, |_, window, _| {
             let rows = window.find_all_by_role(gpui_kit::Role::TreeItem);
             rows.iter()
@@ -235,9 +235,9 @@ async fn a_file_that_cannot_be_shown_and_what_is_not_offered_are_no_fault(
     let cwd = disk.folder("app", &["a.txt"]);
     fs::write(cwd.join("b.png"), [0x89, b'P', b'N', b'G', 0xff]).unwrap();
     let test = open_real("real-refused", &[&cwd], cx);
-    // The backend has no projects yet. The window knows it and does not ask.
-    let projects = test.read(cx, |state| state.projects.error().cloned());
-    assert_eq!(projects.unwrap().kind, ErrorKind::NotOffered);
+    // The backend has no workflows yet. The window knows it and does not ask.
+    let runs = test.read(cx, |state| state.runs.error().cloned());
+    assert_eq!(runs.unwrap().kind, ErrorKind::NotOffered);
     let problems = test.capture.diagnostics.problems();
     let of_backend = problems
         .iter()
@@ -297,13 +297,14 @@ async fn a_file_is_written_and_saved_by_the_keys(cx: &mut TestAppContext) {
     assert_eq!(test.text(cx), "xa.md");
     assert_eq!(test.tabs(cx), ["a.md, not saved"]);
     assert_eq!(test.count(("unsaved", 0usize), cx), 1);
-    assert!(test.commands(cx).contains(&"Save File".to_string()));
+    assert!(test.commands("Save", cx).contains(&"Save File".to_string()));
     test.press("cmd-s", cx);
     assert_eq!(read("a.md"), "xa.md");
     assert_eq!(test.tabs(cx), ["a.md"]);
     assert_eq!(test.count(("unsaved", 0usize), cx), 0);
     // There is nothing to save, so there is no command for it.
-    assert!(!test.commands(cx).iter().any(|it| it.starts_with("Save")));
+    let commands = test.commands("Save", cx);
+    assert!(!commands.iter().any(|it| it.starts_with("Save")));
 
     // The text of a tab that is left stays, with its caret, and the keys go to the one in sight.
     test.click_center_tab(1, cx);
@@ -654,12 +655,13 @@ async fn only_what_is_offered_is_shown_and_other_keys_do_nothing(
     let cwd = disk.folder("app", &["a.txt"]);
     commit_all(&cwd);
     let test = open_real("real-offered", &[&cwd], cx);
-    let commands = test.commands(cx);
+    let commands = test.commands("", cx);
     // The selected workspace is alone, so it has nowhere to move, and there is no file to close and
     // no place to go back to.
     assert_eq!(
         commands,
         [
+            "New Project",
             "Show Overview",
             "Show Explorer",
             "Search in Files",
@@ -677,17 +679,21 @@ async fn only_what_is_offered_is_shown_and_other_keys_do_nothing(
 
     assert_eq!(test.count_label("Explorer", cx), 1);
     assert_eq!(test.count_label("Changes", cx), 1);
-    for shown in ["branch", "problems", "browse-files", "workspace-switcher"] {
+    for shown in [
+        "root",
+        "problems",
+        "browse-files",
+        "workspace-switcher",
+        "new-project",
+    ] {
         assert_eq!(test.count(shown, cx), 1, "{shown}");
     }
-    for hidden in ["Pages", "Workflows", "Projects"] {
+    for hidden in ["Pages", "Workflows"] {
         assert_eq!(test.count_label(hidden, cx), 0, "{hidden}");
     }
     let hidden = [
-        "new-project",
         "profile-switcher",
         "toggle-bottom",
-        "root",
         "thread-tabs",
         "new-thread",
         "run-task",
@@ -700,14 +706,7 @@ async fn only_what_is_offered_is_shown_and_other_keys_do_nothing(
     }
     let state = |cx: &TestAppContext| test.read(cx, |state| state.snapshot());
     let before = state(cx);
-    for key in [
-        "cmd-j",
-        "cmd-alt-b",
-        "cmd-n",
-        "cmd-shift-n",
-        "ctrl-shift-`",
-        "cmd-,",
-    ] {
+    for key in ["cmd-j", "cmd-alt-b", "cmd-n", "ctrl-shift-`", "cmd-,"] {
         test.press(key, cx);
         assert_eq!(state(cx), before, "{key}");
         assert_eq!(test.count("submit-form", cx), 0, "{key}");
@@ -721,7 +720,10 @@ async fn only_what_is_offered_is_shown_and_other_keys_do_nothing(
     for query in ["@", "/", "?"] {
         test.press("cmd-p", cx);
         test.write(query, cx);
-        for mode in [">   Run a command", ":   Go to another workspace"] {
+        for mode in [
+            ">   Run a command",
+            ":   Go to a project or another workspace",
+        ] {
             assert_eq!(test.count_label(mode, cx), 1, "{query}: {mode}");
         }
         test.press("escape", cx);
@@ -749,7 +751,7 @@ async fn a_workspace_whose_folder_is_gone_says_so_and_comes_back(
     assert_eq!(test.count("retry-folder", cx), 1);
     // Nothing works over a folder that is not there, so nothing asks for it either.
     assert_eq!(test.count_label("Explorer", cx), 0);
-    for hidden in ["branch", "browse-files"] {
+    for hidden in ["root", "browse-files"] {
         assert_eq!(test.count(hidden, cx), 0, "{hidden}");
     }
     test.click("retry-folder", cx);

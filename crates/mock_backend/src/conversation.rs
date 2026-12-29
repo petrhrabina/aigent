@@ -9,6 +9,8 @@ use domain::{
 
 /// One step of an answer.
 #[derive(Clone)]
+// There are only a few of them.
+#[allow(clippy::large_enum_variant)]
 pub enum Step {
     /// Claude is thinking, nothing is seen.
     Think(Duration),
