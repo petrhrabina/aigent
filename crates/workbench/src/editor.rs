@@ -5,9 +5,10 @@ use app_state::{AppState, OpenFile};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::input::{AddCursorAbove, AddCursorBelow};
 use gpui_kit::component::input::{
-    CopyLineDown, CopyLineUp, DeleteLine, Indent, MoveLineDown, MoveLineUp, Outdent,
-    Redo, Replace, Search, SelectAllOccurrences, SelectNextOccurrence,
-    ToggleComments, Undo,
+    CopyLineDown, CopyLineUp, DeleteLine, GoToDefinition, Indent, MoveLineDown,
+    MoveLineUp, Outdent, Redo, Rename, Replace, Search, SelectAllOccurrences,
+    SelectNextOccurrence, ShowCompletions, ShowHover, ShowSignatureHelp,
+    ToggleCodeActions, ToggleComments, Undo,
 };
 use gpui_kit::*;
 
@@ -33,12 +34,19 @@ enum Needs {
     File,
     /// And its text can be changed.
     Edits,
+    // A language server of the file can do it. The last three need the edits too.
+    Definition,
+    Hover,
+    Signature,
+    Completion,
+    Rename,
+    Actions,
 }
 
 type Command = (&'static str, IconName, Box<dyn Action>, Needs);
 
 /// Those of the palette, by their names there.
-fn all() -> [Command; 21] {
+fn all() -> [Command; 27] {
     use Needs::{Edits, File};
     [
         ("Find", IconName::Search, Box::new(Search), File),
@@ -117,6 +125,42 @@ fn all() -> [Command; 21] {
         ("Unfold Block", IconName::Plus, Box::new(Unfold), File),
         ("Fold All", IconName::Minus, Box::new(FoldAll), File),
         ("Unfold All", IconName::Plus, Box::new(UnfoldAll), File),
+        (
+            "Go to Definition",
+            IconName::ArrowRight,
+            Box::new(GoToDefinition),
+            Needs::Definition,
+        ),
+        (
+            "Show Hover",
+            IconName::Info,
+            Box::new(ShowHover),
+            Needs::Hover,
+        ),
+        (
+            "Show Parameters",
+            IconName::Info,
+            Box::new(ShowSignatureHelp),
+            Needs::Signature,
+        ),
+        (
+            "Trigger Completion",
+            IconName::TextSearch,
+            Box::new(ShowCompletions),
+            Needs::Completion,
+        ),
+        (
+            "Rename Symbol",
+            IconName::Pencil,
+            Box::new(Rename),
+            Needs::Rename,
+        ),
+        (
+            "Code Actions",
+            IconName::Lightbulb,
+            Box::new(ToggleCodeActions),
+            Needs::Actions,
+        ),
     ]
 }
 
@@ -134,7 +178,20 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState) -> Option<bool> 
     let (.., needs) = all.find(|(.., known, _)| known.partial_eq(action))?;
     let is_open = |it: &&OpenFile| it.document.ready().is_some();
     let file = state.active_file().filter(is_open);
-    Some(file.is_some_and(|it| needs == Needs::File || !it.state.is_read_only))
+    Some(file.is_some_and(|OpenFile { state, .. }| {
+        let can = &state.servers;
+        let can_edit = !state.is_read_only;
+        match needs {
+            Needs::File => true,
+            Needs::Edits => can_edit,
+            Needs::Definition => can.defines,
+            Needs::Hover => can.hovers,
+            Needs::Signature => can.explains_calls,
+            Needs::Completion => can.completes && can_edit,
+            Needs::Rename => can.renames && can_edit,
+            Needs::Actions => can.acts && can_edit,
+        }
+    }))
 }
 
 /// The keys of the old application for what has none in the kit. They hold only in the editor.
@@ -156,6 +213,12 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-alt-]", Unfold, EDITOR),
         KeyBinding::new("cmd-k cmd-0", FoldAll, EDITOR),
         KeyBinding::new("cmd-k cmd-j", UnfoldAll, EDITOR),
+        KeyBinding::new("f12", GoToDefinition, EDITOR),
+        KeyBinding::new("f2", Rename, EDITOR),
+        KeyBinding::new("cmd-.", ToggleCodeActions, EDITOR),
+        KeyBinding::new("cmd-k cmd-i", ShowHover, EDITOR),
+        KeyBinding::new("ctrl-space", ShowCompletions, EDITOR),
+        KeyBinding::new("cmd-shift-space", ShowSignatureHelp, EDITOR),
         // From the whole window: the editor gets the focus first.
         KeyBinding::new("cmd-f", Search, None),
         KeyBinding::new("ctrl-g", GoToLine, None),
@@ -207,7 +270,13 @@ impl Workbench {
             SelectNextOccurrence,
             SelectAllOccurrences,
             AddCursorAbove,
-            AddCursorBelow
+            AddCursorBelow,
+            GoToDefinition,
+            ShowHover,
+            ShowSignatureHelp,
+            ShowCompletions,
+            Rename,
+            ToggleCodeActions
         );
         of_file_view!(
             root,
