@@ -1,0 +1,146 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+
+version: '3'
+
+output: group
+
+vars:
+  # Nastavení celého počítače platí pro každý Claude Code a jeho hooky by měnily výsledky testů.
+  WITHOUT_MANAGED_SETTINGS: >-
+    sandbox-exec -p '(version 1)(allow default)(deny file-read* (subpath "/Library/Application Support/ClaudeCode"))'
+
+tasks:
+  default:
+    cmd: task --list --sort none
+    silent: true
+
+  install:
+    desc: Nainstaluje závislosti sidecaru
+    run: once
+    sources: [package.json, bun.lock]
+    generates: [node_modules/.bin/eslint]
+    cmd: bun install --frozen-lockfile
+
+  build:
+    desc: Sestaví sidecar do dist/sidecar a zabalí ho do dist/sidecar.zst, který si vloží crate
+    run: once
+    deps: [install]
+    sources: [src/*.ts, package.json, bun.lock, Taskfile.yml]
+    generates: [dist/sidecar, dist/sidecar.zst]
+    cmds:
+      - bun build src/main.ts --compile --aot --minify --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile dist/sidecar
+      - >-
+        bun -e 'await Bun.write("dist/sidecar.zst", Bun.zstdCompressSync(await Bun.file("dist/sidecar").bytes(), { level: 12 }))'
+
+  checks:
+    desc: 'ZADARMO: zformátuje kód a pustí všechny kontroly a testy, Clauda nahrazuje skript'
+    cmds:
+      - task: checks:ts
+      - task: checks:built
+
+  checks:ts:
+    desc: 'ZADARMO: jen TypeScript'
+    deps: [install]
+    cmds:
+      - bun fmt
+      - bun check
+      - bun test
+      - bunx phcs
+
+  checks:built:
+    desc: 'ZADARMO: jen sestavený sidecar a crate'
+    deps: [checks:sidecar, checks:rust]
+
+  checks:sidecar:
+    internal: true
+    deps: [build]
+    env:
+      AGENT_SIDECAR: '{{.ROOT_DIR}}/dist/sidecar'
+    cmd: bun --config=bunfig.nocoverage.toml test ./tests/server.test.ts ./tests/history.test.ts
+
+  checks:rust:
+    desc: 'ZADARMO: jen crate, pokrytí řádků musí být aspoň 97 %'
+    dir: crate
+    deps: [build]
+    cmds:
+      - cargo fmt
+      - cargo clippy --all-targets -- -D warnings
+      - cargo test --doc
+      - cargo llvm-cov --lib --tests --fail-under-lines 97
+
+  e2e:
+    desc: 'PLACENÉ: všechny testy se skutečným Claudem, model haiku a effort low'
+    cmds:
+      - task: e2e:sidecar
+      - task: e2e:rust
+
+  e2e:sidecar:
+    desc: 'PLACENÉ: jen sestavený sidecar, task e2e:sidecar -- -t "schema" pustí jen některé'
+    deps: [build]
+    interactive: true
+    env:
+      AGENT_SIDECAR: '{{.ROOT_DIR}}/dist/sidecar'
+    cmd: '{{.WITHOUT_MANAGED_SETTINGS}} bun --config=bunfig.e2e.toml test --timeout 60000 ./tests/claude.e2e.ts {{.CLI_ARGS}}'
+
+  e2e:rust:
+    desc: 'PLACENÉ: jen crate'
+    dir: crate
+    deps: [build]
+    interactive: true
+    cmd: cargo test --test paid -- --ignored --nocapture --test-threads 1
+
+  mutants:
+    desc: 'ZADARMO, desítky minut: vkládá do kopie projektu chyby a hledá ty, které testy nezachytí'
+    cmds:
+      - task: mutants:rust
+      - task: mutants:ts
+
+  mutants:rust:
+    desc: 'ZADARMO, desítky minut: jen crate, task mutants:rust -- -f src/tool.rs vezme jeden soubor'
+    deps: [mutants:copy]
+    dir: var/mutants/crate
+    cmd: cargo mutants --in-place --timeout 40 {{.CLI_ARGS}}
+
+  mutants:ts:
+    desc: 'ZADARMO, desítky minut: jen TypeScript, task mutants:ts -- --mutate src/rpc.ts vezme jeden soubor'
+    deps: [mutants:copy]
+    dir: var/mutants
+    cmd: bunx --package @stryker-mutator/core@10.3.0 stryker run {{.CLI_ARGS}}
+
+  mutants:copy:
+    internal: true
+    run: once
+    deps: [build]
+    cmds:
+      - mkdir -p var/mutants
+      - rsync -a --delete --exclude /.git --exclude /node_modules --exclude /var --exclude /crate/target --exclude /crate/mutants.out ./ var/mutants/
+      - ln -sfn {{.ROOT_DIR}}/node_modules var/mutants/node_modules
+
+  checks:transcripts:
+    desc: 'ZADARMO: ověří typy na všech rozhovorech uložených v tomhle počítači, obsah nevypisuje'
+    dir: crate
+    deps: [build]
+    cmd: cargo test --release --test samples -- --ignored --exact all_transcripts_are_read --nocapture
+
+  samples:
+    desc: Vyrobí tests/samples z uložených rozhovorů a z posledních nahrávek, nechává jen tvar zpráv
+    dir: crate
+    deps: [build]
+    cmd: cargo test --release --test samples -- --ignored --exact make_samples --nocapture
+
+  bench:
+    desc: 'ZADARMO: změří start, otevření rozhovoru a jeden tah'
+    dir: crate
+    deps: [build]
+    cmd: cargo bench --quiet
+
+  chat:
+    desc: 'PLACENÉ: rozhovor s Claudem v terminálu, task chat -- --resume ID naváže na starší'
+    deps: [build]
+    interactive: true
+    cmd: cargo run --quiet --manifest-path crate/Cargo.toml --example chat -- {{.CLI_ARGS}}
+
+  workflow:
+    desc: 'PLACENÉ: tři agenti zkontrolují soubor, task workflow -- cesta/k/souboru'
+    deps: [build]
+    cmd: cargo run --quiet --manifest-path crate/Cargo.toml --example workflow -- {{.CLI_ARGS}}

@@ -1,0 +1,450 @@
+/**
+ * Stand-ins for tests: `Host` plays the application and `StandInClaude` plays Claude Code. This file run directly is the program that the SDK starts instead of `claude`, so nothing is paid for.
+ *
+ * @module SidecarTesting
+ */
+
+import { randomUUID } from 'node:crypto';
+import { PassThrough } from 'node:stream';
+import { z } from 'zod';
+import { readLines } from '#rpc';
+import { runSidecar } from '#server';
+
+type Fields = Readonly<Record<string, unknown>>;
+
+const fieldsSchema = z.record(z.string(), z.unknown());
+
+const messageSchema = z.object({
+  id: z.unknown().optional(),
+  method: z.string().optional(),
+  params: fieldsSchema.default({}),
+  result: z.unknown().optional(),
+  error: z.object({ code: z.number(), message: z.string() }).optional(),
+});
+
+const textSchema = z.object({ text: z.string() });
+
+const textsSchema = z.array(textSchema).transform((blocks) => blocks.map(({ text }) => text).join(''));
+
+const resultSchema = z.looseObject({ result: z.string().default(''), session_id: z.string(), total_cost_usd: z.number() });
+
+/**
+ * What the sidecar wrote: an answer, a request or a notification.
+ */
+export type Message = Readonly<z.output<typeof messageSchema>>;
+
+interface StandInParts {
+  readonly environment: Readonly<Record<string, string | undefined>>;
+  readonly exit: (code: number) => void;
+  readonly flags: readonly string[];
+  readonly write: (line: string) => void;
+}
+
+/**
+ * Plays the application: writes lines to the sidecar and reads what it writes. The options are the default ones for `open`, without them Claude is played by `StandInClaude`.
+ *
+ * With `AGENT_SIDECAR` in the environment it speaks to that program, so the same tests check the compiled sidecar.
+ *
+ * Every `wait…` finds also a message that is already there. `index` skips the earlier ones that match too.
+ */
+export class Host implements AsyncDisposable {
+  static readonly #messageSchema = z.object({ session: z.string(), message: z.looseObject({ type: z.string() }) });
+
+  static readonly #answerSchema = z.object({ content: textsSchema });
+
+  public readonly received: Message[] = [];
+
+  readonly #ended: Promise<void>;
+
+  readonly #input: { readonly end: () => unknown; readonly write: (text: string) => unknown };
+
+  #lastId = 0;
+
+  readonly #looks = new Set<() => void>();
+
+  readonly #options: Fields;
+
+  public constructor(options?: Fields) {
+    this.#options = options ?? { pathToClaudeCodeExecutable: import.meta.filename, settingSources: [] };
+
+    const { AGENT_SIDECAR: program } = process.env;
+
+    if (program === undefined) {
+      const input = new PassThrough();
+
+      this.#input = input;
+      this.#ended = runSidecar(readLines(input), (line) => {
+        this.#receive(line);
+      });
+    } else {
+      const { stdin, stdout } = Bun.spawn([program], { env: process.env, stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' });
+
+      this.#input = stdin;
+      this.#ended = this.#readAll(stdout);
+    }
+  }
+
+  public async [Symbol.asyncDispose](): Promise<void> {
+    this.#input.end();
+    await this.#ended;
+  }
+
+  public answer({ id }: Message, result: unknown): void {
+    this.write(JSON.stringify({ jsonrpc: '2.0', id, result }));
+  }
+
+  public async open({ options = {}, ...fields }: Fields & { readonly options?: Fields } = {}): Promise<Message> {
+    return this.request('session/open', { session: 'a', options: { ...this.#options, ...options }, ...fields });
+  }
+
+  public async request(method: string, params: unknown): Promise<Message> {
+    this.#lastId += 1;
+
+    const id = this.#lastId;
+
+    this.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+
+    return this.wait((message) => message.id === id && message.method === undefined);
+  }
+
+  public async send(content: unknown, session = 'a'): Promise<Message> {
+    return this.request('session/send', { session, content });
+  }
+
+  public async wait(isWanted: (message: Message) => boolean, index = 0): Promise<Message> {
+    const { promise, resolve } = Promise.withResolvers<Message>();
+
+    const look = (): void => {
+      const found = this.received.filter((message) => isWanted(message))[index];
+
+      if (found === undefined) {
+        return;
+      }
+
+      this.#looks.delete(look);
+      resolve(found);
+    };
+
+    this.#looks.add(look);
+    look();
+
+    return promise;
+  }
+
+  public async waitMessage(type: string, session = 'a', index = 0): Promise<Fields> {
+    const { params } = await this.wait((candidate) => {
+      const { data } = Host.#messageSchema.safeParse(candidate.params);
+
+      return candidate.method === 'session/message' && data?.session === session && data.message.type === type;
+    }, index);
+
+    return Host.#messageSchema.parse(params).message;
+  }
+
+  public async waitMethod(method: string, index = 0): Promise<Message> {
+    return this.wait((message) => message.method === method, index);
+  }
+
+  public async waitResult(session = 'a', index = 0): Promise<z.output<typeof resultSchema>> {
+    return resultSchema.parse(await this.waitMessage('result', session, index));
+  }
+
+  public async waitText(session = 'a', index = 0): Promise<string> {
+    const { message } = await this.waitMessage('assistant', session, index);
+
+    return Host.#answerSchema.parse(message).content;
+  }
+
+  public write(text: string): void {
+    this.#input.write(`${text}\n`);
+  }
+
+  async #readAll(chunks: AsyncIterable<Uint8Array>): Promise<void> {
+    for await (const line of readLines(chunks)) {
+      this.#receive(line);
+    }
+  }
+
+  #receive(line: string): void {
+    this.received.push(messageSchema.parse(JSON.parse(line)));
+
+    for (const look of this.#looks) {
+      look();
+    }
+  }
+}
+
+/**
+ * Speaks to the SDK like Claude Code. The first word of a message says what it does:
+ *
+ * - `echo TEXT` answers with the text
+ * - `run COMMAND` asks for permission to use Bash and answers with the decision
+ * - `tools` answers with the tools of the host
+ * - `tool NAME JSON` calls a tool of the host and answers with its output
+ * - `json JSON` ends with the value as the structured output
+ * - `raw JSON` sends any message of the SDK
+ * - `control` answers with the last request to control the session
+ * - `flag NAME`, `env NAME`, `pid` and `priority` answer with what the program got
+ * - `form` lets an MCP server ask the user and answers with what the user filled in
+ * - `hold` works until it is interrupted
+ * - `crash` ends the program
+ *
+ * It escapes U+2028 and U+2029, because the SDK reads lines with `node:readline`, which would break them there.
+ */
+export class StandInClaude {
+  static readonly #requestSchema = z.looseObject({ subtype: z.string(), model: z.string().default('default') });
+
+  static readonly #responseSchema = z.object({ request_id: z.string(), response: fieldsSchema.optional(), error: z.string().optional() });
+
+  static readonly #contentSchema = z.object({ role: z.literal('user'), content: z.union([z.string(), textsSchema]) });
+
+  static readonly #lineSchema = z.discriminatedUnion('type', [
+    z.object({ type: z.literal('control_request'), request_id: z.string(), request: StandInClaude.#requestSchema }),
+    z.object({ type: z.literal('control_response'), response: StandInClaude.#responseSchema }),
+    z.object({ type: z.literal('user'), message: StandInClaude.#contentSchema, priority: z.string().optional() }),
+  ]);
+
+  static readonly #commandSchema = z.object({ command: z.string() });
+
+  static readonly #decisionSchema = z.object({ behavior: z.string(), message: z.string().optional(), updatedInput: StandInClaude.#commandSchema.optional() });
+
+  static readonly #errorSchema = z.object({ message: z.string() });
+
+  static readonly #answerSchema = z.object({ result: fieldsSchema.optional(), error: StandInClaude.#errorSchema.optional() });
+
+  static readonly #replySchema = z.object({ mcp_response: StandInClaude.#answerSchema });
+
+  static readonly #outputSchema = z.object({ content: textsSchema, isError: z.boolean().default(false) });
+
+  #control: Fields = {};
+
+  #interruption = Promise.withResolvers<undefined>();
+
+  #model: string;
+
+  readonly #parts: StandInParts;
+
+  readonly #session: string;
+
+  #turns: Promise<unknown> = Promise.resolve();
+
+  readonly #waiting = new Map<string, (answer: Fields) => void>();
+
+  readonly #commands: Readonly<Record<string, (value: string, priority?: string) => Fields | Promise<Fields>>> = {
+    control: () => this.#say(JSON.stringify(this.#control)),
+    crash: () => {
+      this.#parts.exit(3);
+
+      return {};
+    },
+    echo: (value) => this.#say(value),
+    env: (value) => this.#say(String(this.#parts.environment[value])),
+    flag: (value) => this.#say(String(this.#flag(value))),
+    form: async () => {
+      const answer = await this.#ask({ subtype: 'elicitation', mcp_server_name: 'docs', message: 'Who are you?', requested_schema: { type: 'object', properties: { name: { type: 'string' } } } });
+
+      return this.#say(JSON.stringify(answer));
+    },
+    hold: async () => {
+      this.#say('holding');
+      await this.#interruption.promise;
+
+      throw new Error('interrupted');
+    },
+    json: (value) => ({ structured_output: JSON.parse(value) }),
+    pid: () => this.#say(String(process.pid)),
+    priority: (_value, priority) => this.#say(String(priority)),
+    raw: (value) => {
+      this.#emit(fieldsSchema.parse(JSON.parse(value)));
+
+      return {};
+    },
+    run: async (command) => {
+      const decision = await this.#ask({ subtype: 'can_use_tool', tool_name: 'Bash', input: { command }, tool_use_id: randomUUID(), permission_suggestions: [] });
+      const { behavior, message, updatedInput } = StandInClaude.#decisionSchema.parse(decision);
+
+      return this.#say(behavior === 'allow' ? `ran ${String(updatedInput?.command)}` : `denied: ${String(message)}`);
+    },
+    tool: async (value) => {
+      const [name = '', ...input] = value.split(' ');
+      const parameters = fieldsSchema.parse(JSON.parse(input.join(' ')));
+      const { content, isError } = StandInClaude.#outputSchema.parse(await this.#callHost('tools/call', { name, arguments: parameters }));
+
+      return this.#say(`${content}${isError ? ' (error)' : ''}`);
+    },
+    tools: async () => {
+      const list = await this.#callHost('tools/list', {});
+
+      return this.#say(JSON.stringify(list));
+    },
+  };
+
+  public constructor(parts: StandInParts) {
+    this.#parts = parts;
+    this.#model = this.#flag('model') ?? 'default';
+    this.#session = this.#flag('resume') ?? randomUUID();
+  }
+
+  public receive(line: string): void {
+    const { data } = StandInClaude.#lineSchema.safeParse(JSON.parse(line));
+
+    switch (data?.type) {
+      case 'control_request': {
+        this.#control = data.request;
+        this.#write({ type: 'control_response', response: { subtype: 'success', request_id: data.request_id, response: this.#obey(data.request) } });
+        break;
+      }
+
+      case 'control_response': {
+        const { error, request_id: id, response = { behavior: 'error', message: error } } = data.response;
+
+        this.#waiting.get(id)?.(response);
+        break;
+      }
+
+      case 'user': {
+        const { message, priority } = data;
+
+        this.#turns = this.#turns.then(async () => this.#play(message.content, priority));
+        break;
+      }
+
+      default: {
+        break;
+      }
+    }
+  }
+
+  async #ask(request: Fields): Promise<Fields> {
+    const id = randomUUID();
+    const { promise, resolve } = Promise.withResolvers<Fields>();
+
+    this.#waiting.set(id, resolve);
+    this.#write({ type: 'control_request', request_id: id, request });
+
+    const answer = await Promise.race([promise, this.#interruption.promise]);
+
+    if (answer === undefined) {
+      this.#write({ type: 'control_cancel_request', request_id: id });
+
+      throw new Error('interrupted');
+    }
+
+    return answer;
+  }
+
+  async #callHost(method: string, params: Fields): Promise<Fields> {
+    const reply = await this.#ask({ subtype: 'mcp_message', server_name: 'host', message: { jsonrpc: '2.0', id: 1, method, params } });
+    const { mcp_response: response } = StandInClaude.#replySchema.parse(reply);
+
+    return response.result ?? { content: [{ text: String(response.error?.message) }], isError: true };
+  }
+
+  #flag(name: string): string | undefined {
+    const { flags } = this.#parts;
+    const index = flags.findIndex((flag) => flag === `--${name}` || flag.startsWith(`--${name}=`));
+    const flag = flags[index];
+
+    if (flag === undefined) {
+      return undefined;
+    }
+
+    return flag.includes('=') ? flag.slice(name.length + 3) : flags[index + 1];
+  }
+
+  #obey({ model, subtype }: { readonly model: string; readonly subtype: string }): Fields {
+    switch (subtype) {
+      case 'cancel_async_message': {
+        return { cancelled: true };
+      }
+
+      case 'get_context_usage': {
+        return { categories: [{ name: 'Messages', tokens: 50, color: 'blue', kind: 'used' }], totalTokens: 50, maxTokens: 200, rawMaxTokens: 200, percentage: 25, model: this.#model };
+      }
+
+      case 'get_task_output': {
+        return { output: 'line', total_bytes: 9000, truncated: true };
+      }
+
+      case 'get_usage': {
+        return { rate_limits: { five_hour: { utilization: 12.5, resets_at: '2026-01-02T03:00:00Z' }, seven_day: null, model_scoped: [{ display_name: 'Opus', utilization: 40, resets_at: null }] } };
+      }
+
+      case 'initialize': {
+        return { commands: [], agents: [], models: [{ value: 'fake' }], account: {} };
+      }
+
+      case 'interrupt': {
+        this.#interruption.resolve(undefined);
+
+        return { still_queued: [] };
+      }
+
+      case 'mcp_status': {
+        return { mcpServers: [{ name: 'docs', status: 'failed', error: 'refused' }] };
+      }
+
+      case 'rewind_files': {
+        return { canRewind: true, filesChanged: ['a.txt'], insertions: 1, deletions: 2 };
+      }
+
+      case 'set_model': {
+        this.#model = model;
+
+        return {};
+      }
+
+      default: {
+        return {};
+      }
+    }
+  }
+
+  #emit(message: Fields): void {
+    this.#write({ ...message, uuid: randomUUID(), session_id: this.#session });
+  }
+
+  async #play(text: string, priority: string | undefined): Promise<void> {
+    const [word = '', ...rest] = text.split(' ');
+    const result = { type: 'result', num_turns: 1, duration_ms: 1, duration_api_ms: 1, total_cost_usd: 0.01, usage: {}, modelUsage: {}, permission_denials: [] };
+
+    this.#interruption = Promise.withResolvers();
+
+    try {
+      const fields = await this.#commands[word]?.(rest.join(' '), priority);
+
+      this.#emit({ ...result, subtype: 'success', is_error: false, ...fields });
+    } catch (error) {
+      this.#emit({ ...result, subtype: 'error_during_execution', is_error: true, errors: [String(error)] });
+    }
+  }
+
+  #say(text: string): Fields {
+    this.#emit({ type: 'assistant', message: { role: 'assistant', model: this.#model, content: [{ type: 'text', text }] }, parent_tool_use_id: null });
+
+    return { result: text };
+  }
+
+  #write(message: Fields): void {
+    const line = JSON.stringify(message)
+      .replaceAll('\u{2028}', String.raw`\u2028`)
+      .replaceAll('\u{2029}', String.raw`\u2029`);
+
+    this.#parts.write(`${line}\n`);
+  }
+}
+
+if (import.meta.main) {
+  if (process.env.STAND_IN_REFUSES !== undefined) {
+    console.error('Refused to start');
+    process.exit(1);
+  }
+
+  const claude = new StandInClaude({ environment: process.env, exit: (code) => process.exit(code), flags: process.argv.slice(2), write: (line) => process.stdout.write(line) });
+
+  for await (const line of readLines(process.stdin)) {
+    claude.receive(line);
+  }
+
+  process.exit(0);
+}

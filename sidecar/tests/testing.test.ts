@@ -1,0 +1,173 @@
+import { describe, expect, test } from 'bun:test';
+import { z } from 'zod';
+import { StandInClaude } from '#testing';
+
+const createClaude = (flags: readonly string[] = []) => {
+  const written: unknown[] = [];
+  const codes: number[] = [];
+
+  const claude = new StandInClaude({
+    environment: { HOME: '/home' },
+    exit: (code) => {
+      codes.push(code);
+    },
+    flags,
+    write: (line) => {
+      written.push(JSON.parse(line));
+    },
+  });
+
+  const receive = async (message: Readonly<Record<string, unknown>>): Promise<readonly unknown[]> => {
+    claude.receive(JSON.stringify(message));
+    await Bun.sleep(0);
+
+    return written.splice(0);
+  };
+
+  return { codes, receive, say: async (content: unknown, fields = {}) => receive({ type: 'user', message: { role: 'user', content }, ...fields }) };
+};
+
+const answerOf = (text: string) => [
+  { type: 'assistant', message: { content: [{ type: 'text', text }] } },
+  { type: 'result', subtype: 'success', is_error: false, result: text },
+];
+
+describe('commands', () => {
+  test.each([
+    ['echo one two', 'one two'],
+    ['env HOME', '/home'],
+    ['env MISSING', 'undefined'],
+    ['flag model', 'haiku'],
+    ['flag resume', 'abc'],
+    ['flag missing', 'undefined'],
+    ['pid', String(process.pid)],
+    ['priority', 'now'],
+  ])('%s', async (command, expected) => {
+    const claude = createClaude(['--model', 'haiku', '--resume=abc']);
+
+    expect(await claude.say(command, { priority: 'now' })).toMatchObject(answerOf(expected));
+  });
+
+  test('content blocks are read as one text', async () => {
+    expect(await createClaude().say([{ text: 'echo ' }, { text: 'hi' }])).toMatchObject(answerOf('hi'));
+  });
+
+  test('json ends with a structured output', async () => {
+    expect(await createClaude().say('json {"a":1}')).toMatchObject([{ type: 'result', structured_output: { a: 1 } }]);
+  });
+
+  test('raw sends a message as it is', async () => {
+    expect(await createClaude().say('raw {"type":"news","text":"a\u{2028}b"}')).toMatchObject([{ type: 'news', text: 'a\u{2028}b' }, { type: 'result' }]);
+  });
+
+  test('an unknown command answers nothing', async () => {
+    expect(await createClaude().say('dance')).toMatchObject([{ type: 'result', is_error: false }]);
+  });
+
+  test('crash ends the program', async () => {
+    const claude = createClaude();
+
+    await claude.say('crash');
+
+    expect(claude.codes).toEqual([3]);
+  });
+});
+
+describe('questions', () => {
+  const requestSchema = z.object({ request_id: z.string() });
+
+  const answer = (request: unknown, fields: Readonly<Record<string, unknown>>) => {
+    const { request_id: id } = requestSchema.parse(request);
+
+    return { type: 'control_response', response: { request_id: id, ...fields } };
+  };
+
+  test.each([
+    [{ behavior: 'allow', updatedInput: { command: 'ls -a' } }, 'ran ls -a'],
+    [{ behavior: 'deny', message: 'no' }, 'denied: no'],
+  ])('run says how it was decided: %p', async (decision, expected) => {
+    const claude = createClaude();
+    const [request] = await claude.say('run ls');
+
+    expect(request).toMatchObject({ type: 'control_request', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' } } });
+    expect(await claude.receive(answer(request, { response: decision }))).toMatchObject(answerOf(expected));
+  });
+
+  test('an error instead of a decision is a no', async () => {
+    const claude = createClaude();
+    const [request] = await claude.say('run ls');
+
+    expect(await claude.receive(answer(request, { error: 'broken' }))).toMatchObject(answerOf('denied: broken'));
+  });
+
+  test('tool says the output of the host, or its error', async () => {
+    const claude = createClaude();
+    const [first] = await claude.say('tool lookup {"key":"x"}');
+
+    expect(first).toMatchObject({ request: { message: { method: 'tools/call', params: { name: 'lookup', arguments: { key: 'x' } } } } });
+    expect(await claude.receive(answer(first, { response: { mcp_response: { result: { content: [{ text: 'found' }] } } } }))).toMatchObject(answerOf('found'));
+
+    const [second] = await claude.say('tool lookup {}');
+
+    expect(await claude.receive(answer(second, { response: { mcp_response: { error: { message: 'gone' } } } }))).toMatchObject(answerOf('gone (error)'));
+  });
+
+  test('tools says the list of the host', async () => {
+    const claude = createClaude();
+    const [request] = await claude.say('tools');
+
+    expect(await claude.receive(answer(request, { response: { mcp_response: { result: { tools: [] } } } }))).toMatchObject(answerOf('{"tools":[]}'));
+  });
+});
+
+describe('control', () => {
+  const control = (request: Readonly<Record<string, unknown>>) => ({ type: 'control_request', request_id: '1', request });
+  const responseOf = (response: unknown) => ({ type: 'control_response', response: { subtype: 'success', request_id: '1', response } });
+
+  test('tells its models and takes another one', async () => {
+    const claude = createClaude();
+
+    expect(await claude.receive(control({ subtype: 'initialize' }))).toEqual([responseOf({ commands: [], agents: [], models: [{ value: 'fake' }], account: {} })]);
+    expect(await claude.receive(control({ subtype: 'set_model', model: 'haiku' }))).toEqual([responseOf({})]);
+    expect(await claude.say('echo hi')).toMatchObject([{ message: { model: 'haiku' } }, { type: 'result' }]);
+  });
+
+  test('says the last request it got', async () => {
+    const claude = createClaude();
+
+    await claude.receive(control({ subtype: 'stop_task', task_id: 't' }));
+
+    const text: unknown = expect.stringContaining('"task_id":"t"');
+
+    expect(await claude.say('control')).toMatchObject([{ message: { content: [{ text }] } }, { type: 'result' }]);
+  });
+
+  test.each([
+    ['get_usage', { rate_limits: { five_hour: { utilization: 12.5 } } }],
+    ['get_task_output', { output: 'line' }],
+    ['cancel_async_message', { cancelled: true }],
+    ['get_context_usage', { totalTokens: 50, percentage: 25 }],
+    ['mcp_status', { mcpServers: [{ name: 'docs', status: 'failed' }] }],
+    ['rewind_files', { canRewind: true, filesChanged: ['a.txt'] }],
+  ])('answers %s', async (subtype, response) => {
+    expect(await createClaude().receive(control({ subtype }))).toMatchObject([responseOf(response)]);
+  });
+
+  test('an interruption ends the turn and takes the question back', async () => {
+    const claude = createClaude();
+
+    expect(await claude.say('hold')).toMatchObject([{ message: { content: [{ text: 'holding' }] } }]);
+    expect(await claude.receive(control({ subtype: 'interrupt' }))).toMatchObject([{ type: 'control_response' }, { type: 'result', is_error: true }]);
+
+    await claude.say('run ls');
+
+    expect(await claude.receive(control({ subtype: 'interrupt' }))).toMatchObject([{ type: 'control_response' }, { type: 'control_cancel_request' }, { type: 'result', is_error: true }]);
+  });
+
+  test('ignores what it does not know', async () => {
+    const claude = createClaude();
+
+    expect(await claude.receive({ type: 'news' })).toEqual([]);
+    expect(await claude.receive(control({ subtype: 'news' }))).toEqual([responseOf({})]);
+  });
+});
