@@ -413,6 +413,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "mock_backend",
+ "serde",
  "serde_json",
  "tracing",
 ]
@@ -12311,6 +12312,7 @@ dependencies = [
  "tempfile",
  "terminal_view",
  "thread_view",
+ "tracing",
  "ui",
  "workflow_view",
 ]

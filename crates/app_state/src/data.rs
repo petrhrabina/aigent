@@ -5,12 +5,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use domain::{
-    BackendError, ContextPage, Diagnostic, FileEntry, FileMatches, GitStatus,
-    PageScope, Place, Profile, Project, ProjectId, Run, RunId, SearchQuery,
-    Severity, State, TaskInfo, Terminal, TerminalId, Thread, ThreadDetail, ThreadId,
-    ThreadStatus, Workflow, WorkflowId, Workspace, Worktree, WorktreeId,
-    main_thread, place,
+    BackendError, ContextPage, Diagnostic, Feature, FileEntry, FileMatches,
+    GitStatus, PageScope, Place, Profile, Project, ProjectId, Run, RunId,
+    SearchQuery, Severity, State, TaskInfo, Terminal, TerminalId, Thread,
+    ThreadDetail, ThreadId, ThreadStatus, Workflow, WorkflowId, Workspace,
+    WorkspaceId, Worktree, WorktreeId, main_thread, place,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// Data that are loaded in the background. TS: `{ status: "loading" } | { status: "ready", value: T
@@ -99,7 +100,7 @@ pub enum View {
 }
 
 /// What the sidebar shows between its header and its footer.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Panel {
     #[default]
     Main,
@@ -112,6 +113,21 @@ pub enum Panel {
     Workflows,
     Project,
     ProjectPages,
+}
+
+impl Panel {
+    /// What the backend has to offer for the panel to have something in it.
+    pub(crate) fn feature(self) -> Option<Feature> {
+        Some(match self {
+            Self::Main => return None,
+            Self::FileExplorer => Feature::Files,
+            Self::Search => Feature::TextSearch,
+            Self::Changes => Feature::Changes,
+            Self::Pages | Self::ProjectPages => Feature::Pages,
+            Self::Workflows => Feature::Workflows,
+            Self::Project => Feature::Projects,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,6 +160,26 @@ pub struct Location {
     pub view: View,
 }
 
+/// Where the window is, in the coordinates of its display.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WindowPlace {
+    /// The UUID of the display, its other ids change with a restart of the system.
+    pub display: Option<String>,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub is_fullscreen: bool,
+}
+
+/// The sizes in pixels that the user has given to the panels, `None` is the default one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PanelSizes {
+    pub bottom_height: Option<f32>,
+    pub thread_width: Option<f32>,
+}
+
 #[derive(Default)]
 pub struct Data {
     pub workspaces: Loadable<Vec<Workspace>>,
@@ -156,6 +192,8 @@ pub struct Data {
 
     /// The selected workspace. `None` until they are loaded or when there is none.
     pub workspace: Option<Workspace>,
+    /// The id of the workspace that was selected last, in the last run too.
+    pub(crate) last_workspace: Option<String>,
     pub profile: Option<Profile>,
     /// The project the user has entered.
     pub project: Option<ProjectId>,
@@ -164,6 +202,8 @@ pub struct Data {
     pub is_sidebar_collapsed: bool,
     /// The bottom panel with the terminals.
     pub is_bottom_open: bool,
+    pub panel_sizes: PanelSizes,
+    pub(crate) place: Option<WindowPlace>,
     /// The way the user came here, and where they returned from.
     pub back: Vec<Location>,
     pub forward: Vec<Location>,
@@ -240,6 +280,20 @@ impl Data {
         match worktree {
             Some(worktree) => Some(worktree.cwd.clone()),
             None => self.workspace.as_ref().map(|it| it.cwd.clone()),
+        }
+    }
+
+    /// The index next to the workspace in the list, `None` when it is the first or the last.
+    pub fn workspace_neighbour(
+        &self,
+        workspace: &WorkspaceId,
+        is_up: bool,
+    ) -> Option<usize> {
+        let workspaces = self.workspaces.items();
+        let index = workspaces.iter().position(|it| it.id == *workspace)?;
+        match is_up {
+            true => index.checked_sub(1),
+            false => Some(index + 1).filter(|next| *next < workspaces.len()),
         }
     }
 

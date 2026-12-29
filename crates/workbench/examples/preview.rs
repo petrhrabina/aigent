@@ -1,4 +1,5 @@
-//! Draws the pages over the mock world to `target/preview/*.png`, without opening a window.
+//! Draws the pages over the mock world, and a few over real folders, to `target/preview/*.png`,
+//! without opening a window.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -7,10 +8,15 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::{env, fs};
 
-use app_state::{AppState, Panel};
-use domain::{Page, PageScope, SearchQuery, ThreadId, ThreadStatus, WorkflowId};
+use app_state::{AppState, Layout, Panel};
+use backend::LocalBackend;
+use diagnostics::Capture;
+use domain::{
+    Backend, Page, PageScope, SearchQuery, ThreadId, ThreadStatus, WorkflowId,
+};
 use gpui_kit::*;
 use mock_backend::MockBackend;
+use store::Store;
 use workbench::Workbench;
 use workbench::actions::{OpenCommands, OpenPalette, OpenThreads};
 
@@ -180,6 +186,138 @@ fn finish_unseen(
     cx.update(|cx| state.update(cx, |state, cx| state.close_thread_panel(cx)));
 }
 
+/// The names of the pictures over a real folder, what is done before drawing and how the folder is.
+const REAL: [(&str, Folder, Prepare); 5] = [
+    ("real-no-workspace", Folder::None, |_, _| {}),
+    ("real-overview", Folder::There, |_, _| {}),
+    ("real-missing", Folder::Gone, |_, _| {}),
+    ("real-explorer", Folder::There, |state, cx| {
+        state.open_panel(Panel::FileExplorer, cx);
+        state.open_file("src/main.rs".into(), cx);
+    }),
+    // An action of the window opens the palette, see `palette_of`.
+    ("real-palette-commands", Folder::There, |_, _| {}),
+];
+
+/// The folder of the only workspace.
+enum Folder {
+    /// There is no workspace.
+    None,
+    There,
+    Gone,
+}
+
+/// The real backend with a home folder and a workspace in `folder`.
+fn real_backend(name: &str, folder: &Path, kind: &Folder) -> LocalBackend {
+    let store = Store::open(&folder.join(format!("{name}.db")));
+    let backend = LocalBackend::new(store.expect("a new database opens"));
+    if matches!(kind, Folder::None) {
+        return backend;
+    }
+    let cwd = folder.join(name).join("invoices");
+    let files = [
+        ("README.md", "# Invoices\n"),
+        ("docs/intro.md", "# Intro\n"),
+        (
+            "src/main.rs",
+            "fn main() {\n    println!(\"Hello, world!\");\n}\n",
+        ),
+        (
+            "src/total.rs",
+            "pub fn total(items: &[u64]) -> u64 {\n    items.iter().sum()\n}\n",
+        ),
+    ];
+    for (path, text) in files {
+        let path = cwd.join(path);
+        let parent = path.parent().expect("a file is in a folder");
+        fs::create_dir_all(parent).expect("the temporary folder can be written");
+        fs::write(path, text).expect("the temporary folder can be written");
+    }
+    git2::Repository::init(&cwd).expect("a repository can be made");
+    backend.add_workspace(&cwd).expect("the folder is new");
+    if matches!(kind, Folder::Gone) {
+        fs::remove_dir_all(&cwd).expect("the folder was made above");
+    }
+    backend
+}
+
+/// The palette that is open on the page.
+fn palette_of(name: &str) -> Option<Box<dyn Action>> {
+    match name {
+        "palette" => Some(Box::new(OpenPalette)),
+        "palette-commands" | "real-palette-commands" => Some(Box::new(OpenCommands)),
+        "palette-threads" => Some(Box::new(OpenThreads)),
+        _ => None,
+    }
+}
+
+fn open(
+    cx: &mut HeadlessAppContext,
+    capture: &Capture,
+    backend: Arc<dyn Backend>,
+) -> (AnyWindowHandle, Entity<AppState>) {
+    let opened = Rc::new(RefCell::new(None));
+    cx.update(|cx| {
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(1440.), px(900.)),
+        };
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            focus: false,
+            show: false,
+            ..Default::default()
+        };
+        let diagnostics = capture.diagnostics.clone();
+        let window = open_window(options, cx, {
+            let opened = opened.clone();
+            move |window, cx| {
+                let layout = Layout::default();
+                let state =
+                    cx.new(|cx| AppState::new(backend, diagnostics, layout, cx));
+                *opened.borrow_mut() = Some((window.window_handle(), state.clone()));
+                cx.new(|cx| Workbench::new(state, window, cx))
+            }
+        });
+        window.detach_and_log_err(cx);
+    });
+    cx.run_until_parked();
+    opened.borrow().clone().expect("the window is open")
+}
+
+/// Draws the window to the file, closes it and prints what went wrong meanwhile.
+fn save(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    capture: &Capture,
+    file: &Path,
+    palette: Option<Box<dyn Action>>,
+) {
+    if let Some(action) = palette {
+        cx.update_window(window, |_, window, cx| window.dispatch_action(action, cx))
+            .expect("the window is still open");
+    }
+    // The animations and the tree need a few frames.
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.advance_clock(Duration::from_millis(400));
+        cx.update_window(window, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })
+        .expect("the window is still open");
+    }
+    cx.capture_screenshot(window)
+        .and_then(|image| Ok(image.save(file)?))
+        .expect("the page can be rendered");
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .expect("the window is still open");
+    for problem in capture.diagnostics.problems() {
+        println!("  {}", problem.summary());
+    }
+    println!("{}", file.display());
+}
+
 /// Draws only the pages whose name contains the first argument, without it all of them.
 fn main() {
     let folder =
@@ -209,39 +347,9 @@ fn main() {
         if !name.contains(&wanted) {
             continue;
         }
-        let file = folder.join(format!("{name}.png"));
         let capture = diagnostics::capture(&format!("preview-{name}"));
         let backend = Arc::new(MockBackend::new(Duration::ZERO));
-        let opened = Rc::new(RefCell::new(None));
-
-        cx.update(|cx| {
-            let bounds = Bounds {
-                origin: Point::default(),
-                size: size(px(1440.), px(900.)),
-            };
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                focus: false,
-                show: false,
-                ..Default::default()
-            };
-            let (diagnostics, opened) =
-                (capture.diagnostics.clone(), opened.clone());
-            let backend = backend.clone();
-            let window = open_window(options, cx, {
-                let opened = opened.clone();
-                move |window, cx| {
-                    let state = cx.new(|cx| AppState::new(backend, diagnostics, cx));
-                    *opened.borrow_mut() =
-                        Some((window.window_handle(), state.clone()));
-                    cx.new(|cx| Workbench::new(state, window, cx))
-                }
-            });
-            window.detach_and_log_err(cx);
-        });
-        cx.run_until_parked();
-        let (window, state) = opened.borrow().clone().expect("the window is open");
-
+        let (window, state) = open(&mut cx, &capture, backend.clone());
         if workspace > 0 {
             cx.update(|cx| {
                 state.update(cx, |state, cx| {
@@ -255,36 +363,24 @@ fn main() {
         if name == "status-threads" {
             finish_unseen(&mut cx, &state, &backend);
         }
-        let palette: Option<Box<dyn Action>> = match name {
-            "palette" => Some(Box::new(OpenPalette)),
-            "palette-commands" => Some(Box::new(OpenCommands)),
-            "palette-threads" => Some(Box::new(OpenThreads)),
-            _ => None,
-        };
-        if let Some(action) = palette {
-            cx.update_window(window, |_, window, cx| {
-                window.dispatch_action(action, cx)
-            })
-            .expect("the window is still open");
+        let file = folder.join(format!("{name}.png"));
+        save(&mut cx, window, &capture, &file, palette_of(name));
+    }
+
+    let disk = tempfile::tempdir().expect("a temporary folder can be made");
+    paths::Directory::set_home(disk.path().join("home"))
+        .expect("nothing has asked for the home folder yet");
+    // The proxy tells of its folder from its own threads.
+    cx.allow_parking();
+    for (name, kind, prepare) in REAL {
+        if !name.contains(&wanted) {
+            continue;
         }
-        // The animations and the tree need a few frames.
-        for _ in 0..3 {
-            cx.run_until_parked();
-            cx.advance_clock(Duration::from_millis(400));
-            cx.update_window(window, |_, window, cx| {
-                window.refresh();
-                window.draw(cx).clear(cx);
-            })
-            .expect("the window is still open");
-        }
-        cx.capture_screenshot(window)
-            .and_then(|image| Ok(image.save(&file)?))
-            .expect("the page can be rendered");
-        cx.update_window(window, |_, window, _| window.remove_window())
-            .expect("the window is still open");
-        for problem in capture.diagnostics.problems() {
-            println!("  {}", problem.summary());
-        }
-        println!("{}", file.display());
+        let capture = diagnostics::capture(&format!("preview-{name}"));
+        let backend = Arc::new(real_backend(name, disk.path(), &kind));
+        let (window, state) = open(&mut cx, &capture, backend);
+        cx.update(|cx| state.update(cx, prepare));
+        let file = folder.join(format!("{name}.png"));
+        save(&mut cx, window, &capture, &file, palette_of(name));
     }
 }

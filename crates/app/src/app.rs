@@ -2,7 +2,7 @@
 
 use std::{env, error::Error, io, process::ExitCode, sync::Arc};
 
-use app_state::AppState;
+use app_state::{AppState, Layout};
 use diagnostics::Diagnostics;
 use domain::Backend;
 use gpui_kit::*;
@@ -95,16 +95,11 @@ fn open(backend: Arc<dyn Backend>, diagnostics: Diagnostics) {
         })
         .detach();
 
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(
-                None,
-                size(px(1440.), px(900.)),
-                cx,
-            )),
-            ..workbench::window_options()
-        };
+        let options = workbench::window_options(None, cx);
         open_window(options, cx, move |window, cx| {
-            let state = cx.new(|cx| AppState::new(backend, diagnostics, cx));
+            let state = cx.new(|cx| {
+                AppState::new(backend, diagnostics, Layout::default(), cx)
+            });
             cx.new(|cx| Workbench::new(state, window, cx))
         })
         .detach_and_log_err(cx);

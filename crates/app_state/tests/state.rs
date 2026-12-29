@@ -1,11 +1,16 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use app_state::{AppState, Panel, Slot, TabKind, View};
+use app_state::{
+    AppState, Layout, Panel, PanelSizes, Slot, TabKind, View, WindowPlace,
+};
 use diagnostics::{Capture, capture};
-use domain::{BackendEvent, ProjectId, State, ThreadId, ThreadStatus, WorkflowId};
+use domain::{
+    Backend, BackendEvent, ProjectId, State, ThreadId, ThreadStatus, WorkflowId,
+};
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use mock_backend::MockBackend;
+use serde_json::{Value, json};
 
 struct Test {
     capture: Capture,
@@ -14,10 +19,20 @@ struct Test {
 }
 
 fn start(name: &str, cx: &mut TestAppContext) -> Test {
-    let capture = capture(name);
     let backend = Arc::new(MockBackend::new(Duration::ZERO));
-    let state =
-        cx.new(|cx| AppState::new(backend.clone(), capture.diagnostics.clone(), cx));
+    start_with(capture(name), backend, Layout::default(), cx)
+}
+
+fn start_with(
+    capture: Capture,
+    backend: Arc<MockBackend>,
+    layout: Layout,
+    cx: &mut TestAppContext,
+) -> Test {
+    let state = cx.new(|cx| {
+        let diagnostics = capture.diagnostics.clone();
+        AppState::new(backend.clone(), diagnostics, layout, cx)
+    });
     cx.run_until_parked();
     Test {
         capture,
@@ -618,4 +633,179 @@ fn an_event_loads_only_what_is_in_use(cx: &mut TestAppContext) {
     backend.send(&BackendEvent::GitChanged { cwd: main });
     cx.run_until_parked();
     capture.expect_errors(&[]);
+}
+
+/// The names of the workspaces, the selected one with a star.
+fn workspaces(test: &Test, cx: &TestAppContext) -> String {
+    test.read(cx, |state| {
+        let selected = state.workspace.as_ref().map(|it| &it.id);
+        let names = state.workspaces.items().iter().map(|it| {
+            let star = if Some(&it.id) == selected { "*" } else { "" };
+            format!("{}{star}", it.name)
+        });
+        names.collect::<Vec<_>>().join(" ")
+    })
+}
+
+#[gpui_kit::test]
+fn workspaces_are_added_renamed_moved_and_removed(cx: &mut TestAppContext) {
+    let test = start("state-workspaces", cx);
+    assert_eq!(
+        workspaces(&test, cx),
+        "aigent* builders phpilot zed-fork gpui"
+    );
+    // The dialog of the system is closed without a folder, and then with one.
+    for (chosen, count) in [(None, 5), (Some("/code/shop"), 6)] {
+        test.act(cx, |state, cx| state.choose_workspace(cx));
+        assert!(cx.did_prompt_for_paths());
+        cx.simulate_path_prompt_response(|options| {
+            assert!(options.directories && !options.files && !options.multiple);
+            Some(vec![chosen?.into()])
+        });
+        cx.run_until_parked();
+        let now = test.read(cx, |state| state.workspaces.items().len());
+        assert_eq!(now, count);
+    }
+    assert!(workspaces(&test, cx).ends_with("gpui shop*"));
+
+    // What is open stays when the workspace only gets another name or place.
+    test.act(cx, |state, cx| state.open_problems(cx));
+    let shop = test.read(cx, |state| state.workspace.clone().unwrap().id);
+    test.act(cx, |state, cx| {
+        state
+            .rename_workspace(shop.clone(), "Shop".into(), cx)
+            .detach();
+    });
+    test.act(cx, |state, cx| state.move_workspace(shop.clone(), true, cx));
+    // It is the last but one now, and one step down makes it the last. There it stays.
+    assert!(workspaces(&test, cx).ends_with("zed-fork Shop* gpui"));
+    for _ in 0..2 {
+        test.act(cx, |state, cx| {
+            state.move_workspace(shop.clone(), false, cx)
+        });
+    }
+    assert!(workspaces(&test, cx).ends_with("zed-fork gpui Shop*"));
+    assert_eq!(test.read(cx, |state| state.view.clone()), View::Problems);
+
+    // A folder is a workspace only once, and a name is not empty. Both are only warnings.
+    test.act(cx, |state, cx| state.add_workspace("/code/shop".into(), cx));
+    test.act(cx, |state, cx| {
+        state
+            .rename_workspace(shop.clone(), "  ".into(), cx)
+            .detach();
+    });
+    let problems = test.capture.diagnostics.problems();
+    let problems: Vec<_> = problems.iter().map(|it| it.summary()).collect();
+    assert!(problems[0].contains("is a workspace already"));
+    assert!(problems[1].contains("A workspace needs a name"));
+
+    // After the selected one the first is selected, and after the last one none.
+    test.act(cx, |state, cx| state.remove_workspace(shop, cx));
+    assert_eq!(
+        workspaces(&test, cx),
+        "aigent* builders phpilot zed-fork gpui"
+    );
+    test.act(cx, |state, cx| state.open_file("README.md".into(), cx));
+    for _ in 0..5 {
+        let id = test.read(cx, |state| state.workspace.clone().unwrap().id);
+        test.act(cx, |state, cx| state.remove_workspace(id, cx));
+    }
+    test.read(cx, |state| {
+        assert!(state.workspace.is_none() && state.tabs.is_empty());
+        assert!(!state.offers(domain::Feature::Files));
+    });
+    // The mock world has a workspace whose threads fail on the first load.
+    test.capture
+        .expect_errors(&["The threads cannot be loaded"]);
+}
+
+const LAYOUT: &str = "layout";
+
+#[gpui_kit::test]
+fn layout_is_saved_after_a_pause_and_comes_back(cx: &mut TestAppContext) {
+    let test = start("state-layout", cx);
+    let saved = || test.backend.ui_state(LAYOUT).unwrap();
+    // The start alone has selected a workspace.
+    cx.executor().advance_clock(Duration::from_millis(600));
+    cx.run_until_parked();
+    assert_eq!(saved().unwrap()["workspace"], "aigent");
+
+    test.select_workspace(3, cx);
+    test.act(cx, |state, cx| state.open_panel(Panel::FileExplorer, cx));
+    test.act(cx, |state, cx| state.toggle_bottom(cx));
+    let place = |x: f32| WindowPlace {
+        display: Some("a screen".into()),
+        x,
+        y: 20.0,
+        width: 1000.0,
+        height: 700.0,
+        is_fullscreen: false,
+    };
+    // The window is dragged: nothing is saved until it stands still.
+    for x in 0..5_u8 {
+        test.act(cx, |state, cx| state.set_place(place(f32::from(x)), cx));
+        cx.executor().advance_clock(Duration::from_millis(300));
+        cx.run_until_parked();
+        assert_eq!(saved().unwrap()["workspace"], "aigent");
+    }
+    cx.executor().advance_clock(Duration::from_millis(300));
+    cx.run_until_parked();
+    assert_eq!(saved().unwrap()["workspace"], "zed-fork");
+    assert_eq!(saved().unwrap()["place"]["x"], 4.0);
+
+    // At the end it does not wait for the pause.
+    let sizes = PanelSizes {
+        bottom_height: Some(300.0),
+        thread_width: None,
+    };
+    test.act(cx, |state, cx| state.set_panel_sizes(sizes, cx));
+    assert_eq!(saved().unwrap()["sizes"]["bottom_height"], Value::Null);
+    test.act(cx, |state, cx| state.save_layout(cx).detach());
+    assert_eq!(saved().unwrap()["sizes"]["bottom_height"], 300.0);
+
+    let Test {
+        capture, backend, ..
+    } = test;
+    let layout = Layout::load(backend.as_ref());
+    assert_eq!(layout.place, Some(place(4.0)));
+    let test = start_with(capture, backend, layout, cx);
+    test.read(cx, |state| {
+        assert_eq!(state.workspace.as_ref().unwrap().name, "zed-fork");
+        assert_eq!(state.shown_panel(), Panel::FileExplorer);
+        assert!(state.is_bottom_open && !state.is_sidebar_collapsed);
+        assert_eq!(state.panel_sizes, sizes);
+    });
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_broken_layout_is_written_down_and_the_default_one_is_used(
+    cx: &mut TestAppContext,
+) {
+    let capture = capture("state-broken-layout");
+    let backend = Arc::new(MockBackend::new(Duration::ZERO));
+    // A field that is not there is no fault, an older version did not know it.
+    let known = json!({ "is_sidebar_collapsed": true });
+    backend.set_ui_state(LAYOUT, &known).unwrap();
+    let mut expected = serde_json::to_value(Layout::default()).unwrap();
+    expected["is_sidebar_collapsed"] = json!(true);
+    let layout = Layout::load(backend.as_ref());
+    assert_eq!(serde_json::to_value(layout).unwrap(), expected);
+    assert!(capture.diagnostics.problems().is_empty());
+
+    for broken in [json!(7), json!({ "panel": "Nowhere", "workspace": "gpui" })] {
+        backend.set_ui_state(LAYOUT, &broken).unwrap();
+        assert_eq!(Layout::load(backend.as_ref()), Layout::default());
+    }
+    let problem = capture.diagnostics.problems()[0].clone();
+    assert_eq!(problem.level(), "WARN");
+    assert!(problem.summary().contains("the saved layout"));
+
+    // A workspace that is gone meanwhile gives way to the first one.
+    let gone = json!({ "workspace": "gone" });
+    backend.set_ui_state(LAYOUT, &gone).unwrap();
+    let layout = Layout::load(backend.as_ref());
+    let test = start_with(capture, backend, layout, cx);
+    assert!(workspaces(&test, cx).starts_with("aigent*"));
+    test.capture.expect_errors(&[]);
 }

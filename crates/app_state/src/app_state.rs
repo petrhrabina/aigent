@@ -6,18 +6,24 @@
 mod actions;
 mod code;
 mod data;
+mod layout;
 mod loading;
+mod workspaces;
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Deref;
 use std::sync::Arc;
 
 use diagnostics::{ACTION, Diagnostics, SHOWN};
-use domain::{Backend, BackendError, ErrorKind};
+use domain::{Backend, BackendError, ErrorKind, Feature};
 use futures::StreamExt;
 use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
 
-pub use data::{Data, EditorTab, Loadable, Location, Panel, TabKind, View};
+pub use data::{
+    Data, EditorTab, Loadable, Location, Panel, PanelSizes, TabKind, View,
+    WindowPlace,
+};
+pub use layout::Layout;
 pub use loading::{Slot, observe};
 
 /// What the user is to see as a notification.
@@ -51,6 +57,10 @@ pub struct AppState {
     known_problems: HashSet<String>,
     /// A move back or forward is under way, so the change of the place is not kept in the history.
     is_travelling: bool,
+    /// The layout that was saved last or waits for it.
+    kept_layout: Layout,
+    /// The pause before the layout is saved.
+    saving_layout: Option<Task<()>>,
 }
 
 impl EventEmitter<Notice> for AppState {}
@@ -65,9 +75,11 @@ impl Deref for AppState {
 }
 
 impl AppState {
+    /// Begins with the `layout` of the last run.
     pub fn new(
         backend: Arc<dyn Backend>,
         diagnostics: Diagnostics,
+        layout: Layout,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut problems = diagnostics.watch();
@@ -93,7 +105,7 @@ impl AppState {
         .detach();
 
         let mut state = Self {
-            data: Data::default(),
+            data: Data::restored(&layout),
             backend,
             diagnostics,
             loads: HashMap::new(),
@@ -102,7 +114,12 @@ impl AppState {
             threads_ticker: None,
             known_problems: HashSet::new(),
             is_travelling: false,
+            kept_layout: layout,
+            saving_layout: None,
         };
+        if !state.backend.offers(Feature::Terminals) {
+            state.data.is_bottom_open = false;
+        }
         // Without a query there is nothing to search for, the results are empty at once.
         state.data.search = Loadable::Ready(Vec::new());
         state.reload(Slot::Workspaces, cx);
@@ -112,6 +129,44 @@ impl AppState {
 
     pub fn backend(&self) -> Arc<dyn Backend> {
         self.backend.clone()
+    }
+
+    /// Whether the window can use `feature` now: the backend has it and there is a workspace to use
+    /// it over. What is not offered is not shown and its key does nothing.
+    pub fn offers(&self, feature: Feature) -> bool {
+        self.backend.offers(feature)
+            && match feature {
+                Feature::Profiles | Feature::Settings => true,
+                Feature::Projects
+                | Feature::Threads
+                | Feature::Pages
+                | Feature::Workflows
+                | Feature::Terminals => self.data.workspace.is_some(),
+                // These need the folder of the workspace too.
+                Feature::Files
+                | Feature::FileSearch
+                | Feature::TextSearch
+                | Feature::Git
+                | Feature::Changes
+                | Feature::Tasks
+                | Feature::Diagnostics => {
+                    self.data.workspace.as_ref().is_some_and(|it| !it.missing)
+                }
+            }
+    }
+
+    /// Whether there is something to show in the panel.
+    pub fn offers_panel(&self, panel: Panel) -> bool {
+        panel.feature().is_none_or(|feature| self.offers(feature))
+    }
+
+    /// The panel that is in the sidebar. The selected one need not be offered, such as after a
+    /// switch to a workspace whose folder is gone.
+    pub fn shown_panel(&self) -> Panel {
+        match self.offers_panel(self.data.panel) {
+            true => self.data.panel,
+            false => Panel::Main,
+        }
     }
 
     pub fn diagnostics(&self) -> &Diagnostics {
@@ -159,6 +214,7 @@ impl AppState {
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.remember_location();
         self.diagnostics.set_state(self.data.snapshot());
+        self.keep_layout(cx);
         cx.notify();
     }
 }

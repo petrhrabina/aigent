@@ -3,8 +3,8 @@
 
 use domain::{
     Backend, ChatOptions, NewProject, NewRun, NewThread, Page, PageScope, Profile,
-    Project, ProjectId, Result, RunId, Thread, ThreadId, WorkflowId, Workspace,
-    Worktree, WorktreeId,
+    Project, ProjectId, Result, RunId, Thread, ThreadId, WorkflowId, Worktree,
+    WorktreeId,
 };
 use gpui_kit::{Context, Task};
 
@@ -13,52 +13,6 @@ use crate::loading::Slot;
 use crate::{AppState, NoticeLevel};
 
 impl AppState {
-    pub fn select_workspace(
-        &mut self,
-        workspace: Workspace,
-        cx: &mut Context<Self>,
-    ) {
-        self.note("select workspace", &workspace.id);
-        self.show_workspace(workspace, cx);
-    }
-
-    pub(crate) fn show_workspace(
-        &mut self,
-        workspace: Workspace,
-        cx: &mut Context<Self>,
-    ) {
-        self.data.workspace = Some(workspace);
-        // Nothing of the previous workspace may stay in sight.
-        self.data.projects = Loadable::Loading;
-        self.data.worktrees = Loadable::Loading;
-        self.data.threads = Loadable::Loading;
-        self.data.workflows = Loadable::Loading;
-        self.data.runs = Loadable::Loading;
-        self.data.project = None;
-        self.data.run = None;
-        self.data.run_project = None;
-        self.data.run_worktree = None;
-        self.set_view(View::Overview);
-        if matches!(self.data.panel, Panel::Project | Panel::ProjectPages) {
-            self.data.panel = Panel::Main;
-        }
-        self.forget_thread();
-        self.forget_code();
-        for slot in [
-            Slot::Projects,
-            Slot::Worktrees,
-            Slot::Threads,
-            Slot::Workflows,
-            Slot::Runs,
-            Slot::Git,
-            Slot::Tasks,
-            Slot::CodeProblems,
-            Slot::Terminals,
-        ] {
-            self.reload(slot, cx);
-        }
-    }
-
     pub fn select_profile(&mut self, profile: Profile, cx: &mut Context<Self>) {
         self.note("select profile", &profile.id);
         self.data.profile = Some(profile);
@@ -69,7 +23,7 @@ impl AppState {
     }
 
     /// Closes the panel of the thread and forgets what was in it.
-    fn forget_thread(&mut self) {
+    pub(crate) fn forget_thread(&mut self) {
         self.data.selected_thread = None;
         self.data.is_thread_open = false;
         self.data.thread = Loadable::Loading;

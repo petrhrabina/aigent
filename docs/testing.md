@@ -53,14 +53,16 @@ Test otevře celé okno v paměti nad vymyšleným světem z `mock_backend`, kli
 - **Skonči `test.capture.expect_errors(&[…])`.** Test selže na každé zapsané chybě, kterou nejmenuješ, i na jmenované, která nepřišla.
 - **Svět začíná vždy stejně** a má schválně rozbité položky (`crates/mock_backend/src/world.rs`), na nich se zkouší, že se chyba ukáže.
 - `gpui-kit` s funkcí `test-support` patří jen do `[dev-dependencies]`.
+- **Klid zkouší `expect_rest`:** nechá doběhnout animace a pauzy, posune čas o deset minut a selže, když se okno mezitím kreslilo nebo si řeklo o snímek. Kreslení počítá `test.draws`.
+- **Dialog systému na výběr složky** test zodpoví přes `cx.simulate_path_prompt_response`.
 
-**Vzhled** ukáže `task preview`: nakreslí 28 stránek do `target/preview`, okno neotevře. Obrázky se zatím s ničím neporovnávají, prohlédni si je.
+**Vzhled** ukáže `task preview`: nakreslí do `target/preview` 28 stránek nad vymyšleným světem a 5 (`real-*`) nad skutečnou dočasnou složkou, okno neotevře. Obrázky se zatím s ničím neporovnávají, prohlédni si je.
 
 ### Okno nad skutečným backendem
 
 `crates/workbench/tests/ui/real.rs` otevře stejné okno nad crate `backend` a dočasnou složkou. Proxy tu má skutečná vlákna a soubory hlídá systém, takže čas je skutečný. Patří sem jen to, co `mock_backend` ukázat nemůže: cesta z disku do okna.
 
-- **Začni `Disk::new()`**, dá testu vlastní domovskou složku, a `open_real(jméno, složky, cx)`. Test je `async`.
+- **Začni `Disk::new()`**, dá testu vlastní domovskou složku, a `open_real(jméno, složky, cx)`, které složky přidá jako workspaces. Další start nad stejnou domovskou složkou je `open_again`. Test je `async`.
 - **Na odpověď se nečeká.** Volání backendu zablokuje vlákno testu, dokud proxy neodpoví, takže po `act`, `click` nebo `draw` je načteno. Platí to i pro první stav gitu.
 - **Na událost čekej `test.wait_for(cx, |okno, stav| …).await`.** Kreslí okno každých 10 ms, dokud podmínka neplatí, nejdéle 20 s. Podmínka má být na tom, co je vidět. Změna na disku přijde asi za 0,5 s, tolik ji proxy sbírá, proto jich do jednoho testu nedávej víc, než je potřeba.
 - **Než změníš soubor, nech načíst jeho složku.** Proxy hlídá soubory, až když odpověděl na první dotaz.

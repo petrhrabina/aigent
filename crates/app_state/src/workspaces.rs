@@ -1,0 +1,206 @@
+//! The list of workspaces and the switch between them.
+
+use std::io;
+use std::path::PathBuf;
+
+use domain::{BackendError, Result, Workspace, WorkspaceId};
+use gpui_kit::{Context, PathPromptOptions, Task};
+
+use crate::data::{Loadable, Panel, View};
+use crate::loading::Slot;
+use crate::{AppState, NoticeLevel, update};
+
+impl AppState {
+    pub fn select_workspace(
+        &mut self,
+        workspace: Workspace,
+        cx: &mut Context<Self>,
+    ) {
+        self.note("select workspace", &workspace.id);
+        self.show_workspace(workspace, cx);
+    }
+
+    fn show_workspace(&mut self, workspace: Workspace, cx: &mut Context<Self>) {
+        self.leave_workspace();
+        self.data.last_workspace = Some(workspace.id.to_string());
+        self.data.workspace = Some(workspace);
+        for slot in [
+            Slot::Projects,
+            Slot::Worktrees,
+            Slot::Threads,
+            Slot::Workflows,
+            Slot::Runs,
+            Slot::Git,
+            Slot::Tasks,
+            Slot::CodeProblems,
+            Slot::Terminals,
+        ] {
+            self.reload(slot, cx);
+        }
+    }
+
+    /// Nothing of the previous workspace may stay in sight.
+    fn leave_workspace(&mut self) {
+        self.data.workspace = None;
+        self.data.projects = Loadable::Loading;
+        self.data.worktrees = Loadable::Loading;
+        self.data.threads = Loadable::Loading;
+        self.data.workflows = Loadable::Loading;
+        self.data.runs = Loadable::Loading;
+        self.data.project = None;
+        self.data.run = None;
+        self.data.run_project = None;
+        self.data.run_worktree = None;
+        self.set_view(View::Overview);
+        if matches!(self.data.panel, Panel::Project | Panel::ProjectPages) {
+            self.data.panel = Panel::Main;
+        }
+        self.forget_thread();
+        self.forget_code();
+    }
+
+    /// Is called with a new list. At the start it selects the last used workspace, later it takes
+    /// over what has changed about the selected one, and leaves it when it is gone.
+    pub(crate) fn keep_workspace_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(workspaces) = self.data.workspaces.ready() else {
+            // A list that cannot be read says nothing about the selected one.
+            return;
+        };
+        let shown = self.data.workspace.as_ref();
+        let wanted = match shown {
+            Some(shown) => Some(shown.id.as_str()),
+            None => self.data.last_workspace.as_deref(),
+        };
+        let found = workspaces.iter().find(|it| Some(it.id.as_str()) == wanted);
+        let next = found.or(workspaces.first()).cloned();
+        let is_same = |next: &Workspace| {
+            shown.is_some_and(|it| it.id == next.id && it.missing == next.missing)
+        };
+        match next {
+            // A new name does not throw away what is open.
+            Some(next) if is_same(&next) => self.data.workspace = Some(next),
+            Some(next) => self.show_workspace(next, cx),
+            None => {
+                self.leave_workspace();
+                self.data.last_workspace = None;
+            }
+        }
+    }
+
+    /// Lets the user choose a folder in the dialog of the system and adds it.
+    pub fn choose_workspace(&mut self, cx: &mut Context<Self>) {
+        self.note("choose workspace", "");
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Add".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let folder = match chosen.await {
+                Ok(Ok(folders)) => folders.and_then(|it| it.into_iter().next()),
+                Ok(Err(error)) => {
+                    let cause = io::Error::other(format!("{error:#}"));
+                    let error =
+                        BackendError::failed("The dialog did not open", cause);
+                    tracing::error!(
+                        error = &error as &dyn std::error::Error,
+                        "a folder cannot be chosen"
+                    );
+                    update(&this, cx, |this, cx| {
+                        this.report("A folder cannot be chosen", &error, cx);
+                    });
+                    None
+                }
+                Err(_) => {
+                    tracing::debug!("the dialog ended without an answer");
+                    None
+                }
+            };
+            if let Some(folder) = folder {
+                update(&this, cx, |this, cx| this.add_workspace(folder, cx));
+            }
+        })
+        .detach();
+    }
+
+    // The backend tells of each change of the list by an event, which loads it again.
+
+    /// Adds the folder as a workspace and switches to it.
+    pub fn add_workspace(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        self.note("add workspace", folder.display());
+        self.change(
+            "The workspace was not added",
+            "add_workspace",
+            folder.display().to_string(),
+            move |backend| backend.add_workspace(&folder),
+            Self::show_workspace,
+            cx,
+        )
+        .detach();
+    }
+
+    pub fn rename_workspace(
+        &mut self,
+        workspace: WorkspaceId,
+        name: String,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
+        self.note("rename workspace", format!("{workspace} to {name}"));
+        self.change(
+            "The workspace was not renamed",
+            "rename_workspace",
+            format!("{workspace} to {name}"),
+            move |backend| backend.rename_workspace(&workspace, &name),
+            |_, (), _| {},
+            cx,
+        )
+    }
+
+    /// Takes the workspace out of the list. Nothing is lost by it, so nobody is asked.
+    pub fn remove_workspace(
+        &mut self,
+        workspace: WorkspaceId,
+        cx: &mut Context<Self>,
+    ) {
+        self.note("remove workspace", &workspace);
+        self.change(
+            "The workspace was not removed",
+            "remove_workspace",
+            workspace.to_string(),
+            move |backend| backend.remove_workspace(&workspace),
+            |this, (), cx| {
+                this.show(
+                    NoticeLevel::Success,
+                    "The workspace was removed",
+                    "Its folder stays on the disk as it was.".into(),
+                    cx,
+                );
+            },
+            cx,
+        )
+        .detach();
+    }
+
+    /// Moves the workspace by one place in the list, up or down. At the end of the list it stays.
+    pub fn move_workspace(
+        &mut self,
+        workspace: WorkspaceId,
+        is_up: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.note("move workspace", format!("{workspace}, up: {is_up}"));
+        let Some(to) = self.data.workspace_neighbour(&workspace, is_up) else {
+            return;
+        };
+        self.change(
+            "The workspace was not moved",
+            "move_workspace",
+            format!("{workspace} to {to}"),
+            move |backend| backend.move_workspace(&workspace, to),
+            |_, (), _| {},
+            cx,
+        )
+        .detach();
+    }
+}

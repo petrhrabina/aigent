@@ -6,13 +6,13 @@
 //! [`Test::wait_for`].
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use backend::LocalBackend;
 use diagnostics::capture_all_threads;
 use domain::ErrorKind;
 use gpui_kit::test::TestAppContextExt as _;
-use gpui_kit::{Modifiers, VisualTestContext};
 use store::Store;
 
 use super::*;
@@ -66,34 +66,32 @@ fn commit_all(cwd: &Path) {
         .unwrap();
 }
 
+/// The window over the folders, which are added as workspaces first.
 fn open_real(
     name: &str,
     folders: &[&Path],
     cx: &mut TestAppContext,
 ) -> Test<LocalBackend> {
-    // The events come from other threads and in real time, which GPUI refuses otherwise.
-    cx.executor().allow_parking();
-    let store = Store::open(&paths::Directory::database_path().unwrap()).unwrap();
-    let backend = LocalBackend::new(store);
+    let backend = LocalBackend::new(open_store());
     for cwd in folders {
         backend.add_workspace(cwd).unwrap();
     }
-    open_over(capture_all_threads(name), Arc::new(backend), cx)
+    open_again(capture_all_threads(name), backend, cx)
 }
 
-/// The window over a workspace whose folder was moved away after it was added.
-fn open_real_then(
-    name: &str,
-    cwd: &Path,
-    moved: &Path,
+/// The window over what is in the home folder already, as after another start.
+fn open_again(
+    capture: Capture,
+    backend: LocalBackend,
     cx: &mut TestAppContext,
 ) -> Test<LocalBackend> {
+    // The events come from other threads and in real time, which GPUI refuses otherwise.
     cx.executor().allow_parking();
-    let store = Store::open(&paths::Directory::database_path().unwrap()).unwrap();
-    let backend = LocalBackend::new(store);
-    backend.add_workspace(cwd).unwrap();
-    fs::rename(cwd, moved).unwrap();
-    open_over(capture_all_threads(name), Arc::new(backend), cx)
+    open_over(capture, Arc::new(backend), cx)
+}
+
+fn open_store() -> Store {
+    Store::open(&paths::Directory::database_path().unwrap()).unwrap()
 }
 
 impl Test<LocalBackend> {
@@ -120,14 +118,6 @@ impl Test<LocalBackend> {
         })
         .unwrap()
     }
-
-    /// By the place and not by the id: a row and what is in it have the same one.
-    fn click_row(&self, name: &str, cx: &mut TestAppContext) {
-        let mut cx = VisualTestContext::from_window(self.window, cx);
-        let row = cx.update(|window, _| window.find_by_label(name).bounds());
-        cx.simulate_click(row.center(), Modifiers::default());
-        self.draw(&mut cx);
-    }
 }
 
 fn is_drawn(window: &gpui_kit::Window, name: &str) -> bool {
@@ -143,10 +133,10 @@ async fn files_of_the_disk_are_shown_and_a_new_one_appears(cx: &mut TestAppConte
     test.act(cx, |state, cx| state.open_panel(Panel::FileExplorer, cx));
     // The repository of git is there too, but it is no file of the project.
     assert_eq!(test.tree(cx), ["docs", "src", "README.md"]);
-    test.click_row("src", cx);
+    test.click_label("src", cx);
     assert_eq!(test.tree(cx), ["docs", "src", "main.rs", "README.md"]);
 
-    test.click_row("main.rs", cx);
+    test.click_label("main.rs", cx);
     test.read(cx, |state| {
         assert_eq!(state.file.ready().unwrap(), "src/main.rs");
         let git = state.git.ready().unwrap();
@@ -179,16 +169,19 @@ async fn files_of_the_disk_are_shown_and_a_new_one_appears(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
-async fn a_folder_that_is_gone_is_told_once_and_found_by_retry(
+async fn a_folder_that_cannot_be_read_is_told_once_and_found_by_retry(
     cx: &mut TestAppContext,
 ) {
     let disk = Disk::new();
     let cwd = disk.folder("app", &["a.txt"]);
-    let moved = cwd.with_file_name("moved");
-    let test = open_real_then("real-gone", &cwd, &moved, cx);
+    let allow = |mode| {
+        fs::set_permissions(&cwd, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    allow(0o000);
+    let test = open_real("real-locked", &[&cwd], cx);
     test.act(cx, |state, cx| state.open_panel(Panel::FileExplorer, cx));
     let kind = test.read(cx, |state| state.git.error().map(|error| error.kind));
-    assert_eq!(kind, Some(ErrorKind::NotFound));
+    assert_eq!(kind, Some(ErrorKind::Failed));
 
     // Each change of the state asks the tree to open. That must not read the folder again: every
     // window with such a workspace would write the same error over and over.
@@ -198,12 +191,12 @@ async fn a_folder_that_is_gone_is_told_once_and_found_by_retry(
         let log = fs::read_to_string(&log).unwrap();
         log.matches("files failed").count()
     };
-    test.act(cx, |state, cx| state.toggle_bottom(cx));
-    test.act(cx, |state, cx| state.toggle_bottom(cx));
+    test.act(cx, |state, cx| state.toggle_sidebar(cx));
+    test.act(cx, |state, cx| state.toggle_sidebar(cx));
     assert_eq!((test.tree(cx), reads()), (vec![failed.into()], 1));
 
-    fs::rename(&moved, &cwd).unwrap();
-    test.click_row(failed, cx);
+    allow(0o755);
+    test.click_label(failed, cx);
     test.act(cx, |state, cx| state.retry(app_state::Slot::Git, cx));
     assert_eq!(test.tree(cx), ["a.txt"]);
     // The folder is in no repository, which is no error.
@@ -234,5 +227,252 @@ async fn a_file_that_cannot_be_shown_and_what_is_not_offered_are_no_fault(
     let error = test.read(cx, |state| state.file.error().cloned()).unwrap();
     assert_eq!(error.kind, ErrorKind::Refused);
     assert_eq!(error.message, "b.png is not a text file");
+    test.capture.expect_errors(&[]);
+}
+
+/// The names of the workspaces in the order of the list.
+fn names(test: &Test<LocalBackend>, cx: &TestAppContext) -> String {
+    test.read(cx, |state| {
+        let names = state.workspaces.items().iter().map(|it| it.name.clone());
+        names.collect::<Vec<_>>().join(" ")
+    })
+}
+
+fn shown_name(test: &Test<LocalBackend>, cx: &TestAppContext) -> String {
+    test.read(cx, |state| state.workspace.clone().unwrap().name)
+}
+
+#[gpui_kit::test]
+async fn workspaces_and_the_last_one_are_there_after_a_restart(
+    cx: &mut TestAppContext,
+) {
+    let disk = Disk::new();
+    let folders = ["a", "b", "c"].map(|name| disk.folder(name, &["x/y", "z"]));
+    let test = open_real("real-restart", &[], cx);
+    // The first start: there is nothing but the way to the first workspace.
+    assert_eq!(test.count("add-first-workspace", cx), 1);
+    assert_eq!(test.count_label("Explorer", cx), 0);
+    for folder in &folders {
+        test.run(AddWorkspace, cx);
+        cx.simulate_path_prompt_response(|_| Some(vec![folder.clone()]));
+        test.wait_for(cx, |_, state| {
+            let name = folder.file_name().unwrap().to_str();
+            state.workspace.as_ref().map(|it| it.name.as_str()) == name
+        })
+        .await;
+    }
+    // The change of the list is told by an event.
+    test.wait_for(cx, |_, state| state.workspaces.items().len() == 3)
+        .await;
+    assert_eq!(test.count("add-first-workspace", cx), 0);
+    let id = |index: usize, cx: &TestAppContext| {
+        test.read(cx, |state| state.workspaces.items()[index].id.clone())
+    };
+    let (a, b, c) = (id(0, cx), id(1, cx), id(2, cx));
+    test.act(cx, |state, cx| {
+        state.rename_workspace(a, "Shop".into(), cx).detach();
+        state.move_workspace(c, true, cx);
+    });
+    test.wait_for(cx, |_, state| {
+        let names = state.workspaces.items().iter().map(|it| it.name.as_str());
+        names.collect::<Vec<_>>() == ["Shop", "c", "b"]
+    })
+    .await;
+    test.act(cx, |state, cx| state.remove_workspace(b, cx));
+    test.wait_for(cx, |_, state| state.workspaces.items().len() == 2)
+        .await;
+    assert!(folders[1].join("z").is_file(), "its folder stays");
+    let c = test.read(cx, |state| state.workspaces.items()[1].clone());
+    test.act(cx, |state, cx| state.select_workspace(c, cx));
+    test.act(cx, |state, cx| state.open_panel(Panel::FileExplorer, cx));
+    // The end of the application.
+    test.act(cx, |state, cx| state.save_layout(cx).detach());
+    let Test {
+        capture,
+        backend,
+        state,
+        window,
+        ..
+    } = test;
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
+    drop(state);
+    cx.run_until_parked();
+    drop(backend);
+
+    let test = open_again(capture, LocalBackend::new(open_store()), cx);
+    assert_eq!(names(&test, cx), "Shop c");
+    assert_eq!(shown_name(&test, cx), "c");
+    assert_eq!(test.tree(cx), ["x", "z"]);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn only_what_is_offered_is_shown_and_other_keys_do_nothing(
+    cx: &mut TestAppContext,
+) {
+    let disk = Disk::new();
+    let cwd = disk.folder("app", &["a.txt"]);
+    commit_all(&cwd);
+    let test = open_real("real-offered", &[&cwd], cx);
+    let commands = test.commands(cx);
+    // The selected workspace is alone, so it has nowhere to move, and there is no file to close and
+    // no place to go back to.
+    assert_eq!(
+        commands,
+        [
+            "Show Overview",
+            "Show Explorer",
+            "Show Problems",
+            "Toggle Sidebar",
+            "Go to Workspace",
+            "Add Workspace",
+            "Rename Workspace",
+            "Remove Workspace from the List",
+        ]
+    );
+
+    assert_eq!(test.count_label("Explorer", cx), 1);
+    for shown in ["branch", "problems", "browse-files", "workspace-switcher"] {
+        assert_eq!(test.count(shown, cx), 1, "{shown}");
+    }
+    for hidden in ["Search", "Changes", "Pages", "Workflows", "Projects"] {
+        assert_eq!(test.count_label(hidden, cx), 0, "{hidden}");
+    }
+    let hidden = [
+        "new-project",
+        "profile-switcher",
+        "toggle-bottom",
+        "root",
+        "thread-tabs",
+        "new-thread",
+        "run-task",
+        "app-menu",
+        "retry-projects",
+        "retry-activity",
+    ];
+    for hidden in hidden {
+        assert_eq!(test.count(hidden, cx), 0, "{hidden}");
+    }
+    let state = |cx: &TestAppContext| test.read(cx, |state| state.snapshot());
+    let before = state(cx);
+    for key in [
+        "cmd-j",
+        "cmd-alt-b",
+        "cmd-n",
+        "cmd-shift-n",
+        "ctrl-shift-`",
+        "cmd-shift-f",
+        "ctrl-shift-g",
+        "cmd-,",
+    ] {
+        test.press(key, cx);
+        assert_eq!(state(cx), before, "{key}");
+        assert_eq!(test.count("submit-form", cx), 0, "{key}");
+    }
+
+    // Files are not found by name yet, so the key of the palette opens the commands. Without a
+    // prefix, and with one that is not offered, it lists what it can do.
+    test.press("cmd-p", cx);
+    test.write("show explorer", cx);
+    test.press("enter", cx);
+    assert_eq!(test.tree(cx), ["a.txt"]);
+    for query in ["", "a.txt", "@", "/", "#a"] {
+        test.press("cmd-p", cx);
+        test.press("backspace", cx);
+        test.write(query, cx);
+        for mode in [">   Run a command", ":   Go to another workspace"] {
+            assert_eq!(test.count_label(mode, cx), 1, "{query}: {mode}");
+        }
+        test.press("escape", cx);
+        assert_eq!(test.count("palette", cx), 0);
+    }
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn a_workspace_whose_folder_is_gone_says_so_and_comes_back(
+    cx: &mut TestAppContext,
+) {
+    let disk = Disk::new();
+    let [cwd, other] = ["app", "other"].map(|name| disk.folder(name, &["a.txt"]));
+    let store = LocalBackend::new(open_store());
+    store.add_workspace(&cwd).unwrap();
+    store.add_workspace(&other).unwrap();
+    drop(store);
+    let moved = cwd.with_file_name("moved");
+    fs::rename(&cwd, &moved).unwrap();
+
+    let backend = LocalBackend::new(open_store());
+    let test = open_again(capture_all_threads("real-gone"), backend, cx);
+    assert_eq!(names(&test, cx), "app other");
+    assert_eq!(test.count("retry-folder", cx), 1);
+    // Nothing works over a folder that is not there, so nothing asks for it either.
+    assert_eq!(test.count_label("Explorer", cx), 0);
+    for hidden in ["branch", "browse-files"] {
+        assert_eq!(test.count(hidden, cx), 0, "{hidden}");
+    }
+    test.click("retry-folder", cx);
+    assert_eq!(test.count("retry-folder", cx), 1);
+
+    fs::rename(&moved, &cwd).unwrap();
+    test.click("retry-folder", cx);
+    assert_eq!(test.count("retry-folder", cx), 0);
+    test.act(cx, |state, cx| state.open_panel(Panel::FileExplorer, cx));
+    assert_eq!(test.tree(cx), ["a.txt"]);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn a_folder_that_is_a_workspace_is_refused_with_a_word(
+    cx: &mut TestAppContext,
+) {
+    let disk = Disk::new();
+    let cwd = disk.folder("app", &["a.txt"]);
+    let test = open_real("real-twice", &[&cwd], cx);
+    test.act(cx, |state, cx| state.add_workspace(cwd.clone(), cx));
+    assert_eq!(names(&test, cx), "app");
+    let mut problems = test.capture.diagnostics.problems();
+    problems.retain(|it| it.record["target"] == diagnostics::BACKEND);
+    let problems: Vec<_> = problems.iter().map(|it| it.summary()).collect();
+    assert!(
+        problems[0].contains("is a workspace already"),
+        "{problems:?}"
+    );
+    test.capture.expect_errors(&[]);
+}
+
+/// A repository can have a hundred thousand files in `target`.
+#[gpui_kit::test]
+async fn only_an_expanded_folder_is_read(cx: &mut TestAppContext) {
+    let disk = Disk::new();
+    let cwd = disk.folder("app", &["src/deep/a.rs", "target/deep/b.o", "c.md"]);
+    let test = open_real("real-lazy", &[&cwd], cx);
+    let log = test.capture.diagnostics.run_file().to_path_buf();
+    let read = || {
+        let log = fs::read_to_string(&log).unwrap();
+        log.matches("files is done").count()
+    };
+    assert_eq!(read(), 0, "the panel is closed");
+    test.act(cx, |state, cx| state.open_panel(Panel::FileExplorer, cx));
+    assert_eq!((test.tree(cx).len(), read()), (3, 1));
+    test.click_label("src", cx);
+    assert_eq!((test.tree(cx).len(), read()), (4, 2));
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn a_window_over_a_real_folder_is_not_drawn_at_rest(cx: &mut TestAppContext) {
+    let disk = Disk::new();
+    let cwd = disk.folder("app", &["src/a.rs", "b.md"]);
+    commit_all(&cwd);
+    let test = open_real("real-rest", &[&cwd], cx);
+    test.act(cx, |state, cx| state.open_panel(Panel::FileExplorer, cx));
+    test.click_label("b.md", cx);
+    // The files that were made just now are told by the system with a delay, in real time.
+    std::thread::sleep(Duration::from_secs(2));
+    test.expect_rest(cx);
+    std::thread::sleep(Duration::from_secs(1));
+    test.expect_rest(cx);
     test.capture.expect_errors(&[]);
 }

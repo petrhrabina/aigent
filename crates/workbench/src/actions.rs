@@ -1,17 +1,29 @@
 //! The commands of the window as actions of GPUI. An action has a key, can be run from the palette
 //! and from a button, and `Workbench` handles it. TS: named commands as in VS Code.
 
+use app_state::AppState;
+use domain::Feature;
 use gpui_kit::*;
 
 actions!(
     aigent,
     [
-        /// The palette in the mode of files.
+        /// The palette in the mode of files, or of commands while the backend finds no files.
         OpenPalette,
         /// The palette with the prefix `>`, which is commands.
         OpenCommands,
         /// The palette with the prefix `@`, which is threads, the archived ones too.
         OpenThreads,
+        /// The palette with the prefix `:`, which is projects and workspaces.
+        OpenPlaces,
+        /// Lets the user choose a folder and adds it to the workspaces.
+        AddWorkspace,
+        // These four are about the selected workspace.
+        RenameWorkspace,
+        /// Takes it out of the list, its folder stays.
+        RemoveWorkspace,
+        MoveWorkspaceUp,
+        MoveWorkspaceDown,
         GoBack,
         GoForward,
         ToggleSidebar,
@@ -33,6 +45,54 @@ actions!(
         OpenExtensions,
     ]
 );
+
+/// Whether the action has something to do now. One that has not is not in the palette and its key
+/// does nothing.
+pub(crate) fn is_offered(action: &dyn Action, state: &AppState) -> bool {
+    let is = |other: &dyn Action| action.partial_eq(other);
+    let workspace = state.workspace.as_ref().map(|it| &it.id);
+    let can_move = |is_up| {
+        workspace.is_some_and(|it| state.workspace_neighbour(it, is_up).is_some())
+    };
+    if is(&MoveWorkspaceUp) {
+        return can_move(true);
+    }
+    if is(&MoveWorkspaceDown) {
+        return can_move(false);
+    }
+    if is(&RenameWorkspace) || is(&RemoveWorkspace) {
+        return workspace.is_some();
+    }
+    if is(&GoBack) {
+        return !state.back.is_empty();
+    }
+    if is(&GoForward) {
+        return !state.forward.is_empty();
+    }
+    if is(&CloseTab) {
+        return state.tab.is_some();
+    }
+    let needed: [(Feature, &[&dyn Action]); 9] = [
+        (
+            Feature::Threads,
+            &[&NewThread, &OpenThreads, &ToggleThreadPanel],
+        ),
+        (Feature::Projects, &[&NewProject]),
+        (Feature::Terminals, &[&NewTerminal, &ToggleBottom]),
+        (Feature::Files, &[&ShowExplorer]),
+        (Feature::TextSearch, &[&ShowSearch]),
+        (Feature::Changes, &[&ShowChanges]),
+        (Feature::Pages, &[&ShowPages]),
+        (Feature::Workflows, &[&ShowWorkflows]),
+        (
+            Feature::Settings,
+            &[&OpenSettings, &OpenThemes, &OpenExtensions],
+        ),
+    ];
+    let mut needed = needed.into_iter();
+    let needed = needed.find(|(_, actions)| actions.iter().any(|it| is(*it)));
+    needed.is_none_or(|(feature, _)| state.offers(feature))
+}
 
 /// The default keys. They hold in the whole window, so they have no context.
 pub fn init(cx: &mut App) {

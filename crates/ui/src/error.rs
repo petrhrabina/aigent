@@ -24,7 +24,13 @@ pub fn failed(
         .items_start()
         .gap_2()
         .child(Alert::error((id, 0usize), text).title(error.message.clone()))
-        .child(Button::new(id).small().label("Retry").on_click(retry))
+        .child(
+            Button::new(id)
+                .small()
+                .label("Retry")
+                .tooltip("Try again")
+                .on_click(retry),
+        )
         .into_any_element()
 }
 

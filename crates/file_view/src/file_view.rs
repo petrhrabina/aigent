@@ -1,5 +1,5 @@
 //! The editor of the file of the selected tab: highlighting, folding, errors of the language
-//! server. The text can be edited, but not saved yet.
+//! server. It is for reading only until phase 2 of `docs/plan.md`.
 
 use std::path::Path;
 
@@ -161,6 +161,7 @@ impl Render for FileView {
         };
         Editor::new(editor)
             .bordered(false)
+            .readonly(true)
             .p_0()
             .h(relative(1.))
             .font_family(cx.theme().mono_font_family.clone())

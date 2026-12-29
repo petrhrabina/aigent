@@ -66,6 +66,7 @@ const FAILED: &str = "#failed";
 pub struct TreePanel {
     source: Arc<dyn TreeSource>,
     search: Entity<InputState>,
+    is_searchable: bool,
     /// The results of a search. `None` when nothing is searched for and the tree is shown.
     results: Option<Vec<Node>>,
     /// The search that runs, a new one takes its place and that ends it.
@@ -126,6 +127,7 @@ impl TreePanel {
         Self {
             source,
             search,
+            is_searchable: true,
             results: None,
             searching: None,
             tree,
@@ -139,6 +141,12 @@ impl TreePanel {
             home: None,
             is_home_open: false,
         }
+    }
+
+    /// Without the field, for a source that cannot search.
+    pub(crate) fn searchable(mut self, is_searchable: bool) -> Self {
+        self.is_searchable = is_searchable;
+        self
     }
 
     pub(crate) fn with_home(mut self, title: &'static str) -> Self {
@@ -436,12 +444,14 @@ impl Render for TreePanel {
         v_flex()
             .size_full()
             .gap_2()
-            .child(
-                Input::new(&self.search)
-                    .small()
-                    .cleanable(true)
-                    .prefix(Icon::new(IconName::Search).small()),
-            )
+            .when(self.is_searchable, |this| {
+                this.child(
+                    Input::new(&self.search)
+                        .small()
+                        .cleanable(true)
+                        .prefix(Icon::new(IconName::Search).small()),
+                )
+            })
             .children(
                 self.home
                     .filter(|_| self.results.is_none())

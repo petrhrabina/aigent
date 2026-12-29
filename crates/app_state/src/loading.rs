@@ -159,14 +159,7 @@ impl AppState {
                 String::new(),
                 |backend| backend.workspaces(),
                 |data| &mut data.workspaces,
-                |this, cx| {
-                    if this.data.workspace.is_none()
-                        && let Some(first) =
-                            this.data.workspaces.items().first().cloned()
-                    {
-                        this.show_workspace(first, cx);
-                    }
-                },
+                Self::keep_workspace_selected,
                 cx,
             ),
             Slot::Profiles => self.load_list(
@@ -373,7 +366,7 @@ impl AppState {
         done: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        if slot.feature().is_some_and(|it| !self.backend.offers(it)) {
+        if slot.feature().is_some_and(|it| !self.offers(it)) {
             done(self, Err(BackendError::not_offered(operation)), cx);
             self.changed(cx);
             return;

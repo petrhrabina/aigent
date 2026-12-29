@@ -3,7 +3,7 @@
 //! of the open file.
 
 use app_state::{AppState, Slot, TabKind};
-use domain::{Thread, ThreadStatus};
+use domain::{Feature, Thread, ThreadStatus};
 use file_view::FileStatus;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
@@ -55,14 +55,17 @@ impl Workbench {
         StatusBar::new()
             .h(HEIGHT)
             .py_0()
-            .left(bottom)
-            .left(root_menu(&self.state, cx))
+            .when(data.offers(Feature::Terminals), |bar| bar.left(bottom))
+            .when(data.offers(Feature::Git), |bar| {
+                bar.left(root(&self.state, cx))
+            })
             .left(problems(&self.state, cx))
-            .child(self.thread_tabs(cx))
+            .when(data.offers(Feature::Threads), |bar| {
+                bar.child(self.thread_tabs(cx))
+            })
             .map(|bar| match (file, data.active_tab().map(|tab| tab.kind)) {
                 (Some(file), Some(TabKind::File)) => bar
                     .right(format!("Ln {}, Col {}", file.line, file.column))
-                    .right("LF")
                     .right(file.language),
                 (_, Some(TabKind::Diff)) => bar.right("Diff vs. HEAD"),
                 // A page has neither a cursor nor a language.
@@ -232,13 +235,24 @@ fn thread_tab(
         })
 }
 
-/// The branch of the folder the tools work over. The menu switches to another worktree.
-fn root_menu(state: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
+/// The branch of the folder the tools work over. The menu switches to another worktree, without
+/// worktrees there is nothing to choose.
+fn root(state: &Entity<AppState>, cx: &App) -> AnyElement {
     let data = state.read(cx);
     let branch = data
         .git
         .ready()
         .map_or_else(|| "…".to_string(), branch_name);
+    if !data.offers(Feature::Projects) {
+        return h_flex()
+            .id("branch")
+            .test_support()
+            .gap_1()
+            .px_1()
+            .child(Icon::new(IconName::GitBranch).xsmall())
+            .child(branch)
+            .into_any_element();
+    }
     let selected = data.root.clone();
     let worktrees: Vec<_> = data
         .worktrees
@@ -277,15 +291,18 @@ fn root_menu(state: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
                 )
             })
         })
+        .into_any_element()
 }
 
 /// The errors and warnings in the code, and with them the problems of the application itself. All
-/// of it opens Problems.
+/// of it opens Problems. Without a language server only the application is left, and then it is
+/// there without a problem too.
 fn problems(state: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
     let data = state.read(cx);
     let theme = cx.theme();
     let (errors, warnings) = data.code_problem_counts();
     let of_app = data.diagnostics().problems().len();
+    let has_code = data.offers(Feature::Diagnostics);
     let count = |icon: IconName, count: usize, color: Hsla| {
         h_flex()
             .gap_1()
@@ -302,10 +319,13 @@ fn problems(state: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
         .rounded(theme.radius)
         .cursor_pointer()
         .hover(|this| this.bg(theme.secondary_hover))
-        .child(count(IconName::CircleX, errors, theme.danger))
-        .child(count(IconName::TriangleAlert, warnings, theme.warning))
-        .when(of_app > 0, |this| {
+        .when(has_code, |this| {
+            this.child(count(IconName::CircleX, errors, theme.danger))
+                .child(count(IconName::TriangleAlert, warnings, theme.warning))
+        })
+        .when(of_app > 0 || !has_code, |this| {
             this.child(count(IconName::Bug, of_app, theme.danger))
         })
+        .tooltip(|window, cx| Tooltip::new("Show the problems").build(window, cx))
         .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowProblems), cx))
 }
