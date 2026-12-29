@@ -81,6 +81,17 @@ impl AppState {
         })
         .detach();
 
+        // Before the first load, so that no change is missed.
+        let mut events = backend.events();
+        cx.spawn(async move |this, cx| {
+            while let Some(event) = events.next().await {
+                if !update(&this, cx, |this, cx| this.on_event(event, cx)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+
         let mut state = Self {
             data: Data::default(),
             backend,
@@ -122,7 +133,9 @@ impl AppState {
     ) {
         let level = match error.kind {
             ErrorKind::Refused => NoticeLevel::Warning,
-            ErrorKind::NotFound | ErrorKind::Failed => NoticeLevel::Error,
+            ErrorKind::NotFound | ErrorKind::NotOffered | ErrorKind::Failed => {
+                NoticeLevel::Error
+            }
         };
         self.show(level, title, error.message.clone(), cx);
     }

@@ -781,6 +781,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "backend"
+version = "0.4.6"
+dependencies = [
+ "crossbeam-channel",
+ "domain",
+ "futures",
+ "git2",
+ "lsp-types 0.95.1",
+ "parking_lot",
+ "paths",
+ "plugin_host",
+ "proxy",
+ "rpc",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tracing",
+]
+
+[[package]]
 name = "backtrace"
 version = "0.3.77"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2036,6 +2055,9 @@ dependencies = [
 [[package]]
 name = "domain"
 version = "0.4.6"
+dependencies = [
+ "futures",
+]
 
 [[package]]
 name = "downcast-rs"
@@ -5984,6 +6006,7 @@ name = "mock_backend"
 version = "0.4.6"
 dependencies = [
  "domain",
+ "futures",
 ]
 
 [[package]]
@@ -12267,16 +12290,20 @@ name = "workbench"
 version = "0.4.6"
 dependencies = [
  "app_state",
+ "backend",
  "diagnostics",
  "diff_view",
  "domain",
  "file_view",
+ "git2",
  "gpui-kit",
  "mock_backend",
  "overview",
+ "paths",
  "problems_view",
  "project_view",
  "sidebar",
+ "tempfile",
  "terminal_view",
  "thread_view",
  "ui",

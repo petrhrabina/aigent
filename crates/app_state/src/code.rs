@@ -246,7 +246,8 @@ impl AppState {
             "set_staged",
             format!("{} {path}, {is_staged}", cwd.display()),
             move |backend| backend.set_staged(&cwd, &path, is_staged),
-            |this, (), cx| this.reload(Slot::Git, cx),
+            // The event of the backend loads the changes again.
+            |_, (), _| {},
             cx,
         )
         .detach();
@@ -273,7 +274,6 @@ impl AppState {
                     "The staged changes are in a new commit.".into(),
                     cx,
                 );
-                this.reload(Slot::Git, cx);
             },
             cx,
         )

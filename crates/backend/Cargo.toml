@@ -1,0 +1,33 @@
+[package]
+name         = "backend"
+description  = "The backend of the window over the proxy: files and git of real folders"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "backend"
+path = "src/backend.rs"
+
+[dependencies]
+crossbeam-channel = { workspace = true }
+futures           = { workspace = true }
+git2              = { workspace = true }
+parking_lot       = { workspace = true }
+thiserror         = { workspace = true }
+tracing           = { workspace = true }
+
+lsp-types = { workspace = true }
+
+domain      = { workspace = true }
+plugin_host = { workspace = true }
+proxy       = { workspace = true }
+rpc         = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+paths = { workspace = true, features = ["test-support"] }

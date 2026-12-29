@@ -56,6 +56,18 @@ Test otevře celé okno v paměti nad vymyšleným světem z `mock_backend`, kli
 
 **Vzhled** ukáže `task preview`: nakreslí 28 stránek do `target/preview`, okno neotevře. Obrázky se zatím s ničím neporovnávají, prohlédni si je.
 
+### Okno nad skutečným backendem
+
+`crates/workbench/tests/ui/real.rs` otevře stejné okno nad crate `backend` a dočasnou složkou. Proxy tu má skutečná vlákna a soubory hlídá systém, takže čas je skutečný. Patří sem jen to, co `mock_backend` ukázat nemůže: cesta z disku do okna.
+
+- **Začni `Disk::new()`**, dá testu vlastní domovskou složku, a `open_real(jméno, složky, cx)`. Test je `async`.
+- **Na odpověď se nečeká.** Volání backendu zablokuje vlákno testu, dokud proxy neodpoví, takže po `act`, `click` nebo `draw` je načteno. Platí to i pro první stav gitu.
+- **Na událost čekej `test.wait_for(cx, |okno, stav| …).await`.** Kreslí okno každých 10 ms, dokud podmínka neplatí, nejdéle 20 s. Podmínka má být na tom, co je vidět. Změna na disku přijde asi za 0,5 s, tolik ji proxy sbírá, proto jich do jednoho testu nedávej víc, než je potřeba.
+- **Než změníš soubor, nech načíst jeho složku.** Proxy hlídá soubory, až když odpověděl na první dotaz.
+- **`expect_errors` tu vidí chyby všech vláken** (`capture_all_threads`). Test proto potřebuje vlastní proces, jak ho dává nextest, `cargo test` na to nestačí.
+
+Backend bez okna zkouší `crates/backend/tests/local.rs`.
+
 ## Sidecar
 
 Crate `claude-agent` v sobě nese přeložený program v TypeScriptu. Vyrobí ho `task sidecar:build` (potřebuje Bun) a každá úloha, která překládá workspace, ho spustí před sebou. Když se `sidecar/src` nezměnil, stojí to 30 ms.

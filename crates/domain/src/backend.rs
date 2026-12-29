@@ -3,12 +3,14 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use futures::channel::mpsc::UnboundedReceiver;
+
 use crate::{
-    BackendError, ChatOptions, ContextPage, Diagnostic, ErrorKind, FileEntry,
-    FileMatches, GitStatus, Page, PageScope, Profile, ProfileId, Project, ProjectId,
-    Result, Run, RunId, SearchQuery, TaskInfo, Terminal, TerminalId, Thread,
-    ThreadDetail, ThreadId, Workflow, WorkflowId, Workspace, WorkspaceId, Worktree,
-    WorktreeId,
+    BackendError, BackendEvent, ChatOptions, ContextPage, Diagnostic, ErrorKind,
+    FileEntry, FileMatches, GitStatus, Page, PageScope, Profile, ProfileId, Project,
+    ProjectId, Result, Run, RunId, SearchQuery, TaskInfo, Terminal, TerminalId,
+    Thread, ThreadDetail, ThreadId, Workflow, WorkflowId, Workspace, WorkspaceId,
+    Worktree, WorktreeId,
 };
 
 /// A list and what failed while it was read. So one folder that cannot be read does not hide the
@@ -57,10 +59,45 @@ pub struct NewRun {
     pub worktree: Option<WorktreeId>,
 }
 
+/// A part of what the window can do, by the calls it needs. A backend need not have all of them, see
+/// [`Backend::offers`]; every one has workspaces and events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Feature {
+    Profiles,
+    /// Projects and their worktrees.
+    Projects,
+    /// Threads and the conversations in them.
+    Threads,
+    Pages,
+    /// Workflows and their runs.
+    Workflows,
+    /// The tree of files and the text of a file.
+    Files,
+    /// Finding files by their names.
+    FileSearch,
+    /// Finding text in files.
+    TextSearch,
+    /// The branch, and which files are changed.
+    Git,
+    /// What is changed in a file, staging and a commit.
+    Changes,
+    Tasks,
+    Diagnostics,
+    Terminals,
+}
+
 /// The methods can take long, so they are called in the background.
 pub trait Backend: Send + Sync {
     /// The name for the log.
     fn name(&self) -> &'static str;
+
+    /// Whether the calls of `feature` work. The window hides what is not offered. A call that is
+    /// made all the same ends with [`ErrorKind::NotOffered`].
+    fn offers(&self, feature: Feature) -> bool;
+
+    /// What the backend says by itself, from now on. It also tells so of a change that one of the
+    /// calls below has made, if there is an event for it.
+    fn events(&self) -> UnboundedReceiver<BackendEvent>;
 
     fn workspaces(&self) -> Result<Listing<Workspace>>;
     fn profiles(&self) -> Result<Listing<Profile>>;
@@ -133,9 +170,10 @@ pub trait Backend: Send + Sync {
     fn stop_run(&self, run: &RunId) -> Result<()>;
     fn archive_run(&self, run: &RunId) -> Result<()>;
 
-    /// The contents of one folder, `folder` is the path from `cwd`.
+    /// The contents of one folder, `folder` is the path from `cwd`, an empty one is `cwd` itself.
     fn files(&self, cwd: &Path, folder: &str) -> Result<Listing<FileEntry>>;
     fn search_files(&self, cwd: &Path, query: &str) -> Result<Listing<FileEntry>>;
+    /// A file that is no text or is too big is refused.
     fn file_text(&self, cwd: &Path, path: &str) -> Result<String>;
     /// Searches in the contents of files.
     fn search_text(

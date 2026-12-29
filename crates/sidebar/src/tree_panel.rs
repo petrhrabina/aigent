@@ -23,6 +23,11 @@ const ROOT: &str = "";
 /// How long it waits for the next letter before it searches.
 const SEARCH_DELAY: Duration = Duration::from_millis(150);
 
+/// The folder that `path` is in.
+fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or(ROOT, |(folder, _)| folder)
+}
+
 /// A row of the tree.
 pub struct Node {
     /// The path from the root, it is unique.
@@ -66,8 +71,11 @@ pub struct TreePanel {
     /// The search that runs, a new one takes its place and that ends it.
     searching: Option<Task<()>>,
     tree: Entity<TreeState>,
-    /// The contents of the folders already loaded. They are not loaded twice.
+    /// The contents of the folders already loaded. They are loaded again only once they are old.
     folders: HashMap<String, Vec<Node>>,
+    /// The folders that were loaded before the last change of the data. They stay in sight until
+    /// they are loaded again.
+    old: HashSet<String>,
     /// The folders that could not be loaded.
     failed: HashSet<String>,
     /// The search failed, so the results are not complete.
@@ -122,6 +130,7 @@ impl TreePanel {
             searching: None,
             tree,
             folders: HashMap::new(),
+            old: HashSet::new(),
             failed: HashSet::new(),
             search_error: None,
             loading: HashMap::new(),
@@ -170,9 +179,12 @@ impl TreePanel {
             .on_click(cx.listener(|_, _, _, cx| cx.emit(TreePanelEvent::OpenHome)))
     }
 
-    /// Loads the root when the panel is shown for the first time.
+    /// Loads the root when the panel is shown for the first time. One that failed waits for the user
+    /// to retry it: this is called after each change of the state, which the failure is too.
     pub fn open(&mut self, cx: &mut Context<Self>) {
-        self.load(ROOT.to_string(), cx);
+        if !self.failed.contains(ROOT) {
+            self.load(ROOT.to_string(), cx);
+        }
     }
 
     /// Changes the data, such as after a switch of the workspace. The tree begins from the root
@@ -184,6 +196,7 @@ impl TreePanel {
     ) {
         self.source = source;
         self.folders.clear();
+        self.old.clear();
         self.failed.clear();
         // Dropping the tasks ends them, so the old workspace does not overwrite the new one.
         self.loading.clear();
@@ -192,8 +205,60 @@ impl TreePanel {
         self.start_search(cx);
     }
 
+    /// Loads again what is seen of the tree, because the data have changed. The expanded folders and
+    /// the selection stay. A folder that is closed is loaded when the user expands it.
+    pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
+        // What is being loaded could have been read before the change.
+        self.loading.clear();
+        let expanded = &self.expanded;
+        self.folders
+            .retain(|folder, _| folder == ROOT || expanded.contains(folder));
+        self.old = self.folders.keys().cloned().collect();
+        // The others follow once the folder above them says that they are still there.
+        self.load(ROOT.to_string(), cx);
+    }
+
+    /// After the contents of `folder` were read: forgets the folders in it that are gone, and loads
+    /// those that are expanded.
+    fn load_inner(&mut self, folder: &str, cx: &mut Context<Self>) {
+        let is_inner = |path: &str| parent(path) == folder && path != ROOT;
+        let nodes = self.folders.get(folder).map_or(&[][..], Vec::as_slice);
+        let there: HashSet<String> = nodes
+            .iter()
+            .filter(|node| node.is_folder)
+            .map(|node| node.id.clone())
+            .collect();
+        let is_gone = |path: &str| {
+            let mut above = Some(path);
+            while let Some(path) = above.filter(|path| *path != ROOT) {
+                if is_inner(path) {
+                    return !there.contains(path);
+                }
+                above = Some(parent(path));
+            }
+            false
+        };
+        self.folders.retain(|path, _| !is_gone(path));
+        self.old.retain(|path| !is_gone(path));
+        self.failed.retain(|path| !is_gone(path));
+        self.expanded.retain(|path| !is_gone(path));
+
+        // One that failed waits for the user to retry it, or each change would report it again.
+        let inner: Vec<_> = self
+            .expanded
+            .iter()
+            .filter(|path| is_inner(path) && !self.failed.contains(*path))
+            .cloned()
+            .collect();
+        for folder in inner {
+            self.load(folder, cx);
+        }
+    }
+
     fn load(&mut self, folder: String, cx: &mut Context<Self>) {
-        if self.folders.contains_key(&folder) || self.loading.contains_key(&folder) {
+        let is_new =
+            self.folders.contains_key(&folder) && !self.old.contains(&folder);
+        if is_new || self.loading.contains_key(&folder) {
             return;
         }
 
@@ -211,13 +276,16 @@ impl TreePanel {
 
                 update(&this, cx, |this, cx| {
                     this.loading.remove(&folder);
+                    this.old.remove(&folder);
                     match nodes {
                         Ok(nodes) => {
                             this.report(nodes.problems, cx);
-                            this.folders.insert(folder, nodes.items);
+                            this.folders.insert(folder.clone(), nodes.items);
+                            this.load_inner(&folder, cx);
                         }
                         Err(error) => {
                             this.report([error], cx);
+                            this.folders.remove(&folder);
                             this.failed.insert(folder);
                         }
                     }

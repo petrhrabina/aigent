@@ -186,6 +186,9 @@ pub struct Data {
     /// the main folder of the workspace.
     pub root: Option<WorktreeId>,
     pub git: Loadable<GitStatus>,
+    /// Grows with each change of the files in that folder. A tree of files that was loaded at
+    /// another number is old.
+    pub files_version: usize,
     pub tasks: Loadable<Vec<TaskInfo>>,
     /// The errors and warnings in the code. The problems of the application itself are in
     /// `diagnostics()`.
@@ -397,6 +400,7 @@ impl Data {
             "root": self.root.as_ref().map(WorktreeId::as_str),
             "tabs": self.tabs.iter().map(|it| format!("{:?} {}", it.kind, it.path)).collect::<Vec<_>>(),
             "tab": self.tab,
+            "files_version": self.files_version,
             "terminal": self.terminal.as_ref().map(TerminalId::as_str),
             "search": self.search_query.text,
             "history": [self.back.len(), self.forward.len()],

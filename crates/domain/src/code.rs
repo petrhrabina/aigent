@@ -72,21 +72,35 @@ pub enum ChangeKind {
     Deleted,
 }
 
-/// A file that differs from the last commit.
+/// How many lines a change adds and removes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LineCounts {
+    pub added: usize,
+    pub removed: usize,
+}
+
+/// A file that differs from the last commit. What the backend does not know is `None`: it need not
+/// offer [`crate::Feature::Changes`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
     /// The path from `cwd`.
     pub path: String,
     pub kind: ChangeKind,
-    /// Goes into the next commit.
-    pub staged: bool,
-    pub added: usize,
-    pub removed: usize,
+    /// Whether it goes into the next commit.
+    pub staged: Option<bool>,
+    pub lines: Option<LineCounts>,
+}
+
+impl Change {
+    pub fn is_staged(&self) -> bool {
+        self.staged == Some(true)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GitStatus {
-    pub branch: String,
+    /// `None` in a folder that is in no repository.
+    pub branch: Option<String>,
     pub changes: Vec<Change>,
 }
 

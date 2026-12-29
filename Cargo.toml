@@ -14,6 +14,7 @@ publish      = false
 # workspace member crates
 app_state       = { path = "crates/app_state" }
 app_types       = { path = "crates/app_types" }
+backend         = { path = "crates/backend" }
 buffer          = { path = "crates/buffer" }
 diagnostics     = { path = "crates/diagnostics" }
 diff_view       = { path = "crates/diff_view" }
@@ -29,6 +30,7 @@ paths           = { path = "crates/paths" }
 plugin_host     = { path = "crates/plugin_host" }
 problems_view   = { path = "crates/problems_view" }
 project_view    = { path = "crates/project_view" }
+proxy           = { path = "crates/proxy" }
 pty             = { path = "crates/pty" }
 release_channel = { path = "crates/release_channel" }
 rpc             = { path = "crates/rpc" }

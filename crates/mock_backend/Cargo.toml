@@ -13,4 +13,6 @@ name = "mock_backend"
 path = "src/mock_backend.rs"
 
 [dependencies]
+futures = { workspace = true }
+
 domain = { workspace = true }

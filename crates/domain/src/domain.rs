@@ -7,17 +7,19 @@
 mod backend;
 mod code;
 mod error;
+mod event;
 mod thread;
 mod workflow;
 mod workspace;
 
-pub use backend::{Backend, Listing, NewProject, NewRun, NewThread};
+pub use backend::{Backend, Feature, Listing, NewProject, NewRun, NewThread};
 pub use code::{
-    Change, ChangeKind, Diagnostic, FileMatches, GitStatus, LineMatch, SearchQuery,
-    Severity, TaskInfo, Terminal, TerminalColor, TerminalLine, TerminalSpan,
-    added_file_patch, find_in_text, parse_taskfile,
+    Change, ChangeKind, Diagnostic, FileMatches, GitStatus, LineCounts, LineMatch,
+    SearchQuery, Severity, TaskInfo, Terminal, TerminalColor, TerminalLine,
+    TerminalSpan, added_file_patch, find_in_text, parse_taskfile,
 };
 pub use error::{BackendError, ErrorKind, Result};
+pub use event::{BackendEvent, EventSender};
 pub use thread::{
     Chat, ChatOptions, ContextUse, Effort, Message, MessageContent, Mode, Model,
     PermissionRequest, Place, Thread, ThreadDetail, ThreadStatus, main_thread,

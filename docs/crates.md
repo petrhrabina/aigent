@@ -1,7 +1,7 @@
 # The workspace's crates
 
 Aigent's code is a Cargo workspace of the crates in `crates/` and of `claude-agent` in
-`sidecar/crate`. The backend and the window do not meet yet: the window is over the made-up world of
+`sidecar/crate`. The application does not use the real `backend` yet: its window is over the made-up world of
 `mock_backend`, see the [plan](plan.md). The old window, which was in Floem, and all its crates are in
 the git tag `floem-final`: `git show floem-final:crates/workbench/src/workbench.rs`.
 
@@ -31,6 +31,7 @@ of one part then rebuilds that part and what is above it, not the whole applicat
 | `diagnostics` | 1 foundation | The log of a run and the journal of problems, and the binary `errors`, which prints it. No GPUI. | `paths` |
 | `mock_backend` | 1 foundation | `Backend` over a made-up world in memory: for the tests of the window, and for `task run` until there is a real backend. The files of its workspaces are in `data/`. | `domain` |
 | `store` | 1 foundation | What arises in the application, in one SQLite database: the workspaces and the state of the window. One thread writes, reads do not wait for it. No GPUI. | `domain` |
+| `backend` | 1 foundation | `Backend` over real folders: one proxy for each folder that is used, its answers, and its notifications as events of `domain`. For now files and git. | `domain`, `plugin_host`, `proxy`, `rpc` |
 | `math` | 1 foundation | A formula as SVG. | none |
 | `mermaid` | 1 foundation | A diagram as SVG. | none |
 | `app_state` | 2 base UI | The state of the window, all its actions and the calls of the backend. | `diagnostics`, `domain` |

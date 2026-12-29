@@ -19,6 +19,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use ui::branch_name;
 
 use crate::Workbench;
 use crate::actions::{NewThread, ShowProblems, ToggleBottom};
@@ -234,7 +235,10 @@ fn thread_tab(
 /// The branch of the folder the tools work over. The menu switches to another worktree.
 fn root_menu(state: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
     let data = state.read(cx);
-    let branch = data.git.ready().map(|git| git.branch.clone());
+    let branch = data
+        .git
+        .ready()
+        .map_or_else(|| "…".to_string(), branch_name);
     let selected = data.root.clone();
     let worktrees: Vec<_> = data
         .worktrees
@@ -249,7 +253,7 @@ fn root_menu(state: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
         .ghost()
         .xsmall()
         .icon(IconName::GitBranch)
-        .label(branch.unwrap_or_else(|| "…".to_string()))
+        .label(branch)
         .tooltip("Folder of the explorer, search, changes and terminals")
         .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
             let main = entity.clone();

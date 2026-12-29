@@ -1,0 +1,68 @@
+//! What the backend says by itself, without being asked.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+
+/// It says only what changed. Who shows the thing asks for it again, so what nobody shows is not
+/// read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BackendEvent {
+    /// Files or folders came, went or were renamed under `cwd`. A change inside of a file is none.
+    FilesChanged { cwd: PathBuf },
+    /// [`crate::Backend::git_status`] of `cwd` has another answer.
+    GitChanged { cwd: PathBuf },
+}
+
+/// The side of the backend: hands each event to all who listen. Copies share the listeners.
+#[derive(Clone, Default)]
+pub struct EventSender {
+    listeners: Arc<Mutex<Vec<UnboundedSender<BackendEvent>>>>,
+}
+
+impl EventSender {
+    /// The events from now on. Dropping the receiver ends it.
+    pub fn subscribe(&self) -> UnboundedReceiver<BackendEvent> {
+        let (sender, receiver) = unbounded();
+        self.listeners
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(sender);
+        receiver
+    }
+
+    /// Can be called from any thread and does not wait. Who has stopped listening, such as a closed
+    /// window, is forgotten.
+    pub fn send(&self, event: &BackendEvent) {
+        self.listeners
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|listener| listener.unbounded_send(event.clone()).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_listener_hears_what_came_after_it() {
+        let git = || BackendEvent::GitChanged { cwd: "/a".into() };
+        let files = || BackendEvent::FilesChanged { cwd: "/a".into() };
+        let sender = EventSender::default();
+        let mut first = sender.subscribe();
+        sender.send(&git());
+        let mut second = sender.subscribe();
+        sender.clone().send(&files());
+        assert_eq!(first.try_recv().ok(), Some(git()));
+        assert_eq!(first.try_recv().ok(), Some(files()));
+        assert_eq!(second.try_recv().ok(), Some(files()));
+
+        // A listener that is gone is no error, and the others go on.
+        drop(first);
+        sender.send(&git());
+        assert_eq!(second.try_recv().ok(), Some(git()));
+        assert_eq!(sender.listeners.lock().unwrap().len(), 1);
+    }
+}

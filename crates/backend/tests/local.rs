@@ -1,0 +1,207 @@
+//! The backend over real folders: what it answers and what it says by itself.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
+use backend::LocalBackend;
+use domain::{Backend, BackendEvent, ChangeKind, ErrorKind, Feature};
+
+/// Far more than it takes on a busy computer.
+const LIMIT: Duration = Duration::from_secs(20);
+
+struct Test {
+    folder: tempfile::TempDir,
+    backend: LocalBackend,
+    events: mpsc::Receiver<BackendEvent>,
+}
+
+/// A backend with a home folder of its own, which it can have once in a process: nextest gives each
+/// test one.
+fn start() -> Test {
+    let folder = tempfile::tempdir().unwrap();
+    paths::Directory::set_home(folder.path().join("home")).unwrap();
+    let backend = LocalBackend::new(Vec::new());
+    let (sender, events) = mpsc::channel();
+    let heard = backend.events();
+    // The stream has no wait with a limit, the channel has.
+    thread::spawn(move || {
+        for event in futures::executor::block_on_stream(heard) {
+            if sender.send(event).is_err() {
+                return;
+            }
+        }
+    });
+    Test {
+        folder,
+        backend,
+        events,
+    }
+}
+
+impl Test {
+    /// Makes a folder with these files, whose text is their path.
+    fn folder(&self, name: &str, files: &[&str]) -> PathBuf {
+        let cwd = self.folder.path().join(name);
+        fs::create_dir(&cwd).unwrap();
+        for file in files {
+            let path = cwd.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, file).unwrap();
+        }
+        cwd
+    }
+
+    fn wait_for(&self, event: &BackendEvent) {
+        while self
+            .events
+            .recv_timeout(LIMIT)
+            .unwrap_or_else(|_| panic!("{event:?} did not come"))
+            != *event
+        {}
+    }
+
+    /// The paths in a folder, those of folders end with a slash.
+    fn files(&self, cwd: &Path, folder: &str) -> Vec<String> {
+        let listing = self.backend.files(cwd, folder).unwrap();
+        assert_eq!(listing.problems, []);
+        let entries = listing.items.into_iter();
+        entries
+            .map(|it| it.path + if it.is_folder { "/" } else { "" })
+            .collect()
+    }
+
+    fn changes(&self, cwd: &Path) -> Vec<(String, ChangeKind)> {
+        let changes = self.backend.git_status(cwd).unwrap().changes.into_iter();
+        changes.map(|it| (it.path, it.kind)).collect()
+    }
+}
+
+fn init(cwd: &Path) -> git2::Repository {
+    let mut options = git2::RepositoryInitOptions::new();
+    options.initial_head("main");
+    git2::Repository::init_opts(cwd, &options).unwrap()
+}
+
+/// Commits the files that are in the folder.
+fn commit_all(repository: &git2::Repository) {
+    let mut index = repository.index().unwrap();
+    let all = git2::IndexAddOption::DEFAULT;
+    index.add_all(["*"], all, None).unwrap();
+    index.write().unwrap();
+    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+    let who = git2::Signature::now("Test", "test@example.invalid").unwrap();
+    repository
+        .commit(Some("HEAD"), &who, &who, "first", &tree, &[])
+        .unwrap();
+}
+
+#[test]
+fn a_folder_is_listed_one_level_at_a_time() {
+    let test = start();
+    let cwd = test.folder("app", &["src/bin/a.rs", "src/b.rs", "B.md", "a.md"]);
+    init(&cwd);
+    fs::write(cwd.join(".DS_Store"), "").unwrap();
+    assert_eq!(test.files(&cwd, ""), ["src/", "a.md", "B.md"]);
+    assert_eq!(test.files(&cwd, "src"), ["src/bin/", "src/b.rs"]);
+    assert_eq!(test.files(&cwd, "src/bin"), ["src/bin/a.rs"]);
+
+    let gone = test.backend.files(&cwd, "lib").unwrap_err();
+    assert_eq!(gone.kind, ErrorKind::NotFound);
+    let file = test.backend.files(&cwd, "a.md").unwrap_err();
+    // The reason of the system is kept.
+    assert_eq!((file.kind, file.causes().len()), (ErrorKind::Failed, 1));
+    let gone = test.backend.files(&cwd.join("gone"), "").unwrap_err();
+    assert_eq!(gone.kind, ErrorKind::NotFound);
+}
+
+#[test]
+fn a_file_that_cannot_be_shown_says_why() {
+    let test = start();
+    let cwd = test.folder("app", &["src/a.rs"]);
+    fs::write(cwd.join("a.bin"), [0xff, 0x00]).unwrap();
+    // It takes no room on the disk.
+    let big = fs::File::create(cwd.join("big.txt")).unwrap();
+    big.set_len(16 * 1024 * 1024 + 1).unwrap();
+
+    let text = |path: &str| test.backend.file_text(&cwd, path);
+    assert_eq!(text("src/a.rs").unwrap(), "src/a.rs");
+    for (path, kind, message) in [
+        ("a.bin", ErrorKind::Refused, "a.bin is not a text file"),
+        (
+            "big.txt",
+            ErrorKind::Refused,
+            "big.txt is too big to open, it has 17 MB and the limit is 16 MB",
+        ),
+        ("src", ErrorKind::Refused, "src is not a file"),
+        ("b.rs", ErrorKind::NotFound, "The file b.rs does not exist"),
+    ] {
+        let error = text(path).unwrap_err();
+        assert_eq!((error.kind, error.message.as_str()), (kind, message));
+    }
+}
+
+#[test]
+fn changes_on_the_disk_are_told_and_then_known() {
+    let test = start();
+    let cwd = test.folder("app", &["a.md", "b.md"]);
+    commit_all(&init(&cwd));
+    let status = test.backend.git_status(&cwd).unwrap();
+    assert_eq!(status.branch.as_deref(), Some("main"));
+    assert_eq!(status.changes, []);
+    let changed = BackendEvent::GitChanged { cwd: cwd.clone() };
+    // The first state is told too.
+    test.wait_for(&changed);
+    // The proxy watches the files once it has answered.
+    test.files(&cwd, "");
+
+    fs::write(cwd.join("a.md"), "another").unwrap();
+    test.wait_for(&changed);
+    assert_eq!(
+        test.changes(&cwd),
+        [("a.md".to_string(), ChangeKind::Modified)]
+    );
+    fs::remove_file(cwd.join("b.md")).unwrap();
+    test.wait_for(&BackendEvent::FilesChanged { cwd: cwd.clone() });
+    assert_eq!(test.files(&cwd, ""), ["a.md"]);
+}
+
+#[test]
+fn a_folder_without_a_repository_has_no_branch_until_one_is_made() {
+    let test = start();
+    let cwd = test.folder("app", &["a.md"]);
+    let status = test.backend.git_status(&cwd).unwrap();
+    assert_eq!((status.branch, status.changes.len()), (None, 0));
+    test.files(&cwd, "");
+
+    commit_all(&init(&cwd));
+    test.wait_for(&BackendEvent::GitChanged { cwd: cwd.clone() });
+    let status = test.backend.git_status(&cwd).unwrap();
+    assert!(status.branch.is_some());
+}
+
+#[test]
+fn a_closed_folder_starts_anew_with_its_next_use() {
+    let test = start();
+    let cwd = test.folder("app", &["a.md"]);
+    commit_all(&init(&cwd));
+    // Each proxy tells the first state of git it finds.
+    for _ in 0..2 {
+        test.backend.git_status(&cwd).unwrap();
+        test.wait_for(&BackendEvent::GitChanged { cwd: cwd.clone() });
+        test.backend.close_root(&cwd);
+    }
+}
+
+#[test]
+fn what_is_not_offered_is_an_error_of_its_own() {
+    let test = start();
+    let cwd = test.folder("app", &["a.md"]);
+    assert!(test.backend.offers(Feature::Files));
+    assert!(!test.backend.offers(Feature::Tasks));
+    let error = test.backend.tasks(&cwd).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::NotOffered);
+    assert_eq!(error.message, "Not available yet: tasks");
+}
