@@ -7,6 +7,7 @@
 
 mod claude;
 mod colours;
+mod configuration;
 mod documents;
 mod edits;
 mod git;
@@ -34,27 +35,29 @@ use std::time::Duration;
 use std::{env, fs, io};
 
 use domain::{
-    Backend, BackendError, BackendEvent, BrickInfo, ChatOption, Decision,
-    DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature, FileEdit,
-    FileEntry, GitStatus, Listing, NewProject, NewRun, NewTerminal, NewThread,
-    NewWorktree, OpenedDocument, OpenedTerminal, Page, PageContent, PageScope,
-    Patch, Profile, ProfileId, Project, ProjectId, Result, Run, RunId, SearchId,
-    SearchQuery, TaskInfo, Thread, ThreadDetail, ThreadId, Trial, Workflow,
-    WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree, WorktreeId,
-    WorktreeLoss, checked_name, folder_name,
+    Backend, BackendError, BackendEvent, BrickInfo, ChatOption, ConfigurationFile,
+    Decision, DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature,
+    FileEdit, FileEntry, GitStatus, Listing, NewProject, NewRun, NewTerminal,
+    NewThread, NewWorktree, OpenedDocument, OpenedTerminal, Page, PageContent,
+    PageScope, Patch, Profile, ProfileId, Project, ProjectId, Result, Run, RunId,
+    SearchId, SearchQuery, TaskInfo, Thread, ThreadDetail, ThreadId, Trial,
+    Workflow, WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree,
+    WorktreeId, WorktreeLoss, checked_name, folder_name,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use grammars::Grammars;
 use language::{Grammar, Language};
 use parking_lot::Mutex;
-use proxy::search::LEFT_OUT;
+use proxy::search::LeftOut;
 use rpc::{
     RpcError,
     proxy::{PathRequest, ProxyNotification, ProxyRequest, ProxyResponse},
 };
 use serde_json::Value;
+use settings::Configuration;
 use store::{Store, WorkspaceRow};
 
+use configuration::Configured;
 use handle::{Handle, NoAnswer};
 use roots::Roots;
 
@@ -64,6 +67,7 @@ use workflows::Workflows;
 
 pub use crate::pages::PageFolders;
 pub use claude::ClaudeSettings;
+pub use configuration::ConfigurationFiles;
 pub use terminals::ShellSettings;
 pub use transcript::TranscriptReader;
 
@@ -91,6 +95,8 @@ pub struct LocalBackend {
     shell: Option<ShellSettings>,
     /// `None` offers no pages. The threads look here too, once Claude starts.
     pages: Arc<OnceLock<Arc<Pages>>>,
+    /// `None` offers no settings, the default ones hold.
+    configured: Option<Arc<Configured>>,
     /// The program git does not start until it is set.
     environment: Arc<OnceLock<()>>,
 }
@@ -109,6 +115,7 @@ impl LocalBackend {
             workflows: None,
             shell: None,
             pages: Arc::default(),
+            configured: None,
             environment: Arc::new(OnceLock::from(())),
         }
     }
@@ -117,6 +124,16 @@ impl LocalBackend {
     pub fn with_idle_folders(self, idle: Duration) -> Self {
         Self {
             proxies: Roots::new(idle),
+            ..self
+        }
+    }
+
+    /// With the settings and the keys of the user. It comes before [`Self::with_claude`], which looks
+    /// there for its program.
+    pub fn with_configuration(self, files: ConfigurationFiles) -> Self {
+        let configured = Configured::start(files, self.events.clone());
+        Self {
+            configured: Some(configured),
             ..self
         }
     }
@@ -158,8 +175,9 @@ impl LocalBackend {
     /// Offers the threads of Claude Code too. It starts with the first use, and ends with the backend.
     pub fn with_claude(mut self, settings: ClaudeSettings) -> Result<Self> {
         let (store, events) = (self.store.clone(), self.events.clone());
-        let pages = self.pages.clone();
-        self.threads = Some(Threads::new(settings, store, events, pages)?);
+        let (pages, configured) = (self.pages.clone(), self.configured.clone());
+        self.threads =
+            Some(Threads::new(settings, configured, store, events, pages)?);
         Ok(self)
     }
 
@@ -191,6 +209,11 @@ impl LocalBackend {
     fn shell(&self, call: &str) -> Result<&ShellSettings> {
         let shell = self.shell.as_ref();
         shell.ok_or_else(|| BackendError::not_offered(call))
+    }
+
+    /// What the user wants to see in no list of files.
+    fn left_out(&self) -> Vec<String> {
+        self.configuration().settings.files.left_out.clone()
     }
 
     /// The main folder of a workspace.
@@ -344,7 +367,7 @@ impl Backend for LocalBackend {
             Feature::Terminals | Feature::Tasks => self.shell.is_some(),
             Feature::Workflows => self.workflows.is_some(),
             Feature::Pages => self.pages.get().is_some(),
-            _ => false,
+            Feature::Settings => self.configured.is_some(),
         }
     }
 
@@ -414,6 +437,25 @@ impl Backend for LocalBackend {
         self.store.set_ui_state(key, value)
     }
 
+    fn configuration(&self) -> Arc<Configuration> {
+        let configured = self.configured.as_ref();
+        configured.map(|it| it.now()).unwrap_or_default()
+    }
+
+    fn set_setting(&self, key: &str, value: Option<&Value>) -> Result<()> {
+        match &self.configured {
+            Some(configured) => configured.set(key, value),
+            None => not_offered("change a setting"),
+        }
+    }
+
+    fn configuration_file(&self, file: ConfigurationFile) -> Result<PathBuf> {
+        match &self.configured {
+            Some(configured) => configured.file(file),
+            None => not_offered("file of settings"),
+        }
+    }
+
     fn files(&self, cwd: &Path, folder: &str) -> Result<Listing<FileEntry>> {
         let path = joined(cwd, folder);
         let request = ProxyRequest::ReadDir {
@@ -430,9 +472,9 @@ impl Backend for LocalBackend {
         };
 
         let mut listing = Listing::default();
+        let left_out = LeftOut::new(cwd, &self.left_out());
         for item in items {
-            let name = item.path.file_name().unwrap_or_default();
-            if LEFT_OUT.iter().any(|left_out| name == *left_out) {
+            if left_out.has(&item.path, item.is_dir) {
                 continue;
             }
             match entry(folder, &item.path, item.is_dir) {
@@ -867,6 +909,7 @@ impl Backend for LocalBackend {
 
     fn open_terminal(&self, terminal: &NewTerminal) -> Result<OpenedTerminal> {
         let shell = self.shell("open terminal")?;
+        let chosen = self.configuration();
         let task = terminal.task.as_deref();
         // A login shell makes its own.
         if task.is_some() {
@@ -880,7 +923,7 @@ impl Backend for LocalBackend {
                     proxy.a_use(),
                     line,
                     proxy.terminals(),
-                    shell.profile(terminal),
+                    shell.profile(terminal, &chosen.settings.terminal),
                     task,
                     terminal.size,
                 )),

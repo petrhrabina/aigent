@@ -8,11 +8,14 @@ use gpui_kit::component::{
     ActiveTheme, Icon, IconName, RopeExt, Sizable,
     button::Button,
     h_flex,
-    input::{Editor, EditorState, InputEditsEvent, Position, ToggleComments},
+    input::{
+        Editor, EditorState, InputEditsEvent, Position, TabSize, ToggleComments,
+    },
     v_flex,
 };
 use gpui_kit::*;
 use language::Language;
+use settings::EditorSettings;
 use ui::{failed, loading};
 
 pub struct FileView {
@@ -30,6 +33,8 @@ pub struct FileView {
 struct Shown {
     document: Entity<Document>,
     editor: Entity<EditorState>,
+    /// What it was set by.
+    settings: EditorSettings,
     /// The cursor, so that the status bar shows it as it is, and the edits.
     _watches: [Subscription; 2],
 }
@@ -103,18 +108,25 @@ impl FileView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self
-            .shown
-            .as_ref()
-            .is_some_and(|it| it.document == *document)
+        let settings = self.state.read(cx).settings.editor.clone();
+        if let Some(shown) = &mut self.shown
+            && shown.document == *document
         {
+            if shown.settings != settings {
+                shown.settings = settings;
+                shown.editor.update(cx, |editor, cx| {
+                    set(editor, &shown.settings, window, cx);
+                });
+            }
             return;
         }
         let editor = document.update(cx, |document, cx| {
             document.editor(window, cx, |editor| {
-                editor.line_number(true).folding(true).soft_wrap(false)
+                editor.folding(true).soft_wrap(settings.wrap)
             })
         });
+        // It can have been made under other settings.
+        editor.update(cx, |editor, cx| set(editor, &settings, window, cx));
         let had_focus = self
             .shown
             .as_ref()
@@ -129,6 +141,7 @@ impl FileView {
                 cx.subscribe_in(&editor, window, Self::edited),
             ],
             editor,
+            settings,
         });
     }
 
@@ -310,6 +323,37 @@ impl Shown {
     }
 }
 
+/// Gives the editor what the user has set. The font and the height of the lines are of the element.
+fn set(
+    editor: &mut EditorState,
+    settings: &EditorSettings,
+    window: &mut Window,
+    cx: &mut Context<EditorState>,
+) {
+    editor.set_line_number(settings.line_numbers, window, cx);
+    // One that was not drawn yet has it from its beginning, and does not know its width.
+    if editor.line_height().is_some() {
+        editor.set_soft_wrap(settings.wrap, window, cx);
+    }
+    editor.set_show_whitespaces(settings.show_whitespace, window, cx);
+    editor.set_indent_guides(settings.indent_guides, window, cx);
+    editor.set_auto_close(settings.close_brackets, window, cx);
+    // Without a number the kit lets the end of the text be in the middle.
+    let rows = (!settings.scroll_beyond_last_line).then_some(0);
+    editor.set_scroll_beyond_last_line(rows, window, cx);
+    let hard_tabs = editor.indent_tab_size().hard_tabs;
+    if hard_tabs {
+        let tab_size = settings.tab_width;
+        editor.set_tab_size(
+            TabSize {
+                tab_size,
+                hard_tabs,
+            },
+            cx,
+        );
+    }
+}
+
 /// What is above the text: what is wrong, and the buttons for what can be done.
 struct Bar {
     icon: IconName,
@@ -473,7 +517,10 @@ impl Render for FileView {
             .p_0()
             .h(relative(1.))
             .font_family(cx.theme().mono_font_family.clone())
-            .text_size(cx.theme().mono_font_size);
+            .text_size(cx.theme().mono_font_size)
+            .line_height(relative(
+                self.state.read(cx).settings.editor.line_height as f32,
+            ));
         let bar = Bar::of(&file.state).map(|bar| bar.render(&self.state, cx));
         v_flex()
             .size_full()

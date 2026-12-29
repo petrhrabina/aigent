@@ -6,6 +6,7 @@ use std::sync::Arc;
 use futures::channel::mpsc::UnboundedReceiver;
 use language::{Grammar, Language};
 use serde_json::Value;
+use settings::Configuration;
 
 use crate::{
     BackendError, BackendEvent, BrickInfo, ChatOption, ContextPage, Decision,
@@ -103,8 +104,15 @@ pub enum Feature {
     /// Language servers: what is wrong in the code, and what they know of it.
     LanguageServers,
     Terminals,
-    /// The settings, the themes and the extensions. They have no call yet.
+    /// The settings and the keys of the user.
     Settings,
+}
+
+/// A file in which the user writes by hand what the window is like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConfigurationFile {
+    Settings,
+    Keys,
 }
 
 /// The methods can take long, so they are called in the background.
@@ -135,6 +143,21 @@ pub trait Backend: Send + Sync {
     /// What the window keeps under `key` between two runs, its shape is up to the window.
     fn ui_state(&self, key: &str) -> Result<Option<Value>>;
     fn set_ui_state(&self, key: &str, value: &Value) -> Result<()>;
+
+    /// The settings and the keys as their files were read the last time, with what is wrong in them.
+    /// [`BackendEvent::ConfigurationChanged`] says that they are others. It does not wait.
+    fn configuration(&self) -> Arc<Configuration> {
+        Arc::default()
+    }
+    /// Writes one setting to its file, `None` takes it out so that the default one holds. The rest of
+    /// the file stays as it is, and one that is broken is not written at all.
+    fn set_setting(&self, _key: &str, _value: Option<&Value>) -> Result<()> {
+        Err(BackendError::not_offered("change a setting"))
+    }
+    /// The full path of the file. One that is not there is made, with how to write it.
+    fn configuration_file(&self, _file: ConfigurationFile) -> Result<PathBuf> {
+        Err(BackendError::not_offered("file of settings"))
+    }
 
     fn profiles(&self) -> Result<Listing<Profile>>;
 

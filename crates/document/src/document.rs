@@ -13,6 +13,7 @@
 //! How the text and the file on the disk stay together is in `disk`, what the kit has to know about
 //! the language in `languages`. What the language servers answer the editor is in `servers`. The marks of what the last commit does not have are in `changes`.
 
+mod autosave;
 mod changes;
 mod comments;
 mod completions;
@@ -39,6 +40,7 @@ use gpui_kit::component::{Rope, RopeExt, Theme};
 use gpui_kit::*;
 use language::{Indent, Language};
 
+use autosave::Autosave;
 use changes::Changes;
 use disk::Disk;
 use edits::Span;
@@ -46,6 +48,7 @@ use history::{History, NotKnown};
 use marks::Marks;
 use servers::Servers;
 
+pub use autosave::SaveDue;
 pub use disk::{NotSaved, Trouble};
 pub use edits::LineEnding;
 pub use languages::{add_grammars, has_grammar};
@@ -77,6 +80,7 @@ pub struct Document {
     changes: Changes,
     servers: Servers,
     formats_on_save: bool,
+    autosave: Autosave,
     /// The text before the first edit that was made without an editor. The editor begins with it, so
     /// that the edit can be undone there.
     begins_with: Option<Rope>,
@@ -137,6 +141,7 @@ impl Document {
             changes: Changes::default(),
             servers: Servers::default(),
             formats_on_save: false,
+            autosave: Autosave::default(),
             begins_with: None,
             editor: None,
             watches: Vec::new(),
@@ -313,6 +318,7 @@ impl Document {
         };
         self.after_telling(told, cx);
         self.text_changed(cx);
+        self.save_later(cx);
         self.look_at_changes_soon(cx);
         true
     }

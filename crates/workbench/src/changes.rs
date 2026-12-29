@@ -10,6 +10,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 use crate::Workbench;
+use crate::actions::Command;
 
 actions!(
     aigent,
@@ -22,8 +23,6 @@ actions!(
         ShowAllChanges,
     ]
 );
-
-type Command = (&'static str, IconName, Box<dyn Action>);
 
 /// Those of the palette, by their names there.
 pub(crate) fn commands() -> [Command; 4] {
@@ -64,15 +63,6 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState) -> Option<bool> 
         state.offers(domain::Feature::Changes)
             && git.is_some_and(|git| !git.changes.is_empty())
     })
-}
-
-pub(crate) fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("alt-f5", NextChange, None),
-        KeyBinding::new("alt-shift-f5", PreviousChange, None),
-        KeyBinding::new("f7", NextChange, None),
-        KeyBinding::new("shift-f7", PreviousChange, None),
-    ]);
 }
 
 impl Workbench {

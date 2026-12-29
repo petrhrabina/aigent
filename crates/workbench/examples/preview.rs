@@ -30,7 +30,7 @@ use stand_in::StandIn;
 use store::{Owner, Record, Store};
 use terminal_view::{SplitTerminalDown, SplitTerminalRight};
 use workbench::Workbench;
-use workbench::actions::{OpenCommands, OpenPalette, OpenThreads};
+use workbench::actions::{OpenCommands, OpenPalette, OpenThemes, OpenThreads};
 
 type Prepare = fn(&mut AppState, &mut Context<AppState>);
 
@@ -84,6 +84,24 @@ const PAGES: &[(&str, usize, Prepare)] = &[
     }),
     ("thread-new", 0, |state, cx| state.create_thread(cx)),
     ("pages", 0, |state, cx| state.open_panel(Panel::Pages, cx)),
+    ("settings", 0, |state, cx| state.open_settings(cx)),
+    // The colours of the editor, of a diff and of a terminal are those of the theme too.
+    ("light-settings", 0, |state, cx| {
+        state.set_setting("window.theme", Some(json!("light")), cx);
+        state.open_settings(cx);
+    }),
+    ("light-file", 0, |state, cx| {
+        state.set_setting("window.theme", Some(json!("light")), cx);
+        open_thread(state, ThreadStatus::Idle, cx);
+        state.open_panel(Panel::FileExplorer, cx);
+        state.open_file("crates/mermaid/src/theme.rs".into(), cx);
+    }),
+    ("light-changes", 0, |state, cx| {
+        state.set_setting("window.theme", Some(json!("light")), cx);
+        state.open_panel(Panel::Changes, cx);
+        state.open_all_diffs(cx);
+    }),
+    ("palette-themes", 0, |_, _| {}),
     ("workflows", 0, |state, cx| {
         state.open_panel(Panel::Workflows, cx);
         state.open_workflow(WorkflowId::new("review"), cx);
@@ -795,6 +813,7 @@ fn palette_of(name: &str) -> Option<Box<dyn Action>> {
         }
         "palette-commands" | "real-palette-commands" => Some(Box::new(OpenCommands)),
         "palette-threads" => Some(Box::new(OpenThreads)),
+        "palette-themes" => Some(Box::new(OpenThemes)),
         _ => None,
     }
 }
@@ -899,7 +918,7 @@ fn main() {
     );
     cx.update(|cx| {
         init(cx);
-        ui::apply_theme(cx);
+        ui::init(cx);
         workbench::init(cx);
         cx.set_reduce_motion(true);
     });

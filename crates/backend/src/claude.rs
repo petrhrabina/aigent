@@ -15,6 +15,8 @@ use domain::{BackendError, Profile, ProfileId};
 use futures::executor::block_on;
 use parking_lot::Mutex;
 
+use crate::configuration::Configured;
+
 /// The variable of Claude Code with the folder of its settings and conversations.
 const CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
 
@@ -93,14 +95,20 @@ fn is_too_old(reason: &str) -> bool {
 
 pub(crate) struct Account {
     pub settings: ClaudeSettings,
+    /// Where the user can have chosen the program.
+    configured: Option<Arc<Configured>>,
     /// One for all threads. The number tells it from the one that was here before it.
     running: Mutex<(u64, Option<Claude>)>,
 }
 
 impl Account {
-    pub fn new(settings: ClaudeSettings) -> Self {
+    pub fn new(
+        settings: ClaudeSettings,
+        configured: Option<Arc<Configured>>,
+    ) -> Self {
         Self {
             settings,
+            configured,
             running: Mutex::new((0, None)),
         }
     }
@@ -178,7 +186,7 @@ impl Account {
             return Ok((*number, claude.clone()));
         }
         let settings = Settings {
-            claude_code: self.settings.program.clone(),
+            claude_code: self.program(),
             env: self.settings.env.clone(),
         };
         let claude = within(START, Claude::start(settings))?;
@@ -186,6 +194,16 @@ impl Account {
         *running = (number, Some(claude.clone()));
         tracing::info!(number, "Claude starts");
         Ok((number, claude))
+    }
+
+    /// The program to start, `None` is the one that is found.
+    fn program(&self) -> Option<PathBuf> {
+        let configured = self.configured.as_ref().map(|it| it.now());
+        let chosen = configured
+            .as_ref()
+            .map(|it| it.settings.claude.program.trim());
+        let chosen = chosen.filter(|it| !it.is_empty()).map(PathBuf::from);
+        chosen.or_else(|| self.settings.program.clone())
     }
 
     fn forget(&self, number: u64) {
@@ -269,11 +287,14 @@ mod tests {
     #[test]
     fn nothing_starts_before_the_environment_is_known() {
         let environment = Arc::new(OnceLock::new());
-        let account = Arc::new(Account::new(ClaudeSettings {
-            env: vec![(CONFIG_DIR.into(), "/somewhere/claude".into())],
-            environment: environment.clone(),
-            ..ClaudeSettings::default()
-        }));
+        let account = Arc::new(Account::new(
+            ClaudeSettings {
+                env: vec![(CONFIG_DIR.into(), "/somewhere/claude".into())],
+                environment: environment.clone(),
+                ..ClaudeSettings::default()
+            },
+            None,
+        ));
         let (sender, told) = bounded(1);
         thread::spawn(move || sender.send(account.profile().name).unwrap());
         assert!(told.recv_timeout(Duration::from_millis(100)).is_err());

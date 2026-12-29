@@ -347,6 +347,11 @@ impl AppState {
         // Where the shells are is not known any more after their end.
         self.keep_layout(cx);
         saves.push(self.save_layout(cx));
+        let settings = self.writing_settings(cx);
+        saves.push(cx.background_spawn(async move {
+            // The window is gone, `observe` has written it down.
+            settings.await;
+        }));
         saves.extend(self.end_terminals(cx));
         cx.background_spawn(async move {
             join_all(saves).await;

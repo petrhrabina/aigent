@@ -61,7 +61,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     );
     cx.update(|cx| {
         init(cx);
-        ui::apply_theme(cx);
+        ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let view = cx.update(|cx| cx.new(|_| PageView::default()));

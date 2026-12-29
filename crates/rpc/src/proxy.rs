@@ -108,6 +108,8 @@ pub enum ProxyRequest {
         case_sensitive: bool,
         whole_word: bool,
         is_regex: bool,
+        /// As in [`Self::GetFiles`].
+        left_out: Vec<String>,
     },
     CompletionResolve {
         plugin_id: PluginId,
@@ -249,7 +251,10 @@ pub enum ProxyRequest {
     },
     GetOpenFilesContent {},
     /// The files of the workspace, without those that git ignores.
-    GetFiles {},
+    GetFiles {
+        /// The patterns, as in `.gitignore`, of what is not there either.
+        left_out: Vec<String>,
+    },
     ReadDir {
         path: PathRequest,
     },

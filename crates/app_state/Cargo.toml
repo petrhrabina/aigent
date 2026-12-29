@@ -23,6 +23,7 @@ diagnostics = { workspace = true }
 document    = { workspace = true }
 domain      = { workspace = true }
 language    = { workspace = true }
+settings    = { workspace = true }
 terminal    = { workspace = true }
 text_util   = { workspace = true }
 

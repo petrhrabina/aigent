@@ -112,6 +112,7 @@ impl Workbench {
             View::Page { .. } => self.page.draw(&self.state, cx),
             View::Workflow(_) => self.workflow.clone().into_any_element(),
             View::Problems => self.problems.clone().into_any_element(),
+            View::Settings => self.settings.clone().into_any_element(),
         };
         div()
             .id("page-tab")
@@ -297,5 +298,6 @@ fn page_icon(view: &View) -> IconName {
         View::Page { .. } => IconName::BookOpen,
         View::Workflow(_) => IconName::Workflow,
         View::Problems => IconName::TriangleAlert,
+        View::Settings => IconName::Settings,
     }
 }

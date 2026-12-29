@@ -20,7 +20,8 @@ mod workflow;
 mod workspace;
 
 pub use backend::{
-    Backend, Feature, Listing, NewProject, NewRun, NewThread, NewWorktree,
+    Backend, ConfigurationFile, Feature, Listing, NewProject, NewRun, NewThread,
+    NewWorktree,
 };
 pub use chat::{
     Chat, ChatOption, ChatOptions, Choice, ClaudeState, ContextUse, Decision, Grant,

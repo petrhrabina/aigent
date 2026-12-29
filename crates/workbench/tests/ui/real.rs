@@ -12,10 +12,10 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use backend::LocalBackend;
+use backend::{ConfigurationFiles, LocalBackend};
 use diagnostics::capture_all_threads;
 use document::Trouble;
-use domain::ErrorKind;
+use domain::{ConfigurationFile, ErrorKind};
 use gpui_kit::test::TestAppContextExt as _;
 use store::Store;
 
@@ -667,13 +667,13 @@ async fn only_what_is_offered_is_shown_and_other_keys_do_nothing(
             "Search in Files",
             "Show Changes",
             "Show Problems",
-            "Toggle Format on Save",
             "Toggle Sidebar",
             "Go to Workspace",
             "Add Workspace",
             "Rename Workspace",
             "Remove Workspace from the List",
             "Go to File",
+            "Show Palette Modes",
         ]
     );
 
@@ -896,5 +896,62 @@ async fn a_window_over_a_real_folder_is_not_drawn_at_rest(cx: &mut TestAppContex
     test.expect_rest(cx);
     std::thread::sleep(Duration::from_secs(1));
     test.expect_rest(cx);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn the_files_of_settings_and_keys_are_followed_on_the_disk(
+    cx: &mut TestAppContext,
+) {
+    let disk = Disk::new();
+    let cwd = disk.folder("app", &["a.txt", "b.log"]);
+    let files = ConfigurationFiles {
+        settings: paths::Directory::settings_path().unwrap(),
+        keys: paths::Directory::keymap_path().unwrap(),
+    };
+    let (settings, keys) = (files.settings.clone(), files.keys.clone());
+    fs::write(&settings, "[editor]\ntab-width = 8\n").unwrap();
+    let backend = LocalBackend::new(open_store()).with_configuration(files);
+    backend.add_workspace(&cwd).unwrap();
+    let test = open_again(capture_all_threads("real-settings"), backend, cx);
+    let read = |test: &Test<LocalBackend>, cx: &TestAppContext| {
+        test.read(cx, |it| it.settings.clone())
+    };
+    assert_eq!(read(&test, cx).editor.tab_width, 8);
+
+    // The file opens in the editor, and its save is a change as from any other program.
+    test.act(cx, |it, cx| {
+        it.open_configuration_file(ConfigurationFile::Settings, cx);
+    });
+    test.wait_for(cx, |_, it| {
+        it.active_file()
+            .is_some_and(|it| it.document.ready().is_some())
+    })
+    .await;
+    test.write("[files]\nleft-out = [\"*.log\"]\n", cx);
+    test.press("cmd-s", cx);
+    test.wait_for(cx, |_, it| it.settings.files.left_out == ["*.log"])
+        .await;
+    test.act(cx, |it, cx| it.find_files("b".into(), cx));
+    test.wait_for(cx, |_, it| {
+        let found = it.found_files.ready();
+        found.is_some_and(|it| it.is_empty())
+    })
+    .await;
+
+    fs::write(
+        &keys,
+        "[[keys]]\nkey = \"cmd-e\"\naction = \"aigent::ToggleSidebar\"\n",
+    )
+    .unwrap();
+    test.wait_for(cx, |_, it| it.configuration.keys.len() == 1)
+        .await;
+    test.press("cmd-e", cx);
+    assert!(test.read(cx, |it| it.is_sidebar_collapsed));
+    assert!(
+        fs::read_to_string(&settings)
+            .unwrap()
+            .contains("tab-width = 8")
+    );
     test.capture.expect_errors(&[]);
 }

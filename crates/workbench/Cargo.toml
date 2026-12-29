@@ -26,6 +26,8 @@ overview      = { workspace = true }
 page_view     = { workspace = true }
 problems_view = { workspace = true }
 project_view  = { workspace = true }
+settings      = { workspace = true }
+settings_view = { workspace = true }
 sidebar       = { workspace = true }
 terminal_view = { workspace = true }
 thread_view   = { workspace = true }

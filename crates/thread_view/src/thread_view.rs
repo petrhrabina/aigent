@@ -30,11 +30,6 @@ use ui::{Field, failed, loading, message, open_form};
 use request::{AllowRequest, AllowRequestAlways, CONTEXT, DenyRequest, RequestView};
 use transcript::Transcript;
 
-/// The keys of a request. Is called once, before the first window.
-pub fn init(cx: &mut App) {
-    request::init(cx);
-}
-
 pub struct ThreadView {
     state: Entity<AppState>,
     input: Entity<TextareaState>,

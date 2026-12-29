@@ -51,6 +51,11 @@ impl Directory {
         Ok(made(home()?)?.join("settings.toml"))
     }
 
+    /// The keys of the person, a file that may not be there. Its folder is.
+    pub fn keymap_path() -> io::Result<PathBuf> {
+        Ok(made(home()?)?.join("keymap.toml"))
+    }
+
     /// The database, a file that may not be there. Its folder is.
     pub fn database_path() -> io::Result<PathBuf> {
         Ok(made(home()?)?.join("aigent.db"))
@@ -89,6 +94,11 @@ impl Directory {
 
     pub fn grammars_directory() -> io::Result<PathBuf> {
         made(home()?.join("grammars"))
+    }
+
+    /// The themes of the person, `*.json` in the format of gpui-kit.
+    pub fn themes_directory() -> io::Result<PathBuf> {
+        made(home()?.join("themes"))
     }
 
     /// Where a test finds what was thrown away. `None` is the trash of the system, which no test may
@@ -182,6 +192,7 @@ mod tests {
             Directory::settings_path().unwrap(),
             home.join("settings.toml")
         );
+        assert_eq!(Directory::keymap_path().unwrap(), home.join("keymap.toml"));
         assert_eq!(Directory::database_path().unwrap(), home.join("aigent.db"));
         for (name, dir) in [
             ("pages", Directory::pages_directory()),
@@ -190,6 +201,7 @@ mod tests {
             ("logs", Directory::logs_directory()),
             ("plugins", Directory::plugins_directory()),
             ("grammars", Directory::grammars_directory()),
+            ("themes", Directory::themes_directory()),
         ] {
             let dir = dir.unwrap();
             assert_eq!(dir, home.join(name));

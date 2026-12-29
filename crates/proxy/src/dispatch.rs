@@ -464,6 +464,7 @@ impl ProxyHandler for Dispatcher {
                 case_sensitive,
                 whole_word,
                 is_regex,
+                left_out,
             } => {
                 let is_over = self.searches.start(search);
                 let query = Query {
@@ -471,6 +472,7 @@ impl ProxyHandler for Dispatcher {
                     case_sensitive,
                     whole_word,
                     is_regex,
+                    left_out,
                 };
                 // What is written in the app and not saved yet is found too.
                 let open: HashMap<_, _> = self
@@ -898,12 +900,13 @@ impl ProxyHandler for Dispatcher {
                     },
                 );
             }
-            GetFiles {} => {
+            GetFiles { left_out } => {
                 let workspace = self.workspace.clone();
                 let proxy_rpc = self.proxy_rpc.clone();
                 thread::spawn(move || {
+                    let folder = workspace.iter();
                     let items =
-                        workspace.iter().flat_map(|it| search::files(it)).collect();
+                        folder.flat_map(|it| search::files(it, &left_out)).collect();
                     let result = Ok(ProxyResponse::GetFilesResponse { items });
                     proxy_rpc.handle_response(id, result);
                 });
@@ -2907,6 +2910,7 @@ mod tests {
             case_sensitive: true,
             whole_word: false,
             is_regex: false,
+            left_out: vec![".git".to_string()],
         }
     }
 

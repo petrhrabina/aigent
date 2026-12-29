@@ -7,6 +7,8 @@ mod keys;
 mod panels;
 mod screen;
 
+use std::sync::Arc;
+
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::selection::SelectionType;
 use app_state::AppState;
@@ -20,6 +22,7 @@ use gpui_kit::component::dock::{
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 use serde_json::json;
+use settings::Settings;
 use terminal::{Phase, Terminal, TerminalEvent};
 
 use keys::{keys_for, scroll_for, wheel_keys};
@@ -54,37 +57,6 @@ const PANEL: &str = "terminal";
 /// A longer title is cut.
 const TITLE_WIDTH: Pixels = px(200.);
 
-/// Registers the keys. Is called once at the start.
-pub fn init(cx: &mut App) {
-    const TERMINAL: Option<&str> = Some(CONTEXT);
-    cx.bind_keys([
-        KeyBinding::new("ctrl-shift-`", NewTerminal, None),
-        KeyBinding::new("cmd-t", NewTerminal, TERMINAL),
-        KeyBinding::new("cmd-d", SplitTerminalRight, TERMINAL),
-        KeyBinding::new("cmd-shift-d", SplitTerminalDown, TERMINAL),
-        KeyBinding::new("cmd-w", CloseTerminal, TERMINAL),
-        KeyBinding::new("cmd-shift-]", NextTerminal, TERMINAL),
-        KeyBinding::new("cmd-shift-[", PreviousTerminal, TERMINAL),
-        KeyBinding::new("ctrl-tab", NextTerminal, TERMINAL),
-        KeyBinding::new("ctrl-shift-tab", PreviousTerminal, TERMINAL),
-        KeyBinding::new("cmd-c", Copy, TERMINAL),
-        KeyBinding::new("cmd-v", Paste, TERMINAL),
-    ]);
-    // These do something elsewhere in the window, here they belong to the program.
-    let given_up = [
-        "tab",
-        "shift-tab",
-        "ctrl--",
-        "ctrl-shift--",
-        "ctrl-g",
-        "f7",
-        "shift-f7",
-        "alt-f5",
-        "alt-shift-f5",
-    ];
-    cx.bind_keys(given_up.map(|key| KeyBinding::new(key, NoAction, TERMINAL)));
-}
-
 pub struct TerminalView {
     state: Entity<AppState>,
     id: TerminalId,
@@ -101,6 +73,10 @@ pub struct TerminalView {
 }
 
 impl TerminalView {
+    pub(crate) fn settings(&self, cx: &App) -> Arc<Settings> {
+        self.state.read(cx).settings.clone()
+    }
+
     fn new(
         state: Entity<AppState>,
         id: TerminalId,

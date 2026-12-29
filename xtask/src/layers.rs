@@ -7,14 +7,14 @@ use crate::workspace::Workspace;
 
 /// Each workspace crate's layer, by package name. A new crate gets a line here.
 ///
-/// - 0, backend: what the proxy is built from, and Claude (`sidecar/crate`). No UI.
+/// - 0, backend: what the proxy is built from, Claude (`sidecar/crate`), the settings as data. No UI.
 /// - 1, foundation: plain data and text helpers the UI crates share, the model of the window with
 ///   the trait of its backend, the journal. No GPUI.
-/// - 2, base UI: the state of the window, small shared widgets, the settings.
+/// - 2, base UI: the state of the window, small shared widgets.
 /// - 3, domain: one part of the window each, with its views.
 /// - 4, shell: the window, which puts the parts together.
 /// - 5, app: the start-up and the binary.
-const LAYERS: [(&str, u8); 41] = [
+const LAYERS: [(&str, u8); 42] = [
     ("buffer", 0),
     ("claude-agent", 0),
     ("encoding", 0),
@@ -28,6 +28,7 @@ const LAYERS: [(&str, u8); 41] = [
     ("pty", 0),
     ("release_channel", 0),
     ("rpc", 0),
+    ("settings", 0),
     ("app_types", 1),
     ("backend", 1),
     ("diagnostics", 1),
@@ -41,7 +42,6 @@ const LAYERS: [(&str, u8); 41] = [
     ("workflow", 1),
     ("app_state", 2),
     ("document", 2),
-    ("settings", 2),
     ("ui", 2),
     ("diff_view", 3),
     ("file_view", 3),
@@ -49,6 +49,7 @@ const LAYERS: [(&str, u8); 41] = [
     ("page_view", 3),
     ("problems_view", 3),
     ("project_view", 3),
+    ("settings_view", 3),
     ("sidebar", 3),
     ("terminal", 2),
     ("terminal_view", 3),

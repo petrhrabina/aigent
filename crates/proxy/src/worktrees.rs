@@ -19,10 +19,13 @@ use rpc::RpcError;
 use crate::dispatch::{git_error, without_links};
 use crate::git::WorkspaceRepository;
 use crate::git_write::{git, keep_in_trash, refused};
-use crate::search::LEFT_OUT;
 
 /// More commits are not looked for, so many are not read one by one anyway.
 const COMMITS: usize = 1000;
+
+/// What nobody misses, and version control of another kind, which is not to be asked about.
+const OF_SYSTEMS: [&str; 6] =
+    [".git", ".svn", ".hg", "CVS", ".DS_Store", "Thumbs.db"];
 
 /// A worktree as git has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -358,7 +361,7 @@ fn files_of(path: &Path, loss: &mut Loss) -> Result<()> {
         let name = String::from_utf8_lossy(entry.path_bytes()).into_owned();
         let last = name.rsplit('/').find(|part| !part.is_empty());
         if entry.status() == Status::IGNORED {
-            if !last.is_some_and(|name| LEFT_OUT.contains(&name)) {
+            if !last.is_some_and(|name| OF_SYSTEMS.contains(&name)) {
                 loss.ignored.push(name);
             }
             continue;

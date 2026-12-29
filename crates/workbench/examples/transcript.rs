@@ -113,7 +113,7 @@ fn open() -> Bench {
     );
     cx.update(|cx| {
         init(cx);
-        ui::apply_theme(cx);
+        ui::init(cx);
         workbench::init(cx);
         cx.set_reduce_motion(true);
     });

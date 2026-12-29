@@ -34,6 +34,7 @@ use store::{Store, ThreadMeta, WorktreeRow};
 use uuid::Uuid;
 
 use crate::claude::{Account, ClaudeSettings, Fault, within};
+use crate::configuration::Configured;
 use crate::keeper;
 use crate::page_tools::{self, Reader};
 use crate::pages::Pages;
@@ -78,13 +79,14 @@ impl Threads {
     /// Starts nothing of Claude yet.
     pub fn new(
         settings: ClaudeSettings,
+        configured: Option<Arc<Configured>>,
         store: Store,
         events: EventSender,
         pages: Arc<OnceLock<Arc<Pages>>>,
     ) -> Result<Self> {
         let (keeper, woken) = crossbeam_channel::unbounded();
         let shared = Arc::new_cyclic(|this| Shared {
-            account: Account::new(settings),
+            account: Account::new(settings, configured),
             choices: Mutex::new(Choices::load(&store)),
             store,
             events,

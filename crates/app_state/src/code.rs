@@ -179,6 +179,17 @@ impl AppState {
         self.show_tab(index, None, cx);
     }
 
+    /// To the next tab or the one before. After the last one is the page, which is the first.
+    pub fn step_tab(&mut self, is_next: bool, cx: &mut Context<Self>) {
+        let count = self.data.tabs.len() + 1;
+        let now = self.data.tab.map_or(0, |tab| tab + 1);
+        let step = if is_next { 1 } else { count - 1 };
+        match ((now + step) % count).checked_sub(1) {
+            Some(file) => self.select_tab(file, cx),
+            None => self.select_page_tab(cx),
+        }
+    }
+
     fn show_tab(
         &mut self,
         index: usize,
@@ -344,7 +355,7 @@ impl AppState {
                 self.show_workflow(workflow);
                 self.changed(cx);
             }
-            View::Overview | View::Project | View::Problems => {}
+            View::Overview | View::Project | View::Problems | View::Settings => {}
         }
     }
 }

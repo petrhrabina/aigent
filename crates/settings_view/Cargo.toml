@@ -1,0 +1,23 @@
+[package]
+name         = "settings_view"
+description  = "The settings in the window, drawn from their table"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "settings_view"
+path = "src/settings_view.rs"
+
+[dependencies]
+gpui-kit   = { workspace = true }
+serde_json = { workspace = true }
+tracing    = { workspace = true }
+
+app_state = { workspace = true }
+domain    = { workspace = true }
+settings  = { workspace = true }
+ui        = { workspace = true }

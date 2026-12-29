@@ -1,0 +1,406 @@
+//! The table of the settings: what they are called, what they do and what they can be. The window of
+//! settings is drawn from it and the values of a file are checked by it.
+
+use serde_json::{Value, json};
+
+use crate::model::DEFAULTS;
+
+/// One setting.
+#[derive(Debug, PartialEq)]
+pub struct Setting {
+    /// The section and the name in it, `editor.font-size`.
+    pub key: &'static str,
+    pub title: &'static str,
+    pub about: &'static str,
+    pub kind: Kind,
+}
+
+/// What the value can be.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    Switch,
+    Number {
+        min: f64,
+        max: f64,
+        step: f64,
+    },
+    /// A number without a fraction.
+    Whole {
+        min: f64,
+        max: f64,
+        step: f64,
+    },
+    Text,
+    /// The family of a font.
+    Font,
+    /// The name of a theme, a dark or a light one.
+    Theme {
+        is_dark: bool,
+    },
+    /// One of these, each with its label.
+    Choice(&'static [(&'static str, &'static str)]),
+    /// Texts.
+    List,
+}
+
+const fn setting(
+    key: &'static str,
+    title: &'static str,
+    about: &'static str,
+    kind: Kind,
+) -> Setting {
+    Setting {
+        key,
+        title,
+        about,
+        kind,
+    }
+}
+
+const FONT_SIZE: Kind = Kind::Number {
+    min: 6.,
+    max: 72.,
+    step: 1.,
+};
+
+/// All of them in the order of the window.
+pub const SETTINGS: [Setting; 25] = [
+    setting(
+        "window.theme",
+        "Theme",
+        "The dark one, the light one, or by the system.",
+        Kind::Choice(&[
+            ("dark", "Dark"),
+            ("light", "Light"),
+            ("system", "As the system"),
+        ]),
+    ),
+    setting(
+        "window.dark-theme",
+        "Dark theme",
+        "Your own ones are in ~/.aigent/themes.",
+        Kind::Theme { is_dark: true },
+    ),
+    setting(
+        "window.light-theme",
+        "Light theme",
+        "Your own ones are in ~/.aigent/themes.",
+        Kind::Theme { is_dark: false },
+    ),
+    setting(
+        "window.font-family",
+        "Font",
+        "Of all but code. Empty is that of the system.",
+        Kind::Font,
+    ),
+    setting(
+        "window.font-size",
+        "Font size",
+        "The other sizes in the window go with it.",
+        Kind::Number {
+            min: 8.,
+            max: 32.,
+            step: 1.,
+        },
+    ),
+    setting(
+        "window.zoom",
+        "Zoom",
+        "How many times larger all the letters are, those of code too.",
+        Kind::Number {
+            min: 0.5,
+            max: 3.,
+            step: 0.1,
+        },
+    ),
+    setting(
+        "editor.font-family",
+        "Font",
+        "Of code in the whole window.",
+        Kind::Font,
+    ),
+    setting(
+        "editor.font-size",
+        "Font size",
+        "Of code in the whole window.",
+        FONT_SIZE,
+    ),
+    setting(
+        "editor.line-height",
+        "Line height",
+        "Times the size of the font.",
+        Kind::Number {
+            min: 1.,
+            max: 3.,
+            step: 0.1,
+        },
+    ),
+    setting(
+        "editor.tab-width",
+        "Tab width",
+        "Of the character of a tab. What the key Tab writes is seen from the file.",
+        Kind::Whole {
+            min: 1.,
+            max: 16.,
+            step: 1.,
+        },
+    ),
+    setting(
+        "editor.wrap",
+        "Wrap long lines",
+        "They go on below in place of beyond the edge.",
+        Kind::Switch,
+    ),
+    setting(
+        "editor.show-whitespace",
+        "Show whitespace",
+        "Marks in the place of spaces and tabs.",
+        Kind::Switch,
+    ),
+    setting(
+        "editor.indent-guides",
+        "Indent guides",
+        "Lines that join what is indented the same.",
+        Kind::Switch,
+    ),
+    setting(
+        "editor.line-numbers",
+        "Line numbers",
+        "Next to the text.",
+        Kind::Switch,
+    ),
+    setting(
+        "editor.scroll-beyond-last-line",
+        "Scroll beyond the last line",
+        "The end of a file can be in the middle of the window.",
+        Kind::Switch,
+    ),
+    setting(
+        "editor.close-brackets",
+        "Close brackets",
+        "A bracket or a quote is written with its other half.",
+        Kind::Switch,
+    ),
+    setting(
+        "editor.format-on-save",
+        "Format on save",
+        "By the language server, when it can do it.",
+        Kind::Switch,
+    ),
+    setting(
+        "editor.autosave-delay",
+        "Autosave after",
+        "Milliseconds after the last letter, 0 is never. It does not format, and it never writes over \
+         what another program has written.",
+        Kind::Whole {
+            min: 0.,
+            max: 600_000.,
+            step: 500.,
+        },
+    ),
+    setting(
+        "terminal.font-family",
+        "Font",
+        "Empty is that of the editor.",
+        Kind::Font,
+    ),
+    setting(
+        "terminal.font-size",
+        "Font size",
+        "0 is that of the editor.",
+        Kind::Number {
+            min: 0.,
+            max: 72.,
+            step: 1.,
+        },
+    ),
+    setting(
+        "terminal.line-height",
+        "Line height",
+        "Times the height of the font. With more than 1 the lines of frames do not join.",
+        Kind::Number {
+            min: 1.,
+            max: 2.,
+            step: 0.1,
+        },
+    ),
+    setting(
+        "terminal.shell",
+        "Shell",
+        "The program of new terminals. Empty is your login shell.",
+        Kind::Text,
+    ),
+    setting(
+        "terminal.shell-arguments",
+        "Arguments of the shell",
+        "Between spaces. They are for the shell above, your login shell has its own.",
+        Kind::List,
+    ),
+    setting(
+        "files.left-out",
+        "Left out",
+        "What the tree, the list of files and the search do not have, as in .gitignore, between spaces.",
+        Kind::List,
+    ),
+    setting(
+        "claude.program",
+        "Claude Code",
+        "The full path of the program. Empty is the one that is found. It holds from the next start of \
+         Aigent when Claude runs already.",
+        Kind::Text,
+    ),
+];
+
+impl Setting {
+    pub fn find(key: &str) -> Option<&'static Self> {
+        SETTINGS.iter().find(|it| it.key == key)
+    }
+
+    /// The section and the name in it.
+    pub(crate) fn path(&self) -> (&'static str, &'static str) {
+        self.key.split_once('.').expect("a key has its section")
+    }
+
+    /// Its value among [`Settings::values`](crate::Settings::values).
+    pub fn value<'a>(&self, values: &'a Value) -> Option<&'a Value> {
+        let (section, name) = self.path();
+        values.get(section)?.get(name)
+    }
+
+    pub(crate) fn put(&self, values: &mut Value, value: Value) {
+        let (section, name) = self.path();
+        values[section][name] = self.plain(value);
+    }
+
+    /// A whole number is one without a fraction also when it came as `4.0`.
+    pub(crate) fn plain(&self, value: Value) -> Value {
+        match (&self.kind, value.as_f64()) {
+            (Kind::Whole { .. }, Some(number)) => json!(number as u64),
+            _ => value,
+        }
+    }
+
+    pub fn default_value(&self) -> Value {
+        let value = self.value(&DEFAULTS.values()).cloned();
+        value.expect("each setting has its default")
+    }
+
+    /// Whether the value is the default one. `13` and `13.0` are the same.
+    pub fn is_default(&self, value: &Value) -> bool {
+        let default = self.default_value();
+        match (value.as_f64(), default.as_f64()) {
+            (Some(value), Some(default)) => value == default,
+            _ => *value == default,
+        }
+    }
+
+    /// An error says what the value has to be.
+    pub(crate) fn check(&self, value: &Value) -> Result<(), String> {
+        let (is_right, wanted) = match self.kind {
+            Kind::Switch => (value.is_boolean(), "true or false".to_string()),
+            Kind::Number { min, max, .. } => {
+                let number = value.as_f64();
+                (
+                    number.is_some_and(|it| (min..=max).contains(&it)),
+                    format!("a number from {min} to {max}"),
+                )
+            }
+            Kind::Whole { min, max, .. } => {
+                let number = value.as_f64().filter(|it| it.fract() == 0.);
+                (
+                    number.is_some_and(|it| (min..=max).contains(&it)),
+                    format!("a whole number from {min} to {max}"),
+                )
+            }
+            Kind::Text | Kind::Font | Kind::Theme { .. } => {
+                (value.is_string(), "a text in quotes".to_string())
+            }
+            Kind::Choice(choices) => {
+                let names = choices.iter().map(|(name, _)| format!("\"{name}\""));
+                let names: Vec<_> = names.collect();
+                let is_one = choices.iter().any(|(name, _)| value == name);
+                (is_one, format!("one of {}", names.join(", ")))
+            }
+            Kind::List => {
+                let items = value.as_array();
+                (
+                    items.is_some_and(|it| it.iter().all(Value::is_string)),
+                    "a list of texts".to_string(),
+                )
+            }
+        };
+        match is_right {
+            true => Ok(()),
+            false => Err(format!("{} has to be {wanted}", self.key)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    fn keys_of(values: &Value) -> BTreeSet<String> {
+        let sections = values.as_object().unwrap().iter();
+        let keys = sections.flat_map(|(section, settings)| {
+            let names = settings.as_object().unwrap().keys();
+            names.map(move |name| format!("{section}.{name}"))
+        });
+        keys.collect()
+    }
+
+    #[test]
+    fn the_table_has_all_settings_and_their_defaults_fit() {
+        let table: BTreeSet<_> =
+            SETTINGS.iter().map(|it| it.key.to_string()).collect();
+        assert_eq!(table.len(), SETTINGS.len(), "one is there twice");
+        assert_eq!(table, keys_of(&DEFAULTS.values()));
+        for setting in &SETTINGS {
+            assert_eq!(setting.check(&setting.default_value()), Ok(()));
+            assert!(setting.is_default(&setting.default_value()));
+        }
+        // Nothing in the default file is unknown.
+        let file = include_str!("../../../defaults/settings.toml");
+        assert_eq!(keys_of(&crate::read::values(file).unwrap()), table);
+    }
+
+    /// An editor that checks the settings by the schema calls what is not in it a mistake.
+    #[test]
+    fn the_schema_has_the_same_settings() {
+        let schema = include_str!("../../../extra/schemas/settings.json");
+        let schema: Value = serde_json::from_str(schema).unwrap();
+        let sections = schema["properties"].as_object().unwrap();
+        for setting in &SETTINGS {
+            let (section, name) = setting.path();
+            let described = &sections[section]["properties"][name];
+            assert_eq!(described["description"], setting.about, "{}", setting.key);
+            let kind = match setting.kind {
+                Kind::Switch => "boolean",
+                Kind::Number { .. } => "number",
+                Kind::Whole { .. } => "integer",
+                Kind::List => "array",
+                _ => "string",
+            };
+            assert_eq!(described["type"], kind, "{}", setting.key);
+            match setting.kind {
+                Kind::Number { min, max, .. } | Kind::Whole { min, max, .. } => {
+                    let limits =
+                        ["minimum", "maximum"].map(|it| described[it].as_f64());
+                    assert_eq!(limits, [Some(min), Some(max)], "{}", setting.key);
+                }
+                Kind::Choice(choices) => {
+                    let names = choices.iter().map(|(name, _)| *name);
+                    let names = json!(names.collect::<Vec<_>>());
+                    assert_eq!(described["enum"], names, "{}", setting.key);
+                }
+                _ => {}
+            }
+        }
+        let count = sections
+            .values()
+            .map(|it| it["properties"].as_object().unwrap().len());
+        assert_eq!(count.sum::<usize>(), SETTINGS.len());
+    }
+}

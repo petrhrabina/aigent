@@ -16,6 +16,8 @@ mod projects;
 mod real;
 #[path = "ui/servers.rs"]
 mod servers;
+#[path = "ui/settings.rs"]
+mod settings;
 #[path = "../../backend/tests/support/stand_in.rs"]
 mod stand_in;
 #[path = "ui/terminals.rs"]
@@ -92,6 +94,7 @@ fn open_over<B: Backend + 'static>(
 ) -> Test<B> {
     let diagnostics = capture.diagnostics.clone();
     cx.update(gpui_kit::init);
+    cx.update(ui::init);
     cx.update(workbench::init);
     let layout = Layout::load(backend.as_ref());
     let state = cx.new(|cx| AppState::new(backend.clone(), diagnostics, layout, cx));
@@ -669,7 +672,7 @@ fn page_tab_and_file_tabs_share_the_center(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn menu_of_the_title_bar_is_only_prepared(cx: &mut TestAppContext) {
+fn menu_of_the_title_bar_opens_the_settings(cx: &mut TestAppContext) {
     let test = open("ui-menu", 0, cx);
     let count = |label: &'static str, cx: &mut TestAppContext| {
         cx.update_window(test.window, |_, window, _| {
@@ -677,11 +680,13 @@ fn menu_of_the_title_bar_is_only_prepared(cx: &mut TestAppContext) {
         })
         .unwrap()
     };
-    assert_eq!(count("Extensions", cx), 0);
+    assert_eq!(count("Keymap File", cx), 0);
     test.click("app-menu", cx);
-    for label in ["Settings", "Themes", "Extensions"] {
+    for label in ["Settings", "Themes", "Keymap File"] {
         assert_eq!(count(label, cx), 1, "{label}");
     }
+    test.click_label("Settings", cx);
+    assert_eq!(test.read(cx, |it| it.view.clone()), View::Settings);
     test.capture.expect_errors(&[]);
 }
 

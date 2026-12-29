@@ -11,7 +11,9 @@ mod quit;
 use std::{env, error::Error, io, sync::Arc};
 
 use app_state::{AppState, Layout};
-use backend::{ClaudeSettings, LocalBackend, PageFolders, ShellSettings};
+use backend::{
+    ClaudeSettings, ConfigurationFiles, LocalBackend, PageFolders, ShellSettings,
+};
 use diagnostics::Diagnostics;
 use domain::{Backend, BackendError};
 use environment::Known;
@@ -32,8 +34,9 @@ pub fn run() {
     // `AllAssets` has every icon of Lucide, the basic `Assets` only those of the components.
     application().with_assets(assets::AllAssets).run(move |cx| {
         init(cx);
-        ui::apply_theme(cx);
+        ui::init(cx);
         workbench::init(cx);
+        workbench::set_version(meta::VERSION, cx);
         // There is one window, and the application ends when it is closed.
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
@@ -89,9 +92,10 @@ fn start(diagnostics: Diagnostics, environment: Known, cx: &mut App) {
 }
 
 fn open_backend(environment: Known) -> domain::Result<(Arc<dyn Backend>, Layout)> {
-    let path = Directory::database_path().map_err(|error| {
+    let no_home = |error| {
         BackendError::failed("The home folder of Aigent cannot be used", error)
-    })?;
+    };
+    let path = Directory::database_path().map_err(no_home)?;
     let grammars = Directory::grammars_directory().map_err(|error| {
         BackendError::failed("The folder for grammars cannot be made", error)
     })?;
@@ -102,13 +106,18 @@ fn open_backend(environment: Known) -> domain::Result<(Arc<dyn Backend>, Layout)
         of_projects: Directory::PROJECT_PAGES.to_string(),
         schemas: Directory::schema_directory().map_err(no_folder)?,
     };
+    let files = ConfigurationFiles {
+        settings: Directory::settings_path().map_err(no_home)?,
+        keys: Directory::keymap_path().map_err(no_home)?,
+    };
     let who = format!("{}/{}", meta::NAME, meta::VERSION);
     let grammars = Grammars::new(grammars, Release::current(who));
     let backend = LocalBackend::new(Store::open(&path)?)
         .with_grammars(grammars)
         .with_shell(ShellSettings::of_user())
         .with_environment(environment.clone())
-        .with_pages(pages)?;
+        .with_pages(pages)?
+        .with_configuration(files);
     let backend = backend.with_claude(ClaudeSettings {
         environment,
         ..ClaudeSettings::default()
@@ -123,6 +132,13 @@ fn open(
     diagnostics: Diagnostics,
     cx: &mut App,
 ) {
+    match Directory::themes_directory() {
+        Ok(folder) => ui::watch_themes(folder, cx),
+        Err(error) => tracing::error!(
+            error = &error as &dyn Error,
+            "the folder of themes cannot be made"
+        ),
+    }
     let options = workbench::window_options(layout.place.as_ref(), cx);
     let state = cx.new({
         let diagnostics = diagnostics.clone();
