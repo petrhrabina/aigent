@@ -6,7 +6,7 @@ use std::path::Path;
 use app_types::hover::{escape_markdown, hover_markdown};
 use domain::{
     Abilities, ActionSteps, BackendError, CodeAction, CodeDiagnostic, Completion,
-    Completions, CopyError, Definition, FileDiagnostics, FileEdit, FilesEdit,
+    Completions, CopyError, Definition, EditOfFile, FileDiagnostics, FilesEdit,
     Highlight, Hint, Hover, Parameter, ParameterLabel, RenameTarget, ServerItem,
     Severity, Signature, Signatures, TextChange, Utf16Position,
 };
@@ -363,7 +363,7 @@ pub(crate) fn files_edit(
             (None, None) => Vec::new(),
         };
 
-    let mut files: Vec<FileEdit> = Vec::new();
+    let mut files: Vec<EditOfFile> = Vec::new();
     for (uri, version, edits) in parts {
         let Ok(path) = uri.to_file_path() else {
             return Err(CopyError::Failed(BackendError::refused(format!(
@@ -375,7 +375,7 @@ pub(crate) fn files_edit(
         // All ranges of one file are for the same text, also when they come in two parts.
         match files.iter_mut().find(|it| it.path == path) {
             Some(file) => file.changes.extend(changes),
-            None => files.push(FileEdit {
+            None => files.push(EditOfFile {
                 path,
                 revision: version.map(number),
                 changes: changes.collect(),

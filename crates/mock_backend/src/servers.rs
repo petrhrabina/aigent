@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use domain::{
     Abilities, ActionSteps, Asked, BackendError, CodeAction, CodeDiagnostic,
-    Coloured, Completion, Completions, CopyEnded, CopyError, Definition, FileEdit,
+    Coloured, Completion, Completions, CopyEnded, CopyError, Definition, EditOfFile,
     FilesEdit, Highlight, Hint, Hover, LanguageServers, Parameter, ParameterLabel,
     RenameTarget, ServerItem, Signature, Signatures, TextChange, Utf16Position,
 };
@@ -282,7 +282,7 @@ impl LanguageServers for MockCopy {
             column: 0,
         };
         let edit = FilesEdit {
-            files: vec![FileEdit {
+            files: vec![EditOfFile {
                 path: self.key.1.clone(),
                 revision: None,
                 changes: vec![TextChange {
@@ -335,7 +335,7 @@ impl LanguageServers for MockCopy {
                     text: new_name.to_string(),
                 })
                 .collect();
-            (!changes.is_empty()).then_some(FileEdit {
+            (!changes.is_empty()).then_some(EditOfFile {
                 path,
                 revision,
                 changes,

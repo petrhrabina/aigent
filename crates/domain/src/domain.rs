@@ -40,7 +40,7 @@ pub use git::{
 };
 pub use server::{
     Abilities, ActionSteps, Asked, CodeAction, Coloured, Completion, Completions,
-    Definition, FileEdit, FilesEdit, Highlight, Hint, Hover, LanguageServers,
+    Definition, EditOfFile, FilesEdit, Highlight, Hint, Hover, LanguageServers,
     Parameter, ParameterLabel, RenameTarget, ServerItem, Signature, Signatures,
     TextChange,
 };

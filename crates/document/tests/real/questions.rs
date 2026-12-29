@@ -472,13 +472,13 @@ async fn an_edit_for_an_older_text_finds_its_place_or_is_refused(
         },
         text: text.to_string(),
     };
-    let edit = |revision, changes: &[domain::TextChange]| domain::FileEdit {
+    let edit = |revision, changes: &[domain::TextChange]| domain::EditOfFile {
         path: FILE.to_string(),
         revision,
         changes: changes.to_vec(),
     };
     test.write(&open, "😀 ", cx);
-    let plan = |edit: &domain::FileEdit, asked, cx: &TestAppContext| {
+    let plan = |edit: &domain::EditOfFile, asked, cx: &TestAppContext| {
         cx.read(|cx| open.document.read(cx).plan(edit, asked, cx))
     };
     let both = edit(Some(1), &[change(8..11, "ten"), change(0..3, "ten")]);

@@ -241,13 +241,13 @@ pub struct RenameTarget {
 /// An edit of one or more files. All of it is done, or nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FilesEdit {
-    pub files: Vec<FileEdit>,
+    pub files: Vec<EditOfFile>,
     /// It also creates, renames or deletes files.
     pub has_file_operations: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FileEdit {
+pub struct EditOfFile {
     /// As in [`Definition::path`].
     pub path: String,
     /// The number of the text that the ranges are in, if the server says it.

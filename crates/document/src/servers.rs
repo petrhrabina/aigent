@@ -23,7 +23,7 @@ use std::time::Duration;
 use anyhow::anyhow;
 use domain::{
     Abilities, Asked, BackendError, CodeAction, CodeDiagnostic, Completions,
-    CopyEnded, CopyError, FileEdit, FilesEdit, LanguageServers, ServerItem,
+    CopyEnded, CopyError, EditOfFile, FilesEdit, LanguageServers, ServerItem,
     Utf16Position,
 };
 use futures::channel::oneshot;
@@ -270,7 +270,7 @@ impl Document {
                 }
                 cx.background_executor().timer(BEFORE_RETRY).await;
             };
-            let edit = FileEdit {
+            let edit = EditOfFile {
                 path: String::new(),
                 revision: Some(revision),
                 changes,
@@ -387,7 +387,7 @@ impl Document {
     /// its revision are of the text with the number `asked`, or of the text of now.
     pub fn plan(
         &self,
-        edit: &FileEdit,
+        edit: &EditOfFile,
         asked: Option<u64>,
         cx: &App,
     ) -> std::result::Result<Vec<(Range<usize>, String)>, String> {
