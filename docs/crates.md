@@ -31,11 +31,11 @@ of one part then rebuilds that part and what is above it, not the whole applicat
 | `diagnostics` | 1 foundation | The log of a run and the journal of problems, and the binary `errors`, which prints it. No GPUI. | `paths` |
 | `mock_backend` | 1 foundation | `Backend` over a made-up world in memory: for the tests of the window and for `task preview`, never for the application. The files of its workspaces are in `data/`. | `domain` |
 | `store` | 1 foundation | What arises in the application, in one SQLite database: the workspaces and the state of the window. One thread writes, reads do not wait for it. No GPUI. | `domain` |
-| `backend` | 1 foundation | `Backend` over real data: the workspaces and the state of the window from `store`, and one proxy for each folder that is used, its answers, and its notifications as events of `domain`. For now files, git, and the copies of open documents that the language servers see. | `domain`, `proxy`, `rpc`, `store` |
+| `backend` | 1 foundation | `Backend` over real data: the workspaces and the state of the window from `store`, and one proxy for each folder that is used, its answers, and its notifications as events of `domain`. For now files with their saves, git, and the copies of open documents that the language servers see. | `domain`, `proxy`, `rpc`, `store` |
 | `math` | 1 foundation | A formula as SVG. | none |
 | `mermaid` | 1 foundation | A diagram as SVG. | none |
-| `document` | 2 base UI | An open file: the editor of the kit with its text, the copy of the text in the backend told of each change, and the diagnostics of the servers moved with the text. | `domain`, `encoding` |
-| `app_state` | 2 base UI | The state of the window, all its actions, the calls of the backend, and the layout that comes back after a restart. | `diagnostics`, `document`, `domain` |
+| `document` | 2 base UI | An open file: the editor of the kit with its text, the copy of the text in the backend told of each change, the save and the changes of the file by other programs, and the diagnostics of the servers moved with the text. | `domain`, `encoding` |
+| `app_state` | 2 base UI | The state of the window, all its actions, the calls of the backend, the open files with the question before unsaved ones are closed, and the layout that comes back after a restart. | `diagnostics`, `document`, `domain` |
 | `ui` | 2 base UI | What the pages share: numbers, states, errors, forms, tools, the theme. | `app_state`, `domain` |
 | `settings` | 2 base UI | `LapceConfig`: the default settings, the user's file over them, saving a change, the watcher of the file. No themes and no icons, those are of gpui-kit. | `app_types`, `paths`, `rpc` |
 | `terminal` | 3 domain | A terminal's screen (`RawTerminal`) and the events that update it. | `rpc` |
@@ -45,11 +45,11 @@ of one part then rebuilds that part and what is above it, not the whole applicat
 | `workflow_view` | 3 domain | The page of a workflow: the graph of steps, the Observatory, the detail of an agent. | `app_state`, `domain`, `ui` |
 | `problems_view` | 3 domain | The page of problems: those in the code and those of the application, from the journal. | `app_state`, `diagnostics`, `domain`, `ui` |
 | `thread_view` | 3 domain | The conversation with Claude. | `app_state`, `domain`, `ui` |
-| `file_view` | 3 domain | The editor of a file. | `app_state`, `document`, `ui` |
+| `file_view` | 3 domain | The editor of a file, and above it what is wrong between the text and the disk. | `app_state`, `document`, `ui` |
 | `diff_view` | 3 domain | The changes of a file against the last commit. | `app_state`, `ui` |
 | `terminal_view` | 3 domain | A terminal in the bottom panel, a sample until phase 6. | `app_state`, `domain`, `ui` |
-| `workbench` | 4 shell | The window: its bars, panels and tabs put together, actions, keys, the palette. | the crates of layer 3 but `terminal`, `app_state`, `domain`, `ui` |
-| `app` | 5 app | The start of the application and the binary `aigent`: the log, the database, the environment of the login shell, a notice of a panic and the window of a failed start. | `app_state`, `backend`, `diagnostics`, `domain`, `meta`, `paths`, `store`, `ui`, `workbench` |
+| `workbench` | 4 shell | The window: its bars, panels and tabs put together, actions, keys, the palette. | the crates of layer 3 but `terminal`, `app_state`, `document`, `domain`, `ui` |
+| `app` | 5 app | The start of the application and the binary `aigent`: the log, the database, the environment of the login shell, a notice of a panic, the window of a failed start, and the question before the system ends the application. | `app_state`, `backend`, `diagnostics`, `domain`, `meta`, `paths`, `store`, `ui`, `workbench` |
 
 `floem_rope` and `floem-editor-core` are plain data types from the repository of Floem, the rope and
 its lines. They need nothing of the UI framework: `cargo tree --workspace -i floem` finds nothing.

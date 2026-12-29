@@ -58,7 +58,7 @@ Test otevře celé okno v paměti nad vymyšleným světem z `mock_backend`, kli
 - **Klid zkouší `expect_rest`:** nechá doběhnout animace a pauzy, posune čas o deset minut a selže, když se okno mezitím kreslilo nebo si řeklo o snímek. Kreslení počítá `test.draws`.
 - **Dialog systému na výběr složky** test zodpoví přes `cx.simulate_path_prompt_response`.
 
-**Vzhled** ukáže `task preview`: nakreslí do `target/preview` 28 stránek nad vymyšleným světem a 5 (`real-*`) nad skutečnou dočasnou složkou, okno neotevře. Obrázky se zatím s ničím neporovnávají, prohlédni si je.
+**Vzhled** ukáže `task preview`: nakreslí do `target/preview` 30 stránek nad vymyšleným světem a 5 (`real-*`) nad skutečnou dočasnou složkou, okno neotevře. Obrázky se zatím s ničím neporovnávají, prohlédni si je.
 
 ### Okno nad skutečným backendem
 
@@ -74,7 +74,7 @@ Backend bez okna zkouší `crates/backend/tests/local.rs`.
 
 ### Dokument, proxy a jazykový server
 
-`crates/document/tests/real.rs` otevře editor nad skutečným proxy. V `properties.rs` vedle něj píše náhodný uživatel a porovnávají se texty. Jeden případ stojí tolik co dvacet jiných, proto jich je dvacetkrát méně než v ostatních `properties`. V `server.rs` je jazykový server: ten samý testovací program, spuštěný pluginem. Bere protokol doslova a text zná jen z toho, co dostal.
+`crates/document/tests/real.rs` otevře editor nad skutečným proxy. V `properties.rs` vedle něj píše náhodný uživatel a porovnávají se texty. Jeden případ stojí tolik co dvacet jiných, proto jich je dvacetkrát méně než v ostatních `properties`. V `disk.rs` jsou uložení a změny souboru jiným programem. `disk/properties.rs` je hází v náhodném pořadí s úpravami a s pádem proxy a hlídá dvě věci: text uživatele je v editoru, na disku, nebo se ho uživatel sám vzdal, a cizí text nic nepřepíše bez jeho odpovědi. O změně na disku se dokument dozví krokem `Look`, tedy i pozdě. Skutečnou cestu od systému zkouší `the_document_hears_of_a_change_on_the_disk` a testy okna v `real.rs`. V `server.rs` je jazykový server: ten samý testovací program, spuštěný pluginem. Bere protokol doslova a text zná jen z toho, co dostal.
 
 ## Sidecar
 
@@ -108,6 +108,8 @@ Vždy do nejlevnější skupiny, která chybu dokáže odhalit.
 - **Chování okna:** když ho jde ověřit na stavu, do `app_state/tests/state.rs`, jinak do `workbench/tests/ui.rs`.
 - **Funkce nebo crate:** `#[test]` do `mod tests` v tom souboru. Když testů přibude na stovky řádků, patří do `tests.rs` vedle.
 - **Něco má platit vždy:** `proptest!` do modulu `properties`.
+
+Soubory `mock_backend` jdou uložit jen v paměti. Jiný program v testu nahradí `write_file`, neúspěšné uložení `end_next_save`.
 
 Test nikdy nesahá na skutečnou domovskou složku `~/.aigent`. Když ji potřebuje, dá si vlastní: `Directory::set_home` nebo proměnná `AIGENT_HOME` v podprocesu, protože se za běhu nemění. Bez vlastní dostane chybu. Zařídí to funkce `test-support` crate `paths`, kterou má mít v `[dev-dependencies]` každý crate, který `paths` používá.
 

@@ -592,7 +592,7 @@ a `rewrite/workspaces`. Rozhodnutí jsou v [decisions.md](decisions.md), část 
    → `Update` s revizí). Test: po sto náhodných úpravách je text v proxy (`GetOpenFilesContent`)
    shodný s textem editoru. S voltem `rust-analyzer` ověř, že přijde diagnostika a po úpravě
    sedí na správném místě. Výsledek zapiš, model dokumentu podle něj uprav.
-3. `document`: entita dokumentu s cestou, editorem, uloženou verzí, razítkem disku, stavem
+3. (*hotovo, kroky 3 až 7*) `document`: entita dokumentu s cestou, editorem, uloženou verzí, razítkem disku, stavem
    (čistý, neuložený, konflikt). Neuloženost je porovnání verzí, ne příznak.
 4. Uložení přes proxy (`Save` s revizí a razítkem). Odpovědi `SaveRefused` a `SaveBroken` ukaž
    uživateli, nic nepřepisuj potichu.
@@ -1253,7 +1253,11 @@ Rozdíly, které Zed řešit nemusí a my ano:
 
 | Past | Důsledek | Co s tím |
 |---|---|---|
-| Posun řádku (`MoveLineDown`) s kurzorem mezi `\r` a `\n` dá kurzor za konec textu, další písmeno je panika | pád okna. Klávesou se tam kurzor nedostane, jen když se samotné `\r` napíše těsně před `\n`, třeba ze schránky | chyba kitu 1.2.0, opravit v kitu. Náhodné testy tenhle krok vynechávají |
+| Posun řádku (`MoveLineDown`) s kurzorem mezi `\r` a `\n` dá kurzor za konec textu, další písmeno je panika | pád okna. Klávesou se tam kurzor nedostane, jen když se samotné `\r` napíše těsně před `\n`, třeba ze schránky | chyba kitu 1.2.0. Dokument kurzor z takového místa vrací před `\r` a z místa za koncem na konec, dřív než přijde další klávesa (`mend_carets`) |
+| `replace_ranges` nechá kurzor na konci každé úpravy a redo je všechny vrátí | po načtení z disku by se psalo na víc místech | úpravy a výběr do jedné skupiny (`begin_undo_group`), výběr před ní přepočítat |
+| `Editor::readonly` a `set_readonly` | `readonly` prvku přepíše při každém vykreslení nastavení stavu | nastavovat obojí stejně |
+| Kurzor bliká bez konce a každé bliknutí kreslí okno | okno nikdy není v klidu | `cursor_blink` s `with_idle_timeout`, nastavit přes `Theme::update` |
+| Editor, který není vykreslený, si nechá focus | klávesy okna nic neudělají | `FileView` focus předá dál, nebo ho pustí |
 | Mrtvá klávesa mění text bez `InputEditsEvent` a na konci hlásí výměnu celého dokumentu | po každém `ě` by šel serveru celý text | dokument porovná texty a pošle jen rozdíl |
 | Každá úprava smaže diagnostiku | vlnovky by při psaní blikaly | držet je v modelu dokumentu, po každé úpravě posunout a vložit znovu |
 | Otevřené hledání projde při každém stisku celý text na vlákně UI | u souboru v megabajtech se psaní zadrhne | nad určitou velikost hledat vlastním kódem na pozadí (`searchable(false)` nechá zkratku probublat) |
