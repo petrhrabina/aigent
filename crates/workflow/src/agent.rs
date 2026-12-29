@@ -40,6 +40,9 @@ pub(crate) struct Agent {
     pub(crate) pages: PathBuf,
 }
 
+/// The name of the brick.
+pub(crate) const AGENT: &str = "agent";
+
 /// Claude is told this besides the instructions of the step.
 const SYSTEM: &str = "You carry out one step of a workflow. Nobody reads what you write meanwhile and \
 nobody answers questions, only the structured output goes on. What is under the headings Input and \
@@ -99,90 +102,106 @@ const EFFORTS: [(&str, Effort); 5] = [
     ("max", Effort::Max),
 ];
 
-impl Brick for Agent {
-    fn info(&self) -> BrickInfo {
-        let tools: Vec<_> = READING.iter().chain(&OTHERS).collect();
-        BrickInfo {
-            name: "agent".to_string(),
-            description: "Asks Claude, the answer has the shape of the output"
-                .to_string(),
-            is_paid: true,
-            settings: json!({
-                "type": "object",
-                "properties": {
-                    "instructions": {
-                        "type": "string",
-                        "pattern": "\\S",
-                        "description": "What Claude does. It gets the input below them"
-                    },
-                    "context": {
-                        "type": "array",
-                        "description": "Pages, or their sections, that Claude gets to read",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "page": {
-                                    "type": "string",
-                                    "pattern": r"^([^/.][^/]*/)*[^/.][^/]*\.mdx$",
-                                    "description": "The path of its template in the folder of pages"
-                                },
-                                "section": {
-                                    "type": "string", "minLength": 1,
-                                    "description": "The id of a section"
-                                }
+/// Its name and the schema of its settings.
+pub(crate) fn info() -> BrickInfo {
+    let tools: Vec<_> = READING.iter().chain(&OTHERS).collect();
+    BrickInfo {
+        name: AGENT.to_string(),
+        description: "Asks Claude, the answer has the shape of the output"
+            .to_string(),
+        is_paid: true,
+        settings: json!({
+            "type": "object",
+            "properties": {
+                "instructions": {
+                    "type": "string",
+                    "pattern": "\\S",
+                    "contentMediaType": "text/markdown",
+                    "description": "What Claude does. It gets the input below them"
+                },
+                "context": {
+                    "type": "array",
+                    "description": "Pages, or their sections, that Claude gets to read",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "page": {
+                                "type": "string",
+                                "pattern": r"^([^/.][^/]*/)*[^/.][^/]*\.mdx$",
+                                "description": "The path of its template in the folder of pages"
                             },
-                            "required": ["page"],
-                            "additionalProperties": false
-                        }
-                    },
-                    "model": {
-                        "type": "string", "minLength": 1,
-                        "description": "Such as haiku, sonnet or opus. The price depends on it"
-                    },
-                    "effort": { "enum": EFFORTS.map(|(name, _)| name) },
-                    "folder": {
-                        "type": "boolean", "default": false,
-                        "description": "Whether Claude works in the folder of the project"
-                    },
-                    "tools": {
-                        "type": "array",
-                        "items": { "enum": tools },
-                        "uniqueItems": true,
-                        "description": "All that Claude can use. Edit, Write and Bash change things"
-                    },
-                    "max_turns": {
-                        "type": "integer", "minimum": 1, "maximum": 200, "default": max_turns()
-                    },
-                    "max_cost_usd": {
-                        "type": "number", "exclusiveMinimum": 0, "maximum": 100,
-                        "default": max_cost_usd()
-                    },
-                    "minutes": {
-                        "type": "integer", "minimum": 1, "maximum": 240, "default": minutes()
+                            "section": {
+                                "type": "string", "minLength": 1,
+                                "description": "The id of a section"
+                            }
+                        },
+                        "required": ["page"],
+                        "additionalProperties": false
                     }
                 },
-                "required": ["instructions", "model"],
-                "additionalProperties": false
-            }),
-        }
+                "model": {
+                    "type": "string", "minLength": 1,
+                    "description": "Such as haiku, sonnet or opus. The price depends on it"
+                },
+                "effort": { "enum": EFFORTS.map(|(name, _)| name) },
+                "folder": {
+                    "type": "boolean", "default": false,
+                    "description": "Whether Claude works in the folder of the project"
+                },
+                "tools": {
+                    "type": "array",
+                    "items": { "enum": tools },
+                    "uniqueItems": true,
+                    "description": "All that Claude can use. Edit, Write and Bash change things"
+                },
+                "max_turns": {
+                    "type": "integer", "minimum": 1, "maximum": 200, "default": max_turns()
+                },
+                "max_cost_usd": {
+                    "type": "number", "exclusiveMinimum": 0, "maximum": 100,
+                    "default": max_cost_usd()
+                },
+                "minutes": {
+                    "type": "integer", "minimum": 1, "maximum": 240, "default": minutes()
+                }
+            },
+            "required": ["instructions", "model"],
+            "additionalProperties": false
+        }),
+    }
+}
+
+/// What is wrong with the settings, but for the pages that they name.
+pub(crate) fn check(plan: &Plan) -> Vec<Wrong> {
+    let settings = match read(plan.settings) {
+        Ok(settings) => settings,
+        Err(reason) => return vec![(String::new(), reason)],
+    };
+    let of_folder = settings.tools.iter().filter(|it| !it.starts_with("Web"));
+    let without = of_folder.filter(|_| !settings.folder).map(|tool| {
+        let reason = format!("{tool} needs a folder, set it to true");
+        ("tools".to_string(), reason)
+    });
+    without.collect()
+}
+
+/// The most that a step with these settings may cost.
+pub(crate) fn limit_of(settings: &Value) -> f64 {
+    let limit = settings.get("max_cost_usd").and_then(Value::as_f64);
+    limit.unwrap_or_else(max_cost_usd)
+}
+
+impl Brick for Agent {
+    fn info(&self) -> BrickInfo {
+        info()
     }
 
     fn check(&self, plan: &Plan) -> Vec<Wrong> {
-        let settings = match read(plan.settings) {
-            Ok(settings) => settings,
-            Err(reason) => return vec![(String::new(), reason)],
-        };
-        let mut wrong = Vec::new();
-        for (index, context) in settings.context.iter().enumerate() {
+        let mut wrong = check(plan);
+        let context = read(plan.settings).map(|it| it.context);
+        for (index, context) in context.iter().flatten().enumerate() {
             if let Err(reason) = self.template(context) {
                 wrong.push((format!("context/{index}"), reason));
-            }
-        }
-        for tool in &settings.tools {
-            let is_of_web = tool.starts_with("Web");
-            if !settings.folder && !is_of_web {
-                let reason = format!("{tool} needs a folder, set it to true");
-                wrong.push(("tools".to_string(), reason));
             }
         }
         wrong

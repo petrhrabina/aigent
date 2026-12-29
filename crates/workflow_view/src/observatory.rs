@@ -62,6 +62,9 @@ impl WorkflowView {
                             .small()
                             .icon(chevron(is_open))
                             .label("Observatory")
+                            .tooltip(
+                                "Show or hide when each step ran and what it cost",
+                            )
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.observatory_open = !this.observatory_open;
                                 this.note(
@@ -113,6 +116,7 @@ impl WorkflowView {
                     .xsmall()
                     .ghost()
                     .label("Expand all")
+                    .tooltip("Show the agents of all steps")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.note("expand all steps", "", cx);
                         this.collapsed_steps.clear();
@@ -124,6 +128,7 @@ impl WorkflowView {
                     .xsmall()
                     .ghost()
                     .label("Collapse all")
+                    .tooltip("Hide the agents of all steps")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.note("collapse all steps", "", cx);
                         this.collapsed_steps = (0..count).collect();
@@ -337,7 +342,7 @@ impl WorkflowView {
         cx: &Context<Self>,
     ) -> TableRow {
         let agent = &agents[agent_ix];
-        let color = agent_color(agents, agent_ix, cx);
+        let color = agent_color(agent_ix, cx);
         let muted = cx.theme().muted_foreground;
         let own = || run.calls.iter().filter(|call| call.agent == agent_ix);
         let has_started = own().next().is_some();

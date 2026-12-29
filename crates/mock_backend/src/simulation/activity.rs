@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use domain::{Call, Role, Tokens, Tool, ToolCall, Verdict};
+use domain::{Call, Tokens, Tool, ToolCall};
 
 use super::script::StepScript;
 
@@ -122,6 +122,9 @@ Tests: 3, Assertions: 3, Failures: 1.",
     ),
 ];
 
+/// The agent that judges what the others of its step propose.
+const CHALLENGER: &str = "challenger";
+
 /// The parts of a duel as shares of the length of the step: proposals, judging, response, closing.
 const DUEL: [(f64, f64); 4] = [(0.0, 0.45), (0.45, 0.7), (0.7, 0.86), (0.86, 1.0)];
 
@@ -144,7 +147,7 @@ impl StepScript {
         let [.., last] = self.agents else {
             return Vec::new();
         };
-        if last.role != Role::Challenger {
+        if last.name != CHALLENGER {
             return (0..self.agents.len())
                 .map(|agent| (agent, 0, (0.0, 1.0)))
                 .collect();
@@ -180,25 +183,13 @@ impl StepScript {
         let start = length.mul_f64(from);
         let length = length.mul_f64(to - from);
 
+        // How many it has proposed, agreed with, objected to and accepted.
         let count = 2 + seed % 3;
-        let verdict = match round {
-            0 => Verdict {
-                proposed: count,
-                ..Verdict::default()
-            },
-            1 => Verdict {
-                agreed: count - 1,
-                objected: 1,
-                ..Verdict::default()
-            },
-            2 => Verdict {
-                accepted: 1,
-                ..Verdict::default()
-            },
-            _ => Verdict {
-                agreed: count,
-                ..Verdict::default()
-            },
+        let answer = match round {
+            0 => [count, 0, 0, 0],
+            1 => [0, count - 1, 1, 0],
+            2 => [0, 0, 0, 1],
+            _ => [0, count, 0, 0],
         };
 
         let used = if round == 0 {
@@ -226,7 +217,7 @@ impl StepScript {
         tools.push(ToolCall {
             tool: Tool::StructuredOutput,
             input: "the final answer".to_string(),
-            output: Some(to_json(verdict)),
+            output: Some(to_json(answer)),
             is_error: false,
             language: "json".to_string(),
             start: start + slot.mul_f64(used as f64),
@@ -244,7 +235,7 @@ impl StepScript {
                 output: (cost_usd * 14_000.0) as u64,
                 cached: (cost_usd * 700_000.0) as u64,
             },
-            verdict,
+            prompt: Some(self.description.to_string()),
             tools,
             is_done: true,
         }
@@ -265,7 +256,6 @@ pub(crate) fn call_after(
         call.cost_usd *= elapsed.div_duration_f64(call.elapsed);
         call.elapsed = elapsed;
         call.tokens = Tokens::default();
-        call.verdict = Verdict::default();
         call.tools.retain(|tool| tool.start < ran);
         for tool in &mut call.tools {
             if tool.start + tool.elapsed > ran {
@@ -282,10 +272,9 @@ pub(crate) fn call_after(
     Some(call)
 }
 
-fn to_json(verdict: Verdict) -> String {
+fn to_json([proposed, agreed, objected, accepted]: [usize; 4]) -> String {
     format!(
-        "{{\n  \"proposed\": {},\n  \"agreed\": {},\n  \"objected\": {},\n  \"accepted\": {}\n}}",
-        verdict.proposed, verdict.agreed, verdict.objected, verdict.accepted
+        "{{\n  \"proposed\": {proposed},\n  \"agreed\": {agreed},\n  \"objected\": {objected},\n  \"accepted\": {accepted}\n}}"
     )
 }
 

@@ -3,11 +3,14 @@
 
 mod activity;
 mod script;
+pub(crate) mod written;
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use domain::{Call, State, StepRun, Workflow};
+use domain::{Call, ProjectId, State, StepRun, Workflow};
+use serde_json::Value;
+use workflow::Definition;
 
 use script::{Script, StepScript};
 
@@ -15,6 +18,7 @@ use script::{Script, StepScript};
 #[derive(Clone)]
 pub(crate) struct Simulation {
     pub workflow: Arc<Workflow>,
+    pub definition: Arc<Value>,
     script: &'static Script,
 }
 
@@ -32,8 +36,28 @@ impl Simulation {
         let script = Script::find(id)?;
         Some(Self {
             workflow: Arc::new(script.workflow()),
+            definition: Arc::new(written::definition_of(script)),
             script,
         })
+    }
+
+    /// A workflow that somebody has saved.
+    pub fn of(
+        id: &str,
+        project: Option<ProjectId>,
+        written: &Value,
+        definition: &Definition,
+    ) -> Self {
+        let script = written::script_of(id, definition);
+        let workflow = Workflow {
+            project,
+            ..script.workflow()
+        };
+        Self {
+            workflow: Arc::new(workflow),
+            definition: Arc::new(written.clone()),
+            script,
+        }
     }
 
     /// The state at the time `elapsed` from the start. `stopped_after` is the time when the user
@@ -102,7 +126,7 @@ impl Simulation {
             start,
             elapsed: ran,
             calls,
-            output: None,
+            output: step.output.filter(|_| state == State::Done).cloned(),
         }
     }
 

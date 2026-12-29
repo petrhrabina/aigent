@@ -1,7 +1,10 @@
 //! The graph of the dependencies of steps. The kit has no graph, so the layout and the lines are
 //! our own.
 
+use std::rc::Rc;
+
 use domain::{Run, State, Workflow};
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, h_flex, spinner::Spinner, v_flex,
@@ -9,8 +12,6 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use ui::{dollars, seconds};
-
-use crate::WorkflowView;
 
 const NODE_WIDTH: f32 = 188.;
 const NODE_HEIGHT: f32 = 44.;
@@ -103,57 +104,68 @@ fn edge(from: Point<Pixels>, to: Point<Pixels>) -> Option<Path> {
         .ok()
 }
 
-impl WorkflowView {
-    pub(crate) fn graph(
-        &self,
-        workflow: &Workflow,
-        run: Option<&Run>,
-        cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let tops = layout(workflow);
-        let width = tops.iter().map(|(x, _)| *x).fold(0., f32::max) + NODE_WIDTH;
-        let height = tops.iter().map(|(_, y)| *y).fold(0., f32::max) + NODE_HEIGHT;
+/// What the graph is of.
+#[derive(Clone, Copy)]
+pub(crate) struct Graph<'a> {
+    pub(crate) workflow: &'a Workflow,
+    /// A run of the same steps.
+    pub(crate) run: Option<&'a Run>,
+    pub(crate) selected: Option<usize>,
+}
 
-        let is_done =
-            |ix: usize| run.is_some_and(|run| run.steps[ix].state == State::Done);
-        let mut edges = Vec::new();
-        for (to, step) in workflow.steps.iter().enumerate() {
-            for (from, needed) in workflow.steps.iter().enumerate() {
-                if step.needs.contains(&needed.name) {
-                    edges.push((tops[from], tops[to], is_done(from)));
-                }
+type OnClick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+/// `on_click` gets the index of the step.
+pub(crate) fn graph(
+    of: Graph,
+    on_click: impl Fn(usize, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let on_click: OnClick = Rc::new(on_click);
+    let Graph { workflow, run, .. } = of;
+    let tops = layout(workflow);
+    let width = tops.iter().map(|(x, _)| *x).fold(0., f32::max) + NODE_WIDTH;
+    let height = tops.iter().map(|(_, y)| *y).fold(0., f32::max) + NODE_HEIGHT;
+
+    let is_done =
+        |ix: usize| run.is_some_and(|run| run.steps[ix].state == State::Done);
+    let mut edges = Vec::new();
+    for (to, step) in workflow.steps.iter().enumerate() {
+        for (from, needed) in workflow.steps.iter().enumerate() {
+            if step.needs.contains(&needed.name) {
+                edges.push((tops[from], tops[to], is_done(from)));
             }
         }
-        // The finished lines come on top.
-        edges.sort_by_key(|(_, _, done)| *done);
-        let (done_color, color) = (
-            // Opaque, so that lines over each other do not get lighter.
-            cx.theme().background.blend(cx.theme().success.opacity(0.6)),
-            cx.theme().border,
-        );
+    }
+    // The finished lines come on top.
+    edges.sort_by_key(|(_, _, done)| *done);
+    let (done_color, color) = (
+        // Opaque, so that lines over each other do not get lighter.
+        cx.theme().background.blend(cx.theme().success.opacity(0.6)),
+        cx.theme().border,
+    );
 
-        let lines = canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| {
-                let at = |x: f32, y: f32| {
-                    bounds.origin + point(px(x), px(y + NODE_HEIGHT / 2.))
-                };
-                for (from, to, done) in &edges {
-                    if let Some(path) =
-                        edge(at(from.0 + NODE_WIDTH, from.1), at(to.0, to.1))
-                    {
-                        window.paint_path(
-                            path,
-                            if *done { done_color } else { color },
-                        );
-                    }
+    let lines = canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let at = |x: f32, y: f32| {
+                bounds.origin + point(px(x), px(y + NODE_HEIGHT / 2.))
+            };
+            for (from, to, done) in &edges {
+                if let Some(path) =
+                    edge(at(from.0 + NODE_WIDTH, from.1), at(to.0, to.1))
+                {
+                    window.paint_path(path, if *done { done_color } else { color });
                 }
-            },
-        )
-        .absolute()
-        .size_full();
+            }
+        },
+    )
+    .absolute()
+    .size_full();
 
-        div().w_full().child(
+    div()
+        .w_full()
+        .child(
             div().w_full().pb_4().overflow_x_scrollbar().child(
                 div()
                     .relative()
@@ -162,109 +174,104 @@ impl WorkflowView {
                     .h(px(height))
                     .child(lines)
                     .children(tops.into_iter().enumerate().map(|(ix, (x, y))| {
-                        self.node(workflow, ix, run, cx).left(px(x)).top(px(y))
+                        node(of, ix, on_click.clone(), cx)
+                            .left(px(x))
+                            .top(px(y))
+                            .test_support()
                     })),
             ),
         )
-    }
+        .into_any_element()
+}
 
-    /// A step in the graph. A click shows only it in the Observatory, another click shows all
-    /// again.
-    fn node(
-        &self,
-        workflow: &Workflow,
-        ix: usize,
-        run: Option<&Run>,
-        cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        let step = &workflow.steps[ix];
-        let step_run = run.map(|run| &run.steps[ix]);
-        let state = step_run.map_or(State::Waiting, |run| run.state);
-        let is_selected = self.selected_step == Some(ix);
-        let muted = cx.theme().muted_foreground;
-        let name = step.name.clone();
+fn node(of: Graph, ix: usize, on_click: OnClick, cx: &App) -> Stateful<Div> {
+    let Graph {
+        workflow,
+        run,
+        selected,
+    } = of;
+    let step = &workflow.steps[ix];
+    let step_run = run.map(|run| &run.steps[ix]);
+    let state = step_run.map_or(State::Waiting, |run| run.state);
+    let is_selected = selected == Some(ix);
+    let muted = cx.theme().muted_foreground;
 
-        let detail = match step_run {
-            None => "Waiting".to_string(),
-            Some(run) if run.state == State::Waiting => "Waiting".to_string(),
-            Some(run) if step.agents.is_empty() => seconds(run.elapsed),
-            Some(run) => {
-                format!("{} · {}", seconds(run.elapsed), dollars(run.cost_usd()))
-            }
-        };
+    let detail = match step_run {
+        // What it is made of.
+        None => step.description.clone(),
+        Some(run) if run.state == State::Waiting => "Waiting".to_string(),
+        Some(run) if step.agents.is_empty() => seconds(run.elapsed),
+        Some(run) => {
+            format!("{} · {}", seconds(run.elapsed), dollars(run.cost_usd()))
+        }
+    };
 
-        h_flex()
-            .id(("node", ix))
-            .absolute()
-            .w(px(NODE_WIDTH))
-            .h(px(NODE_HEIGHT))
-            .gap_2()
-            .px_2()
-            .rounded_full()
-            .border_1()
-            .border_color(if is_selected {
-                cx.theme().primary
-            } else if state == State::Failed {
-                cx.theme().danger
-            } else {
-                cx.theme().border
-            })
-            .bg(cx.theme().secondary)
-            .cursor_pointer()
-            .hover(|this| this.bg(cx.theme().secondary_hover))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.state.read(cx).note("select step", &name);
-                this.selected_step = if is_selected { None } else { Some(ix) };
-                cx.notify();
-            }))
-            .child(
-                h_flex()
-                    .size_6()
-                    .flex_shrink_0()
-                    .justify_center()
-                    .map(|this| match state {
-                        State::Waiting => this.child(
-                            Icon::new(assets::IconName::CircleDashed)
-                                .small()
-                                .text_color(muted),
-                        ),
-                        State::Running => this.child(Spinner::new().small()),
-                        State::Done => this.child(
-                            Icon::new(IconName::CircleCheck)
-                                .small()
-                                .text_color(cx.theme().success),
-                        ),
-                        State::Failed => this.child(
-                            Icon::new(IconName::CircleX)
-                                .small()
-                                .text_color(cx.theme().danger),
-                        ),
-                        State::Cancelled => this.child(
-                            Icon::new(IconName::CircleX)
-                                .small()
-                                .text_color(cx.theme().warning),
-                        ),
-                    }),
-            )
-            .child(
-                v_flex()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_sm()
-                            .line_height(px(18.))
-                            .truncate()
-                            .child(step.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .line_height(px(14.))
-                            .text_color(muted)
-                            .child(detail),
+    h_flex()
+        .id(("node", ix))
+        .absolute()
+        .w(px(NODE_WIDTH))
+        .h(px(NODE_HEIGHT))
+        .gap_2()
+        .px_2()
+        .rounded_full()
+        .border_1()
+        .border_color(if is_selected {
+            cx.theme().primary
+        } else if state == State::Failed {
+            cx.theme().danger
+        } else {
+            cx.theme().border
+        })
+        .bg(cx.theme().secondary)
+        .cursor_pointer()
+        .hover(|this| this.bg(cx.theme().secondary_hover))
+        .on_click(move |_, window, cx| on_click(ix, window, cx))
+        .child(
+            h_flex().size_6().flex_shrink_0().justify_center().map(
+                |this| match state {
+                    State::Waiting => this.child(
+                        Icon::new(assets::IconName::CircleDashed)
+                            .small()
+                            .text_color(muted),
                     ),
-            )
-    }
+                    State::Running => this.child(Spinner::new().small()),
+                    State::Done => this.child(
+                        Icon::new(IconName::CircleCheck)
+                            .small()
+                            .text_color(cx.theme().success),
+                    ),
+                    State::Failed => this.child(
+                        Icon::new(IconName::CircleX)
+                            .small()
+                            .text_color(cx.theme().danger),
+                    ),
+                    State::Cancelled => this.child(
+                        Icon::new(IconName::CircleX)
+                            .small()
+                            .text_color(cx.theme().warning),
+                    ),
+                },
+            ),
+        )
+        .child(
+            v_flex()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_sm()
+                        .line_height(px(18.))
+                        .truncate()
+                        .child(step.name.clone()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .line_height(px(14.))
+                        .truncate()
+                        .text_color(muted)
+                        .child(detail),
+                ),
+        )
 }
 
 #[cfg(test)]
@@ -285,6 +292,8 @@ mod tests {
             name: "Test".into(),
             description: String::new(),
             result: String::new(),
+            project: None,
+            input: None,
             steps: vec![
                 step("start", &[]),
                 step("statics", &["start"]),

@@ -77,7 +77,7 @@ fn engine_over(
         store.clone(),
         folder.join("schema"),
         folder.join("runs"),
-        Box::new(|_, _| {}),
+        [Box::new(|_, _| {}), Box::new(|_, _| {})],
     );
     (engine.unwrap(), waiting)
 }
@@ -124,6 +124,7 @@ impl Test {
             worktree: None,
             cwd: self.folder.path().to_path_buf(),
             input: None,
+            max_cost_usd: 0.0,
         })
     }
 

@@ -10,6 +10,7 @@
 mod agent;
 mod brick;
 mod check;
+mod checker;
 mod definition;
 mod engine;
 mod fetch;
@@ -20,5 +21,6 @@ mod shared;
 mod stop;
 
 pub use agent::ClaudeSource;
+pub use checker::Checker;
 pub use definition::{Definition, Step};
 pub use engine::{Engine, Setup, Start};

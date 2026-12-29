@@ -13,9 +13,13 @@ name = "workflow_view"
 path = "src/workflow_view.rs"
 
 [dependencies]
-gpui-kit = { workspace = true }
-tracing  = { workspace = true }
+gpui-kit   = { workspace = true }
+serde_json = { workspace = true }
+tracing    = { workspace = true }
 
 app_state = { workspace = true }
 domain    = { workspace = true }
 ui        = { workspace = true }
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }

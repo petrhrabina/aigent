@@ -503,7 +503,11 @@ impl SidebarPanel {
 
     fn workflows_menu(&self, cx: &Context<Self>) -> SidebarMenu {
         let state = self.state.read(cx);
+        let new = SidebarMenuItem::new("New workflow")
+            .id("new-workflow")
+            .icon(assets::IconName::Plus);
         SidebarMenu::new()
+            .child(action(new, &self.state, AppState::new_workflow))
             .children(placeholder(
                 &state.workflows,
                 Slot::Workflows,

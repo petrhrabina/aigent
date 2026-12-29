@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 use domain::{
-    BackendError, LostFile, NewWorktree, Project, ProjectId, Result, Thread,
-    WorkspaceId, Worktree, WorktreeId, WorktreeLoss, checked_name, main_thread,
+    Backend as _, BackendError, LostFile, NewWorktree, Project, ProjectId, Result,
+    Thread, WorkspaceId, Worktree, WorktreeId, WorktreeLoss, checked_name,
+    main_thread,
 };
 use proxy::worktrees::{self, Found, Head, Loss};
 use rpc::RpcError;
@@ -241,7 +242,20 @@ impl LocalBackend {
 
     pub(crate) fn loss_of_worktree(&self, id: &WorktreeId) -> Result<WorktreeLoss> {
         let (row, worktree) = self.find_worktree(id)?;
+        self.refuse_running(id)?;
         self.loss_of(&row.cwd, &worktree.cwd)
+    }
+
+    /// The agents of a run would lose their folder, and the user what they are paid for.
+    fn refuse_running(&self, id: &WorktreeId) -> Result<()> {
+        let runs = self.busy_runs();
+        match runs.iter().find(|it| it.worktree.as_ref() == Some(id)) {
+            Some(run) => Err(BackendError::refused(format!(
+                "The workflow {} runs in it, stop it first",
+                run.name
+            ))),
+            None => Ok(()),
+        }
     }
 
     fn loss_of(&self, main: &Path, cwd: &Path) -> Result<WorktreeLoss> {
@@ -265,6 +279,7 @@ impl LocalBackend {
         let (row, worktree) = self.find_worktree(id)?;
         let (main, cwd) = (row.cwd, worktree.cwd);
         // Before anything ends: what is refused is to leave all as it was.
+        self.refuse_running(id)?;
         let now = self.loss_of(&main, &cwd)?;
         let is_same = now.files == wanted.files
             && now.commits == wanted.commits

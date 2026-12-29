@@ -17,8 +17,8 @@ use std::{
 
 use claude_agent::Message;
 use domain::{
-    BackendError, BrickInfo, ProjectId, Result, RunId, State, Trial, WorkflowId,
-    WorkflowProblem, WorkspaceId, WorktreeId,
+    BackendError, BrickInfo, BusyRun, Joint, ProjectId, Result, RunId, SchemaInfo,
+    State, Trial, WorkflowId, WorkflowProblem, WorkspaceId, WorktreeId,
 };
 use parking_lot::{Condvar, Mutex};
 use serde::Deserialize;
@@ -29,7 +29,7 @@ use uuid::Uuid;
 use crate::{
     agent::{Agent, ClaudeSource},
     brick::{Brick, Bricks, Plan, Work},
-    check::{Checked, check},
+    check::{Checked, check, joints},
     definition::{Definition, Step},
     fetch::Fetch,
     run::Running,
@@ -42,6 +42,9 @@ use crate::{
 /// What was said in a run that ended before this is deleted. Its row stays, with the outputs, the
 /// errors and the price.
 const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// Sums of prices are not exact.
+const CENT: f64 = 0.01;
 
 /// The folder for steps that have no other.
 const EMPTY: &str = "empty";
@@ -60,6 +63,8 @@ pub struct Setup {
     pub variables: Box<dyn Fn(&str) -> Option<String> + Send + Sync>,
     /// Is told of each change of a run, by the threads of the run. It only passes that on.
     pub changed: Changed,
+    /// Is told once of the end of each run.
+    pub ended: Changed,
 }
 
 pub struct Start {
@@ -69,6 +74,8 @@ pub struct Start {
     /// That of the worktree, or the main one.
     pub cwd: PathBuf,
     pub input: Option<Value>,
+    /// The most that the user has agreed to pay for it.
+    pub max_cost_usd: f64,
 }
 
 /// Runs go on without it, until [`Engine::end`].
@@ -93,7 +100,7 @@ impl Engine {
             setup.store,
             setup.schemas,
             setup.runs,
-            setup.changed,
+            [setup.changed, setup.ended],
         )
     }
 
@@ -102,7 +109,7 @@ impl Engine {
         store: Store,
         schemas: PathBuf,
         runs: PathBuf,
-        changed: Changed,
+        [changed, ended]: [Changed; 2],
     ) -> Result<Self> {
         let shared = Shared {
             store,
@@ -110,6 +117,7 @@ impl Engine {
             schemas,
             runs,
             changed,
+            ended,
             live: Mutex::new(HashMap::new()),
             left: Condvar::new(),
             is_ending: AtomicBool::new(false),
@@ -136,6 +144,30 @@ impl Engine {
         owner: &Owner,
     ) -> Result<Vec<WorkflowProblem>> {
         Ok(self.checked(definition, owner)?.err().unwrap_or_default())
+    }
+
+    /// The schemas that a step can name, as their files are now.
+    pub fn schemas(&self) -> Result<Vec<SchemaInfo>> {
+        self.load_schemas()?;
+        Ok(self.shared.store.known_schemas())
+    }
+
+    /// From which others each step of a definition can take its input, by the schemas as they were at
+    /// the last check.
+    pub fn joints(&self, definition: &Value) -> Vec<Joint> {
+        joints(definition, |name| self.shared.store.schema(name))
+    }
+
+    /// The runs that this process carries out, of all workspaces.
+    pub fn busy(&self) -> Vec<BusyRun> {
+        let live = self.shared.live.lock();
+        let busy = live.iter().map(|(run, live)| BusyRun {
+            run: run.clone(),
+            workspace: live.workspace.clone(),
+            worktree: live.worktree.clone(),
+            name: live.name.clone(),
+        });
+        busy.collect()
     }
 
     /// Keeps a workflow that can run, a new one or in place of `id`. A run that goes on is not changed
@@ -183,6 +215,13 @@ impl Engine {
         if let Some(problem) = checked.problem_of_input(start.input.as_ref()) {
             return Err(BackendError::refused(problem));
         }
+        // It could have been changed since the user was told the price.
+        let most = checked.definition.max_cost_usd();
+        if most > start.max_cost_usd + CENT {
+            return Err(BackendError::refused(format!(
+                "The workflow can cost {most:.2} USD by now, which nobody has agreed to"
+            )));
+        }
 
         let mut live = shared.live.lock();
         if shared.is_ending() {
@@ -208,7 +247,7 @@ impl Engine {
             workspace: owner.workspace.clone(),
             project: start.project.clone(),
             worktree: start.worktree.clone(),
-            name: row.name,
+            name: row.name.clone(),
             definition: json_of(&checked.definition)?,
             input: start.input.clone(),
             state: State::Running,
@@ -222,6 +261,8 @@ impl Engine {
             workflow: start.workflow.clone(),
             workspace: owner.workspace.clone(),
             project: start.project.clone(),
+            worktree: start.worktree.clone(),
+            name: row.name,
             stop: stop.clone(),
         };
         live.insert(id.clone(), entry);

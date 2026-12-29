@@ -118,7 +118,7 @@ impl Workbench {
             Some(TabKind::File) => self.file.update(cx, |file, cx| {
                 file.go_to_change(is_next, window, cx);
             }),
-            None => {}
+            Some(TabKind::Workflow(_)) | None => {}
         }
     }
 

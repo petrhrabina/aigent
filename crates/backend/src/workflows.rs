@@ -7,10 +7,10 @@ use std::time::{Duration, SystemTime};
 
 use claude_agent::{Claude, Message};
 use domain::{
-    Agent, BackendError, BackendEvent, BrickInfo, Call, EventSender, Item,
-    ItemContent, Listing, NewRun, ProjectId, Result, Role, Run, RunId, State, Step,
-    StepRun, Tokens, Tool, ToolCall, ToolState, ToolUse, Trial, Verdict, Workflow,
-    WorkflowId, WorkflowProblem, WorkspaceId,
+    Agent, BackendError, BackendEvent, BrickInfo, BusyRun, Call, EventSender, Item,
+    ItemContent, Joint, Listing, NewRun, ProjectId, Result, Run, RunId, SchemaInfo,
+    State, Step, StepRun, Tokens, Tool, ToolCall, ToolState, ToolUse, Trial,
+    Workflow, WorkflowId, WorkflowProblem, WorkspaceId,
 };
 use paths::Directory;
 use serde::Deserialize;
@@ -53,11 +53,16 @@ impl Workflows {
             runs: folder(Directory::runs_directory())?,
             claude,
             variables: Box::new(variable),
-            changed: Box::new(move |workspace, run| {
-                events.send(&BackendEvent::RunChanged {
-                    workspace: workspace.clone(),
-                    run: run.clone(),
-                });
+            changed: Box::new({
+                let events = events.clone();
+                move |workspace, run| {
+                    let (workspace, run) = (workspace.clone(), run.clone());
+                    events.send(&BackendEvent::RunChanged { workspace, run });
+                }
+            }),
+            ended: Box::new(move |workspace, run| {
+                let (workspace, run) = (workspace.clone(), run.clone());
+                events.send(&BackendEvent::RunEnded { workspace, run });
             }),
         })?;
         Ok(Self { engine, store })
@@ -65,9 +70,18 @@ impl Workflows {
 
     pub fn list(&self, workspace: &WorkspaceId) -> Result<Listing<Arc<Workflow>>> {
         let mut listing = Listing::default();
+        let schemas = self.engine.schemas()?;
         for row in self.store.workflows(workspace)? {
             match read(&row.name, &row.definition) {
-                Ok(it) => listing.items.push(Arc::new(workflow(row.id, &it))),
+                Ok(it) => {
+                    let mut workflow = workflow(row.id, &it);
+                    workflow.project = row.owner.project;
+                    let input = workflow.input.as_ref().map(|it| &it.name);
+                    let known = schemas.iter().find(|it| Some(&it.name) == input);
+                    // Without its schema the check says so, and the run does not begin.
+                    workflow.input = known.cloned().or(workflow.input);
+                    listing.items.push(Arc::new(workflow));
+                }
                 Err(problem) => listing.problems.push(problem),
             }
         }
@@ -76,6 +90,18 @@ impl Workflows {
 
     pub fn bricks(&self) -> Vec<BrickInfo> {
         self.engine.bricks()
+    }
+
+    pub fn schemas(&self) -> Result<Vec<SchemaInfo>> {
+        self.engine.schemas()
+    }
+
+    pub fn joints(&self, definition: &Value) -> Vec<Joint> {
+        self.engine.joints(definition)
+    }
+
+    pub fn busy(&self) -> Vec<BusyRun> {
+        self.engine.busy()
     }
 
     pub fn definition(&self, id: &WorkflowId) -> Result<Value> {
@@ -128,6 +154,7 @@ impl Workflows {
             worktree: new.worktree.clone(),
             cwd,
             input: new.input.clone(),
+            max_cost_usd: new.max_cost_usd,
         })
     }
 
@@ -162,7 +189,9 @@ impl Workflows {
     pub fn run(&self, id: &RunId) -> Result<Run> {
         let row = self.store.run(id)?;
         let definition = read(&row.name, &row.definition)?;
+        let input = row.input.clone();
         let mut run = run(row, &definition);
+        run.input = input;
         for (step, of_step) in run.steps.iter_mut().zip(&definition.steps) {
             let end = step.end();
             let Some(call) = step.calls.first_mut() else {
@@ -170,7 +199,13 @@ impl Workflows {
             };
             let messages = self.engine.said(id, &of_step.id)?;
             call.tokens = tokens(&messages);
-            call.tools = tools(&messages, run.started, end);
+            let reader = TranscriptReader::stored(&messages);
+            call.prompt =
+                reader.items().iter().find_map(|item| match &item.content {
+                    ItemContent::User(text) => Some(text.clone()),
+                    _ => None,
+                });
+            call.tools = tools(reader.items(), run.started, end);
         }
         Ok(run)
     }
@@ -215,6 +250,11 @@ fn workflow(id: WorkflowId, definition: &Definition) -> Workflow {
         name: definition.name.clone(),
         description: definition.description.clone(),
         result: results.join(", "),
+        project: None,
+        input: definition.input.as_ref().map(|name| SchemaInfo {
+            name: name.clone(),
+            schema: Value::Null,
+        }),
         steps: definition.steps.iter().map(step).collect(),
     }
 }
@@ -226,9 +266,9 @@ fn step(step: &workflow::Step) -> Step {
     };
     let agent = (step.brick == AGENT).then(|| Agent {
         name: step.id.clone(),
-        role: Role::Other,
         model: setting("model"),
         effort: setting("effort"),
+        max_cost_usd: step.max_cost_usd(),
     });
     Step {
         name: step.id.clone(),
@@ -254,6 +294,7 @@ fn run(row: RunRow, definition: &Definition) -> Run {
         elapsed: between(row.started, row.ended.unwrap_or(now)),
         expected: None,
         state: row.state,
+        input: None,
         steps: steps.collect(),
         archived: row.is_archived,
     }
@@ -279,7 +320,7 @@ fn step_run(
         elapsed,
         cost_usd: row.cost_usd,
         tokens: Tokens::default(),
-        verdict: Verdict::default(),
+        prompt: None,
         tools: Vec::new(),
         is_done: row.state != State::Running,
     });
@@ -329,10 +370,9 @@ fn tokens(messages: &[Message]) -> Tokens {
 }
 
 /// The tools of the agent, `end` is the end of its step from the start of the run.
-fn tools(messages: &[Message], started: SystemTime, end: Duration) -> Vec<ToolCall> {
-    let reader = TranscriptReader::stored(messages);
+fn tools(items: &[Arc<Item>], started: SystemTime, end: Duration) -> Vec<ToolCall> {
     let mut calls = Vec::new();
-    add_tools(reader.items(), started, end, &mut calls);
+    add_tools(items, started, end, &mut calls);
     calls.sort_by_key(|it| it.start);
     calls
 }

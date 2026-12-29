@@ -6,8 +6,7 @@ use std::time::{Duration, Instant};
 
 use diagnostics::BACKEND;
 use domain::{
-    Backend, BackendError, BackendEvent, ErrorKind, Feature, Listing, Result, Run,
-    State,
+    Backend, BackendError, BackendEvent, ErrorKind, Feature, Listing, Result,
 };
 use gpui_kit::{AppContext, Context, Task};
 
@@ -16,10 +15,6 @@ use crate::{AppState, MessageReturned, NoticeLevel, update};
 
 /// A slower call is written down as a warning.
 const SLOW: Duration = Duration::from_millis(500);
-
-/// How often the state of a workflow is read while it runs. The runs of `mock_backend` go on without
-/// telling, with the real ones of phase 10 of `docs/plan.md` events come instead.
-const TICK: Duration = Duration::from_millis(200);
 
 /// The data that are loaded on their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -32,7 +27,11 @@ pub enum Slot {
     /// Those of the other workspaces, for the palette.
     ThreadsElsewhere,
     Workflows,
+    Bricks,
+    Schemas,
     Runs,
+    /// The open run, whole.
+    Run,
     Thread,
     Page,
     Context,
@@ -59,7 +58,11 @@ impl Slot {
             Self::Threads | Self::ThreadsElsewhere | Self::Thread => {
                 Feature::Threads
             }
-            Self::Workflows | Self::Runs => Feature::Workflows,
+            Self::Workflows
+            | Self::Bricks
+            | Self::Schemas
+            | Self::Runs
+            | Self::Run => Feature::Workflows,
             Self::Page | Self::Context => Feature::Pages,
             Self::Git => Feature::Git,
             Self::Tasks => Feature::Tasks,
@@ -175,10 +178,10 @@ impl AppState {
                 was,
             } => self.on_thread_listed(&workspace, &thread, was, cx),
             BackendEvent::RunChanged { workspace, .. } => {
-                let shown = self.data.workspace.as_ref();
-                if shown.is_some_and(|it| it.id == workspace) {
-                    self.load_runs(true, cx);
-                }
+                self.on_run_changed(&workspace, cx);
+            }
+            BackendEvent::RunEnded { workspace, run } => {
+                self.on_run_ended(workspace, run, cx);
             }
             BackendEvent::MessageReturned { thread, text } => {
                 cx.emit(MessageReturned { thread, text });
@@ -216,6 +219,7 @@ impl AppState {
             }
             BackendEvent::PagesChanged { workspace } => {
                 self.on_pages_changed(workspace.as_ref(), cx);
+                self.schemas_changed(cx);
             }
             BackendEvent::PageChanged { scope, id } => {
                 self.on_page_changed(&scope, &id, cx);
@@ -297,7 +301,26 @@ impl AppState {
                     cx,
                 );
             }
+            Slot::Bricks => self.load_list(
+                slot,
+                "bricks",
+                String::new(),
+                |backend| backend.bricks().map(Listing::from),
+                |data| &mut data.bricks,
+                |_, _| {},
+                cx,
+            ),
+            Slot::Schemas => self.load_list(
+                slot,
+                "schemas",
+                String::new(),
+                |backend| backend.schemas().map(Listing::from),
+                |data| &mut data.schemas,
+                |_, _| {},
+                cx,
+            ),
             Slot::Runs => self.load_runs(false, cx),
+            Slot::Run => self.load_run(false, cx),
             Slot::Thread => self.load_thread(cx),
             Slot::Page => {
                 self.data.page = Loadable::Loading;
@@ -364,6 +387,10 @@ impl AppState {
                 self.look_at_changes(cx);
             }
             TabKind::Diff | TabKind::Edit(_) => self.load_diff(tab, cx),
+            TabKind::Workflow(number) => {
+                self.reload(Slot::Schemas, cx);
+                self.check_draft(number, None, cx);
+            }
         }
     }
 
@@ -463,83 +490,6 @@ impl AppState {
                 tracing::warn!(target: BACKEND, error = cause, "{operation} are not complete");
                 let title = format!("Not complete: {operation}");
                 self.show(NoticeLevel::Warning, &title, problem.message.clone(), cx);
-            }
-        }
-    }
-
-    /// Runs are read again and again while they run, `is_quiet` is for that.
-    fn load_runs(&mut self, is_quiet: bool, cx: &mut Context<Self>) {
-        let Some(id) = self.data.workspace.as_ref().map(|it| it.id.clone()) else {
-            return;
-        };
-        let done = |this: &mut Self,
-                    result: Result<Listing<Run>>,
-                    cx: &mut Context<Self>| {
-            let runs = result.map(|listing| {
-                this.report_partial("runs", &listing.problems, cx);
-                listing.items
-            });
-            if let Ok(runs) = &runs {
-                this.report_ended_runs(runs, cx);
-            }
-            this.data.runs = this.loadable("runs", runs, cx);
-            this.schedule_tick(cx);
-        };
-        self.load(
-            Slot::Runs,
-            "runs",
-            id.to_string(),
-            is_quiet,
-            move |backend| backend.runs(&id),
-            done,
-            cx,
-        );
-    }
-
-    fn schedule_tick(&mut self, cx: &mut Context<Self>) {
-        self.ticker = self.data.running_run().is_some().then(|| {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(TICK).await;
-                update(&this, cx, |this, cx| this.load_runs(true, cx));
-            })
-        });
-    }
-
-    /// A run that ended since the last read.
-    fn report_ended_runs(&mut self, runs: &[Run], cx: &mut Context<Self>) {
-        for run in runs {
-            let was_running = self
-                .data
-                .find_run(&run.id)
-                .is_some_and(|before| before.state == State::Running);
-            if !was_running || run.state == State::Running {
-                continue;
-            }
-
-            let name = &run.workflow.name;
-            match run.failure() {
-                Some((step, error)) => {
-                    tracing::error!(
-                        target: "aigent::run", run = run.id.as_str(), project = run.project.as_str(),
-                        step = step.name, error, "the workflow {name} failed"
-                    );
-                    let message = format!("{}: {error}", step.name);
-                    self.show(
-                        NoticeLevel::Error,
-                        &format!("{name} failed"),
-                        message,
-                        cx,
-                    );
-                }
-                None if run.state == State::Done => {
-                    self.show(
-                        NoticeLevel::Success,
-                        &format!("{name} is done"),
-                        run.workflow.result.clone(),
-                        cx,
-                    );
-                }
-                None => {}
             }
         }
     }

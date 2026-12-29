@@ -958,9 +958,9 @@ náhodné testy se 100 tisíci vstupy).
 - výstup běhu se objeví na stránce ze šablony,
 - ručně (na pokyn): workflow se skutečným Claudem.
 
-**Stav: kroky 1 až 7 hotové 29. 12. 2026.** Větev `rewrite/workflow-engine`. Jak se workflow píše, je
-ve [workflows.md](workflows.md), rozhodnutí na konci [decisions.md](decisions.md). Zbývá okno
-(kroky 8 a 9) a ruční zkouška se skutečným Claudem.
+**Stav: kroky 1 až 9 hotové 29. 12. 2026.** Větve `rewrite/workflow-engine` a `rewrite/workflow-ui`. Jak
+se workflow skládá v okně i jak se píše, je ve [workflows.md](workflows.md), rozhodnutí na konci
+[decisions.md](decisions.md). Zbývá ruční zkouška se skutečným Claudem.
 
 ### Fáze 11: nastavení, klávesy, motivy
 

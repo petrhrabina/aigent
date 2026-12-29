@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use backend::LocalBackend;
 use domain::{
-    Backend, BackendEvent, ErrorKind, Feature, NewProject, NewRun, ProjectId, Role,
-    RunId, State, Tokens, Tool, WorkflowId, WorkspaceId, WorktreeId,
+    Backend, BackendEvent, ErrorKind, Feature, NewProject, NewRun, ProjectId, RunId,
+    State, Tokens, Tool, WorkflowId, WorkspaceId, WorktreeId,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use paths::Directory;
@@ -86,6 +86,7 @@ impl Test {
             project: self.project.clone(),
             worktree: None,
             input: None,
+            max_cost_usd: 1.0,
         }
     }
 
@@ -139,10 +140,8 @@ fn a_workflow_is_saved_run_and_archived() {
     assert_eq!(workflow.result, "ticket");
     let step = &workflow.steps[0];
     let known = (&step.agents[0].model[..], &step.agents[0].effort[..]);
-    assert_eq!(
-        (known, step.agents[0].role),
-        (("haiku", "low"), Role::Other)
-    );
+    assert_eq!(known, ("haiku", "low"));
+    assert_eq!(workflow.max_cost_usd(), 1.0);
     let kept = backend.workflow_definition(&id).unwrap();
     assert_eq!(
         kept["steps"][0]["settings"],
@@ -167,6 +166,27 @@ fn a_workflow_is_saved_run_and_archived() {
         run: run.clone(),
     };
     assert_eq!(test.events.try_recv().unwrap(), told);
+    let of_run = |it: BackendEvent| match it {
+        BackendEvent::RunEnded { run, .. } => Some(run),
+        _ => None,
+    };
+    // It comes from the thread of the run, a while after the state is written.
+    let started = Instant::now();
+    let told = loop {
+        match test.events.try_recv() {
+            Ok(event) => {
+                if let Some(run) = of_run(event) {
+                    break run;
+                }
+            }
+            Err(_) => thread::sleep(Duration::from_millis(5)),
+        }
+        assert!(started.elapsed() < LIMIT, "the end was not told");
+    };
+    assert_eq!(told, run);
+    assert!(test.events.try_recv().is_err(), "nothing comes after it");
+    let prompt = ended.steps[0].calls[0].prompt.as_deref().unwrap();
+    assert!(prompt.starts_with("json "), "{prompt}");
 
     backend.archive_run(&run).unwrap();
     assert!(backend.runs(&test.workspace).unwrap().items[0].archived);
@@ -180,7 +200,11 @@ fn the_end_of_the_application_ends_its_runs() {
     let test = open();
     let run = test.start(&test.save(&agent("hold on")));
     test.wait(&run, |it| it.steps[0].state == State::Running);
+    let busy = test.backend.busy_runs();
+    assert_eq!((busy.len(), busy[0].name.as_str()), (1, "Research"));
+    assert_eq!((&busy[0].run, &busy[0].workspace), (&run, &test.workspace));
     test.backend.end();
+    assert_eq!(test.backend.busy_runs(), []);
     let ended = test.backend.run(&run).unwrap();
     let (step, why) = ended.failure().unwrap();
     assert_eq!((ended.state, step.name.as_str()), (State::Failed, "ticket"));

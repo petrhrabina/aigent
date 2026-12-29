@@ -5,14 +5,16 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use app_state::AppState;
-use domain::{Agent, Call, Run, RunId, Step, Tokens, Tool, Verdict};
+use domain::{Agent, Call, Run, RunId, Step, Tokens, Tool};
 use gpui_kit::component::{
     ActiveTheme, Icon, Sizable, StyledExt, accordion::Accordion,
     description_list::DescriptionList, h_flex, tag::Tag, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use ui::{agent_color, dollars, message, seconds, tokens, tool_dot, tool_item};
+use ui::{
+    agent_color, code, dollars, message, seconds, tokens, tool_dot, tool_item,
+};
 
 use crate::timeline::{Range, call_bar};
 
@@ -52,6 +54,12 @@ impl AgentDetail {
         }
     }
 
+    /// The whole run while it is open.
+    fn run<'a>(&self, state: &'a AppState) -> Option<&'a Run> {
+        let shown = state.shown_run().filter(|run| run.id == self.run);
+        shown.or_else(|| state.find_run(&self.run))
+    }
+
     /// `None` when the run is gone meanwhile, such as after a switch of the workspace.
     fn shown<'a>(&self, run: Option<&'a Run>, cx: &App) -> Option<Shown<'a>> {
         let run = run?;
@@ -61,14 +69,14 @@ impl AgentDetail {
             step,
             agent: step.agents.get(self.agent_ix)?,
             calls: calls.filter(|call| call.agent == self.agent_ix).collect(),
-            color: agent_color(&step.agents, self.agent_ix, cx),
+            color: agent_color(self.agent_ix, cx),
         })
     }
 
     /// The name of the agent and the step for the header of the panel.
     pub fn title(&self, cx: &App) -> AnyElement {
         let state = self.state.read(cx);
-        let Some(shown) = self.shown(state.find_run(&self.run), cx) else {
+        let Some(shown) = self.shown(self.run(state), cx) else {
             return div().into_any_element();
         };
         h_flex()
@@ -97,7 +105,7 @@ impl AgentDetail {
             .into_any_element()
     }
 
-    /// One round: the verdict of a duel and the tools in the order in which the agent called them.
+    /// One call of the agent: the tools in the order in which it used them.
     fn round(
         &self,
         ix: usize,
@@ -120,44 +128,35 @@ impl AgentDetail {
                 h_flex()
                     .gap_2()
                     .child(div().text_sm().font_semibold().child(format!(
-                        "Round {} · {} tools",
+                        "Call {} · {} tools",
                         ix + 1,
                         call.tools.len()
                     )))
-                    .map(|this| {
-                        if call.is_done {
-                            this.children(verdict_tags(call.verdict))
-                        } else {
-                            this.child(
-                                Tag::info().outline().small().child("Running"),
-                            )
-                        }
+                    .when(!call.is_done, |this| {
+                        this.child(Tag::info().outline().small().child("Running"))
                     }),
             )
             .child(tools)
     }
 
-    fn prompt(&self, shown: &Shown, cx: &Context<Self>) -> impl IntoElement + use<> {
+    /// What the agent was asked, as it was sent.
+    fn prompt(
+        &self,
+        shown: &Shown,
+        cx: &Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let prompt = shown.calls.iter().find_map(|call| call.prompt.clone())?;
         let key = SharedString::from("prompt");
-        let system = format!(
-            "You are the {} of the step “{}”. Support each claim with a file and a line.",
-            shown.agent.name, shown.step.name
-        );
-
-        [("System", system), ("User", shown.step.description.clone())]
-            .into_iter()
-            .enumerate()
-            .fold(
-                self.accordion(key.clone(), cx),
-                |accordion, (ix, (title, text))| {
-                    accordion.item(|item| {
-                        item.open(self.is_open(&key, ix))
-                            .accessibility_label(title)
-                            .title(div().text_xs().child(title))
-                            .child(div().text_sm().child(text))
-                    })
-                },
-            )
+        let is_open = self.is_open(&key, 0);
+        let title = "Instructions, input and context";
+        Some(self.accordion(key, cx).item(|item| {
+            item.open(is_open)
+                .accessibility_label(title)
+                .title(div().text_xs().child(title))
+                .when(is_open, |item| {
+                    item.child(code("agent-prompt".into(), "markdown", &prompt))
+                })
+        }))
     }
 
     fn is_open(&self, key: &SharedString, ix: usize) -> bool {
@@ -190,7 +189,7 @@ impl Render for AgentDetail {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let state = self.state.read(cx);
-        let Some(shown) = self.shown(state.find_run(&self.run), cx) else {
+        let Some(shown) = self.shown(self.run(state), cx) else {
             return message("The run is not loaded any more.", cx);
         };
         let heading =
@@ -214,12 +213,9 @@ impl Render for AgentDetail {
                     .enumerate()
                     .map(|(ix, call)| self.round(ix, call, cx)),
             )
-            .child(
-                v_flex()
-                    .gap_2()
-                    .child(heading("Prompt"))
-                    .child(self.prompt(&shown, cx)),
-            )
+            .children(self.prompt(&shown, cx).map(|prompt| {
+                v_flex().gap_2().child(heading("Prompt")).child(prompt)
+            }))
             .into_any_element()
     }
 }
@@ -242,7 +238,7 @@ fn summary(shown: &Shown) -> impl IntoElement + use<> {
         .item("Cost", dollars(cost), 1)
         .item("Tokens", tokens(spent), 1)
         .item("Cache", format!("{cache} %"), 1)
-        .item("Rounds", calls().len().to_string(), 1)
+        .item("Calls", calls().len().to_string(), 1)
         .item("Tools", tools.to_string(), 1)
 }
 
@@ -285,19 +281,4 @@ fn timeline(shown: &Shown, cx: &App) -> impl IntoElement + use<> {
                 },
             ),
         ))
-}
-
-fn verdict_tags(verdict: Verdict) -> Vec<Tag> {
-    [
-        (Tag::secondary(), verdict.proposed, "proposed"),
-        (Tag::success(), verdict.agreed, "agreed"),
-        (Tag::danger(), verdict.objected, "objected"),
-        (Tag::info(), verdict.accepted, "accepted"),
-    ]
-    .into_iter()
-    .filter(|(_, count, _)| *count > 0)
-    .map(|(tag, count, label)| {
-        tag.small().outline().child(format!("{count} {label}"))
-    })
-    .collect()
 }

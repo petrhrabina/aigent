@@ -1,34 +1,46 @@
-//! The page of a workflow: what it runs over, the graph of steps, the Observatory and the history
-//! of runs.
+//! The page of a workflow: the graph of its steps, the open run with the Observatory and what its steps
+//! gave, and the history of runs. The editor of a workflow and the form that starts a run.
 
 mod agent_detail;
+mod editor;
+mod form;
 mod graph;
+mod menu;
 mod observatory;
+mod parts;
+mod start;
 mod timeline;
 
 use std::collections::HashSet;
 
 use app_state::{AppState, Loadable, Slot, View};
-use domain::{Run, State, Workflow, WorkflowId};
+use domain::{Run, RunId, State, Workflow, WorkflowId};
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Sizable, StyledExt, WindowExt,
     alert::Alert,
     button::{Button, ButtonVariants},
-    h_flex,
-    menu::{DropdownMenu, PopupMenuItem},
-    tag::Tag,
-    v_flex,
+    h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use ui::{ago, failed, loading, message, row, run_status, section};
+use ui::{
+    ago, code, confirm, dollars, failed, loading, message, row, run_status, seconds,
+    section,
+};
 
 use agent_detail::AgentDetail;
+use graph::{Graph, graph};
+use start::project_choice;
+
+pub use editor::WorkflowEditor;
+pub use start::open_start;
 
 pub struct WorkflowView {
     state: Entity<AppState>,
-    /// The workflow the selection below belongs to.
+    /// The workflow and the run the selection below belongs to.
     workflow: Option<WorkflowId>,
+    run: Option<RunId>,
     /// The index of the step selected in the graph, the Observatory then shows only that one.
     selected_step: Option<usize>,
     /// The steps whose agents are hidden in the Observatory.
@@ -43,9 +55,11 @@ impl WorkflowView {
                 View::Workflow(workflow) => Some(workflow.clone()),
                 _ => None,
             };
-            // The indexes of steps hold for one workflow only.
-            if this.workflow != workflow {
+            // The indexes of steps hold for one workflow only, and it can be changed between two runs.
+            let run = state.read(cx).run.clone();
+            if this.workflow != workflow || this.run != run {
                 this.workflow = workflow;
+                this.run = run;
                 this.selected_step = None;
                 this.collapsed_steps.clear();
             }
@@ -55,6 +69,7 @@ impl WorkflowView {
         Self {
             state,
             workflow: None,
+            run: None,
             selected_step: None,
             collapsed_steps: HashSet::new(),
             observatory_open: true,
@@ -90,10 +105,12 @@ impl WorkflowView {
         });
     }
 
+    /// `is_known` is whether it is in the list, one that was removed has only its runs.
     fn header(
         &self,
         workflow: &Workflow,
         run: Option<&Run>,
+        is_known: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         h_flex()
@@ -106,162 +123,132 @@ impl WorkflowView {
                     .min_w_0()
                     .gap_1()
                     .child(
-                        h_flex()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_2xl()
-                                    .font_semibold()
-                                    .child(workflow.name.clone()),
-                            )
-                            .child(Tag::secondary().small().child("Simulation")),
+                        div()
+                            .text_2xl()
+                            .font_semibold()
+                            .child(workflow.name.clone()),
                     )
-                    .child(message(workflow.description.clone(), cx)),
+                    .child(message(workflow.description.clone(), cx))
+                    .when(!is_known, |this| {
+                        this.child(message(
+                            "The workflow was removed, its runs stay.",
+                            cx,
+                        ))
+                    }),
             )
-            .child(self.actions(run, cx))
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .gap_2()
+                    .when(is_known, |this| this.children(self.manage(workflow)))
+                    .children(self.actions(workflow, run, is_known, cx)),
+            )
     }
 
-    /// The buttons by the state: Stop while it runs, or else Start, and Archive for a finished run.
+    /// The buttons that change the workflow itself.
+    fn manage(&self, workflow: &Workflow) -> [Button; 3] {
+        let button = |id, icon, tooltip: &'static str| {
+            Button::new(id).small().ghost().icon(icon).tooltip(tooltip)
+        };
+        let id = || (self.state.clone(), workflow.id.clone());
+        let (editing, edited) = id();
+        let (copying, copied) = id();
+        let (removing, removed) = id();
+        let name = workflow.name.clone();
+        [
+            button(
+                "edit-workflow",
+                assets::IconName::Pencil,
+                "Edit the workflow",
+            )
+            .on_click(move |_, _, cx| {
+                editing.update(cx, |state, cx| {
+                    state.edit_workflow(edited.clone(), cx);
+                });
+            }),
+            button(
+                "copy-workflow",
+                assets::IconName::Copy,
+                "Make a new workflow that begins as this one",
+            )
+            .on_click(move |_, _, cx| {
+                copying.update(cx, |state, cx| {
+                    state.copy_workflow(copied.clone(), cx);
+                });
+            }),
+            button(
+                "remove-workflow",
+                assets::IconName::Trash,
+                "Remove the workflow, its runs stay",
+            )
+            .on_click(move |_, window, cx| {
+                let (state, id) = (removing.clone(), removed.clone());
+                let what = format!(
+                    "{name} cannot be brought back. Its runs stay, also one that goes on now."
+                );
+                confirm(
+                    "Remove the workflow?",
+                    what,
+                    "Remove",
+                    move |cx| {
+                        state.update(cx, |state, cx| {
+                            state.remove_workflow(id.clone(), cx);
+                        });
+                    },
+                    window,
+                    cx,
+                );
+            }),
+        ]
+    }
+
+    /// Stop while the run goes on, or else Start, and Archive for one that has ended.
     fn actions(
         &self,
+        workflow: &Workflow,
         run: Option<&Run>,
+        is_known: bool,
         cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> Vec<Button> {
         let state = self.state.clone();
-        let has_project = state.read(cx).run_project.is_some();
-        let buttons = h_flex().flex_shrink_0().gap_2();
-
-        let Some(run) = run.filter(|run| !run.archived) else {
-            return buttons.child(
-                Button::new("start-run")
-                    .small()
-                    .primary()
-                    .icon(assets::IconName::Play)
-                    .label("Start")
-                    .disabled(!has_project)
-                    .on_click(move |_, _, cx| {
-                        state.update(cx, |state, cx| state.start_run(cx))
-                    }),
-            );
-        };
-
-        let id = run.id.clone();
-        if run.state == State::Running {
-            buttons.child(
+        if let Some(run) = run.filter(|run| run.state == State::Running) {
+            let id = run.id.clone();
+            return vec![
                 Button::new("stop-run")
                     .small()
                     .danger()
                     .label("Stop")
+                    .tooltip("Stop the run. What it has cost is paid, it cannot go on later")
                     .on_click(move |_, _, cx| {
                         state.update(cx, |state, cx| state.stop_run(id.clone(), cx));
                     }),
-            )
-        } else {
-            buttons.child(
-                Button::new("archive-run")
-                    .small()
-                    .label("Archive")
-                    .tooltip(
-                        "Moves this run to the history so that a new one can start",
-                    )
-                    .on_click(move |_, _, cx| {
-                        state.update(cx, |state, cx| {
-                            state.archive_run(id.clone(), cx)
-                        });
-                    }),
-            )
+            ];
         }
-    }
-
-    /// The project and the worktree the workflow will run over.
-    fn target(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let state = self.state.read(cx);
-        let project = state.run_project.clone();
-        let project_name = project
-            .as_ref()
-            .and_then(|id| state.find_project(id))
-            .map_or_else(|| "No project".to_string(), |it| it.name.clone());
-        let projects: Vec<_> = state
-            .projects
-            .items()
-            .iter()
-            .filter(|project| !project.archived)
-            .map(|project| (project.id.clone(), project.name.clone()))
-            .collect();
-
-        let worktree = state.run_worktree.clone();
-        let worktrees: Vec<_> = std::iter::once((None, "Main folder".to_string()))
-            .chain(
-                project
-                    .iter()
-                    .flat_map(|project| state.worktrees_of(project))
-                    .map(|worktree| {
-                        (Some(worktree.id.clone()), worktree.name.clone())
-                    }),
-            )
-            .collect();
-        let worktree_name = worktrees
-            .iter()
-            .find(|(id, _)| *id == worktree)
-            .map_or_else(|| "Main folder".to_string(), |(_, name)| name.clone());
-
-        let (project_state, worktree_state) =
-            (self.state.clone(), self.state.clone());
-        h_flex()
-            .gap_2()
-            .flex_wrap()
-            .child(
-                Button::new("run-project")
-                    .small()
-                    .outline()
-                    .label(project_name)
-                    .disabled(projects.is_empty())
-                    .dropdown_caret(true)
-                    .dropdown_menu(move |menu, _, _| {
-                        projects.iter().fold(menu, |menu, (id, name)| {
-                            let (state, clicked) =
-                                (project_state.clone(), id.clone());
-                            menu.item(
-                                PopupMenuItem::new(name.clone())
-                                    .checked(project.as_ref() == Some(id))
-                                    .on_click(move |_, _, cx| {
-                                        state.update(cx, |state, cx| {
-                                            state.select_run_project(
-                                                clicked.clone(),
-                                                cx,
-                                            );
-                                        });
-                                    }),
-                            )
-                        })
-                    }),
-            )
-            .child(
-                Button::new("run-worktree")
-                    .small()
-                    .outline()
-                    .icon(assets::IconName::GitBranch)
-                    .label(worktree_name)
-                    .dropdown_caret(true)
-                    .dropdown_menu(move |menu, _, _| {
-                        worktrees.iter().fold(menu, |menu, (id, name)| {
-                            let (state, clicked) =
-                                (worktree_state.clone(), id.clone());
-                            menu.item(
-                                PopupMenuItem::new(name.clone())
-                                    .checked(*id == worktree)
-                                    .on_click(move |_, _, cx| {
-                                        state.update(cx, |state, cx| {
-                                            state.select_run_worktree(
-                                                clicked.clone(),
-                                                cx,
-                                            );
-                                        });
-                                    }),
-                            )
-                        })
-                    }),
-            )
+        let archive = run.filter(|run| !run.archived).map(|run| {
+            let (state, id) = (state.clone(), run.id.clone());
+            Button::new("archive-run")
+                .small()
+                .label("Archive")
+                .tooltip("Put this run away, it stays in the history")
+                .on_click(move |_, _, cx| {
+                    state.update(cx, |state, cx| state.archive_run(id.clone(), cx));
+                })
+        });
+        let has_project = state.read(cx).run_project.is_some();
+        let id = workflow.id.clone();
+        let start = is_known.then(|| {
+            Button::new("start-run")
+                .small()
+                .primary()
+                .icon(assets::IconName::Play)
+                .label("Start…")
+                .disabled(!has_project)
+                .tooltip("Say with what it starts, and see what it can cost")
+                .on_click(move |_, _, cx| {
+                    state.update(cx, |state, cx| state.ask_to_start(id.clone(), cx));
+                })
+        });
+        archive.into_iter().chain(start).collect()
     }
 
     /// The state of the whole run, the finished steps, the time, the price, and at the end the
@@ -287,6 +274,51 @@ impl WorkflowView {
                 Alert::error("run-error", error.to_string())
                     .title(format!("The step {} failed", step.name))
             }))
+    }
+
+    /// What the run was given, or what the selected step gave and why it failed.
+    fn data(&self, run: &Run, cx: &Context<Self>) -> Option<AnyElement> {
+        let json = |id: &str, value: &serde_json::Value| {
+            code(format!("{id}-{}", run.id), "json", &format!("{value:#}"))
+        };
+        let Some(ix) = self.selected_step else {
+            let input = run.input.as_ref()?;
+            let input =
+                section("The run was given", div(), json("run-input", input));
+            return Some(input.into_any_element());
+        };
+        let (step, of) = (run.steps.get(ix)?, run.workflow.steps.get(ix)?);
+        let output = match &step.output {
+            Some(output) => json("step-output", output).into_any_element(),
+            None => message(
+                match step.state {
+                    State::Waiting => "The step has not begun.",
+                    State::Running => "The step has given nothing yet.",
+                    _ => "The step gave nothing.",
+                },
+                cx,
+            ),
+        };
+        let cost =
+            format!("{} · {}", seconds(step.elapsed), dollars(step.cost_usd()));
+        Some(
+            v_flex()
+                .id("step-data")
+                .w_full()
+                .gap_2()
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .child(div().font_semibold().child(of.name.clone()))
+                        .child(message(cost, cx)),
+                )
+                .children(step.error.clone().map(|error| {
+                    Alert::error("step-error", error).title("The step failed")
+                }))
+                .child(output)
+                .test_support()
+                .into_any_element(),
+        )
     }
 
     /// The runs of this workflow over the selected project, the archived ones too.
@@ -341,12 +373,13 @@ impl Render for WorkflowView {
             }
         };
 
-        let workflow = self
-            .workflow
-            .as_ref()
-            .and_then(|id| state.find_workflow(id))
-            .cloned();
-        let Some(workflow) = workflow else {
+        let id = self.workflow.as_ref();
+        let known = id.and_then(|id| state.find_workflow(id)).cloned();
+        let run = state.shown_run();
+        let run = run.filter(|run| Some(&run.workflow.id) == id);
+        let of_run = run.map(|run| run.workflow.clone());
+        // The steps of a run are those that the workflow had when it started.
+        let Some(workflow) = of_run.clone().or(known.clone()) else {
             return page.child(match &state.workflows {
                 Loadable::Failed(error) => {
                     failed("retry-workflows", error, retry(Slot::Workflows))
@@ -355,17 +388,42 @@ impl Render for WorkflowView {
                 Loadable::Ready(_) => message("The workflow does not exist.", cx),
             });
         };
-        let run = state.run.as_ref().and_then(|id| state.find_run(id));
-        let run = run.filter(|run| run.workflow.id == workflow.id);
         let has_no_project =
             state.run_project.is_none() && state.projects.ready().is_some();
+        let (view, count) = (cx.entity(), workflow.steps.len());
+        let steps = graph(
+            Graph {
+                workflow: &workflow,
+                run,
+                selected: self.selected_step.filter(|ix| *ix < count),
+            },
+            // A click shows only that step in the Observatory, another click shows all again.
+            move |ix, _, cx| {
+                view.update(cx, |this, cx| {
+                    this.note("select step", ix, cx);
+                    let is_selected = this.selected_step == Some(ix);
+                    this.selected_step = (!is_selected).then_some(ix);
+                    cx.notify();
+                });
+            },
+            cx,
+        );
+        let is_known = known.is_some();
+        let named = known.as_ref().unwrap_or(&workflow);
+        let only = named.project.as_ref();
+        let whole_failed = state.whole_run.error().filter(|_| run.is_some());
 
         page.child(
             v_flex()
                 .w_full()
                 .gap_4()
-                .child(self.header(&workflow, run, cx))
-                .child(self.target(cx))
+                .child(self.header(named, run, is_known, cx))
+                .child(h_flex().child(project_choice(
+                    "run-project",
+                    &self.state,
+                    only,
+                    cx,
+                )))
                 .when(has_no_project, |this| {
                     this.child(message(
                         "A workflow runs over a project. Create one in the sidebar first.",
@@ -379,9 +437,14 @@ impl Render for WorkflowView {
                         .map(|error| failed("retry-runs", error, retry(Slot::Runs))),
                 )
                 .children(run.map(|run| self.summary(run, cx)))
-                .child(self.graph(&workflow, run, cx))
+                .children(
+                    whole_failed
+                        .map(|error| failed("retry-run", error, retry(Slot::Run))),
+                )
+                .child(steps)
+                .children(run.and_then(|run| self.data(run, cx)))
                 .children(run.map(|run| self.observatory(run, cx)))
-                .children(self.history(&workflow, cx)),
+                .children(self.history(named, cx)),
         )
     }
 }

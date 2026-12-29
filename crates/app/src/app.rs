@@ -109,10 +109,11 @@ fn open_backend(environment: Known) -> domain::Result<(Arc<dyn Backend>, Layout)
         .with_shell(ShellSettings::of_user())
         .with_environment(environment.clone())
         .with_pages(pages)?;
-    let backend = backend.with_claude(ClaudeSettings {
+    let claude = ClaudeSettings {
         environment,
         ..ClaudeSettings::default()
-    })?;
+    };
+    let backend = backend.with_claude(claude)?.with_workflows()?;
     let layout = Layout::load(&backend);
     Ok((Arc::new(backend), layout))
 }

@@ -1,6 +1,7 @@
 //! The scripts of workflows: the steps, their length and price. They match the project `builders`.
 
-use domain::{Agent, Role, Step, Workflow, WorkflowId};
+use domain::{Agent, SchemaInfo, Step, Workflow, WorkflowId};
+use serde_json::Value;
 
 /// The script of one workflow.
 pub(crate) struct Script {
@@ -9,6 +10,8 @@ pub(crate) struct Script {
     pub description: &'static str,
     pub result: &'static str,
     pub steps: &'static [StepScript],
+    /// The name of the schema of what a run takes, and the schema.
+    pub input: Option<(&'static str, &'static Value)>,
     /// The step on which the run always ends in an error.
     pub fails: Option<Failure>,
 }
@@ -25,11 +28,12 @@ pub(crate) struct StepScript {
     pub seconds: u64,
     pub cost_usd: f64,
     pub agents: &'static [AgentScript],
+    pub output: Option<&'static Value>,
 }
 
 pub(crate) struct AgentScript {
     pub name: &'static str,
-    pub role: Role,
+    pub max_cost_usd: f64,
     pub model: &'static str,
     pub effort: &'static str,
 }
@@ -45,6 +49,11 @@ impl Script {
             name: self.name.into(),
             description: self.description.into(),
             result: self.result.into(),
+            project: None,
+            input: self.input.map(|(name, schema)| SchemaInfo {
+                name: name.into(),
+                schema: schema.clone(),
+            }),
             steps: self.steps.iter().map(StepScript::step).collect(),
         }
     }
@@ -61,7 +70,7 @@ impl StepScript {
                 .iter()
                 .map(|agent| Agent {
                     name: agent.name.into(),
-                    role: agent.role,
+                    max_cost_usd: agent.max_cost_usd,
                     model: agent.model.into(),
                     effort: agent.effort.into(),
                 })
@@ -70,30 +79,26 @@ impl StepScript {
     }
 }
 
-const fn agent(name: &'static str, role: Role, effort: &'static str) -> AgentScript {
+const fn agent(name: &'static str, effort: &'static str) -> AgentScript {
     AgentScript {
         name,
-        role,
+        max_cost_usd: 1.0,
         model: "opus-5-6",
         effort,
     }
 }
 
-static ANALYST: [AgentScript; 1] = [agent("analyst", Role::Analyst, "high")];
-static WRITER: [AgentScript; 1] = [agent("writer", Role::Writer, "medium")];
-static ANALYST_DUEL: [AgentScript; 2] = [
-    agent("analyst", Role::Analyst, "high"),
-    agent("challenger", Role::Challenger, "high"),
-];
-static ARCHITECT_DUEL: [AgentScript; 2] = [
-    agent("architect", Role::Architect, "medium"),
-    agent("challenger", Role::Challenger, "medium"),
-];
+static ANALYST: [AgentScript; 1] = [agent("analyst", "high")];
+static WRITER: [AgentScript; 1] = [agent("writer", "medium")];
+static ANALYST_DUEL: [AgentScript; 2] =
+    [agent("analyst", "high"), agent("challenger", "high")];
+static ARCHITECT_DUEL: [AgentScript; 2] =
+    [agent("architect", "medium"), agent("challenger", "medium")];
 static DEFECT_TEAM: [AgentScript; 4] = [
-    agent("analyst", Role::Analyst, "high"),
-    agent("analyst_boundary", Role::Analyst, "high"),
-    agent("analyst_callers", Role::Analyst, "high"),
-    agent("challenger", Role::Challenger, "high"),
+    agent("analyst", "high"),
+    agent("analyst_boundary", "high"),
+    agent("analyst_callers", "high"),
+    agent("challenger", "high"),
 ];
 
 const fn step(
@@ -111,6 +116,7 @@ const fn step(
         seconds,
         cost_usd,
         agents,
+        output: None,
     }
 }
 
@@ -118,6 +124,7 @@ static SCRIPTS: [Script; 4] = [
     Script {
         id: "context",
         name: "Context",
+        input: None,
         fails: None,
         description: "Finds out what the task is about, even without a merge request.",
         result: "The dossier of the task: clues, criteria, facts and a description of the solution.",
@@ -199,6 +206,7 @@ static SCRIPTS: [Script; 4] = [
     Script {
         id: "statics",
         name: "Statics",
+        input: None,
         fails: None,
         description: "Runs static analysis and the rules of the team, reports only new errors.",
         result: "The errors that the merge request added.",
@@ -224,6 +232,7 @@ static SCRIPTS: [Script; 4] = [
     Script {
         id: "review",
         name: "Review",
+        input: None,
         fails: None,
         description: "Reviews the merge request, verifies each finding and writes the comments.",
         result: "A report with verified findings and drafts of comments.",
@@ -346,6 +355,7 @@ static SCRIPTS: [Script; 4] = [
     Script {
         id: "release",
         name: "Release",
+        input: None,
         fails: Some(Failure {
             step: "Publish",
             error: "The registry refused the package: version 0.4.0 already exists.",

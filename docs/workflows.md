@@ -1,6 +1,20 @@
 # Workflows
 
-Workflow jsou kroky, které jdou za sebou nebo vedle sebe a předávají si data. Je to JSON uložený v databázi a pouští ho engine v aplikaci (crate `workflow`). Okno na jejich skládání zatím není, přijde v dalším kroku fáze 10 z [plan.md](plan.md).
+Workflow jsou kroky, které jdou za sebou nebo vedle sebe a předávají si data. Je to JSON uložený v databázi a pouští ho engine v aplikaci (crate `workflow`). Skládá se a spouští v okně, JSON níže je to, co okno uloží.
+
+## V okně
+
+1. **Schémata** kroků napiš jako soubory do `~/.aigent/schema`, okno na ně není.
+2. **New workflow** v panelu Workflows otevře editor jako záložku. Vyplň jméno a co dostane běh.
+3. **Add step** přidá krok a otevře jeho pole. Vyber, co krok bere a co dává. Z kroků, na které může čekat, jdou zaškrtnout jen ty, které se hodí, u ostatních je důvod.
+4. **Try it** u kroku `fetch` se opravdu zeptá serveru a ukáže odpověď po částech. **Take as** z části udělá vlastnost výstupu (`pick`). Vstup jde vzít z posledního běhu. Krok agenta stojí peníze, zkusí ho jen běh.
+5. **Save** (`cmd-s`) uloží jen workflow, které může proběhnout. Co je špatně, je napsané u svého pole.
+6. **Start…** se zeptá na vstup, projekt a worktree a řekne, kolik může běh nejvýš stát. Bez potvrzení v tomhle dialogu nic nezačne.
+7. **Stránka workflow** ukazuje graf, časy, ceny a nástroje agentů. Klik na krok v grafu ukáže jeho výstup nebo chybu.
+
+- Úprava, kopie a odebrání jsou na stránce workflow vpravo nahoře. Běhy odebraného workflow zůstanou.
+- Co formulář neumí, je v něm jako JSON. Nic z toho, co ve workflow bylo, se uložením neztratí.
+- Zavření okna a odebrání workspace se napřed zeptá na běžící workflows: co stály, je zaplacené a navázat nejdou.
 
 ## Příklad
 
@@ -159,7 +173,7 @@ Jeden dotaz na Clauda. Odpověď má tvar výstupu.
 ## Běh
 
 - **Po první chybě už žádný další krok nezačne.** Co běží, doběhne, a na běhu je vidět, který krok selhal a proč. Běh nejde navázat, další kroky by se platily zbytečně.
-- **Každý krok stojí nejvýš jednou.** Nic se neopakuje samo, takže nejvyšší cena běhu je součet `max_cost_usd` jeho agentů. Totéž workflow nejde ve stejném projektu pustit podruhé, dokud běží.
+- **Každý krok stojí nejvýš jednou.** Nic se neopakuje samo, takže nejvyšší cena běhu je součet `max_cost_usd` jeho agentů. Když workflow mezitím někdo zdražil nad cenu, se kterou jsi souhlasil, běh nezačne. Totéž workflow nejde ve stejném projektu pustit podruhé, dokud běží.
 - **Zastavený běh** už nic nezačne a řekne, co stál do té chvíle.
 - **Když Aigent skončí, běh skončí s ním** a po startu je u něj napsáno proč. Sám nikdy nepokračuje.
 - Stav se ukládá po každém kroku. Přehled běhů si můžeš udělat jako [stránku](pages.md#dotazy) nad pohledem `runs`.

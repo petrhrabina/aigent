@@ -9,10 +9,12 @@ mod code;
 mod code_data;
 mod conversation;
 mod data;
+mod definition;
 mod edits;
 mod files;
 mod languages;
 mod layout;
+mod loadable;
 mod loading;
 mod pages;
 mod places;
@@ -21,6 +23,7 @@ mod servers;
 mod symbols;
 mod terminals;
 mod threads;
+mod workflows;
 mod workspaces;
 
 use std::collections::{HashMap, HashSet};
@@ -30,7 +33,9 @@ use std::sync::Arc;
 
 use diagnostics::{ACTION, Diagnostics, SHOWN};
 use document::KnownDiagnostics;
-use domain::{Backend, BackendError, ErrorKind, Feature, TerminalId, ThreadId};
+use domain::{
+    Backend, BackendError, ErrorKind, Feature, RunId, TerminalId, ThreadId,
+};
 use futures::StreamExt;
 use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
 
@@ -41,10 +46,12 @@ pub use data::{
     Panel, PanelSizes, Question, Reveal, RunningProgram, SearchState, SymbolSearch,
     TabKind, TerminalLayout, TextSearch, ThrowAway, View, WindowPlace,
 };
+pub use definition::{StepKey, WorkflowChange, WorkflowDraft};
 pub use files::CloseWindow;
 pub use layout::Layout;
 pub use loading::{Slot, observe};
 pub use threads::MessageReturned;
+pub use workflows::StartAsked;
 
 /// What the user is to see as a notification.
 #[derive(Clone, Debug)]
@@ -70,8 +77,7 @@ pub struct AppState {
     loads: HashMap<Slot, Task<()>>,
     /// The last load of a diff.
     diff_load: Option<changes::DiffLoad>,
-    /// Waiting for the next snapshot of a workflow run.
-    ticker: Option<Task<()>>,
+    run_reads: workflows::RunReads,
     /// Waiting for the next read of the open conversation.
     chat_ticker: Option<Task<()>>,
     /// The open conversation has changed since its last read began.
@@ -93,6 +99,7 @@ pub struct AppState {
     leaving: Option<Task<()>>,
     /// The threads that the user has agreed to end, so that they are not asked about again.
     given_up: HashSet<ThreadId>,
+    given_up_runs: HashSet<RunId>,
     /// The terminals whose program the user has agreed to end.
     given_up_terminals: HashSet<TerminalId>,
     /// The number of the last terminal.
@@ -114,6 +121,7 @@ pub struct AppState {
 
 impl EventEmitter<Notice> for AppState {}
 impl EventEmitter<CloseWindow> for AppState {}
+impl EventEmitter<StartAsked> for AppState {}
 
 /// From outside the data can only be read, the methods of `AppState` alone change them.
 impl Deref for AppState {
@@ -160,7 +168,7 @@ impl AppState {
             diagnostics,
             loads: HashMap::new(),
             diff_load: None,
-            ticker: None,
+            run_reads: workflows::RunReads::default(),
             chat_ticker: None,
             is_thread_stale: false,
             page_read: pages::PageRead::default(),
@@ -174,6 +182,7 @@ impl AppState {
             grammars: HashMap::new(),
             leaving: None,
             given_up: HashSet::new(),
+            given_up_runs: HashSet::new(),
             given_up_terminals: HashSet::new(),
             next_terminal: 0,
             command: None,

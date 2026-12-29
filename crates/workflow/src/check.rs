@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use domain::WorkflowProblem;
+use domain::{Joint, WorkflowProblem};
 use serde::Deserialize;
 use serde_json::Value;
 use store::Owner;
@@ -10,7 +10,7 @@ use store::Owner;
 use crate::{
     brick::{Bricks, Plan},
     definition::{Definition, RUN, Step},
-    shape::{Shape, join},
+    shape::{Shape, gives, join},
 };
 
 /// A workflow that can run: a step is after those it waits for, and its schemas are here as they were
@@ -149,6 +149,78 @@ fn shapes(
     shapes
 }
 
+/// For each step, from which of the others, or from the run, it can take its input. Empty for a
+/// definition that cannot be read.
+pub(crate) fn joints(
+    definition: &Value,
+    schema: impl Fn(&str) -> Option<Value>,
+) -> Vec<Joint> {
+    let Ok(definition) = Definition::deserialize(definition) else {
+        // The check tells why.
+        return Vec::new();
+    };
+    // Those too.
+    let shapes = shapes(&definition, schema, &mut Problems::default());
+    let mut joints = Vec::new();
+    for step in &definition.steps {
+        let ids = definition.steps.iter().map(|it| it.id.as_str());
+        let others = ids.filter(|it| *it != step.id);
+        for from in std::iter::once(RUN).chain(others) {
+            joints.push(Joint {
+                step: step.id.clone(),
+                from: from.to_string(),
+                problem: can_take(&definition, step, from, &shapes).err(),
+            });
+        }
+    }
+    joints
+}
+
+fn can_take(
+    definition: &Definition,
+    step: &Step,
+    from: &str,
+    shapes: &BTreeMap<String, Shape>,
+) -> Result<(), String> {
+    if from == RUN && definition.input.is_none() {
+        return Err("the workflow has no input".to_string());
+    }
+    if waits_for(definition, from, &step.id) {
+        return Err(format!("{from} waits for this step"));
+    }
+    let Some(input) = &step.input else {
+        return Ok(());
+    };
+    let shape = |name: &str| {
+        let shape = shapes.get(name);
+        shape.ok_or_else(|| format!("there is no usable schema {name}"))
+    };
+    let others = step.from.iter().map(String::as_str);
+    let others = others
+        .filter(|it| *it != from)
+        .filter_map(|it| Some((it, shapes.get(definition.output_of(it)?)?)));
+    let others: Vec<_> = others.collect();
+    let Some(output) = definition.output_of(from) else {
+        return Err(format!("there is no step {from}"));
+    };
+    gives(shape(output)?, shape(input)?, &others)
+}
+
+/// Whether the step waits for the other one, also through others.
+fn waits_for(definition: &Definition, step: &str, other: &str) -> bool {
+    let (mut next, mut seen) = (vec![step], BTreeSet::new());
+    while let Some(id) = next.pop() {
+        if id == other {
+            return true;
+        }
+        let steps = definition.steps.iter().filter(|it| it.id == id);
+        if seen.insert(id) {
+            next.extend(steps.flat_map(Step::needs));
+        }
+    }
+    false
+}
+
 fn check_joint(
     definition: &Definition,
     step: &Step,
@@ -162,13 +234,7 @@ fn check_joint(
             problems.add(Some(step), "from", format!("{from} is there twice"));
             continue;
         }
-        let output = if from == RUN {
-            definition.input.as_ref()
-        } else {
-            let source = definition.steps.iter().find(|it| it.id == *from);
-            source.map(|it| &it.output)
-        };
-        match output {
+        match definition.output_of(from) {
             Some(output) => sources.push(output),
             None if from == RUN => problems.add(
                 Some(step),

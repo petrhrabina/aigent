@@ -108,6 +108,8 @@ Nic z toho nestojí peníze a nic nečte ani nemění rozhovory uživatele: `CLA
 - **Pořadí kroků, souběh a zámky** jsou v `crates/workflow/src/engine/tests.rs` s brickem, který poslouchá test.
 - **Nová chyba, kterou má říct kontrola**, je řádek tabulky v `tests/workflow/check.rs`, nové porovnání schémat v `shape.rs`.
 - **Příklad z [workflows.md](workflows.md)** je test, změna dokumentu mění i jeho.
+- **Editor, start a běh v okně** zkouší `crates/workbench/tests/ui/workflows.rs`, složení workflow nad oběma backendy. Nad skutečným se `StandInClaude`, serverem v testu a stránkou, na které se objeví záznam. Běh v `mock_backend` posune `skip`, krok s `fail` v nastavení selže.
+- **Formulář ze schématu** a cestu zpátky na stejný JSON zkouší `crates/workflow_view/src/form/tests.rs`. Úprava rozepsaného workflow je v `crates/app_state/src/definition.rs`.
 - Volání okna zkouší `crates/backend/tests/workflows.rs`, složku a nástroje agenta se skutečným Claude Code `claude_code.rs`.
 
 ### Gramatiky

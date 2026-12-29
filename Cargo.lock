@@ -6315,6 +6315,7 @@ dependencies = [
  "regex",
  "serde_json",
  "similar",
+ "workflow",
 ]
 
 [[package]]
@@ -12801,6 +12802,7 @@ dependencies = [
  "app_state",
  "domain",
  "gpui-kit",
+ "serde_json",
  "tracing",
  "ui",
 ]

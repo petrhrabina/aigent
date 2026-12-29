@@ -463,6 +463,7 @@ fn an_agent_of_a_workflow_stays_in_its_folder() {
             project,
             worktree: None,
             input: None,
+            max_cost_usd: 1.0,
         })
         .unwrap();
     let started = Instant::now();
