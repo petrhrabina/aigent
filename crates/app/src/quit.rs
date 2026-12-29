@@ -35,7 +35,7 @@ pub(crate) fn install() {
 
 /// Has the system ask `may_end`. When that says no, it has to end the application by itself later.
 pub(crate) fn ask(mut may_end: impl FnMut(&mut App) -> bool + 'static, cx: &App) {
-    let mut cx = cx.to_async();
+    let cx = cx.to_async();
     let may_end = move || cx.update(&mut may_end);
     MAY_END.with_borrow_mut(|asked| *asked = Some(Box::new(may_end)));
 }
