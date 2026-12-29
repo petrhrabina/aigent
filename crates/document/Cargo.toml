@@ -15,11 +15,13 @@ path = "src/document.rs"
 [dependencies]
 futures  = { workspace = true }
 gpui-kit = { workspace = true }
+regex    = { workspace = true }
 similar  = { workspace = true }
 tracing  = { workspace = true }
 
 domain   = { workspace = true }
 encoding = { workspace = true }
+language = { workspace = true }
 
 [dev-dependencies]
 gpui-kit   = { workspace = true, features = ["test-support"] }
