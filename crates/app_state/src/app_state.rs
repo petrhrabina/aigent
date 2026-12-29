@@ -5,6 +5,7 @@
 
 mod actions;
 mod code;
+mod conversation;
 mod data;
 mod layout;
 mod loading;
@@ -20,6 +21,7 @@ use domain::{Backend, BackendError, ErrorKind, Feature};
 use futures::StreamExt;
 use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
 
+pub use conversation::TranscriptChanged;
 pub use data::{
     Data, EditorTab, Loadable, Location, Panel, PanelSizes, TabKind, View,
     WindowPlace,
@@ -53,6 +55,8 @@ pub struct AppState {
     ticker: Option<Task<()>>,
     /// Waiting for the next read of the open conversation and of the list of threads.
     chat_ticker: Option<Task<()>>,
+    /// The open conversation has changed since its last read began.
+    is_thread_stale: bool,
     threads_ticker: Option<Task<()>>,
     /// The partial failures of lists that the user has already seen.
     known_problems: HashSet<String>,
@@ -113,6 +117,7 @@ impl AppState {
             loads: HashMap::new(),
             ticker: None,
             chat_ticker: None,
+            is_thread_stale: false,
             threads_ticker: None,
             known_problems: HashSet::new(),
             known_diagnostics: KnownDiagnostics::default(),

@@ -635,7 +635,7 @@ Chování: `git show floem-final:crates/agent_ui/src/…` a `docs/agent-panel.md
 4. Převod zpráv (`claude_agent::Message`) na položky přepisu (text, úvaha, volání nástroje
    s výsledkem, subagent, konec tahu). Testy nad vzorky skutečných zpráv, které crate má
    v `tests/samples/*.jsonl`.
-5. **P7:** přepis nad `TextView`, každá položka vlastní entita, seznam virtualizovaný, stream
+5. **P7** (*vyšel*)**:** přepis nad `TextView`, každá položka vlastní entita, seznam virtualizovaný, stream
    sbíraný do jednoho překreslení za 30 ms. Mermaid a matematika jako pluginy `TextView`.
 6. Thready workspace jako záložky ve status baru (`conversations().list`), historie bez
    spuštění Claude (`conversations().messages`), nový thread, zpráva, zastavení (`interrupt`).
@@ -2049,7 +2049,7 @@ s časovým limitem ho drží v bezpečných mezích.
 - Mermaid kit nemá, matematiku jen rozpozná a nevykreslí. Obojí se doplní pluginem
   (`MarkdownPlugin`), který zavolá `mermaid::render` nebo `math::render` a výsledné SVG vloží
   jako obrázek. Oba crates jsou bez Floemu.
-- Shoda syntaxe s dnešním parserem **(ověřit)**: upozornění `> [!NOTE]` (kit má `block_surface`),
+- Shoda syntaxe s dnešním parserem (*ověřeno, co chybí, je v `docs/decisions.md`*): upozornění `> [!NOTE]` (kit má `block_surface`),
   `details`, atributy nadpisů, popis kódu `lang [soubor] {řádky}`, zarovnání.
 - Odkazy ve zprávách (soubor s řádkem, web, stránka) řeší `pages/link.rs`, ten zůstává.
 

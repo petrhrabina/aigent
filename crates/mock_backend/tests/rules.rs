@@ -1,9 +1,9 @@
 use std::time::Duration;
 
 use domain::{
-    Backend, Chat, ChatOptions, ErrorKind, MessageContent, Mode, NewProject, NewRun,
-    NewThread, PageScope, Place, ProfileId, ProjectId, State, ThreadDetail,
-    ThreadId, ThreadStatus, WorkflowId, WorkspaceId, place,
+    Backend, Chat, ChatOptions, ErrorKind, ItemContent, Mode, NewProject, NewRun,
+    NewThread, Outcome, PageScope, Place, ProfileId, ProjectId, State, ThreadDetail,
+    ThreadId, ThreadStatus, ToolState, WorkflowId, WorkspaceId, place,
 };
 use mock_backend::MockBackend;
 
@@ -128,14 +128,17 @@ fn answer_grows_and_the_queue_follows_it() {
     assert_eq!(detail.thread.status, ThreadStatus::Idle);
     assert!(state.queue.is_empty());
     let asked: Vec<_> = detail
-        .messages
+        .items
         .iter()
-        .filter(|it| matches!(it.content, MessageContent::User(_)))
+        .filter(|it| matches!(it.content, ItemContent::User(_)))
         .collect();
     assert_eq!(asked.len(), 2);
-    assert!(detail.messages.is_sorted_by_key(|it| it.time));
-    let last = &detail.messages.last().unwrap().content;
-    assert!(matches!(last, MessageContent::Assistant(_)));
+    assert!(detail.items.is_sorted_by_key(|it| it.time));
+    let [.., answer, end] = detail.items.as_slice() else {
+        panic!("{detail:?}");
+    };
+    assert!(matches!(answer.content, ItemContent::Assistant(_)));
+    assert!(matches!(end.content, ItemContent::TurnEnd(_)));
 }
 
 #[test]
@@ -168,8 +171,8 @@ fn manual_mode_asks_and_waits_for_the_answer() {
     backend.skip(Duration::from_secs(60));
     let (detail, _) = chat(&backend, &rejected);
     assert_eq!(detail.thread.status, ThreadStatus::Idle);
-    assert!(detail.messages.iter().any(
-        |it| matches!(&it.content, MessageContent::Tool(tool) if tool.is_error)
+    assert!(detail.items.iter().any(
+        |it| matches!(&it.content, ItemContent::Tool(tool) if tool.state == ToolState::Failed)
     ));
     assert!(backend.answer_permission(&rejected, true).is_err());
 
@@ -195,10 +198,14 @@ fn stopped_and_failed_answers_keep_the_queue() {
     let (detail, state) = chat(&backend, &id);
     assert_eq!(detail.thread.status, ThreadStatus::Idle);
     assert_eq!(state.queue, ["Next"]);
-    assert_eq!(
-        detail.messages.last().unwrap().content,
-        MessageContent::Stopped
-    );
+    let [.., stopped, end] = detail.items.as_slice() else {
+        panic!("{detail:?}");
+    };
+    assert_eq!(stopped.content, ItemContent::Stopped);
+    assert!(matches!(
+        &end.content,
+        ItemContent::TurnEnd(end) if end.outcome == Outcome::Stopped
+    ));
 
     backend.send_message(&id, "Now fail").unwrap();
     backend.skip(Duration::from_secs(60));

@@ -16,6 +16,7 @@ app_state       = { path = "crates/app_state" }
 app_types       = { path = "crates/app_types" }
 backend         = { path = "crates/backend" }
 buffer          = { path = "crates/buffer" }
+claude-agent    = { path = "sidecar/crate" }
 diagnostics     = { path = "crates/diagnostics" }
 diff_view       = { path = "crates/diff_view" }
 document        = { path = "crates/document" }
@@ -24,6 +25,8 @@ encoding        = { path = "crates/encoding" }
 file_view       = { path = "crates/file_view" }
 http_client     = { path = "crates/http_client" }
 language        = { path = "crates/language" }
+math            = { path = "crates/math" }
+mermaid         = { path = "crates/mermaid" }
 meta            = { path = "crates/meta" }
 mock_backend    = { path = "crates/mock_backend" }
 overview        = { path = "crates/overview" }

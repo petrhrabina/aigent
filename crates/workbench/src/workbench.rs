@@ -19,9 +19,10 @@ use diff_view::DiffView;
 use domain::{Feature, SearchQuery, ThreadId, WorkspaceId};
 use file_view::FileView;
 use gpui_kit::component::{
-    ActiveTheme, WindowExt,
+    ActiveTheme, Theme, WindowExt,
     command::CommandState,
     h_flex,
+    input::CursorBlink,
     notification::Notification,
     resizable::{ResizableState, h_resizable, resizable_panel, v_resizable},
     v_flex,
@@ -51,9 +52,15 @@ const THREAD_WIDTHS: std::ops::Range<Pixels> = px(360.)..px(900.);
 /// How long the palette waits for the next letter before it searches for files or a text.
 const SEARCH_DELAY: Duration = Duration::from_millis(200);
 
+/// A caret that nobody moves stops blinking after this long, so that a window at rest is not drawn.
+const BLINKING: Duration = Duration::from_secs(5);
+
 /// Registers the keys of the window. Is called once at the start.
 pub fn init(cx: &mut App) {
     actions::init(cx);
+    Theme::update(cx, |theme| {
+        theme.cursor_blink = CursorBlink::default().with_idle_timeout(BLINKING);
+    });
 }
 
 /// The whole window. The sidebar and the pages do not know about each other, only `AppState` joins

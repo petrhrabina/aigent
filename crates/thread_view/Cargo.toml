@@ -13,9 +13,12 @@ name = "thread_view"
 path = "src/thread_view.rs"
 
 [dependencies]
+futures  = { workspace = true }
 gpui-kit = { workspace = true }
 tracing  = { workspace = true }
 
 app_state = { workspace = true }
 domain    = { workspace = true }
+math      = { workspace = true }
+mermaid   = { workspace = true }
 ui        = { workspace = true }

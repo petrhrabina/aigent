@@ -1,9 +1,10 @@
 //! Threads and the rule that says where each is shown.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::SystemTime;
 
-use crate::{ProfileId, ProjectId, ThreadId, ToolCall, Worktree, WorktreeId};
+use crate::{Item, ProfileId, ProjectId, ThreadId, Worktree, WorktreeId};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Thread {
@@ -33,12 +34,13 @@ pub enum ThreadStatus {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThreadDetail {
     pub thread: Thread,
-    pub messages: Vec<Message>,
+    /// What was said and done, the oldest first.
+    pub items: Vec<Arc<Item>>,
     /// `None` when the thread can only be read.
     pub chat: Option<Chat>,
 }
 
-/// What Claude knows about the conversation besides its messages.
+/// What Claude knows about the conversation besides its items.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chat {
     pub options: ChatOptions,
@@ -117,22 +119,6 @@ impl Default for ChatOptions {
             effort: Effort::Medium,
         }
     }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Message {
-    pub time: SystemTime,
-    pub content: MessageContent,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum MessageContent {
-    User(String),
-    Assistant(String),
-    Tool(ToolCall),
-    Error(String),
-    /// The user stopped the answer.
-    Stopped,
 }
 
 /// Where a thread is shown, always in exactly one place.

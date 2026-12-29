@@ -9,7 +9,7 @@ use domain::{
     Backend, BackendEvent, ProjectId, State, ThreadId, ThreadStatus, WorkflowId,
 };
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
-use mock_backend::MockBackend;
+use mock_backend::{MockBackend, long_conversation};
 use serde_json::{Value, json};
 
 struct Test {
@@ -839,5 +839,46 @@ fn a_broken_layout_is_written_down_and_the_default_one_is_used(
     let layout = Layout::load(backend.as_ref());
     let test = start_with(capture, backend, layout, cx);
     assert!(workspaces(&test, cx).starts_with("aigent*"));
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn changes_of_a_conversation_are_gathered(cx: &mut TestAppContext) {
+    let test = start("state-stream", cx);
+    let thread = test.read(cx, |state| {
+        let mut threads = state.threads.items().iter();
+        let idle = threads.find(|it| it.status == ThreadStatus::Idle);
+        idle.unwrap().id.clone()
+    });
+    let other = test.read(cx, |state| state.threads.items()[0].id.clone());
+    test.act(cx, |state, cx| state.open_thread(thread.clone(), cx));
+    let count = |cx: &TestAppContext| {
+        test.read(cx, |state| state.thread.ready().unwrap().items.len())
+    };
+    let give = |thread: &ThreadId, count: usize| {
+        let items = long_conversation(count);
+        test.backend
+            .give_items(thread, items, ThreadStatus::Waiting)
+            .unwrap();
+    };
+
+    give(&thread, 3);
+    cx.run_until_parked();
+    let before = count(cx);
+    assert_ne!(before, 3, "the change was read at once");
+    give(&thread, 4);
+    cx.executor().advance_clock(Duration::from_millis(30));
+    cx.run_until_parked();
+    assert_eq!(count(cx), 4);
+
+    // One that says nothing new, one of another thread and one of a closed panel are no work.
+    give(&other, 5);
+    test.act(cx, |state, cx| state.close_thread_panel(cx));
+    give(&thread, 6);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(count(cx), 4);
+    test.act(cx, |state, cx| state.open_thread(thread.clone(), cx));
+    assert_eq!(count(cx), 6);
     test.capture.expect_errors(&[]);
 }

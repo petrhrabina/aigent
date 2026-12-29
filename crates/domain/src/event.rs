@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::FileDiagnostics;
+use crate::{FileDiagnostics, ThreadId};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
 /// Mostly it says only what changed. Who shows the thing asks for it again, so what nobody shows is
@@ -21,6 +21,9 @@ pub enum BackendEvent {
     Diagnostics(FileDiagnostics),
     /// The copy of an open document could not follow its changes and needs the whole text.
     DocumentOutOfStep { cwd: PathBuf, path: String },
+    /// [`crate::Backend::thread`] of `thread` has another answer. It may come as often as Claude says
+    /// a word, the window gathers them.
+    ThreadChanged { thread: ThreadId },
 }
 
 /// The side of the backend: hands each event to all who listen. Copies share the listeners.

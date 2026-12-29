@@ -10,6 +10,7 @@ mod document;
 mod error;
 mod event;
 mod thread;
+mod transcript;
 mod workflow;
 mod workspace;
 
@@ -26,9 +27,11 @@ pub use document::{
 pub use error::{BackendError, ErrorKind, Result};
 pub use event::{BackendEvent, EventSender};
 pub use thread::{
-    Chat, ChatOptions, ContextUse, Effort, Message, MessageContent, Mode, Model,
-    PermissionRequest, Place, Thread, ThreadDetail, ThreadStatus, main_thread,
-    place,
+    Chat, ChatOptions, ContextUse, Effort, Mode, Model, PermissionRequest, Place,
+    Thread, ThreadDetail, ThreadStatus, main_thread, place,
+};
+pub use transcript::{
+    Item, ItemContent, Outcome, Subagent, ToolState, ToolUse, TurnEnd,
 };
 pub use workflow::{
     Agent, Call, Role, Run, State, Step, StepRun, Tokens, Tool, ToolCall, Verdict,
@@ -70,6 +73,7 @@ ids!(
     ProjectId,
     WorktreeId,
     ThreadId,
+    ItemId,
     WorkflowId,
     RunId,
     TerminalId

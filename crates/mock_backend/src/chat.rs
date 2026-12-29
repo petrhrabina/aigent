@@ -2,11 +2,12 @@
 //! what of it is already seen is counted from the time.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use domain::{
-    BackendError, ChatOptions, ContextUse, Message, MessageContent, Mode, Result,
-    ThreadStatus, Tool, ToolCall,
+    BackendError, ChatOptions, ContextUse, Item, ItemContent, ItemId, Mode, Outcome,
+    Result, ThreadStatus, ToolState, ToolUse,
 };
 
 use crate::conversation::{self, Step};
@@ -33,8 +34,10 @@ impl Clock {
 }
 
 pub struct Chat {
-    /// Only finished messages, `messages` adds the one that is being written.
-    done: Vec<Message>,
+    /// Only finished items, `items` adds the one that is being written.
+    done: Vec<Arc<Item>>,
+    /// The state that a test has given together with the items.
+    given: Option<ThreadStatus>,
     options: ChatOptions,
     queue: Vec<String>,
     turn: Option<Turn>,
@@ -53,7 +56,7 @@ impl Step {
         match self {
             Self::Think(length) => *length,
             Self::Text(text) => CHARACTER * text.chars().count() as u32,
-            Self::Tool(tool) => tool.elapsed,
+            Self::Tool(tool) => tool.elapsed.unwrap_or_default(),
             Self::Fail(_) => Duration::ZERO,
         }
     }
@@ -61,12 +64,12 @@ impl Step {
 
 impl Turn {
     /// A tool Claude has to ask about. Reading needs no permission.
-    fn asks(&self, mode: Mode) -> Option<&ToolCall> {
+    fn asks(&self, mode: Mode) -> Option<&ToolUse> {
         match self.steps.front() {
             Some(Step::Tool(tool))
                 if mode == Mode::Manual
                     && !self.is_allowed
-                    && matches!(tool.tool, Tool::Bash | Tool::Other) =>
+                    && !matches!(tool.name.as_str(), "Read" | "Grep") =>
             {
                 Some(tool)
             }
@@ -79,6 +82,7 @@ impl Chat {
     pub fn empty() -> Self {
         Self {
             done: Vec::new(),
+            given: None,
             options: ChatOptions::default(),
             queue: Vec::new(),
             turn: None,
@@ -92,17 +96,13 @@ impl Chat {
         modified: SystemTime,
         now: Duration,
     ) -> Self {
-        let (messages, rest) = conversation::seeded(title, status);
-        let count = messages.len();
+        let (contents, rest) = conversation::seeded(title, status);
+        let count = contents.len();
         let mut chat = Self::empty();
-        chat.done = messages
-            .into_iter()
-            .enumerate()
-            .map(|(ix, content)| Message {
-                time: modified - Duration::from_secs(20) * (count - 1 - ix) as u32,
-                content,
-            })
-            .collect();
+        for (ix, content) in contents.into_iter().enumerate() {
+            let before = Duration::from_secs(20) * (count - 1 - ix) as u32;
+            chat.add(content, modified - before);
+        }
         if status == ThreadStatus::Waiting {
             chat.options.mode = Mode::Manual;
         }
@@ -117,10 +117,39 @@ impl Chat {
         chat
     }
 
+    /// The id is the order in the conversation, so an item has the same one while it is written and
+    /// when it is done.
+    fn item(&self, content: ItemContent, time: SystemTime) -> Arc<Item> {
+        Arc::new(Item {
+            id: ItemId::new(self.done.len().to_string()),
+            time: Some(time),
+            content,
+        })
+    }
+
+    fn add(&mut self, content: ItemContent, time: SystemTime) {
+        self.done.push(self.item(content, time));
+    }
+
+    /// Ends the turn, `now` is the time from the beginning of the world.
+    fn end(&mut self, outcome: Outcome, now: Duration, clock: Clock) {
+        if let Some(turn) = self.turn.take() {
+            let elapsed = now.saturating_sub(turn.started);
+            self.add(conversation::end(outcome, elapsed), clock.time(now));
+        }
+    }
+
+    /// Any items in place of those of the simulation.
+    pub(crate) fn give(&mut self, items: Vec<Arc<Item>>, status: ThreadStatus) {
+        self.done = items;
+        self.given = Some(status);
+        self.turn = None;
+    }
+
     /// The start of the first line of the first message.
     pub fn title(&self) -> Option<String> {
-        self.done.iter().find_map(|message| match &message.content {
-            MessageContent::User(text) => {
+        self.done.iter().find_map(|item| match &item.content {
+            ItemContent::User(text) => {
                 let line = text.lines().next()?;
                 Some(line.chars().take(TITLE_LENGTH).collect())
             }
@@ -129,13 +158,16 @@ impl Chat {
     }
 
     pub fn status(&self) -> ThreadStatus {
-        match (&self.turn, self.done.last()) {
+        if let Some(status) = self.given {
+            return status;
+        }
+        match (&self.turn, self.done.last().map(|item| &item.content)) {
             (Some(turn), _) if turn.asks(self.options.mode).is_some() => {
                 ThreadStatus::Waiting
             }
             (Some(_), _) => ThreadStatus::Working,
-            (None, Some(last))
-                if matches!(last.content, MessageContent::Error(_)) =>
+            (None, Some(ItemContent::TurnEnd(end)))
+                if end.outcome == Outcome::Failed =>
             {
                 ThreadStatus::Failed
             }
@@ -144,7 +176,7 @@ impl Chat {
     }
 
     pub fn modified(&self) -> Option<SystemTime> {
-        self.done.last().map(|message| message.time)
+        self.done.last().and_then(|item| item.time)
     }
 
     /// Finishes the steps whose time has come, and after an answer begins the next message of the
@@ -153,7 +185,7 @@ impl Chat {
         while let Some(turn) = &mut self.turn {
             let Some(step) = turn.steps.front() else {
                 let ended = turn.step_started;
-                self.turn = None;
+                self.end(Outcome::Done, ended, clock);
                 if !self.queue.is_empty() {
                     let text = self.queue.remove(0);
                     self.start(text, ended, clock);
@@ -165,26 +197,22 @@ impl Chat {
                 return;
             }
 
-            let content = match step.clone() {
-                Step::Think(_) => None,
-                Step::Text(text) => Some(MessageContent::Assistant(text)),
-                Step::Tool(mut tool) => {
-                    tool.start = turn.step_started.saturating_sub(turn.started);
-                    Some(MessageContent::Tool(tool))
-                }
-                Step::Fail(error) => Some(MessageContent::Error(error.into())),
-            };
+            let began = clock.time(turn.step_started);
+            let step = step.clone();
             turn.steps.pop_front();
             turn.step_started = end;
             turn.is_allowed = false;
-            let has_failed = matches!(content, Some(MessageContent::Error(_)));
-            self.done.extend(content.map(|content| Message {
-                time: clock.time(end),
-                content,
-            }));
-            // After an error the queue waits for the user.
-            if has_failed {
-                self.turn = None;
+            match step {
+                Step::Think(_) => {}
+                Step::Text(text) => {
+                    self.add(ItemContent::Assistant(text), clock.time(end));
+                }
+                Step::Tool(tool) => self.add(ItemContent::Tool(tool), began),
+                // After an error the queue waits for the user.
+                Step::Fail(error) => {
+                    self.add(ItemContent::Error(error.into()), clock.time(end));
+                    self.end(Outcome::Failed, end, clock);
+                }
             }
         }
     }
@@ -196,10 +224,7 @@ impl Chat {
             steps: conversation::answer(&text, self.options.mode).into(),
             is_allowed: false,
         });
-        self.done.push(Message {
-            time: clock.time(at),
-            content: MessageContent::User(text),
-        });
+        self.add(ItemContent::User(text), clock.time(at));
     }
 
     pub fn send(&mut self, text: &str, clock: Clock) -> Result<()> {
@@ -217,21 +242,18 @@ impl Chat {
 
     pub fn stop(&mut self, clock: Clock) -> Result<()> {
         let partial = self.partial(clock);
-        if self.turn.take().is_none() {
+        if self.turn.is_none() {
             return Err(BackendError::refused("The thread has already finished"));
         }
         let time = clock.time(clock.now);
-        self.done.extend(partial.map(|mut content| {
-            if let MessageContent::Tool(tool) = &mut content {
-                tool.output = Some("Stopped before it ended".into());
-                tool.is_error = true;
+        if let Some(mut content) = partial {
+            if let ItemContent::Tool(tool) = &mut content {
+                tool.state = ToolState::Stopped;
             }
-            Message { time, content }
-        }));
-        self.done.push(Message {
-            time,
-            content: MessageContent::Stopped,
-        });
+            self.add(content, time);
+        }
+        self.add(ItemContent::Stopped, time);
+        self.end(Outcome::Stopped, clock.now, clock);
         Ok(())
     }
 
@@ -252,14 +274,10 @@ impl Chat {
             return Ok(());
         }
         turn.steps = conversation::after_rejection().into();
-        tool.start = clock.now.saturating_sub(turn.started);
-        tool.elapsed = Duration::ZERO;
+        tool.elapsed = None;
         tool.output = Some("Rejected by the user".into());
-        tool.is_error = true;
-        self.done.push(Message {
-            time: clock.time(clock.now),
-            content: MessageContent::Tool(tool),
-        });
+        tool.state = ToolState::Failed;
+        self.add(ItemContent::Tool(tool), clock.time(clock.now));
         Ok(())
     }
 
@@ -282,22 +300,22 @@ impl Chat {
     }
 
     /// The step that runs, as it is seen now.
-    fn partial(&self, clock: Clock) -> Option<MessageContent> {
+    fn partial(&self, clock: Clock) -> Option<ItemContent> {
         let turn = self.turn.as_ref()?;
         let elapsed = clock.now.saturating_sub(turn.step_started);
         match turn.steps.front()? {
             Step::Text(text) => {
                 let count = elapsed.div_duration_f64(CHARACTER) as usize;
                 let shown: String = text.chars().take(count).collect();
-                (!shown.is_empty()).then_some(MessageContent::Assistant(shown))
+                (!shown.is_empty()).then_some(ItemContent::Assistant(shown))
             }
-            Step::Tool(tool) => Some(MessageContent::Tool(ToolCall {
+            Step::Tool(tool) => Some(ItemContent::Tool(ToolUse {
+                state: ToolState::Running,
                 output: None,
-                start: turn.step_started.saturating_sub(turn.started),
-                // Whole seconds, or the message would change at each read.
+                // Whole seconds, or the item would change at each read.
                 elapsed: match turn.asks(self.options.mode) {
-                    Some(_) => Duration::ZERO,
-                    None => Duration::from_secs(elapsed.as_secs()),
+                    Some(_) => None,
+                    None => Some(Duration::from_secs(elapsed.as_secs())),
                 },
                 ..tool.clone()
             })),
@@ -305,15 +323,12 @@ impl Chat {
         }
     }
 
-    pub fn messages(&self, clock: Clock) -> Vec<Message> {
-        let mut messages = self.done.clone();
+    pub fn items(&self, clock: Clock) -> Vec<Arc<Item>> {
+        let mut items = self.done.clone();
         if let (Some(content), Some(turn)) = (self.partial(clock), &self.turn) {
-            messages.push(Message {
-                time: clock.time(turn.step_started),
-                content,
-            });
+            items.push(self.item(content, clock.time(turn.step_started)));
         }
-        messages
+        items
     }
 
     pub fn detail(&self, cwd: &std::path::Path) -> domain::Chat {
@@ -326,7 +341,10 @@ impl Chat {
                 max: CONTEXT_MAX,
             },
             request: asked.map(|tool| domain::PermissionRequest {
-                command: tool.input.clone(),
+                command: match tool.name.as_str() {
+                    "Bash" => tool.input.clone(),
+                    name => format!("{name} {}", tool.input),
+                },
                 cwd: cwd.to_path_buf(),
             }),
             queue: self.queue.clone(),

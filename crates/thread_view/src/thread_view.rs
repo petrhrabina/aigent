@@ -1,32 +1,37 @@
 //! A conversation with a thread: the transcript, the message and the options of Claude.
 
 mod composer;
+mod diagram;
+mod formula;
+mod item;
+mod markdown;
+mod output;
+mod pictures;
 mod rows;
 mod transcript;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-use app_state::{AppState, Loadable, Slot};
-use domain::{Message, Place, ThreadId, ThreadStatus, place};
+use app_state::{AppState, Loadable, Slot, TranscriptChanged};
+use domain::{Place, ThreadId, ThreadStatus, place};
 use gpui_kit::component::{
     Icon, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
     input::{InputEvent, TextareaState},
     menu::{DropdownMenu, PopupMenuItem},
-    message_scroller::{MessageScroller, MessageScrollerState},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use ui::{failed, loading, message};
 
-use rows::{Row, rows};
+use transcript::Transcript;
 
 pub struct ThreadView {
     state: Entity<AppState>,
     input: Entity<TextareaState>,
-    scroller: Entity<MessageScrollerState>,
+    transcript: Entity<Transcript>,
     /// The thread that is shown. Everything below belongs to it and is dropped with another one.
     thread: Option<ThreadId>,
     /// The panel is in sight. When it opens, the cursor goes back to the field of the message.
@@ -34,14 +39,7 @@ pub struct ThreadView {
     /// After opening one can type at once, but the field is shown only with the loaded
     /// conversation.
     wants_focus: bool,
-    messages: Vec<Message>,
     is_working: bool,
-    is_waiting: bool,
-    rows: Vec<Row>,
-    /// The indexes of the messages with an expanded tool.
-    open_tools: HashSet<usize>,
-    /// The indexes of the messages of the user that begin the expanded answers.
-    open_turns: HashSet<usize>,
     /// The messages being written to the other threads.
     drafts: HashMap<ThreadId, SharedString>,
 }
@@ -69,26 +67,24 @@ impl ThreadView {
             this.update_thread(window, cx);
         })
         .detach();
+        // A streamed answer: only the transcript changes.
+        cx.subscribe(&state, |this, state, _: &TranscriptChanged, cx| {
+            if let Some(detail) = state.read(cx).thread.ready().cloned() {
+                this.transcript.update(cx, |it, cx| it.show(&detail, cx));
+            }
+        })
+        .detach();
 
         Self {
+            transcript: cx.new(|cx| Transcript::new(state.clone(), cx)),
             state,
             input,
-            scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
             thread: None,
             is_shown: false,
             wants_focus: false,
-            messages: Vec::new(),
             is_working: false,
-            is_waiting: false,
-            rows: Vec::new(),
-            open_tools: HashSet::new(),
-            open_turns: HashSet::new(),
             drafts: HashMap::new(),
         }
-    }
-
-    fn note(&self, action: &str, detail: String, cx: &App) {
-        self.state.read(cx).note(action, detail);
     }
 
     /// Takes over the loaded conversation. Is called after each change of the state of the
@@ -105,7 +101,7 @@ impl ThreadView {
         let detail = state.thread.ready().filter(|it| it.thread.id == id);
         let status = detail.map(|it| it.thread.status);
         let has_chat = detail.is_some_and(|it| it.chat.is_some());
-        let messages = detail.map(|it| it.messages.clone());
+        let detail = detail.cloned();
 
         if self.thread.as_ref() != Some(&id) {
             self.show_thread(id, window, cx);
@@ -115,18 +111,13 @@ impl ThreadView {
             self.input.update(cx, |input, cx| input.focus(window, cx));
         }
         self.is_working = status == Some(ThreadStatus::Working);
-        self.is_waiting = status == Some(ThreadStatus::Waiting);
-        // During a new attempt after an error the messages are missing for a while, then the
-        // transcript is made anew.
-        let messages = messages.unwrap_or_default();
-        let changed: Vec<_> = (0..self.messages.len().min(messages.len()))
-            .filter(|&ix| self.messages[ix] != messages[ix])
-            .collect();
-        self.messages = messages;
-        self.update_rows(cx);
-        for ix in changed {
-            self.remeasure_message(ix, cx);
-        }
+        // During a new attempt after an error there is nothing for a while, then the transcript is made
+        // anew.
+        self.transcript.update(cx, |transcript, cx| match &detail {
+            Some(detail) => transcript.show(detail, cx),
+            None => transcript.clear(cx),
+        });
+        cx.notify();
     }
 
     fn show_thread(
@@ -144,53 +135,7 @@ impl ThreadView {
         }
         self.input
             .update(cx, |input, cx| input.set_value(draft, window, cx));
-        self.messages.clear();
-        self.rows.clear();
-        self.open_tools.clear();
-        self.open_turns.clear();
-        self.scroller.update(cx, |it, cx| it.reset(0, cx));
-    }
-
-    /// Makes the rows anew and tells the list only what has changed, so that it does not jump.
-    fn update_rows(&mut self, cx: &mut Context<Self>) {
-        let new = rows(
-            &self.messages,
-            self.is_working,
-            self.is_waiting,
-            &self.open_turns,
-        );
-        if new != self.rows {
-            let pairs = self.rows.iter().zip(&new);
-            let same = pairs.take_while(|(old, new)| old == new).count();
-            let (old_count, count) = (self.rows.len(), new.len() - same);
-            self.scroller.update(cx, |scroller, cx| {
-                if !scroller.splice(same..old_count, count, cx) {
-                    tracing::error!(
-                        same,
-                        old_count,
-                        count,
-                        "the transcript lost its rows"
-                    );
-                    scroller.reset(same + count, cx);
-                }
-            });
-            self.rows = new;
-        }
-        cx.notify();
-    }
-
-    /// The message has another height.
-    fn remeasure_message(&mut self, message: usize, cx: &mut Context<Self>) {
-        let row = self
-            .rows
-            .iter()
-            .position(|row| *row == Row::Message(message));
-        if let Some(row) = row {
-            self.scroller.update(cx, |scroller, cx| {
-                scroller.remeasure_items(row..row + 1, cx);
-            });
-        }
-        cx.notify();
+        self.transcript.update(cx, |it, cx| it.clear(cx));
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -201,7 +146,7 @@ impl ThreadView {
         };
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
-        self.scroller.update(cx, |it, cx| it.scroll_to_end(cx));
+        self.transcript.update(cx, |it, cx| it.scroll_to_end(cx));
         let sent = self.state.update(cx, |state, cx| {
             state.send_message(thread.clone(), text.clone(), cx)
         });
@@ -405,23 +350,16 @@ impl Render for ThreadView {
             Loadable::Ready(detail) => detail,
         };
 
-        let view = cx.entity();
-        let transcript = if self.rows.is_empty() {
-            message("Nothing has been written here yet.", cx)
-        } else {
-            MessageScroller::new(
-                "transcript",
-                self.scroller.clone(),
-                move |ix, _, cx| view.update(cx, |this, cx| this.row(ix, cx)),
-            )
-            .with_row_style(StyleRefinement::default().px(px(0.)).pb(px(10.)))
-            .size_full()
-            .into_any_element()
-        };
         v_flex()
             .size_full()
             .gap_3()
-            .child(div().w_full().flex_1().min_h_0().child(transcript))
+            .child(
+                div()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.transcript.clone()),
+            )
             .child(match &detail.chat {
                 Some(chat) => self
                     .composer(&detail.thread.id, chat, cx)

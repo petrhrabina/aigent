@@ -2,6 +2,7 @@
 //! without opening a window.
 
 use std::cell::RefCell;
+use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -14,6 +15,7 @@ use diagnostics::Capture;
 use domain::{
     Backend, Page, PageScope, SearchQuery, ThreadId, ThreadStatus, WorkflowId,
 };
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::*;
 use mock_backend::MockBackend;
 use store::Store;
@@ -23,7 +25,7 @@ use workbench::actions::{OpenCommands, OpenPalette, OpenThreads};
 type Prepare = fn(&mut AppState, &mut Context<AppState>);
 
 /// The name of the picture, the index of the workspace and what is done before drawing.
-const PAGES: [(&str, usize, Prepare); 27] = [
+const PAGES: [(&str, usize, Prepare); 30] = [
     ("overview", 0, |_, _| {}),
     ("overview-failed-threads", 2, |_, _| {}),
     ("collapsed", 0, |state, cx| state.toggle_sidebar(cx)),
@@ -47,6 +49,16 @@ const PAGES: [(&str, usize, Prepare); 27] = [
             .detach();
     }),
     ("thread-idle", 0, |state, cx| {
+        open_thread(state, ThreadStatus::Idle, cx);
+    }),
+    // `give_items` puts each kind of item into these.
+    ("thread-tools", 0, |state, cx| {
+        open_thread(state, ThreadStatus::Idle, cx);
+    }),
+    ("thread-answer", 0, |state, cx| {
+        open_thread(state, ThreadStatus::Idle, cx);
+    }),
+    ("thread-items", 0, |state, cx| {
         open_thread(state, ThreadStatus::Idle, cx);
     }),
     ("thread-new", 0, |state, cx| state.create_thread(cx)),
@@ -184,6 +196,50 @@ fn finish_unseen(
     cx.advance_clock(Duration::from_secs(3));
     cx.run_until_parked();
     cx.update(|cx| state.update(cx, |state, cx| state.close_thread_panel(cx)));
+}
+
+/// Which of the items of each kind are in the picture of this name, and what is clicked in it.
+fn items_of(name: &str) -> Option<(Range<usize>, &'static [&'static str])> {
+    match name {
+        "thread-tools" => Some((
+            0..7,
+            &[
+                "subagent-subagent",
+                "tool-inside-tool",
+                "thinking-thinking",
+                "tool-tool-ticket",
+            ],
+        )),
+        "thread-answer" => Some((7..9, &[])),
+        "thread-items" => Some((0..19, &[])),
+        _ => None,
+    }
+}
+
+fn give_items(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    state: &Entity<AppState>,
+    backend: &MockBackend,
+    (range, clicks): (Range<usize>, &[&'static str]),
+) {
+    let thread = cx.update(|cx| state.read(cx).selected_thread.clone());
+    let thread = thread.expect("the thread is open");
+    let items = mock_backend::every_item()[range].to_vec();
+    // The last turn of a waiting thread is not folded.
+    backend
+        .give_items(&thread, items, ThreadStatus::Waiting)
+        .expect("the thread exists");
+    cx.advance_clock(Duration::from_millis(100));
+    cx.run_until_parked();
+    for id in clicks {
+        cx.update_window(window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.click(*id, cx);
+        })
+        .expect("the window is still open");
+        cx.run_until_parked();
+    }
 }
 
 /// The names of the pictures over a real folder, what is done before drawing and how the folder is.
@@ -362,6 +418,9 @@ fn main() {
         cx.update(|cx| state.update(cx, prepare));
         if name == "status-threads" {
             finish_unseen(&mut cx, &state, &backend);
+        }
+        if let Some(items) = items_of(name) {
+            give_items(&mut cx, window, &state, &backend, items);
         }
         let file = folder.join(format!("{name}.png"));
         save(&mut cx, window, &capture, &file, palette_of(name));

@@ -789,11 +789,14 @@ dependencies = [
 name = "backend"
 version = "0.4.6"
 dependencies = [
+ "claude-agent",
  "crossbeam-channel",
+ "diagnostics",
  "domain",
  "floem_rope",
  "futures",
  "git2",
+ "jiff 1.1.1",
  "lsp-types 0.95.1",
  "parking_lot",
  "paths",
@@ -9949,7 +9952,10 @@ version = "0.4.6"
 dependencies = [
  "app_state",
  "domain",
+ "futures",
  "gpui-kit",
+ "math",
+ "mermaid",
  "tracing",
  "ui",
 ]

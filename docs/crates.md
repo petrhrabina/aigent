@@ -31,7 +31,7 @@ of one part then rebuilds that part and what is above it, not the whole applicat
 | `diagnostics` | 1 foundation | The log of a run and the journal of problems, and the binary `errors`, which prints it. No GPUI. | `paths` |
 | `mock_backend` | 1 foundation | `Backend` over a made-up world in memory: for the tests of the window and for `task preview`, never for the application. The files of its workspaces are in `data/`. | `domain` |
 | `store` | 1 foundation | What arises in the application, in one SQLite database: the workspaces and the state of the window. One thread writes, reads do not wait for it. No GPUI. | `domain` |
-| `backend` | 1 foundation | `Backend` over real data: the workspaces and the state of the window from `store`, and one proxy for each folder that is used, its answers, and its notifications as events of `domain`. For now files, git, and the copies of open documents that the language servers see. | `domain`, `proxy`, `rpc`, `store` |
+| `backend` | 1 foundation | `Backend` over real data: the workspaces and the state of the window from `store`, and one proxy for each folder that is used, its answers, and its notifications as events of `domain`. For now files, git, and the copies of open documents that the language servers see. `TranscriptReader` makes the items of a conversation from the messages of Claude, nobody starts Claude yet. | `claude-agent`, `domain`, `proxy`, `rpc`, `store` |
 | `math` | 1 foundation | A formula as SVG. | none |
 | `mermaid` | 1 foundation | A diagram as SVG. | none |
 | `document` | 2 base UI | An open file: the editor of the kit with its text, the copy of the text in the backend told of each change, and the diagnostics of the servers moved with the text. | `domain`, `encoding` |
@@ -44,7 +44,7 @@ of one part then rebuilds that part and what is above it, not the whole applicat
 | `project_view` | 3 domain | The page of a project. | `app_state`, `domain`, `ui` |
 | `workflow_view` | 3 domain | The page of a workflow: the graph of steps, the Observatory, the detail of an agent. | `app_state`, `domain`, `ui` |
 | `problems_view` | 3 domain | The page of problems: those in the code and those of the application, from the journal. | `app_state`, `diagnostics`, `domain`, `ui` |
-| `thread_view` | 3 domain | The conversation with Claude. | `app_state`, `domain`, `ui` |
+| `thread_view` | 3 domain | The conversation with Claude: the list of its items, tools and their output, diagrams and formulas in Markdown, the composer. | `app_state`, `domain`, `math`, `mermaid`, `ui` |
 | `file_view` | 3 domain | The editor of a file. | `app_state`, `document`, `ui` |
 | `diff_view` | 3 domain | The changes of a file against the last commit. | `app_state`, `ui` |
 | `terminal_view` | 3 domain | A terminal in the bottom panel, a sample until phase 6. | `app_state`, `domain`, `ui` |
@@ -63,7 +63,7 @@ dependencies name their versions themselves, and some are newer than those of th
 (`thiserror` 2, `zstd` 0.14). It builds only on macOS with Apple silicon, so the whole workspace does
 too. How it works inside: [sidecar/README.md](../sidecar/README.md).
 
-It has no reader in the application yet, and `unused-export` still finds nothing in it: its tests and
+Only `backend` reads it, so far just its messages. `unused-export` still finds nothing in it: its tests and
 examples use its whole API, and they count as readers.
 
 ## The rules
