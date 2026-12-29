@@ -31,7 +31,7 @@ impl Queries {
     /// languages. A place in a language that is not in the table is left out: most of the queries
     /// have one for the words `TODO` and `FIXME` in comments, and each pattern costs time when a file
     /// is opened.
-    pub fn name_inside(
+    pub(crate) fn name_inside(
         &mut self,
         grammar: &tree_sitter::Language,
     ) -> Result<Vec<&'static Language>, tree_sitter::QueryError> {

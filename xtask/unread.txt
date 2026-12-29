@@ -9,7 +9,6 @@ unused-export http_client log_network_error
 unused-export http_client set_offline
 unused-export mermaid DEFAULT_FONT_SIZE
 unused-export mermaid get_or_render
-unused-export mermaid light
 unused-export mermaid rgba
 unused-export meta RELEASE
 unused-export plugin_host dap
