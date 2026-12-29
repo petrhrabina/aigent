@@ -8,7 +8,7 @@ use domain::{
 };
 use gpui_kit::{Context, Task};
 
-use crate::data::{Loadable, Panel, View};
+use crate::data::{Leaving, Loadable, Panel, View};
 use crate::loading::Slot;
 use crate::{AppState, NoticeLevel};
 
@@ -235,6 +235,14 @@ impl AppState {
 
     pub fn remove_worktree(&mut self, worktree: WorktreeId, cx: &mut Context<Self>) {
         self.note("remove worktree", &worktree);
+        self.leave(Leaving::RemovedWorktree(worktree), cx);
+    }
+
+    pub(crate) fn delete_worktree(
+        &mut self,
+        worktree: WorktreeId,
+        cx: &mut Context<Self>,
+    ) {
         if self.data.run_worktree.as_ref() == Some(&worktree) {
             self.data.run_worktree = None;
         }

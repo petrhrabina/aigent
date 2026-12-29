@@ -10,28 +10,31 @@
 //! The text of the editor is the only true one. The copy is told of each change in order, by calls
 //! that do not wait. When it cannot follow, or is gone, it gets the whole text again.
 //!
-//! Not here yet, the package `rewrite/document` adds it: what is unsaved, the save, a change of the
-//! file on the disk and the conflict of the two. The origin of the text ([`DocumentOrigin`]) is
-//! what a save compares the disk with.
+//! How the text and the file on the disk stay together is in `disk`.
 
+mod disk;
 mod edits;
 mod history;
 mod marks;
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use domain::{
-    Backend, BackendError, CopyEnded, DocumentCopy, DocumentOrigin, FileDiagnostics,
+    Backend, BackendError, CopyEnded, DocumentCopy, DocumentText, FileDiagnostics,
     OpenedDocument,
 };
+use gpui_kit::component::Rope;
 use gpui_kit::component::input::{EditorState, InputEditsEvent};
 use gpui_kit::*;
 
+use disk::Disk;
 use edits::Span;
 use history::{History, NotKnown};
 use marks::Marks;
+
+pub use disk::{NotSaved, Trouble};
 
 /// The way to the copy in the backend.
 enum Link {
@@ -51,12 +54,36 @@ pub struct Document {
     path: String,
     history: History,
     copy: Link,
-    origin: DocumentOrigin,
+    disk: Disk,
     marks: Marks,
     /// Made when the document is first shown, as it needs a window.
-    editor: Option<Entity<EditorState>>,
+    editor: Option<(Entity<EditorState>, AnyWindowHandle)>,
     watches: Vec<Subscription>,
+    /// As it was told the last time.
+    state: DocumentState,
 }
+
+/// What of a document is seen besides its text. A change of it is an event of the document.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DocumentState {
+    /// The disk has another text than the editor.
+    pub is_unsaved: bool,
+    pub is_saving: bool,
+    /// The file cannot be written, so the editor takes no edits.
+    pub is_read_only: bool,
+    pub trouble: Option<Trouble>,
+    /// The text is nowhere but in the editor, so it would be lost with it.
+    pub is_only_here: bool,
+}
+
+impl DocumentState {
+    /// Whether a save has something to do.
+    pub fn can_save(&self) -> bool {
+        self.is_unsaved || self.trouble.is_some()
+    }
+}
+
+impl EventEmitter<DocumentState> for Document {}
 
 impl Document {
     /// The file as the backend has opened it. Dropping the document closes it there.
@@ -66,27 +93,31 @@ impl Document {
         path: String,
         opened: OpenedDocument,
     ) -> Self {
-        Self {
+        let history = History::new(&opened.text, opened.revision);
+        let disk = Disk::new(history.text(), opened.origin, opened.is_read_only);
+        let mut document = Self {
             backend,
             cwd,
             path,
-            history: History::new(&opened.text, opened.revision),
+            history,
             copy: Link::Open(opened.copy),
-            origin: opened.origin,
+            disk,
             marks: Marks::default(),
             editor: None,
             watches: Vec::new(),
-        }
+            state: DocumentState::default(),
+        };
+        document.state.is_read_only = opened.is_read_only;
+        document
+    }
+
+    pub fn state(&self) -> &DocumentState {
+        &self.state
     }
 
     /// The path from the folder.
     pub fn path(&self) -> &str {
         &self.path
-    }
-
-    /// Whether it is the file at `path` in the folder `cwd`.
-    pub fn is_of(&self, cwd: &Path, path: &str) -> bool {
-        self.cwd == cwd && self.path == path
     }
 
     /// The text that the backend has been told of. It is that of the editor, without a letter that is
@@ -107,12 +138,17 @@ impl Document {
         cx: &mut Context<Self>,
         configure: impl FnOnce(EditorState) -> EditorState,
     ) -> Entity<EditorState> {
-        if let Some(editor) = &self.editor {
+        if let Some((editor, _)) = &self.editor {
             return editor.clone();
         }
         let text = self.text();
-        let editor =
-            cx.new(|cx| configure(EditorState::new(window, cx)).default_value(text));
+        let is_read_only = self.state.is_read_only;
+        let editor = cx.new(|cx| {
+            let mut editor =
+                configure(EditorState::new(window, cx)).default_value(text);
+            editor.set_readonly(is_read_only, cx);
+            editor
+        });
         self.watches = vec![
             cx.subscribe(&editor, |this, _, event: &InputEditsEvent, cx| {
                 this.edited(event, cx);
@@ -125,9 +161,12 @@ impl Document {
                 {
                     this.show_marks(cx);
                 }
+                mend_carets(&editor, cx);
+                // A letter that is being composed comes and goes without an edit.
+                this.refresh(cx);
             }),
         ];
-        self.editor = Some(editor.clone());
+        self.editor = Some((editor.clone(), window.window_handle()));
         self.show_marks(cx);
         editor
     }
@@ -141,6 +180,16 @@ impl Document {
             };
             (span, after)
         });
+        self.follow(edits, cx);
+        self.refresh(cx);
+    }
+
+    /// Takes the edits over and tells the copy of them.
+    fn follow<'a>(
+        &mut self,
+        edits: impl IntoIterator<Item = (Span, &'a Rope)>,
+        cx: &mut Context<Self>,
+    ) {
         let Some((spans, edits)) = self.history.follow(edits) else {
             return;
         };
@@ -153,7 +202,7 @@ impl Document {
             Link::Gone => Err(CopyEnded),
         };
         self.after_telling(told, cx);
-        cx.notify();
+        self.text_changed(cx);
     }
 
     /// The copy has missed something, so it is given the whole text.
@@ -175,13 +224,29 @@ impl Document {
             return;
         }
         tracing::warn!(path = %self.path, "the copy of a document is gone, it is opened again");
+        self.open_again(cx);
+    }
+
+    fn open_again(&mut self, cx: &mut Context<Self>) {
+        let was_gone = matches!(self.copy, Link::Gone);
         let backend = self.backend.clone();
         let (cwd, path) = (self.cwd.clone(), self.path.clone());
+        let (text, revision) =
+            (self.history.text().clone(), self.history.revision());
+        // Whoever has written to the disk since must not be written over.
+        let origin = self.disk.origin().clone();
         let task = cx.spawn(async move |this, cx| {
-            let opened = cx
-                .background_spawn(async move { backend.open_document(&cwd, &path) })
-                .await;
-            let taken = this.update(cx, |this, _| this.opened_again(opened));
+            let opening = cx.background_spawn(async move {
+                let text = DocumentText {
+                    text: text.to_string(),
+                    revision,
+                };
+                backend.reopen_document(&cwd, &path, text, &origin)
+            });
+            let opened = opening.await;
+            let taken = this.update(cx, |this, cx| {
+                this.opened_again(opened, revision, was_gone, cx);
+            });
             if let Err(error) = taken {
                 tracing::debug!(%error, "a document was closed while it was opened again");
             }
@@ -189,31 +254,42 @@ impl Document {
         self.copy = Link::Opening { _task: task };
     }
 
+    /// The copy has the text with the number `revision`, which can be an older one by now.
     fn opened_again(
         &mut self,
-        opened: std::result::Result<OpenedDocument, BackendError>,
+        opened: std::result::Result<Box<dyn DocumentCopy>, BackendError>,
+        revision: u64,
+        was_gone: bool,
+        cx: &mut Context<Self>,
     ) {
-        let opened = match opened {
-            Ok(opened) => opened,
+        let copy = match opened {
+            Ok(copy) => copy,
             Err(error) => {
-                tracing::error!(path = %self.path, %error, "a document cannot be opened again");
+                // Each letter tries it again, once is enough to be told.
+                match was_gone {
+                    true => {
+                        tracing::debug!(path = %self.path, %error, "a document cannot be opened again");
+                    }
+                    false => {
+                        tracing::error!(path = %self.path, %error, "a document cannot be opened again");
+                    }
+                }
                 self.copy = Link::Gone;
+                self.copy_is_gone(error, cx);
                 return;
             }
         };
-        // Its text is that of the disk, ours is the one that counts. It still comes from what was on
-        // the disk at first: whoever has written there since must not be written over.
-        let revision = self.history.renumber(opened.revision);
-        let text = self.history.text().to_string();
-        let told = opened
-            .copy
-            .comes_from(&self.origin)
-            .and_then(|()| opened.copy.replace(text, revision));
+        let now = self.history.revision();
+        let mut told = copy.comes_from(self.disk.origin());
+        if told.is_ok() && now != revision {
+            told = copy.replace(self.history.text().to_string(), now);
+        }
         // Not at once again: a proxy that has fallen over this very text would do so for ever.
         self.copy = match told {
-            Ok(()) => Link::Open(opened.copy),
+            Ok(()) => Link::Open(copy),
             Err(CopyEnded) => Link::Gone,
         };
+        self.copy_is_back(cx);
     }
 
     /// Takes all that a server knows about the file, in place of what it has said before.
@@ -234,7 +310,7 @@ impl Document {
 
     /// Gives the diagnostics to the editor, which forgets them at each edit.
     fn show_marks(&self, cx: &mut Context<Self>) {
-        let Some(editor) = &self.editor else {
+        let Some((editor, _)) = &self.editor else {
             return;
         };
         editor.update(cx, |editor, cx| {
@@ -250,6 +326,39 @@ impl Document {
             diagnostics.extend(self.marks.to_show(&shown, difference.as_ref()));
             cx.notify();
         });
+    }
+}
+
+/// Takes the carets out of the places where the kit 1.2.0 would fall over them.
+///
+/// Moving a line down with a caret between a `\r` and its `\n` puts it past the end of the text, and
+/// the next edit there is a panic. No key leads between the two, but a `\r` that is written right
+/// before a `\n` does.
+fn mend_carets(editor: &Entity<EditorState>, cx: &mut Context<Document>) {
+    let (selections, text) = {
+        let editor = editor.read(cx);
+        if editor.is_composing() {
+            return;
+        }
+        (editor.selections(), editor.text().clone())
+    };
+    let mend = |at: usize| match at {
+        at if at > text.len() => text.len(),
+        at if at > 0
+            && at < text.len()
+            && text.byte(at - 1) == b'\r'
+            && text.byte(at) == b'\n' =>
+        {
+            at - 1
+        }
+        at => at,
+    };
+    let mended: Vec<_> = selections
+        .iter()
+        .map(|(range, reversed)| (mend(range.start)..mend(range.end), *reversed))
+        .collect();
+    if mended != selections {
+        editor.update(cx, |editor, cx| editor.set_selections(mended, cx));
     }
 }
 

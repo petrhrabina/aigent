@@ -6,6 +6,7 @@
 mod crash;
 mod environment;
 mod failure;
+mod quit;
 
 use std::{env, error::Error, io, sync::Arc};
 
@@ -23,6 +24,8 @@ use workbench::Workbench;
 pub fn run() {
     let log = start_log();
     crash::install(log.as_ref().ok().map(Diagnostics::run_file));
+
+    quit::install();
 
     // `AllAssets` has every icon of Lucide, the basic `Assets` only those of the components.
     application().with_assets(assets::AllAssets).run(move |cx| {
@@ -116,6 +119,21 @@ fn open(
         }
     })
     .detach();
+    // Quit in the Dock closes the window as its button does. The end of the window ends the rest.
+    quit::ask(
+        {
+            let state = state.clone();
+            move |cx| {
+                let is_safe = state.update(cx, AppState::close_window);
+                if !is_safe {
+                    // The question is in the window, which can be behind the others.
+                    cx.activate(true);
+                }
+                is_safe
+            }
+        },
+        cx,
+    );
     open_window(options, cx, move |window, cx| {
         cx.new(|cx| Workbench::new(state, window, cx))
     })

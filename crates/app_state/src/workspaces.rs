@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use domain::{BackendError, Result, Workspace, WorkspaceId};
 use gpui_kit::{Context, PathPromptOptions, Task};
 
-use crate::data::{Loadable, Panel, View};
+use crate::data::{Leaving, Loadable, Panel, View};
 use crate::loading::Slot;
 use crate::{AppState, NoticeLevel, update};
 
@@ -17,11 +17,24 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.note("select workspace", &workspace.id);
-        self.show_workspace(workspace, cx);
+        self.leave(Leaving::Workspace(workspace), cx);
     }
 
-    fn show_workspace(&mut self, workspace: Workspace, cx: &mut Context<Self>) {
-        self.leave_workspace();
+    /// Shows the workspace, or loads it anew when it is the shown one. Then its files stay open.
+    pub(crate) fn show_workspace(
+        &mut self,
+        workspace: Workspace,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = self.data.workspace.as_ref();
+        if shown.is_some_and(|it| it.id == workspace.id) {
+            let tab = self.data.tab;
+            self.leave_workspace();
+            self.data.tab = tab;
+        } else {
+            self.leave_workspace();
+            self.forget_tabs();
+        }
         self.data.last_workspace = Some(workspace.id.to_string());
         self.data.workspace = Some(workspace);
         for slot in [
@@ -39,7 +52,7 @@ impl AppState {
         }
     }
 
-    /// Nothing of the previous workspace may stay in sight.
+    /// Nothing of the previous workspace may stay in sight, but for its tabs.
     fn leave_workspace(&mut self) {
         self.data.workspace = None;
         self.data.projects = Loadable::Loading;
@@ -76,12 +89,25 @@ impl AppState {
         let is_same = |next: &Workspace| {
             shown.is_some_and(|it| it.id == next.id && it.missing == next.missing)
         };
+        let is_shown = |next: &Workspace| shown.is_some_and(|it| it.id == next.id);
         match next {
             // A new name does not throw away what is open.
             Some(next) if is_same(&next) => self.data.workspace = Some(next),
+            // Its folder has gone or come back.
+            Some(next) if is_shown(&next) => {
+                self.show_workspace(next, cx);
+                self.look_at_files(cx);
+            }
+            // The user is asked before a workspace is removed, so nobody should come here.
+            _ if self.has_unsaved() => {
+                tracing::warn!(
+                    "the workspace is not in the list, its unsaved files stay"
+                );
+            }
             Some(next) => self.show_workspace(next, cx),
             None => {
                 self.leave_workspace();
+                self.forget_tabs();
                 self.data.last_workspace = None;
             }
         }
@@ -134,7 +160,7 @@ impl AppState {
             "add_workspace",
             folder.display().to_string(),
             move |backend| backend.add_workspace(&folder),
-            Self::show_workspace,
+            |this, workspace, cx| this.leave(Leaving::Workspace(workspace), cx),
             cx,
         )
         .detach();
@@ -157,13 +183,21 @@ impl AppState {
         )
     }
 
-    /// Takes the workspace out of the list. Nothing is lost by it, so nobody is asked.
+    /// Takes the workspace out of the list. Its folder stays, so only unsaved files are asked about.
     pub fn remove_workspace(
         &mut self,
         workspace: WorkspaceId,
         cx: &mut Context<Self>,
     ) {
         self.note("remove workspace", &workspace);
+        self.leave(Leaving::RemovedWorkspace(workspace), cx);
+    }
+
+    pub(crate) fn forget_workspace(
+        &mut self,
+        workspace: WorkspaceId,
+        cx: &mut Context<Self>,
+    ) {
         self.change(
             "The workspace was not removed",
             "remove_workspace",

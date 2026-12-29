@@ -5,8 +5,8 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use domain::{
-    CodeDiagnostic, CopyEnded, DocumentEdit, DocumentOrigin, FileDiagnostics,
-    Severity, Utf16Position,
+    Answer, CodeDiagnostic, CopyEnded, DocumentEdit, DocumentOrigin,
+    FileDiagnostics, OnDisk, Saved, Severity, Utf16Position,
 };
 use gpui_kit::component::input::*;
 use gpui_kit::{App, ClipboardItem};
@@ -32,7 +32,7 @@ pub enum Act {
 }
 
 impl Act {
-    fn moves_lines(&self) -> bool {
+    pub fn moves_lines(&self) -> bool {
         let Self::Run(which) = self else {
             return false;
         };
@@ -43,7 +43,7 @@ impl Act {
 }
 
 /// Pieces that are easy to cut in a wrong place.
-fn text(most: usize) -> impl Strategy<Value = String> {
+pub fn text(most: usize) -> impl Strategy<Value = String> {
     let piece = prop_oneof![
         8 => "[a-z ]{1,6}",
         3 => Just("\n".to_string()),
@@ -177,36 +177,29 @@ impl Test {
 
     /// Does all of it before the window is drawn again and the document hears of it.
     pub fn act(&self, open: &Open, acts: Vec<Act>, cx: &mut TestAppContext) {
-        for mut acts in acts.chunk_by(|_, next| !next.moves_lines()) {
-            if acts[0].moves_lines() {
+        // The kit falls over a move with a caret inside of a `\r\n`, and over an edit after it. The
+        // document takes the caret away from there once it hears of it, which is before the next key.
+        let alone = |a: &Act, b: &Act| !a.moves_lines() && !b.moves_lines();
+        let mut was_move = false;
+        for acts in acts.chunk_by(alone) {
+            let is_move = acts[0].moves_lines();
+            if is_move || was_move {
                 cx.run_until_parked();
-                if self.has_caret_in_line_break(open, cx) {
-                    acts = &acts[1..];
-                }
             }
-            cx.update_window(self.window.get(), |_, window, cx| {
-                for act in acts {
-                    act_in(open, act.clone(), window, cx);
-                }
-            })
-            .unwrap();
+            was_move = is_move;
+            self.act_at_once(open, acts, cx);
         }
         cx.run_until_parked();
     }
 
-    /// Whether a caret is between a `\r` and its `\n`. No key leads there, but a `\r` that is
-    /// written right before a `\n` does.
-    ///
-    /// The kit 1.2.0 then moves the line and puts the caret behind the end of the text, where the
-    /// next letter is a panic.
-    fn has_caret_in_line_break(&self, open: &Open, cx: &mut TestAppContext) -> bool {
-        cx.update(|cx| {
-            let editor = open.editor.read(cx);
-            let text = editor.text().to_string();
-            let ends = editor.selections().into_iter();
-            ends.flat_map(|(range, _)| [range.start, range.end])
-                .any(|at| text[..at].ends_with('\r') && text[at..].starts_with('\n'))
+    /// Does it and does not wait for what comes of it.
+    pub fn act_at_once(&self, open: &Open, acts: &[Act], cx: &mut TestAppContext) {
+        cx.update_window(self.window.get(), |_, window, cx| {
+            for act in acts {
+                act_in(open, act.clone(), window, cx);
+            }
         })
+        .unwrap();
     }
 }
 
@@ -215,7 +208,7 @@ impl Test {
 const FEWER: u32 = 20;
 
 /// Runs `check` for many inputs in one window: a new one for each would take most of the time.
-fn for_all<S: Strategy>(
+pub fn for_all<S: Strategy>(
     input: S,
     cx: &mut TestAppContext,
     check: impl Fn(S::Value, &mut TestAppContext),
@@ -264,16 +257,16 @@ async fn the_copy_has_the_text_of_the_editor(cx: &mut TestAppContext) {
 
 /// What becomes of one change on its way.
 #[derive(Clone, Copy, Debug)]
-enum Fate {
+pub enum Fate {
     Comes,
     IsLost,
     ComesTwice,
 }
 
-struct BadWay {
-    copy: Box<dyn DocumentCopy>,
+pub struct BadWay {
+    pub copy: Box<dyn DocumentCopy>,
     /// Of the next changes. Those after them come.
-    fates: Mutex<VecDeque<Fate>>,
+    pub fates: Arc<Mutex<VecDeque<Fate>>>,
 }
 
 impl DocumentCopy for BadWay {
@@ -300,6 +293,18 @@ impl DocumentCopy for BadWay {
     fn comes_from(&self, origin: &DocumentOrigin) -> Result<(), CopyEnded> {
         self.copy.comes_from(origin)
     }
+
+    fn took_disk_text(&self) -> Result<(), CopyEnded> {
+        self.copy.took_disk_text()
+    }
+
+    fn save(&self, revision: u64) -> Result<Answer<Saved>, CopyEnded> {
+        self.copy.save(revision)
+    }
+
+    fn read_disk(&self) -> Result<Answer<OnDisk>, CopyEnded> {
+        self.copy.read_disk()
+    }
 }
 
 #[gpui_kit::test]
@@ -316,7 +321,7 @@ async fn a_lost_or_repeated_change_is_found_and_healed(cx: &mut TestAppContext) 
         prop::collection::vec(fate, 1..15),
     );
     for_all(input, cx, |(text, acts, fates), cx| {
-        let fates = Mutex::new(fates.into());
+        let fates = Arc::new(Mutex::new(fates.into()));
         let open =
             test.open_through(&text, |copy| Box::new(BadWay { copy, fates }), cx);
         for act in acts {

@@ -11,7 +11,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, bail};
-use buffer::{Buffer, CannotOpen, Saved, disk, get_mod_time};
+use buffer::{Buffer, CannotOpen, OutOfStep, Saved, disk, get_mod_time};
 use crossbeam_channel::Sender;
 use encoding::rope_text_pos::RopeTextPosition;
 use floem_editor_core::buffer::rope_text::RopeTextRef;
@@ -453,6 +453,18 @@ impl ProxyHandler for Dispatcher {
                     }),
                 };
                 self.respond_rpc(id, result);
+            }
+            ReopenBuffer {
+                buffer_id,
+                path,
+                content,
+                rev,
+                on_disk,
+            } => {
+                let buffer =
+                    Buffer::reopened(buffer_id, path, &content, rev, on_disk);
+                self.open_buffer(buffer);
+                self.respond_rpc(id, Ok(ProxyResponse::Success {}));
             }
             BufferHead { path } => {
                 let result = if let Some(workspace) = self.workspace.as_ref() {
@@ -1004,7 +1016,10 @@ impl ProxyHandler for Dispatcher {
                     }
                     Ok(Saved::Broken(message)) => Err(RpcError { code: 0, message }),
                     Err(err) => Err(RpcError {
-                        code: 0,
+                        code: match err.is::<OutOfStep>() {
+                            true => RpcError::OUT_OF_STEP,
+                            false => 0,
+                        },
                         message: err.to_string(),
                     }),
                 };
@@ -1035,24 +1050,25 @@ impl ProxyHandler for Dispatcher {
             }
             ReadDiskText { path } => {
                 let path = self.current_path(path);
-                let result = disk::read(&path)
-                    .map_err(|err| RpcError {
-                        code: 0,
-                        message: err.to_string(),
-                    })
-                    .and_then(|read| {
-                        let content =
-                            String::from_utf8(read.bytes).map_err(|err| {
-                                RpcError {
-                                    code: RpcError::NOT_TEXT,
-                                    message: format!("it is not UTF-8 text: {err}"),
-                                }
-                            })?;
-                        Ok(ProxyResponse::DiskText {
+                let result = match read_if_there(&path) {
+                    Ok(Some(read)) => Ok(match String::from_utf8(read.bytes) {
+                        Ok(content) => ProxyResponse::DiskText {
                             content,
                             on_disk: read.stamp,
-                        })
-                    });
+                        },
+                        Err(_) => ProxyResponse::DiskNotText {
+                            on_disk: read.stamp,
+                        },
+                    }),
+                    Ok(None) => Err(RpcError {
+                        code: RpcError::NO_FILE,
+                        message: format!("{} does not exist", path.display()),
+                    }),
+                    Err(err) => Err(RpcError {
+                        code: 0,
+                        message: err.to_string(),
+                    }),
+                };
                 self.respond_rpc(id, result);
             }
             SaveBufferAs {

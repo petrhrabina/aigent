@@ -236,7 +236,7 @@ impl Palette {
     }
 
     fn commands(&mut self, state: &AppState, words: &Words) {
-        let commands: [(&'static str, IconName, Box<dyn Action>); 27] = [
+        let commands: [(&'static str, IconName, Box<dyn Action>); 29] = [
             ("New Thread", IconName::Plus, Box::new(NewThread)),
             ("New Project", IconName::Layers, Box::new(NewProject)),
             (
@@ -308,6 +308,8 @@ impl Palette {
                 IconName::ArrowDown,
                 Box::new(MoveWorkspaceDown),
             ),
+            ("Save File", IconName::Save, Box::new(Save)),
+            ("Save All Files", IconName::SaveAll, Box::new(SaveAll)),
             ("Close Tab", IconName::X, Box::new(CloseTab)),
             ("Go to File", IconName::File, Box::new(OpenPalette)),
             (

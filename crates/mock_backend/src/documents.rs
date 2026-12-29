@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use domain::{
-    BackendEvent, CopyEnded, DocumentCopy, DocumentEdit, DocumentOrigin,
-    DocumentText, EventSender, OpenedDocument,
+    Answer, BackendError, BackendEvent, CopyEnded, CopyError, DocumentCopy,
+    DocumentEdit, DocumentOrigin, DocumentText, EventSender, OnDisk, OpenedDocument,
+    Result as BackendResult, Saved,
 };
 
 /// The folder and the path from it.
@@ -17,12 +18,33 @@ struct Open {
     /// Another opening of the same file has another one.
     id: u64,
     text: DocumentText,
+    comes_from: DocumentOrigin,
 }
+
+/// What of the files is another than in the made-up world: `None` is one that was removed. Each
+/// write has a number.
+type Written = HashMap<Key, (u64, Option<String>)>;
 
 #[derive(Default)]
 struct State {
     open: HashMap<Key, Open>,
+    written: Written,
     last_id: u64,
+    /// How the next save is to end, in place of what it would do.
+    next_save: Option<Result<Saved, CopyError>>,
+}
+
+impl State {
+    fn write(&mut self, key: &Key, text: Option<String>) -> DocumentOrigin {
+        self.last_id += 1;
+        self.written.insert(key.clone(), (self.last_id, text));
+        self.origin(key)
+    }
+
+    fn origin(&self, key: &Key) -> DocumentOrigin {
+        let number = self.written.get(key).map_or(0, |(number, _)| *number);
+        DocumentOrigin::new(format!("write {number}"))
+    }
 }
 
 #[derive(Clone, Default)]
@@ -35,34 +57,81 @@ impl Documents {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// `text` is that of the file in the world.
     pub fn open(
         &self,
         cwd: &Path,
         path: &str,
         text: String,
         events: EventSender,
-    ) -> OpenedDocument {
+    ) -> BackendResult<OpenedDocument> {
         let key = (cwd.to_path_buf(), path.to_string());
-        let revision = 1;
+        let mut state = self.state();
+        let text = match state.written.get(&key) {
+            Some((_, Some(written))) => written.clone(),
+            Some((_, None)) => {
+                return Err(BackendError::not_found(format!("The file {path}")));
+            }
+            None => {
+                // Read again later, it has to be known.
+                state.written.insert(key.clone(), (0, Some(text.clone())));
+                text
+            }
+        };
+        let origin = state.origin(&key);
+        drop(state);
+        let opened = DocumentText {
+            text: text.clone(),
+            revision: 1,
+        };
+        Ok(OpenedDocument {
+            text,
+            revision: 1,
+            origin: origin.clone(),
+            is_read_only: false,
+            copy: self.reopen(cwd, path, opened, &origin, events),
+        })
+    }
+
+    pub(crate) fn reopen(
+        &self,
+        cwd: &Path,
+        path: &str,
+        text: DocumentText,
+        origin: &DocumentOrigin,
+        events: EventSender,
+    ) -> Box<dyn DocumentCopy> {
+        let key = (cwd.to_path_buf(), path.to_string());
         let mut state = self.state();
         state.last_id += 1;
         let id = state.last_id;
-        let copy = DocumentText {
-            text: text.clone(),
-            revision,
-        };
-        state.open.insert(key.clone(), Open { id, text: copy });
-        OpenedDocument {
+        let open = Open {
+            id,
             text,
-            revision,
-            origin: DocumentOrigin::new("the made-up world".to_string()),
-            copy: Box::new(MockCopy {
-                documents: self.clone(),
-                key,
-                id,
-                events,
-            }),
-        }
+            comes_from: origin.clone(),
+        };
+        state.open.insert(key.clone(), open);
+        Box::new(MockCopy {
+            documents: self.clone(),
+            key,
+            id,
+            events,
+        })
+    }
+
+    pub fn write(&self, cwd: &Path, path: &str, text: Option<&str>) {
+        let key = (cwd.to_path_buf(), path.to_string());
+        self.state().write(&key, text.map(str::to_string));
+    }
+
+    pub fn end_next_save(&self, end: Result<Saved, CopyError>) {
+        self.state().next_save = Some(end);
+    }
+
+    /// The text of a file that was opened or written.
+    pub fn on_disk(&self, cwd: &Path, path: &str) -> Option<String> {
+        let key = (cwd.to_path_buf(), path.to_string());
+        self.state().written.get(&key)?.1.clone()
     }
 
     pub fn text(&self, cwd: &Path, path: &str) -> Option<DocumentText> {
@@ -136,8 +205,55 @@ impl DocumentCopy for MockCopy {
         self.update(|copy| *copy = DocumentText { text, revision })
     }
 
-    fn comes_from(&self, _: &DocumentOrigin) -> Result<(), CopyEnded> {
+    fn comes_from(&self, origin: &DocumentOrigin) -> Result<(), CopyEnded> {
+        let mut state = self.documents.state();
+        match state.open.get_mut(&self.key).filter(|it| it.id == self.id) {
+            Some(open) => open.comes_from = origin.clone(),
+            None => return Err(CopyEnded),
+        }
+        Ok(())
+    }
+
+    fn took_disk_text(&self) -> Result<(), CopyEnded> {
         self.update(|_| ())
+    }
+
+    fn save(&self, revision: u64) -> Result<Answer<Saved>, CopyEnded> {
+        let mut state = self.documents.state();
+        let disk = state.origin(&self.key);
+        let is_gone = matches!(state.written.get(&self.key), Some((_, None)));
+        let forced = state.next_save.take();
+        let open = state.open.get(&self.key).filter(|it| it.id == self.id);
+        let open = open.ok_or(CopyEnded)?;
+        let end = if let Some(forced) = forced {
+            forced
+        } else if open.text.revision != revision {
+            Err(CopyError::OutOfStep)
+        } else if open.comes_from != disk && !is_gone {
+            Ok(Saved::Refused)
+        } else {
+            let text = open.text.text.clone();
+            let origin = state.write(&self.key, Some(text));
+            if let Some(open) = state.open.get_mut(&self.key) {
+                open.comes_from = origin.clone();
+            }
+            Ok(Saved::Written(origin))
+        };
+        Ok(Box::new(move || end))
+    }
+
+    fn read_disk(&self) -> Result<Answer<OnDisk>, CopyEnded> {
+        self.update(|_| ())?;
+        let state = self.documents.state();
+        let on_disk = match state.written.get(&self.key) {
+            Some((_, Some(text))) => OnDisk::Text {
+                text: text.clone(),
+                origin: state.origin(&self.key),
+                is_read_only: false,
+            },
+            _ => OnDisk::NoFile,
+        };
+        Ok(Box::new(move || Ok(on_disk)))
     }
 }
 

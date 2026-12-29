@@ -13,14 +13,15 @@ name = "document"
 path = "src/document.rs"
 
 [dependencies]
+futures  = { workspace = true }
 gpui-kit = { workspace = true }
+similar  = { workspace = true }
 tracing  = { workspace = true }
 
 domain   = { workspace = true }
 encoding = { workspace = true }
 
 [dev-dependencies]
-futures    = { workspace = true }
 gpui-kit   = { workspace = true, features = ["test-support"] }
 proptest   = { workspace = true }
 serde_json = { workspace = true }

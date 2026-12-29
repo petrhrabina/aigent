@@ -21,10 +21,7 @@ struct Change {
 }
 
 /// The file as it is on the disk and what has changed since. For tools that read the disk, such as
-/// `cargo check`, whose words a server passes on.
-///
-/// A save and a reload have to begin it anew. The package `rewrite/document` adds both, until then
-/// the text on the disk is the one that was opened.
+/// `cargo check`, whose words a server passes on. A save and a reload begin it anew.
 struct SinceDisk {
     text: Rope,
     /// Joined where they touch, or a day of typing would be slow to go through.
@@ -102,6 +99,40 @@ impl History {
         Some((spans, told))
     }
 
+    /// The text with this number is on the disk now, `text` is that text.
+    pub(crate) fn is_on_disk(&mut self, text: &Rope, revision: u64) {
+        let since = self.since(revision).map(|first| {
+            let changes = self.changes.range(first..);
+            changes.flat_map(|it| it.spans.clone()).collect()
+        });
+        let spans = since.unwrap_or_else(|NotKnown| {
+            Span::between(text, &self.text, None).into_iter().collect()
+        });
+        self.since_disk = SinceDisk {
+            text: text.clone(),
+            spans,
+        };
+    }
+
+    /// Another program has put `text` on the disk, and the text here is another one.
+    pub(crate) fn is_against(&mut self, text: &Rope) {
+        let spans = Span::between(text, &self.text, None).into_iter().collect();
+        self.since_disk = SinceDisk {
+            text: text.clone(),
+            spans,
+        };
+    }
+
+    /// The index of the first change after the text with this number.
+    fn since(&self, revision: u64) -> Result<usize, NotKnown> {
+        let since = self.changes.iter().position(|it| it.revision > revision);
+        match since {
+            Some(first) if self.changes[first].revision == revision + 1 => Ok(first),
+            None if revision == self.revision => Ok(self.changes.len()),
+            _ => Err(NotKnown),
+        }
+    }
+
     /// Gives the text another number, which is greater than `known` too. For a copy that gets it
     /// whole.
     pub(crate) fn renumber(&mut self, known: u64) -> u64 {
@@ -134,12 +165,7 @@ impl History {
                 });
             }
         };
-        let since = self.changes.iter().position(|it| it.revision > revision);
-        let first = match since {
-            Some(first) if self.changes[first].revision == revision + 1 => first,
-            None if revision == self.revision => self.changes.len(),
-            _ => return Err(NotKnown),
-        };
+        let first = self.since(revision)?;
         let text = self.changes.get(first).map_or(&self.text, |it| &it.before);
         let since = self.changes.range(first..).flat_map(|it| &it.spans);
         Ok(Places {
@@ -224,6 +250,27 @@ mod tests {
         for unknown in [0, 4] {
             assert_eq!(shown(Some(unknown), on_line(0, 0..1)), Err(NotKnown));
         }
+    }
+
+    #[test]
+    fn after_a_save_the_places_on_the_disk_count_from_what_was_written() {
+        let mut history = History::new("one\ntwo\n", 1);
+        write(&mut history, 0..0, "// first\n");
+        let (written, revision) = (history.text().clone(), history.revision());
+        // It went on while it was being written.
+        write(&mut history, 0..0, "// more\n");
+        history.is_on_disk(&written, revision);
+        let shown = |history: &History, line| {
+            let place = history.places(In::Disk).unwrap().now(&on_line(line, 0..3));
+            history.text().slice(place.unwrap()).to_string()
+        };
+        assert_eq!(shown(&history, 1), "one");
+        // A text of another program, which was not taken.
+        history.is_against(&Rope::from("one\ntwo\n"));
+        assert_eq!(
+            (shown(&history, 0), shown(&history, 1)),
+            ("one".into(), "two".into())
+        );
     }
 
     #[test]

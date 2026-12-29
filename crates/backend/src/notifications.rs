@@ -87,10 +87,16 @@ impl CoreHandler for Reader {
                 });
             }
 
+            CoreNotification::OpenFileChanged { path, .. } => {
+                self.events.send(&BackendEvent::DocumentFileChanged {
+                    cwd: cwd(),
+                    path: language_server::path_from(&self.cwd, &path),
+                });
+            }
+
             // Nothing in the window reads these yet, each comes with its phase of docs/plan.md.
             // They are named so that a new one has to be thought of.
-            CoreNotification::OpenFileChanged { .. }
-            | CoreNotification::CompletionResponse { .. }
+            CoreNotification::CompletionResponse { .. }
             | CoreNotification::SignatureHelpResponse { .. }
             | CoreNotification::OpenPaths { .. }
             | CoreNotification::ServerStatus { .. }

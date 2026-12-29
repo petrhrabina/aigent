@@ -1,10 +1,10 @@
 //! The data of the application and questions about them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use document::Document;
+use document::{Document, DocumentState};
 use domain::{
     BackendError, ContextPage, Diagnostic, Feature, FileEntry, FileMatches,
     GitStatus, PageScope, Place, Profile, Project, ProjectId, Run, RunId,
@@ -12,7 +12,7 @@ use domain::{
     ThreadDetail, ThreadId, ThreadStatus, Workflow, WorkflowId, Workspace,
     WorkspaceId, Worktree, WorktreeId, main_thread, place,
 };
-use gpui_kit::Entity;
+use gpui_kit::{Entity, Subscription, Task};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -132,7 +132,7 @@ impl Panel {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TabKind {
     File,
     /// The difference of a file from the last commit.
@@ -141,7 +141,7 @@ pub enum TabKind {
 
 /// The tab of a file or of a diff. It carries its folder, so files of different worktrees can be
 /// next to each other.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct EditorTab {
     pub cwd: PathBuf,
     /// The path from `cwd`.
@@ -153,6 +153,47 @@ impl EditorTab {
     pub fn name(&self) -> &str {
         self.path.rsplit('/').next().unwrap_or(&self.path)
     }
+}
+
+/// The document of a tab. It is open as long as the tab is, whichever one is selected.
+pub struct OpenFile {
+    pub document: Loadable<Entity<Document>>,
+    /// That of the document, so that the views need not ask it.
+    pub state: DocumentState,
+    /// The load, and then the watch of the document. Both end with the tab.
+    pub(crate) _opening: Option<Task<()>>,
+    pub(crate) _watch: Option<Subscription>,
+}
+
+/// The open files by their tabs.
+pub(crate) type Files = HashMap<EditorTab, OpenFile>;
+
+/// What the user has asked for that closes files.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Leaving {
+    Tab(EditorTab),
+    /// A switch to another workspace.
+    Workspace(Workspace),
+    RemovedWorkspace(WorkspaceId),
+    RemovedWorktree(WorktreeId),
+    Window,
+}
+
+/// Texts would be lost, so the user is asked first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Question {
+    /// The paths of the files.
+    pub files: Vec<String>,
+    pub(crate) leaving: Leaving,
+    /// The numbers of the texts that the answer is about.
+    pub(crate) asked: Vec<(EditorTab, u64)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Save,
+    Discard,
+    Cancel,
 }
 
 /// A place the arrows back and forward can return to.
@@ -244,10 +285,12 @@ pub struct Data {
     /// page.
     pub tabs: Vec<EditorTab>,
     pub tab: Option<usize>,
-    /// What the selected tab shows: a file, or a patch. The file is open in the backend only while its
-    /// tab is selected, the next package keeps those of the other tabs too.
-    pub file: Loadable<Entity<Document>>,
+    /// The documents of the tabs of files that were shown already.
+    pub(crate) files: Files,
+    /// The patch of the selected tab.
     pub diff: Loadable<String>,
+    /// What the user has to answer before unsaved files are closed.
+    pub question: Option<Question>,
     /// The line the editor is to jump to once the file is loaded, from one.
     pub reveal: Option<usize>,
     /// What the palette searches for in the names of files, and what it found.
@@ -302,6 +345,19 @@ impl Data {
 
     pub fn active_tab(&self) -> Option<&EditorTab> {
         self.tabs.get(self.tab?)
+    }
+
+    /// The document of the selected tab. `None` for a tab of another kind.
+    pub fn active_file(&self) -> Option<&OpenFile> {
+        self.file_of(self.active_tab()?)
+    }
+
+    pub fn file_of(&self, tab: &EditorTab) -> Option<&OpenFile> {
+        self.files.get(tab)
+    }
+
+    pub fn has_unsaved_files(&self) -> bool {
+        self.files.values().any(|it| it.state.is_unsaved)
     }
 
     pub fn active_terminal(&self) -> Option<&Terminal> {
@@ -440,6 +496,17 @@ impl Data {
         runs.find(|run| run.state == State::Running)
     }
 
+    /// The files whose text is not simply that of the disk.
+    fn file_states(&self) -> Value {
+        let files = self
+            .files
+            .iter()
+            .filter(|(_, it)| it.state != Default::default());
+        let files =
+            files.map(|(tab, it)| (tab.path.clone(), format!("{:?}", it.state)));
+        Value::Object(files.map(|(path, state)| (path, state.into())).collect())
+    }
+
     /// What is added to a problem. Without the texts of documents and messages, those would flood
     /// the journal.
     pub fn snapshot(&self) -> Value {
@@ -457,6 +524,7 @@ impl Data {
             "root": self.root.as_ref().map(WorktreeId::as_str),
             "tabs": self.tabs.iter().map(|it| format!("{:?} {}", it.kind, it.path)).collect::<Vec<_>>(),
             "tab": self.tab,
+            "files": self.file_states(),
             "files_version": self.files_version,
             "terminal": self.terminal.as_ref().map(TerminalId::as_str),
             "search": self.search_query.text,
@@ -482,7 +550,7 @@ impl Data {
             "opened": {
                 "thread": self.thread.status(),
                 "page": self.page.status(),
-                "file": self.file.status(),
+                "file": self.active_file().map(|it| it.document.status()),
                 "diff": self.diff.status(),
                 "context": self.context.status(),
             },

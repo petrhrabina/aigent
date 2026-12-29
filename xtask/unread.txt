@@ -58,7 +58,6 @@ unused-export rpc stdio
 unused-export rpc terminal_resize
 unused-export rpc test_create_at_path
 unused-export rpc text_comes_from
-unused-export rpc took_disk_text
 unused-export rpc trash_path
 unused-export rpc update_node_count_recursive
 unused-export rpc write_msg

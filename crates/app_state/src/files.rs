@@ -1,0 +1,409 @@
+//! The open files: a document for each tab, its save, and the question before a text would be lost.
+
+use std::path::PathBuf;
+
+use document::{Document, DocumentState, NotSaved};
+use domain::{BackendError, Result};
+use futures::future::join_all;
+use gpui_kit::{AppContext, Context, Entity, Task};
+
+use crate::data::{
+    Answer, EditorTab, Leaving, Loadable, OpenFile, Question, TabKind,
+};
+use crate::loading::observe;
+use crate::{AppState, NoticeLevel, update};
+
+/// The files of the window are safe, so it can be closed.
+#[derive(Clone, Copy, Debug)]
+pub struct CloseWindow;
+
+impl AppState {
+    // Opening
+
+    /// Opens the document of the tab, unless it is open. An open one is never read anew, or what
+    /// the user has written would be gone.
+    pub(crate) fn open_document(&mut self, tab: EditorTab, cx: &mut Context<Self>) {
+        let file = self.data.files.get(&tab);
+        if file.is_some_and(|it| it.document.ready().is_some()) {
+            return self.changed(cx);
+        }
+        const OPERATION: &str = "open_document";
+        let mut file = OpenFile {
+            document: Loadable::Loading,
+            state: DocumentState::default(),
+            _opening: None,
+            _watch: None,
+        };
+        if self.offers(domain::Feature::Files) {
+            let backend = self.backend();
+            let (cwd, path) = (tab.cwd.clone(), tab.path.clone());
+            let params = format!("{} {path}", cwd.display());
+            let tab = tab.clone();
+            file._opening = Some(cx.spawn(async move |this, cx| {
+                let opened = cx.background_spawn(async move {
+                    observe(backend.as_ref(), OPERATION, &params, false, |it| {
+                        it.open_document(&cwd, &path)
+                    })
+                });
+                let opened = opened.await;
+                update(&this, cx, |this, cx| {
+                    let document = opened.map(|opened| {
+                        let (cwd, path) = (tab.cwd.clone(), tab.path.clone());
+                        let backend = this.backend();
+                        cx.new(|cx| {
+                            let mut document =
+                                Document::new(backend, cwd, path, opened);
+                            this.known_diagnostics.give_to(&mut document, cx);
+                            document
+                        })
+                    });
+                    this.document_opened(tab, document, cx);
+                    this.changed(cx);
+                });
+            }));
+        } else {
+            file.document = Loadable::Failed(BackendError::not_offered(OPERATION));
+        }
+        self.data.files.insert(tab, file);
+        self.changed(cx);
+    }
+
+    fn document_opened(
+        &mut self,
+        tab: EditorTab,
+        document: Result<Entity<Document>>,
+        cx: &mut Context<Self>,
+    ) {
+        let document = self.loadable("open_document", document, cx);
+        let watch = document.ready().map(|document| {
+            let tab = tab.clone();
+            cx.subscribe(document, move |this, _, state: &DocumentState, cx| {
+                if let Some(file) = this.data.files.get_mut(&tab) {
+                    file.state = state.clone();
+                    this.changed(cx);
+                }
+            })
+        });
+        // Its tab can only be there: closing it ends the load.
+        if let Some(file) = self.data.files.get_mut(&tab) {
+            if let Some(document) = document.ready() {
+                file.state = document.read(cx).state().clone();
+            }
+            file.document = document;
+            file._watch = watch;
+        }
+    }
+
+    /// The open document of the file, if there is one.
+    pub(crate) fn document(
+        &self,
+        cwd: PathBuf,
+        path: String,
+    ) -> Option<Entity<Document>> {
+        let kind = TabKind::File;
+        self.document_of(&EditorTab { cwd, path, kind })
+    }
+
+    fn document_of(&self, tab: &EditorTab) -> Option<Entity<Document>> {
+        self.data.files.get(tab)?.document.ready().cloned()
+    }
+
+    /// Nobody has watched the files for a while, as when their folder was gone.
+    pub(crate) fn look_at_files(&mut self, cx: &mut Context<Self>) {
+        for file in self.data.files.values() {
+            if let Some(document) = file.document.ready() {
+                document.update(cx, |document, cx| document.read_disk(cx));
+            }
+        }
+    }
+
+    // Saving
+
+    /// Saves the file of the selected tab.
+    pub fn save_file(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.data.active_tab().cloned() else {
+            return;
+        };
+        self.note("save file", &tab.path);
+        self.save_tabs(vec![tab], cx).detach();
+    }
+
+    /// Saves all that is unsaved. A file that was removed under a clean text is left so.
+    pub fn save_all_files(&mut self, cx: &mut Context<Self>) {
+        let unsaved = |tab: &&EditorTab| {
+            let file = self.data.files.get(tab);
+            file.is_some_and(|it| it.state.is_unsaved)
+        };
+        let tabs = self.data.tabs.iter().filter(unsaved);
+        let tabs: Vec<_> = tabs.cloned().collect();
+        self.note("save all files", tabs.len());
+        self.save_tabs(tabs, cx).detach();
+    }
+
+    /// Saves the documents of the tabs and tells of those that were not saved. The answer is the
+    /// first of them.
+    fn save_tabs(
+        &mut self,
+        tabs: Vec<EditorTab>,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<EditorTab>> {
+        let saves: Vec<_> = tabs
+            .into_iter()
+            .filter_map(|tab| {
+                let document = self.document_of(&tab)?;
+                let end = document.update(cx, |document, cx| document.save(cx));
+                Some(async move { (tab, end.await) })
+            })
+            .collect();
+        cx.spawn(async move |this, cx| {
+            let mut first = None;
+            for (tab, end) in join_all(saves).await {
+                let error = match end {
+                    Ok(Ok(())) => continue,
+                    Ok(Err(error)) => error,
+                    Err(_) => {
+                        tracing::debug!(
+                            path = tab.path,
+                            "closed while it was saved"
+                        );
+                        continue;
+                    }
+                };
+                update(&this, cx, |this, cx| this.tell_not_saved(&tab, error, cx));
+                first.get_or_insert(tab);
+            }
+            first
+        })
+    }
+
+    /// The document has written it to the log. What the user can do is above its text.
+    fn tell_not_saved(
+        &mut self,
+        tab: &EditorTab,
+        error: NotSaved,
+        cx: &mut Context<Self>,
+    ) {
+        let (level, message) = match error {
+            NotSaved::Refused => (
+                NoticeLevel::Warning,
+                "Another program has changed it on the disk. Choose which text to keep."
+                    .to_string(),
+            ),
+            NotSaved::Broken(message) => (
+                NoticeLevel::Error,
+                format!("The disk has only a part of it: {message}"),
+            ),
+            NotSaved::Failed(error) => (NoticeLevel::Error, error.message),
+        };
+        self.show(level, &format!("{} was not saved", tab.name()), message, cx);
+    }
+
+    // The answers to a trouble with the disk, for the file of the selected tab
+
+    /// Writes the text over what is on the disk.
+    pub fn overwrite_file(&mut self, cx: &mut Context<Self>) {
+        let Some((tab, document)) = self.active_document() else {
+            return;
+        };
+        self.note("overwrite file", &tab.path);
+        document.update(cx, |document, cx| document.keep_mine(cx));
+        self.save_tabs(vec![tab], cx).detach();
+    }
+
+    /// Goes on with the text of the editor, a later save writes it.
+    pub fn keep_file(&mut self, cx: &mut Context<Self>) {
+        if let Some((tab, document)) = self.active_document() {
+            self.note("keep the text of the editor", &tab.path);
+            document.update(cx, |document, cx| document.keep_mine(cx));
+        }
+    }
+
+    /// Puts the text of the disk in place of that of the editor. An undo takes it back.
+    pub fn load_file_from_disk(&mut self, cx: &mut Context<Self>) {
+        if let Some((tab, document)) = self.active_document() {
+            self.note("load file from disk", &tab.path);
+            document.update(cx, |document, cx| document.take_disk(cx));
+        }
+    }
+
+    /// Looks at the file again, as whether it can be written now.
+    pub fn check_file(&mut self, cx: &mut Context<Self>) {
+        if let Some((tab, document)) = self.active_document() {
+            self.note("check file", &tab.path);
+            document.update(cx, |document, cx| document.read_disk(cx));
+        }
+    }
+
+    fn active_document(&self) -> Option<(EditorTab, Entity<Document>)> {
+        let tab = self.data.active_tab()?;
+        Some((tab.clone(), self.document_of(tab)?))
+    }
+
+    // Closing
+
+    /// Closes the window. Returns whether it can be done at once, or else
+    /// [`CloseWindow`] says when.
+    pub fn close_window(&mut self, cx: &mut Context<Self>) -> bool {
+        self.note("close window", "");
+        let is_safe = self.at_risk(&Leaving::Window, cx).is_empty()
+            && self.saving(&Leaving::Window, cx).is_empty();
+        if !is_safe {
+            self.leave(Leaving::Window, cx);
+        }
+        is_safe
+    }
+
+    /// Does what closes files, once none of their texts would be lost by it: a save under way ends
+    /// first, and the user is asked about the unsaved ones.
+    pub(crate) fn leave(&mut self, leaving: Leaving, cx: &mut Context<Self>) {
+        if self.data.question.is_some() || self.leaving.is_some() {
+            tracing::debug!(?leaving, "another question waits for its answer");
+            return;
+        }
+        // The end of the process would cut a write in the middle.
+        let saves = self.saving(&leaving, cx);
+        if !saves.is_empty() {
+            self.leaving = Some(cx.spawn(async move |this, cx| {
+                join_all(saves).await;
+                update(&this, cx, |this, cx| {
+                    this.leaving = None;
+                    this.leave(leaving, cx);
+                });
+            }));
+            return;
+        }
+        let asked = self.at_risk(&leaving, cx);
+        if asked.is_empty() {
+            return self.go(leaving, cx);
+        }
+        let files = asked.iter().map(|(tab, _)| tab.path.clone()).collect();
+        self.note("asked about unsaved files", format!("{files:?}"));
+        self.data.question = Some(Question {
+            files,
+            leaving,
+            asked,
+        });
+        self.changed(cx);
+    }
+
+    /// The answer of the user to [`Question`].
+    pub fn answer(&mut self, answer: Answer, cx: &mut Context<Self>) {
+        let Some(question) = self.data.question.take() else {
+            return;
+        };
+        self.note("answer about unsaved files", format!("{answer:?}"));
+        let Question { leaving, asked, .. } = question;
+        match answer {
+            Answer::Cancel => {}
+            Answer::Discard => {
+                // What has become unsaved since was not on the list.
+                let now = self.at_risk(&leaving, cx);
+                match now.iter().all(|it| asked.contains(it)) {
+                    true => self.go(leaving, cx),
+                    false => self.leave(leaving, cx),
+                }
+            }
+            Answer::Save => {
+                let tabs = asked.into_iter().map(|(tab, _)| tab).collect();
+                let saving = self.save_tabs(tabs, cx);
+                self.leaving = Some(cx.spawn(async move |this, cx| {
+                    let failed = saving.await;
+                    update(&this, cx, |this, cx| {
+                        this.leaving = None;
+                        match failed {
+                            // It stays open and the user sees why.
+                            Some(tab) => this.select(&tab, cx),
+                            None => this.leave(leaving, cx),
+                        }
+                    });
+                }));
+            }
+        }
+        self.changed(cx);
+    }
+
+    /// The tabs of files that it closes.
+    fn closed_by(&self, leaving: &Leaving) -> Vec<&EditorTab> {
+        let selected = self.data.workspace.as_ref().map(|it| &it.id);
+        let folder = match leaving {
+            Leaving::RemovedWorktree(id) => self.data.find_worktree(id),
+            _ => None,
+        };
+        let is_closed = |tab: &&EditorTab| match leaving {
+            Leaving::Tab(closed) => *tab == closed,
+            Leaving::Workspace(next) => selected != Some(&next.id),
+            Leaving::RemovedWorkspace(id) => selected == Some(id),
+            Leaving::RemovedWorktree(_) => {
+                folder.is_some_and(|it| it.cwd == tab.cwd)
+            }
+            Leaving::Window => true,
+        };
+        self.data.tabs.iter().filter(is_closed).collect()
+    }
+
+    /// The files whose text is nowhere else, with its number.
+    fn at_risk(
+        &self,
+        leaving: &Leaving,
+        cx: &Context<Self>,
+    ) -> Vec<(EditorTab, u64)> {
+        let closed = self.closed_by(leaving).into_iter();
+        let at_risk = closed.filter_map(|tab| {
+            let document = self.document_of(tab)?;
+            let document = document.read(cx);
+            let is_at_risk = document.state().is_only_here;
+            is_at_risk.then(|| (tab.clone(), document.revision()))
+        });
+        at_risk.collect()
+    }
+
+    /// The ends of the saves that are under way.
+    fn saving(
+        &self,
+        leaving: &Leaving,
+        cx: &mut Context<Self>,
+    ) -> Vec<impl Future + use<>> {
+        let closed = self.closed_by(leaving).into_iter();
+        let documents: Vec<_> =
+            closed.filter_map(|tab| self.document_of(tab)).collect();
+        let saves = documents
+            .into_iter()
+            .filter_map(|it| it.update(cx, |document, _| document.wait_for_save()));
+        saves.collect()
+    }
+
+    /// Whether the workspace has a text that is nowhere else, so nothing may close it by itself.
+    pub(crate) fn has_unsaved(&self) -> bool {
+        self.data.files.values().any(|it| it.state.is_only_here)
+    }
+
+    /// Nothing is lost any more, or the user wants it so.
+    fn go(&mut self, leaving: Leaving, cx: &mut Context<Self>) {
+        match leaving {
+            Leaving::Tab(tab) => self.remove_tab(&tab, cx),
+            Leaving::Workspace(workspace) => self.show_workspace(workspace, cx),
+            Leaving::Window => {
+                // The end of the application asks once more, and finds nothing to lose.
+                self.forget_tabs();
+                cx.emit(CloseWindow);
+            }
+            Leaving::RemovedWorkspace(ref id) => {
+                let id = id.clone();
+                self.close_given_up(&leaving, cx);
+                self.forget_workspace(id, cx);
+            }
+            Leaving::RemovedWorktree(ref id) => {
+                let id = id.clone();
+                self.close_given_up(&leaving, cx);
+                self.delete_worktree(id, cx);
+            }
+        }
+    }
+
+    /// The user has given their texts up, so no one is asked about them again.
+    fn close_given_up(&mut self, leaving: &Leaving, cx: &mut Context<Self>) {
+        for (tab, _) in self.at_risk(leaving, cx) {
+            self.remove_tab(&tab, cx);
+        }
+    }
+}

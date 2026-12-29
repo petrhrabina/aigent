@@ -6,6 +6,7 @@
 mod actions;
 mod code;
 mod data;
+mod files;
 mod layout;
 mod loading;
 mod workspaces;
@@ -21,9 +22,10 @@ use futures::StreamExt;
 use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
 
 pub use data::{
-    Data, EditorTab, Loadable, Location, Panel, PanelSizes, TabKind, View,
-    WindowPlace,
+    Answer, Data, EditorTab, Loadable, Location, OpenFile, Panel, PanelSizes,
+    Question, TabKind, View, WindowPlace,
 };
+pub use files::CloseWindow;
 pub use layout::Layout;
 pub use loading::{Slot, observe};
 
@@ -57,6 +59,8 @@ pub struct AppState {
     /// The partial failures of lists that the user has already seen.
     known_problems: HashSet<String>,
     known_diagnostics: KnownDiagnostics,
+    /// Waiting for saves before files are closed.
+    leaving: Option<Task<()>>,
     /// A move back or forward is under way, so the change of the place is not kept in the history.
     is_travelling: bool,
     /// The layout that was saved last or waits for it.
@@ -66,6 +70,7 @@ pub struct AppState {
 }
 
 impl EventEmitter<Notice> for AppState {}
+impl EventEmitter<CloseWindow> for AppState {}
 
 /// From outside the data can only be read, the methods of `AppState` alone change them.
 impl Deref for AppState {
@@ -116,6 +121,7 @@ impl AppState {
             threads_ticker: None,
             known_problems: HashSet::new(),
             known_diagnostics: KnownDiagnostics::default(),
+            leaving: None,
             is_travelling: false,
             kept_layout: layout,
             saving_layout: None,
@@ -215,14 +221,6 @@ impl AppState {
 
     /// Is called after each change: renews the snapshot for the journal and redraws the views.
     fn changed(&mut self, cx: &mut Context<Self>) {
-        // A document that nobody sees would keep its language server at work.
-        if self
-            .data
-            .active_tab()
-            .is_none_or(|it| it.kind != TabKind::File)
-        {
-            self.data.file = Loadable::Loading;
-        }
         self.remember_location();
         self.diagnostics.set_state(self.data.snapshot());
         self.keep_layout(cx);

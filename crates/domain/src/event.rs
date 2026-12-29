@@ -21,6 +21,10 @@ pub enum BackendEvent {
     Diagnostics(FileDiagnostics),
     /// The copy of an open document could not follow its changes and needs the whole text.
     DocumentOutOfStep { cwd: PathBuf, path: String },
+    /// Another program has written, removed or brought back the file of an open document. What is
+    /// there says [`crate::DocumentCopy::read_disk`]: an answer in the order of the saves cannot be
+    /// older than one of them, as an event could.
+    DocumentFileChanged { cwd: PathBuf, path: String },
 }
 
 /// The side of the backend: hands each event to all who listen. Copies share the listeners.

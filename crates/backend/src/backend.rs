@@ -19,12 +19,13 @@ use std::time::Duration;
 use std::{env, fs, io};
 
 use domain::{
-    Backend, BackendError, BackendEvent, ChatOptions, Diagnostic, DocumentText,
-    EventSender, Feature, FileEntry, FileMatches, GitStatus, Listing, NewProject,
-    NewRun, NewThread, OpenedDocument, Page, PageScope, Profile, ProfileId, Project,
-    ProjectId, Result, Run, RunId, SearchQuery, TaskInfo, Terminal, TerminalId,
-    Thread, ThreadDetail, ThreadId, Workflow, Workspace, WorkspaceId, Worktree,
-    WorktreeId, checked_name, folder_name,
+    Backend, BackendError, BackendEvent, ChatOptions, Diagnostic, DocumentCopy,
+    DocumentOrigin, DocumentText, EventSender, Feature, FileEntry, FileMatches,
+    GitStatus, Listing, NewProject, NewRun, NewThread, OpenedDocument, Page,
+    PageScope, Profile, ProfileId, Project, ProjectId, Result, Run, RunId,
+    SearchQuery, TaskInfo, Terminal, TerminalId, Thread, ThreadDetail, ThreadId,
+    Workflow, Workspace, WorkspaceId, Worktree, WorktreeId, checked_name,
+    folder_name,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use parking_lot::Mutex;
@@ -39,9 +40,6 @@ use handle::{Handle, NoAnswer};
 
 /// How long an answer of the proxy may take. A large repository on a slow disk fits into it.
 const LIMIT: Duration = Duration::from_secs(30);
-
-/// A larger file is not opened. Phase 2 measures where the editor has its limit.
-const LARGEST_FILE: u64 = 16 * 1024 * 1024;
 
 /// What the tree of files leaves out: the folders of version control and the files of systems. It
 /// is the default of the setting `files-exclude`, which phase 11 reads.
@@ -276,11 +274,9 @@ impl Backend for LocalBackend {
         if !metadata.is_file() {
             return Err(BackendError::refused(format!("{path} is not a file")));
         }
-        if metadata.len() > LARGEST_FILE {
+        if let Some(reason) = documents::too_big(metadata.len()) {
             return Err(BackendError::refused(format!(
-                "{path} is too big to open, it has {} MB and the limit is {} MB",
-                metadata.len().div_ceil(1024 * 1024),
-                LARGEST_FILE / (1024 * 1024),
+                "{path} is too big to open, {reason}"
             )));
         }
 
@@ -291,6 +287,19 @@ impl Backend for LocalBackend {
             }
             Err(error) => Err(no_answer(&format!("The file {path}"), error)),
         }
+    }
+
+    fn reopen_document(
+        &self,
+        cwd: &Path,
+        path: &str,
+        text: DocumentText,
+        origin: &DocumentOrigin,
+    ) -> Result<Box<dyn DocumentCopy>> {
+        let file = cwd.join(path);
+        let copy =
+            self.ask(cwd, |proxy| proxy.reopen_document(file, text, origin))?;
+        copy.map_err(|error| no_answer(&format!("The file {path}"), error))
     }
 
     fn document_text(&self, cwd: &Path, path: &str) -> Result<DocumentText> {
