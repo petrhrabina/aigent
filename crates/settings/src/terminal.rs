@@ -1,6 +1,5 @@
-use std::{collections::HashMap, path::Path, sync::Arc};
+use std::{collections::HashMap, path::Path};
 
-use floem::peniko::Color;
 use serde::{Deserialize, Serialize};
 use structdesc::FieldNames;
 
@@ -24,10 +23,6 @@ pub struct TerminalConfig {
     pub profiles: HashMap<String, TerminalProfile>,
     #[field_names(skip)]
     pub default_profile: HashMap<String, String>,
-
-    #[serde(skip)]
-    #[field_names(skip)]
-    pub indexed_colors: Arc<HashMap<u8, Color>>,
 }
 
 #[derive(FieldNames, Debug, Clone, Deserialize, Serialize, Default)]
@@ -44,36 +39,6 @@ pub struct TerminalProfile {
 }
 
 impl TerminalConfig {
-    pub(crate) fn get_indexed_colors(&mut self) {
-        let mut indexed_colors = HashMap::new();
-        // Build colors.
-        for r in 0..6 {
-            for g in 0..6 {
-                for b in 0..6 {
-                    // Override colors 16..232 with the config (if present).
-                    let index = 16 + r * 36 + g * 6 + b;
-                    let color = Color::from_rgb8(
-                        if r == 0 { 0 } else { r * 40 + 55 },
-                        if g == 0 { 0 } else { g * 40 + 55 },
-                        if b == 0 { 0 } else { b * 40 + 55 },
-                    );
-                    indexed_colors.insert(index, color);
-                }
-            }
-        }
-
-        let index: u8 = 232;
-
-        for i in 0..24 {
-            // Override colors 232..256 with the config (if present).
-
-            let value = i * 10 + 8;
-            indexed_colors.insert(index + i, Color::from_rgb8(value, value, value));
-        }
-
-        self.indexed_colors = Arc::new(indexed_colors);
-    }
-
     pub fn get_default_profile(&self) -> Option<rpc::terminal::TerminalProfile> {
         let profile = self.profiles.get(
             self.default_profile

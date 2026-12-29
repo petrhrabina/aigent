@@ -1,8 +1,6 @@
 #:schema ../extra/schemas/settings.json
 
 [core]
-color-theme = "One Dark"
-icon-theme = "Aigent Codicons"
 file-explorer-double-click = false
 auto-reload-plugin = false
 shortcuts-by-position = false
@@ -13,9 +11,7 @@ font-size = 13
 line-height = 1.5
 smart-tab = true
 tab-width = 4
-show-tab = true
 show-bread-crumbs = true
-show-markdown-preview = false
 scroll-beyond-last-line = true
 cursor-surrounding-lines = 1
 wrap-style = "editor-width"
@@ -71,30 +67,8 @@ default = {}
 # environment = { "KEY" = "VALUE" }
 # workdir     = "/home/user"
 
-[agent]
-backend = "" # "bridge" or "acp". Empty means the bridge when bridge.command is set, else the command here
-command = "claude-agent-acp"
-args = []
-
-# [agent.env]
-# KEY = "VALUE"
-
-[bridge]
-command = "" # Empty means that the bridge of Builders is not set up, else a program such as "bun"
-args = []    # Such as ["~/builders/packages/bridge/src/main.ts"]
-
-# [bridge.env]
-# KEY = "VALUE"
-
 [ui]
 scale = +1.0
 font-family = ""
 font-size = 13
-icon-size = 0
-header-height = 36
-status-height = 25
-tab-separator-height = "Content"
-scroll-width = 10
-palette-width = 500
 trim-search-results-whitespace = true
-tab-close-button = "Right"

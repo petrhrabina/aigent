@@ -1,7 +1,5 @@
 #![allow(clippy::manual_clamp)]
 
-#[cfg(test)]
-mod agent_tests;
 pub mod buffer;
 pub mod core;
 pub mod counter;

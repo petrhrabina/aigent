@@ -20,7 +20,10 @@ use std::{
 };
 
 use ahash::RandomState;
-use floem_editor_core::util::{matching_bracket_general, matching_pair_direction};
+use floem_editor_core::{
+    buffer::{Buffer, rope_text::RopeText},
+    util::{matching_bracket_general, matching_pair_direction},
+};
 use floem_rope::{
     Interval, Rope,
     spans::{Spans, SpansBuilder},
@@ -42,7 +45,6 @@ use self::{
     util::RopeProvider,
 };
 use crate::{
-    buffer::{Buffer, rope_text::RopeText},
     language::{self, LapceLanguage},
     lens::{Lens, LensBuilder},
     style::SCOPES,

@@ -7,8 +7,6 @@ use std::{
     },
 };
 
-use agent::AgentRequest;
-use bridge::{Command, Request};
 use crossbeam_channel::{Receiver, Sender};
 use floem_rope::RopeDelta;
 use indexmap::IndexMap;
@@ -346,26 +344,6 @@ pub enum ProxyNotification {
     },
     TerminalClose {
         term_id: TermId,
-    },
-    /// A request of the Agent panel to the agent of the workspace. The proxy owns the agent's
-    /// process; what happens comes back as [`CoreNotification::AgentEvent`].
-    ///
-    /// [`CoreNotification::AgentEvent`]: crate::core::CoreNotification::AgentEvent
-    AgentRequest {
-        request: AgentRequest,
-    },
-    /// A request for the bridge of the workspace, whose process the proxy owns. `command` starts
-    /// it when it does not run. The answer comes back as [`CoreNotification::BridgeEvent`].
-    ///
-    /// [`CoreNotification::BridgeEvent`]: crate::core::CoreNotification::BridgeEvent
-    BridgeRequest {
-        command: Command,
-        request: Request,
-    },
-    /// The answer to what the bridge asked with [`bridge::Event::Asked`], under its id.
-    BridgeAnswer {
-        id: u64,
-        answer: serde_json::Value,
     },
     DapStart {
         config: RunDebugConfig,
@@ -814,22 +792,6 @@ impl ProxyRpcHandler {
 
     pub fn new_terminal(&self, term_id: TermId, profile: TerminalProfile) {
         self.notification(ProxyNotification::NewTerminal { term_id, profile })
-    }
-
-    /// Sends a request of the Agent panel to the agent of the workspace.
-    pub fn agent_request(&self, request: AgentRequest) {
-        self.notification(ProxyNotification::AgentRequest { request });
-    }
-
-    /// Sends a request to the bridge of the workspace, which `command` starts when it does not
-    /// run.
-    pub fn bridge_request(&self, command: Command, request: Request) {
-        self.notification(ProxyNotification::BridgeRequest { command, request });
-    }
-
-    /// Answers what the bridge asked under `id`.
-    pub fn bridge_answer(&self, id: u64, answer: serde_json::Value) {
-        self.notification(ProxyNotification::BridgeAnswer { id, answer });
     }
 
     pub fn terminal_close(&self, term_id: TermId) {

@@ -1,7 +1,6 @@
 [workspace]
-members         = ["crates/*"]
-default-members = ["crates/lapce"]
-resolver        = "3"
+members  = ["crates/*"]
+resolver = "3"
 
 [workspace.package]
 version      = "0.4.6"
@@ -11,79 +10,38 @@ license      = "Apache-2.0"
 authors      = ["Dongdong Zhou <dzhou121@gmail.com>"]
 publish      = false
 
-[workspace.metadata.cargo-shear]
-# What `strum_macros` derives names `strum`, which shows only in the expanded code.
-ignored = ["strum"]
-
 [workspace.dependencies]
 # workspace member crates
-acp             = { path = "crates/acp" }
-agent           = { path = "crates/agent" }
-agent_ui        = { path = "crates/agent_ui" }
 app_types       = { path = "crates/app_types" }
-bridge          = { path = "crates/bridge" }
 buffer          = { path = "crates/buffer" }
-command         = { path = "crates/command" }
-common          = { path = "crates/common" }
-completion      = { path = "crates/completion" }
-db              = { path = "crates/db" }
-debugger        = { path = "crates/debugger" }
-editor          = { path = "crates/editor" }
 encoding        = { path = "crates/encoding" }
-find            = { path = "crates/find" }
 http_client     = { path = "crates/http_client" }
-jsonrpc         = { path = "crates/jsonrpc" }
-keypress        = { path = "crates/keypress" }
-language        = { path = "crates/language" }
-markdown        = { path = "crates/markdown" }
-markdown_view   = { path = "crates/markdown_view" }
-math            = { path = "crates/math" }
-mermaid         = { path = "crates/mermaid" }
 meta            = { path = "crates/meta" }
 paths           = { path = "crates/paths" }
 plugin_host     = { path = "crates/plugin_host" }
-proxy           = { path = "crates/proxy" }
 pty             = { path = "crates/pty" }
 release_channel = { path = "crates/release_channel" }
 rpc             = { path = "crates/rpc" }
-settings        = { path = "crates/settings" }
-terminal        = { path = "crates/terminal" }
-terminal_view   = { path = "crates/terminal_view" }
-text_util       = { path = "crates/text_util" }
-tip             = { path = "crates/tip" }
-ui              = { path = "crates/ui" }
-workbench       = { path = "crates/workbench" }
-workflow_ui     = { path = "crates/workflow_ui" }
 
 # external crates
 anyhow            = { version = "1.0" }
-backtrace         = { version = "0.3" }
-chrono            = { version = "0.4" }
-clap              = { version = "4.5.0", default-features = false, features = ["std", "help", "usage", "derive"] }
 crossbeam-channel = { version = "0.5.12" }
 directories       = { version = "4.0.1" }
 flate2            = { version = "1.0" }
 git2              = { version = "0.21.0", features = ["vendored-openssl", "vendored-libgit2"] }
 globset           = { version = "0.4.14" }
 hashbrown         = { version = "0.14.5" }
-im                = { version = "15.0.0", features = ["serde"] }
-include_dir       = { version = "0.7" }
 indexmap          = { version = "2.0", features = ["serde"] }
-interprocess      = { version = "1.2.1" }
-insta             = { version = "1.49" }
 itertools         = { version = "0.12.1" }
 notify            = { version = "5.2.0", features = ["serde"] }
 once_cell         = { version = "1.19" }
 parking_lot       = { version = "0.12.3" }
-rayon             = { version = "1.10.0" }
 proptest          = { version = "1.12", default-features = false, features = ["std"] }
 regex             = { version = "1.10.5" }
 remain            = { version = "0.2" }
-semver            = { version = "1.0" }
 reqwest           = { version = "0.11", features = ["blocking", "json", "socks"] }
 serde             = { version = "1.0" }
 serde_json        = { version = "1.0" }
-smallvec          = { version = "1.15.1" }
 strum             = { version = "0.28" }
 strum_macros      = { version = "0.28" }
 tar               = { version = "0.4" }
@@ -96,17 +54,6 @@ zstd              = { version = "0.11.2" }
 
 lsp-types = { version = "0.95.1", features = ["proposed"] }                                                  # not following semver, so should be locked to patch version updates only
 psp-types = { git = "https://github.com/lapce/psp-types", rev = "f7fea28f59e7b2d6faa1034a21679ad49b3524ad" }
-
-[workspace.dependencies.floem]
-# path = "../floem"
-git      = "https://github.com/lapce/floem"
-rev      = "ce18988a351fd8ba52672035b8b0d765506b60bb"
-features = ["editor", "serde", "default-image-formats"]
-
-[workspace.dependencies.floem_mcp]
-# path = "../floem/crates/mcp/"
-git = "https://github.com/lapce/floem"
-rev = "ce18988a351fd8ba52672035b8b0d765506b60bb"
 
 [workspace.dependencies.floem-editor-core]
 # path = "../floem/crates/editor_core/"
@@ -139,11 +86,6 @@ package = "tracing-log"
 git     = "https://github.com/tokio-rs/tracing"
 rev     = "908cc432a5994f6e17c8f36e13c217dc40085704"
 package = "tracing-subscriber"
-
-[workspace.dependencies.tracing-appender]
-git     = "https://github.com/tokio-rs/tracing"
-rev     = "908cc432a5994f6e17c8f36e13c217dc40085704"
-package = "tracing-appender"
 
 [workspace.dependencies.alacritty_terminal]
 git = "https://github.com/alacritty/alacritty"

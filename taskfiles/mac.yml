@@ -1,5 +1,6 @@
 # yaml-language-server: $schema=https://taskfile.dev/schema.json
 # Vydání pro macOS: binárka, Aigent.app, Aigent.dmg a instalace.
+# Do fáze 1 z docs/plan.md není co vydat, úlohy to řeknou a skončí.
 
 version: '3'
 
@@ -15,15 +16,19 @@ tasks:
       UNIVERSAL=true přeloží pro Intel i Apple Silicon, spojí oba do jedné binárky a podepíše ji.
       Potřebuje oba cíle: rustup target add x86_64-apple-darwin aarch64-apple-darwin
     platforms: [darwin]
+    # Smaž, až crate s binárkou aigent zase vznikne. Ostatní úlohy tady začínají touhle.
+    preconditions:
+      - sh: 'false'
+        msg: Aigent teď nemá binárku. Staré okno je v tagu floem-final, nové přinese fáze 1 z docs/plan.md.
     vars:
       MAC_PROFILE: '{{.MAC_PROFILE | default "release-lto"}}'
     env:
       MACOSX_DEPLOYMENT_TARGET: '10.11'
     cmds:
-      - cmd: cargo build -p lapce --profile {{.MAC_PROFILE}}
+      - cmd: cargo build --bin aigent --profile {{.MAC_PROFILE}}
         if: '[ "{{.UNIVERSAL}}" != true ]'
       - for: [x86_64-apple-darwin, aarch64-apple-darwin]
-        cmd: cargo build -p lapce --profile {{.MAC_PROFILE}} --target={{.ITEM}}
+        cmd: cargo build --bin aigent --profile {{.MAC_PROFILE}} --target={{.ITEM}}
         if: '[ "{{.UNIVERSAL}}" = true ]'
       - cmd: >-
           lipo target/x86_64-apple-darwin/{{.MAC_PROFILE}}/aigent

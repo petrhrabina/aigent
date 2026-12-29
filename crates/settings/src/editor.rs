@@ -1,4 +1,3 @@
-use floem::views::editor::text::RenderWhitespace;
 use serde::{Deserialize, Serialize};
 use structdesc::FieldNames;
 
@@ -26,31 +25,16 @@ pub enum WrapStyle {
     /// Wrap at a specific width
     WrapWidth,
 }
-impl WrapStyle {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            WrapStyle::None => "none",
-            WrapStyle::EditorWidth => "editor-width",
-            WrapStyle::WrapWidth => "wrap-width",
-        }
-    }
 
-    pub(crate) fn try_from_str(s: &str) -> Option<Self> {
-        match s {
-            "none" => Some(WrapStyle::None),
-            "editor-width" => Some(WrapStyle::EditorWidth),
-            "wrap-width" => Some(WrapStyle::WrapWidth),
-            _ => None,
-        }
-    }
-}
-
-impl std::fmt::Display for WrapStyle {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.as_str())?;
-
-        Ok(())
-    }
+/// Which spaces and tabs are drawn.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum RenderWhitespace {
+    #[default]
+    None,
+    All,
+    Boundary,
+    Trailing,
 }
 
 #[derive(FieldNames, Debug, Clone, Deserialize, Serialize, Default)]
@@ -70,14 +54,8 @@ pub struct EditorConfig {
     pub smart_tab: bool,
     #[field_names(desc = "Set the tab width")]
     pub tab_width: usize,
-    #[field_names(desc = "If opened editors are shown in a tab")]
-    pub show_tab: bool,
     #[field_names(desc = "If navigation breadcrumbs are shown for the file")]
     pub show_bread_crumbs: bool,
-    #[field_names(
-        desc = "If the preview of a Markdown file is shown beside it when it is opened"
-    )]
-    pub show_markdown_preview: bool,
     #[field_names(desc = "If the editor can scroll beyond the last line")]
     pub scroll_beyond_last_line: bool,
     #[field_names(

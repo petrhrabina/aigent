@@ -1,6 +1,6 @@
 [package]
 name         = "settings"
-description  = "The settings, the themes and the icons"
+description  = "The settings"
 license      = { workspace = true }
 version      = { workspace = true }
 authors      = { workspace = true }
@@ -13,34 +13,21 @@ name = "settings"
 path = "src/settings.rs"
 
 [dependencies]
-agent              = { workspace = true }
-bridge             = { workspace = true }
-alacritty_terminal = { workspace = true }
-app_types          = { workspace = true }
-floem              = { workspace = true }
-im                 = { workspace = true }
-include_dir        = { workspace = true }
-indexmap           = { workspace = true }
-itertools          = { workspace = true }
-language           = { workspace = true }
-lsp-types          = { workspace = true }
-notify             = { workspace = true }
-once_cell          = { workspace = true }
-parking_lot        = { workspace = true }
-proxy              = { workspace = true }
-rpc                = { workspace = true }
-serde              = { workspace = true }
-serde_json         = { workspace = true }
-strum              = { workspace = true }
-strum_macros       = { workspace = true }
-thiserror          = { workspace = true }
-toml               = { workspace = true }
-toml_edit          = { workspace = true }
-tracing            = { workspace = true }
-url                = { workspace = true }
+app_types    = { workspace = true }
+itertools    = { workspace = true }
+notify       = { workspace = true }
+once_cell    = { workspace = true }
+paths        = { workspace = true }
+rpc          = { workspace = true }
+serde        = { workspace = true }
+serde_json   = { workspace = true }
+toml_edit    = { workspace = true }
+tracing      = { workspace = true }
+url          = { workspace = true }
 
 config     = { version = "=0.13.4", default-features = false, features = ["toml"] }
 structdesc = { git = "https://github.com/lapce/structdesc", rev = "bb56969f22fdb2c2d6c03f158fd4a2bdc983b659" }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+toml     = { workspace = true }

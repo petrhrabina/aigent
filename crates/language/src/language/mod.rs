@@ -6,16 +6,14 @@ use std::{
 };
 
 use once_cell::sync::Lazy;
+use paths::Directory;
 use regex::Regex;
 use rpc::style::{LineStyle, Style};
 use strum_macros::{AsRefStr, Display, EnumMessage, EnumString, IntoStaticStr};
 use tracing::{Level, event};
 use tree_sitter::{Point, TreeCursor};
 
-use crate::{
-    directory::Directory,
-    syntax::highlight::{HighlightConfiguration, HighlightIssue},
-};
+use crate::syntax::highlight::{HighlightConfiguration, HighlightIssue};
 
 #[remain::sorted]
 pub(crate) enum Indent {

@@ -23,8 +23,6 @@ regex        = { workspace = true }
 floem_rope        = { workspace = true }
 rpc               = { workspace = true }
 floem-editor-core = { workspace = true }
-encoding          = { workspace = true }
-meta              = { workspace = true }
 paths             = { workspace = true }
 
 libloading  = "0.8.1"
@@ -40,8 +38,7 @@ hashbrown   = { workspace = true, features = ["raw"] }
 tree-sitter-json = "0.21.0"
 
 [features]
-default      = []
-portable     = ["paths/portable"]
-distribution = ["meta/distribution"]
+default  = []
+portable = ["paths/portable"]
 # Lets a test give a language a grammar that is in no folder.
 test-support = []

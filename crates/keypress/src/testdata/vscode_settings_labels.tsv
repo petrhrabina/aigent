@@ -1,6 +1,0 @@
-# From microsoft/vscode 653339a0686fe15e17354b1550901c65a9df8b4f, src/vs/platform/keybinding/test/common/keybindingLabels.test.ts,
-# MIT License, Copyright (c) Microsoft Corporation: see vscode-LICENSE.txt.
-# The 'User Settings label' rows: those of macOS, the keybinding as a Lapce binding
-# (Cmd is meta), and VS Code's settings form of it.
-meta+shift+alt+ctrl+a	ctrl+shift+alt+cmd+a
-meta+a meta+b	cmd+a cmd+b

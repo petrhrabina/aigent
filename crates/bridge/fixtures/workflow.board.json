@@ -1,9 +1,0 @@
-{
-  "method": "workflow/board",
-  "kind": "request",
-  "from": "aigent",
-  "params": {
-    "action": "sync"
-  },
-  "result": {}
-}

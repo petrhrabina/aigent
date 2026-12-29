@@ -1,9 +1,0 @@
-{
-  "method": "workflow/prepare",
-  "kind": "request",
-  "from": "aigent",
-  "params": {
-    "task": "SHOP-12"
-  },
-  "result": {}
-}

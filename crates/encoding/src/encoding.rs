@@ -165,3 +165,33 @@ mod tests {
         assert_eq!(offset_utf16_to_utf8_str("×a", 2), 3);
     }
 }
+
+/// What holds for every text: a language server and Aigent mean the same place.
+#[cfg(test)]
+mod properties {
+    use proptest::prelude::*;
+
+    use crate::{offset_utf8_to_utf16_str, offset_utf16_to_utf8_str};
+
+    proptest! {
+        #[test]
+        fn the_start_of_each_character_is_found_both_ways(text in any::<String>()) {
+            let ends = text.char_indices().map(|(at, _)| at).chain([text.len()]);
+            for at in ends {
+                let utf16 = offset_utf8_to_utf16_str(&text, at);
+                prop_assert_eq!(utf16, text[..at].encode_utf16().count());
+                prop_assert_eq!(offset_utf16_to_utf8_str(&text, utf16), at);
+            }
+        }
+
+        #[test]
+        fn an_offset_a_server_sends_is_never_inside_a_character(
+            text in any::<String>(),
+            offset in any::<prop::sample::Index>(),
+        ) {
+            // Up to one past the end.
+            let offset = offset.index(text.encode_utf16().count() + 2);
+            prop_assert!(text.is_char_boundary(offset_utf16_to_utf8_str(&text, offset)));
+        }
+    }
+}
