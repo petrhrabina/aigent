@@ -9,7 +9,7 @@
 <summary>Aigent</summary>
 > **Aigent is a fork of [Lapce](https://github.com/lapce/lapce).** The original project is at [github.com/lapce/lapce](https://github.com/lapce/lapce), with its own [documentation](https://docs.lapce.dev), releases and community. The plugins come from [plugins.lapce.dev](https://plugins.lapce.dev).
 
-Aigent is written in Rust. Its window is being rewritten from [Floem](https://github.com/lapce/floem) to gpui-kit, see the [plan](docs/plan.md). Until then the repository holds only the backend and there is nothing to start. The editor with the old window is in the git tag `floem-final`.
+Aigent is written in Rust. Its window is being rewritten from [Floem](https://github.com/lapce/floem) to gpui-kit, see the [plan](docs/plan.md). The new window runs over made-up data for now, it does not open your files yet. The editor with the old window is in the git tag `floem-final`.
 </details>
 
 ## Features of the backend

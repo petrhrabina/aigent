@@ -23,7 +23,7 @@ Levné a rychlé kontroly. Opraví, co umí, a zbytek vypíše.
 | `checks:lint:xtask` | samotný nástroj na kontrolu struktury |
 | `checks:check` | jestli jde vše přeložit |
 | `sidecar:checks:commit` | typy a testy TypeScriptu v `sidecar/` s pokrytím aspoň 90 % každého souboru, přísnější lint crate `claude-agent` |
-| `test:unit` | logiku funkcí a crates, i testy `properties` s méně vstupy a testy `claude-agent` |
+| `test:unit` | logiku funkcí a crates, celé okno nad vymyšlenými daty, i testy `properties` s méně vstupy a testy `claude-agent` |
 
 ## Před sloučením do `main`
 
@@ -31,16 +31,30 @@ Důkladnější kontroly nad sloučeným kódem. Nic nestojí a trvají krátce.
 
 | Úloha | Co kontroluje |
 | --- | --- |
-| `checks:lint:licenses` | licence a zdroje závislostí, bez sítě |
+| `checks:lint:licenses` | licence a zdroje závislostí a že GPUI i tracing jsou v programu jen jednou, bez sítě |
 | `test:doc` | příklady kódu v komentářích |
 | `test:property` | co má platit vždy, na tisících náhodných vstupů |
 | `sidecar:checks:merge` | testy protokolu proti sestavenému sidecaru, pokrytí crate `claude-agent` aspoň 97 % řádků |
 
 Hook před nimi pustí i všechno z `checks:verify`, tedy překlad a testy z první skupiny.
 
-Testy okna tu teď nejsou. Staré zmizely s Floemem a jsou v tagu `floem-final` jako seznam scénářů (`git show floem-final:crates/lapce/tests/app/tests.rs`). Testy nového okna sem přidá fáze 1 z [plan.md](plan.md).
+Testy okna běží už před commitem v `test:unit`, viz níže. Testy starého okna jsou v tagu `floem-final` jako seznam scénářů (`git show floem-final:crates/lapce/tests/app/tests.rs`).
 
 Git hook se pustí, jen když sloučení dělá vlastní commit. Proto `task repo:setup` zakáže `main` posouvat dopředu (`--no-ff`). Sloučení po konfliktu a přes `--squash` zkontroluje hook `pre-commit`.
+
+## Okno
+
+Test otevře celé okno v paměti nad vymyšleným světem z `mock_backend`, kliká, píše a čte, co je nakreslené. Čas je falešný a obrazovku nepotřebuje. Vzory jsou v `crates/workbench/tests/ui.rs` (celé okno) a `crates/app_state/tests/state.rs` (jen stav a akce, levnější).
+
+- **Začni `open(jméno, pořadí workspace, cx)`.** Vrátí `Test` s oknem, stavem, deníkem a backendem.
+- **Ovládej okno jako uživatel:** `click(id)`, `write(text)`, `press("cmd-p")`, `run(akce)`. Každá po sobě počká, až se vše načte, a okno překreslí. `act` volá metodu stavu přímo a patří jen do přípravy.
+- **Čti, co je vidět:** `count(id)` říká, kolik prvků s tím id je nakreslených, `read` čte stav. Vlastní `div`, který má test najít, potřebuje `.test_support()`.
+- **Čas posune `pass`** (Claude dojde k dalšímu dotazu nebo na konec) a `cx.executor().advance_clock(…)`. `sleep` do testu nepatří.
+- **Skonči `test.capture.expect_errors(&[…])`.** Test selže na každé zapsané chybě, kterou nejmenuješ, i na jmenované, která nepřišla.
+- **Svět začíná vždy stejně** a má schválně rozbité položky (`crates/mock_backend/src/world.rs`), na nich se zkouší, že se chyba ukáže.
+- `gpui-kit` s funkcí `test-support` patří jen do `[dev-dependencies]`.
+
+**Vzhled** ukáže `task preview`: nakreslí 28 stránek do `target/preview`, okno neotevře. Obrázky se zatím s ničím neporovnávají, prohlédni si je.
 
 ## Sidecar
 
@@ -71,6 +85,7 @@ Mutace berou řádky změněné od `BASE`, tedy od posledního vydání: `task c
 
 Vždy do nejlevnější skupiny, která chybu dokáže odhalit.
 
+- **Chování okna:** když ho jde ověřit na stavu, do `app_state/tests/state.rs`, jinak do `workbench/tests/ui.rs`.
 - **Funkce nebo crate:** `#[test]` do `mod tests` v tom souboru. Když testů přibude na stovky řádků, patří do `tests.rs` vedle.
 - **Něco má platit vždy:** `proptest!` do modulu `properties`.
 
