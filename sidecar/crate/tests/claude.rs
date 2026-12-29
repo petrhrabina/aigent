@@ -137,6 +137,42 @@ mod conversation {
     }
 
     #[test]
+    fn begins_with_what_can_be_chosen() {
+        block_on(async {
+            let said = r#"{"models":[{"value":"opus","resolvedModel":"claude-opus","supportsAutoMode":true}]}"#;
+            let claude = start_with(vec![("STAND_IN_ABOUT", said)]).await;
+            let options = Options {
+                model: Some("old".to_owned()),
+                ..options()
+            };
+            let (session, _events, about) = claude.open(options).await.unwrap();
+            let models: Vec<_> = about
+                .models
+                .iter()
+                .map(|it| {
+                    (
+                        it.value.as_str(),
+                        it.resolved_model.as_deref(),
+                        it.supports_auto_mode,
+                    )
+                })
+                .collect();
+
+            assert_eq!(
+                models,
+                [
+                    ("opus", Some("claude-opus"), true),
+                    ("old", Some("old"), false)
+                ]
+            );
+            assert!(matches!(
+                session.set_model(Some("refused")).await,
+                Err(Error::Refused(_))
+            ));
+        });
+    }
+
+    #[test]
     fn keeps_every_character() {
         block_on(async {
             let (session, mut events, _) = open(options()).await;

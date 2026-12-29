@@ -1,9 +1,10 @@
 use std::time::Duration;
 
 use domain::{
-    Backend, Chat, ChatOptions, ErrorKind, ItemContent, Mode, NewProject, NewRun,
-    NewThread, Outcome, PageScope, Place, ProfileId, ProjectId, State, ThreadDetail,
-    ThreadId, ThreadStatus, ToolState, WorkflowId, WorkspaceId, place,
+    Backend, Chat, ChatOption, Decision, ErrorKind, ItemContent, Mode, NewProject,
+    NewRun, NewThread, Outcome, PageScope, Place, ProfileId, ProjectId, RequestKind,
+    State, ThreadDetail, ThreadId, ThreadStatus, ToolState, WorkflowId, WorkspaceId,
+    place,
 };
 use mock_backend::MockBackend;
 
@@ -61,8 +62,21 @@ fn new_thread(backend: &MockBackend) -> ThreadId {
     backend.create_thread(&new).unwrap().id
 }
 
-fn request_of(backend: &MockBackend, id: &ThreadId) -> String {
-    chat(backend, id).1.request.unwrap().id
+/// The id of what Claude asks about, the tool and all that it would do.
+fn request_of(backend: &MockBackend, id: &ThreadId) -> (String, String, String) {
+    let request = chat(backend, id).1.requests.remove(0);
+    let RequestKind::Permission(asked) = request.kind else {
+        panic!("{request:?}")
+    };
+    (request.id, asked.tool, asked.input)
+}
+
+fn queue(chat: &Chat) -> Vec<&str> {
+    chat.queue
+        .messages
+        .iter()
+        .map(|it| it.text.as_str())
+        .collect()
 }
 
 fn chat(backend: &MockBackend, id: &ThreadId) -> (ThreadDetail, Chat) {
@@ -119,18 +133,27 @@ fn answer_grows_and_the_queue_follows_it() {
     backend.send_message(&id, "Fix the total\nplease").unwrap();
     backend.send_message(&id, "And the invoices").unwrap();
     backend.send_message(&id, "Not this one").unwrap();
-    assert_eq!(backend.take_queued(&id, 1).unwrap(), "Not this one");
-    assert!(backend.take_queued(&id, 1).is_err());
+    let queued = chat(&backend, &id).1.queue.messages;
+    backend.raise_queued(&id, queued[1].id).unwrap();
+    assert_eq!(
+        queue(&chat(&backend, &id).1),
+        ["Not this one", "And the invoices"]
+    );
+    assert_eq!(
+        backend.take_queued(&id, queued[1].id).unwrap(),
+        "Not this one"
+    );
+    assert!(backend.take_queued(&id, queued[1].id).is_err());
 
     let (detail, state) = chat(&backend, &id);
     assert_eq!(detail.thread.title, "Fix the total");
     assert_eq!(detail.thread.status, ThreadStatus::Working);
-    assert_eq!(state.queue, ["And the invoices"]);
+    assert_eq!(queue(&state), ["And the invoices"]);
 
     backend.skip(Duration::from_secs(60));
     let (detail, state) = chat(&backend, &id);
     assert_eq!(detail.thread.status, ThreadStatus::Idle);
-    assert!(state.queue.is_empty());
+    assert!(queue(&state).is_empty());
     let asked: Vec<_> = detail
         .items
         .iter()
@@ -146,46 +169,47 @@ fn answer_grows_and_the_queue_follows_it() {
 }
 
 #[test]
-fn manual_mode_asks_and_waits_for_the_answer() {
+fn the_mode_that_asks_waits_for_each_answer() {
     let backend = backend();
     let ask = || {
         let id = new_thread(&backend);
-        let options = ChatOptions {
-            mode: Mode::Manual,
-            ..ChatOptions::default()
-        };
-        backend.set_chat_options(&id, options).unwrap();
+        backend
+            .set_chat_option(&id, &ChatOption::Mode(Mode::Ask))
+            .unwrap();
         backend.send_message(&id, "Fix it").unwrap();
         backend.skip(Duration::from_secs(60));
         let (detail, chat) = chat(&backend, &id);
         assert_eq!(detail.thread.status, ThreadStatus::Waiting);
-        assert_eq!(chat.request.unwrap().tool, "Edit");
+        assert_eq!(chat.requests.len(), 1);
+        assert_eq!(request_of(&backend, &id).1, "Edit");
         id
     };
 
     // The permission holds for one step only, the command asks again.
     let allowed = ask();
-    let asked = request_of(&backend, &allowed);
-    backend.answer_permission(&allowed, &asked, true).unwrap();
+    let (asked, ..) = request_of(&backend, &allowed);
+    backend
+        .answer_request(&allowed, &asked, &Decision::Allow)
+        .unwrap();
     backend.skip(Duration::from_secs(60));
-    let request = chat(&backend, &allowed).1.request.unwrap();
-    assert!(request.input.contains("cargo test"));
+    assert!(request_of(&backend, &allowed).2.contains("cargo test"));
 
     let rejected = ask();
-    let asked = request_of(&backend, &rejected);
-    backend.answer_permission(&rejected, &asked, false).unwrap();
+    let (asked, ..) = request_of(&backend, &rejected);
+    let no = Decision::Deny(String::new());
+    backend.answer_request(&rejected, &asked, &no).unwrap();
     backend.skip(Duration::from_secs(60));
     let (detail, _) = chat(&backend, &rejected);
     assert_eq!(detail.thread.status, ThreadStatus::Idle);
     assert!(detail.items.iter().any(
         |it| matches!(&it.content, ItemContent::Tool(tool) if tool.state == ToolState::Failed)
     ));
-    assert!(backend.answer_permission(&rejected, &asked, true).is_err());
+    assert!(backend.answer_request(&rejected, &asked, &no).is_err());
 
     // Switching to Auto answers for the user.
     let switched = ask();
     backend
-        .set_chat_options(&switched, ChatOptions::default())
+        .set_chat_option(&switched, &ChatOption::Mode(Mode::Auto))
         .unwrap();
     backend.skip(Duration::from_secs(60));
     let (detail, _) = chat(&backend, &switched);
@@ -203,7 +227,8 @@ fn stopped_and_failed_answers_keep_the_queue() {
     backend.skip(Duration::from_secs(60));
     let (detail, state) = chat(&backend, &id);
     assert_eq!(detail.thread.status, ThreadStatus::Idle);
-    assert_eq!(state.queue, ["Next"]);
+    assert_eq!(queue(&state), ["Next"]);
+    assert!(state.queue.held.is_some());
     let [.., stopped, end] = detail.items.as_slice() else {
         panic!("{detail:?}");
     };
@@ -217,7 +242,8 @@ fn stopped_and_failed_answers_keep_the_queue() {
     backend.skip(Duration::from_secs(60));
     let (detail, state) = chat(&backend, &id);
     assert_eq!(detail.thread.status, ThreadStatus::Failed);
-    assert_eq!(state.queue, ["Next"]);
+    assert_eq!(queue(&state), ["Next"]);
+    assert!(state.queue.held.is_some());
 }
 
 #[test]

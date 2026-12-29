@@ -1,6 +1,8 @@
 //! Threads over the whole way to Claude Code, which `StandInClaude` plays: the backend, the sidecar and
 //! the SDK are the real ones. Nothing is paid for and the conversations of the person are not read.
 
+#[path = "threads/controls.rs"]
+mod controls;
 #[path = "support/conversations.rs"]
 mod conversations;
 #[path = "support/stand_in.rs"]
@@ -15,9 +17,9 @@ use std::{fs, thread};
 use backend::{ClaudeSettings, LocalBackend};
 use conversations::{Conversations, Said, uuid};
 use domain::{
-    Backend, BackendError, BackendEvent, Chat, ClaudeState, ErrorKind, Feature,
-    ItemContent, NewThread, PermissionRequest, ProfileId, Thread, ThreadDetail,
-    ThreadId, ThreadStatus, WorkspaceId,
+    Backend, BackendError, BackendEvent, Chat, ClaudeState, Decision, ErrorKind,
+    Feature, ItemContent, NewThread, Permission, ProfileId, Request, RequestKind,
+    Thread, ThreadDetail, ThreadId, ThreadStatus, WorkspaceId,
 };
 use serde_json::json;
 use stand_in::StandIn;
@@ -156,9 +158,21 @@ impl Test {
         until(|| is_there(&self.detail(id)), || self.said(id));
     }
 
-    fn wait_for_request(&self, id: &ThreadId) -> PermissionRequest {
+    fn wait_for_request(&self, id: &ThreadId) -> Request {
         self.wait(id, |it| it.thread.status == ThreadStatus::Waiting);
-        self.chat(id).request.unwrap()
+        self.chat(id).requests.remove(0)
+    }
+
+    fn answer(&self, id: &ThreadId, request: &Request, decision: Decision) {
+        self.backend
+            .answer_request(id, &request.id, &decision)
+            .unwrap();
+    }
+
+    /// Answers and waits for the end of the turn.
+    fn decide(&self, id: &ThreadId, request: &Request, decision: Decision) {
+        self.answer(id, request, decision);
+        self.wait(id, |it| it.thread.status == ThreadStatus::Idle);
     }
 
     /// The next event that is a change of the state of a thread in the list.
@@ -216,6 +230,18 @@ fn kill(pid: &str) {
     assert!(done.success());
 }
 
+fn permission(request: &Request) -> &Permission {
+    match &request.kind {
+        RequestKind::Permission(permission) => permission,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// No without a reason.
+fn no() -> Decision {
+    Decision::Deny(String::new())
+}
+
 fn refusal(result: domain::Result<()>) -> BackendError {
     let error = result.unwrap_err();
     assert_eq!(error.kind, ErrorKind::Refused, "{error}");
@@ -227,7 +253,6 @@ fn a_message_is_answered_and_its_thread_is_listed() {
     let world = World::new();
     let test = world.open();
     assert!(test.backend.offers(Feature::Threads));
-    assert!(!test.backend.offers(Feature::ThreadControls));
     assert_eq!(test.list(), []);
 
     let id = test.create();
@@ -270,19 +295,20 @@ fn a_permission_is_allowed_or_denied_by_its_id() {
         "use Edit {\"file_path\":\"/a.rs\",\"new_string\":\"b\"}",
     );
     let first = test.wait_for_request(&id);
-    assert_eq!(first.tool, "Edit");
-    assert_eq!(first.input, "file_path: /a.rs\nnew_string: b");
-    assert_eq!(first.cwd, test.cwd);
-    // Neither a message nor an answer to something else can say yes to it.
-    refusal(test.backend.send_message(&id, "echo yes"));
-    refusal(test.backend.answer_permission(&id, "another", true));
+    assert_eq!(permission(&first).tool, "Edit");
+    assert_eq!(permission(&first).input, "/a.rs\n+ b");
+    assert_eq!(permission(&first).cwd, test.cwd);
+    // An answer to something else cannot say yes to it, nor can one of another kind.
+    let answer = |id: &ThreadId, request: &str, decision: Decision| {
+        refusal(test.backend.answer_request(id, request, &decision))
+    };
+    answer(&id, "another", Decision::Allow);
+    answer(&id, &first.id, Decision::AllowAlways);
+    answer(&id, &first.id, Decision::Answers(Vec::new()));
     let archive = refusal(test.backend.set_thread_archived(&id, true));
     assert!(archive.message.contains("stop it first"));
     assert_eq!(test.status(&id), ThreadStatus::Waiting);
-    test.backend
-        .answer_permission(&id, &first.id, true)
-        .unwrap();
-    test.wait(&id, |it| it.thread.status == ThreadStatus::Idle);
+    test.decide(&id, &first, Decision::Allow);
     assert_eq!(
         test.said(&id)[1..],
         ["Edit: Done", "claude: Edit: used", "Done"]
@@ -290,24 +316,16 @@ fn a_permission_is_allowed_or_denied_by_its_id() {
 
     test.send(&id, "use Bash {\"command\":\"rm -r /\"}");
     let second = test.wait_for_request(&id);
-    assert_eq!(second.input, "rm -r /");
+    assert_eq!(permission(&second).input, "rm -r /");
     assert_ne!(second.id, first.id);
-    refusal(test.backend.answer_permission(&id, &first.id, true));
-    test.backend
-        .answer_permission(&id, &second.id, false)
-        .unwrap();
-    test.wait(&id, |it| it.thread.status == ThreadStatus::Idle);
+    answer(&id, &first.id, Decision::Allow);
+    test.decide(&id, &second, no());
     let said = test.said(&id);
     assert_eq!(said[5], "Bash: Failed");
     assert!(said[6].contains("did not allow"), "{said:?}");
-
-    // A question for the user has no form here, so Claude is told to write it.
-    test.ask(&id, "use AskUserQuestion {\"questions\":[]}");
-    let said = test.said(&id);
-    assert!(said[10].contains("as a plain text"), "{said:?}");
     // The stand-in tells what it got: nothing but asking about everything.
     test.ask(&id, "flag permission-mode");
-    assert_eq!(test.said(&id)[13], "claude: default");
+    assert_eq!(test.said(&id)[9], "claude: default");
 }
 
 #[test]
@@ -336,7 +354,10 @@ fn an_answer_is_seen_while_it_is_written_and_stops() {
     let request = test.wait_for_request(&id);
     test.backend.stop_thread(&id).unwrap();
     test.wait(&id, |it| it.thread.status == ThreadStatus::Idle);
-    refusal(test.backend.answer_permission(&id, &request.id, true));
+    let late = test
+        .backend
+        .answer_request(&id, &request.id, &Decision::Allow);
+    refusal(late);
     test.ask(&id, "echo again");
     assert_eq!(world.claude.starts().len(), 1);
 }
@@ -516,9 +537,7 @@ fn a_thread_nobody_looks_at_finishes_unread_and_its_claude_is_closed() {
     thread::sleep(Duration::from_millis(600));
     let pid = world.claude.starts()[1];
     assert!(is_running(pid));
-    test.backend
-        .answer_permission(&newer, &request.id, true)
-        .unwrap();
+    test.answer(&newer, &request, Decision::Allow);
     until(|| test.list()[0].unread, || test.list());
     assert_eq!(test.list()[0].id, newer);
     // After a while it is closed, and its history is read from the disk again.

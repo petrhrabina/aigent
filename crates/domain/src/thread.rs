@@ -4,9 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use crate::{
-    BackendError, Item, ProfileId, ProjectId, ThreadId, Worktree, WorktreeId,
-};
+use crate::{Chat, Item, ProfileId, ProjectId, ThreadId, Worktree, WorktreeId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Thread {
@@ -44,107 +42,6 @@ pub struct ThreadDetail {
     pub chat: Option<Chat>,
     /// The message that was being written and was not sent.
     pub draft: String,
-}
-
-/// What Claude knows about the conversation besides its items.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Chat {
-    pub options: ChatOptions,
-    pub context: ContextUse,
-    /// What Claude asks about, it does not go on until it gets an answer.
-    pub request: Option<PermissionRequest>,
-    /// The messages written meanwhile, they are sent when the answer is finished.
-    pub queue: Vec<String>,
-    pub claude: ClaudeState,
-}
-
-/// How it is with the Claude of a thread. Reading a thread does not need it.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub enum ClaudeState {
-    /// It does not run, a message starts it.
-    #[default]
-    Off,
-    Starting,
-    Ready,
-    /// It runs and is kept by something that can pass, such as no network. In words for the user.
-    Held(String),
-    /// It did not start.
-    Failed(BackendError),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ChatOptions {
-    pub mode: Mode,
-    pub model: Model,
-    pub effort: Effort,
-}
-
-/// How full the context window is, in tokens.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ContextUse {
-    pub used: u64,
-    pub max: u64,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct PermissionRequest {
-    /// The answer has to name it. Another request can take its place just as the user decides.
-    pub id: String,
-    /// The tool as Claude knows it, such as `Bash`.
-    pub tool: String,
-    /// All that it would be called with: the command, the file and its new text.
-    pub input: String,
-    pub cwd: PathBuf,
-}
-
-/// A choice from a fixed list. TS: `const MODES = { auto: "Auto", plan: "Plan" } as const`.
-macro_rules! choices {
-    ($($(#[$doc:meta])* $name:ident { $($(#[$variant_doc:meta])* $variant:ident = $label:literal),* $(,)? })*) => {$(
-        $(#[$doc])*
-        #[derive(Clone, Copy, Debug, PartialEq)]
-        pub enum $name { $($(#[$variant_doc])* $variant),* }
-
-        impl $name {
-            pub const ALL: &[Self] = &[$(Self::$variant),*];
-
-            pub fn name(self) -> &'static str {
-                match self { $(Self::$variant => $label),* }
-            }
-        }
-    )*};
-}
-
-choices! {
-    /// What Claude may do without asking.
-    Mode {
-        /// Asks about each change and command.
-        Manual = "Manual",
-        /// Only reads and proposes a plan.
-        Plan = "Plan",
-        Auto = "Auto",
-    }
-    Model {
-        Fable = "Fable 5.2",
-        Opus = "Opus 5.6",
-        Sonnet = "Sonnet 5.6",
-        Haiku = "Haiku 5.5",
-    }
-    Effort {
-        Low = "Low",
-        Medium = "Medium",
-        High = "High",
-        Max = "Max",
-    }
-}
-
-impl Default for ChatOptions {
-    fn default() -> Self {
-        Self {
-            mode: Mode::Auto,
-            model: Model::Opus,
-            effort: Effort::Medium,
-        }
-    }
 }
 
 /// Where a thread is shown, always in exactly one place.

@@ -2,9 +2,9 @@
 //! them.
 
 use domain::{
-    Backend, ChatOptions, NewProject, NewRun, NewThread, Page, PageScope, Profile,
-    Project, ProjectId, Result, RunId, Thread, ThreadId, WorkflowId, Worktree,
-    WorktreeId,
+    Backend, ChatOption, Decision, NewProject, NewRun, NewThread, Page, PageScope,
+    Profile, Project, ProjectId, Result, RunId, Thread, ThreadId, WorkflowId,
+    Worktree, WorktreeId, begins_anew,
 };
 use gpui_kit::{Context, Task};
 
@@ -361,7 +361,8 @@ impl AppState {
         self.change(title, operation, params, call, reload, cx)
     }
 
-    /// The text of the message is private, so the log has only its length.
+    /// The text of the message is private, so the log has only its length. A command that begins another
+    /// conversation, such as `/clear`, opens a new thread, and this one stays as it is.
     pub fn send_message(
         &mut self,
         thread: ThreadId,
@@ -369,6 +370,11 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
         self.note("send message", format!("{thread}, {} bytes", text.len()));
+        if begins_anew(&text) {
+            self.keep_draft(thread, String::new(), cx);
+            self.create_thread(cx);
+            return Task::ready(Ok(()));
+        }
         self.drop_draft(&thread);
         self.change_chat(
             "The message was not sent",
@@ -391,56 +397,105 @@ impl AppState {
         .detach();
     }
 
-    pub fn answer_permission(
+    /// What Claude asks and what the user answers is private, the log has only the kind of the answer.
+    pub fn answer_request(
         &mut self,
         thread: ThreadId,
         request: String,
-        is_allowed: bool,
+        decision: Decision,
         cx: &mut Context<Self>,
     ) {
-        self.note("answer permission", format!("{thread}, {is_allowed}"));
+        let kind = match &decision {
+            Decision::Allow => "allow",
+            Decision::AllowAlways => "allow for good",
+            Decision::Deny(reason) if reason.is_empty() => "deny",
+            Decision::Deny(_) => "deny with a reason",
+            Decision::Answers(_) => "answers",
+        };
+        self.note("answer Claude", format!("{thread}, {kind}"));
         self.change_chat(
             "The answer was not sent",
-            "answer_permission",
-            format!("{thread}, {is_allowed}"),
-            move |backend| backend.answer_permission(&thread, &request, is_allowed),
+            "answer_request",
+            format!("{thread}, {kind}"),
+            move |backend| backend.answer_request(&thread, &request, &decision),
             cx,
         )
         .detach();
     }
 
-    pub fn set_chat_options(
+    pub fn set_chat_option(
         &mut self,
         thread: ThreadId,
-        options: ChatOptions,
+        option: ChatOption,
         cx: &mut Context<Self>,
     ) {
-        self.note("change options", format!("{thread}, {options:?}"));
+        let params = format!("{thread}, {option:?}");
+        self.note("change options", &params);
         self.change_chat(
-            "The options were not changed",
-            "set_chat_options",
-            format!("{thread}, {options:?}"),
-            move |backend| backend.set_chat_options(&thread, options),
+            "The choice does not hold",
+            "set_chat_option",
+            params,
+            move |backend| backend.set_chat_option(&thread, &option),
             cx,
         )
         .detach();
     }
 
-    /// Returns the text of a queued message, so that it can be edited.
+    // The queue
+
+    /// Takes a message out of the queue and returns its text, so that it can be edited.
     pub fn take_queued(
         &mut self,
         thread: ThreadId,
-        index: usize,
+        message: u64,
         cx: &mut Context<Self>,
     ) -> Task<Result<String>> {
-        self.note("edit queued message", format!("{thread}, {index}"));
+        let params = format!("{thread}, {message}");
+        self.note("take queued message", &params);
         self.change_chat(
             "The message was not taken back",
             "take_queued",
-            format!("{thread}, {index}"),
-            move |backend| backend.take_queued(&thread, index),
+            params,
+            move |backend| backend.take_queued(&thread, message),
             cx,
         )
+    }
+
+    pub fn raise_queued(
+        &mut self,
+        thread: ThreadId,
+        message: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let params = format!("{thread}, {message}");
+        self.note("raise queued message", &params);
+        self.change_chat(
+            "The message was not moved",
+            "raise_queued",
+            params,
+            move |backend| backend.raise_queued(&thread, message),
+            cx,
+        )
+        .detach();
+    }
+
+    /// Sends a message of the queue at once. An answer that is being written ends by it.
+    pub fn send_queued(
+        &mut self,
+        thread: ThreadId,
+        message: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let params = format!("{thread}, {message}");
+        self.note("send queued message", &params);
+        self.change_chat(
+            "The message was not sent",
+            "send_queued",
+            params,
+            move |backend| backend.send_queued(&thread, message),
+            cx,
+        )
+        .detach();
     }
 
     // The archive and moving

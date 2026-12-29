@@ -83,10 +83,10 @@ Backend bez okna zkouší `crates/backend/tests/local.rs`.
 
 Nic z toho nestojí peníze a nic nečte ani nemění rozhovory uživatele: `CLAUDE_CONFIG_DIR` je vždy v dočasné složce.
 
-- **Clauda hraje `StandInClaude`** (`sidecar/src/testing.ts`), sidecar i SDK jsou skutečné. První slovo zprávy říká, co udělá: `echo`, `write` (píše, dokud ho nikdo nezastaví), `use NÁSTROJ JSON` (ptá se na povolení), `crash`. Program a záznam jeho startů dělá `StandIn`, takže test pozná i to, že se Claude nespustil.
-- **Uložené rozhovory** zapíše `Conversations` ve formátu Claude Code. Náhrada sama nic neukládá.
-- **Kam test patří:** pravidla threadů do `crates/backend/tests/threads.rs`, cesta do okna do `crates/workbench/tests/ui/claude.rs`. `LocalBackend::new` bez `with_claude` threads nenabízí, ostatní testy se tak Clauda netýkají.
-- **Skutečný Claude Code proti vymyšlenému API** je v `crates/backend/tests/claude_code.rs`: soubory rozhovorů, jména, archiv, povolení a pokračování. Claude Code musí být nainstalovaný, přihlášený ne.
+- **Clauda hraje `StandInClaude`** (`sidecar/src/testing.ts`), sidecar i SDK jsou skutečné. První slovo zprávy říká, co udělá: `echo`, `write` (píše, dokud ho nikdo nezastaví), `use NÁSTROJ JSON` (ptá se na povolení), `ask [JSON…]` (zeptá se na všechno naráz, s čímkoli, co dotaz může mít, a odpoví rozhodnutími), `form` (formulář MCP serveru), `crash`. Co nabízí za modely, říká proměnná `STAND_IN_ABOUT`, model `refused` odmítne. Program a záznam jeho startů dělá `StandIn`, takže test pozná i to, že se Claude nespustil.
+- **Uložené rozhovory** zapíše `Conversations` ve formátu Claude Code. Náhrada sama nic neukládá, takže thread přežije restart jen s konceptem nebo frontou.
+- **Kam test patří:** pravidla threadů do `crates/backend/tests/threads.rs`, ovládání Clauda (volby, dotazy, fronta) do `threads/controls.rs`, cesta do okna do `crates/workbench/tests/ui/claude.rs`. `LocalBackend::new` bez `with_claude` threads nenabízí, ostatní testy se tak Clauda netýkají.
+- **Skutečný Claude Code proti vymyšlenému API** je v `crates/backend/tests/claude_code.rs`: soubory rozhovorů, jména, archiv, povolení, pokračování, plán, volby, příkazy a zpráva poslaná hned. Claude Code musí být nainstalovaný, přihlášený ne.
 - **Rychlost** seznamu stovek rozhovorů a rozhovoru o desítkách MB změří `cargo run --profile fastdev -p backend --example threads`.
 
 ### Gramatiky

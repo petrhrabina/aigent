@@ -19,8 +19,8 @@ use backend::LocalBackend;
 use conversations::{Conversations, Said, uuid};
 use diagnostics::Capture;
 use domain::{
-    Backend, NewThread, Page, PageScope, ProfileId, SearchQuery, ThreadId,
-    ThreadStatus, WorkflowId,
+    Backend, ChatOption, Mode, NewThread, Page, PageScope, ProfileId, SearchQuery,
+    ThreadId, ThreadStatus, WorkflowId,
 };
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::*;
@@ -284,7 +284,7 @@ fn change_file(
 }
 
 /// The names of the pictures over a real folder, what is done before drawing and how the folder is.
-const REAL: [(&str, Folder, Prepare); 7] = [
+const REAL: [(&str, Folder, Prepare); 11] = [
     ("real-no-workspace", Folder::None, |_, _| {}),
     ("real-overview", Folder::There, |_, _| {}),
     ("real-missing", Folder::Gone, |_, _| {}),
@@ -294,13 +294,73 @@ const REAL: [(&str, Folder, Prepare); 7] = [
     }),
     // An action of the window opens the palette, see `palette_of`.
     ("real-palette-commands", Folder::There, |_, _| {}),
-    ("real-thread-asks", Folder::Claude, open_first_thread),
+    (
+        "real-thread-asks",
+        Folder::Claude(PERMISSIONS),
+        open_first_thread,
+    ),
+    (
+        "real-thread-questions",
+        Folder::Claude(QUESTIONS),
+        open_first_thread,
+    ),
+    ("real-thread-plan", Folder::Claude(PLAN), open_first_thread),
+    (
+        "real-thread-queue",
+        Folder::Claude(PERMISSIONS),
+        |state, cx| {
+            open_first_thread(state, cx);
+            let thread = state.selected_thread.clone().expect("it is open");
+            for text in ["Then write the release notes", "And run all the tests"] {
+                state.send_message(thread.clone(), text.into(), cx).detach();
+            }
+            // It holds in the picture that Claude changes files without a question.
+            let mode = ChatOption::Mode(Mode::AcceptEdits);
+            state.set_chat_option(thread, mode, cx);
+        },
+    ),
+    // The question before the end of the window.
+    ("real-close", Folder::Claude(PERMISSIONS), |state, cx| {
+        open_first_thread(state, cx);
+        state.close_window(cx);
+    }),
     (
         "real-thread-broken",
         Folder::BrokenClaude,
         open_first_thread,
     ),
 ];
+
+/// What Claude asks about in the pictures: more permissions at once, one of them for good, ...
+const PERMISSIONS: &str = r##"[
+    { "tool_name": "Bash", "agent_id": "a1",
+      "input": { "command": "cargo test --package invoices -- --include-ignored > /tmp/out.txt", "description": "Run all the tests" },
+      "blocked_path": "/tmp/out.txt",
+      "permission_suggestions": [
+        { "type": "addRules", "behavior": "allow", "destination": "localSettings",
+          "rules": [{ "toolName": "Bash", "ruleContent": "cargo test *" }] },
+        { "type": "addDirectories", "destination": "session", "directories": ["/tmp"] }
+      ] },
+    { "tool_name": "Edit", "input": { "file_path": "src/total.rs", "old_string": "a", "new_string": "b" } }
+]"##;
+
+/// ... questions, ...
+const QUESTIONS: &str = r##"[
+    { "tool_name": "AskUserQuestion", "input": { "questions": [
+        { "question": "How should the total be rounded?", "header": "Rounding", "multiSelect": false,
+          "options": [
+            { "label": "To cents (Recommended)", "description": "As the law says for invoices" },
+            { "label": "Not at all", "description": "The last digits stay in the export", "preview": "12.3456" }
+          ] },
+        { "question": "Which exports change?", "header": "Exports", "multiSelect": true,
+          "options": [{ "label": "PDF", "description": "" }, { "label": "CSV", "description": "" }] }
+    ] } }
+]"##;
+
+/// ... and a plan.
+const PLAN: &str = r##"[
+    { "tool_name": "ExitPlanMode", "input": { "plan": "# The total of an invoice\n\nThe last item is left out.\n\n1. **Test** that fails because of it, in `src/total.rs`.\n2. Fix the range of the sum.\n3. Run `cargo test`.\n\n| File | Change |\n|---|---|\n| `src/total.rs` | the range |\n| `README.md` | an example |\n" } }
+]"##;
 
 fn open_first_thread(state: &mut AppState, cx: &mut Context<AppState>) {
     let thread = state.threads.items().first();
@@ -314,8 +374,8 @@ enum Folder {
     None,
     There,
     Gone,
-    /// With a thread where Claude, played by `StandInClaude`, asks for a permission.
-    Claude,
+    /// With a thread where Claude, played by `StandInClaude`, asks about these.
+    Claude(&'static str),
     /// With a stored thread whose Claude cannot start.
     BrokenClaude,
 }
@@ -353,7 +413,7 @@ fn real_backend(name: &str, folder: &Path, kind: &Folder) -> LocalBackend {
             fs::remove_dir_all(&cwd).expect("the folder was made above");
             backend
         }
-        Folder::Claude | Folder::BrokenClaude => {
+        Folder::Claude(_) | Folder::BrokenClaude => {
             with_claude(backend, &folder.join(name), kind)
         }
         Folder::None | Folder::There => backend,
@@ -400,8 +460,9 @@ fn with_claude(backend: LocalBackend, folder: &Path, kind: &Folder) -> LocalBack
         "echo The total leaves out the last item.",
         ThreadStatus::Idle,
     );
-    let command = r#"use Bash {"command":"cargo test --package invoices","description":"Run the tests"}"#;
-    ask(command, ThreadStatus::Waiting);
+    if let Folder::Claude(requests) = kind {
+        ask(&format!("ask {requests}"), ThreadStatus::Waiting);
+    }
     backend
 }
 

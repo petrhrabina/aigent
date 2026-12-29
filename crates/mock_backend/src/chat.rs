@@ -6,8 +6,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use domain::{
-    BackendError, ChatOptions, ClaudeState, ContextUse, Item, ItemContent, ItemId,
-    Mode, Outcome, Result, ThreadStatus, ToolState, ToolUse,
+    BackendError, ChatOption, ChatOptions, ClaudeState, ContextUse, Decision, Grant,
+    Item, ItemContent, ItemId, Mode, Model, Outcome, Permission, Queue, Queued,
+    Request, RequestKind, Result, ThreadStatus, ToolState, ToolUse, begins_anew,
 };
 
 use crate::conversation::{self, Step};
@@ -39,7 +40,8 @@ pub struct Chat {
     /// The state that a test has given together with the items.
     given: Option<ThreadStatus>,
     options: ChatOptions,
-    queue: Vec<String>,
+    queue: Queue,
+    last_queued: u64,
     turn: Option<Turn>,
 }
 
@@ -66,12 +68,13 @@ impl Turn {
     /// A tool Claude has to ask about. Reading needs no permission.
     fn asks(&self, mode: Mode) -> Option<&ToolUse> {
         match self.steps.front() {
-            Some(Step::Tool(tool))
-                if mode == Mode::Manual
-                    && !self.is_allowed
-                    && !matches!(tool.name.as_str(), "Read" | "Grep") =>
-            {
-                Some(tool)
+            Some(Step::Tool(tool)) if !self.is_allowed => {
+                let asks = match tool.name.as_str() {
+                    "Read" | "Grep" => false,
+                    "Edit" => mode == Mode::Ask,
+                    _ => matches!(mode, Mode::Ask | Mode::AcceptEdits),
+                };
+                asks.then_some(tool)
             }
             _ => None,
         }
@@ -83,8 +86,13 @@ impl Chat {
         Self {
             done: Vec::new(),
             given: None,
-            options: ChatOptions::default(),
-            queue: Vec::new(),
+            options: ChatOptions {
+                mode: Mode::Auto,
+                model: Some("opus".into()),
+                effort: Some("medium".into()),
+            },
+            queue: Queue::default(),
+            last_queued: 0,
             turn: None,
         }
     }
@@ -104,7 +112,7 @@ impl Chat {
             chat.add(content, modified - before);
         }
         if status == ThreadStatus::Waiting {
-            chat.options.mode = Mode::Manual;
+            chat.options.mode = Mode::Ask;
         }
         if !rest.is_empty() {
             chat.turn = Some(Turn {
@@ -186,9 +194,9 @@ impl Chat {
             let Some(step) = turn.steps.front() else {
                 let ended = turn.step_started;
                 self.end(Outcome::Done, ended, clock);
-                if !self.queue.is_empty() {
-                    let text = self.queue.remove(0);
-                    self.start(text, ended, clock);
+                if !self.queue.messages.is_empty() {
+                    let next = self.queue.messages.remove(0);
+                    self.start(next.text, ended, clock);
                 }
                 continue;
             };
@@ -212,12 +220,18 @@ impl Chat {
                 Step::Fail(error) => {
                     self.add(ItemContent::Error(error.into()), clock.time(end));
                     self.end(Outcome::Failed, end, clock);
+                    self.hold("The last answer has failed");
                 }
             }
         }
     }
 
+    fn hold(&mut self, why: &str) {
+        self.queue.held = (!self.queue.messages.is_empty()).then(|| why.to_string());
+    }
+
     fn start(&mut self, text: String, at: Duration, clock: Clock) {
+        self.queue.held = None;
         self.turn = Some(Turn {
             started: at,
             step_started: at,
@@ -232,8 +246,15 @@ impl Chat {
         if text.is_empty() {
             return Err(BackendError::refused("The message is empty"));
         }
+        if begins_anew(text) {
+            return Err(BackendError::refused("Start a new thread instead"));
+        }
         if self.turn.is_some() {
-            self.queue.push(text.to_string());
+            self.last_queued += 1;
+            self.queue.messages.push(Queued {
+                id: self.last_queued,
+                text: text.to_string(),
+            });
         } else {
             self.start(text.to_string(), clock.now, clock);
         }
@@ -254,13 +275,14 @@ impl Chat {
         }
         self.add(ItemContent::Stopped, time);
         self.end(Outcome::Stopped, clock.now, clock);
+        self.hold("Claude was stopped");
         Ok(())
     }
 
     pub fn answer(
         &mut self,
         request: &str,
-        is_allowed: bool,
+        decision: &Decision,
         clock: Clock,
     ) -> Result<()> {
         let mode = self.options.mode;
@@ -276,8 +298,11 @@ impl Chat {
             ));
         };
         turn.step_started = clock.now;
-        if is_allowed {
+        if let Decision::Allow | Decision::AllowAlways = decision {
             turn.is_allowed = true;
+            if *decision == Decision::AllowAlways {
+                self.options.mode = Mode::AcceptEdits;
+            }
             return Ok(());
         }
         turn.steps = conversation::after_rejection().into();
@@ -293,22 +318,50 @@ impl Chat {
         format!("request-{}", self.done.len())
     }
 
-    pub(crate) fn set_options(&mut self, options: ChatOptions, clock: Clock) {
+    pub(crate) fn set_option(&mut self, option: ChatOption, clock: Clock) {
+        let before = self.options.mode;
+        match option {
+            ChatOption::Mode(mode) => self.options.mode = mode,
+            ChatOption::Model(model) => self.options.model = model,
+            ChatOption::Effort(effort) => self.options.effort = effort,
+        }
         if let Some(turn) = &mut self.turn {
-            let asked = turn.asks(self.options.mode).is_some();
+            let asked = turn.asks(before).is_some();
             // The wait for a permission does not count as work of the tool.
-            if asked && turn.asks(options.mode).is_none() {
+            if asked && turn.asks(self.options.mode).is_none() {
                 turn.step_started = clock.now;
             }
         }
-        self.options = options;
     }
 
-    pub fn take_queued(&mut self, index: usize) -> Result<String> {
-        if index >= self.queue.len() {
-            return Err(BackendError::refused("The message has already been sent"));
+    fn place(&self, id: u64) -> Result<usize> {
+        let place = self.queue.messages.iter().position(|it| it.id == id);
+        place.ok_or_else(|| {
+            BackendError::refused("The message is not in the queue any more")
+        })
+    }
+
+    pub fn take_queued(&mut self, id: u64) -> Result<String> {
+        let taken = self.queue.messages.remove(self.place(id)?);
+        if self.queue.messages.is_empty() {
+            self.queue.held = None;
         }
-        Ok(self.queue.remove(index))
+        Ok(taken.text)
+    }
+
+    pub(crate) fn raise_queued(&mut self, id: u64) -> Result<()> {
+        let place = self.place(id)?;
+        self.queue.messages.swap(place, place.saturating_sub(1));
+        Ok(())
+    }
+
+    pub(crate) fn send_queued(&mut self, id: u64, clock: Clock) -> Result<()> {
+        let text = self.take_queued(id)?;
+        if self.turn.is_some() {
+            self.stop(clock)?;
+        }
+        self.start(text, clock.now, clock);
+        Ok(())
     }
 
     /// The step that runs, as it is seen now.
@@ -346,20 +399,67 @@ impl Chat {
     pub fn detail(&self, cwd: &std::path::Path) -> domain::Chat {
         let mode = self.options.mode;
         let asked = self.turn.as_ref().and_then(|turn| turn.asks(mode));
+        let used = 18_000 + 3_500 * self.done.len() as u64;
         domain::Chat {
-            options: self.options,
-            context: ContextUse {
-                used: (18_000 + 3_500 * self.done.len() as u64).min(CONTEXT_MAX),
-                max: CONTEXT_MAX,
-            },
-            request: asked.map(|tool| domain::PermissionRequest {
-                id: self.request_id(),
-                tool: tool.name.clone(),
-                input: tool.input.clone(),
-                cwd: cwd.to_path_buf(),
+            options: self.options.clone(),
+            models: Arc::new(models()),
+            context: Some(ContextUse {
+                used: used.min(CONTEXT_MAX),
+                max: Some(CONTEXT_MAX),
+                parts: vec![
+                    ("System tools".into(), 14_000),
+                    ("Messages".into(), used - 18_000),
+                    ("Memory files".into(), 4_000),
+                ],
             }),
+            requests: asked
+                .map(|tool| Request {
+                    id: self.request_id(),
+                    asker: None,
+                    kind: RequestKind::Permission(Permission {
+                        tool: tool.name.clone(),
+                        purpose: Some("Check that the chat still works".into()),
+                        input: tool.input.clone(),
+                        cwd: cwd.to_path_buf(),
+                        warnings: Vec::new(),
+                        grants: vec![Grant {
+                            what: format!("{}: {}", tool.name, tool.input),
+                            place: "in .claude/settings.local.json of the workspace"
+                                .into(),
+                        }],
+                        needs_care: false,
+                    }),
+                })
+                .into_iter()
+                .collect(),
             queue: self.queue.clone(),
             claude: ClaudeState::Ready,
+            note: None,
         }
     }
+}
+
+fn models() -> Vec<Model> {
+    let model = |value: &str, name: &str, description: &str| Model {
+        value: value.into(),
+        name: name.into(),
+        description: description.into(),
+        efforts: ["low", "medium", "high", "max"].map(String::from).into(),
+        has_auto: true,
+    };
+    vec![
+        model(Model::DEFAULT, "Default (recommended)", "Now Opus 5.6"),
+        model("fable", "Fable", "Fable 5.2, for your toughest challenges"),
+        model(
+            "opus",
+            "Opus",
+            "Opus 5.6, for complex work and everyday tasks",
+        ),
+        model("sonnet", "Sonnet", "Sonnet 5.6, for simpler tasks"),
+        Model {
+            efforts: Vec::new(),
+            has_auto: false,
+            ..model("haiku", "Haiku", "Haiku 5.5, the fastest for quick answers")
+        },
+    ]
 }

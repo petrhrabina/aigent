@@ -263,7 +263,7 @@ impl Test<LocalBackend> {
         .unwrap()
     }
 
-    fn close_window(&self, cx: &mut TestAppContext) -> bool {
+    pub(crate) fn close_window(&self, cx: &mut TestAppContext) -> bool {
         let mut cx = VisualTestContext::from_window(self.window, cx);
         cx.simulate_close()
     }

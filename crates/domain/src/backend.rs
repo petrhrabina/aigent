@@ -8,11 +8,12 @@ use language::{Grammar, Language};
 use serde_json::Value;
 
 use crate::{
-    BackendError, BackendEvent, ChatOptions, ContextPage, Diagnostic, DocumentCopy,
-    DocumentOrigin, DocumentText, ErrorKind, FileEntry, FileMatches, GitStatus,
-    OpenedDocument, Page, PageScope, Profile, ProfileId, Project, ProjectId, Result,
-    Run, RunId, SearchQuery, TaskInfo, Terminal, TerminalId, Thread, ThreadDetail,
-    ThreadId, Workflow, WorkflowId, Workspace, WorkspaceId, Worktree, WorktreeId,
+    BackendError, BackendEvent, ChatOption, ContextPage, Decision, Diagnostic,
+    DocumentCopy, DocumentOrigin, DocumentText, ErrorKind, FileEntry, FileMatches,
+    GitStatus, OpenedDocument, Page, PageScope, Profile, ProfileId, Project,
+    ProjectId, Result, Run, RunId, SearchQuery, TaskInfo, Terminal, TerminalId,
+    Thread, ThreadDetail, ThreadId, Workflow, WorkflowId, Workspace, WorkspaceId,
+    Worktree, WorktreeId,
 };
 
 /// A list and what failed while it was read. So one folder that cannot be read does not hide the
@@ -70,9 +71,6 @@ pub enum Feature {
     Projects,
     /// Threads and the conversations in them.
     Threads,
-    /// The mode, the model and the effort of a thread, the use of its context, and messages that wait
-    /// until Claude finishes.
-    ThreadControls,
     Pages,
     /// Workflows and their runs.
     Workflows,
@@ -180,25 +178,29 @@ pub trait Backend: Send + Sync {
     /// user, or has something running in the background. It does not wait.
     fn busy_threads(&self) -> Vec<(WorkspaceId, Thread)>;
 
-    /// Sends a message. Puts it into the queue when Claude is answering just now, without
-    /// [`Feature::ThreadControls`] it is refused then. After an error nothing was sent.
+    /// Sends a message. Puts it into the queue when Claude is answering just now. After an error nothing was
+    /// sent. A message that [`begins_anew`](crate::begins_anew) is refused.
     fn send_message(&self, thread: &ThreadId, text: &str) -> Result<()>;
-    /// Stops the answer. The queue stays and goes on only after the next message.
+    /// Stops the answer. The queue stays and waits for the user.
     fn stop_thread(&self, thread: &ThreadId) -> Result<()>;
-    /// `request` is the id of the [`PermissionRequest`](crate::PermissionRequest).
-    fn answer_permission(
+    /// `request` is the id of the [`Request`](crate::Request).
+    fn answer_request(
         &self,
         thread: &ThreadId,
         request: &str,
-        is_allowed: bool,
+        decision: &Decision,
     ) -> Result<()>;
-    fn set_chat_options(
-        &self,
-        thread: &ThreadId,
-        options: ChatOptions,
-    ) -> Result<()>;
-    /// Takes a message out of the queue and returns its text for editing.
-    fn take_queued(&self, thread: &ThreadId, index: usize) -> Result<String>;
+    /// Changes how Claude works in the thread, at once and also after a restart. The model and the effort are
+    /// those of the next new threads too. When Claude refuses it, nothing has changed.
+    fn set_chat_option(&self, thread: &ThreadId, option: &ChatOption) -> Result<()>;
+    /// Takes a message out of the queue and returns its text. `message` is the id of the
+    /// [`Queued`](crate::Queued).
+    fn take_queued(&self, thread: &ThreadId, message: u64) -> Result<String>;
+    /// Moves a message of the queue before the one that is ahead of it.
+    fn raise_queued(&self, thread: &ThreadId, message: u64) -> Result<()>;
+    /// Sends a message of the queue at once, which ends the answer that is being written. The rest of the
+    /// queue goes on after it.
+    fn send_queued(&self, thread: &ThreadId, message: u64) -> Result<()>;
 
     /// The contents of one folder, the root has an empty id.
     fn pages(&self, scope: &PageScope, folder: &str) -> Result<Listing<Page>>;

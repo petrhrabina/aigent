@@ -661,10 +661,10 @@ Chování: `git show floem-final:crates/agent_ui/src/…` a `docs/agent-panel.md
 6. (*hotovo*) Thready workspace jako záložky ve status baru (`conversations().list`), historie bez
    spuštění Claude (`conversations().messages`), nový thread, zpráva, zastavení (`interrupt`).
    Paleta v režimu `@`.
-7. (*hotovo `allow` a `deny`*) Povolení (`allow`, `allow_always`, `deny`) a otázky Clauda (`allow_with` s odpověďmi).
-8. Model, effort a režim povolení (`set_model`, `set_effort`, `set_permission_mode`). Zaplnění
-   kontextu (`context_usage`).
-9. Zpráva poslaná během tahu jde do fronty, jak to ukazuje PoC.
+7. (*hotovo*) Povolení (`allow`, `allow_always`, `deny`) a otázky Clauda (`allow_with` s odpověďmi).
+8. (*hotovo*) Model, effort a režim povolení (`set_model`, `apply_settings`, `set_permission_mode`).
+   Zaplnění kontextu (`context_usage`).
+9. (*hotovo*) Zpráva poslaná během tahu jde do fronty, jak to ukazuje PoC.
 10. (*hotovo, projekt přijde ve fázi 7*) Přejmenování a archivace přes `conversations` (`rename`, `archive`, `unarchive`).
     `thread_meta`: projekt, nepřečteno, koncept zprávy.
 11. (*hotovo*) Stav threadu (pracuje, čeká, selhal, dokončil nepřečteně) odvoď ze zpráv a ukaž na záložce.
@@ -1879,7 +1879,7 @@ konec řádku, jazyk.
 | nový thread, pokračování uloženého | `Claude::open(Options)`, volba `resume` |
 | zpráva, další zpráva během tahu | `Session::send`, `send_with` s prioritou. Fronta s úpravou a přeřazením zůstává v aplikaci |
 | zastavení tahu, jedné úlohy | `interrupt`, `stop_task` |
-| model, effort, režim povolení | `set_model`, `set_effort`, `set_permission_mode` |
+| model, effort, režim povolení | `set_model`, `apply_settings` (hodnoty podle Claude Code), `set_permission_mode` |
 | povolení a otázky | událost `Event::Permission`: `allow`, `allow_with`, `allow_always`, `deny`. Zahozené povolení znamená ne |
 | vrácení souborů ke starší zprávě | `rewind_files` |
 | zaplnění kontextu | `context_usage` |

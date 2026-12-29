@@ -40,6 +40,11 @@ pub(crate) const STEPS: &[&str] = &["
         -- In milliseconds since 1970, of a thread that Claude Code has no conversation of yet.
         created      INTEGER
     ) STRICT;
+", "
+    -- How Claude works in the thread, NULL when nothing was chosen.
+    ALTER TABLE thread_meta ADD COLUMN options TEXT CHECK (json_valid(options));
+    -- The messages that wait until Claude finishes, an array of texts.
+    ALTER TABLE thread_meta ADD COLUMN queue TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(queue));
 "];
 
 /// Takes the steps that the database does not have yet, each in a transaction of its own. The

@@ -2,12 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
 import { StandInClaude } from '#testing';
 
-const createClaude = (flags: readonly string[] = []) => {
+const createClaude = (flags: readonly string[] = [], environment = {}) => {
   const written: unknown[] = [];
   const codes: number[] = [];
 
   const claude = new StandInClaude({
-    environment: { HOME: '/home' },
+    environment: { HOME: '/home', ...environment },
     exit: (code) => {
       codes.push(code);
     },
@@ -112,6 +112,22 @@ describe('questions', () => {
     expect(await claude.receive(answer(request, { response: decision }))).toMatchObject([{ type: 'user', message: { content: [{ type: 'tool_result', content: output, is_error: isError }] } }, ...answerOf(`Edit: ${output}`)]);
   });
 
+  test('ask asks for more at once, says the decisions and follows the mode', async () => {
+    const claude = createClaude();
+    const requests = await claude.say('ask [{"tool_name":"ExitPlanMode","input":{}},{"tool_name":"Edit","input":{},"agent_id":"a"}]');
+
+    expect(requests).toMatchObject([{ request: { tool_name: 'ExitPlanMode' } }, { request: { tool_name: 'Edit', agent_id: 'a' } }]);
+
+    const [plan, edit] = requests;
+    const decisions = [
+      { behavior: 'allow', updatedPermissions: [{ type: 'setMode', mode: 'acceptEdits' }, { type: 'addRules' }] },
+      { behavior: 'deny', message: 'no' },
+    ] as const;
+
+    expect(await claude.receive(answer(plan, { response: decisions[0] }))).toEqual([]);
+    expect(await claude.receive(answer(edit, { response: decisions[1] }))).toMatchObject([{ permissionMode: 'default' }, { permissionMode: 'acceptEdits' }, ...answerOf(JSON.stringify(decisions))]);
+  });
+
   test('tool says the output of the host, or its error', async () => {
     const claude = createClaude();
     const [first] = await claude.say('tool lookup {"key":"x"}');
@@ -142,6 +158,36 @@ describe('control', () => {
     expect(await claude.receive(control({ subtype: 'initialize' }))).toEqual([responseOf({ commands: [], agents: [], models: [{ value: 'fake' }], account: {} })]);
     expect(await claude.receive(control({ subtype: 'set_model', model: 'haiku' }))).toEqual([responseOf({})]);
     expect(await claude.say('echo hi')).toMatchObject([{ message: { model: 'haiku' } }, { type: 'result' }]);
+  });
+
+  test('says about itself what it was told and adds the model it does not know', async () => {
+    const environment = { STAND_IN_ABOUT: '{"models":[{"value":"opus"}]}' };
+    const custom = { value: 'old', displayName: 'old', description: 'Custom model', resolvedModel: 'old' };
+
+    for (const [flag, models] of [
+      ['opus', [{ value: 'opus' }]],
+      ['old', [{ value: 'opus' }, custom]],
+    ] as const) {
+      expect(await createClaude(['--model', flag], environment).receive(control({ subtype: 'initialize' }))).toMatchObject([responseOf({ models })]);
+    }
+  });
+
+  test('refuses a model and tells of another mode', async () => {
+    const claude = createClaude();
+
+    expect(await claude.receive(control({ subtype: 'set_model', model: 'refused' }))).toMatchObject([{ response: { subtype: 'error' } }]);
+    expect(await claude.receive(control({ subtype: 'set_permission_mode', mode: 'plan' }))).toMatchObject([{ type: 'system', subtype: 'status', permissionMode: 'plan' }, responseOf({})]);
+  });
+
+  test('a message at once ends the turn without a failure', async () => {
+    const claude = createClaude();
+
+    await claude.say('hold', { uuid: '1' });
+
+    const [end, ...rest] = await claude.say('echo hi', { priority: 'now', uuid: '2' });
+
+    expect(end).toMatchObject({ type: 'result', is_error: false, user_message_uuids: ['1'] });
+    expect(rest).toMatchObject(answerOf('hi'));
   });
 
   test('says the last request it got', async () => {

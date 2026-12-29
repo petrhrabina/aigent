@@ -68,7 +68,7 @@ impl Test {
         self.act(cx, |state, cx| state.select_workspace(workspace, cx));
     }
 
-    /// Stops the threads of the mock world, a workspace where Claude works cannot be removed.
+    /// Stops the threads of the mock world, so that nobody is asked about them.
     fn stop_threads(&self, cx: &mut TestAppContext) {
         for (_, thread) in self.backend.busy_threads() {
             self.backend.stop_thread(&thread.id).unwrap();
@@ -569,6 +569,13 @@ impl Test {
         self.act(cx, |state, cx| state.answer(answer, cx));
     }
 
+    /// The names of the threads in the question.
+    fn asked_threads(&self, cx: &TestAppContext) -> Vec<String> {
+        let question = self.read(cx, |state| state.question.clone());
+        let threads = question.map(|it| it.threads).unwrap_or_default();
+        threads.into_iter().map(|it| it.title).collect()
+    }
+
     /// Counts how many times the window was to be closed.
     fn count_closing(&self, cx: &mut TestAppContext) -> Rc<Cell<usize>> {
         let count = Rc::new(Cell::new(0));
@@ -618,6 +625,7 @@ fn an_unsaved_tab_is_closed_only_after_an_answer(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_save_that_fails_keeps_what_was_to_be_closed(cx: &mut TestAppContext) {
     let test = start("state-close-fails", cx);
+    test.stop_threads(cx);
     let closing = test.count_closing(cx);
     test.open_unsaved(README, cx);
     test.open_unsaved(TASKS, cx);
@@ -652,6 +660,7 @@ fn a_save_that_fails_keeps_what_was_to_be_closed(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn what_is_written_after_the_question_is_asked_about_too(cx: &mut TestAppContext) {
     let test = start("state-asked-again", cx);
+    test.stop_threads(cx);
     let closing = test.count_closing(cx);
     test.open_unsaved(README, cx);
     test.act(cx, |state, cx| state.open_file(TASKS.into(), cx));
@@ -674,6 +683,7 @@ fn what_is_written_after_the_question_is_asked_about_too(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn a_window_waits_for_the_save_under_way(cx: &mut TestAppContext) {
     let test = start("state-close-waits", cx);
+    test.stop_threads(cx);
     let closing = test.count_closing(cx);
     test.open_unsaved(README, cx);
     let is_safe = test.state.update(cx, |state, cx| {
@@ -1069,26 +1079,97 @@ fn workspaces_are_added_renamed_moved_and_removed(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_workspace_where_claude_works_is_not_removed(cx: &mut TestAppContext) {
+fn a_workspace_where_claude_works_is_removed_only_after_an_answer(
+    cx: &mut TestAppContext,
+) {
     let test = start("state-remove-busy", cx);
     let id = test.read(cx, |state| state.workspace.clone().unwrap().id);
-    let busy = |cx: &TestAppContext| {
-        test.read(cx, |state| state.busy_threads(Some(&id)).len())
-    };
-    assert_ne!(busy(cx), 0);
+    let busy =
+        |cx: &TestAppContext| test.read(cx, |state| state.busy_threads(Some(&id)));
+    let names: Vec<_> = busy(cx).into_iter().map(|it| it.title).collect();
+    assert_ne!(names.len(), 0);
     let remove = |cx: &mut TestAppContext| {
         let id = id.clone();
         test.act(cx, |state, cx| state.remove_workspace(id, cx));
     };
     remove(cx);
+    let mut asked = test.asked_threads(cx);
+    asked.sort();
+    let mut expected = names.clone();
+    expected.sort();
+    assert_eq!(asked, expected);
+    assert_eq!(test.asked(cx), Some(Vec::new()), "no file is unsaved");
+    test.answer(Answer::Cancel, cx);
     assert!(workspaces(&test, cx).starts_with("aigent*"));
-    assert_ne!(busy(cx), 0, "nothing was stopped by it");
+    assert_eq!(busy(cx).len(), names.len(), "nothing was stopped by it");
 
-    test.stop_threads(cx);
-    assert_eq!(busy(cx), 0);
+    // The files and the threads are one question, and a save does not ask about the threads again.
+    let cwd = test.cwd(cx);
+    test.open_unsaved(README, cx);
     remove(cx);
+    assert_eq!(test.asked(cx), Some(vec![README.to_string()]));
+    assert_eq!(test.asked_threads(cx).len(), names.len());
+    test.answer(Answer::Save, cx);
+    assert_eq!(test.asked(cx), None);
     assert!(!workspaces(&test, cx).contains("aigent"));
-    // It is a word to the user and no fault of the application.
+    let saved = test.backend.file_on_disk(&cwd, README).unwrap();
+    assert!(saved.starts_with('x'));
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn the_end_of_the_window_asks_about_the_threads_of_all_workspaces(
+    cx: &mut TestAppContext,
+) {
+    let test = start("state-close-busy", cx);
+    let closing = test.count_closing(cx);
+    let close = |cx: &mut TestAppContext| {
+        let is_safe = test.state.update(cx, |state, cx| state.close_window(cx));
+        cx.run_until_parked();
+        is_safe
+    };
+    let all = test.read(cx, |state| state.busy_threads(None).len());
+    assert!(!close(cx));
+    assert_eq!(test.asked_threads(cx).len(), all);
+    test.answer(Answer::Cancel, cx);
+    assert_eq!((test.asked(cx), closing.get()), (None, 0));
+    // What was cancelled is not agreed to.
+    assert!(!close(cx));
+    assert_eq!(test.asked_threads(cx).len(), all);
+    test.answer(Answer::Discard, cx);
+    assert_eq!((test.asked(cx), closing.get()), (None, 1));
+    assert!(close(cx), "the end of the application asks again");
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_command_that_begins_anew_opens_a_new_thread(cx: &mut TestAppContext) {
+    let test = start("state-clear", cx);
+    test.act(cx, |state, cx| state.create_thread(cx));
+    let old = test.read(cx, |state| state.shown_thread().cloned().unwrap());
+    let send = |thread: &ThreadId, text: &str, cx: &mut TestAppContext| {
+        let (thread, text) = (thread.clone(), text.to_string());
+        test.act(cx, |state, cx| {
+            state.send_message(thread, text, cx).detach()
+        });
+    };
+    send(&old, "Fix it", cx);
+    test.act(cx, |state, cx| {
+        state.keep_draft(old.clone(), "/clear".into(), cx);
+    });
+    let count =
+        |cx: &TestAppContext| test.read(cx, |state| state.threads.items().len());
+    let before = count(cx);
+    send(&old, "/clear", cx);
+    let new = test.read(cx, |state| state.shown_thread().cloned().unwrap());
+    assert_ne!(new, old);
+    assert_eq!(count(cx), before + 1);
+    let detail = test.backend.thread(&old).unwrap();
+    let is_command = |it: &std::sync::Arc<domain::Item>| {
+        it.content == domain::ItemContent::User("/clear".into())
+    };
+    assert!(!detail.items.iter().any(is_command));
+    assert_eq!(detail.draft, "");
     test.capture.expect_errors(&[]);
 }
 
