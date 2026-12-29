@@ -512,3 +512,35 @@ fn the_example_of_the_document_works() {
     assert_eq!(problems(&page.blocks), []);
     assert_eq!(page.markdown().trim_end(), block("md"));
 }
+
+#[test]
+fn a_section_can_be_taken_by_its_id() {
+    let world = World::new();
+    let template = Template::parse(
+        "page",
+        r#"<Section title="All" id="all">
+<Section title="Cheap" id="cheap">
+<List query="select name from price_list where price < 10"/>
+</Section>
+</Section>
+
+<Section title="Broken" id="broken">
+<List query="select 1 from nowhere"/>
+</Section>"#,
+    );
+    let mut queries = world.store.queries(world.shop.clone()).unwrap();
+    let cheap = template.section("cheap").unwrap().evaluate(&mut queries);
+    // The query of the broken one was not asked.
+    assert_eq!(cheap.markdown(), "# page\n\n## Cheap\n\n- Salt\n");
+    assert_eq!(template.section("dear"), None);
+
+    let twice = r#"<Section title="A" id="a">Text</Section>
+
+<Section title="B" id="a">Text</Section>
+
+<Section title="C" id="">Text</Section>"#;
+    let found = problems(&world.page(&world.shop, twice).blocks);
+    let messages: Vec<_> = found.iter().map(|it| it.message.as_str()).collect();
+    let empty = "the attribute id of <Section> is empty";
+    assert_eq!(messages, ["there are more sections a", empty]);
+}

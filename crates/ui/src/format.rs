@@ -68,8 +68,8 @@ pub fn agent_color(agents: &[Agent], ix: usize, cx: &App) -> Hsla {
         Role::Architect => theme.magenta,
         Role::Challenger => theme.yellow,
         Role::Writer => theme.red,
-        // There are often more analysts at once, each has a colour of its own.
-        Role::Analyst => [theme.blue, theme.cyan, theme.green][ix % 3],
+        // There are often more of them at once, each has a colour of its own.
+        Role::Analyst | Role::Other => [theme.blue, theme.cyan, theme.green][ix % 3],
     }
 }
 

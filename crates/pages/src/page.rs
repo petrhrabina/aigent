@@ -131,7 +131,7 @@ impl Evaluation<'_> {
         for node in nodes {
             match node {
                 Node::Text(parts) => self.text(parts, &mut blocks),
-                Node::Section { title, nodes } => {
+                Node::Section { title, nodes, .. } => {
                     let outside = std::mem::take(&mut self.asked);
                     let inside = self.blocks(nodes);
                     let asked = self.asked;

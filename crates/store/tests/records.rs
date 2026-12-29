@@ -281,7 +281,10 @@ fn records_wait_for_a_schema_that_is_gone() {
     }
     let error = world.query(&shop, ALL).unwrap_err();
     assert!(error.contains("no such table: price_list"), "{error}");
-    assert!(error.contains("There are: threads, workspaces"), "{error}");
+    assert!(
+        error.contains("There are: runs, threads, workspaces"),
+        "{error}"
+    );
     assert!(world.store.write_records(apple()).is_err());
 
     world.schema("price_list", &prices());

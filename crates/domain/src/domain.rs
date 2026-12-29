@@ -54,8 +54,8 @@ pub use transcript::{
     TurnEnd,
 };
 pub use workflow::{
-    Agent, Call, Role, Run, State, Step, StepRun, Tokens, Tool, ToolCall, Verdict,
-    Workflow,
+    Agent, BrickInfo, Call, Role, Run, State, Step, StepRun, Tokens, Tool, ToolCall,
+    Trial, Verdict, Workflow, WorkflowProblem,
 };
 pub use workspace::{
     ContextPage, FileEntry, Page, PageScope, Profile, Project, Workspace, Worktree,

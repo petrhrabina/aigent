@@ -1,4 +1,10 @@
-use futures::StreamExt;
+use std::{future::Future, pin::pin};
+
+use futures::{
+    FutureExt, StreamExt,
+    future::{Either, pending, select},
+    select_biased,
+};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -30,7 +36,7 @@ impl Claude {
         options: Options,
     ) -> Result<Answer<T>> {
         let answer = self
-            .answer(prompt.into(), schema_of::<T>(), options)
+            .answer(prompt.into(), schema_of::<T>(), options, pending(), |_| {})
             .await?;
 
         Ok(Answer {
@@ -53,9 +59,29 @@ impl Claude {
         schema: &Value,
         options: Options,
     ) -> Result<Answer<Value>> {
+        self.run_watched(prompt, schema, options, pending(), |_| {})
+            .await
+    }
+
+    /// The same as [`run_with_schema`](Self::run_with_schema) for a step that somebody watches.
+    ///
+    /// `hear` gets each message as it comes. The last one is [`Message::Result`] with what the step
+    /// has cost, also when it has failed.
+    ///
+    /// Once `stop` is done, Claude is told to stop, and the step ends with its last message, so its
+    /// price is known too. How long to wait for that is up to the caller: dropping the future ends the
+    /// step at once.
+    pub async fn run_watched(
+        &self,
+        prompt: impl Into<Value>,
+        schema: &Value,
+        options: Options,
+        stop: impl Future<Output = ()>,
+        hear: impl FnMut(&Message),
+    ) -> Result<Answer<Value>> {
         let schema = Schema::new(schema)?;
         let answer = self
-            .answer(prompt.into(), schema.for_claude(), options)
+            .answer(prompt.into(), schema.for_claude(), options, stop, hear)
             .await?;
 
         schema.check(&answer.output)?;
@@ -68,6 +94,8 @@ impl Claude {
         prompt: Value,
         schema: Value,
         mut options: Options,
+        stop: impl Future<Output = ()>,
+        mut hear: impl FnMut(&Message),
     ) -> Result<Answer<Value>> {
         let format = json!({ "type": "json_schema", "schema": schema });
 
@@ -75,12 +103,34 @@ impl Claude {
         options.asks_input = false;
         options.other.insert("outputFormat".to_owned(), format);
 
-        let (session, mut events, _) = self.open(options).await?;
+        let mut stop = pin!(stop.fuse());
+        // Nothing has been asked yet, so nothing is paid for.
+        let (session, mut events, _) =
+            match select(stop.as_mut(), pin!(self.open(options))).await {
+                Either::Left(_) => {
+                    return Err(Error::Failed(
+                        "It was stopped before Claude began".to_owned(),
+                    ));
+                }
+                Either::Right((opened, _)) => opened?,
+            };
 
         session.send(prompt).await?;
 
         loop {
-            match events.next().await {
+            let event = select_biased! {
+                () = stop => {
+                    session.interrupt().await?;
+                    continue;
+                }
+                event = events.next().fuse() => event,
+            };
+
+            if let Some(Event::Message(message)) = &event {
+                hear(message);
+            }
+
+            match event {
                 Some(Event::Message(Message::Result(result))) => {
                     return answer_of(result);
                 }

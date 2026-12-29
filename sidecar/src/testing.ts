@@ -186,7 +186,7 @@ export class Host implements AsyncDisposable {
  * - `write TEXT` answers with the text in pieces and works until it is interrupted
  * - `tools` answers with the tools of the host
  * - `tool NAME JSON` calls a tool of the host and answers with its output
- * - `json JSON` ends with the value as the structured output
+ * - `json JSON` ends with the value as the structured output. Only its first line is read, an application may add what it wants below
  * - `raw JSON` sends any message of the SDK
  * - `control` answers with the last request to control the session, but for a question about the context
  * - `flag NAME`, `env NAME`, `pid` and `priority` answer with what the program got
@@ -280,7 +280,7 @@ export class StandInClaude {
 
       throw new Error('interrupted');
     },
-    json: (value) => ({ structured_output: JSON.parse(value) }),
+    json: (value) => ({ structured_output: JSON.parse(value.split('\n', 1).join('')) }),
     pid: () => this.#say(String(process.pid)),
     priority: (_value, priority) => this.#say(String(priority)),
     raw: (value) => {

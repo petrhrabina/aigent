@@ -1,0 +1,14 @@
+//! Workflows from their definition to what is left of a run. Claude Code is played by `StandInClaude`
+//! of `sidecar/src/testing.ts`, whose first word says what it does, and servers by one of the test.
+//! Nothing is paid for.
+
+#[path = "workflow/agents.rs"]
+mod agents;
+#[path = "workflow/check.rs"]
+mod check;
+#[path = "workflow/docs.rs"]
+mod docs;
+#[path = "workflow/fetch.rs"]
+mod fetch;
+#[path = "workflow/support.rs"]
+mod support;

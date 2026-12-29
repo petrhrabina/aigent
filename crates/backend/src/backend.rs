@@ -1,6 +1,6 @@
 //! The backend of the window over real data. For now it has the workspaces and the state of the
 //! window, both in `store`, files, search, open documents, git and terminals, by the proxy of each folder,
-//! and threads, by Claude Code. The rest comes by the phases of `docs/plan.md`, until then it is not offered.
+//! threads, by Claude Code, and workflows, by `workflow`. The rest comes by the phases of `docs/plan.md`, until then it is not offered.
 //!
 //! The calls wait for the answer of the proxy, of Claude and for the disk, so they belong to a background thread, as those of
 //! every [`Backend`] do.
@@ -20,6 +20,7 @@ mod terminal_output;
 mod terminals;
 mod threads;
 mod transcript;
+mod workflows;
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -29,13 +30,13 @@ use std::time::Duration;
 use std::{env, fs, io};
 
 use domain::{
-    Backend, BackendError, BackendEvent, ChatOption, Decision, DocumentCopy,
-    DocumentOrigin, DocumentText, EventSender, Feature, FileEdit, FileEntry,
-    GitStatus, Listing, NewProject, NewRun, NewTerminal, NewThread, OpenedDocument,
-    OpenedTerminal, Page, PageScope, Patch, Profile, ProfileId, Project, ProjectId,
-    Result, Run, RunId, SearchId, SearchQuery, TaskInfo, Thread, ThreadDetail,
-    ThreadId, Workflow, Workspace, WorkspaceId, Worktree, WorktreeId, checked_name,
-    folder_name,
+    Backend, BackendError, BackendEvent, BrickInfo, ChatOption, Decision,
+    DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature, FileEdit,
+    FileEntry, GitStatus, Listing, NewProject, NewRun, NewTerminal, NewThread,
+    OpenedDocument, OpenedTerminal, Page, PageScope, Patch, Profile, ProfileId,
+    Project, ProjectId, Result, Run, RunId, SearchId, SearchQuery, TaskInfo, Thread,
+    ThreadDetail, ThreadId, Trial, Workflow, WorkflowId, WorkflowProblem, Workspace,
+    WorkspaceId, Worktree, WorktreeId, checked_name, folder_name,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use grammars::Grammars;
@@ -52,6 +53,7 @@ use store::{Store, WorkspaceRow};
 use handle::{Handle, NoAnswer};
 
 use threads::Threads;
+use workflows::Workflows;
 
 pub use claude::ClaudeSettings;
 pub use terminals::ShellSettings;
@@ -73,6 +75,8 @@ pub struct LocalBackend {
     threads: Option<Threads>,
     /// Without it only the languages that are compiled in the kit have colours.
     grammars: Option<Grammars>,
+    /// `None` offers no workflows.
+    workflows: Option<Workflows>,
     /// `None` offers no terminals and no tasks.
     shell: Option<ShellSettings>,
     /// The program git does not start until it is set.
@@ -89,6 +93,7 @@ impl LocalBackend {
             events: EventSender::default(),
             threads: None,
             grammars: None,
+            workflows: None,
             shell: None,
             environment: Arc::new(OnceLock::from(())),
         }
@@ -124,6 +129,21 @@ impl LocalBackend {
         let (store, events) = (self.store.clone(), self.events.clone());
         self.threads = Some(Threads::new(settings, store, events)?);
         Ok(self)
+    }
+
+    /// Offers workflows too, over the schemas, the pages and the runs in the home folder. Their agents
+    /// are the Claude of [`Self::with_claude`], which comes before this. Runs that did not end with an
+    /// earlier Aigent are told so.
+    pub fn with_workflows(mut self) -> Result<Self> {
+        let claude = self.threads.as_ref().map(Threads::claude);
+        let (store, events) = (self.store.clone(), self.events.clone());
+        self.workflows = Some(Workflows::open(store, claude, events)?);
+        Ok(self)
+    }
+
+    fn workflows(&self, call: &str) -> Result<&Workflows> {
+        let workflows = self.workflows.as_ref();
+        workflows.ok_or_else(|| BackendError::not_offered(call))
     }
 
     fn threads(&self, call: &str) -> Result<&Threads> {
@@ -286,6 +306,7 @@ impl Backend for LocalBackend {
             Feature::LanguageServers => true,
             Feature::Threads | Feature::Profiles => self.threads.is_some(),
             Feature::Terminals | Feature::Tasks => self.shell.is_some(),
+            Feature::Workflows => self.workflows.is_some(),
             _ => false,
         }
     }
@@ -325,6 +346,9 @@ impl Backend for LocalBackend {
     fn remove_workspace(&self, id: &WorkspaceId) -> Result<()> {
         let rows = self.store.workspaces()?;
         self.store.remove_workspace(id)?;
+        if let Some(workflows) = &self.workflows {
+            workflows.stop_all(id);
+        }
         if let Some(removed) = rows.into_iter().find(|row| row.id == *id) {
             self.close_root(&removed.cwd);
         }
@@ -577,24 +601,83 @@ impl Backend for LocalBackend {
         not_offered("page")
     }
 
-    fn workflows(&self, _: &WorkspaceId) -> Result<Listing<Arc<Workflow>>> {
-        not_offered("workflows")
+    fn workflows(&self, workspace: &WorkspaceId) -> Result<Listing<Arc<Workflow>>> {
+        self.workflows("workflows")?.list(workspace)
     }
 
-    fn runs(&self, _: &WorkspaceId) -> Result<Listing<Run>> {
-        not_offered("runs")
+    fn bricks(&self) -> Result<Vec<BrickInfo>> {
+        Ok(self.workflows("bricks of workflows")?.bricks())
     }
 
-    fn start_run(&self, _: &NewRun) -> Result<RunId> {
-        not_offered("start run")
+    fn workflow_definition(&self, id: &WorkflowId) -> Result<Value> {
+        self.workflows("definition of a workflow")?.definition(id)
     }
 
-    fn stop_run(&self, _: &RunId) -> Result<()> {
-        not_offered("stop run")
+    fn check_workflow(
+        &self,
+        workspace: &WorkspaceId,
+        project: Option<&ProjectId>,
+        definition: &Value,
+    ) -> Result<Vec<WorkflowProblem>> {
+        self.workflows("check a workflow")?
+            .check(workspace, project, definition)
     }
 
-    fn archive_run(&self, _: &RunId) -> Result<()> {
-        not_offered("archive run")
+    fn save_workflow(
+        &self,
+        workspace: &WorkspaceId,
+        project: Option<&ProjectId>,
+        workflow: Option<&WorkflowId>,
+        definition: &Value,
+    ) -> Result<WorkflowId> {
+        self.workflows("save a workflow")?
+            .save(workspace, project, workflow, definition)
+    }
+
+    fn remove_workflow(&self, id: &WorkflowId) -> Result<()> {
+        self.workflows("remove a workflow")?.remove(id)
+    }
+
+    fn try_step(
+        &self,
+        workspace: &WorkspaceId,
+        project: Option<&ProjectId>,
+        step: &Value,
+        input: Option<&Value>,
+    ) -> Result<Trial> {
+        let workflows = self.workflows("try a step")?;
+        let cwd = self.main_folder(workspace)?;
+        // A variable of a header is in it.
+        self.environment.wait();
+        workflows.try_step(workspace, project, &cwd, step, input)
+    }
+
+    fn runs(&self, workspace: &WorkspaceId) -> Result<Listing<Run>> {
+        self.workflows("runs")?.runs(workspace)
+    }
+
+    fn run(&self, id: &RunId) -> Result<Run> {
+        self.workflows("run")?.run(id)
+    }
+
+    fn start_run(&self, new: &NewRun) -> Result<RunId> {
+        let workflows = self.workflows("start run")?;
+        // Projects are not here yet, so neither are their worktrees.
+        if new.worktree.is_some() {
+            return not_offered("run in a worktree");
+        }
+        let workspace = workflows.workspace_of(&new.workflow)?;
+        let cwd = self.main_folder(&workspace)?;
+        self.environment.wait();
+        workflows.start(new, cwd)
+    }
+
+    fn stop_run(&self, id: &RunId) -> Result<()> {
+        self.workflows("stop run")?.stop(id)
+    }
+
+    fn archive_run(&self, id: &RunId) -> Result<()> {
+        self.workflows("archive run")?.archive(id)
     }
 
     fn file_paths(&self, cwd: &Path) -> Result<Listing<String>> {
@@ -689,6 +772,9 @@ impl Backend for LocalBackend {
     }
 
     fn end(&self) {
+        if let Some(workflows) = &self.workflows {
+            workflows.end();
+        }
         self.proxies.lock().clear();
         if !proxy::wait_for_servers(TO_END) {
             tracing::warn!("a language server has not ended with the application");

@@ -56,6 +56,16 @@ impl Directory {
         Ok(made(home()?)?.join("aigent.db"))
     }
 
+    /// The templates of pages, `<name>.mdx`.
+    pub fn pages_directory() -> io::Result<PathBuf> {
+        made(home()?.join("pages"))
+    }
+
+    /// The runs of workflows, a folder for each with what its steps said.
+    pub fn runs_directory() -> io::Result<PathBuf> {
+        made(home()?.join("runs"))
+    }
+
     /// The schemas of the kinds of records, `<kind>.json`.
     pub fn schema_directory() -> io::Result<PathBuf> {
         made(home()?.join("schema"))
@@ -168,6 +178,8 @@ mod tests {
         );
         assert_eq!(Directory::database_path().unwrap(), home.join("aigent.db"));
         for (name, dir) in [
+            ("pages", Directory::pages_directory()),
+            ("runs", Directory::runs_directory()),
             ("schema", Directory::schema_directory()),
             ("logs", Directory::logs_directory()),
             ("plugins", Directory::plugins_directory()),

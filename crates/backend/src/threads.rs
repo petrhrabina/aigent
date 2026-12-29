@@ -16,8 +16,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use claude_agent::{
-    About, Conversation, Error, Event, Events, Message, Options, Page, Priority,
-    SystemPrompt,
+    About, Claude, Conversation, Error, Event, Events, Message, Options, Page,
+    Priority, SystemPrompt,
 };
 use crossbeam_channel::Sender;
 use domain::{
@@ -96,6 +96,15 @@ impl Threads {
 
     pub fn profile(&self) -> Profile {
         self.shared.account.profile()
+    }
+
+    /// Gives the same Claude to who is no thread.
+    pub fn claude(&self) -> impl Fn() -> Result<Claude> + Send + Sync + use<> {
+        let shared = self.shared.clone();
+        move || {
+            let claude = shared.account.claude();
+            claude.map_err(|it| it.told("Claude cannot be asked"))
+        }
     }
 
     /// The threads of the workspace over the folder `cwd`, also those of the other worktrees of its

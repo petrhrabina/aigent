@@ -13,9 +13,9 @@ use std::{env, fs, thread};
 
 use backend::{ClaudeSettings, LocalBackend};
 use domain::{
-    Backend, ChatOption, Decision, ItemContent, Mode, NewThread, ProfileId, Request,
-    RequestKind, Thread, ThreadDetail, ThreadId, ThreadStatus, ToolState,
-    WorkspaceId,
+    Backend, ChatOption, Decision, ItemContent, Mode, NewRun, NewThread, ProfileId,
+    ProjectId, Request, RequestKind, State, Thread, ThreadDetail, ThreadId,
+    ThreadStatus, ToolState, WorkspaceId,
 };
 use fake_api::{FakeApi, Reply, text};
 use serde_json::json;
@@ -410,4 +410,81 @@ fn a_message_at_once_ends_the_answer_and_the_queue_goes_on() {
             "Done"
         ]
     );
+}
+
+#[test]
+fn an_agent_of_a_workflow_stays_in_its_folder() {
+    let (_folder, root) = folder();
+    paths::Directory::set_home(root.join("aigent")).unwrap();
+    let schema = json!({ "type": "object", "properties": { "title": { "type": "string" } },
+        "required": ["title"] });
+    let schemas = paths::Directory::schema_directory().unwrap();
+    fs::write(schemas.join("ticket.json"), schema.to_string()).unwrap();
+    let (inside, outside) = (root.join("app/in.txt"), root.join("out.txt"));
+    fs::write(&inside, "known").unwrap();
+    fs::write(&outside, "walrus").unwrap();
+    // The project would let it do all.
+    fs::create_dir(root.join("app/.claude")).unwrap();
+    let settings = json!({ "permissions": { "defaultMode": "acceptEdits",
+        "allow": ["Read", "Edit", "Write", "Bash"] } });
+    let file = root.join("app/.claude/settings.json");
+    fs::write(file, settings.to_string()).unwrap();
+
+    let (new, stray) = (root.join("app/new.txt"), root.join("stray.txt"));
+    let write = |id: &str, path: &Path| {
+        call(id, "Write", json!({ "file_path": path, "content": "42" }))
+    };
+    let api = FakeApi::start([
+        call("t1", "Read", json!({ "file_path": inside })),
+        call("t2", "Read", json!({ "file_path": outside })),
+        write("t3", &new),
+        write("t4", &stray),
+        call("t5", "StructuredOutput", json!({ "title": "Done" })),
+        text("Done"),
+    ]);
+    let test = open(&root, &api);
+    let backend = test.backend.with_workflows().unwrap();
+    let definition = json!({ "name": "Test", "steps": [{
+        "id": "a", "brick": "agent", "output": "ticket",
+        "settings": { "instructions": "Look around", "model": "haiku", "folder": true,
+            "tools": ["Read", "Write"] }
+    }] });
+    let workflow = backend
+        .save_workflow(&test.workspace, None, None, &definition)
+        .unwrap();
+    let run = backend
+        .start_run(&NewRun {
+            workflow,
+            project: ProjectId::new("p"),
+            worktree: None,
+            input: None,
+        })
+        .unwrap();
+    let started = Instant::now();
+    let ended = loop {
+        let found = backend.run(&run).unwrap();
+        if found.state != State::Running {
+            break found;
+        }
+        assert!(started.elapsed() < LIMIT, "{found:?}");
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(ended.state, State::Done, "{ended:?}");
+    let agent = &ended.steps[0].calls[0];
+    let refused: Vec<_> = agent.tools.iter().take(4).map(|it| it.is_error).collect();
+    assert_eq!(refused, [false, true, false, true], "{:?}", agent.tools);
+    assert!(new.is_file() && !stray.exists());
+    assert!(
+        agent.tokens.input > 0 && ended.cost_usd() > 0.0,
+        "{agent:?}"
+    );
+    let requests = api.requests();
+    assert!(!json!(requests).to_string().contains("walrus"));
+    // It has no other tools. Claude Code adds one that only holds a place and does nothing.
+    let tools = requests[0]["tools"].as_array().unwrap();
+    let mut names: Vec<_> =
+        tools.iter().filter_map(|it| it["name"].as_str()).collect();
+    names.retain(|it| *it != "DeferredToolPlaceholder");
+    names.sort_unstable();
+    assert_eq!(names, ["Read", "StructuredOutput", "Write"]);
 }

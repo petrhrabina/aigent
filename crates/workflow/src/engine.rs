@@ -1,0 +1,438 @@
+//! The engine: starts and stops runs, and knows which of them this process carries out.
+
+#[cfg(test)]
+mod tests;
+
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, SystemTime},
+};
+
+use claude_agent::Message;
+use domain::{
+    BackendError, BrickInfo, ProjectId, Result, RunId, State, Trial, WorkflowId,
+    WorkflowProblem, WorkspaceId, WorktreeId,
+};
+use parking_lot::{Condvar, Mutex};
+use serde::Deserialize;
+use serde_json::Value;
+use store::{Owner, RunRow, Store, WorkflowRow};
+use uuid::Uuid;
+
+use crate::{
+    agent::{Agent, ClaudeSource},
+    brick::{Brick, Bricks, Plan, Work},
+    check::{Checked, check},
+    definition::{Definition, Step},
+    fetch::Fetch,
+    run::Running,
+    said,
+    shape::Shape,
+    shared::{Changed, Live, Shared, lock, waiting},
+    stop::Stop,
+};
+
+/// What was said in a run that ended before this is deleted. Its row stays, with the outputs, the
+/// errors and the price.
+const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// The folder for steps that have no other.
+const EMPTY: &str = "empty";
+
+/// What the engine works with.
+pub struct Setup {
+    pub store: Store,
+    /// The folder of the schemas.
+    pub schemas: PathBuf,
+    /// The folder of the templates of pages.
+    pub pages: PathBuf,
+    /// The folder where each run has its own.
+    pub runs: PathBuf,
+    pub claude: ClaudeSource,
+    /// Gives the value of a variable of the environment.
+    pub variables: Box<dyn Fn(&str) -> Option<String> + Send + Sync>,
+    /// Is told of each change of a run, by the threads of the run. It only passes that on.
+    pub changed: Changed,
+}
+
+pub struct Start {
+    pub workflow: WorkflowId,
+    pub project: ProjectId,
+    pub worktree: Option<WorktreeId>,
+    /// That of the worktree, or the main one.
+    pub cwd: PathBuf,
+    pub input: Option<Value>,
+}
+
+/// Runs go on without it, until [`Engine::end`].
+pub struct Engine {
+    shared: Arc<Shared>,
+}
+
+impl Engine {
+    /// Tells the runs that an earlier process left in the middle that they are over. None of them goes
+    /// on, that would cost money nobody has agreed to.
+    pub fn open(setup: Setup) -> Result<Self> {
+        let agent = Agent {
+            claude: setup.claude,
+            store: setup.store.clone(),
+            pages: setup.pages,
+        };
+        let fetch = Fetch {
+            variables: setup.variables,
+        };
+        Self::with_bricks(
+            vec![Box::new(agent), Box::new(fetch)],
+            setup.store,
+            setup.schemas,
+            setup.runs,
+            setup.changed,
+        )
+    }
+
+    fn with_bricks(
+        bricks: Vec<Box<dyn Brick>>,
+        store: Store,
+        schemas: PathBuf,
+        runs: PathBuf,
+        changed: Changed,
+    ) -> Result<Self> {
+        let shared = Shared {
+            store,
+            bricks: Bricks::new(bricks),
+            schemas,
+            runs,
+            changed,
+            live: Mutex::new(HashMap::new()),
+            left: Condvar::new(),
+            is_ending: AtomicBool::new(false),
+        };
+        let engine = Self {
+            shared: Arc::new(shared),
+        };
+        for problem in engine.load_schemas()? {
+            tracing::warn!(%problem, "a schema of workflows has a problem");
+        }
+        engine.shared.interrupt_left()?;
+        engine.clean();
+        Ok(engine)
+    }
+
+    pub fn bricks(&self) -> Vec<BrickInfo> {
+        self.shared.bricks.infos()
+    }
+
+    /// All that is wrong with a workflow, by the schemas and the pages as they are now.
+    pub fn check(
+        &self,
+        definition: &Value,
+        owner: &Owner,
+    ) -> Result<Vec<WorkflowProblem>> {
+        Ok(self.checked(definition, owner)?.err().unwrap_or_default())
+    }
+
+    /// Keeps a workflow that can run, a new one or in place of `id`. A run that goes on is not changed
+    /// by it.
+    pub fn save(
+        &self,
+        id: Option<&WorkflowId>,
+        owner: &Owner,
+        definition: &Value,
+    ) -> Result<WorkflowId> {
+        let checked = self.can_run(definition, owner)?;
+        let id = match id {
+            Some(id) => self.shared.store.workflow(id)?.id,
+            None => WorkflowId::new(Uuid::new_v4().to_string()),
+        };
+        self.shared.store.save_workflow(&WorkflowRow {
+            id: id.clone(),
+            owner: owner.clone(),
+            name: checked.definition.name.trim().to_string(),
+            definition: json_of(&checked.definition)?,
+        })?;
+        Ok(id)
+    }
+
+    /// Starts a run and does not wait for it. A workflow runs only once at a time in a project, so a
+    /// second click does not pay for it again.
+    pub fn start(&self, start: &Start) -> Result<RunId> {
+        let shared = &self.shared;
+        let row = shared.store.workflow(&start.workflow)?;
+        let is_of_another = |it: &ProjectId| *it != start.project;
+        if row.owner.project.as_ref().is_some_and(is_of_another) {
+            return Err(BackendError::refused(
+                "The workflow belongs to another project",
+            ));
+        }
+        if !start.cwd.is_dir() {
+            let what = format!("The folder {}", start.cwd.display());
+            return Err(BackendError::not_found(what));
+        }
+        let owner = Owner {
+            workspace: row.owner.workspace,
+            project: Some(start.project.clone()),
+        };
+        let checked = self.can_run(&row.definition, &owner)?;
+        if let Some(problem) = checked.problem_of_input(start.input.as_ref()) {
+            return Err(BackendError::refused(problem));
+        }
+
+        let mut live = shared.live.lock();
+        if shared.is_ending() {
+            return Err(BackendError::refused("Aigent is ending"));
+        }
+        let is_same =
+            |it: &Live| it.workflow == start.workflow && it.project == start.project;
+        if live.values().any(is_same) {
+            return Err(BackendError::refused("The workflow is running already"));
+        }
+
+        let id = RunId::new(Uuid::new_v4().to_string());
+        let folder = shared.folder(&id);
+        let lock = fs::create_dir_all(folder.join(EMPTY))
+            .and_then(|()| lock(&folder))
+            .map_err(|error| {
+                let what = "The folder of the run could not be made";
+                BackendError::failed(what, error)
+            })?;
+        shared.store.add_run(&RunRow {
+            id: id.clone(),
+            workflow: start.workflow.clone(),
+            workspace: owner.workspace.clone(),
+            project: start.project.clone(),
+            worktree: start.worktree.clone(),
+            name: row.name,
+            definition: json_of(&checked.definition)?,
+            input: start.input.clone(),
+            state: State::Running,
+            started: SystemTime::now(),
+            ended: None,
+            is_archived: false,
+            steps: checked.definition.steps.iter().map(waiting).collect(),
+        })?;
+        let stop = Stop::default();
+        let entry = Live {
+            workflow: start.workflow.clone(),
+            workspace: owner.workspace.clone(),
+            project: start.project.clone(),
+            stop: stop.clone(),
+        };
+        live.insert(id.clone(), entry);
+        drop(live);
+        shared.tell(&owner.workspace, &id);
+        tracing::info!(run = %id, workflow = %start.workflow, "a run of a workflow begins");
+
+        let running = Running {
+            shared: shared.clone(),
+            id: id.clone(),
+            owner,
+            cwd: start.cwd.clone(),
+            empty: folder.join(EMPTY),
+            folder,
+            checked,
+            input: start.input.clone(),
+            stop,
+            lock,
+        };
+        let spawned = thread::Builder::new()
+            .name("workflow".into())
+            .spawn(move || running.go());
+        if let Err(error) = spawned {
+            let why = "The run could not begin";
+            shared.store.interrupt_run(&id, why, SystemTime::now())?;
+            shared.forget(&id);
+            return Err(BackendError::failed(why, error));
+        }
+        Ok(id)
+    }
+
+    /// Asks the run to stop and does not wait: what a step has cost is known a while after.
+    pub fn stop(&self, id: &RunId) -> Result<()> {
+        if let Some(live) = self.shared.live.lock().get(id) {
+            live.stop.stop();
+            return Ok(());
+        }
+        // It says when there is none.
+        self.shared.store.run(id)?;
+        Err(BackendError::refused("The run has already ended"))
+    }
+
+    /// Stops all runs of a workspace, such as one that is removed.
+    pub fn stop_all(&self, workspace: &WorkspaceId) {
+        let live = self.shared.live.lock();
+        for live in live.values().filter(|it| it.workspace == *workspace) {
+            live.stop.stop();
+        }
+    }
+
+    /// The application ends. Stops all runs and waits for them, not longer than `limit`. They say why
+    /// they are over, as those do that had no time for it, see [`Engine::open`].
+    pub fn end(&self, limit: Duration) {
+        let shared = &self.shared;
+        let mut live = shared.live.lock();
+        shared.is_ending.store(true, Ordering::Relaxed);
+        for run in live.values() {
+            run.stop.stop();
+        }
+        let waited =
+            shared
+                .left
+                .wait_while_for(&mut live, |it| !it.is_empty(), limit);
+        if waited.timed_out() {
+            tracing::warn!(
+                count = live.len(),
+                "runs did not end with the application"
+            );
+        }
+    }
+
+    /// The messages of a step, in the order in which they came. The first is what Claude was asked.
+    /// None when the step was no agent, or when it ended long ago.
+    pub fn said(&self, run: &RunId, step: &str) -> Result<Vec<Message>> {
+        said::read(&self.shared.folder(run), step).map_err(|error| {
+            BackendError::failed("What the step has said cannot be read", error)
+        })
+    }
+
+    /// Carries out one step that is not saved, for its editor. Only one that costs nothing.
+    pub fn try_step(
+        &self,
+        step: &Value,
+        owner: &Owner,
+        cwd: &Path,
+        input: Option<Value>,
+    ) -> Result<Trial> {
+        let refused = |reason: String| BackendError::refused(reason);
+        let step =
+            Step::deserialize(step).map_err(|error| refused(error.to_string()))?;
+        let found = self.shared.bricks.get(&step.brick);
+        let (info, settings, brick) = found.ok_or_else(|| {
+            BackendError::not_found(format!("The brick {}", step.brick))
+        })?;
+        if info.is_paid {
+            return Err(refused(format!(
+                "A step of {} costs money, start the workflow to try it",
+                step.brick
+            )));
+        }
+        if let Some(problem) = settings.problem(&step.settings) {
+            return Err(refused(format!("The settings are not right: {problem}")));
+        }
+        self.load_schemas()?;
+        let shape = |name: &str| {
+            let schema = self.shared.store.schema(name);
+            let schema = schema.ok_or_else(|| {
+                BackendError::not_found(format!("The schema {name}"))
+            })?;
+            Shape::new(name, schema).map_err(refused)
+        };
+        let output = shape(&step.output)?;
+        let taken = step.input.as_deref().map(shape).transpose()?;
+        if let (Some(shape), Some(value)) = (&taken, &input)
+            && let Some(problem) = shape.problem(value)
+        {
+            return Err(refused(format!("The input is not right: {problem}")));
+        }
+        let plan = Plan {
+            settings: &step.settings,
+            input: taken.as_ref(),
+            output: &output,
+            owner,
+        };
+        let cwd = cwd.to_path_buf();
+        let work = Work::new(input, cwd.clone(), cwd, Stop::default(), |_| {});
+        let (given, error) = match brick.run(&plan, &work) {
+            Ok(given) => {
+                let problem = output.problem(&given);
+                (Some(given), problem)
+            }
+            Err(error) => (None, Some(error)),
+        };
+        Ok(Trial {
+            output: given,
+            error,
+            content: work.content.into_inner(),
+        })
+    }
+
+    /// Reads the schemas again, the user could have changed them. Returns what is wrong with them.
+    fn load_schemas(&self) -> Result<Vec<BackendError>> {
+        let loaded = self.shared.store.load_schemas(&self.shared.schemas)?;
+        Ok(loaded.problems)
+    }
+
+    fn checked(
+        &self,
+        definition: &Value,
+        owner: &Owner,
+    ) -> Result<std::result::Result<Checked, Vec<WorkflowProblem>>> {
+        for problem in self.load_schemas()? {
+            // It was told at the start, and what of it matters here is told by the check.
+            tracing::debug!(%problem, "a schema of workflows has a problem");
+        }
+        let schema = |name: &str| self.shared.store.schema(name);
+        Ok(check(definition, owner, &self.shared.bricks, schema))
+    }
+
+    fn can_run(&self, definition: &Value, owner: &Owner) -> Result<Checked> {
+        self.checked(definition, owner)?.map_err(|problems| {
+            let problems: Vec<_> =
+                problems.iter().map(ToString::to_string).collect();
+            BackendError::refused(format!(
+                "The workflow cannot run. {}",
+                problems.join("; ")
+            ))
+        })
+    }
+
+    /// Deletes what was said in old runs.
+    fn clean(&self) {
+        let shared = self.shared.clone();
+        let cleaning = move || {
+            let old = SystemTime::now().checked_sub(KEPT);
+            let old = old.unwrap_or(SystemTime::UNIX_EPOCH);
+            let runs = match shared.store.runs_ended_before(old) {
+                Ok(runs) => runs,
+                Err(error) => {
+                    let error = &error as &dyn std::error::Error;
+                    tracing::warn!(error, "old runs are not cleaned");
+                    return;
+                }
+            };
+            for run in runs {
+                // Only a folder that the engine has made has such a name.
+                let folder = shared.folder(&run);
+                if Uuid::parse_str(run.as_str()).is_err() || !folder.is_dir() {
+                    continue;
+                }
+                match fs::remove_dir_all(&folder) {
+                    Ok(()) => {
+                        tracing::info!(%run, "the messages of an old run are deleted");
+                    }
+                    Err(error) => {
+                        tracing::warn!(%run, %error, "an old run is not cleaned");
+                    }
+                }
+            }
+        };
+        let spawned = thread::Builder::new()
+            .name("clean runs".into())
+            .spawn(cleaning);
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "old runs are not cleaned");
+        }
+    }
+}
+
+fn json_of(definition: &Definition) -> Result<Value> {
+    serde_json::to_value(definition).map_err(|error| {
+        BackendError::failed("The workflow could not be written down", error)
+    })
+}

@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::{
-    FileDiagnostics, FileMatches, FilesEdit, SearchEnd, SearchId, Thread, ThreadId,
-    ThreadStatus, WorkspaceId,
+    FileDiagnostics, FileMatches, FilesEdit, RunId, SearchEnd, SearchId, Thread,
+    ThreadId, ThreadStatus, WorkspaceId,
 };
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
@@ -69,6 +69,9 @@ pub enum BackendEvent {
         thread: Thread,
         was: ThreadStatus,
     },
+    /// [`crate::Backend::run`] of `run` has another answer: a step has begun or ended, or its agent has
+    /// said something. It may come many times in a second.
+    RunChanged { workspace: WorkspaceId, run: RunId },
     /// Claude has ended before it took the message. The user gets its text back.
     MessageReturned { thread: ThreadId, text: String },
     /// Another program has written, removed or brought back the file of an open document. What is

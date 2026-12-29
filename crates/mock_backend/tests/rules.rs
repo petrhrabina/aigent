@@ -270,6 +270,7 @@ fn one_run_at_a_time_and_a_new_one_after_archiving() {
         workflow: WorkflowId::new(workflow),
         project: research.clone(),
         worktree: None,
+        input: None,
     };
     let refused = |new: &NewRun| {
         backend.start_run(new).unwrap_err().kind == ErrorKind::Refused
@@ -283,6 +284,11 @@ fn one_run_at_a_time_and_a_new_one_after_archiving() {
     backend.skip(Duration::from_secs(900));
     let runs = backend.runs(&aigent()).unwrap().items;
     assert_eq!((&runs[0].id, runs[0].state), (&run, State::Done));
+    let alone = backend.run(&run).unwrap();
+    assert_eq!(
+        (alone.id, alone.steps),
+        (runs[0].id.clone(), runs[0].steps.clone())
+    );
     assert!(refused(&new("context")));
     assert!(backend.stop_run(&run).is_err());
     backend.archive_run(&run).unwrap();

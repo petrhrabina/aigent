@@ -57,6 +57,7 @@ describe('commands', () => {
 
   test('json ends with a structured output', async () => {
     expect(await createClaude().say('json {"a":1}')).toMatchObject([{ type: 'result', structured_output: { a: 1 } }]);
+    expect(await createClaude().say('json {"a":1}\n\n# Input')).toMatchObject([{ type: 'result', structured_output: { a: 1 } }]);
   });
 
   test('raw sends a message as it is', async () => {

@@ -1,0 +1,37 @@
+[package]
+name         = "workflow"
+description  = "Workflows: their definitions, the bricks of their steps, and the engine that runs them"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "workflow"
+path = "src/workflow.rs"
+
+[dependencies]
+anyhow           = { workspace = true }
+futures          = { workspace = true }
+jiff             = { workspace = true }
+jsonschema       = { workspace = true }
+parking_lot      = { workspace = true }
+percent-encoding = { workspace = true }
+regex            = { workspace = true }
+serde            = { workspace = true, features = ["derive"] }
+serde_json       = { workspace = true }
+serde_json_path  = { workspace = true }
+tracing          = { workspace = true }
+url              = { workspace = true }
+uuid             = { workspace = true }
+
+claude-agent = { workspace = true }
+domain       = { workspace = true }
+http_client  = { workspace = true }
+pages        = { workspace = true }
+store        = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -155,6 +155,7 @@ let (bugs, names) = try_join!(step("Najdi chyby."), step("Najdi matoucí jména.
   ```
 
   Kořen schématu musí mít `"type": "object"` a `$ref` smí ukazovat jen dovnitř. Rozbité schéma vrátí `Error::Schema` dřív, než Claude začne. Výstup, který neodpovídá (třeba formát data, ten Claude Code nekontroluje), je `Error::Failed` s cestou k chybě. Klíčová slova, která nejsou v draftu 7, například `prefixItems` nebo vlastní `x-…`, odmítne Claude Code při startu.
+- Krok, na který se někdo dívá, pustí `run_watched`: předá každou zprávu, řekne cenu i kroku, který selhal, a jde zastavit tak, že se cena dozví.
 - Aby krok nezávisel na nastavení počítače, dej mu `setting_sources: Some(vec![])`, `strict_mcp_config: true` a vyjmenované `builtin_tools`.
 
 ### Úprava starší zprávy

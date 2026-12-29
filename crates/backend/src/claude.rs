@@ -160,6 +160,16 @@ impl Account {
         answer
     }
 
+    /// The one that runs, for whoever asks it by themselves.
+    pub fn claude(&self) -> Result<Claude, Fault> {
+        let (number, claude) = self.running()?;
+        if !claude.has_ended() {
+            return Ok(claude);
+        }
+        self.forget(number);
+        Ok(self.running()?.1)
+    }
+
     fn running(&self) -> Result<(u64, Claude), Fault> {
         self.settings.environment.wait();
         // Whoever comes meanwhile waits for the same start.

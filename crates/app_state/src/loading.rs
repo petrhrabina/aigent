@@ -163,6 +163,12 @@ impl AppState {
                 thread,
                 was,
             } => self.on_thread_listed(&workspace, &thread, was, cx),
+            BackendEvent::RunChanged { workspace, .. } => {
+                let shown = self.data.workspace.as_ref();
+                if shown.is_some_and(|it| it.id == workspace) {
+                    self.load_runs(true, cx);
+                }
+            }
             BackendEvent::MessageReturned { thread, text } => {
                 cx.emit(MessageReturned { thread, text });
             }
