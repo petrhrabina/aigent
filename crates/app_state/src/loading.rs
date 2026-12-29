@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use diagnostics::BACKEND;
 use domain::{
     Backend, BackendError, BackendEvent, ErrorKind, Feature, Listing, Result, Run,
-    State, Thread, ThreadDetail, ThreadStatus,
+    State, Thread, ThreadStatus,
 };
 use gpui_kit::{AppContext, Context, Task};
 
@@ -17,14 +17,11 @@ use crate::{AppState, NoticeLevel, update};
 /// A slower call is written down as a warning.
 const SLOW: Duration = Duration::from_millis(500);
 
-// These three polls are for `mock_backend`, whose threads and runs go on without telling. With the
-// real ones, in phases 3 and 10 of `docs/plan.md`, events come instead.
+// These two polls are for `mock_backend`, whose threads and runs go on without telling, and so is the
+// one in `conversation.rs`. With the real ones, in phases 3 and 10 of `docs/plan.md`, events come instead.
 
 /// How often the state of a workflow is read while it runs.
 const TICK: Duration = Duration::from_millis(200);
-
-/// The pause between reads of a conversation Claude is writing to.
-const CHAT_TICK: Duration = Duration::from_millis(50);
 
 /// How often the list of threads is read while one of them works.
 const THREADS_TICK: Duration = Duration::from_secs(2);
@@ -143,6 +140,9 @@ impl AppState {
             BackendEvent::GitChanged { cwd } if Some(&cwd) == shown.as_ref() => {
                 self.reload(Slot::Git, cx);
             }
+            BackendEvent::ThreadChanged { thread } => {
+                self.on_thread_changed(&thread, cx);
+            }
             // Of a folder that the tools do not work over. When they are switched to it,
             // everything is loaded anew.
             BackendEvent::FilesChanged { .. } | BackendEvent::GitChanged { .. } => {}
@@ -215,7 +215,7 @@ impl AppState {
                 );
             }
             Slot::Runs => self.load_runs(false, cx),
-            Slot::Thread => self.load_thread(false, cx),
+            Slot::Thread => self.load_thread(cx),
             Slot::Page => {
                 let View::Page { scope, id, .. } = self.data.view.clone() else {
                     return;
@@ -356,7 +356,7 @@ impl AppState {
     /// Starts a call in the background and hands its result back to the main thread. What the
     /// backend does not offer is not asked for, `done` gets that error at once.
     #[allow(clippy::too_many_arguments)]
-    fn load<T: Send + 'static>(
+    pub(crate) fn load<T: Send + 'static>(
         &mut self,
         slot: Slot,
         operation: &'static str,
@@ -432,7 +432,7 @@ impl AppState {
         self.load(slot, operation, params, false, call, done, cx);
     }
 
-    fn loadable<T>(
+    pub(crate) fn loadable<T>(
         &mut self,
         operation: &str,
         result: Result<T>,
@@ -469,50 +469,12 @@ impl AppState {
         }
     }
 
-    /// The conversation in the panel. While it is read again, what is already loaded stays in
-    /// sight.
-    fn load_thread(&mut self, is_quiet: bool, cx: &mut Context<Self>) {
-        let Some(id) = self.data.shown_thread().cloned() else {
-            return;
-        };
-        let shown = self.data.thread.ready();
-        if shown.is_none_or(|detail| detail.thread.id != id) {
-            self.data.thread = Loadable::Loading;
-        }
-        let done = |this: &mut Self,
-                    result: Result<ThreadDetail>,
-                    cx: &mut Context<Self>| {
-            if let Ok(detail) = &result {
-                this.update_listed_thread(&detail.thread, cx);
-            }
-            this.data.thread = this.loadable("thread", result, cx);
-            this.schedule_chat_tick(cx);
-        };
-        self.load(
-            Slot::Thread,
-            "thread",
-            id.to_string(),
-            is_quiet,
-            move |backend| backend.thread(&id),
-            done,
-            cx,
-        );
-    }
-
-    fn schedule_chat_tick(&mut self, cx: &mut Context<Self>) {
-        let detail = self.data.thread.ready();
-        let is_working =
-            detail.is_some_and(|it| it.thread.status == ThreadStatus::Working);
-        self.chat_ticker = is_working.then(|| {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(CHAT_TICK).await;
-                update(&this, cx, |this, cx| this.load_thread(true, cx));
-            })
-        });
-    }
-
     /// The conversation is read more often than the list, so its state is copied to the list.
-    fn update_listed_thread(&mut self, thread: &Thread, cx: &mut Context<Self>) {
+    pub(crate) fn update_listed_thread(
+        &mut self,
+        thread: &Thread,
+        cx: &mut Context<Self>,
+    ) {
         let mut threads = self.data.threads.items().to_vec();
         let Some(listed) = threads.iter_mut().find(|it| it.id == thread.id) else {
             return;

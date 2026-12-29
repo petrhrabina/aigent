@@ -7,6 +7,7 @@ mod code;
 mod conversation;
 mod files;
 mod pages;
+mod samples;
 mod simulation;
 mod world;
 
@@ -18,11 +19,12 @@ use std::time::{Duration, Instant, SystemTime};
 
 use domain::{
     Backend, BackendError, BackendEvent, Change, ChatOptions, Diagnostic,
-    EventSender, Feature, FileEntry, FileMatches, GitStatus, Listing, NewProject,
-    NewRun, NewThread, Page, PageScope, Profile, ProfileId, Project, ProjectId,
-    Result, Run, RunId, SearchQuery, State, TaskInfo, Terminal, TerminalId, Thread,
-    ThreadDetail, ThreadId, ThreadStatus, Workflow, Workspace, WorkspaceId,
-    Worktree, WorktreeId, checked_name, folder_name, main_thread, parse_taskfile,
+    EventSender, Feature, FileEntry, FileMatches, GitStatus, Item, Listing,
+    NewProject, NewRun, NewThread, Page, PageScope, Profile, ProfileId, Project,
+    ProjectId, Result, Run, RunId, SearchQuery, State, TaskInfo, Terminal,
+    TerminalId, Thread, ThreadDetail, ThreadId, ThreadStatus, Workflow, Workspace,
+    WorkspaceId, Worktree, WorktreeId, checked_name, folder_name, main_thread,
+    parse_taskfile,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use serde_json::Value;
@@ -32,6 +34,8 @@ use chat::{Chat, Clock};
 use code::Repo;
 use files::Files;
 use pages::MockPage;
+
+pub use samples::{every_item, long_answer, long_conversation};
 
 /// How long the world existed before the start. Even the oldest run has to fit into it.
 const HISTORY: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -115,6 +119,21 @@ impl MockBackend {
     /// itself.
     pub fn send(&self, event: &BackendEvent) {
         self.events.send(event);
+    }
+
+    /// Gives a thread any items and a state, and says that it has changed. So a test can stream an
+    /// answer in its own steps.
+    pub fn give_items(
+        &self,
+        thread: &ThreadId,
+        items: Vec<Arc<Item>>,
+        status: ThreadStatus,
+    ) -> Result<()> {
+        self.data().chat_mut(thread)?.give(items, status);
+        self.send(&BackendEvent::ThreadChanged {
+            thread: thread.clone(),
+        });
+        Ok(())
     }
 
     fn git_changed(&self, cwd: &Path) {
@@ -811,7 +830,7 @@ impl Backend for MockBackend {
         let thread = data.thread_mut(id)?.1.clone();
         let chat = data.chat_mut(id)?;
         Ok(ThreadDetail {
-            messages: chat.messages(clock),
+            items: chat.items(clock),
             chat: Some(chat.detail(&thread.cwd)),
             thread,
         })

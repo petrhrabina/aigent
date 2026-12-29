@@ -2,7 +2,9 @@
 
 use std::time::Duration;
 
-use domain::{MessageContent, Mode, ThreadStatus, Tool, ToolCall};
+use domain::{
+    ItemContent, Mode, Outcome, ThreadStatus, ToolState, ToolUse, TurnEnd,
+};
 
 /// One step of an answer.
 #[derive(Clone)]
@@ -10,12 +12,15 @@ pub enum Step {
     /// Claude is thinking, nothing is seen.
     Think(Duration),
     Text(String),
-    Tool(ToolCall),
+    /// As it is in the end, with the time it takes.
+    Tool(ToolUse),
     Fail(&'static str),
 }
 
 /// A message with this word ends in an error, so that one can be tried.
 const FAILING: &str = "fail";
+
+const PASSED: &str = "test result: ok. 3 passed; 0 failed";
 
 const OVERLOADED: &str = "API Error 529: the service is overloaded.";
 
@@ -79,65 +84,78 @@ pub(crate) fn after_rejection() -> Vec<Step> {
 pub(crate) fn seeded(
     title: &str,
     status: ThreadStatus,
-) -> (Vec<MessageContent>, Vec<Step>) {
-    let mut messages = vec![
-        MessageContent::User(title.to_string()),
-        MessageContent::Assistant("I will look at the code first.".into()),
-        MessageContent::Tool(grep()),
-        MessageContent::Tool(read()),
+) -> (Vec<ItemContent>, Vec<Step>) {
+    let mut items = vec![
+        ItemContent::User(title.to_string()),
+        ItemContent::Assistant("I will look at the code first.".into()),
+        ItemContent::Tool(grep()),
+        ItemContent::Tool(read()),
     ];
     let mut rest = Vec::new();
     match status {
         ThreadStatus::Idle => {
-            messages.push(MessageContent::Tool(test()));
-            messages.push(MessageContent::Assistant(
+            items.push(ItemContent::Tool(test()));
+            items.push(ItemContent::Assistant(
                 "Done. **The cause is in `crates/markdown`**, the tests pass."
                     .into(),
             ));
+            items.push(end(Outcome::Done, Duration::from_secs(80)));
         }
         // A command long enough to open the working thread at leisure and stop it.
         ThreadStatus::Working => rest.extend([
-            Step::Tool(ToolCall {
-                input: "cargo test --workspace".into(),
-                elapsed: Duration::from_secs(5 * 60),
-                ..test()
-            }),
+            Step::Tool(tool(
+                "Bash",
+                "cargo test --workspace",
+                "text",
+                PASSED,
+                5 * 60 * 1000,
+            )),
             Step::Text(ANSWER.into()),
         ]),
         ThreadStatus::Waiting => {
-            messages.push(MessageContent::Assistant(
+            items.push(ItemContent::Assistant(
                 "The chat does not know the language of the block. I will run the tests.".into(),
             ));
             rest.extend([Step::Tool(test()), Step::Text(ANSWER.into())]);
         }
         ThreadStatus::Failed => {
-            messages.push(MessageContent::Error(OVERLOADED.into()))
+            items.push(ItemContent::Error(OVERLOADED.into()));
+            items.push(end(Outcome::Failed, Duration::from_secs(20)));
         }
     }
-    (messages, rest)
+    (items, rest)
 }
 
-fn tool(
-    tool: Tool,
-    input: &str,
+/// The end of a turn. Its price grows with its time.
+pub(crate) fn end(outcome: Outcome, elapsed: Duration) -> ItemContent {
+    ItemContent::TurnEnd(TurnEnd {
+        outcome,
+        elapsed: Some(elapsed),
+        cost_usd: Some(elapsed.as_secs_f64() * 0.004),
+    })
+}
+
+pub(crate) fn tool(
+    name: &str,
+    subject: &str,
     language: &str,
     output: &str,
     millis: u64,
-) -> ToolCall {
-    ToolCall {
-        tool,
-        input: input.into(),
+) -> ToolUse {
+    ToolUse {
+        name: name.into(),
+        subject: subject.into(),
+        input: subject.into(),
+        state: ToolState::Done,
         output: Some(output.into()),
-        is_error: false,
         language: language.into(),
-        start: Duration::ZERO,
-        elapsed: Duration::from_millis(millis),
+        elapsed: Some(Duration::from_millis(millis)),
     }
 }
 
-fn grep() -> ToolCall {
+fn grep() -> ToolUse {
     tool(
-        Tool::Grep,
+        "Grep",
         "mermaid in crates/agent_ui",
         "text",
         "crates/agent_ui/src/message.rs\n  41:  // TODO: draw mermaid",
@@ -145,9 +163,9 @@ fn grep() -> ToolCall {
     )
 }
 
-fn read() -> ToolCall {
+fn read() -> ToolUse {
     tool(
-        Tool::Read,
+        "Read",
         "crates/agent_ui/src/message.rs",
         "rust",
         "fn code_block(block: &Block) -> impl View {\n    // TODO: draw mermaid\n    code(&block.text, &block.language)\n}",
@@ -155,22 +173,22 @@ fn read() -> ToolCall {
     )
 }
 
-fn edit() -> ToolCall {
+fn edit() -> ToolUse {
     tool(
-        Tool::Other,
-        "Edit crates/agent_ui/src/message.rs",
+        "Edit",
+        "crates/agent_ui/src/message.rs",
         "diff",
         "-    // TODO: draw mermaid\n+    if block.language == \"mermaid\" && block.is_closed {\n+        return diagram(mermaid::render(&block.text, options)?);\n+    }",
         500,
     )
 }
 
-fn test() -> ToolCall {
+fn test() -> ToolUse {
     tool(
-        Tool::Bash,
+        "Bash",
         "cargo test -p agent_ui message",
         "text",
-        "test result: ok. 3 passed; 0 failed",
+        PASSED,
         2500,
     )
 }

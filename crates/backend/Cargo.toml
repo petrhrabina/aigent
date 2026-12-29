@@ -16,6 +16,7 @@ path = "src/backend.rs"
 crossbeam-channel = { workspace = true }
 futures           = { workspace = true }
 git2              = { workspace = true }
+jiff              = { workspace = true }
 parking_lot       = { workspace = true }
 serde_json        = { workspace = true }
 thiserror         = { workspace = true }
@@ -23,13 +24,15 @@ tracing           = { workspace = true }
 
 lsp-types = { workspace = true }
 
-domain      = { workspace = true }
-plugin_host = { workspace = true }
-proxy       = { workspace = true }
-rpc         = { workspace = true }
-store       = { workspace = true }
+claude-agent = { workspace = true }
+domain       = { workspace = true }
+plugin_host  = { workspace = true }
+proxy        = { workspace = true }
+rpc          = { workspace = true }
+store        = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
 
-paths = { workspace = true, features = ["test-support"] }
+diagnostics = { workspace = true }
+paths       = { workspace = true, features = ["test-support"] }

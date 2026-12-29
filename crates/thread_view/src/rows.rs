@@ -2,16 +2,17 @@
 //! of the user, a row with the number of steps and the last message of Claude.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
-use domain::{Message, MessageContent};
+use domain::{Item, ItemContent, ItemId};
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Row {
-    /// The index of the message.
-    Message(usize),
+pub(crate) enum Row {
+    /// The index of the item.
+    Item(usize),
     Steps {
-        /// The index of the message of the user that began the answer.
-        turn: usize,
+        /// The item that began the turn, mostly the message of the user.
+        turn: ItemId,
         count: usize,
         is_open: bool,
     },
@@ -19,42 +20,50 @@ pub enum Row {
     Working,
 }
 
-/// `is_working` and `is_waiting` are about the last answer, which is then not folded.
-pub fn rows(
-    messages: &[Message],
+/// `is_working` and `is_waiting` are about the last turn, which is then not folded.
+pub(crate) fn rows(
+    items: &[Arc<Item>],
     is_working: bool,
     is_waiting: bool,
-    open_turns: &HashSet<usize>,
+    open_turns: &HashSet<ItemId>,
 ) -> Vec<Row> {
     let mut rows = Vec::new();
     let mut start = 0;
-    while start < messages.len() {
-        let is_user =
-            |message: &Message| matches!(message.content, MessageContent::User(_));
-        let next = messages[start + 1..].iter().position(is_user);
-        let end = next.map_or(messages.len(), |next| start + 1 + next);
-        let is_running = end == messages.len() && (is_working || is_waiting);
-        let first_step = start + usize::from(is_user(&messages[start]));
-        let count = (end - first_step).saturating_sub(1);
-        let has_answer =
-            matches!(messages[end - 1].content, MessageContent::Assistant(_));
+    while start < items.len() {
+        let is_user = |item: &Item| matches!(item.content, ItemContent::User(_));
+        let next = items[start + 1..].iter().position(|item| is_user(item));
+        let next = next.map_or(items.len(), |next| start + 1 + next);
+        let is_running = next == items.len() && (is_working || is_waiting);
+        // The end of the turn is a row only when it has something to say.
+        let is_end = |item: &Item| matches!(item.content, ItemContent::TurnEnd(_));
+        let end = next - usize::from(is_end(&items[next - 1]));
+        let first_step = start + usize::from(is_user(&items[start]));
+        let count = end.saturating_sub(first_step + 1);
+        let has_answer = end > start
+            && matches!(items[end - 1].content, ItemContent::Assistant(_));
 
         if is_running || !has_answer || count == 0 {
-            rows.extend((start..end).map(Row::Message));
+            rows.extend((start..end).map(Row::Item));
         } else {
-            let is_open = open_turns.contains(&start);
-            rows.extend((start..first_step).map(Row::Message));
+            let turn = items[start].id.clone();
+            let is_open = open_turns.contains(&turn);
+            rows.extend((start..first_step).map(Row::Item));
             rows.push(Row::Steps {
-                turn: start,
+                turn,
                 count,
                 is_open,
             });
             if is_open {
-                rows.extend((first_step..end - 1).map(Row::Message));
+                rows.extend((first_step..end - 1).map(Row::Item));
             }
-            rows.push(Row::Message(end - 1));
+            rows.push(Row::Item(end - 1));
         }
-        start = end;
+        rows.extend(
+            (end..next)
+                .filter(|ix| has_numbers(&items[*ix]))
+                .map(Row::Item),
+        );
+        start = next;
     }
     if is_working {
         rows.push(Row::Working);
@@ -62,30 +71,51 @@ pub fn rows(
     rows
 }
 
+fn has_numbers(item: &Item) -> bool {
+    match &item.content {
+        ItemContent::TurnEnd(end) => end.elapsed.is_some() || end.cost_usd.is_some(),
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::time::SystemTime;
+    use domain::{Outcome, TurnEnd};
 
     use super::*;
 
-    fn message(content: MessageContent) -> Message {
-        Message {
-            time: SystemTime::UNIX_EPOCH,
-            content,
-        }
+    fn items(contents: &[ItemContent]) -> Vec<Arc<Item>> {
+        let contents = contents.iter().enumerate();
+        contents
+            .map(|(ix, content)| {
+                Arc::new(Item {
+                    id: ItemId::new(ix.to_string()),
+                    time: None,
+                    content: content.clone(),
+                })
+            })
+            .collect()
     }
 
-    fn user() -> Message {
-        message(MessageContent::User("Do it".into()))
+    fn user() -> ItemContent {
+        ItemContent::User("Do it".into())
     }
 
-    fn claude() -> Message {
-        message(MessageContent::Assistant("Done".into()))
+    fn claude() -> ItemContent {
+        ItemContent::Assistant("Done".into())
+    }
+
+    fn end(cost_usd: Option<f64>) -> ItemContent {
+        ItemContent::TurnEnd(TurnEnd {
+            outcome: Outcome::Done,
+            elapsed: None,
+            cost_usd,
+        })
     }
 
     #[test]
     fn finished_turn_is_folded_and_the_running_one_is_not() {
-        let messages = [
+        let items = items(&[
             user(),
             claude(),
             claude(),
@@ -93,45 +123,70 @@ mod tests {
             user(),
             claude(),
             claude(),
-        ];
-        let steps = |turn, count, is_open| Row::Steps {
-            turn,
+        ]);
+        let steps = |turn: &str, count, is_open| Row::Steps {
+            turn: ItemId::new(turn),
             count,
             is_open,
         };
         assert_eq!(
-            rows(&messages, true, false, &HashSet::new()),
+            rows(&items, true, false, &HashSet::new()),
             [
-                Row::Message(0),
-                steps(0, 2, false),
-                Row::Message(3),
-                Row::Message(4),
-                Row::Message(5),
-                Row::Message(6),
+                Row::Item(0),
+                steps("0", 2, false),
+                Row::Item(3),
+                Row::Item(4),
+                Row::Item(5),
+                Row::Item(6),
                 Row::Working,
             ]
         );
         assert_eq!(
-            rows(&messages, false, false, &HashSet::from([4])),
+            rows(&items, false, false, &HashSet::from([ItemId::new("4")])),
             [
-                Row::Message(0),
-                steps(0, 2, false),
-                Row::Message(3),
-                Row::Message(4),
-                steps(4, 1, true),
-                Row::Message(5),
-                Row::Message(6),
+                Row::Item(0),
+                steps("0", 2, false),
+                Row::Item(3),
+                Row::Item(4),
+                steps("4", 1, true),
+                Row::Item(5),
+                Row::Item(6),
             ]
         );
     }
 
     #[test]
-    fn turn_without_steps_or_without_an_answer_stays_whole() {
-        let error = message(MessageContent::Error("Overloaded".into()));
-        let messages = [user(), claude(), user(), claude(), error];
+    fn end_of_a_turn_is_shown_only_with_numbers() {
+        let items = items(&[
+            user(),
+            claude(),
+            claude(),
+            end(Some(0.1)),
+            user(),
+            claude(),
+            end(None),
+            end(None),
+        ]);
+        let steps = Row::Steps {
+            turn: ItemId::new("0"),
+            count: 1,
+            is_open: false,
+        };
+        let shown = rows(&items, false, false, &HashSet::new());
         assert_eq!(
-            rows(&messages, false, false, &HashSet::new()),
-            [0, 1, 2, 3, 4].map(Row::Message)
+            shown[..4],
+            [Row::Item(0), steps, Row::Item(2), Row::Item(3)]
+        );
+        assert_eq!(shown.len(), 7);
+    }
+
+    #[test]
+    fn turn_without_steps_or_without_an_answer_stays_whole() {
+        let error = ItemContent::Error("Overloaded".into());
+        let items = items(&[user(), claude(), user(), claude(), error]);
+        assert_eq!(
+            rows(&items, false, false, &HashSet::new()),
+            [0, 1, 2, 3, 4].map(Row::Item)
         );
         assert_eq!(rows(&[], false, false, &HashSet::new()), []);
     }

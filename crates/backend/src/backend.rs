@@ -7,6 +7,7 @@
 mod git;
 mod handle;
 mod notifications;
+mod transcript;
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -33,6 +34,8 @@ use serde_json::Value;
 use store::{Store, WorkspaceRow};
 
 use handle::{Handle, NoAnswer};
+
+pub use transcript::TranscriptReader;
 
 /// How long an answer of the proxy may take. A large repository on a slow disk fits into it.
 const LIMIT: Duration = Duration::from_secs(30);

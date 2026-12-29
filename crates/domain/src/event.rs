@@ -5,6 +5,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
+use crate::ThreadId;
+
 /// It says only what changed. Who shows the thing asks for it again, so what nobody shows is not
 /// read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,6 +17,9 @@ pub enum BackendEvent {
     FilesChanged { cwd: PathBuf },
     /// [`crate::Backend::git_status`] of `cwd` has another answer.
     GitChanged { cwd: PathBuf },
+    /// [`crate::Backend::thread`] of `thread` has another answer. It may come as often as Claude says
+    /// a word, the window gathers them.
+    ThreadChanged { thread: ThreadId },
 }
 
 /// The side of the backend: hands each event to all who listen. Copies share the listeners.

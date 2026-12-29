@@ -1,37 +1,175 @@
-//! The single rows of the transcript of a conversation.
+//! The list of the items of a conversation. It draws only those in sight and follows the end while the
+//! user is there.
 
-use std::time::Duration;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::Arc;
 
-use domain::{MessageContent, Tool, ToolCall};
+use app_state::AppState;
+use domain::{Item, ItemId, ThreadDetail, ThreadStatus};
 use gpui_kit::component::{
-    ActiveTheme, Icon, IconName, Sizable,
-    alert::Alert,
-    h_flex,
+    ActiveTheme, Icon, Sizable, h_flex,
     marker::{Marker, MarkerContent, MarkerLoadingStyle},
-    spinner::Spinner,
-    text::TextView,
-    v_flex,
+    message_scroller::{MessageScroller, MessageScrollerState},
 };
-use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use ui::{code, message, seconds};
+use ui::message;
 
-use crate::ThreadView;
-use crate::rows::Row;
+use crate::item::{ItemView, chevron};
+use crate::output::OnToggle;
+use crate::pictures;
+use crate::rows::{Row, rows};
 
-/// After this long a running tool shows how long it has been running.
-const LONG: Duration = Duration::from_secs(10);
+pub(crate) struct Transcript {
+    app: Entity<AppState>,
+    scroller: Entity<MessageScrollerState>,
+    items: Vec<Arc<Item>>,
+    /// The views of the items that were in sight, the others have none yet.
+    views: HashMap<ItemId, Entity<ItemView>>,
+    rows: Vec<Row>,
+    /// The turns whose steps are shown, by the item they began with.
+    open_turns: HashSet<ItemId>,
+    cwd: Arc<Path>,
+    is_working: bool,
+    is_waiting: bool,
+    /// Something was opened or closed and is not drawn yet, so nobody knows what the end is.
+    is_settling: bool,
+}
 
-impl ThreadView {
-    pub(crate) fn row(&self, ix: usize, cx: &Context<Self>) -> AnyElement {
+impl Transcript {
+    pub(crate) fn new(app: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+        Self {
+            app,
+            scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
+            items: Vec::new(),
+            views: HashMap::new(),
+            rows: Vec::new(),
+            open_turns: HashSet::new(),
+            cwd: Path::new("").into(),
+            is_working: false,
+            is_waiting: false,
+            is_settling: false,
+        }
+    }
+
+    /// Another conversation takes the place of this one.
+    pub(crate) fn clear(&mut self, cx: &mut Context<Self>) {
+        self.items.clear();
+        self.views.clear();
+        self.rows.clear();
+        self.open_turns.clear();
+        self.scroller.update(cx, |it, cx| it.reset(0, cx));
+        pictures::forget_old(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn scroll_to_end(&mut self, cx: &mut Context<Self>) {
+        self.scroller.update(cx, |it, cx| it.scroll_to_end(cx));
+    }
+
+    /// What the user has opened stays where it is and grows down, also at the end.
+    fn stay(&mut self, cx: &mut Context<Self>) {
+        self.scroller.update(cx, |scroller, cx| {
+            if scroller.is_following_tail() {
+                let top = scroller.logical_scroll_top();
+                scroller.scroll_to_offset(top, cx);
+            }
+        });
+        self.is_settling = true;
+        cx.notify();
+    }
+
+    /// Follows the end again when the user sees it, after what was opened is closed or fits in.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        if self.is_settling {
+            return;
+        }
+        self.scroller.update(cx, |scroller, cx| {
+            if !scroller.is_following_tail() && !scroller.is_scrolled_up() {
+                scroller.scroll_to_end(cx);
+            }
+        });
+    }
+
+    /// Takes over what is loaded and touches only what has changed.
+    pub(crate) fn show(&mut self, detail: &ThreadDetail, cx: &mut Context<Self>) {
+        let is_working = detail.thread.status == ThreadStatus::Working;
+        let is_waiting = detail.thread.status == ThreadStatus::Waiting;
+        if *self.cwd != *detail.thread.cwd {
+            self.cwd = detail.thread.cwd.as_path().into();
+        }
+        self.follow(cx);
+        self.items.clone_from(&detail.items);
+        let has_state = (is_working, is_waiting);
+        if (self.is_working, self.is_waiting) != has_state {
+            (self.is_working, self.is_waiting) = has_state;
+            cx.notify();
+        }
+        if !self.views.is_empty() {
+            for item in &self.items {
+                if let Some(view) = self.views.get(&item.id) {
+                    view.update(cx, |view, cx| {
+                        view.update_item(item, is_working, cx);
+                    });
+                }
+            }
+        }
+        self.update_rows(cx);
+    }
+
+    /// Makes the rows anew and tells the list only what has changed, so that it does not jump.
+    fn update_rows(&mut self, cx: &mut Context<Self>) {
+        let new = rows(
+            &self.items,
+            self.is_working,
+            self.is_waiting,
+            &self.open_turns,
+        );
+        if new == self.rows {
+            return;
+        }
+        let (old_count, new_count) = (self.rows.len(), new.len());
+        let pairs = self.rows.iter().zip(&new);
+        let start = pairs.take_while(|(old, new)| old == new).count();
+        let rest = old_count.min(new_count) - start;
+        let pairs = self.rows.iter().rev().zip(new.iter().rev()).take(rest);
+        let end = pairs.take_while(|(old, new)| old == new).count();
+        let (replaced, count) = (start..old_count - end, new_count - end - start);
+        self.scroller.update(cx, |scroller, cx| {
+            if !scroller.splice(replaced.clone(), count, cx) {
+                tracing::error!(?replaced, count, "the transcript lost its rows");
+                scroller.reset(new_count, cx);
+            }
+        });
+        self.rows = new;
+        cx.notify();
+    }
+
+    /// The item has another height. The list measures by itself only what is in sight.
+    fn remeasure(&mut self, id: &ItemId, cx: &mut Context<Self>) {
+        let row = self.rows.iter().position(
+            |row| matches!(row, Row::Item(ix) if self.items[*ix].id == *id),
+        );
+        if let Some(row) = row {
+            self.scroller.update(cx, |scroller, cx| {
+                scroller.remeasure_items(row..row + 1, cx);
+            });
+        }
+    }
+
+    fn row(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         // The list is drawn after the data have changed, so the row need not exist any more.
         match self.rows.get(ix) {
-            Some(Row::Message(ix)) => self.message(*ix, cx),
+            Some(Row::Item(ix)) => {
+                let item = self.items[*ix].clone();
+                self.view_of(&item, cx).into_any_element()
+            }
             Some(Row::Steps {
                 turn,
                 count,
                 is_open,
-            }) => self.steps(*turn, *count, *is_open, cx),
+            }) => self.steps(turn.clone(), *count, *is_open, cx),
             Some(Row::Working) => div()
                 .px_3()
                 .child(
@@ -45,47 +183,39 @@ impl ThreadView {
         }
     }
 
-    fn message(&self, ix: usize, cx: &Context<Self>) -> AnyElement {
-        let Some(item) = self.messages.get(ix) else {
-            return Empty.into_any_element();
-        };
-        match &item.content {
-            MessageContent::User(text) => div()
-                .w_full()
-                .px_3()
-                .py_2()
-                .rounded(cx.theme().radius)
-                .border_1()
-                .border_color(cx.theme().border)
-                .bg(cx.theme().secondary)
-                .text_sm()
-                .child(text.clone())
-                .into_any_element(),
-            MessageContent::Assistant(text) => div()
-                .w_full()
-                .px_3()
-                .text_sm()
-                .child(
-                    TextView::markdown(("message", ix), text.clone())
-                        .selectable(true),
-                )
-                .into_any_element(),
-            MessageContent::Tool(tool) => self.tool(ix, tool, cx),
-            MessageContent::Error(text) => {
-                Alert::error(("message", ix), text.clone())
-                    .title("The thread failed")
-                    .into_any_element()
-            }
-            MessageContent::Stopped => div()
-                .px_3()
-                .child(message("Stopped by you", cx))
-                .into_any_element(),
+    fn view_of(
+        &mut self,
+        item: &Arc<Item>,
+        cx: &mut Context<Self>,
+    ) -> Entity<ItemView> {
+        if let Some(view) = self.views.get(&item.id) {
+            return view.clone();
         }
+        let this = cx.weak_entity();
+        let on_toggle: OnToggle = Rc::new(move |cx| {
+            if let Some(this) = this.upgrade() {
+                this.update(cx, |this, cx| this.stay(cx));
+            }
+        });
+        let view = cx.new(|_| {
+            ItemView::new(
+                self.app.clone(),
+                item.clone(),
+                self.cwd.clone(),
+                self.is_working,
+                on_toggle,
+            )
+        });
+        let id = item.id.clone();
+        cx.observe(&view, move |this, _, cx| this.remeasure(&id, cx))
+            .detach();
+        self.views.insert(item.id.clone(), view.clone());
+        view
     }
 
     fn steps(
         &self,
-        turn: usize,
+        turn: ItemId,
         count: usize,
         is_open: bool,
         cx: &Context<Self>,
@@ -96,7 +226,7 @@ impl ThreadView {
             format!("{count} steps")
         };
         h_flex()
-            .id(("steps", turn))
+            .id(SharedString::from(format!("steps-{turn}")))
             .test_support()
             .w_full()
             .gap_2()
@@ -108,114 +238,36 @@ impl ThreadView {
             .child(Icon::new(chevron(is_open)).small())
             .child(label)
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.note(
-                    "toggle steps",
-                    format!("message {turn}, {}", !is_open),
-                    cx,
-                );
+                let detail = format!("{turn}, {}", !is_open);
+                this.app.read(cx).note("toggle steps", detail);
                 if !this.open_turns.remove(&turn) {
-                    this.open_turns.insert(turn);
+                    this.open_turns.insert(turn.clone());
                 }
+                this.stay(cx);
                 this.update_rows(cx);
             }))
             .into_any_element()
     }
-
-    /// A tool on one row, a click shows its output below it.
-    fn tool(&self, ix: usize, tool: &ToolCall, cx: &Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let is_open = self.open_tools.contains(&ix);
-        // For the other tools the name is the first word of the input.
-        let (name, input) = match tool.tool {
-            Tool::Other => tool.input.split_once(' ').unwrap_or((&tool.input, "")),
-            known => (known.name(), tool.input.as_str()),
-        };
-        let icon = match name {
-            "Bash" => Icon::new(IconName::SquareTerminal),
-            "Grep" | "Glob" => Icon::new(IconName::Search),
-            "Read" => Icon::new(assets::IconName::FileText),
-            "Edit" | "Write" => Icon::new(assets::IconName::Pencil),
-            _ => Icon::new(assets::IconName::Wrench),
-        };
-        // Without an output the tool either runs or waits for a permission.
-        let is_running = tool.output.is_none() && self.is_working;
-
-        let line = h_flex()
-            .id(("tool", ix))
-            .test_support()
-            .w_full()
-            .h_8()
-            .gap_2()
-            .px_3()
-            .cursor_pointer()
-            .child(icon.small().text_color(theme.muted_foreground))
-            .child(div().flex_shrink_0().text_sm().child(name.to_string()))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .font_family(theme.mono_font_family.clone())
-                    .text_color(theme.muted_foreground)
-                    .child(input.to_string()),
-            )
-            .when(is_running && tool.elapsed >= LONG, |this| {
-                this.child(message(seconds(tool.elapsed), cx))
-            })
-            .when(is_running, |this| this.child(Spinner::new().xsmall()))
-            .when(tool.is_error, |this| {
-                this.child(
-                    Icon::new(IconName::Close).small().text_color(theme.danger),
-                )
-            })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.note("toggle tool", format!("message {ix}, {}", !is_open), cx);
-                if !this.open_tools.remove(&ix) {
-                    this.open_tools.insert(ix);
-                }
-                this.remeasure_message(ix, cx);
-            }));
-
-        v_flex()
-            .w_full()
-            .rounded(theme.radius)
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.muted)
-            .child(line)
-            .when(is_open, |this| {
-                this.child(
-                    v_flex()
-                        .id(("output", ix))
-                        .w_full()
-                        .max_h(px(320.))
-                        .overflow_y_scroll()
-                        .gap_2()
-                        .p_3()
-                        .border_t_1()
-                        .border_color(theme.border)
-                        .bg(theme.background)
-                        .text_sm()
-                        // A long command is cut off on the row.
-                        .child(code(format!("input-{ix}"), "text", input))
-                        .child(match &tool.output {
-                            Some(output) => {
-                                code(format!("output-{ix}"), &tool.language, output)
-                                    .into_any_element()
-                            }
-                            None => message("There is no output yet.", cx),
-                        }),
-                )
-            })
-            .into_any_element()
-    }
 }
 
-pub fn chevron(is_open: bool) -> IconName {
-    if is_open {
-        IconName::ChevronDown
-    } else {
-        IconName::ChevronRight
+impl Render for Transcript {
+    fn render(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        self.is_settling = false;
+        if self.rows.is_empty() {
+            return message("Nothing has been written here yet.", cx);
+        }
+        let this = cx.entity();
+        MessageScroller::new(
+            "transcript",
+            self.scroller.clone(),
+            move |ix, _, cx| this.update(cx, |this, cx| this.row(ix, cx)),
+        )
+        .with_row_style(StyleRefinement::default().px(px(0.)).pb(px(10.)))
+        .size_full()
+        .into_any_element()
     }
 }

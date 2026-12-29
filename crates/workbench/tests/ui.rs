@@ -3,6 +3,8 @@
 
 #[path = "ui/real.rs"]
 mod real;
+#[path = "ui/transcript.rs"]
+mod transcript;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -406,7 +408,7 @@ fn plus_creates_a_thread_and_the_message_is_answered(cx: &mut TestAppContext) {
         test.read(cx, |state| state.thread.ready().unwrap().thread.status)
     };
     let texts = |cx: &TestAppContext| {
-        test.read(cx, |state| state.thread.ready().unwrap().messages.len())
+        test.read(cx, |state| state.thread.ready().unwrap().items.len())
     };
     assert_eq!(texts(cx), 0);
 
@@ -431,8 +433,8 @@ fn plus_creates_a_thread_and_the_message_is_answered(cx: &mut TestAppContext) {
 
     test.pass(cx);
     assert_eq!(status(cx), ThreadStatus::Idle);
-    test.click(("steps", 0usize), cx);
-    test.click(("tool", 2usize), cx);
+    test.click("steps-0", cx);
+    test.click("tool-2", cx);
     // The returned text is still being written.
     test.press("enter", cx);
     assert_eq!(status(cx), ThreadStatus::Working);
