@@ -23,6 +23,7 @@ use crate::{
     disk::DiskStamp,
     file::PathObject,
     plugin::{PluginId, VoltInfo, VoltMetadata},
+    proxy::{FoundFile, SearchEnd},
     source_control::DiffInfo,
     terminal::TermId,
 };
@@ -117,6 +118,13 @@ pub enum CoreNotification {
     /// A file or git's index was written, so what git says of the text of a file can be another also
     /// where `DiffInfo` is the same.
     PatchesChanged {},
+    /// What the search has found since the last time. `end` is in the last one, a search that was
+    /// stopped has none.
+    TextFound {
+        search: u64,
+        files: Vec<FoundFile>,
+        end: Option<SearchEnd>,
+    },
     UpdateTerminal {
         term_id: TermId,
         content: Vec<u8>,

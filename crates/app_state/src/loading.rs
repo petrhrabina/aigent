@@ -40,6 +40,8 @@ pub enum Slot {
     Tasks,
     CodeProblems,
     Search,
+    /// The paths of all files, for the palette.
+    FileList,
     /// The files the palette found by name.
     FoundFiles,
     Terminals,
@@ -65,7 +67,7 @@ impl Slot {
             Self::Tasks => Feature::Tasks,
             Self::CodeProblems => Feature::Diagnostics,
             Self::Search => Feature::TextSearch,
-            Self::FoundFiles => Feature::FileSearch,
+            Self::FileList | Self::FoundFiles => Feature::FileSearch,
             Self::Terminals => Feature::Terminals,
             Self::File => Feature::Files,
             Self::Diff => Feature::Changes,
@@ -138,14 +140,14 @@ impl AppState {
     /// loaded when it is shown.
     pub(crate) fn on_event(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
         let shown = self.data.cwd();
+        if let BackendEvent::FilesChanged { cwd } = &event {
+            self.files_changed(cwd, cx);
+        }
         match event {
             BackendEvent::WorkspacesChanged => self.reload(Slot::Workspaces, cx),
             BackendEvent::FilesChanged { cwd } if Some(&cwd) == shown.as_ref() => {
                 // The trees of files load themselves, they see by it that they are old.
                 self.data.files_version += 1;
-                if !self.data.file_query.is_empty() {
-                    self.reload(Slot::FoundFiles, cx);
-                }
                 self.changed(cx);
             }
             BackendEvent::GitChanged { cwd } if Some(&cwd) == shown.as_ref() => {
@@ -180,6 +182,9 @@ impl AppState {
                     });
                 }
                 self.known_diagnostics.keep(told);
+            }
+            BackendEvent::TextFound { search, files, end } => {
+                self.on_text_found(search, files, end, cx);
             }
             BackendEvent::DocumentOutOfStep { cwd, path } => {
                 if let Some(document) = self.document(cwd, path) {
@@ -330,33 +335,9 @@ impl AppState {
                     cx,
                 );
             }
-            Slot::Search => {
-                let Some(cwd) = self.data.cwd() else { return };
-                let query = self.data.search_query.clone();
-                self.data.search = Loadable::Loading;
-                self.load_list(
-                    slot,
-                    "search_text",
-                    format!("{} {query:?}", cwd.display()),
-                    move |backend| backend.search_text(&cwd, &query),
-                    |data| &mut data.search,
-                    |_, _| {},
-                    cx,
-                );
-            }
-            Slot::FoundFiles => {
-                let Some(cwd) = self.data.cwd() else { return };
-                let query = self.data.file_query.clone();
-                self.load_list(
-                    slot,
-                    "search_files",
-                    format!("{} {query}", cwd.display()),
-                    move |backend| backend.search_files(&cwd, &query),
-                    |data| &mut data.found_files,
-                    |_, _| {},
-                    cx,
-                );
-            }
+            Slot::Search => self.start_search(cx),
+            Slot::FileList => self.load_file_list(cx),
+            Slot::FoundFiles => self.match_files(cx),
             Slot::Terminals => {
                 let Some(id) = workspace else { return };
                 self.load_list(

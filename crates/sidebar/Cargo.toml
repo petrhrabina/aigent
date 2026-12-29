@@ -19,4 +19,5 @@ tracing  = { workspace = true }
 app_state    = { workspace = true }
 domain       = { workspace = true }
 project_view = { workspace = true }
+text_util    = { workspace = true }
 ui           = { workspace = true }

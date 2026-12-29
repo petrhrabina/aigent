@@ -15,7 +15,6 @@ path = "src/proxy.rs"
 anyhow            = { workspace = true }
 crossbeam-channel = { workspace = true }
 git2              = { workspace = true }
-indexmap          = { workspace = true }
 notify            = { workspace = true }
 parking_lot       = { workspace = true }
 regex             = { workspace = true }

@@ -34,8 +34,6 @@ unused-export rpc find_file_at_line
 unused-export rpc get_buffer_head
 unused-export rpc get_file_node
 unused-export rpc get_file_node_mut
-unused-export rpc get_files
-unused-export rpc global_search
 unused-export rpc is_accepting_input
 unused-export rpc plain_path
 unused-export rpc read_disk_text
@@ -79,7 +77,5 @@ unused-export terminal RawTerminal
 unused-export terminal TermEvent
 unused-export terminal terminal_update_process
 unused-export text_util Letters
-unused-export text_util best
-unused-export text_util fuzzy
 unused-export text_util places_in
 unused-export text_util snippet

@@ -12,7 +12,8 @@ use tracing_subscriber::{
     layer::{Context, SubscriberExt},
 };
 
-use super::{WorkspaceRepository, git_diff_new, git_or_log, read_if_there, walked};
+use super::{WorkspaceRepository, git_diff_new, git_or_log, read_if_there};
+use crate::search::walked;
 
 /// Keeps the level and the message of each event.
 #[derive(Clone, Default)]

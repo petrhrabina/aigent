@@ -22,9 +22,9 @@ use std::time::{Duration, Instant, SystemTime};
 use domain::{
     Backend, BackendError, BackendEvent, ChatOption, CopyError, Decision,
     Diagnostic, DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature,
-    FileEdit, FileEntry, FileMatches, GitStatus, Item, Listing, NewProject, NewRun,
-    NewThread, OpenedDocument, Page, PageScope, Patch, Profile, ProfileId, Project,
-    ProjectId, Result, Run, RunId, Saved, SearchQuery, State, TaskInfo, Terminal,
+    FileEdit, FileEntry, GitStatus, Item, Listing, NewProject, NewRun, NewThread,
+    OpenedDocument, Page, PageScope, Patch, Profile, ProfileId, Project, ProjectId,
+    Result, Run, RunId, Saved, SearchId, SearchQuery, State, TaskInfo, Terminal,
     TerminalId, Thread, ThreadDetail, ThreadId, ThreadStatus, Workflow, Workspace,
     WorkspaceId, Worktree, WorktreeId, checked_name, folder_name, main_thread,
     parse_taskfile,
@@ -1176,8 +1176,10 @@ impl Backend for MockBackend {
         Ok(self.answer().files_in(cwd)?.read_folder(folder))
     }
 
-    fn search_files(&self, cwd: &Path, query: &str) -> Result<Listing<FileEntry>> {
-        Ok(self.answer().files_in(cwd)?.search(query))
+    fn file_paths(&self, cwd: &Path) -> Result<Listing<String>> {
+        let data = self.answer();
+        let paths = data.files_in(cwd)?.paths().map(str::to_string);
+        Ok(paths.collect::<Vec<_>>().into())
     }
 
     fn open_document(&self, cwd: &Path, path: &str) -> Result<OpenedDocument> {
@@ -1217,9 +1219,19 @@ impl Backend for MockBackend {
         &self,
         cwd: &Path,
         query: &SearchQuery,
-    ) -> Result<Listing<FileMatches>> {
-        Ok(self.answer().files_in(cwd)?.search_text(query))
+        search: SearchId,
+    ) -> Result<()> {
+        let (files, end) = self.answer().files_in(cwd)?.search_text(query);
+        self.send(&BackendEvent::TextFound {
+            search,
+            files,
+            end: Some(end),
+        });
+        Ok(())
     }
+
+    /// Each search is at its end once it was started.
+    fn stop_search(&self, _: &Path, _: SearchId) {}
 
     fn git_status(&self, cwd: &Path) -> Result<GitStatus> {
         let data = self.answer();

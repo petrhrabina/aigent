@@ -10,6 +10,7 @@ mod git_write;
 #[cfg(test)]
 mod plugin_catalog_tests;
 mod quiet_paths;
+pub mod search;
 pub mod watcher;
 
 use anyhow::{Result, anyhow};

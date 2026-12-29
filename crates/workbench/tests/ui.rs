@@ -20,12 +20,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use app_state::{AppState, Layout, Panel, TabKind, View, WindowPlace};
+use app_state::{AppState, Layout, Panel, SearchState, TabKind, View, WindowPlace};
 use diagnostics::{Capture, capture};
 use domain::{
     Backend, Mode, Page, PageScope, Place, SearchQuery, ThreadId, ThreadStatus,
     WorkflowId,
 };
+use gpui_kit::component::input::EditorState;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Context, Entity, IntoElement, Modifiers,
@@ -242,6 +243,24 @@ impl<B> Test<B> {
     fn wait_for_search(&self, cx: &mut TestAppContext) {
         cx.executor().advance_clock(Duration::from_millis(300));
         self.draw(cx);
+    }
+
+    /// The editor of the file in sight.
+    fn shown_editor(&self, cx: &mut TestAppContext) -> Entity<EditorState> {
+        let editor = cx.update_window(self.window, |_, window, cx| {
+            let file = self.state.read(cx).active_file().unwrap();
+            let document = file.document.ready().unwrap().clone();
+            document.update(cx, |document, cx| {
+                document.editor(window, cx, |editor| editor)
+            })
+        });
+        editor.unwrap()
+    }
+
+    /// What is selected in it.
+    fn selected(&self, cx: &mut TestAppContext) -> String {
+        let editor = self.shown_editor(cx);
+        cx.read(|cx| editor.read(cx).selected_value().to_string())
     }
 
     fn thread(&self, title: &str, cx: &TestAppContext) -> ThreadId {
@@ -681,7 +700,7 @@ fn palette_chooses_its_mode_by_the_first_character(cx: &mut TestAppContext) {
             "crates/mermaid/src/theme.rs"
         );
         // The search belonged to the palette, nothing is left of it after the closing.
-        assert!(state.file_query.is_empty());
+        assert!(state.file_query.is_none());
     });
 
     // `@` is threads, they open in the panel and the file in the center stays.
@@ -839,19 +858,21 @@ fn search_result_opens_the_file_on_its_line(cx: &mut TestAppContext) {
     let test = open("ui-search", 0, cx);
     test.run(ShowSearch, cx);
     test.write("unresolved", cx);
-    cx.executor().advance_clock(Duration::from_millis(300));
-    test.draw(cx);
-    let found = test.read(cx, |state| state.search.ready().unwrap().clone());
-    assert!(
-        found.is_empty(),
-        "the word is only in a diagnostic, not in a file"
-    );
+    test.wait_for_search(cx);
+    test.read(cx, |state| {
+        assert_eq!(state.search.state, SearchState::Done { has_more: false });
+        assert!(
+            state.search.files.is_empty(),
+            "the word is only in a diagnostic, not in a file"
+        );
+    });
 
     test.act(cx, |state, cx| {
         let query = SearchQuery {
             text: "ThemeSelection".into(),
             is_case_sensitive: true,
             is_whole_word: true,
+            is_regex: false,
         };
         state.search(query, cx);
     });
@@ -861,9 +882,15 @@ fn search_result_opens_the_file_on_its_line(cx: &mut TestAppContext) {
             state.active_tab().unwrap().path,
             "crates/mermaid/src/theme.rs"
         );
-        // The editor took the line and jumped to it.
+        // The editor took the place and jumped to it.
         assert_eq!(state.reveal, None);
     });
+    assert_eq!(test.selected(cx), "ThemeSelection");
+    // The lines of a file fold under it.
+    test.click(("search-file", 0usize), cx);
+    assert_eq!(test.count("search-line-0-0", cx), 0);
+    test.click(("search-file", 0usize), cx);
+    assert_eq!(test.count("search-line-0-0", cx), 1);
     test.click("problems", cx);
     test.click(("code-problem", 0usize), cx);
     assert_eq!(
@@ -884,6 +911,85 @@ fn search_result_opens_the_file_on_its_line(cx: &mut TestAppContext) {
         underlined.unwrap(),
         ["unresolved import `floem::ui_events`"]
     );
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn search_takes_an_expression_and_the_words_of_the_editor(cx: &mut TestAppContext) {
+    let test = open("ui-search-regex", 0, cx);
+    let found = |cx: &TestAppContext| {
+        test.read(cx, |state| (state.search.files.len(), state.search.matches))
+    };
+    test.run(ShowSearch, cx);
+    test.click("search-regex", cx);
+    test.run(ShowSearch, cx);
+    test.write("Theme(Selection", cx);
+    test.wait_for_search(cx);
+    assert_eq!(test.count("search-error", cx), 1);
+    assert_eq!(found(cx), (0, 0));
+    // What is selected in the field gives place to what is written.
+    test.run(ShowSearch, cx);
+    test.write("Theme[S]election", cx);
+    test.wait_for_search(cx);
+    assert_eq!(test.count("search-error", cx), 0);
+    let by_expression = found(cx);
+    assert!(by_expression.1 > 0);
+
+    // The selected words are searched for as they are, not as an expression.
+    test.click("search-line-0-0", cx);
+    assert_eq!(test.selected(cx), "ThemeSelection");
+    test.press("cmd-shift-f", cx);
+    test.read(cx, |state| {
+        assert_eq!(state.search_query.text, "ThemeSelection");
+        assert!(!state.search_query.is_regex);
+    });
+    assert_eq!(found(cx), by_expression);
+    // The field has the focus, and its words are selected.
+    test.write("x", cx);
+    test.wait_for_search(cx);
+    assert_eq!(test.read(cx, |state| state.search_query.text.clone()), "x");
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn palette_goes_to_a_place_in_a_file_and_begins_with_the_last_files(
+    cx: &mut TestAppContext,
+) {
+    let test = open("ui-palette-files", 0, cx);
+    let place = |cx: &mut TestAppContext| {
+        let editor = test.shown_editor(cx);
+        let position = cx.read(|cx| editor.read(cx).cursor_position());
+        let path = test.read(cx, |state| state.active_tab().unwrap().path.clone());
+        (path, position.line + 1, position.character + 1)
+    };
+    test.run(OpenPalette, cx);
+    test.write("mermaid theme:12:5", cx);
+    test.press("enter", cx);
+    let theme = "crates/mermaid/src/theme.rs".to_string();
+    assert_eq!(place(cx), (theme.clone(), 12, 5));
+    test.run(OpenPalette, cx);
+    test.write("README.md:3", cx);
+    test.press("enter", cx);
+    assert_eq!(place(cx), ("README.md".to_string(), 3, 1));
+
+    // The file before this one is the first, so the key and Enter go between two of them.
+    test.run(OpenPalette, cx);
+    test.press("enter", cx);
+    assert_eq!(place(cx).0, theme);
+    // One that was closed is there too.
+    test.run(CloseTab, cx);
+    test.run(CloseTab, cx);
+    test.run(OpenPalette, cx);
+    assert_eq!(test.count_label("README.md", cx), 1);
+    test.press("escape", cx);
+
+    // `#` selects what it has found.
+    test.run(OpenPalette, cx);
+    test.write("#themeselection", cx);
+    test.wait_for_search(cx);
+    test.press("enter", cx);
+    assert_eq!(place(cx).0, theme);
+    assert_eq!(test.selected(cx), "ThemeSelection");
     test.capture.expect_errors(&[]);
 }
 

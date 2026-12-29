@@ -3,7 +3,10 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::{FileDiagnostics, Thread, ThreadId, ThreadStatus, WorkspaceId};
+use crate::{
+    FileDiagnostics, FileMatches, SearchEnd, SearchId, Thread, ThreadId,
+    ThreadStatus, WorkspaceId,
+};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
 /// Mostly it says only what changed. Who shows the thing asks for it again, so what nobody shows is
@@ -41,6 +44,13 @@ pub enum BackendEvent {
     /// there says [`crate::DocumentCopy::read_disk`]: an answer in the order of the saves cannot be
     /// older than one of them, as an event could.
     DocumentFileChanged { cwd: PathBuf, path: String },
+    /// What [`crate::Backend::search_text`] has found since the last time. `end` comes once, with the
+    /// last files. A search that was stopped says nothing more.
+    TextFound {
+        search: SearchId,
+        files: Vec<FileMatches>,
+        end: Option<SearchEnd>,
+    },
 }
 
 /// The side of the backend: hands each event to all who listen. Copies share the listeners.

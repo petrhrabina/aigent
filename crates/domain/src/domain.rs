@@ -23,8 +23,8 @@ pub use chat::{
     begins_anew,
 };
 pub use code::{
-    Diagnostic, FileMatches, LineMatch, SearchQuery, Severity, TaskInfo, Terminal,
-    TerminalColor, TerminalLine, TerminalSpan, find_in_text, parse_taskfile,
+    Diagnostic, FileMatches, LineMatch, SearchEnd, SearchId, SearchQuery, Severity,
+    TaskInfo, Terminal, TerminalColor, TerminalLine, TerminalSpan, parse_taskfile,
 };
 pub use document::{
     Answer, CodeDiagnostic, CopyEnded, CopyError, DocumentCopy, DocumentEdit,

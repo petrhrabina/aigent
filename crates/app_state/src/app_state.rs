@@ -12,6 +12,7 @@ mod files;
 mod languages;
 mod layout;
 mod loading;
+mod search;
 mod threads;
 mod workspaces;
 
@@ -28,7 +29,7 @@ use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
 pub use conversation::TranscriptChanged;
 pub use data::{
     Answer, Data, EditorTab, Loadable, Location, OpenFile, Panel, PanelSizes,
-    Question, TabKind, ThrowAway, View, WindowPlace,
+    Question, SearchState, TabKind, TextSearch, ThrowAway, View, WindowPlace,
 };
 pub use files::CloseWindow;
 pub use layout::Layout;
@@ -83,6 +84,9 @@ pub struct AppState {
     kept_layout: Layout,
     /// The pause before the layout is saved.
     saving_layout: Option<Task<()>>,
+    file_list: search::FileList,
+    /// The panel with the results of a search is in sight.
+    is_search_seen: bool,
 }
 
 impl EventEmitter<Notice> for AppState {}
@@ -146,12 +150,14 @@ impl AppState {
             is_travelling: false,
             kept_layout: layout,
             saving_layout: None,
+            file_list: search::FileList::default(),
+            is_search_seen: false,
         };
         if !state.backend.offers(Feature::Terminals) {
             state.data.is_bottom_open = false;
         }
-        // Without a query there is nothing to search for, the results are empty at once.
-        state.data.search = Loadable::Ready(Vec::new());
+        // Without a query there is nothing to find, the results are empty at once.
+        state.data.found_files = Loadable::Ready(Vec::new());
         state.reload(Slot::Workspaces, cx);
         state.reload(Slot::Profiles, cx);
         state
@@ -243,6 +249,7 @@ impl AppState {
     /// Is called after each change: renews the snapshot for the journal and redraws the views.
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.remember_location();
+        self.follow_search_panel(cx);
         self.diagnostics.set_state(self.data.snapshot());
         self.keep_layout(cx);
         cx.notify();

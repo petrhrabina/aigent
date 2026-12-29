@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    ops::Range,
     path::PathBuf,
     sync::{
         Arc,
@@ -9,7 +10,6 @@ use std::{
 
 use crossbeam_channel::{Receiver, Sender};
 use floem_rope::RopeDelta;
-use indexmap::IndexMap;
 use lsp_types::{
     CallHierarchyIncomingCall, CallHierarchyItem, CodeAction, CodeActionResponse,
     CodeLens, CompletionItem, Diagnostic, DocumentHighlight, DocumentSymbolResponse,
@@ -43,14 +43,33 @@ pub enum ProxyRpc {
     Shutdown,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SearchMatch {
+/// A line, or a part of a long one, with all that was found in it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FoundLine {
+    /// From one.
     pub line: usize,
-    /// Where the match starts in `line_content`, in bytes, and where it ends.
-    pub start: usize,
-    pub end: usize,
-    /// The line, or the part around the match of a long one.
-    pub line_content: String,
+    /// How many characters of the line are before `text`.
+    pub column: usize,
+    pub text: String,
+    /// Where in `text` the matches are, in bytes.
+    pub ranges: Vec<Range<usize>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FoundFile {
+    pub path: PathBuf,
+    pub lines: Vec<FoundLine>,
+}
+
+/// Why a search has ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SearchEnd {
+    /// All files were searched.
+    All,
+    /// There are more matches than a search tells of.
+    Limit,
+    /// The regular expression is wrong, and why.
+    BadPattern(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,7 +99,11 @@ pub enum ProxyRequest {
     BufferHead {
         path: PathBuf,
     },
+    /// Starts a search in the files of the workspace, and in place of the disk in the texts of the
+    /// open ones. The answer comes at once, what is found as `CoreNotification::TextFound`. A search
+    /// with a greater number ends those with a smaller one.
     GlobalSearch {
+        search: u64,
         pattern: String,
         case_sensitive: bool,
         whole_word: bool,
@@ -204,9 +227,8 @@ pub enum ProxyRequest {
         path: PathBuf,
     },
     GetOpenFilesContent {},
-    GetFiles {
-        path: String,
-    },
+    /// The files of the workspace, without those that git ignores.
+    GetFiles {},
     ReadDir {
         path: PathRequest,
     },
@@ -299,6 +321,10 @@ pub enum ProxyNotification {
         paths: Vec<PathObject>,
     },
     Shutdown {},
+    /// Ends the search with this number, and it will not start if it has not yet.
+    StopSearch {
+        search: u64,
+    },
     Completion {
         request_id: usize,
         path: PathBuf,
@@ -544,9 +570,6 @@ pub enum ProxyResponse {
     },
     GetOpenFilesContentResponse {
         items: Vec<TextDocumentItem>,
-    },
-    GlobalSearchResponse {
-        matches: IndexMap<PathBuf, Vec<SearchMatch>>,
     },
     DapVariableResponse {
         variables: Vec<dap_types::Variable>,
@@ -905,25 +928,6 @@ impl ProxyRpcHandler {
         );
     }
 
-    pub fn global_search(
-        &self,
-        pattern: String,
-        case_sensitive: bool,
-        whole_word: bool,
-        is_regex: bool,
-        f: impl ProxyCallback + 'static,
-    ) {
-        self.request_async(
-            ProxyRequest::GlobalSearch {
-                pattern,
-                case_sensitive,
-                whole_word,
-                is_regex,
-            },
-            f,
-        );
-    }
-
     pub fn save(
         &self,
         rev: u64,
@@ -940,15 +944,6 @@ impl ProxyRpcHandler {
                 create_parents,
                 autosave,
                 over,
-            },
-            f,
-        );
-    }
-
-    pub fn get_files(&self, f: impl ProxyCallback + 'static) {
-        self.request_async(
-            ProxyRequest::GetFiles {
-                path: "path".into(),
             },
             f,
         );

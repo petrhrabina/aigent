@@ -1,5 +1,5 @@
 //! The backend of the window over real data. For now it has the workspaces and the state of the
-//! window, both in `store`, files, open documents and git, by the proxy of each folder, and threads, by
+//! window, both in `store`, files, search, open documents and git, by the proxy of each folder, and threads, by
 //! Claude Code. The rest comes by the phases of `docs/plan.md`, until then it is not offered.
 //!
 //! The calls wait for the answer of the proxy, of Claude and for the disk, so they belong to a background thread, as those of
@@ -13,6 +13,7 @@ mod git;
 mod handle;
 mod language_server;
 mod notifications;
+mod search;
 mod threads;
 mod transcript;
 
@@ -26,9 +27,9 @@ use std::{env, fs, io};
 use domain::{
     Backend, BackendError, BackendEvent, ChatOption, Decision, Diagnostic,
     DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature, FileEdit,
-    FileEntry, FileMatches, GitStatus, Listing, NewProject, NewRun, NewThread,
-    OpenedDocument, Page, PageScope, Patch, Profile, ProfileId, Project, ProjectId,
-    Result, Run, RunId, SearchQuery, TaskInfo, Terminal, TerminalId, Thread,
+    FileEntry, GitStatus, Listing, NewProject, NewRun, NewThread, OpenedDocument,
+    Page, PageScope, Patch, Profile, ProfileId, Project, ProjectId, Result, Run,
+    RunId, SearchId, SearchQuery, TaskInfo, Terminal, TerminalId, Thread,
     ThreadDetail, ThreadId, Workflow, Workspace, WorkspaceId, Worktree, WorktreeId,
     checked_name, folder_name,
 };
@@ -36,9 +37,10 @@ use futures::channel::mpsc::UnboundedReceiver;
 use grammars::Grammars;
 use language::{Grammar, Language};
 use parking_lot::Mutex;
+use proxy::search::LEFT_OUT;
 use rpc::{
     RpcError,
-    proxy::{PathRequest, ProxyRequest, ProxyResponse},
+    proxy::{PathRequest, ProxyNotification, ProxyRequest, ProxyResponse},
 };
 use serde_json::Value;
 use store::{Store, WorkspaceRow};
@@ -52,10 +54,6 @@ pub use transcript::TranscriptReader;
 
 /// How long an answer of the proxy may take. A large repository on a slow disk fits into it.
 const LIMIT: Duration = Duration::from_secs(30);
-
-/// What the tree of files leaves out: the folders of version control and the files of systems. It
-/// is the default of the setting `files-exclude`, which phase 11 reads.
-const LEFT_OUT: [&str; 6] = [".git", ".svn", ".hg", "CVS", ".DS_Store", "Thumbs.db"];
 
 pub struct LocalBackend {
     store: Store,
@@ -258,6 +256,7 @@ impl Backend for LocalBackend {
     fn offers(&self, feature: Feature) -> bool {
         match feature {
             Feature::Files | Feature::Git | Feature::Changes => true,
+            Feature::FileSearch | Feature::TextSearch => true,
             Feature::Threads | Feature::Profiles => self.threads.is_some(),
             _ => false,
         }
@@ -570,16 +569,24 @@ impl Backend for LocalBackend {
         not_offered("archive run")
     }
 
-    fn search_files(&self, _: &Path, _: &str) -> Result<Listing<FileEntry>> {
-        not_offered("search files")
+    fn file_paths(&self, cwd: &Path) -> Result<Listing<String>> {
+        search::file_paths(self, cwd)
     }
 
     fn search_text(
         &self,
-        _: &Path,
-        _: &SearchQuery,
-    ) -> Result<Listing<FileMatches>> {
-        not_offered("search in files")
+        cwd: &Path,
+        query: &SearchQuery,
+        search: SearchId,
+    ) -> Result<()> {
+        search::start(self, cwd, query, search)
+    }
+
+    fn stop_search(&self, cwd: &Path, search: SearchId) {
+        if let Some(proxy) = self.proxies.lock().get(cwd) {
+            let search = search.number();
+            proxy.line().tell(ProxyNotification::StopSearch { search });
+        }
     }
 
     fn diff_of_edit(

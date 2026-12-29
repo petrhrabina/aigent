@@ -7,7 +7,7 @@
 
 use std::rc::Rc;
 
-use app_state::{AppState, Loadable, TabKind};
+use app_state::{AppState, EditorTab, Loadable, SearchState, TabKind};
 use domain::Feature;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
@@ -175,7 +175,7 @@ impl Palette {
         let (mode, rest) = Mode::of(query, state);
         let words = Words::new(rest);
         match mode {
-            Mode::Files => palette.files(state, rest.trim(), &words),
+            Mode::Files => palette.files(state, rest),
             Mode::Commands => palette.commands(state, &words),
             Mode::Threads => palette.threads(state, &words, cx),
             Mode::Places => palette.places(state, &words),
@@ -201,49 +201,74 @@ impl Palette {
         self.runs.push(runs);
     }
 
-    /// Without a query the open tabs, with one the files of the folder that is worked over.
-    fn files(&mut self, state: &AppState, query: &str, words: &Words) {
-        if query.is_empty() {
-            let tabs = state.tabs.iter().enumerate().map(|(ix, tab)| {
-                let (icon, label) = match tab.kind {
-                    TabKind::File => (IconName::File, tab.path.clone()),
-                    TabKind::Diff => {
-                        (IconName::FileDiff, format!("{}  ·  diff", path_of(tab)))
-                    }
-                    TabKind::Edit(_) => {
-                        (IconName::FilePen, format!("{}  ·  by Claude", tab.path))
-                    }
-                };
-                item(label, Icon::new(icon), move |state, cx| {
-                    state.select_tab(ix, cx);
-                })
-            });
-            self.group("Open tabs", tabs);
-            self.empty = "Type a part of the path of a file";
-            return;
-        }
-        // The search is delayed, until then the state has the results of an older query.
-        if state.file_query != query {
-            self.empty = "Searching…";
-            return;
+    /// Without a query the open tabs and the files that were open, the last seen first. With one the
+    /// files of the folder that is worked over, `main.rs:12:5` goes to a place in them.
+    fn files(&mut self, state: &AppState, query: &str) {
+        let (path, place) = place_in(query);
+        if path.is_empty() {
+            return self.recent(state);
         }
         self.empty = match &state.found_files {
             Loadable::Loading => "Searching…",
             Loadable::Failed(_) => "The files cannot be searched",
             Loadable::Ready(_) => "No file matches",
         };
-        let files = state.found_files.items().iter();
-        let files = files.filter(|file| words.are_in(&file.path)).map(|file| {
-            let path = file.path.clone();
+        let files = state.found_files.items().iter().map(|path| {
+            let clicked = path.clone();
+            let label = match place {
+                Some((line, _)) => format!("{path}:{line}"),
+                None => path.clone(),
+            };
             item(
-                file.path.clone(),
+                label,
                 Icon::new(IconName::File),
-                move |state, cx| {
-                    state.open_file(path.clone(), cx);
+                move |state, cx| match place {
+                    Some(place) => state.open_match(clicked.clone(), place, 0, cx),
+                    None => state.open_file(clicked.clone(), cx),
                 },
             )
         });
         self.group("Files", files);
+    }
+
+    fn recent(&mut self, state: &AppState) {
+        self.empty = "Type a part of the path of a file";
+        let recent = &state.recent_tabs;
+        let mut open: Vec<_> = state.tabs.iter().enumerate().collect();
+        // The one in sight is the last: who opens the palette goes elsewhere.
+        open.sort_by_key(|(ix, tab)| {
+            let seen = recent.iter().position(|it| it == *tab);
+            (state.tab == Some(*ix), seen.unwrap_or(usize::MAX))
+        });
+        let open = open.into_iter().map(|(ix, tab)| {
+            let (icon, label) = match tab.kind {
+                TabKind::File => (IconName::File, tab.path.clone()),
+                TabKind::Diff => {
+                    (IconName::FileDiff, format!("{}  ·  diff", path_of(tab)))
+                }
+                TabKind::Edit(_) => {
+                    (IconName::FilePen, format!("{}  ·  by Claude", tab.path))
+                }
+            };
+            item(label, Icon::new(icon), move |state, cx| {
+                state.select_tab(ix, cx);
+            })
+        });
+        self.group("Open tabs", open);
+
+        let cwd = state.cwd();
+        let is_closed = |tab: &&EditorTab| {
+            tab.kind == TabKind::File
+                && Some(&tab.cwd) == cwd.as_ref()
+                && !state.tabs.contains(tab)
+        };
+        let closed = recent.iter().filter(is_closed).map(|tab| {
+            let path = tab.path.clone();
+            item(path.clone(), Icon::new(IconName::File), move |state, cx| {
+                state.open_file(path.clone(), cx)
+            })
+        });
+        self.group("Recent files", closed);
     }
 
     fn commands(&mut self, state: &AppState, words: &Words) {
@@ -459,24 +484,36 @@ impl Palette {
             self.empty = "Type the text to search for";
             return;
         }
-        if state.search_query.text != query {
+        let search = &state.search;
+        // The search is delayed, until then the state has the results of an older query.
+        if state.search_query.text != query || search.is_old {
             self.empty = "Searching…";
             return;
         }
-        self.empty = match &state.search {
-            Loadable::Loading => "Searching…",
-            Loadable::Failed(_) => "The files cannot be searched",
-            Loadable::Ready(_) => "The text is in no file",
+        self.empty = match &search.state {
+            SearchState::Idle | SearchState::Running | SearchState::Stopped => {
+                "Searching…"
+            }
+            SearchState::BadPattern(_) => "This is no regular expression",
+            SearchState::Failed(_) => "The files cannot be searched",
+            SearchState::Done { .. } => "The text is in no file",
         };
         let mut left = SHOWN;
-        for file in state.search.items() {
+        for file in &search.files {
+            if left == 0 {
+                break;
+            }
             let lines = file.lines.iter().take(left).map(|line| {
                 let text: String = line.text.trim().chars().take(MAX_LINE).collect();
                 let (path, number) = (file.path.clone(), line.line);
+                let (column, length) = line.first();
                 item(
                     format!("{number}:  {text}"),
                     Icon::new(IconName::TextSearch),
-                    move |state, cx| state.open_file_at(path.clone(), number, cx),
+                    move |state, cx| {
+                        let place = (number, column);
+                        state.open_match(path.clone(), place, length, cx);
+                    },
                 )
             });
             let lines: Vec<_> = lines.collect();
@@ -626,6 +663,22 @@ impl Palette {
     }
 }
 
+/// The path in a query for files, and the line and the column after it, as in `main.rs:12:5`. What
+/// follows them, as in a message of a compiler, is left out.
+pub(crate) fn place_in(query: &str) -> (&str, Option<(usize, usize)>) {
+    let query = query.trim();
+    let mut parts = query.split(':');
+    let path = parts.next().unwrap_or_default();
+    let number = |part: Option<&str>| part?.trim().parse::<usize>().ok();
+    match (parts.next(), number(query.split(':').nth(1))) {
+        // The number is still to be written.
+        (Some(""), _) => (path, None),
+        (_, Some(line)) => (path, Some((line, number(parts.next()).unwrap_or(1)))),
+        // Not a place, a name can have a colon too.
+        (_, None) => (query, None),
+    }
+}
+
 /// The words of the query in lower case. An item fits when it has all of them, in any order.
 struct Words(Vec<String>);
 
@@ -669,7 +722,23 @@ fn command(label: &'static str, icon: IconName, action: Box<dyn Action>) -> Item
 #[cfg(test)]
 mod tests {
     // `use super::*` would bring the `test` of GPUI too, which would win over the usual one.
-    use super::{Mode, Words};
+    use super::{Mode, Words, place_in};
+
+    #[test]
+    fn a_place_in_a_file_is_after_its_path() {
+        for (query, path, place) in [
+            (" src/main.rs ", "src/main.rs", None),
+            ("main.rs:", "main.rs", None),
+            ("main.rs:12", "main.rs", Some((12, 1))),
+            ("main.rs:12:", "main.rs", Some((12, 1))),
+            ("main.rs:12:5", "main.rs", Some((12, 5))),
+            ("main.rs:12:5: error", "main.rs", Some((12, 5))),
+            ("a:b.txt", "a:b.txt", None),
+            ("", "", None),
+        ] {
+            assert_eq!(place_in(query), (path, place), "{query:?}");
+        }
+    }
 
     #[test]
     fn first_character_chooses_the_mode() {

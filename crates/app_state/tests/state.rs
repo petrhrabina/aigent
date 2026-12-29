@@ -6,13 +6,14 @@ use std::time::Duration;
 
 use app_state::{
     Answer, AppState, CloseWindow, Layout, Notice, NoticeLevel, Panel, PanelSizes,
-    Slot, TabKind, View, WindowPlace,
+    SearchState, Slot, TabKind, View, WindowPlace,
 };
 use diagnostics::{Capture, capture};
 use document::Document;
 use domain::{
-    Backend, BackendError, BackendEvent, CopyError, DocumentOrigin, ProjectId,
-    Saved, State, ThreadId, ThreadStatus, WorkflowId,
+    Backend, BackendError, BackendEvent, CopyError, DocumentOrigin, FileMatches,
+    ProjectId, Saved, SearchEnd, SearchId, SearchQuery, State, ThreadId,
+    ThreadStatus, WorkflowId,
 };
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use mock_backend::{MockBackend, long_conversation};
@@ -929,20 +930,109 @@ fn thread_tabs_keep_the_order_of_creation(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn files_are_found_by_a_part_of_their_path(cx: &mut TestAppContext) {
+fn files_are_found_by_the_letters_of_their_path(cx: &mut TestAppContext) {
     let test = start("state-find-files", cx);
-    let found = |cx: &TestAppContext| {
-        test.read(cx, |state| {
-            let files = state.found_files.items().iter();
-            files.map(|it| it.path.clone()).collect::<Vec<_>>()
-        })
+    let best = |cx: &TestAppContext| {
+        test.read(cx, |state| state.found_files.items().first().cloned())
     };
-    assert!(found(cx).is_empty());
+    assert_eq!(best(cx), None);
     test.act(cx, |state, cx| state.find_files("mermaid theme".into(), cx));
-    assert_eq!(found(cx), ["crates/mermaid/src/theme.rs"]);
+    assert_eq!(best(cx).as_deref(), Some("crates/mermaid/src/theme.rs"));
+    test.act(cx, |state, cx| state.find_files("mrmtheme".into(), cx));
+    assert_eq!(best(cx).as_deref(), Some("crates/mermaid/src/theme.rs"));
     // Without a query nothing is searched for.
     test.act(cx, |state, cx| state.find_files(String::new(), cx));
-    assert!(found(cx).is_empty());
+    assert_eq!(best(cx), None);
+    test.act(cx, |state, cx| state.stop_finding_files(cx));
+    assert_eq!(test.read(cx, |state| state.file_query.clone()), None);
+    test.capture.expect_errors(&[]);
+}
+
+fn query(text: &str) -> SearchQuery {
+    SearchQuery {
+        text: text.into(),
+        ..SearchQuery::default()
+    }
+}
+
+#[gpui_kit::test]
+fn what_an_older_search_finds_is_dropped(cx: &mut TestAppContext) {
+    let test = start("state-search-older", cx);
+    let found = |cx: &TestAppContext| {
+        test.read(cx, |state| {
+            let files = state.search.files.iter();
+            let paths: Vec<_> = files.map(|it| it.path.clone()).collect();
+            (paths, state.search.state.clone())
+        })
+    };
+    let done = SearchState::Done { has_more: false };
+    test.act(cx, |state, cx| state.search(query("ThemeSelection"), cx));
+    let first = found(cx);
+    assert_eq!(first.1, done);
+    assert!(!first.0.is_empty());
+
+    let tell = |search: SearchId, path: &str, end| {
+        test.backend.send(&BackendEvent::TextFound {
+            search,
+            files: vec![FileMatches {
+                path: path.into(),
+                lines: Vec::new(),
+            }],
+            end,
+        });
+    };
+    // No search with this number runs, neither now nor while the next one does.
+    let older = SearchId::new();
+    tell(older, "late", Some(SearchEnd::All));
+    cx.run_until_parked();
+    assert_eq!(found(cx), first);
+    test.state.update(cx, |state, cx| {
+        state.search(query("nothing like this is there"), cx);
+        // Until the new ones come the old ones are in sight, and known to be old.
+        assert_eq!(state.search.state, SearchState::Running);
+        assert!(state.search.is_old && !state.search.files.is_empty());
+    });
+    tell(older, "late", None);
+    cx.run_until_parked();
+    assert_eq!(found(cx), (Vec::new(), done));
+
+    let wrong = SearchQuery {
+        is_regex: true,
+        ..query("secret(")
+    };
+    test.act(cx, |state, cx| state.search(wrong, cx));
+    let reason = SearchState::BadPattern("unclosed group".into());
+    assert_eq!(found(cx), (Vec::new(), reason));
+    let log = std::fs::read_to_string(test.capture.diagnostics.run_file()).unwrap();
+    assert!(!log.contains("secret") && !log.contains("nothing like this"));
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_search_runs_only_while_somebody_sees_it(cx: &mut TestAppContext) {
+    let test = start("state-search-seen", cx);
+    let state_of =
+        |cx: &TestAppContext| test.read(cx, |state| state.search.state.clone());
+    let done = SearchState::Done { has_more: false };
+    test.act(cx, |state, cx| {
+        state.open_panel(Panel::Search, cx);
+        state.search(query("ThemeSelection"), cx);
+        state.open_panel(Panel::Main, cx);
+    });
+    assert_eq!(state_of(cx), SearchState::Stopped);
+    test.act(cx, |state, cx| state.open_panel(Panel::Search, cx));
+    assert_eq!(state_of(cx), done);
+    // One at its end stays as it is.
+    test.act(cx, |state, cx| state.toggle_sidebar(cx));
+    assert_eq!(state_of(cx), done);
+    // The palette leaves it, and the panel is not in sight.
+    test.act(cx, |state, cx| {
+        state.search_plain("theme".into(), cx);
+        state.leave_search(cx);
+    });
+    assert_eq!(state_of(cx), SearchState::Stopped);
+    test.act(cx, |state, cx| state.search_plain("theme".into(), cx));
+    assert_eq!(state_of(cx), done);
     test.capture.expect_errors(&[]);
 }
 
@@ -976,10 +1066,19 @@ fn an_event_loads_only_what_is_in_use(cx: &mut TestAppContext) {
     assert_eq!((calls("git_status"), version(cx)), (git + 1, 0));
     // Nothing is searched for, so nothing is searched again.
     send(cx, BackendEvent::FilesChanged { cwd: main.clone() });
-    assert_eq!((calls("search_files"), version(cx)), (0, 1));
-    test.act(cx, |state, cx| state.find_files("theme".into(), cx));
+    assert_eq!((calls("file_paths"), version(cx)), (0, 1));
+    // The list of files is read once for all letters, and again after a change.
+    test.act(cx, |state, cx| state.find_files("t".into(), cx));
+    test.act(cx, |state, cx| state.find_files("th".into(), cx));
+    assert_eq!(calls("file_paths"), 1);
     send(cx, BackendEvent::FilesChanged { cwd: main.clone() });
-    assert_eq!((calls("search_files"), version(cx)), (2, 2));
+    assert_eq!((calls("file_paths"), version(cx)), (2, 2));
+    // Without the palette only once it is opened.
+    test.act(cx, |state, cx| state.stop_finding_files(cx));
+    send(cx, BackendEvent::FilesChanged { cwd: main.clone() });
+    assert_eq!((calls("file_paths"), version(cx)), (2, 3));
+    test.act(cx, |state, cx| state.find_files(String::new(), cx));
+    assert_eq!(calls("file_paths"), 3);
 
     // Nobody listens once the window is closed, and that is no error.
     let Test {

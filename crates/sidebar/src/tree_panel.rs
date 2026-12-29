@@ -43,6 +43,8 @@ pub trait TreeSource: Send + Sync {
     fn read_folder(&self, folder: &str) -> Result<Listing<Node>, BackendError>;
     /// The pages or files of all folders.
     fn search(&self, query: &str) -> Result<Listing<Node>, BackendError>;
+    /// The data have changed, so what it keeps of them is old.
+    fn forget(&self) {}
 }
 
 pub enum TreePanelEvent {
@@ -216,6 +218,7 @@ impl TreePanel {
     /// Loads again what is seen of the tree, because the data have changed. The expanded folders and
     /// the selection stay. A folder that is closed is loaded when the user expands it.
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.source.forget();
         // What is being loaded could have been read before the change.
         self.loading.clear();
         let expanded = &self.expanded;
@@ -318,7 +321,6 @@ impl TreePanel {
         }
 
         let source = self.source.clone();
-        let searched = query.to_string();
         self.searching = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SEARCH_DELAY).await;
             let results = cx
@@ -327,7 +329,8 @@ impl TreePanel {
 
             update(&this, cx, |this, cx| {
                 this.searching = None;
-                this.used("search", &searched, cx);
+                // What the user searches for is not written down.
+                this.used("search", "", cx);
                 this.search_error =
                     results.as_ref().err().map(|error| error.message.clone());
                 let results = results.unwrap_or_else(|error| Listing {

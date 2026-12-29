@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use document::{Document, DocumentState};
 use domain::{
-    BackendError, Change, ContextPage, Diagnostic, Feature, FileEdit, FileEntry,
-    FileMatches, GitStatus, PageScope, Patch, Place, Profile, Project, ProjectId,
-    Run, RunId, SearchQuery, Severity, State, TaskInfo, Terminal, TerminalId,
-    Thread, ThreadDetail, ThreadId, ThreadStatus, Workflow, WorkflowId, Workspace,
+    BackendError, Change, ContextPage, Diagnostic, Feature, FileEdit, FileMatches,
+    GitStatus, PageScope, Patch, Place, Profile, Project, ProjectId, Run, RunId,
+    SearchId, SearchQuery, Severity, State, TaskInfo, Terminal, TerminalId, Thread,
+    ThreadDetail, ThreadId, ThreadStatus, Workflow, WorkflowId, Workspace,
     WorkspaceId, Worktree, WorktreeId, main_thread, place,
 };
 use gpui_kit::{Entity, Subscription, Task};
@@ -253,6 +253,65 @@ pub struct PanelSizes {
     pub thread_width: Option<f32>,
 }
 
+/// What was found in the contents of files. It comes by parts while the search runs.
+#[derive(Default)]
+pub struct TextSearch {
+    pub files: Vec<FileMatches>,
+    /// How many matches there are in `files`.
+    pub matches: usize,
+    pub state: SearchState,
+    /// `files` are of the query before this one. They stay in sight until the first ones of this
+    /// one come, or the list would blink with each letter.
+    pub is_old: bool,
+    /// Grows whenever `files` is another.
+    pub version: usize,
+    /// The folder and the number of the search that runs.
+    pub(crate) running: Option<(PathBuf, SearchId)>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum SearchState {
+    /// There is nothing to search for.
+    #[default]
+    Idle,
+    Running,
+    /// It was stopped before its end, as nobody saw it. It starts again with the panel.
+    Stopped,
+    Done {
+        /// There are more matches than those in `files`.
+        has_more: bool,
+    },
+    /// The regular expression is wrong, and why.
+    BadPattern(String),
+    Failed(BackendError),
+}
+
+impl TextSearch {
+    pub(crate) fn is_running(&self, id: SearchId) -> bool {
+        self.running.as_ref().is_some_and(|(_, it)| *it == id)
+    }
+
+    pub(crate) fn forget_files(&mut self) {
+        self.files.clear();
+        self.matches = 0;
+        self.is_old = false;
+        self.version += 1;
+    }
+
+    /// For the journal, without what was searched for.
+    fn summary(&self) -> String {
+        let state = match &self.state {
+            SearchState::BadPattern(_) => "bad pattern".to_string(),
+            state => format!("{state:?}"),
+        };
+        format!(
+            "{state}, {} matches in {} files",
+            self.matches,
+            self.files.len()
+        )
+    }
+}
+
 #[derive(Default)]
 pub struct Data {
     pub workspaces: Loadable<Vec<Workspace>>,
@@ -308,7 +367,7 @@ pub struct Data {
     /// `diagnostics()`.
     pub code_problems: Loadable<Vec<Diagnostic>>,
     pub search_query: SearchQuery,
-    pub search: Loadable<Vec<FileMatches>>,
+    pub search: TextSearch,
     pub terminals: Loadable<Vec<Terminal>>,
     pub terminal: Option<TerminalId>,
 
@@ -332,9 +391,14 @@ pub struct Data {
     pub question: Option<Question>,
     /// The line and the column the editor is to jump to once the file is loaded, from one.
     pub reveal: Option<(usize, usize)>,
-    /// What the palette searches for in the names of files, and what it found.
-    pub file_query: String,
-    pub found_files: Loadable<Vec<FileEntry>>,
+    /// How many characters from there it is to select.
+    pub(crate) reveal_length: usize,
+    /// What the palette searches for in the names of files, `None` while it does not, and the paths
+    /// that it found. Those of the last query stay until the next ones are known.
+    pub file_query: Option<String>,
+    pub found_files: Loadable<Vec<String>>,
+    /// The tabs in the order they were seen, the last one first. The closed ones too.
+    pub recent_tabs: Vec<EditorTab>,
 
     /// What the next run of a workflow will work over.
     pub run_project: Option<ProjectId>,
@@ -637,7 +701,7 @@ impl Data {
             "files_version": self.files_version,
             "terminal": self.terminal.as_ref().map(TerminalId::as_str),
             "committing": self.committing,
-            "search": self.search_query.text,
+            "search": self.search.summary(),
             "history": [self.back.len(), self.forward.len()],
             "run": self.run.as_ref().map(RunId::as_str),
             "run_project": self.run_project.as_ref().map(ProjectId::as_str),
@@ -653,7 +717,6 @@ impl Data {
                 "terminals": self.terminals.summary(),
                 "tasks": self.tasks.summary(),
                 "code_problems": self.code_problems.summary(),
-                "search": self.search.summary(),
                 "found_files": self.found_files.summary(),
                 "git": self.git.status(),
             },

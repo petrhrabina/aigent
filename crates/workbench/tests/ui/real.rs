@@ -662,6 +662,7 @@ async fn only_what_is_offered_is_shown_and_other_keys_do_nothing(
         [
             "Show Overview",
             "Show Explorer",
+            "Search in Files",
             "Show Changes",
             "Show Problems",
             "Toggle Sidebar",
@@ -669,6 +670,7 @@ async fn only_what_is_offered_is_shown_and_other_keys_do_nothing(
             "Add Workspace",
             "Rename Workspace",
             "Remove Workspace from the List",
+            "Go to File",
         ]
     );
 
@@ -677,7 +679,7 @@ async fn only_what_is_offered_is_shown_and_other_keys_do_nothing(
     for shown in ["branch", "problems", "browse-files", "workspace-switcher"] {
         assert_eq!(test.count(shown, cx), 1, "{shown}");
     }
-    for hidden in ["Search", "Pages", "Workflows", "Projects"] {
+    for hidden in ["Pages", "Workflows", "Projects"] {
         assert_eq!(test.count_label(hidden, cx), 0, "{hidden}");
     }
     let hidden = [
@@ -703,7 +705,6 @@ async fn only_what_is_offered_is_shown_and_other_keys_do_nothing(
         "cmd-n",
         "cmd-shift-n",
         "ctrl-shift-`",
-        "cmd-shift-f",
         "cmd-,",
     ] {
         test.press(key, cx);
@@ -711,15 +712,13 @@ async fn only_what_is_offered_is_shown_and_other_keys_do_nothing(
         assert_eq!(test.count("submit-form", cx), 0, "{key}");
     }
 
-    // Files are not found by name yet, so the key of the palette opens the commands. Without a
-    // prefix, and with one that is not offered, it lists what it can do.
-    test.press("cmd-p", cx);
+    // With a prefix that is not offered the palette lists what it can do.
+    test.press("cmd-shift-p", cx);
     test.write("show explorer", cx);
     test.press("enter", cx);
     assert_eq!(test.tree(cx), ["a.txt"]);
-    for query in ["", "a.txt", "@", "/", "#a"] {
+    for query in ["@", "/", "?"] {
         test.press("cmd-p", cx);
-        test.press("backspace", cx);
         test.write(query, cx);
         for mode in [">   Run a command", ":   Go to another workspace"] {
             assert_eq!(test.count_label(mode, cx), 1, "{query}: {mode}");
@@ -798,6 +797,86 @@ async fn only_an_expanded_folder_is_read(cx: &mut TestAppContext) {
     assert_eq!((test.tree(cx).len(), read()), (3, 1));
     test.click_label("src", cx);
     assert_eq!((test.tree(cx).len(), read()), (4, 2));
+    test.capture.expect_errors(&[]);
+}
+
+impl Test<LocalBackend> {
+    /// Waits for the end of the search and returns the files and the number of their matches.
+    async fn found(&self, cx: &mut TestAppContext) -> (Vec<String>, usize) {
+        self.wait_for(cx, |_, state| {
+            matches!(state.search.state, SearchState::Done { .. })
+        })
+        .await;
+        self.read(cx, |state| {
+            let files = state.search.files.iter().map(|it| it.path.clone());
+            (files.collect(), state.search.matches)
+        })
+    }
+}
+
+#[gpui_kit::test]
+async fn text_is_found_in_the_files_of_the_disk_and_in_unsaved_ones(
+    cx: &mut TestAppContext,
+) {
+    let disk = Disk::new();
+    let cwd = disk.folder("app", &["a.md", "src/b.rs", "target/c.rs"]);
+    write(&cwd, ".gitignore", "/target");
+    write(&cwd, "src/b.rs", "one\nčau žlutý kůň, žlutý\n");
+    write(&cwd, "target/c.rs", "žlutý");
+    commit_all(&cwd);
+    let test = open_real("real-search", &[&cwd], cx);
+    test.press("cmd-shift-f", cx);
+    test.write("ŽLUTÝ", cx);
+    test.wait_for_search(cx);
+    assert_eq!(test.found(cx).await, (vec!["src/b.rs".to_string()], 2));
+    test.expect_rest(cx);
+    test.click("search-line-0-0", cx);
+    assert_eq!(test.selected(cx), "žlutý");
+    let editor = test.shown_editor(cx);
+    let caret = cx.read(|cx| editor.read(cx).cursor_position());
+    assert_eq!((caret.line, caret.character), (1, 9));
+
+    // What was written and not saved is found, and what it took the place of is not.
+    test.write("modrý", cx);
+    test.press("cmd-shift-p", cx);
+    test.press("escape", cx);
+    test.act(cx, |state, cx| {
+        let text = "modrý kůň".to_string();
+        state.search_plain(text, cx);
+    });
+    assert_eq!(test.found(cx).await, (vec!["src/b.rs".to_string()], 1));
+    test.act(cx, |state, cx| state.search_plain("žlutý".into(), cx));
+    assert_eq!(test.found(cx).await.1, 1);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn a_new_file_is_found_by_its_name(cx: &mut TestAppContext) {
+    let disk = Disk::new();
+    let cwd = disk.folder("app", &["src/main.rs", "README.md"]);
+    let test = open_real("real-find-files", &[&cwd], cx);
+    let best = |state: &AppState| state.found_files.items().first().cloned();
+    test.press("cmd-p", cx);
+    test.write("mai", cx);
+    assert_eq!(test.read(cx, best).as_deref(), Some("src/main.rs"));
+    // While the palette is open, and also while it is closed.
+    write(&cwd, "mai.txt", "");
+    test.wait_for(cx, |_, state| best(state).as_deref() == Some("mai.txt"))
+        .await;
+    test.press("escape", cx);
+    let version = test.read(cx, |state| state.files_version);
+    write(&cwd, "docs/new.md", "1\n2\n3");
+    test.wait_for(cx, |_, state| state.files_version > version)
+        .await;
+    test.press("cmd-p", cx);
+    test.write("new:2", cx);
+    test.press("enter", cx);
+    let path = test.read(cx, |state| state.active_tab().unwrap().path.clone());
+    assert_eq!(path, "docs/new.md");
+
+    // The Explorer finds them too.
+    test.act(cx, |state, cx| state.open_panel(Panel::FileExplorer, cx));
+    assert_eq!(test.count_label("Search files", cx), 1);
     test.capture.expect_errors(&[]);
 }
 

@@ -248,9 +248,19 @@ impl FileView {
         {
             let from_zero = |number: usize| to_u32(number.saturating_sub(1));
             let position = Position::new(from_zero(line), from_zero(column));
+            let length =
+                self.state.update(cx, |state, _| state.take_reveal_length());
             editor.update(cx, |editor, cx| {
                 editor.unfold_at(position, cx);
                 editor.set_cursor_position(position, window, cx);
+                if length > 0 {
+                    let end = position.character.saturating_add(to_u32(length));
+                    let end = Position::new(position.line, end);
+                    let text = editor.text();
+                    let range = text.position_to_offset(&position)
+                        ..text.position_to_offset(&end);
+                    editor.set_selected_range(range, cx);
+                }
             });
         }
     }

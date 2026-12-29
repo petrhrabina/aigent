@@ -2,10 +2,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs, io,
     path::{Component, Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::Arc,
     thread,
     time::Duration,
 };
@@ -15,11 +12,7 @@ use buffer::{Buffer, CannotOpen, OutOfStep, Saved, disk, get_mod_time};
 use crossbeam_channel::Sender;
 use encoding::rope_text_pos::RopeTextPosition;
 use floem_editor_core::buffer::rope_text::RopeTextRef;
-use floem_rope::{RopeDelta, find::is_multiline_regex};
-use grep_matcher::{LineTerminator, Matcher};
-use grep_regex::RegexMatcherBuilder;
-use grep_searcher::{SearcherBuilder, sinks::UTF8};
-use indexmap::IndexMap;
+use floem_rope::RopeDelta;
 use lsp_types::{
     CancelParams, MessageType, NumberOrString, Position, Range, ShowMessageParams,
     TextDocumentItem, Url,
@@ -37,7 +30,7 @@ use rpc::{
     file_line::FileLine,
     proxy::{
         ProxyHandler, ProxyNotification, ProxyRequest, ProxyResponse,
-        ProxyRpcHandler, SearchMatch,
+        ProxyRpcHandler,
     },
     source_control::{DiffInfo, FileDiff},
     style::{LineStyle, SemanticStyles},
@@ -53,6 +46,7 @@ use crate::{
     git_patch::{self, line_changes, patch},
     git_write::{self, Refused},
     quiet_paths::when_quiet,
+    search::{self, Query, Searches},
     watcher::{FileWatcher, Notify, WatchToken},
 };
 
@@ -79,6 +73,7 @@ pub struct Dispatcher {
     last_diff: Arc<Mutex<DiffInfo>>,
     /// The way to the thread that changes the repository, once there was something for it.
     git_changes: Option<Sender<GitChange>>,
+    searches: Searches,
     window_id: usize,
     tab_id: usize,
 }
@@ -154,7 +149,9 @@ impl ProxyHandler for Dispatcher {
             } => {
                 self.catalog_rpc.signature_help(request_id, &path, position);
             }
+            StopSearch { search } => self.searches.stop(search),
             Shutdown {} => {
+                self.searches.stop_all();
                 self.catalog_rpc.shutdown();
                 for sender in self.terminals.values() {
                     sender.send(Msg::Shutdown);
@@ -482,46 +479,38 @@ impl ProxyHandler for Dispatcher {
                 self.respond_rpc(id, result);
             }
             GlobalSearch {
+                search,
                 pattern,
                 case_sensitive,
                 whole_word,
                 is_regex,
             } => {
-                static WORKER_ID: AtomicU64 = AtomicU64::new(0);
-                let our_id = WORKER_ID.fetch_add(1, Ordering::SeqCst) + 1;
-
-                let workspace = self.workspace.clone();
-                let buffers = self
+                let is_over = self.searches.start(search);
+                let query = Query {
+                    pattern,
+                    case_sensitive,
+                    whole_word,
+                    is_regex,
+                };
+                // What is written in the app and not saved yet is found too.
+                let open: HashMap<_, _> = self
                     .buffers
                     .iter()
-                    .map(|p| p.0)
-                    .cloned()
-                    .collect::<Vec<PathBuf>>();
-                let proxy_rpc = self.proxy_rpc.clone();
-
-                // Perform the search on another thread to avoid blocking the proxy thread
+                    .map(|(path, buffer)| (path.clone(), buffer.rope.clone()))
+                    .collect();
+                let workspace = self.workspace.clone();
+                let core_rpc = self.core_rpc.clone();
                 thread::spawn(move || {
-                    proxy_rpc.handle_response(
-                        id,
-                        search_in_path(
-                            our_id,
-                            &WORKER_ID,
-                            workspace
-                                .iter()
-                                .flat_map(|w| {
-                                    ignore::Walk::new(w).filter_map(walked)
-                                })
-                                .chain(buffers.iter().flat_map(|p| {
-                                    ignore::Walk::new(p).filter_map(walked)
-                                }))
-                                .map(|p| p.into_path()),
-                            &pattern,
-                            case_sensitive,
-                            whole_word,
-                            is_regex,
-                        ),
-                    );
+                    let folder = workspace.as_deref();
+                    search::run(&query, folder, &open, is_over, |files, end| {
+                        core_rpc.notification(CoreNotification::TextFound {
+                            search,
+                            files,
+                            end,
+                        });
+                    });
                 });
+                self.respond_rpc(id, Ok(ProxyResponse::Success {}));
             }
             CompletionResolve {
                 plugin_id,
@@ -854,49 +843,13 @@ impl ProxyHandler for Dispatcher {
                     },
                 );
             }
-            GetFiles { .. } => {
+            GetFiles {} => {
                 let workspace = self.workspace.clone();
                 let proxy_rpc = self.proxy_rpc.clone();
                 thread::spawn(move || {
-                    let result = if let Some(workspace) = workspace {
-                        let git_folder =
-                            ignore::overrides::OverrideBuilder::new(&workspace)
-                                .add("!.git/")
-                                .map(|git_folder| git_folder.build());
-
-                        let walker = match git_folder {
-                            Ok(Ok(git_folder)) => {
-                                ignore::WalkBuilder::new(&workspace)
-                                    .hidden(false)
-                                    .parents(false)
-                                    .require_git(false)
-                                    .overrides(git_folder)
-                                    .build()
-                            }
-                            Ok(Err(err)) | Err(err) => {
-                                tracing::warn!(
-                                    "the files of {workspace:?} are listed without \
-                                     its hidden ones: {err:#}"
-                                );
-                                ignore::WalkBuilder::new(&workspace)
-                                    .parents(false)
-                                    .require_git(false)
-                                    .build()
-                            }
-                        };
-
-                        let mut items = Vec::new();
-                        for path in walker.filter_map(walked) {
-                            if let Some(file_type) = path.file_type()
-                                && file_type.is_file()
-                            {
-                                items.push(path.into_path());
-                            }
-                        }
-                        Ok(ProxyResponse::GetFilesResponse { items })
-                    } else {
-                        Ok(ProxyResponse::GetFilesResponse { items: Vec::new() })
-                    };
+                    let items =
+                        workspace.iter().flat_map(|it| search::files(it)).collect();
+                    let result = Ok(ProxyResponse::GetFilesResponse { items });
                     proxy_rpc.handle_response(id, result);
                 });
             }
@@ -1412,6 +1365,7 @@ impl Dispatcher {
             file_watcher,
             last_diff: Default::default(),
             git_changes: None,
+            searches: Searches::default(),
             window_id: 1,
             tab_id: 1,
         }
@@ -2034,27 +1988,6 @@ fn report_git_changes(
     }
 }
 
-/// The entry of a walk through folders, or `None` with the error logged for one that could not
-/// be read. One that is gone, as an open file that was deleted, is no failure: DEBUG.
-fn walked(
-    entry: Result<ignore::DirEntry, ignore::Error>,
-) -> Option<ignore::DirEntry> {
-    match entry {
-        Ok(entry) => Some(entry),
-        Err(err) => {
-            let is_gone = err
-                .io_error()
-                .is_some_and(|err| err.kind() == io::ErrorKind::NotFound);
-            if is_gone {
-                tracing::debug!("a path is left out of the walk: {err:#}");
-            } else {
-                tracing::warn!("a path is left out of the walk: {err:#}");
-            }
-            None
-        }
-    }
-}
-
 /// Reads the file at `path`. `None` when there is none, also when it goes just before the read.
 fn read_if_there(path: &Path) -> std::io::Result<Option<disk::OnDisk>> {
     match disk::read(path) {
@@ -2064,126 +1997,13 @@ fn read_if_there(path: &Path) -> std::io::Result<Option<disk::OnDisk>> {
     }
 }
 
-fn search_in_path(
-    id: u64,
-    current_id: &AtomicU64,
-    paths: impl Iterator<Item = PathBuf>,
-    pattern: &str,
-    case_sensitive: bool,
-    whole_word: bool,
-    is_regex: bool,
-) -> Result<ProxyResponse, RpcError> {
-    let mut matches = IndexMap::new();
-    let build = |without_break: bool| {
-        let mut matcher = RegexMatcherBuilder::new();
-        matcher.case_insensitive(!case_sensitive).word(whole_word);
-        if without_break {
-            matcher.crlf(true).multi_line(true);
-        }
-        if is_regex {
-            matcher.build(pattern)
-        } else {
-            matcher.build_literals(&[&regex::escape(pattern)])
-        }
-    };
-    let names_a_break = is_regex && is_multiline_regex(pattern);
-    let matcher = match names_a_break {
-        true => build(false),
-        // Refused for a pattern that has a break in another way.
-        false => build(true).or_else(|_| build(false)),
-    };
-    let matcher = matcher.map_err(|err| RpcError {
-        code: 0,
-        message: format!("can't build matcher: {err}"),
-    })?;
-    let mut searcher = SearcherBuilder::new()
-        .line_terminator(match names_a_break {
-            true => LineTerminator::default(),
-            false => LineTerminator::crlf(),
-        })
-        .build();
-
-    for path in paths {
-        if current_id.load(Ordering::SeqCst) != id {
-            return Err(RpcError {
-                code: 0,
-                message: "expired search job".to_string(),
-            });
-        }
-
-        if path.is_file() {
-            let mut line_matches = Vec::new();
-            if let Err(err) = searcher.search_path(
-                &matcher,
-                path.clone(),
-                UTF8(|lnum, line| {
-                    if current_id.load(Ordering::SeqCst) != id {
-                        return Ok(false);
-                    }
-
-                    let content = line.strip_suffix('\n').unwrap_or(line);
-                    let content = match names_a_break {
-                        true => content,
-                        false => content.strip_suffix('\r').unwrap_or(content),
-                    };
-                    let Some(found) = matcher.find(content.as_bytes())? else {
-                        return Ok(true);
-                    };
-                    // A regex can go by bytes.
-                    let is_edge = |at: &usize| line.is_char_boundary(*at);
-                    let start = (0..=found.start()).rev().find(is_edge);
-                    let end = (found.end()..=line.len()).find(is_edge);
-                    let mut mymatch = start.unwrap_or(0)..end.unwrap_or(line.len());
-                    let line = if line.len() > 200 {
-                        // Shorten the line to avoid sending over absurdly long-lines
-                        // (such as in minified javascript)
-                        let left_keep = line[..mymatch.start]
-                            .chars()
-                            .rev()
-                            .take(100)
-                            .map(|c| c.len_utf8())
-                            .sum::<usize>();
-                        let right_keep = line[mymatch.end..]
-                            .chars()
-                            .take(100)
-                            .map(|c| c.len_utf8())
-                            .sum::<usize>();
-                        let display_range =
-                            mymatch.start - left_keep..mymatch.end + right_keep;
-                        let shown = line[display_range].to_string();
-                        mymatch = left_keep..left_keep + mymatch.len();
-                        shown
-                    } else {
-                        line.to_string()
-                    };
-                    line_matches.push(SearchMatch {
-                        line: lnum as usize,
-                        start: mymatch.start,
-                        end: mymatch.end,
-                        line_content: line,
-                    });
-                    Ok(true)
-                }),
-            ) {
-                {
-                    tracing::warn!("{path:?} could not be searched: {err:#}");
-                }
-            }
-            if !line_matches.is_empty() {
-                matches.insert(path.clone(), line_matches);
-            }
-        }
-    }
-
-    Ok(ProxyResponse::GlobalSearchResponse { matches })
-}
-
 #[cfg(test)]
 mod logged_tests;
 
 #[cfg(test)]
 mod tests {
     use std::{
+        collections::HashMap,
         fs,
         path::{Path, PathBuf},
         sync::{Arc, mpsc},
@@ -2990,163 +2810,69 @@ mod tests {
         assert!(heard.recv_timeout(Duration::from_secs(10)).is_ok());
     }
 
-    /// Each line on which `pattern` is found, with where and what is shown of it.
-    fn found_in(
-        text: &str,
-        pattern: &str,
-        whole_word: bool,
-        is_regex: bool,
-    ) -> Vec<(usize, String)> {
-        let folder = tempfile::tempdir().unwrap();
-        let file = folder.path().join("a.txt");
-        fs::write(&file, text).unwrap();
-        let answer = super::search_in_path(
-            1,
-            &std::sync::atomic::AtomicU64::new(1),
-            [file.clone()].into_iter(),
-            pattern,
-            true,
-            whole_word,
-            is_regex,
-        );
-        let Ok(rpc::proxy::ProxyResponse::GlobalSearchResponse { matches }) = answer
-        else {
-            panic!("{pattern:?}: no answer");
-        };
-        let lines: Vec<&str> = text.split_inclusive('\n').collect();
-        let found = matches.into_iter().flat_map(|(_, found)| found);
-        found
-            .map(|found| {
-                let line = lines[found.line - 1];
-                (found.line, line[found.start..found.end].to_string())
-            })
-            .collect()
+    /// A proxy over the folder, and what it tells the app.
+    fn proxy_of(folder: &Path) -> (ProxyRpcHandler, CoreRpcHandler) {
+        let (proxy_rpc, core_rpc) = (ProxyRpcHandler::new(), CoreRpcHandler::new());
+        let mut dispatcher = Dispatcher::new(core_rpc.clone(), proxy_rpc.clone());
+        dispatcher.workspace = Some(folder.to_path_buf());
+        let rpc = proxy_rpc.clone();
+        thread::spawn(move || rpc.mainloop(&mut dispatcher));
+        (proxy_rpc, core_rpc)
     }
 
-    #[test]
-    fn a_match_in_a_long_line_is_told_of_by_its_place_in_what_is_shown() {
-        let folder = tempfile::tempdir().unwrap();
-        let file = folder.path().join("a.txt");
-        let (before, after) = ("\u{4e2d}a".repeat(200), " \u{f6}".repeat(200));
-        for text in [
-            format!("{before}needle{after}"),
-            format!("needle{after}"),
-            format!("{before}needle"),
-            "\u{f6} needle".to_string(),
-        ] {
-            fs::write(&file, &text).unwrap();
-            let answer = super::search_in_path(
-                1,
-                &std::sync::atomic::AtomicU64::new(1),
-                [file.clone()].into_iter(),
-                "needle",
-                true,
-                false,
-                false,
-            );
-            let Ok(rpc::proxy::ProxyResponse::GlobalSearchResponse { matches }) =
-                answer
-            else {
-                panic!("no answer");
-            };
-            let found = &matches[&file][0];
-            assert_eq!(
-                found.line_content.get(found.start..found.end),
-                Some("needle"),
-                "{found:?}"
-            );
+    fn search(search: u64, pattern: &str) -> ProxyRequest {
+        ProxyRequest::GlobalSearch {
+            search,
+            pattern: pattern.to_string(),
+            case_sensitive: true,
+            whole_word: false,
+            is_regex: false,
         }
     }
 
-    #[test]
-    fn a_search_of_the_files_ends_with_any_pattern() {
-        let long = format!("{}é{}", "中".repeat(90), "文".repeat(90));
-        let text = format!("a café b\ncafés\nx中文\n\nfoo\n{long}\nend");
-        for whole in [false, true] {
-            for pattern in [
-                "x*",
-                "a|",
-                "|a",
-                "foo$",
-                "^",
-                "$",
-                "^$",
-                "é$",
-                "[^a]",
-                "\\b",
-                "\\s",
-                "é",
-                "\\W",
-                "(?m)$",
-                "中*",
-                "\\n",
-                "(?s).",
-                "(?-u:.)",
-                "(?-u:\\xc3)",
-            ] {
-                found_in(&text, pattern, whole, true);
+    /// What is found, up to the end of one of the searches: its number, and how many files each
+    /// search has told of.
+    fn first_end(core: &CoreRpcHandler) -> (u64, HashMap<u64, usize>) {
+        let mut found = HashMap::new();
+        loop {
+            let told = core.rx().recv_timeout(Duration::from_secs(20)).unwrap();
+            if let CoreRpc::Notification(told) = told
+                && let CoreNotification::TextFound { search, files, end } = *told
+            {
+                *found.entry(search).or_default() += files.len();
+                if end.is_some() {
+                    return (search, found);
+                }
             }
         }
-        let found =
-            |pattern, whole, is_regex| found_in(&text, pattern, whole, is_regex);
-        assert_eq!(found("café", true, false), [(1, "café".to_string())]);
-        assert_eq!(found("foo$", false, true), [(5, "foo".to_string())]);
-        assert_eq!(found("é", false, false).len(), 3);
     }
 
     #[test]
-    fn a_line_of_a_file_is_searched_without_its_break() {
-        for text in ["foo\na foo\n", "foo\r\na foo\r\n"] {
-            let found = |pattern| found_in(text, pattern, false, true);
-            let both = [1, 2].map(|line| (line, "foo".to_string()));
-            assert_eq!(found("foo$"), both, "{text:?}");
-            assert_eq!(found("\\s"), [(2, " ".to_string())], "{text:?}");
-            assert_eq!(found("[^ao]$"), [], "{text:?}");
-        }
-    }
-
-    #[test]
-    fn a_search_of_the_files_finds_what_each_line_alone_has() {
-        let lines = ["", "foo", "a foo;", "\tb ", " ", "café {", "}", "foo"];
-        for (end, last) in [("\n", ""), ("\n", "\n"), ("\r\n", ""), ("\r\n", "\r\n")]
-        {
-            let text = lines.join(end) + last;
-            for pattern in [
-                "foo",
-                "foo$",
-                "^foo",
-                "^foo$",
-                "^$",
-                "^",
-                "$",
-                "x*",
-                ";$",
-                "\\s",
-                "\\s$",
-                "^\\s*$",
-                "\\s+",
-                "\\S$",
-                "[^a]$",
-                "[^o]",
-                "\\W$",
-                "\\{\\s*$",
-                ".",
-                "(?s).$",
-                "\\bfoo\\b",
-                "\\Bo",
-                "\\x{e9}",
-                "o|$",
-            ] {
-                let regex = regex::Regex::new(pattern).unwrap();
-                let expected: Vec<_> = (1..)
-                    .zip(lines)
-                    .filter_map(|(n, line)| {
-                        Some((n, regex.find(line)?.as_str().to_string()))
-                    })
-                    .collect();
-                let found = found_in(&text, pattern, false, true);
-                assert_eq!(found, expected, "{pattern:?} in {text:?}");
+    fn a_search_ends_only_the_older_one_in_its_folder() {
+        let folders = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        for folder in &folders {
+            for name in 0..500 {
+                fs::write(folder.path().join(format!("{name}.txt")), "one").unwrap();
             }
         }
+        let (first, told_first) = proxy_of(folders[0].path());
+        let (second, told_second) = proxy_of(folders[1].path());
+        answer(&first, search(1, "one")).unwrap().unwrap();
+        answer(&second, search(2, "one")).unwrap().unwrap();
+        // The other folder does not know of the newer one.
+        assert_eq!(first_end(&told_first), (1, HashMap::from([(1, 500)])));
+        assert_eq!(first_end(&told_second), (2, HashMap::from([(2, 500)])));
+
+        // The messages go through one queue, so the older one cannot be at its end yet.
+        first.request_async(search(3, "one"), |_| {});
+        first.request_async(search(4, "one"), |_| {});
+        let (ended, found) = first_end(&told_first);
+        assert_eq!((ended, found[&4]), (4, 500));
+        // A stop ends its own, and one that comes late does no harm.
+        first.request_async(search(5, "one"), |_| {});
+        first.notification(ProxyNotification::StopSearch { search: 5 });
+        first.request_async(search(6, "one"), |_| {});
+        first.notification(ProxyNotification::StopSearch { search: 5 });
+        assert_eq!(first_end(&told_first).0, 6);
     }
 }
