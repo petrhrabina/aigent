@@ -52,6 +52,11 @@ impl Directory {
         Ok(made(home()?)?.join("settings.toml"))
     }
 
+    /// The database, a file that may not be there. Its folder is.
+    pub fn database_path() -> io::Result<PathBuf> {
+        Ok(made(home()?)?.join("aigent.db"))
+    }
+
     /// The log of each run, `run-<time>.jsonl`, and `problems.jsonl` of all runs.
     pub fn logs_directory() -> io::Result<PathBuf> {
         made(home()?.join("logs"))
@@ -145,6 +150,7 @@ mod tests {
             Directory::settings_path().unwrap(),
             home.join("settings.toml")
         );
+        assert_eq!(Directory::database_path().unwrap(), home.join("aigent.db"));
         for (name, dir) in [
             ("logs", Directory::logs_directory()),
             ("plugins", Directory::plugins_directory()),

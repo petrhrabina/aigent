@@ -30,6 +30,7 @@ of one part then rebuilds that part and what is above it, not the whole applicat
 | `domain` | 1 foundation | The model of the window: workspaces, projects, worktrees, threads, workflows, code. Its rules and the trait `Backend`, behind which all data are. No GPUI. | none |
 | `diagnostics` | 1 foundation | The log of a run and the journal of problems, and the binary `errors`, which prints it. No GPUI. | `paths` |
 | `mock_backend` | 1 foundation | `Backend` over a made-up world in memory: for the tests of the window, and for `task run` until there is a real backend. The files of its workspaces are in `data/`. | `domain` |
+| `store` | 1 foundation | What arises in the application, in one SQLite database: the workspaces and the state of the window. One thread writes, reads do not wait for it. No GPUI. | `domain` |
 | `math` | 1 foundation | A formula as SVG. | none |
 | `mermaid` | 1 foundation | A diagram as SVG. | none |
 | `app_state` | 2 base UI | The state of the window, all its actions and the calls of the backend. | `diagnostics`, `domain` |
