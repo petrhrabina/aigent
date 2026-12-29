@@ -1,5 +1,6 @@
 # yaml-language-server: $schema=https://taskfile.dev/schema.json
-# Základní kontroly. Bez názvu běží všechny: task checks. Jedna samostatně: task checks:lint
+# Kontroly ve třech úrovních: task checks, task checks:build, task checks:release. Popis je v docs/testing.md.
+# Jedna samostatně: task checks:lint
 
 version: '3'
 
@@ -12,6 +13,35 @@ tasks:
     cmds:
       - task: fix
       - task: verify
+
+  build:
+    desc: 'Úroveň 2, před odevzdáním: vše z úrovně 1 a všechny testy, které nic nestojí'
+    summary: |
+      Pouští se, když je implementace hotová. Teprve když projde, je práce hotová.
+      Trvá asi čtvrt hodiny, po velké změně i přes půl hodiny: test:mutants roste s počtem změněných řádků.
+      Nic nevyskočí na obrazovku.
+      Potřebuje složku Builders: task checks:build BUILDERS=/cesta/k/builders
+    cmds:
+      - task: default
+      - task: audit
+      - task: :test:doc
+      - task: :test:property
+      - task: :test:ui
+      - task: :test:visual
+      - task: :test:integration
+      - task: :test:mutants
+
+  release:
+    desc: 'Úroveň 3, před vydáním: skutečná okna, placené testy se skutečným Claudem a nejpomalejší kontroly'
+    summary: |
+      Pouští ji člověk, ne agent. Na test:system a test:e2e se nejdřív zeptá: první otevírá okna,
+      druhá čerpá kvótu Clauda.
+      Předpokládá, že úroveň 2 prošla.
+    cmds:
+      - task: :test:miri
+      - task: :test:coverage
+      - task: :test:system
+      - task: :test:e2e
 
   fix:
     desc: 'Opravy z úrovně 1: zformátuje, opraví, co clippy umí, a zkrátí seznam starých nálezů'

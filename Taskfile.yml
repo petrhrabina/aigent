@@ -3,7 +3,6 @@
 version: '3'
 
 includes:
-  verify: ./taskfiles/verify.yml
   test: ./taskfiles/test.yml
   crates: ./taskfiles/crates.yml
   mac: ./taskfiles/mac.yml

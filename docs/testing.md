@@ -5,8 +5,8 @@ Kontroly mají tři úrovně. Každá je jeden příkaz a skládá se z úloh, k
 | Úroveň | Příkaz | Kdy | Kdo ji pouští |
 | --- | --- | --- | --- |
 | 1 | `task checks` | průběžně při práci | kdokoli, git hook před každým commitem |
-| 2 | `task verify:full` | implementace je hotová | agent, než řekne, že má hotovo |
-| 3 | `task verify:release` | před vydáním | člověk, agent jen na jeho výslovný pokyn |
+| 2 | `task checks:build` | implementace je hotová | agent, než řekne, že má hotovo |
+| 3 | `task checks:release` | před vydáním | člověk, agent jen na jeho výslovný pokyn |
 
 Chybějící nástroje doinstaluje `task repo:setup:tools`.
 
