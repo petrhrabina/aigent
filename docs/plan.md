@@ -557,6 +557,23 @@ jen ke čtení.
 - test: po ustálení a posunu času se okno nepřekreslí (klid),
 - testy okna z PoC procházejí nad `mock_backend`.
 
+**Stav: hotovo 29. 12. 2026.** Větve `rewrite/poc-crates`, `rewrite/store`, `rewrite/backend-proxy`
+a `rewrite/workspaces`. Rozhodnutí jsou v [decisions.md](decisions.md), část „Přepis na gpui-kit“.
+
+- **Ověřeno testem (505 testů):** workspace přežije nový start a jeho strom odpovídá disku, soubor
+  jde přečíst, změna na disku se v okně ukáže, klid okna nad mockem i nad skutečným backendem,
+  uložení a obnova okna, rozbitá i novější databáze, vadný profil shellu, všechny testy okna z PoC.
+- **P9 vyšel:** volání backendu čeká samo, na události ze skutečných vláken čeká `wait_for`.
+- **Jen ručně:** spuštění skutečné binárky nad dočasnou složkou, okno s chybou startu, výpis
+  složky s 297 tisíci položkami.
+- **Neověřeno:** oznámení o pádu na obrazovce, systémový výběr složky klikaný člověkem, druhý
+  monitor a celá obrazovka, spuštění `Aigent.app` z Finderu.
+- **Jinak, než plán čekal:** kit potřebuje tree-sitter 0.27, proto zvýraznění z `language` zmizelo
+  už teď. Volání proxy čeká na odpověď a nevrací `Task`. Postranní panel má pevnou šířku.
+  `cmd-p` do fáze 8 otevírá příkazy. Pluginy jsou vypnuté, zapne je fáze 2.
+- **Pro další fáze:** kdo spouští program (fáze 3, 6, 9), musí počkat na prostředí přihlašovacího
+  shellu, `app::environment` na to zatím nemá signál.
+
 ### Fáze 2: editor
 
 **Cíl:** soubor jde otevřít, upravit a uložit a nic se při tom neztratí.
@@ -1016,6 +1033,15 @@ pořadí) a sloučí to s prvním balíčkem fáze. Návrh pro fázi 1:
 | `rewrite/store` | krok 2: crate `store` | souběžně s další |
 | `rewrite/backend-proxy` | kroky 3 až 5: proud událostí v `Backend`, obal nad proxy, pokus P9 | souběžně s předchozí |
 | `rewrite/workspaces` | kroky 6 až 10: workspaces v aplikaci, Explorer, start, uložení okna | poslední |
+
+Fáze 2:
+
+| Větev | Rozsah | Kdy |
+|---|---|---|
+| `rewrite/document-sync` | kroky 1 a 2: studium Zedu, pokus P1, jádro synchronizace editoru s proxy | první, sama |
+| `rewrite/document` | kroky 3 až 6: stav dokumentu, uložení, změna na disku, kontrola kopie | souběžně s další |
+| `rewrite/languages` | kroky 8 a 9: jazyky do kitu (P3), velké soubory (P8), stahování gramatik z tagu | souběžně s předchozí |
+| `rewrite/editor-tabs` | kroky 7 a 10: záložky, `cmd-s`, dotaz při zavření, hledání v souboru | poslední |
 
 ### 9.6 Zadání pro agenta
 
