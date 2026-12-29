@@ -758,14 +758,14 @@ editor šablon v aplikaci.
 
 **Kroky**
 
-1. **P6:** `TerminalElement` nad `terminal::RawTerminal`: `prepaint` projde mřížku jednou, sloučí
+1. (*hotovo, kroky 1 až 7, krok 6 i pro soubory přes `includes`*) **P6:** `TerminalElement` nad `terminal::RawTerminal`: `prepaint` projde mřížku jednou, sloučí
    pozadí a vysází běhy stejného stylu, `paint` je přehraje. Změř rychlý výpis.
 2. PTY přes proxy kořene (`NewTerminal`, `TerminalWrite`, `TerminalResize`, `TerminalClose`).
    Žádost o překreslení jde úlohou GPUI. Skrytý terminál se nepřekresluje.
 3. Tabulky kláves z `terminal_view/src/data.rs` (tag `floem-final`) převedené na `Keystroke`:
    skoky a mazání po slovech a řádcích.
 4. Spodní panel jako `DockArea`: záložky, tažení, rozdělení vodorovně i svisle, příkazy
-   a klávesy pro rozdělení. Rozložení se ukládá do `ui_state`.
+   a klávesy pro rozdělení. Rozložení se ukládá do `ui_state` jako část `Layout`.
 5. Výběr myší, kopírování, vložení, posun historie.
 6. Úloha z Taskfile se pustí jako příkaz v nové záložce.
 7. Omezená fronta výstupu, aby rychlý výpis nezaplnil paměť.

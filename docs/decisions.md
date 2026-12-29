@@ -290,3 +290,17 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
 - **Tři agenti ve worktree, ale jen jeden překlad naráz** (rozhodl uživatel 29. 12. 2026, nahrazuje jednoho agenta v hlavní složce). Psaní kódu je největší položka a souběhem se zkrátí, překlady se o jádra neperou díky zámku `lockf` v `one-build.sh`. Zavrženo: agenti bez překladu, chyby by se našly až při spojení. Cena: víc konfliktů při slučování a místo na disku.
 - **Agent pouští jen testy svého balíčku, všechny běží při sloučení** (rozhodl uživatel 29. 12. 2026).
 - **Fáze pro denní práci jdou první:** 4, 6, 8 a 9, potom 7, 5, 10 a 11 (rozhodl uživatel 29. 12. 2026).
+- **P6 vyšel: terminál se kreslí po bězích stejného stylu.** Celé okno s terminálem 211 × 53, bez grafické karty, `terminal` a `terminal_view` optimalizované, zbytek našeho kódu ne (v závorce celý `fastdev`): snímek s textem 1,7 ms (4,5), s barvami 1,6 ms (4,1), mimo ASCII 2,3 ms (5,3), každá buňka v jiné barvě 10 ms (30). Emulátor čte 140 až 245 MB/s (24 až 51). Kreslí se přes `canvas` z GPUI, vlastní typ `Element` nebyl potřeba, a z `bezel-terminal` nic.
+- **`alacritty_terminal` je 0.26 z crates.io** místo připnutého commitu z gitu.
+- **Emulátor žije v entitě `terminal::Terminal`, kterou drží `AppState`.** Výstup čte úloha na pozadí a okno dostane nejvýš jednu nevyřízenou zprávu, že je co kreslit. Skrytý terminál výstup bere, ale nic nekreslí. `Backend` seznam terminálů nevede, vrátí jen proces a jeho výstup.
+- **Rychlý výstup brzdí potvrzování:** okno hlásí, kolik bajtů zpracovalo, a proxy přestane číst, když je napřed o 512 kB. Program pak čeká v zápisu a `ctrl-c` projde hned. Zamítnuto: omezená fronta mezi vlákny, zastavila by i zápis do shellu a ostatní zprávy proxy.
+- **Se zavřeným terminálem skončí všechno, co v něm běží**, i na pozadí a po `nohup`: nejdřív `SIGHUP`, po 120 ms `SIGKILL`. Víc času konec aplikace nedá, GPUI čeká 200 ms. Co má přežít, patří do `tmux`.
+- **Před zavřením se okno ptá jen na program v popředí** a na běžící úlohu. Procesy na pozadí by hlásily i pomocníky z profilu shellu. Přepnutí workspace terminály nechá běžet.
+- **Shell, do kterého uživatel psal, se po svém konci zavře.** Úloha, shell ukončený signálem a shell, který skončil sám, zůstanou i s výstupem a kódem. Po posledním terminálu se panel schová.
+- **Po restartu se vrátí rozložení s novými shelly ve složkách, kde shelly naposledy byly**, ne kde začaly. Úlohy se nevrací, samy by se pustit neměly. Shell se spustí, až když je poprvé vidět, protože do té doby nezná velikost.
+- **Zavírání záložky má vlastní tlačítko v jejím názvu.** Křížek z `DockArea` zavře bez otázky.
+- **Klávesy v terminálu:** `cmd-t` nová záložka, `cmd-d` a `cmd-shift-d` rozdělení, `cmd-w` zavřít, `cmd-shift-[` a `]` nebo `ctrl-tab` další terminál. `tab`, `ctrl-g`, `ctrl--`, `f7` a `alt-f5` tam patří programu, ne oknu.
+- **Option píše znak klávesnice** (`@` a `{` na české), meta je jen tam, kde klávesa žádný nemá. Skoky a mazání po slovech tím netrpí. Zamítnuto: option vždy jako meta, na české klávesnici by nešly psát závorky.
+- **Kurzor nebliká**, v klidu se okno nekreslí. Programy nesmí číst ani měnit schránku.
+- **Úlohy vypíše program `task --list --json`**, takže jsou v seznamu i ty z `includes`. Když chybí, okno to jednou řekne. Zamítnuto: vlastní čtení YAML.
+- **`LocalBackend` nabízí terminály a úlohy jen s `with_shell`**, testy tak nikdy nespustí shell uživatele ani nesáhnou na jeho historii.

@@ -20,7 +20,7 @@ of one part then rebuilds that part and what is above it, not the whole applicat
 | `encoding` | 0 backend | Places in a text between UTF-8 and the UTF-16 of language servers. | none |
 | `rpc` | 0 backend | The messages between the app, the proxy and the plugins. | none |
 | `buffer` | 0 backend | An open file on the side of the proxy: its text, a safe save, what is on disk. | `rpc` |
-| `pty` | 0 backend | The process of a terminal. | `rpc` |
+| `pty` | 0 backend | The processes of the terminals: the thread that reads and writes each, how far the output may be ahead of its reader, the end of all that runs in one, and what the system says of them. | `rpc` |
 | `plugin_host` | 0 backend | Plugins, the language servers and debug adapters they start. | `buffer`, `encoding`, `http_client`, `meta`, `paths`, `rpc` |
 | `proxy` | 0 backend | The backend of a folder, on a thread of its own: files, git, search, plugins, terminals. | `buffer`, `encoding`, `paths`, `plugin_host`, `pty`, `rpc` |
 | `claude-agent` | 0 backend | Claude Code: conversations, steps with a typed output, tools of the application. In `sidecar/crate`, with a program in TypeScript inside. | none |
@@ -32,14 +32,14 @@ of one part then rebuilds that part and what is above it, not the whole applicat
 | `diagnostics` | 1 foundation | The log of a run and the journal of problems, and the binary `errors`, which prints it. No GPUI. | `paths` |
 | `mock_backend` | 1 foundation | `Backend` over a made-up world in memory: for the tests of the window and for `task preview`, never for the application. The files of its workspaces are in `data/`. | `domain`, `language` |
 | `store` | 1 foundation | What arises in the application, in one SQLite database: the workspaces, what is known of threads (unread, drafts, options, queues) and the state of the window. One thread writes, reads do not wait for it. No GPUI. | `domain` |
-| `backend` | 1 foundation | `Backend` over real data: the workspaces and the state of the window from `store`, and one proxy for each folder that is used, its answers, and its notifications as events of `domain`. For now files with their saves, git with the patches, commits and changes thrown away, the copies of open documents that the language servers see, and threads: conversations of Claude Code, listed and read from its files, and the one `Claude` with a session for each open thread. `TranscriptReader` makes the items of a conversation from the messages of Claude. The grammars for colours, when it is given them. | `claude-agent`, `domain`, `grammars`, `language`, `proxy`, `rpc`, `store` |
+| `backend` | 1 foundation | `Backend` over real data: the workspaces and the state of the window from `store`, and one proxy for each folder that is used, its answers, and its notifications as events of `domain`. For now files with their saves, git with the patches, commits and changes thrown away, the copies of open documents that the language servers see, terminals and the tasks of a Taskfile, when it is given a shell, and threads: conversations of Claude Code, listed and read from its files, and the one `Claude` with a session for each open thread. `TranscriptReader` makes the items of a conversation from the messages of Claude. The grammars for colours, when it is given them. | `claude-agent`, `domain`, `grammars`, `language`, `proxy`, `pty`, `rpc`, `store` |
 | `math` | 1 foundation | A formula as SVG. | none |
 | `mermaid` | 1 foundation | A diagram as SVG. | none |
 | `document` | 2 base UI | An open file: the editor of the kit with its text, the copy of the text in the backend told of each change, the save and the changes of the file by other programs, the diagnostics of the servers moved with the text, the marks of lines that the last commit does not have, the language with its rules and grammar given to the kit, and the limits of large files. | `domain`, `encoding`, `language` |
-| `app_state` | 2 base UI | The state of the window, all its actions, the calls of the backend, the open files, the question before unsaved ones are closed or a working Claude ends, the diffs with staging and the commit, the threads with their drafts, the grammars that files need, and the layout that comes back after a restart. | `diagnostics`, `document`, `domain`, `language` |
+| `terminal` | 2 base UI | An open terminal: its screen by `alacritty_terminal`, the program in it, the output taken over in the background, and how it ended. | `domain` |
+| `app_state` | 2 base UI | The state of the window, all its actions, the calls of the backend, the open files, the question before unsaved ones are closed or a working Claude or a program in a terminal ends, the diffs with staging and the commit, the threads with their drafts, the terminals of all workspaces, the grammars that files need, and the layout that comes back after a restart. | `diagnostics`, `document`, `domain`, `language`, `terminal` |
 | `ui` | 2 base UI | What the pages share: numbers, states, errors, forms, tools, the theme. | `app_state`, `domain` |
 | `settings` | 2 base UI | `LapceConfig`: the default settings, the user's file over them, saving a change, the watcher of the file. No themes and no icons, those are of gpui-kit. | `app_types`, `paths`, `rpc` |
-| `terminal` | 3 domain | A terminal's screen (`RawTerminal`) and the events that update it. | `rpc` |
 | `sidebar` | 3 domain | The left panel: the workspace, its projects, worktrees and runs, the tools (Explorer, Search, Changes, Pages, Workflows). | `app_state`, `domain`, `project_view`, `ui` |
 | `overview` | 3 domain | The page of a workspace. | `app_state`, `domain`, `ui` |
 | `project_view` | 3 domain | The page of a project. | `app_state`, `domain`, `ui` |
@@ -48,15 +48,15 @@ of one part then rebuilds that part and what is above it, not the whole applicat
 | `thread_view` | 3 domain | The conversation with Claude: the list of its items, tools and their output, diagrams and formulas in Markdown, what Claude asks about, the queue, the composer with the options of Claude. | `app_state`, `domain`, `math`, `mermaid`, `ui` |
 | `file_view` | 3 domain | The editor of a file, and above it what is wrong between the text and the disk, or that the file is too large. | `app_state`, `document`, `language`, `ui` |
 | `diff_view` | 3 domain | The changes of a file, or of all of them, against the last commit. The diff follows the file and keeps its place. | `app_state`, `document`, `domain`, `language`, `ui` |
-| `terminal_view` | 3 domain | A terminal in the bottom panel, a sample until phase 6. | `app_state`, `domain`, `ui` |
-| `workbench` | 4 shell | The window: its bars, panels and tabs put together, actions, keys, the palette. | the crates of layer 3 but `terminal`, `app_state`, `document`, `domain`, `language`, `ui` |
+| `terminal_view` | 3 domain | The terminals in the bottom panel: tabs and splits by the dock of the kit, the drawing of a screen, keys, the mouse. | `app_state`, `domain`, `terminal`, `ui` |
+| `workbench` | 4 shell | The window: its bars, panels and tabs put together, actions, keys, the palette. | the crates of layer 3, `app_state`, `document`, `domain`, `language`, `ui` |
 | `app` | 5 app | The start of the application and the binary `aigent`: the log, the database, the environment of the login shell for which Claude waits, a notice of a panic, the window of a failed start, and the question before the system ends the application. | `app_state`, `backend`, `diagnostics`, `domain`, `grammars`, `meta`, `paths`, `store`, `ui`, `workbench` |
 
 `floem_rope` and `floem-editor-core` are plain data types from the repository of Floem, the rope and
 its lines. They need nothing of the UI framework: `cargo tree --workspace -i floem` finds nothing.
 
-`terminal` is the screen of a terminal by `alacritty_terminal`, `terminal_view` draws one in the window.
-They join in phase 6, now they do not know about each other.
+`terminal` is the state of a terminal and `terminal_view` draws it in the window. The state goes on
+while its tab is hidden or another workspace is shown, as `app_state` holds it and not the view.
 
 `claude-agent` was a project of its own and keeps a few habits: its name has a dash, its lints are
 stricter (`missing_docs`, `clippy::pedantic`, a warning fails `task sidecar:checks:clippy`), its
