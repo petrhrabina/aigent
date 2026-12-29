@@ -5,7 +5,7 @@
 - Výchozí nastavení, klávesy a témata jsou v `defaults/`.
 - Příkazy vypíše `task`, aplikaci spustí `task run`. `Taskfile.yml` má jen úlohy aplikace a sdílené proměnné, ostatní úlohy jsou podle tématu v `taskfiles/`.
 - Uživatel vidí jméno Aigent. V kódu zůstává Lapce: crate `lapce`, typy `Lapce…`, proměnné `LAPCE_*`, klíče barev `lapce.*`, složka `.lapce` v projektu a rozhraní pluginů.
-- Aigent je aplikace jen pro macOS. Na Linuxu se překládá kvůli levnějším testům v CI a chová se tam stejně jako na macOS (klávesy, popisky, okna). Větev podle systému smí být jen tam, kde bez ní nejde překlad nebo test. Hlídá to `task checks:lint:structure`.
+- Aigent je aplikace jen pro macOS. Větev podle systému smí být jen tam, kde bez ní nejde překlad nebo test. Hlídá to `task checks:lint:structure`.
 - Kód a komentáře piš anglicky.
 - Chyby za běhu jsou v deníku JSONL se stavem oken a posledními akcemi, vypíše je `task errors`. Popis: [docs/errors.md](docs/errors.md).
 - Chybu nejdřív potvrď testem, který kvůli ní padá, a teprve pak oprav kód. V commitu napiš, který test to je.
@@ -20,7 +20,7 @@
 
 ### Vždy
 
-- Kvalitu hlídají lokální hooky, ne GitHub. PR se nedělají, větve se slučují tady.
+- Vše probíhá lokálně: kvalitu hlídají git hooky a větve se slučují tady. GitHub se nepoužívá.
 - Po naklonování spusť `task repo:setup`. Zapne git hooky z `.githooks` a pravidla slučování.
 - Malou změnu commitni rovnou do `main`, větší nebo souběžná práce patří do větve.
 - Větev stačí vytvořit. Hook `post-checkout` ji posadí na nejnovější `main` a smaže sloučené větve a jejich worktree.

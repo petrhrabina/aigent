@@ -4,8 +4,8 @@ Aigent is a fork of [Lapce](https://github.com/lapce/lapce). Report what concern
 
 A plugin has its own repository, and its bugs belong there.
 
-## Pull requests
+## Changes
 
 - Run `task repo:setup` once after cloning. The commit hook then formats the code, runs Clippy, the checks and the unit tests.
-- Every change goes to `main` through a pull request that has passed the whole CI, the UI tests on macOS included.
+- A branch is merged into `main` locally, by `git merge`. The merge hook runs `task checks:merge` on the merged code first.
 - `docs/crates.md` tells which crate a change belongs to.

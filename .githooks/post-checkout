@@ -1,8 +1,7 @@
 #!/bin/sh
-# After a new branch is made: fetches, brings the local default branch up to date, starts the new
-# branch at its newest commit, and removes the branches that are merged. Git has no hook that
-# runs before a branch is made, so this one runs right after, while the branch has no commit of
-# its own.
+# After a new branch is made: starts it at the newest commit of the local main and removes the
+# branches that are merged. Git has no hook that runs before a branch is made, so this one runs
+# right after, while the branch has no commit of its own. Everything is local, no remote is asked.
 #
 # A new worktree also gets the main worktree's build, so that its first build compiles the
 # workspace's own crates only.
@@ -19,33 +18,17 @@ unset $(git rev-parse --local-env-vars)
 # A worktree that has just been added has no previous HEAD.
 case ${1:-} in
     *[!0]*) ;;
-    *) sh .github/scripts/clone-build.sh ;;
+    *) sh .githooks/scripts/clone-build.sh ;;
 esac
 
 branch=$(git symbolic-ref -q --short HEAD) || exit 0
-remote_main=$(git symbolic-ref -q --short refs/remotes/origin/HEAD) || remote_main=origin/main
-main=${remote_main#origin/}
+main=main
 [ "$branch" != "$main" ] || exit 0
 # A branch that has just been made: all its history is the one entry of its making.
 [ "$(git reflog show --format=%H "refs/heads/$branch" 2>/dev/null | wc -l | tr -d ' ')" = 1 ] || exit 0
 # A local copy of a branch of the remote is work in progress, no new branch.
 if git show-ref --verify -q "refs/remotes/origin/$branch"; then
     exit 0
-fi
-
-git fetch -q --prune origin || note "origin could not be fetched"
-
-# The local default branch: where it is checked out it is merged, elsewhere only its ref moves.
-main_worktree=$(git worktree list --porcelain | awk -v ref="refs/heads/$main" '
-    /^worktree / { path = substr($0, 10) }
-    $1 == "branch" && $2 == ref { print path }')
-if [ -n "$main_worktree" ]; then
-    # Does nothing when main has merges that are not pushed yet.
-    git -C "$main_worktree" merge -q --ff-only "$remote_main" ||
-        note "$main in $main_worktree could not be fast-forwarded to $remote_main"
-elif ! git merge-base --is-ancestor "$remote_main" "$main"; then
-    git fetch -q . "$remote_main:$main" ||
-        note "$main could not be fast-forwarded to $remote_main"
 fi
 
 if git merge-base --is-ancestor HEAD "$main"; then
@@ -60,5 +43,5 @@ else
     note "warning: $branch does not start at $main, it has commits that are not there"
 fi
 
-sh .github/scripts/prune-merged.sh || note "the merged branches were not removed"
+sh .githooks/scripts/prune-merged.sh || note "the merged branches were not removed"
 exit 0
