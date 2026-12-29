@@ -6,11 +6,12 @@ use std::time::{Duration, SystemTime};
 
 use domain::{Result, ThreadId, WorkspaceId};
 use rusqlite::types::Type;
-use rusqlite::{Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::database::Store;
+use crate::views::{THREADS, ViewsChanged};
 
 /// What is known of one conversation.
 #[derive(Clone, Debug, PartialEq)]
@@ -58,8 +59,10 @@ impl Store {
     /// Keeps it in place of what was known. When it says nothing, there is no record of it.
     pub fn set_thread_meta(&self, meta: &ThreadMeta) -> Result<()> {
         let meta = meta.clone();
-        self.write("The state of the thread could not be saved", move |it| {
+        let what_failed = "The state of the thread could not be saved";
+        let has_changed = self.write(what_failed, move |it| {
             let id = meta.thread.as_str();
+            let before = in_view(it, id)?;
             if meta.is_empty() {
                 it.execute(
                     "DELETE FROM thread_meta
@@ -91,8 +94,13 @@ impl Store {
                     !meta.is_empty(),
                 ],
             )?;
-            Ok(())
-        })
+            Ok(before != in_view(it, id)?)
+        })?;
+        // A draft is saved while it is being written, and no page can see it.
+        if has_changed {
+            self.tell(ViewsChanged::everywhere([THREADS.to_string()]));
+        }
+        Ok(())
     }
 
     /// Forgets a thread that is gone. One that is not known is no error.
@@ -101,8 +109,21 @@ impl Store {
         self.write("The thread could not be forgotten", move |it| {
             it.execute("DELETE FROM thread_meta WHERE conversation = ?1", [id])?;
             Ok(())
-        })
+        })?;
+        self.tell(ViewsChanged::everywhere([THREADS.to_string()]));
+        Ok(())
     }
+}
+
+/// What a page can read of the thread, `None` when that is nothing.
+fn in_view(connection: &Connection, id: &str) -> rusqlite::Result<Option<String>> {
+    connection
+        .query_row(
+            "SELECT json_array(workspace, project, cwd, unread) FROM threads WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()
 }
 
 fn thread_meta(row: &Row) -> rusqlite::Result<ThreadMeta> {

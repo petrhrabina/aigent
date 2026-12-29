@@ -91,6 +91,13 @@ Nic z toho nestojí peníze a nic nečte ani nemění rozhovory uživatele: `CLA
 - **Skutečný Claude Code proti vymyšlenému API** je v `crates/backend/tests/claude_code.rs`: soubory rozhovorů, jména, archiv, povolení, pokračování, plán, volby, příkazy a zpráva poslaná hned. Claude Code musí být nainstalovaný, přihlášený ne.
 - **Rychlost** seznamu stovek rozhovorů a rozhovoru o desítkách MB změří `cargo run --profile fastdev -p backend --example threads`.
 
+### Stránky
+
+- **Dotazy šablon** jsou v `crates/store/tests/queries.rs`. Nový způsob, jak přes ně něco změnit nebo přečíst něco soukromého, patří do seznamů v `nothing_can_be_changed` a `what_is_private_cannot_be_read`.
+- **Šablony** zkouší `crates/pages/tests/pages.rs` nad skutečnou databází: stránka jako data, Markdown pro agenta, skrývání a řádek chyby. Příklad z [pages.md](pages.md) je jeden z testů, takže změna dokumentu mění i jeho.
+- **View** zkouší `crates/page_view/tests/page_view.rs` nad vymyšlenými daty, bez databáze.
+- **Rychlost** nad sto tisíci záznamy změří `cargo run --release -p pages --example speed [-- počet záznamů]`.
+
 ### Gramatiky
 
 Test nic nestahuje. `LocalBackend::new` gramatiky nemá, jen s `with_grammars`. Vydání nahrazuje `grammars::test_support::Server`: server na localhostu s malou gramatikou jazyka RON, kterou si test přeloží z `crates/grammars/tests/ron` přes `cc`. Umí i přerušené spojení, jiný archiv a nikoho na druhém konci. `parser.c` je vyrobený z `grammar.js` vedle (`tree-sitter generate --abi 14`).

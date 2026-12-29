@@ -15,6 +15,8 @@ use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use crate::{
     fault::{Attempt, Fault},
     migrations::{STEPS, migrate},
+    schema::Schemas,
+    views::{Listeners, ViewsChanged},
 };
 
 /// The open database. Copies share it and it closes with the last of them.
@@ -26,6 +28,8 @@ pub struct Store {
 struct Shared {
     path: PathBuf,
     writer: Writer,
+    schemas: Schemas,
+    listeners: Listeners,
 }
 
 impl Store {
@@ -48,13 +52,15 @@ impl Store {
             shared: Arc::new(Shared {
                 path: path.to_path_buf(),
                 writer,
+                schemas: Schemas::default(),
+                listeners: Listeners::default(),
             }),
         })
     }
 
     /// Runs `work` in one transaction on the thread that writes, and returns once it is on the disk.
-    /// After an error nothing of it is left. All changes go through here, so this is also the place
-    /// that can tell others about them.
+    /// After an error nothing of it is left. What changes something that a page can read then says so
+    /// by [`Store::tell`].
     pub(crate) fn write<T: Send + 'static>(
         &self,
         what_failed: &str,
@@ -73,11 +79,34 @@ impl Store {
         what_failed: &str,
         work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
     ) -> Result<T> {
+        self.connect_to_read()
+            .and_then(|connection| work(&connection))
+            .map_err(|cause| BackendError::failed(what_failed, cause))
+    }
+
+    pub(crate) fn connect_to_read(&self) -> rusqlite::Result<Connection> {
         let flags =
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         Connection::open_with_flags(&self.shared.path, flags)
-            .and_then(|connection| work(&connection))
-            .map_err(|cause| BackendError::failed(what_failed, cause))
+    }
+
+    pub(crate) fn schemas(&self) -> &Schemas {
+        &self.shared.schemas
+    }
+
+    /// Calls `listener` after each change of what a page can read, once it is on the disk. It is called
+    /// on the thread that made the change, which waits for it, so it only passes the message on.
+    pub fn on_views_changed(
+        &self,
+        listener: impl Fn(&ViewsChanged) + Send + Sync + 'static,
+    ) {
+        self.shared.listeners.add(Arc::new(listener));
+    }
+
+    pub(crate) fn tell(&self, change: ViewsChanged) {
+        if !change.views.is_empty() {
+            self.shared.listeners.tell(&change);
+        }
     }
 }
 

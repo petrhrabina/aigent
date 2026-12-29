@@ -1,5 +1,6 @@
-//! What arises in the application, in one SQLite database: for now the workspaces, the state of
-//! the window, and what Claude Code does not know about its conversations.
+//! What arises in the application, in one SQLite database: the workspaces, the state of the window,
+//! what Claude Code does not know about its conversations, and the records that pages show. A page
+//! reads them by SQL from views, [`Queries`] says what is allowed to it.
 //!
 //! All calls wait for their result, so they do not belong on the thread of the UI. Whoever draws a
 //! page over the data does not wait for whoever changes them.
@@ -7,10 +8,19 @@
 mod database;
 mod fault;
 mod migrations;
+mod queries;
+mod records;
+mod schema;
+mod schemas;
 mod threads;
 mod ui_state;
+mod views;
 mod workspaces;
 
 pub use database::Store;
+pub use queries::{Cell, Queries, QueryError, Rows};
+pub use records::{Owner, Record, Which};
+pub use schema::Kind;
 pub use threads::ThreadMeta;
+pub use views::ViewsChanged;
 pub use workspaces::WorkspaceRow;

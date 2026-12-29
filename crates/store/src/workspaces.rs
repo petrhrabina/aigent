@@ -1,6 +1,9 @@
 //! The workspaces and their order.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 use domain::{BackendError, Result, WorkspaceId};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -8,6 +11,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::{
     database::Store,
     fault::{Attempt, Fault},
+    views::{THREADS, ViewsChanged, WORKSPACES},
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -27,24 +31,39 @@ impl Store {
     /// here: the caller finds the real one.
     pub fn add_workspace(&self, name: &str, cwd: &Path) -> Result<WorkspaceRow> {
         let (name, cwd) = (name.to_string(), cwd.to_path_buf());
-        self.write("The workspace could not be added", move |transaction| {
-            add(transaction, name, &cwd)
-        })
+        let what_failed = "The workspace could not be added";
+        let (row, mut views) = self.write(what_failed, move |transaction| {
+            let row = add(transaction, name, &cwd)?;
+            let views = take_records_back(transaction, &row)?;
+            Ok((row, views))
+        })?;
+        views.insert(WORKSPACES.to_string());
+        self.tell(ViewsChanged::everywhere(views));
+        Ok(row)
     }
 
     pub fn rename_workspace(&self, id: &WorkspaceId, name: &str) -> Result<()> {
         let (id, name) = (id.clone(), name.to_string());
         self.write("The workspace could not be renamed", move |transaction| {
             rename(transaction, &id, &name)
-        })
+        })?;
+        self.tell(ViewsChanged::everywhere([WORKSPACES.to_string()]));
+        Ok(())
     }
 
-    /// Forgets the workspace. Its folder stays as it is.
+    /// Forgets the workspace. Its folder stays as it is, and its records wait for a new workspace over
+    /// the folder.
     pub fn remove_workspace(&self, id: &WorkspaceId) -> Result<()> {
         let id = id.clone();
-        self.write("The workspace could not be removed", move |transaction| {
-            remove(transaction, &id)
-        })
+        let what_failed = "The workspace could not be removed";
+        let mut views = self.write(what_failed, move |transaction| {
+            let views = leave_records(transaction, &id)?;
+            remove(transaction, &id)?;
+            Ok(views)
+        })?;
+        views.extend([WORKSPACES.to_string(), THREADS.to_string()]);
+        self.tell(ViewsChanged::everywhere(views));
+        Ok(())
     }
 
     /// Moves the workspace so that it is at the index `to` of the list. The others keep their order.
@@ -52,7 +71,9 @@ impl Store {
         let id = id.clone();
         self.write("The workspace could not be moved", move |transaction| {
             move_to(transaction, &id, to)
-        })
+        })?;
+        self.tell(ViewsChanged::everywhere([WORKSPACES.to_string()]));
+        Ok(())
     }
 }
 
@@ -106,6 +127,40 @@ fn add(connection: &Connection, name: String, cwd: &Path) -> Attempt<WorkspaceRo
         name,
         cwd,
     })
+}
+
+/// Writes the folder to the records of a workspace that is going away, and says of which kinds they
+/// are.
+fn leave_records(
+    connection: &Connection,
+    id: &WorkspaceId,
+) -> Attempt<BTreeSet<String>> {
+    let kinds = connection
+        .prepare(
+            "UPDATE record SET cwd = (SELECT cwd FROM workspace WHERE id = ?1)
+             WHERE workspace = ?1 RETURNING kind",
+        )?
+        .query_map([id.as_str()], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(kinds)
+}
+
+/// Gives a new workspace the records that an earlier one over the same folder had, and says of which
+/// kinds they are.
+fn take_records_back(
+    connection: &Connection,
+    row: &WorkspaceRow,
+) -> Attempt<BTreeSet<String>> {
+    let kinds = connection
+        .prepare(
+            "UPDATE record SET workspace = ?1, cwd = NULL
+             WHERE workspace IS NULL AND cwd = ?2 RETURNING kind",
+        )?
+        .query_map([row.id.as_str(), &row.cwd.to_string_lossy()], |row| {
+            row.get(0)
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(kinds)
 }
 
 fn rename(connection: &Connection, id: &WorkspaceId, name: &str) -> Attempt<()> {
