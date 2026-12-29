@@ -336,6 +336,11 @@ impl ProxyHandler for Dispatcher {
                     tracing::error!("{:?}", err);
                 }
             }
+            RestartServers {} => {
+                if let Err(err) = self.catalog_rpc.restart_servers() {
+                    tracing::error!("{:?}", err);
+                }
+            }
             InstallVolt { volt } => {
                 let catalog_rpc = self.catalog_rpc.clone();
                 if let Err(err) = catalog_rpc.install_volt(volt) {
@@ -581,7 +586,7 @@ impl ProxyHandler for Dispatcher {
             }
             GetReferences { path, position } => {
                 let proxy_rpc = self.proxy_rpc.clone();
-                self.catalog_rpc.get_references(
+                self.catalog_rpc.for_request(id).get_references(
                     &path,
                     position,
                     move |_, result| {
@@ -674,7 +679,7 @@ impl ProxyHandler for Dispatcher {
                 position,
             } => {
                 let proxy_rpc = self.proxy_rpc.clone();
-                self.catalog_rpc.get_type_definition(
+                self.catalog_rpc.for_request(id).get_type_definition(
                     &path,
                     position,
                     move |_, result| {
@@ -824,32 +829,45 @@ impl ProxyHandler for Dispatcher {
             }
             GetDocumentSymbols { path } => {
                 let proxy_rpc = self.proxy_rpc.clone();
-                self.catalog_rpc
-                    .get_document_symbols(&path, move |_, result| {
+                self.catalog_rpc.for_request(id).get_document_symbols(
+                    &path,
+                    move |_, result| {
                         let result = result
                             .map(|resp| ProxyResponse::GetDocumentSymbols { resp });
                         proxy_rpc.handle_response(id, result);
-                    });
+                    },
+                );
             }
-            GetWorkspaceSymbols { query } => {
+            GetWorkspaceSymbols { path, query } => {
                 let proxy_rpc = self.proxy_rpc.clone();
-                self.catalog_rpc
-                    .get_workspace_symbols(query, move |_, result| {
+                self.catalog_rpc.for_request(id).get_workspace_symbols(
+                    &path,
+                    query,
+                    move |_, result| {
                         let result = result.map(|symbols| {
                             ProxyResponse::GetWorkspaceSymbols { symbols }
                         });
                         proxy_rpc.handle_response(id, result);
-                    });
+                    },
+                );
             }
-            GetDocumentFormatting { path } => {
+            GetDocumentFormatting {
+                path,
+                range,
+                options,
+            } => {
                 let proxy_rpc = self.proxy_rpc.clone();
-                self.catalog_rpc
-                    .get_document_formatting(&path, move |_, result| {
+                self.catalog_rpc.for_request(id).get_document_formatting(
+                    &path,
+                    range,
+                    options,
+                    move |_, result| {
                         let result = result.map(|edits| {
                             ProxyResponse::GetDocumentFormatting { edits }
                         });
                         proxy_rpc.handle_response(id, result);
-                    });
+                    },
+                );
             }
             PrepareRename { path, position } => {
                 let proxy_rpc = self.proxy_rpc.clone();
@@ -1329,7 +1347,7 @@ impl ProxyHandler for Dispatcher {
             }
             GotoImplementation { path, position } => {
                 let proxy_rpc = self.proxy_rpc.clone();
-                self.catalog_rpc.go_to_implementation(
+                self.catalog_rpc.for_request(id).go_to_implementation(
                     &path,
                     position,
                     move |plugin_id, result| {
@@ -2199,7 +2217,15 @@ mod tests {
             },
             GetCodeLens { path: p() },
             GetDocumentSymbols { path: p() },
-            GetDocumentFormatting { path: p() },
+            GetWorkspaceSymbols {
+                path: p(),
+                query: String::new(),
+            },
+            GetDocumentFormatting {
+                path: p(),
+                range: None,
+                options: lsp_types::FormattingOptions::default(),
+            },
             ReadDir {
                 path: PathRequest::Path(p()),
             },

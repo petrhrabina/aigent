@@ -46,10 +46,10 @@ impl AppState {
             Slot::Runs,
             Slot::Git,
             Slot::Tasks,
-            Slot::CodeProblems,
         ] {
             self.reload(slot, cx);
         }
+        self.look_at_servers();
     }
 
     /// Nothing of the previous workspace may stay in sight, but for its tabs.

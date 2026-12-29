@@ -1,13 +1,14 @@
 //! The palette. The first character of the query selects the mode: none finds a file, `>` a
 //! command, `@` a thread, `:` a workspace or a project, `/` a task, `#` a text in files, `+` a line
-//! of the open file, and `?` lists the modes.
+//! of the open file, `=` a symbol of it, `%` a symbol of the whole project, and `?` lists the
+//! modes.
 //!
 //! `Command` of the library draws the field and the list. It can filter only by the whole query
 //! with its prefix, so the filter is here and the library gets a finished list.
 
 use std::rc::Rc;
 
-use app_state::{AppState, EditorTab, Loadable, SearchState, TabKind};
+use app_state::{AppState, EditorTab, Loadable, SearchState, SymbolsOf, TabKind};
 use domain::Feature;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
@@ -27,7 +28,7 @@ use terminal_view::{
 
 use crate::actions::*;
 use crate::changes::{self, path_of};
-use crate::editor::{self, GoToLine};
+use crate::editor::{self, GoToLine, GoToProjectSymbol, GoToSymbol};
 
 const WIDTH: Pixels = px(560.);
 
@@ -47,17 +48,23 @@ pub enum Mode {
     Text,
     /// A line of the open file, and a column after a colon.
     Line,
+    /// Of the open file.
+    Symbols,
+    /// Of the whole project.
+    AllSymbols,
     Help,
 }
 
 impl Mode {
-    const PREFIXED: [(Mode, &str); 7] = [
+    const PREFIXED: [(Mode, &str); 9] = [
         (Mode::Commands, ">"),
         (Mode::Threads, "@"),
         (Mode::Places, ":"),
         (Mode::Tasks, "/"),
         (Mode::Text, "#"),
         (Mode::Line, "+"),
+        (Mode::Symbols, "="),
+        (Mode::AllSymbols, "%"),
         (Mode::Help, "?"),
     ];
 
@@ -93,6 +100,8 @@ impl Mode {
             Mode::Tasks => Feature::Tasks,
             Mode::Text => Feature::TextSearch,
             Mode::Line => return is_offered(&GoToLine, state),
+            Mode::Symbols => return is_offered(&GoToSymbol, state),
+            Mode::AllSymbols => return is_offered(&GoToProjectSymbol, state),
             Mode::Commands | Mode::Places | Mode::Help => return true,
         };
         state.offers(feature)
@@ -111,6 +120,10 @@ impl Mode {
             Mode::Tasks => ("tasks", "Run a task of the Taskfile"),
             Mode::Text => ("text", "Search the text of the files"),
             Mode::Line => ("line", "Go to a line of the open file"),
+            Mode::Symbols => ("symbols", "Go to a symbol of the open file"),
+            Mode::AllSymbols => {
+                ("project symbols", "Go to a symbol of the whole project")
+            }
             Mode::Help => ("help", "Show these modes"),
         }
     }
@@ -186,6 +199,7 @@ impl Palette {
             Mode::Tasks => palette.tasks(state, &words),
             Mode::Text => palette.text(state, rest.trim()),
             Mode::Line => palette.line(state, rest.trim(), cx),
+            Mode::Symbols | Mode::AllSymbols => palette.symbols(state, rest.trim()),
             Mode::Help => palette.help(state),
         }
         palette
@@ -276,7 +290,7 @@ impl Palette {
     }
 
     fn commands(&mut self, state: &AppState, words: &Words) {
-        let commands: [(&'static str, IconName, Box<dyn Action>); 34] = [
+        let commands: [(&'static str, IconName, Box<dyn Action>); 36] = [
             ("New Thread", IconName::Plus, Box::new(NewThread)),
             ("New Project", IconName::Layers, Box::new(NewProject)),
             (
@@ -323,6 +337,16 @@ impl Palette {
                 "Show Problems",
                 IconName::TriangleAlert,
                 Box::new(ShowProblems),
+            ),
+            (
+                "Restart Language Servers",
+                IconName::RotateCw,
+                Box::new(RestartServers),
+            ),
+            (
+                "Toggle Format on Save",
+                IconName::Save,
+                Box::new(ToggleFormatOnSave),
             ),
             (
                 "Toggle Sidebar",
@@ -568,6 +592,36 @@ impl Palette {
         };
     }
 
+    /// Those of the file, or of the whole project when the state searches there.
+    fn symbols(&mut self, state: &AppState, query: &str) {
+        let of = state.symbols.query.as_ref().map(|(of, _)| *of);
+        self.empty = match &state.symbols.found {
+            _ if of == Some(SymbolsOf::Project) && query.is_empty() => {
+                "Type a part of the name of a symbol"
+            }
+            Loadable::Loading => "Asking the language server…",
+            Loadable::Failed(_) => "The language server has not answered",
+            Loadable::Ready(_) => "No symbol matches",
+        };
+        let symbols = state.symbols.found.items().iter().map(|symbol| {
+            // In the order of the text, what is inside of another one is moved to the right.
+            let indent = "    ".repeat(symbol.depth);
+            let mut label = format!("{indent}{}  ·  {}", symbol.name, symbol.kind);
+            for more in [&symbol.container, &symbol.path].into_iter().flatten() {
+                // The indent says it already.
+                if symbol.depth == 0 {
+                    label.push_str("  ·  ");
+                    label.push_str(more);
+                }
+            }
+            let clicked = symbol.clone();
+            item(label, Icon::new(IconName::ArrowRight), move |state, cx| {
+                state.go_to_symbol(&clicked, cx);
+            })
+        });
+        self.group("Symbols", symbols.collect::<Vec<_>>());
+    }
+
     fn help(&mut self, state: &AppState) {
         let modes = Mode::offered(state).filter(|(mode, _)| *mode != Mode::Help);
         let modes = modes.map(|(mode, prefix)| {
@@ -775,6 +829,8 @@ mod tests {
         assert_eq!(Mode::parse("/build"), (Mode::Tasks, "build"));
         assert_eq!(Mode::parse("#a > b"), (Mode::Text, "a > b"));
         assert_eq!(Mode::parse("+12:3"), (Mode::Line, "12:3"));
+        assert_eq!(Mode::parse("=new"), (Mode::Symbols, "new"));
+        assert_eq!(Mode::parse("%new"), (Mode::AllSymbols, "new"));
         assert_eq!(Mode::parse("?"), (Mode::Help, ""));
         for (mode, prefix) in Mode::PREFIXED {
             assert_eq!(mode.prefix(), prefix);

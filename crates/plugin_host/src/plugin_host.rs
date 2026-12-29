@@ -23,7 +23,7 @@ use std::{
 };
 
 use anyhow::{Result, anyhow};
-use crossbeam_channel::{Receiver, Sender};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use dyn_clone::DynClone;
 use flate2::read::GzDecoder;
 use floem_rope::{Rope, RopeDelta};
@@ -38,27 +38,28 @@ use lsp_types::{
     CompletionItemCapability, CompletionItemCapabilityResolveSupport,
     CompletionParams, CompletionResponse, CompletionTriggerKind, Diagnostic,
     DocumentFormattingParams, DocumentHighlight, DocumentHighlightParams,
-    DocumentSymbolClientCapabilities, DocumentSymbolParams, DocumentSymbolResponse,
-    ExecuteCommandParams, FailureHandlingKind, FoldingRange,
-    FoldingRangeClientCapabilities, FoldingRangeParams, FormattingOptions,
-    GotoCapability, GotoDefinitionParams, GotoDefinitionResponse, Hover,
-    HoverClientCapabilities, HoverParams, InlayHint, InlayHintClientCapabilities,
-    InlayHintParams, InlayHintWorkspaceClientCapabilities,
-    InlineCompletionClientCapabilities, InlineCompletionParams,
-    InlineCompletionResponse, InlineCompletionTriggerKind, Location, MarkupKind,
-    MessageActionItemCapabilities, ParameterInformationSettings,
-    PartialResultParams, Position, PrepareRenameResponse,
-    PublishDiagnosticsClientCapabilities, Range, ReferenceContext, ReferenceParams,
-    RenameClientCapabilities, RenameParams, SelectionRange, SelectionRangeParams,
-    SemanticTokenType, SemanticTokens, SemanticTokensClientCapabilities,
-    SemanticTokensClientCapabilitiesRequests, SemanticTokensFullOptions,
-    SemanticTokensParams, SemanticTokensWorkspaceClientCapabilities,
-    ShowMessageRequestClientCapabilities, SignatureHelp,
-    SignatureHelpClientCapabilities, SignatureHelpContext, SignatureHelpParams,
-    SignatureHelpTriggerKind, SignatureInformationSettings, SymbolInformation,
-    TextDocumentClientCapabilities, TextDocumentIdentifier, TextDocumentItem,
-    TextDocumentPositionParams, TextDocumentSyncClientCapabilities, TextEdit,
-    TokenFormat, Url, VersionedTextDocumentIdentifier, WindowClientCapabilities,
+    DocumentRangeFormattingParams, DocumentSymbolClientCapabilities,
+    DocumentSymbolParams, DocumentSymbolResponse, ExecuteCommandParams,
+    FailureHandlingKind, FoldingRange, FoldingRangeClientCapabilities,
+    FoldingRangeParams, FormattingOptions, GotoCapability, GotoDefinitionParams,
+    GotoDefinitionResponse, Hover, HoverClientCapabilities, HoverParams, InlayHint,
+    InlayHintClientCapabilities, InlayHintParams,
+    InlayHintWorkspaceClientCapabilities, InlineCompletionClientCapabilities,
+    InlineCompletionParams, InlineCompletionResponse, InlineCompletionTriggerKind,
+    Location, MarkupKind, MessageActionItemCapabilities,
+    ParameterInformationSettings, PartialResultParams, Position,
+    PrepareRenameResponse, PublishDiagnosticsClientCapabilities, Range,
+    ReferenceContext, ReferenceParams, RenameClientCapabilities, RenameParams,
+    SelectionRange, SelectionRangeParams, SemanticTokenType, SemanticTokens,
+    SemanticTokensClientCapabilities, SemanticTokensClientCapabilitiesRequests,
+    SemanticTokensFullOptions, SemanticTokensParams,
+    SemanticTokensWorkspaceClientCapabilities, ShowMessageRequestClientCapabilities,
+    SignatureHelp, SignatureHelpClientCapabilities, SignatureHelpContext,
+    SignatureHelpParams, SignatureHelpTriggerKind, SignatureInformationSettings,
+    SymbolInformation, TextDocumentClientCapabilities, TextDocumentIdentifier,
+    TextDocumentItem, TextDocumentPositionParams,
+    TextDocumentSyncClientCapabilities, TextEdit, TokenFormat, Url,
+    VersionedTextDocumentIdentifier, WindowClientCapabilities,
     WorkDoneProgressParams, WorkspaceClientCapabilities, WorkspaceEdit,
     WorkspaceEditClientCapabilities, WorkspaceSymbolClientCapabilities,
     WorkspaceSymbolParams,
@@ -69,9 +70,9 @@ use lsp_types::{
         FoldingRangeRequest, Formatting, GotoDefinition, GotoImplementation,
         GotoImplementationResponse, GotoTypeDefinition, GotoTypeDefinitionParams,
         GotoTypeDefinitionResponse, HoverRequest, InlayHintRequest,
-        InlineCompletionRequest, PrepareRenameRequest, References, Rename, Request,
-        ResolveCompletionItem, SelectionRangeRequest, SemanticTokensFullRequest,
-        SignatureHelpRequest, WorkspaceSymbolRequest,
+        InlineCompletionRequest, PrepareRenameRequest, RangeFormatting, References,
+        Rename, Request, ResolveCompletionItem, SelectionRangeRequest,
+        SemanticTokensFullRequest, SignatureHelpRequest, WorkspaceSymbolRequest,
     },
 };
 use parking_lot::Mutex;
@@ -173,6 +174,8 @@ pub enum PluginCatalogNotification {
     PluginServerLoaded(PluginServerRpcHandler),
     /// The process of a language server has ended, by itself or as it was told to.
     ServerStopped(PluginId),
+    /// Ends all that runs and starts what the open files need.
+    RestartServers,
     InstallVolt(VoltInfo),
     /// What the install of this number has fetched, or why it has nothing.
     VoltFetched(VoltInfo, u64, Result<FetchedVolt>),
@@ -351,7 +354,19 @@ impl PluginCatalogRpcHandler {
 
     pub fn mainloop(&self, plugin: &mut PluginCatalog) {
         let plugin_rx = self.plugin_rx.lock().take().unwrap();
-        for msg in plugin_rx {
+        loop {
+            let msg = match plugin.next_end() {
+                Some(end) => plugin_rx.recv_deadline(end),
+                None => plugin_rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            let msg = match msg {
+                Ok(msg) => msg,
+                Err(RecvTimeoutError::Timeout) => {
+                    plugin.end_idle();
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
+            };
             match msg {
                 PluginCatalogRpc::ServerRequest {
                     plugin_id,
@@ -1072,8 +1087,11 @@ impl PluginCatalogRpcHandler {
         );
     }
 
+    /// Of the servers for the file at `path`: those of other languages would answer sooner that they
+    /// know of none.
     pub fn get_workspace_symbols(
         &self,
+        path: &Path,
         query: String,
         cb: impl FnOnce(PluginId, Result<Vec<SymbolInformation>, RpcError>)
         + Clone
@@ -1086,7 +1104,15 @@ impl PluginCatalogRpcHandler {
             work_done_progress_params: WorkDoneProgressParams::default(),
             partial_result_params: PartialResultParams::default(),
         };
-        self.send_request_to_all_plugins(method, params, None, None, cb);
+        let language_id = language_id_from_path(path).unwrap_or("").to_string();
+        let path = Some(path.to_path_buf());
+        self.send_request_to_all_plugins(
+            method,
+            params,
+            Some(language_id),
+            path,
+            cb,
+        );
     }
 
     pub fn get_document_highlights(
@@ -1121,9 +1147,12 @@ impl PluginCatalogRpcHandler {
         );
     }
 
+    /// Formats the range, or the whole file when there is none.
     pub fn get_document_formatting(
         &self,
         path: &Path,
+        range: Option<Range>,
+        options: FormattingOptions,
         cb: impl FnOnce(PluginId, Result<Vec<TextEdit>, RpcError>)
         + Clone
         + Send
@@ -1132,25 +1161,36 @@ impl PluginCatalogRpcHandler {
         let Some(uri) = file_uri(path) else {
             return cb(PluginId(0), Err(not_a_file_uri(path)));
         };
-        let method = Formatting::METHOD;
-        let params = DocumentFormattingParams {
-            text_document: TextDocumentIdentifier { uri },
-            options: FormattingOptions {
-                tab_size: 4,
-                insert_spaces: true,
-                ..Default::default()
-            },
-            work_done_progress_params: WorkDoneProgressParams::default(),
-        };
+        let text_document = TextDocumentIdentifier { uri };
+        let work_done_progress_params = WorkDoneProgressParams::default();
         let language_id =
             Some(language_id_from_path(path).unwrap_or("").to_string());
-        self.send_request_to_all_plugins(
-            method,
-            params,
-            language_id,
-            Some(path.to_path_buf()),
-            cb,
-        );
+        let path = Some(path.to_path_buf());
+        match range {
+            Some(range) => self.send_request_to_all_plugins(
+                RangeFormatting::METHOD,
+                DocumentRangeFormattingParams {
+                    text_document,
+                    range,
+                    options,
+                    work_done_progress_params,
+                },
+                language_id,
+                path,
+                cb,
+            ),
+            None => self.send_request_to_all_plugins(
+                Formatting::METHOD,
+                DocumentFormattingParams {
+                    text_document,
+                    options,
+                    work_done_progress_params,
+                },
+                language_id,
+                path,
+                cb,
+            ),
+        }
     }
 
     pub fn prepare_rename(
@@ -1528,6 +1568,11 @@ impl PluginCatalogRpcHandler {
 
     pub(crate) fn server_stopped(&self, server: PluginId) -> Result<()> {
         self.catalog_notification(PluginCatalogNotification::ServerStopped(server))
+    }
+
+    /// Ends the language servers and starts those that an open file needs.
+    pub fn restart_servers(&self) -> Result<()> {
+        self.catalog_notification(PluginCatalogNotification::RestartServers)
     }
 
     pub fn update_plugin_configs(

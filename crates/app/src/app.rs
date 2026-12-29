@@ -126,6 +126,8 @@ fn open(
             // The window can be closed within the pause before its layout or a draft is saved.
             let saved = state.update(cx, AppState::save_waiting);
             let diagnostics = diagnostics.clone();
+            // The window is gone, and GPUI waits for the rest too short for a language server.
+            state.read(cx).backend().end();
             async move {
                 saved.await;
                 diagnostics.finish();

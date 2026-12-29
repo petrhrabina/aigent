@@ -78,7 +78,8 @@ impl Server {
 
     /// What it says that it can do, and its answers by the methods. An answer is the result, or one of
     /// `$never`, `$late` with one that it sends after the question was given up, `$die`, and `$edit`
-    /// with an edit that it asks for first. To the others it answers `null`.
+    /// with an edit that it asks for first. To the others it answers `null`. `$progress` is a list of
+    /// what it says of a work of its own once it runs.
     pub(crate) fn script(&self, capabilities: &Value, answers: &Value) {
         let script = json!({ "capabilities": capabilities, "answers": answers });
         fs::write(self.0.join("script"), script.to_string()).unwrap();
@@ -137,6 +138,16 @@ fn the_server() {
                 let answer = json!({ "jsonrpc": "2.0", "id": id, "result": result });
                 write(&mut output, &answer);
             }
+            Some("initialized") => {
+                let works = script.answers["$progress"].as_array();
+                for value in works.into_iter().flatten() {
+                    let params = json!({ "token": "work", "value": value });
+                    let method = "$/progress";
+                    let message = json!({ "jsonrpc": "2.0", "method": method, "params": params });
+                    write(&mut output, &message);
+                }
+            }
+            Some("exit") => return,
             Some("textDocument/didOpen") => {
                 text = document["text"].as_str().unwrap().to_string();
                 on_disk = marks(&text, "OLD", "rustc");

@@ -19,6 +19,7 @@ mod completions;
 mod convert;
 mod disk;
 mod edits;
+mod format;
 mod history;
 mod languages;
 mod limits;
@@ -26,12 +27,12 @@ mod marks;
 mod servers;
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use domain::{
-    Abilities, Backend, BackendError, CopyEnded, DocumentCopy, DocumentText,
-    FileDiagnostics, OpenedDocument,
+    Abilities, Backend, BackendError, CodeDiagnostic, CopyEnded, DocumentCopy,
+    DocumentText, FileDiagnostics, OpenedDocument, Utf16Position,
 };
 use gpui_kit::component::input::{EditorState, InputEditsEvent};
 use gpui_kit::component::{Rope, RopeExt, Theme};
@@ -49,7 +50,7 @@ pub use disk::{NotSaved, Trouble};
 pub use edits::LineEnding;
 pub use languages::{add_grammars, has_grammar};
 pub use limits::TooLarge;
-pub use servers::{RenameEnd, Wish};
+pub use servers::{RenameEnd, Wish, in_line};
 
 /// The way to the copy in the backend.
 enum Link {
@@ -75,6 +76,7 @@ pub struct Document {
     marks: Marks,
     changes: Changes,
     servers: Servers,
+    formats_on_save: bool,
     /// The text before the first edit that was made without an editor. The editor begins with it, so
     /// that the edit can be undone there.
     begins_with: Option<Rope>,
@@ -134,6 +136,7 @@ impl Document {
             marks: Marks::default(),
             changes: Changes::default(),
             servers: Servers::default(),
+            formats_on_save: false,
             begins_with: None,
             editor: None,
             watches: Vec::new(),
@@ -410,13 +413,19 @@ impl Document {
         cx: &mut Context<Self>,
     ) {
         match self.marks.replace(told, &self.history) {
-            Ok(()) => self.show_marks(cx),
+            Ok(true) => self.show_marks(cx),
+            Ok(false) => {}
             // What it says of a newer text is on its way.
             Err(NotKnown) => tracing::debug!(
                 path = %self.path, revision = ?told.revision,
                 "diagnostics of a text that is not known any more"
             ),
         }
+    }
+
+    /// Where the diagnostic is in the text of now, `None` when what it was about is gone.
+    pub fn place_of(&self, about: &CodeDiagnostic) -> Option<Utf16Position> {
+        self.marks.place_of(about, self.history.text())
     }
 
     /// Gives the diagnostics to the editor, which forgets them at each edit.
@@ -482,15 +491,34 @@ pub struct KnownDiagnostics {
 }
 
 impl KnownDiagnostics {
-    /// Takes the place of what the same server has said of the same file.
-    pub fn keep(&mut self, told: FileDiagnostics) {
+    /// Takes the place of what the same server has said of the same file. Returns whether that was
+    /// something else: servers repeat themselves with each letter.
+    pub fn keep(&mut self, told: FileDiagnostics) -> bool {
         let file = (told.cwd.clone(), told.path.clone());
         let servers = self.files.entry(file).or_default();
+        let known = servers.get(&told.server).map(|it| &it.items);
+        let is_same = match known {
+            Some(known) => *known == told.items,
+            None => told.items.is_empty(),
+        };
         servers.insert(told.server, told);
         servers.retain(|_, it| !it.items.is_empty());
         if servers.is_empty() {
             self.files.retain(|_, servers| !servers.is_empty());
         }
+        !is_same
+    }
+
+    /// The files of a folder with what is known of each, in no order.
+    pub fn in_folder(
+        &self,
+        cwd: &Path,
+    ) -> impl Iterator<Item = (&str, impl Iterator<Item = &Arc<[CodeDiagnostic]>>)>
+    {
+        let files = self.files.iter().filter(move |((of, _), _)| of == cwd);
+        files.map(|((_, path), servers)| {
+            (path.as_str(), servers.values().map(|it| &it.items))
+        })
     }
 
     /// Of a document that was just opened. Its text is that of the disk, which the lists speak of:

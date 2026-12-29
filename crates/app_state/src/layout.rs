@@ -33,6 +33,7 @@ pub struct Layout {
     pub(crate) is_sidebar_collapsed: bool,
     pub(crate) is_bottom_open: bool,
     pub(crate) sizes: PanelSizes,
+    pub(crate) formats_on_save: bool,
     /// By the id of the workspace.
     pub(crate) terminals: BTreeMap<String, TerminalLayout>,
 }
@@ -67,6 +68,7 @@ impl Data {
             is_bottom_open: layout.is_bottom_open,
             panel_sizes: layout.sizes,
             place: layout.place.clone(),
+            formats_on_save: layout.formats_on_save,
             terminal_layouts: layout.terminals.clone(),
             ..Self::default()
         }
@@ -78,13 +80,14 @@ impl Data {
             workspace: self.last_workspace.clone(),
             thread: self.last_thread.clone(),
             panel: match self.panel {
-                // The project is not open after a start.
-                Panel::Project | Panel::ProjectPages => Panel::Main,
+                // Neither a project is open after a start nor a list of places.
+                Panel::Project | Panel::ProjectPages | Panel::Places => Panel::Main,
                 panel => panel,
             },
             is_sidebar_collapsed: self.is_sidebar_collapsed,
             is_bottom_open: self.is_bottom_open,
             sizes: self.panel_sizes,
+            formats_on_save: self.formats_on_save,
             terminals: self.terminal_layouts.clone(),
         }
     }

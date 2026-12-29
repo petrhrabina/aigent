@@ -38,7 +38,6 @@ pub enum Slot {
     Context,
     Git,
     Tasks,
-    CodeProblems,
     Search,
     /// The paths of all files, for the palette.
     FileList,
@@ -64,7 +63,6 @@ impl Slot {
             Self::Page | Self::Context => Feature::Pages,
             Self::Git => Feature::Git,
             Self::Tasks => Feature::Tasks,
-            Self::CodeProblems => Feature::Diagnostics,
             Self::Search => Feature::TextSearch,
             Self::FileList | Self::FoundFiles => Feature::FileSearch,
             Self::File => Feature::Files,
@@ -171,15 +169,12 @@ impl AppState {
             // Of a folder that the tools do not work over. When they are switched to it,
             // everything is loaded anew.
             BackendEvent::FilesChanged { .. } | BackendEvent::GitChanged { .. } => {}
-            // They need no redraw of the window, the editor asks for its own.
-            BackendEvent::Diagnostics(told) => {
-                let document = self.document(told.cwd.clone(), told.path.clone());
-                if let Some(document) = document {
-                    document.update(cx, |document, cx| {
-                        document.take_diagnostics(&told, cx);
-                    });
-                }
-                self.known_diagnostics.keep(told);
+            BackendEvent::Diagnostics(told) => self.on_diagnostics(told, cx),
+            BackendEvent::ServerWork { cwd, id, work } => {
+                self.on_server_work(cwd, id, work, cx);
+            }
+            BackendEvent::ServerFailed { name, why, .. } => {
+                self.on_server_failed(&name, &why, cx);
             }
             BackendEvent::TextFound { search, files, end } => {
                 self.on_text_found(search, files, end, cx);
@@ -330,18 +325,6 @@ impl AppState {
                     cwd.display().to_string(),
                     move |backend| backend.tasks(&cwd),
                     |data| &mut data.tasks,
-                    |_, _| {},
-                    cx,
-                );
-            }
-            Slot::CodeProblems => {
-                let Some(cwd) = self.data.cwd() else { return };
-                self.load_list(
-                    slot,
-                    "diagnostics",
-                    cwd.display().to_string(),
-                    move |backend| backend.diagnostics(&cwd),
-                    |data| &mut data.code_problems,
                     |_, _| {},
                     cx,
                 );

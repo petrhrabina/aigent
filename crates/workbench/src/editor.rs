@@ -2,6 +2,7 @@
 //! have something to do. The editor of the kit handles most of them itself.
 
 use app_state::{AppState, OpenFile};
+use domain::Relation;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::input::{AddCursorAbove, AddCursorBelow};
 use gpui_kit::component::input::{
@@ -19,6 +20,15 @@ actions!(
     [
         /// The palette with the prefix `+`, which is a line of the open file.
         GoToLine,
+        /// The palette with the prefix `=`, which is the symbols of the open file.
+        GoToSymbol,
+        /// The palette with the prefix `%`, which is the symbols of the whole project.
+        GoToProjectSymbol,
+        FindReferences,
+        GoToImplementation,
+        GoToTypeDefinition,
+        FormatFile,
+        FormatSelection,
         /// Hides the lines of the innermost block around the caret.
         Fold,
         Unfold,
@@ -34,8 +44,13 @@ enum Needs {
     File,
     /// And its text can be changed.
     Edits,
-    // A language server of the file can do it. The last three need the edits too.
+    // A language server of the file can do it. Those that change the text need the edits too.
     Definition,
+    Related(Relation),
+    Symbols,
+    AllSymbols,
+    Format,
+    FormatSelection,
     Hover,
     Signature,
     Completion,
@@ -46,7 +61,7 @@ enum Needs {
 type Command = (&'static str, IconName, Box<dyn Action>, Needs);
 
 /// Those of the palette, by their names there.
-fn all() -> [Command; 27] {
+fn all() -> [Command; 34] {
     use Needs::{Edits, File};
     [
         ("Find", IconName::Search, Box::new(Search), File),
@@ -132,6 +147,48 @@ fn all() -> [Command; 27] {
             Needs::Definition,
         ),
         (
+            "Find All References",
+            IconName::TextSearch,
+            Box::new(FindReferences),
+            Needs::Related(Relation::References),
+        ),
+        (
+            "Go to Implementation",
+            IconName::ArrowRight,
+            Box::new(GoToImplementation),
+            Needs::Related(Relation::Implementations),
+        ),
+        (
+            "Go to Type Definition",
+            IconName::ArrowRight,
+            Box::new(GoToTypeDefinition),
+            Needs::Related(Relation::Types),
+        ),
+        (
+            "Go to Symbol in File",
+            IconName::ArrowRight,
+            Box::new(GoToSymbol),
+            Needs::Symbols,
+        ),
+        (
+            "Go to Symbol in Project",
+            IconName::ArrowRight,
+            Box::new(GoToProjectSymbol),
+            Needs::AllSymbols,
+        ),
+        (
+            "Format File",
+            IconName::Pencil,
+            Box::new(FormatFile),
+            Needs::Format,
+        ),
+        (
+            "Format Selection",
+            IconName::Pencil,
+            Box::new(FormatSelection),
+            Needs::FormatSelection,
+        ),
+        (
             "Show Hover",
             IconName::Info,
             Box::new(ShowHover),
@@ -185,6 +242,11 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState) -> Option<bool> 
             Needs::File => true,
             Needs::Edits => can_edit,
             Needs::Definition => can.defines,
+            Needs::Related(relation) => can.finds(relation),
+            Needs::Symbols => can.lists_symbols,
+            Needs::AllSymbols => can.finds_symbols,
+            Needs::Format => can.formats && can_edit,
+            Needs::FormatSelection => can.formats_ranges && can_edit,
             Needs::Hover => can.hovers,
             Needs::Signature => can.explains_calls,
             Needs::Completion => can.completes && can_edit,
@@ -214,6 +276,11 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-k cmd-0", FoldAll, EDITOR),
         KeyBinding::new("cmd-k cmd-j", UnfoldAll, EDITOR),
         KeyBinding::new("f12", GoToDefinition, EDITOR),
+        KeyBinding::new("shift-f12", FindReferences, EDITOR),
+        KeyBinding::new("cmd-f12", GoToImplementation, EDITOR),
+        KeyBinding::new("cmd-k cmd-t", GoToTypeDefinition, EDITOR),
+        KeyBinding::new("alt-shift-f", FormatFile, EDITOR),
+        KeyBinding::new("cmd-k cmd-f", FormatSelection, EDITOR),
         KeyBinding::new("f2", Rename, EDITOR),
         KeyBinding::new("cmd-.", ToggleCodeActions, EDITOR),
         KeyBinding::new("cmd-k cmd-i", ShowHover, EDITOR),
@@ -222,6 +289,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
         // From the whole window: the editor gets the focus first.
         KeyBinding::new("cmd-f", Search, None),
         KeyBinding::new("ctrl-g", GoToLine, None),
+        KeyBinding::new("cmd-shift-o", GoToSymbol, None),
+        // In a terminal the same key opens another one.
+        KeyBinding::new("cmd-t", GoToProjectSymbol, None),
     ]);
 }
 
@@ -277,6 +347,31 @@ impl Workbench {
             ShowCompletions,
             Rename,
             ToggleCodeActions
+        );
+        macro_rules! of_state {
+            ($root:expr, $($action:ty => $run:expr),*) => {{
+                let root = $root;
+                $(let root = self.on::<$action>(
+                    root,
+                    |this, _, cx| this.state.update(cx, $run),
+                    cx,
+                );)*
+                root
+            }};
+        }
+        let root = of_state!(
+            root,
+            FindReferences => |state, cx| {
+                state.find_related(Relation::References, cx);
+            },
+            GoToImplementation => |state, cx| {
+                state.find_related(Relation::Implementations, cx);
+            },
+            GoToTypeDefinition => |state, cx| {
+                state.find_related(Relation::Types, cx);
+            },
+            FormatFile => |state, cx| state.format_file(false, cx),
+            FormatSelection => |state, cx| state.format_file(true, cx)
         );
         of_file_view!(
             root,

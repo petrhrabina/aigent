@@ -11,7 +11,7 @@ use domain::{
 };
 
 use crate::MockBackend;
-use crate::code::{Edit, before, diagnostic};
+use crate::code::{Edit, before, mark};
 use crate::files::{AIGENT, BUILDERS, Files, GPUI, PHPILOT, ZED_FORK};
 use crate::pages::{MockPage, broken_page, page, real_page};
 
@@ -335,19 +335,19 @@ fn aigent_code(backend: &MockBackend, [main, acp, mermaid]: [&str; 3]) {
     backend.set_diagnostics(
         main,
         vec![
-            diagnostic(
+            mark(
                 "crates/keypress/src/key.rs",
                 (1, 5, 16),
                 Severity::Error,
                 "unresolved import `floem::ui_events`",
             ),
-            diagnostic(
+            mark(
                 theme,
                 (29, 9, 9),
                 Severity::Warning,
                 "this binding is used once, it could be inlined",
             ),
-            diagnostic(
+            mark(
                 theme,
                 (78, 13, 7),
                 Severity::Warning,

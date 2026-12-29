@@ -854,6 +854,8 @@ fn search_result_opens_the_file_on_its_line(cx: &mut TestAppContext) {
     assert_eq!(test.count("search-line-0-0", cx), 0);
     test.click(("search-file", 0usize), cx);
     assert_eq!(test.count("search-line-0-0", cx), 1);
+    // The list waits a while for more of what the servers say.
+    test.wait_for_search(cx);
     test.click("problems", cx);
     test.click(("code-problem", 0usize), cx);
     assert_eq!(

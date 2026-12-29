@@ -12,10 +12,11 @@ use floem_rope::RopeDelta;
 use lsp_types::{
     CallHierarchyIncomingCall, CallHierarchyItem, CodeAction, CodeActionResponse,
     CodeLens, Command, CompletionItem, CompletionResponse, Diagnostic,
-    DocumentHighlight, DocumentSymbolResponse, FoldingRange, GotoDefinitionResponse,
-    Hover, InlayHint, InlineCompletionResponse, InlineCompletionTriggerKind,
-    Location, Position, PrepareRenameResponse, Range, SelectionRange, SignatureHelp,
-    SymbolInformation, TextDocumentItem, TextEdit, WorkspaceEdit,
+    DocumentHighlight, DocumentSymbolResponse, FoldingRange, FormattingOptions,
+    GotoDefinitionResponse, Hover, InlayHint, InlineCompletionResponse,
+    InlineCompletionTriggerKind, Location, Position, PrepareRenameResponse, Range,
+    SelectionRange, SignatureHelp, SymbolInformation, TextDocumentItem, TextEdit,
+    WorkspaceEdit,
     request::{GotoImplementationResponse, GotoTypeDefinitionResponse},
 };
 use parking_lot::Mutex;
@@ -235,12 +236,16 @@ pub enum ProxyRequest {
     GetDocumentSymbols {
         path: PathBuf,
     },
+    /// The symbols of the whole workspace that fit the query, by the servers of the open file.
     GetWorkspaceSymbols {
-        /// The search query
+        path: PathBuf,
         query: String,
     },
     GetDocumentFormatting {
         path: PathBuf,
+        /// `None` for the whole file.
+        range: Option<Range>,
+        options: FormattingOptions,
     },
     GetOpenFilesContent {},
     /// The files of the workspace, without those that git ignores.
@@ -404,6 +409,8 @@ pub enum ProxyNotification {
     LspCancel {
         id: RequestId,
     },
+    /// Ends the language servers and starts those that an open file needs, also one that has failed.
+    RestartServers {},
     /// The end of what [`CoreNotification::ApplyEdit`](crate::core::CoreNotification::ApplyEdit)
     /// has asked for, and why it was not done.
     EditApplied {
@@ -665,6 +672,14 @@ pub struct Abilities {
     pub prepares_rename: bool,
     pub hints: bool,
     pub colours: bool,
+    pub finds_references: bool,
+    pub finds_implementations: bool,
+    pub finds_types: bool,
+    /// Whether it knows the symbols of a file, and those of the whole workspace.
+    pub lists_symbols: bool,
+    pub finds_symbols: bool,
+    pub formats: bool,
+    pub formats_ranges: bool,
 }
 
 pub trait ProxyCallback: Send + FnOnce(Result<ProxyResponse, RpcError>) {}
@@ -1050,28 +1065,12 @@ impl ProxyRpcHandler {
         self.request_async(ProxyRequest::GetCodeLensResolve { code_lens, path }, f);
     }
 
-    pub fn get_document_formatting(
-        &self,
-        path: PathBuf,
-        f: impl ProxyCallback + 'static,
-    ) {
-        self.request_async(ProxyRequest::GetDocumentFormatting { path }, f);
-    }
-
     pub fn get_document_symbols(
         &self,
         path: PathBuf,
         f: impl ProxyCallback + 'static,
     ) {
         self.request_async(ProxyRequest::GetDocumentSymbols { path }, f);
-    }
-
-    pub fn get_workspace_symbols(
-        &self,
-        query: String,
-        f: impl ProxyCallback + 'static,
-    ) {
-        self.request_async(ProxyRequest::GetWorkspaceSymbols { query }, f);
     }
 
     pub fn git_get_remote_file_url(

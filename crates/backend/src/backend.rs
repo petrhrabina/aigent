@@ -12,6 +12,7 @@ mod edits;
 mod git;
 mod handle;
 mod language_server;
+mod lines;
 mod notifications;
 mod search;
 mod servers;
@@ -28,13 +29,13 @@ use std::time::Duration;
 use std::{env, fs, io};
 
 use domain::{
-    Backend, BackendError, BackendEvent, ChatOption, Decision, Diagnostic,
-    DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature, FileEdit,
-    FileEntry, GitStatus, Listing, NewProject, NewRun, NewTerminal, NewThread,
-    OpenedDocument, OpenedTerminal, Page, PageScope, Patch, Profile, ProfileId,
-    Project, ProjectId, Result, Run, RunId, SearchId, SearchQuery, TaskInfo, Thread,
-    ThreadDetail, ThreadId, Workflow, Workspace, WorkspaceId, Worktree, WorktreeId,
-    checked_name, folder_name,
+    Backend, BackendError, BackendEvent, ChatOption, Decision, DocumentCopy,
+    DocumentOrigin, DocumentText, EventSender, Feature, FileEdit, FileEntry,
+    GitStatus, Listing, NewProject, NewRun, NewTerminal, NewThread, OpenedDocument,
+    OpenedTerminal, Page, PageScope, Patch, Profile, ProfileId, Project, ProjectId,
+    Result, Run, RunId, SearchId, SearchQuery, TaskInfo, Thread, ThreadDetail,
+    ThreadId, Workflow, Workspace, WorkspaceId, Worktree, WorktreeId, checked_name,
+    folder_name,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use grammars::Grammars;
@@ -58,6 +59,10 @@ pub use transcript::TranscriptReader;
 
 /// How long an answer of the proxy may take. A large repository on a slow disk fits into it.
 const LIMIT: Duration = Duration::from_secs(30);
+
+/// How long the end of the application waits for the language servers. One that does not listen is
+/// killed a bit sooner.
+const TO_END: Duration = Duration::from_secs(4);
 
 pub struct LocalBackend {
     store: Store,
@@ -278,6 +283,7 @@ impl Backend for LocalBackend {
         match feature {
             Feature::Files | Feature::Git | Feature::Changes => true,
             Feature::FileSearch | Feature::TextSearch => true,
+            Feature::LanguageServers => true,
             Feature::Threads | Feature::Profiles => self.threads.is_some(),
             Feature::Terminals | Feature::Tasks => self.shell.is_some(),
             _ => false,
@@ -664,8 +670,29 @@ impl Backend for LocalBackend {
         shell.tasks(cwd)
     }
 
-    fn diagnostics(&self, _: &Path) -> Result<Listing<Diagnostic>> {
-        not_offered("diagnostics")
+    fn lines(
+        &self,
+        cwd: &Path,
+        path: &str,
+        numbers: &[usize],
+    ) -> Result<Vec<String>> {
+        lines::read(&cwd.join(path), numbers)
+            .map_err(|error| cannot_read(&format!("The file {path}"), error))
+    }
+
+    fn restart_servers(&self, cwd: &Path) -> Result<()> {
+        let running = self.proxies.lock().get(cwd).cloned();
+        if let Some(proxy) = running {
+            proxy.line().tell(ProxyNotification::RestartServers {});
+        }
+        Ok(())
+    }
+
+    fn end(&self) {
+        self.proxies.lock().clear();
+        if !proxy::wait_for_servers(TO_END) {
+            tracing::warn!("a language server has not ended with the application");
+        }
     }
 
     fn open_terminal(&self, terminal: &NewTerminal) -> Result<OpenedTerminal> {

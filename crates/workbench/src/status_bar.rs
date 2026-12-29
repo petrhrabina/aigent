@@ -4,7 +4,7 @@
 
 use app_state::{AppState, Slot, TabKind};
 use document::LineEnding;
-use domain::{Feature, Thread, ThreadStatus};
+use domain::{Feature, ServerWork, Thread, ThreadStatus};
 use file_view::FileStatus;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
@@ -34,6 +34,9 @@ const TAB_HEIGHT: Pixels = px(27.);
 /// A longer name of a thread is cut on the tab, the tooltip has it whole.
 const TAB_WIDTH: Pixels = px(190.);
 
+/// A longer text of what a language server is at is cut, or the tabs of threads would move.
+const WORK_WIDTH: Pixels = px(220.);
+
 /// How thick the mark of the state on the bottom edge of a tab is.
 const MARK: Pixels = px(2.);
 
@@ -62,6 +65,9 @@ impl Workbench {
                 bar.left(root(&self.state, cx))
             })
             .left(problems(&self.state, cx))
+            .when_some(data.server_works.first(), |bar, work| {
+                bar.left(server_work(work, data.server_works.len(), cx))
+            })
             .when(data.offers(Feature::Threads), |bar| {
                 bar.child(self.thread_tabs(cx))
             })
@@ -159,6 +165,36 @@ impl Workbench {
                     }),
             )
     }
+}
+
+/// What a language server is at, without anything that moves by itself. More works are only counted.
+fn server_work(
+    work: &ServerWork,
+    count: usize,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let mut text = work.title.clone();
+    if let Some(percent) = work.percent {
+        text.push_str(&format!(" {percent} %"));
+    }
+    if let Some(message) = &work.message {
+        text.push_str(&format!(" {message}"));
+    }
+    if count > 1 {
+        text.push_str(&format!(" (+{})", count - 1));
+    }
+    let whole = SharedString::from(text);
+    let tip = format!("A language server is at work: {whole}");
+    div()
+        .id("server-work")
+        .test_support()
+        .role(Role::Label)
+        .aria_label(whole.clone())
+        .max_w(WORK_WIDTH)
+        .truncate()
+        .text_color(cx.theme().muted_foreground)
+        .child(whole)
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
 }
 
 /// A plain text of the bar, which a screen reader finds too.
@@ -374,9 +410,10 @@ fn root(state: &Entity<AppState>, cx: &App) -> AnyElement {
 fn problems(state: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
     let data = state.read(cx);
     let theme = cx.theme();
-    let (errors, warnings) = data.code_problem_counts();
+    let (errors, warnings) =
+        (data.code_problems.errors, data.code_problems.warnings);
     let of_app = data.diagnostics().problems().len();
-    let has_code = data.offers(Feature::Diagnostics);
+    let has_code = data.offers(Feature::LanguageServers);
     let count = |icon: IconName, count: usize, color: Hsla| {
         h_flex()
             .gap_1()

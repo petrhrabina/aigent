@@ -34,6 +34,8 @@ struct State {
     last_id: u64,
     /// How the next save is to end, in place of what it would do.
     next_save: Option<Result<Saved, CopyError>>,
+    /// The language server does not answer how a text is to be formatted.
+    never_formats: bool,
 }
 
 impl State {
@@ -143,6 +145,14 @@ impl Documents {
 
     pub fn end_next_save(&self, end: Result<Saved, CopyError>) {
         self.state().next_save = Some(end);
+    }
+
+    pub(crate) fn never_format(&self) {
+        self.state().never_formats = true;
+    }
+
+    pub(crate) fn never_formats(&self) -> bool {
+        self.state().never_formats
     }
 
     /// The text of a file that was opened or written.

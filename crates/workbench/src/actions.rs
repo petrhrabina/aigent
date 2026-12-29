@@ -48,6 +48,10 @@ actions!(
         ShowPages,
         ShowWorkflows,
         ShowProblems,
+        /// Ends the language servers of the folder and starts them again.
+        RestartServers,
+        /// Whether each save formats the file first.
+        ToggleFormatOnSave,
         OpenSettings,
         OpenThemes,
         OpenExtensions,
@@ -99,10 +103,15 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState) -> bool {
     if is(&Save) {
         return state.active_file().is_some_and(|it| it.state.can_save());
     }
+    if is(&RestartServers) {
+        // They run only for the open files.
+        return state.offers(Feature::LanguageServers)
+            && state.active_file().is_some();
+    }
     if is(&SaveAll) {
         return state.has_unsaved_files();
     }
-    let needed: [(Feature, &[&dyn Action]); 9] = [
+    let needed: [(Feature, &[&dyn Action]); 10] = [
         (
             Feature::Threads,
             &[&NewThread, &OpenThreads, &ToggleThreadPanel],
@@ -112,6 +121,7 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState) -> bool {
         (Feature::Files, &[&ShowExplorer]),
         (Feature::TextSearch, &[&ShowSearch]),
         (Feature::Changes, &[&ShowChanges]),
+        (Feature::LanguageServers, &[&ToggleFormatOnSave]),
         (Feature::Pages, &[&ShowPages]),
         (Feature::Workflows, &[&ShowWorkflows]),
         (
@@ -144,6 +154,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-shift-g", ShowChanges, None),
         KeyBinding::new("cmd-shift-m", ShowProblems, None),
         KeyBinding::new("cmd-,", OpenSettings, None),
+        KeyBinding::new("cmd-k cmd-r", RestartServers, None),
     ]);
     editor::bind_keys(cx);
     changes::bind_keys(cx);

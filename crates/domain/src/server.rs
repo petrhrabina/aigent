@@ -88,6 +88,26 @@ pub trait LanguageServers {
         new_name: &str,
     ) -> Result<Asked<FilesEdit>, CopyEnded>;
 
+    /// The places that have to do with the name at the place.
+    fn related(
+        &self,
+        relation: Relation,
+        at: Utf16Position,
+    ) -> Result<Asked<Vec<Definition>>, CopyEnded>;
+
+    /// The symbols of the document, in the order of its text.
+    fn symbols(&self) -> Result<Asked<Vec<Symbol>>, CopyEnded>;
+
+    /// The symbols of the whole project that fit the query, by the servers of this document.
+    fn find_symbols(&self, query: &str) -> Result<Asked<Vec<Symbol>>, CopyEnded>;
+
+    /// What makes the text well formatted, or only a range of it.
+    fn format(
+        &self,
+        range: Option<Range<Utf16Position>>,
+        indent: Indent,
+    ) -> Result<Asked<Vec<TextChange>>, CopyEnded>;
+
     fn hints(&self) -> Result<Asked<Vec<Hint>>, CopyEnded>;
 
     /// The meaning of the names in the text, for their colours.
@@ -112,6 +132,57 @@ pub struct Abilities {
     pub prepares_rename: bool,
     pub hints: bool,
     pub colours: bool,
+    pub finds_references: bool,
+    pub finds_implementations: bool,
+    pub finds_types: bool,
+    /// It knows the symbols of the document, and those of the whole project.
+    pub lists_symbols: bool,
+    pub finds_symbols: bool,
+    pub formats: bool,
+    pub formats_ranges: bool,
+}
+
+impl Abilities {
+    pub fn finds(&self, relation: Relation) -> bool {
+        match relation {
+            Relation::References => self.finds_references,
+            Relation::Implementations => self.finds_implementations,
+            Relation::Types => self.finds_types,
+        }
+    }
+}
+
+/// What a place has to do with a name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Relation {
+    /// The name is used there. Where it is defined is not among them.
+    References,
+    Implementations,
+    /// The type of what has the name is defined there.
+    Types,
+}
+
+/// Something in the code that has a name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Symbol {
+    pub name: String,
+    /// In one word, such as "function".
+    pub kind: &'static str,
+    /// The name of what it is in.
+    pub container: Option<String>,
+    /// In how many others it is, as far as the server says it.
+    pub depth: usize,
+    /// The path of its file, as in [`Definition::path`]. `None` for the document that was asked
+    /// about.
+    pub path: Option<String>,
+    pub at: Utf16Position,
+}
+
+/// What the document is indented with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Indent {
+    pub width: u32,
+    pub is_by_tabs: bool,
 }
 
 /// Something of one server that it gets back later as it was.

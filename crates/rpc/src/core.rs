@@ -85,8 +85,17 @@ pub enum CoreNotification {
         id: u64,
         edit: WorkspaceEdit,
     },
+    /// How far `server` is with a longer work. The tokens of two servers can be the same.
     WorkDoneProgress {
+        server: PluginId,
         progress: ProgressParams,
+    },
+    /// A language server of the plugin `name` has ended by itself or could not start. It does not
+    /// start again until [`ProxyNotification::RestartServers`](crate::proxy::ProxyNotification::RestartServers).
+    ServerFailed {
+        name: String,
+        /// In a sentence without its full stop.
+        why: String,
     },
     ShowMessage {
         title: String,
@@ -342,8 +351,12 @@ impl CoreRpcHandler {
         self.notification(CoreNotification::ServersChanged {});
     }
 
-    pub fn work_done_progress(&self, progress: ProgressParams) {
-        self.notification(CoreNotification::WorkDoneProgress { progress });
+    pub fn work_done_progress(&self, server: PluginId, progress: ProgressParams) {
+        self.notification(CoreNotification::WorkDoneProgress { server, progress });
+    }
+
+    pub fn server_failed(&self, name: String, why: String) {
+        self.notification(CoreNotification::ServerFailed { name, why });
     }
 
     pub fn show_message(&self, title: String, message: ShowMessageParams) {

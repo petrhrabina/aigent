@@ -2,7 +2,7 @@
 //! [`super::server`]. It answers by a script and writes down what it was asked.
 
 use document::Wish;
-use domain::{CopyError, Utf16Position};
+use domain::{CopyError, Relation, Utf16Position};
 use gpui_kit::component::input::{
     GoToDefinition, Rename, ShowHover, ToggleCodeActions,
 };
@@ -34,6 +34,13 @@ fn capabilities() -> Value {
         "executeCommandProvider": { "commands": ["fix"] },
         "renameProvider": { "prepareProvider": true },
         "inlayHintProvider": true,
+        "referencesProvider": true,
+        "implementationProvider": true,
+        "typeDefinitionProvider": true,
+        "documentSymbolProvider": true,
+        "workspaceSymbolProvider": true,
+        "documentFormattingProvider": true,
+        "documentRangeFormattingProvider": true,
         "semanticTokensProvider": {
             "legend": { "tokenTypes": ["keyword", "function"], "tokenModifiers": [] },
             "full": true,
@@ -502,6 +509,168 @@ async fn an_edit_for_an_older_text_finds_its_place_or_is_refused(
     plan(&edit(Some(99), &[]), None, cx).unwrap_err();
     test.run(Undo, cx);
     assert_eq!(test.text(&open, cx), "😀 one two one\n");
+    test.assert_same(&open, cx);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn places_and_symbols_come_as_lists(cx: &mut TestAppContext) {
+    let test = Test::plain("questions-lists", cx);
+    let uri = |path: &str| format!("file://{}", test.cwd.join(path).display());
+    let place = |path: &str, line: u32| json!({ "uri": uri(path), "range": range(line, 3..6) });
+    let symbol = |name: &str, path: &str| json!({ "name": name, "kind": 12, "location": place(path, 2) });
+    let answers = json!({
+        "textDocument/references": [place("b.rs", 1), place(FILE, 0)],
+        "textDocument/implementation": place("c.rs", 2),
+        "textDocument/typeDefinition": Value::Null,
+        // Two servers can say the same, and this one says it twice.
+        "textDocument/definition": [place("b.rs", 1), place("b.rs", 1), place("c.rs", 2)],
+        "textDocument/documentSymbol": [symbol("one", FILE)],
+        "workspace/symbol": [symbol("one", "src/d.rs")],
+    });
+    let (server, open, wishes) = test.open_served("fn one() {}\n", answers, cx);
+    let at = Utf16Position { line: 0, column: 4 };
+    let mut related = |relation| {
+        let found = test.answer(&open, cx, |document, cx| {
+            document.ask("related", |it| it.related(relation, at), cx)
+        });
+        let found = found.unwrap().into_iter();
+        found
+            .map(|it| (it.path, it.range.start.line))
+            .collect::<Vec<_>>()
+    };
+    let references = [("b.rs".to_string(), 1), (FILE.to_string(), 0)];
+    assert_eq!(related(Relation::References), references);
+    assert_eq!(
+        related(Relation::Implementations),
+        [("c.rs".to_string(), 2)]
+    );
+    assert_eq!(related(Relation::Types), []);
+
+    let symbols = test.answer(&open, cx, |document, cx| {
+        document.ask("symbols", |it| it.symbols(), cx)
+    });
+    let symbols = symbols.unwrap();
+    assert_eq!(
+        (symbols[0].name.as_str(), symbols[0].kind),
+        ("one", "function")
+    );
+    let found = test.answer(&open, cx, |document, cx| {
+        document.ask("project symbols", |it| it.find_symbols("on"), cx)
+    });
+    assert_eq!(found.unwrap()[0].path.as_deref(), Some("src/d.rs"));
+    assert_eq!(server.asked("workspace/symbol")[0]["params"]["query"], "on");
+
+    // The kit would go to the first one, here the user chooses.
+    test.caret(&open, 4, cx);
+    test.run(GoToDefinition, cx);
+    test.pass_until(&open, cx, "choice", |cx| {
+        cx.read(|cx| match &wishes.read(cx).0[..] {
+            [Wish::Choose(found)] => {
+                let paths: Vec<_> = found.iter().map(|it| &it.path).collect();
+                paths == ["b.rs", "c.rs"]
+            }
+            _ => false,
+        })
+    });
+    test.capture.expect_errors(&[]);
+}
+
+impl Test {
+    /// Saves with formatting. The time of the window goes on until the end.
+    fn save_formatted(&self, open: &Open, cx: &mut TestAppContext) {
+        let mut end = open.document.update(cx, |document, cx| {
+            document.set_formats_on_save(true);
+            document.save(cx)
+        });
+        self.pass_until(open, cx, "end of the save", |_| {
+            end.try_recv().unwrap().is_some_and(|end| {
+                end.unwrap();
+                true
+            })
+        });
+    }
+}
+
+#[gpui_kit::test]
+async fn formatting_is_one_step_and_goes_before_the_save(cx: &mut TestAppContext) {
+    let test = Test::plain("questions-format", cx);
+    let whole = json!({
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 1, "character": 0 },
+    });
+    let answers = json!({
+        "textDocument/formatting":
+            [{ "range": whole, "newText": "fn one() { two() }\n" }],
+        "textDocument/rangeFormatting": [{ "range": range(0, 2..4), "newText": " " }],
+    });
+    let text = "fn  one( ) {two()}\n";
+    let (server, open, _) = test.open_served(text, answers, cx);
+    // Only the selection. The server says itself what of it is to change.
+    test.select(&open, vec![0..7], cx);
+    let formatted = test.answer(&open, cx, |document, cx| document.format(true, cx));
+    assert_eq!(formatted, Ok(()));
+    assert_eq!(test.text(&open, cx), "fn one( ) {two()}\n");
+    let params = &server.asked("textDocument/rangeFormatting")[0]["params"];
+    assert_eq!(params["range"], range(0, 0..7));
+    assert_eq!(params["options"]["insertSpaces"], true);
+    test.run(Undo, cx);
+    assert_eq!(test.text(&open, cx), text);
+
+    // A save of a file without a change formats nothing.
+    test.save_formatted(&open, cx);
+    assert_eq!(test.on_disk().unwrap(), text);
+    // The caret stays at its letter, though the server writes the whole text anew.
+    test.caret(&open, text.find("wo()").unwrap(), cx);
+    let formatted =
+        test.answer(&open, cx, |document, cx| document.format(false, cx));
+    assert_eq!(formatted, Ok(()));
+    let done = "fn one() { two() }\n";
+    assert_eq!(test.text(&open, cx), done);
+    let caret = cx.read(|cx| open.editor.read(cx).cursor());
+    assert_eq!(caret, done.find("wo()").unwrap());
+    test.save_formatted(&open, cx);
+    assert_eq!(test.on_disk().unwrap(), done);
+    test.run(Undo, cx);
+    assert_eq!(test.text(&open, cx), text);
+    // What is saved is what the server has made of it.
+    test.save_formatted(&open, cx);
+    assert_eq!(test.on_disk().unwrap(), done);
+    test.assert_same(&open, cx);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn a_server_that_does_not_format_holds_up_no_save(cx: &mut TestAppContext) {
+    let test = Test::plain("questions-format-late", cx);
+    let answers = json!({ "textDocument/formatting": { "$never": true } });
+    let (server, open, _) = test.open_served("fn one() {}\n", answers, cx);
+    test.caret(&open, 0, cx);
+    test.write(&open, "// a\n", cx);
+    let mut end = open.document.update(cx, |document, cx| {
+        document.set_formats_on_save(true);
+        document.save(cx)
+    });
+    test.wait_for(&open, cx, "question", |_| {
+        !server.asked("textDocument/formatting").is_empty()
+    });
+    // What is written while it waits is not lost and is in the file too.
+    test.write(&open, "// b\n", cx);
+    cx.executor().advance_clock(Duration::from_millis(1400));
+    cx.run_until_parked();
+    assert_eq!(end.try_recv().unwrap(), None);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    test.wait_for(&open, cx, "end of the save", |_| {
+        end.try_recv().unwrap().is_some_and(|end| end.is_ok())
+    });
+    let text = "// a\n// b\nfn one() {}\n";
+    assert_eq!(
+        (
+            test.on_disk().unwrap().as_str(),
+            test.text(&open, cx).as_str()
+        ),
+        (text, text)
+    );
     test.assert_same(&open, cx);
     test.capture.expect_errors(&[]);
 }

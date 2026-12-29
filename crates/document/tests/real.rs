@@ -5,6 +5,8 @@
 #[allow(clippy::single_range_in_vec_init)]
 #[path = "real/disk.rs"]
 mod disk;
+#[path = "real/life.rs"]
+mod life;
 #[path = "real/programs.rs"]
 mod programs;
 #[path = "real/properties.rs"]
@@ -65,6 +67,8 @@ struct Test {
     capture: Capture,
     backend: Arc<LocalBackend>,
     events: RefCell<UnboundedReceiver<BackendEvent>>,
+    /// Those of the events that are not for a document.
+    others: RefCell<Vec<BackendEvent>>,
     window: Cell<AnyWindowHandle>,
     shown: Entity<Shown>,
     language: &'static str,
@@ -101,6 +105,7 @@ impl Test {
             cwd,
             backend,
             events,
+            others: RefCell::default(),
             shown,
             language: "rust",
         }
@@ -181,7 +186,7 @@ impl Test {
                 BackendEvent::Diagnostics(told) if told.path == FILE => {
                     document.take_diagnostics(&told, cx);
                 }
-                _ => {}
+                other => self.others.borrow_mut().push(other),
             });
         }
         cx.run_until_parked();

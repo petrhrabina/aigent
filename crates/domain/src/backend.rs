@@ -8,12 +8,12 @@ use language::{Grammar, Language};
 use serde_json::Value;
 
 use crate::{
-    BackendError, BackendEvent, ChatOption, ContextPage, Decision, Diagnostic,
-    DocumentCopy, DocumentOrigin, DocumentText, ErrorKind, FileEdit, FileEntry,
-    GitStatus, NewTerminal, OpenedDocument, OpenedTerminal, Page, PageScope, Patch,
-    Profile, ProfileId, Project, ProjectId, Result, Run, RunId, SearchId,
-    SearchQuery, TaskInfo, Thread, ThreadDetail, ThreadId, Workflow, WorkflowId,
-    Workspace, WorkspaceId, Worktree, WorktreeId,
+    BackendError, BackendEvent, ChatOption, ContextPage, Decision, DocumentCopy,
+    DocumentOrigin, DocumentText, ErrorKind, FileEdit, FileEntry, GitStatus,
+    NewTerminal, OpenedDocument, OpenedTerminal, Page, PageScope, Patch, Profile,
+    ProfileId, Project, ProjectId, Result, Run, RunId, SearchId, SearchQuery,
+    TaskInfo, Thread, ThreadDetail, ThreadId, Workflow, WorkflowId, Workspace,
+    WorkspaceId, Worktree, WorktreeId,
 };
 
 /// A list and what failed while it was read. So one folder that cannot be read does not hide the
@@ -85,7 +85,8 @@ pub enum Feature {
     /// What is changed in a file, staging, a commit and throwing the changes away.
     Changes,
     Tasks,
-    Diagnostics,
+    /// Language servers: what is wrong in the code, and what they know of it.
+    LanguageServers,
     Terminals,
     /// The settings, the themes and the extensions. They have no call yet.
     Settings,
@@ -279,12 +280,26 @@ pub trait Backend: Send + Sync {
 
     /// The tasks of the Taskfile in the folder.
     fn tasks(&self, cwd: &Path) -> Result<Listing<TaskInfo>>;
-    /// The errors and warnings in the code from the language servers.
-    fn diagnostics(&self, cwd: &Path) -> Result<Listing<Diagnostic>>;
-
     /// Starts a shell, or a task when one is given. The terminal is the caller's, the backend keeps no
     /// list of them.
     fn open_terminal(&self, terminal: &NewTerminal) -> Result<OpenedTerminal>;
+
+    /// The lines with these numbers, from one, of a file that need not be open. One that is not there
+    /// is empty.
+    fn lines(
+        &self,
+        cwd: &Path,
+        path: &str,
+        numbers: &[usize],
+    ) -> Result<Vec<String>>;
+
+    /// Ends the language servers of the folder and starts those that its open documents need, also
+    /// one that has failed.
+    fn restart_servers(&self, cwd: &Path) -> Result<()>;
+
+    /// The application ends. Ends the programs that would go on without it, and waits for them for a
+    /// moment.
+    fn end(&self) {}
 
     /// The end of the edit that [`BackendEvent::EditAsked`] has asked for, and why it was not done.
     fn answer_edit(

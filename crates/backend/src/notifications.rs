@@ -1,15 +1,16 @@
 //! What a proxy says by itself, taken apart in one place.
 
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crossbeam_channel::Sender;
 use domain::{
-    BackendEvent, EventSender, FileMatches, LineMatch, SearchEnd, SearchId,
-    TerminalOutput,
+    BackendEvent, EventSender, FileDiagnostics, FileMatches, LineMatch, SearchEnd,
+    SearchId, ServerWork, TerminalOutput,
 };
-use lsp_types::MessageType;
+use lsp_types::{MessageType, NumberOrString, ProgressParamsValue};
 use parking_lot::Mutex;
 use rpc::{
     RequestId,
@@ -35,10 +36,26 @@ pub(crate) struct Reader {
     /// Dropped once the state of git is known, which wakes who waits for it.
     telling: Option<Sender<Infallible>>,
     terminals: Terminals,
+    /// What the servers are at, and the files that each has said something of. It ends with them.
+    works: HashMap<(u64, String), ServerWork>,
+    marked: HashSet<(u64, String)>,
 }
 
 impl Drop for Reader {
     fn drop(&mut self) {
+        for (server, path) in std::mem::take(&mut self.marked) {
+            let nothing = FileDiagnostics {
+                cwd: self.cwd.clone(),
+                path,
+                server,
+                revision: None,
+                items: Vec::new().into(),
+            };
+            self.events.send(&BackendEvent::Diagnostics(nothing));
+        }
+        for (id, _) in std::mem::take(&mut self.works) {
+            self.tell_work(id, None);
+        }
         // Nothing more comes from them, and who reads one is to know.
         self.terminals.lock().clear();
     }
@@ -60,7 +77,15 @@ impl Reader {
             proxy,
             telling: Some(telling),
             terminals,
+            works: HashMap::new(),
+            marked: HashSet::new(),
         }
+    }
+
+    fn tell_work(&self, id: (u64, String), work: Option<ServerWork>) {
+        let cwd = self.cwd.clone();
+        self.events
+            .send(&BackendEvent::ServerWork { cwd, id, work });
     }
 
     /// The last that a terminal says.
@@ -116,6 +141,11 @@ impl CoreHandler for Reader {
                 let diagnostics =
                     language_server::diagnostics_of(&self.cwd, server, diagnostics);
                 if let Some(diagnostics) = diagnostics {
+                    let file = (diagnostics.server, diagnostics.path.clone());
+                    match diagnostics.items.is_empty() {
+                        true => self.marked.remove(&file),
+                        false => self.marked.insert(file),
+                    };
                     self.events.send(&BackendEvent::Diagnostics(diagnostics));
                 }
             }
@@ -159,6 +189,25 @@ impl CoreHandler for Reader {
                 self.events
                     .send(&BackendEvent::ServersChanged { cwd: cwd() });
             }
+            CoreNotification::WorkDoneProgress { server, progress } => {
+                let token = match progress.token {
+                    NumberOrString::Number(number) => number.to_string(),
+                    NumberOrString::String(text) => text,
+                };
+                let ProgressParamsValue::WorkDone(told) = progress.value;
+                let id = (server.0, token);
+                let work = language_server::work(self.works.get(&id), told);
+                match &work {
+                    Some(work) => self.works.insert(id.clone(), work.clone()),
+                    None => self.works.remove(&id),
+                };
+                self.tell_work(id, work);
+            }
+            CoreNotification::ServerFailed { name, why } => {
+                let cwd = cwd();
+                self.events
+                    .send(&BackendEvent::ServerFailed { cwd, name, why });
+            }
             CoreNotification::AskServersAgain {} => {
                 self.events
                     .send(&BackendEvent::ServersKnowMore { cwd: cwd() });
@@ -185,7 +234,6 @@ impl CoreHandler for Reader {
             // They are named so that a new one has to be thought of.
             CoreNotification::OpenPaths { .. }
             | CoreNotification::ServerStatus { .. }
-            | CoreNotification::WorkDoneProgress { .. }
             | CoreNotification::LspCancel { .. }
             | CoreNotification::VoltInstalled { .. }
             | CoreNotification::VoltInstalling { .. }

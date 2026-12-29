@@ -54,7 +54,7 @@ impl Given {
             WorkDoneProgress::Report(_) => false,
             WorkDoneProgress::End(_) => self.progress.remove(&key),
         };
-        self.core_rpc.work_done_progress(progress);
+        self.core_rpc.work_done_progress(plugin, progress);
     }
 
     /// Takes back all that `plugin` has given, and takes nothing more from it.
@@ -64,10 +64,9 @@ impl Given {
             self.progress.extract_if(|(of, _)| *of == plugin).collect();
         for (_, token) in of_plugin {
             let end = WorkDoneProgress::End(WorkDoneProgressEnd { message: None });
-            self.core_rpc.work_done_progress(ProgressParams {
-                token,
-                value: ProgressParamsValue::WorkDone(end),
-            });
+            let value = ProgressParamsValue::WorkDone(end);
+            let progress = ProgressParams { token, value };
+            self.core_rpc.work_done_progress(plugin, progress);
         }
         let files = self.diagnostics.extract_if(|(of, _)| *of == plugin);
         for (_, uri) in files {
@@ -195,7 +194,7 @@ mod tests {
         let told = || -> Vec<(ProgressToken, bool)> {
             let of = |rpc| match rpc {
                 CoreRpc::Notification(notification) => match *notification {
-                    CoreNotification::WorkDoneProgress { progress } => {
+                    CoreNotification::WorkDoneProgress { progress, .. } => {
                         let ProgressParamsValue::WorkDone(value) = progress.value;
                         let begins = matches!(value, WorkDoneProgress::Begin(_));
                         Some((progress.token, begins))

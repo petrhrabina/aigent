@@ -1,29 +1,38 @@
 //! The page Problems: errors in the code from the language servers, and below them the warnings,
 //! errors and panics of the application from this run with the whole record of the journal.
 
+mod code_list;
+
 use std::collections::HashSet;
 
 use app_state::AppState;
 use diagnostics::Problem;
-use domain::{Diagnostic, Feature, Severity};
+use domain::Feature;
 use gpui_kit::component::{
-    ActiveTheme, Icon, Sizable, StyledExt, accordion::Accordion, h_flex, tag::Tag,
-    v_flex,
+    ActiveTheme, Sizable, StyledExt, accordion::Accordion, h_flex, tag::Tag, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use ui::{code, message, row, section};
+use ui::{code, message};
+
+use crate::code_list::CodeList;
 
 pub struct ProblemsView {
     state: Entity<AppState>,
+    code: Entity<CodeList>,
     /// The indexes of the expanded problems from the start of the run.
     open: HashSet<usize>,
 }
 
 impl ProblemsView {
-    pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        state: Entity<AppState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         Self {
+            code: cx.new(|cx| CodeList::new(state.clone(), window, cx)),
             state,
             open: HashSet::new(),
         }
@@ -99,40 +108,6 @@ impl ProblemsView {
     }
 }
 
-/// An error in the code, a click opens the file on its line.
-fn code_problem(
-    ix: usize,
-    problem: &Diagnostic,
-    state: &Entity<AppState>,
-    cx: &App,
-) -> impl IntoElement + use<> {
-    let theme = cx.theme();
-    let (icon, color) = match problem.severity {
-        Severity::Error => (assets::IconName::CircleX, theme.danger),
-        Severity::Warning => (assets::IconName::TriangleAlert, theme.warning),
-        Severity::Info | Severity::Hint => (assets::IconName::Info, theme.info),
-    };
-    let place = format!("{}:{}:{}", problem.path, problem.line, problem.column);
-    let (state, path, line) = (state.clone(), problem.path.clone(), problem.line);
-    row(("code-problem", ix), cx)
-        .test_support()
-        .cursor_pointer()
-        .hover(|this| this.bg(theme.muted))
-        .child(Icon::new(icon).small().text_color(color))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(problem.message.clone()),
-        )
-        .child(message(problem.source.clone(), cx))
-        .child(message(place, cx))
-        .on_click(move |_, _, cx| {
-            state.update(cx, |state, cx| state.open_file_at(path.clone(), line, cx));
-        })
-}
-
 impl Render for ProblemsView {
     fn render(
         &mut self,
@@ -140,63 +115,60 @@ impl Render for ProblemsView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let state = self.state.read(cx);
-        let has_code = state.offers(Feature::Diagnostics);
-        let in_code = state.code_problems.items().iter().enumerate();
-        let in_code: Vec<_> = in_code
-            .map(|(ix, problem)| {
-                code_problem(ix, problem, &self.state, cx).into_any_element()
-            })
-            .collect();
+        let has_code = state.offers(Feature::LanguageServers);
         let diagnostics = state.diagnostics();
         let problems = diagnostics.problems();
         let file = diagnostics.run_file().display().to_string();
+        let is_code_empty = self.code.read(cx).is_empty(cx);
 
-        div().id("problems").size_full().overflow_y_scroll().child(
-            v_flex()
-                .w_full()
-                .gap_2()
-                .pb_4()
-                .child(div().text_2xl().font_semibold().child("Problems"))
-                .when(has_code, |this| {
-                    this.child(section(
-                        "In the code",
-                        div(),
-                        v_flex()
-                            .gap_1()
-                            .when(in_code.is_empty(), |this| {
-                                this.child(message(
-                                    "The language servers report nothing.",
-                                    cx,
-                                ))
-                            })
-                            .children(in_code),
-                    ))
+        let of_app = v_flex()
+            .w_full()
+            .gap_2()
+            .pb_4()
+            .child(div().text_lg().font_semibold().child("In the application"))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(file),
+            )
+            .when(problems.is_empty(), |this| {
+                this.child(message("Nothing has gone wrong in this run.", cx))
+            })
+            // The newest is on top, but the index stays that from the start, so that what is
+            // expanded does not jump.
+            .children(
+                problems
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .map(|(ix, problem)| self.problem(ix, problem, cx)),
+            );
+        // Each part scrolls by itself: the list of the code draws only the rows in sight, for which it
+        // has to know its height.
+        v_flex()
+            .id("problems")
+            .size_full()
+            .gap_4()
+            .child(div().text_2xl().font_semibold().child("Problems"))
+            .when(has_code, |this| {
+                let code = div().w_full().child(self.code.clone());
+                this.child(match is_code_empty {
+                    true => code.flex_shrink_0(),
+                    false => code.flex_1().min_h_0(),
                 })
-                .child(
-                    div()
-                        .pt_2()
-                        .text_lg()
-                        .font_semibold()
-                        .child("In the application"),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(file),
-                )
-                .when(problems.is_empty(), |this| {
-                    this.child(message("Nothing has gone wrong in this run.", cx))
-                })
-                // The newest is on top, but the index stays that from the start, so that what is
-                // expanded does not jump.
-                .children(
-                    problems
-                        .iter()
-                        .enumerate()
-                        .rev()
-                        .map(|(ix, problem)| self.problem(ix, problem, cx)),
-                ),
-        )
+            })
+            .child(
+                div()
+                    .id("problems-of-app")
+                    .w_full()
+                    .overflow_y_scroll()
+                    .map(|this| match is_code_empty || !has_code {
+                        true => this.flex_1().min_h_0(),
+                        // What there is to say is mostly short.
+                        false => this.flex_shrink_0().max_h(relative(0.4)),
+                    })
+                    .child(of_app),
+            )
     }
 }

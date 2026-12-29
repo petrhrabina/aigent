@@ -665,6 +665,7 @@ async fn only_what_is_offered_is_shown_and_other_keys_do_nothing(
             "Search in Files",
             "Show Changes",
             "Show Problems",
+            "Toggle Format on Save",
             "Toggle Sidebar",
             "Go to Workspace",
             "Add Workspace",

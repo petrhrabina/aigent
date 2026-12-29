@@ -7,6 +7,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
+    time::Instant,
 };
 
 use anyhow::{Result, anyhow};
@@ -26,6 +27,7 @@ use lsp_types::{
     SemanticTokensServerCapabilities, ServerCapabilities, ShowMessageParams,
     TextDocumentIdentifier, TextDocumentSaveRegistrationOptions,
     TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncSaveOptions,
+    TypeDefinitionProviderCapability,
     notification::{
         Cancel, DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument,
         DidSaveTextDocument, Initialized, LogMessage, Notification, Progress,
@@ -38,10 +40,10 @@ use lsp_types::{
         DocumentSymbolRequest, ExecuteCommand, FoldingRangeRequest, Formatting,
         GotoDefinition, GotoImplementation, GotoTypeDefinition, HoverRequest,
         Initialize, InlayHintRefreshRequest, InlayHintRequest,
-        InlineCompletionRequest, PrepareRenameRequest, References,
+        InlineCompletionRequest, PrepareRenameRequest, RangeFormatting, References,
         RegisterCapability, Rename, ResolveCompletionItem, SelectionRangeRequest,
-        SemanticTokensFullRequest, SemanticTokensRefresh, SignatureHelpRequest,
-        WorkDoneProgressCreate, WorkspaceSymbolRequest,
+        SemanticTokensFullRequest, SemanticTokensRefresh, Shutdown,
+        SignatureHelpRequest, WorkDoneProgressCreate, WorkspaceSymbolRequest,
     },
 };
 use parking_lot::Mutex;
@@ -201,6 +203,8 @@ pub struct PluginServerRpcHandler {
     io_ended: Arc<AtomicBool>,
     /// Set when Lapce asked the plugin or server to stop, so that its end is no surprise.
     stop_asked: Arc<AtomicBool>,
+    /// Told once the request `shutdown` is answered, or nobody is there to answer it.
+    let_go: (Sender<()>, Receiver<()>),
     id: Arc<AtomicU64>,
     server_pending: Arc<Mutex<HashMap<Id, PendingRequest>>>,
     /// The files that a language server is for and what it can be asked for, set once it runs.
@@ -307,6 +311,7 @@ impl PluginServerRpcHandler {
             io_tx,
             io_ended: Arc::new(AtomicBool::new(false)),
             stop_asked: Arc::new(AtomicBool::new(false)),
+            let_go: crossbeam_channel::bounded(1),
             id: Arc::new(AtomicU64::new(0)),
             server_pending: Arc::new(Mutex::new(HashMap::new())),
             serves: Arc::new(OnceLock::new()),
@@ -562,15 +567,42 @@ impl PluginServerRpcHandler {
         self.stop_asked.load(Ordering::SeqCst)
     }
 
+    /// The same for a thread that must not keep this handler.
+    pub(crate) fn stop_flag(&self) -> Arc<AtomicBool> {
+        self.stop_asked.clone()
+    }
+
     /// Marks the stop that follows as asked for by Lapce, so that it is not logged as a failure.
     /// For what makes the server exit before [`Self::shutdown`] is called.
     pub(crate) fn stop_is_asked(&self) {
         self.stop_asked.store(true, Ordering::SeqCst);
     }
 
+    /// Waits for the answer to the request `shutdown`. Returns whether it has come by `end`, or
+    /// nobody is there to give it.
+    pub(crate) fn is_let_go(&self, end: Instant) -> bool {
+        self.let_go.1.recv_deadline(end).is_ok()
+    }
+
+    /// Asks the plugin or server to stop, which its main loop then sees to.
     pub fn shutdown(&self) {
-        self.stop_asked.store(true, Ordering::SeqCst);
-        // to kill lsp
+        self.stop_is_asked();
+        // The thread of a plugin ends at it, or it would wait for the next message. A language server
+        // answers it.
+        let let_go = self.let_go.0.clone();
+        self.server_request_async(
+            Shutdown::METHOD,
+            Value::Null,
+            None,
+            None,
+            false,
+            move |_| {
+                if let_go.try_send(()).is_err() {
+                    tracing::trace!("it was asked to stop twice");
+                }
+            },
+        );
+        // to end the process of a language server
         self.handle_rpc(PluginServerRpc::Handler(
             PluginHandlerNotification::Shutdown,
         ));
@@ -900,31 +932,26 @@ impl PluginHostHandler {
                 })
                 .unwrap_or(false),
             GotoTypeDefinition::METHOD => {
-                self.server_capabilities.type_definition_provider.is_some()
-            }
-            References::METHOD => self
-                .server_capabilities
-                .references_provider
-                .as_ref()
-                .map(|r| match r {
-                    OneOf::Left(is_capable) => *is_capable,
-                    OneOf::Right(_) => true,
-                })
-                .unwrap_or(false),
-            GotoImplementation::METHOD => self
-                .server_capabilities
-                .implementation_provider
-                .as_ref()
-                .map(|r| match r {
-                    ImplementationProviderCapability::Simple(is_capable) => {
+                match &self.server_capabilities.type_definition_provider {
+                    Some(TypeDefinitionProviderCapability::Simple(is_capable)) => {
                         *is_capable
                     }
-                    ImplementationProviderCapability::Options(_) => {
-                        // todo
-                        false
+                    Some(TypeDefinitionProviderCapability::Options(_)) => true,
+                    None => false,
+                }
+            }
+            References::METHOD => {
+                is_on(&self.server_capabilities.references_provider)
+            }
+            GotoImplementation::METHOD => {
+                match &self.server_capabilities.implementation_provider {
+                    Some(ImplementationProviderCapability::Simple(is_capable)) => {
+                        *is_capable
                     }
-                })
-                .unwrap_or(false),
+                    Some(ImplementationProviderCapability::Options(_)) => true,
+                    None => false,
+                }
+            }
             FoldingRangeRequest::METHOD => self
                 .server_capabilities
                 .folding_range_provider
@@ -950,15 +977,12 @@ impl PluginHostHandler {
                     CodeActionProviderCapability::Options(_) => true,
                 })
                 .unwrap_or(false),
-            Formatting::METHOD => self
-                .server_capabilities
-                .document_formatting_provider
-                .as_ref()
-                .map(|f| match f {
-                    OneOf::Left(is_capable) => *is_capable,
-                    OneOf::Right(_) => true,
-                })
-                .unwrap_or(false),
+            Formatting::METHOD => {
+                is_on(&self.server_capabilities.document_formatting_provider)
+            }
+            RangeFormatting::METHOD => {
+                is_on(&self.server_capabilities.document_range_formatting_provider)
+            }
             SemanticTokensFullRequest::METHOD => {
                 self.server_capabilities.semantic_tokens_provider.is_some()
             }
@@ -970,10 +994,10 @@ impl PluginHostHandler {
                 .inline_completion_provider
                 .is_some(),
             DocumentSymbolRequest::METHOD => {
-                self.server_capabilities.document_symbol_provider.is_some()
+                is_on(&self.server_capabilities.document_symbol_provider)
             }
             WorkspaceSymbolRequest::METHOD => {
-                self.server_capabilities.workspace_symbol_provider.is_some()
+                is_on(&self.server_capabilities.workspace_symbol_provider)
             }
             PrepareRenameRequest::METHOD => {
                 is_on(&self.server_capabilities.rename_provider)
@@ -1475,7 +1499,12 @@ impl PluginHostHandler {
                 params.options,
                 spawner_ended,
             ) {
-                tracing::error!("{:?}", err);
+                // One that was given up with its plugin has not failed.
+                if spawner.stop_was_asked() {
+                    tracing::debug!("{err:?}");
+                } else {
+                    tracing::error!("{err:?}");
+                }
                 spawner.handle_rpc(PluginServerRpc::Handler(
                     PluginHandlerNotification::SpawnedPluginFailed {
                         plugin_id,
@@ -1504,6 +1533,8 @@ impl PluginHostHandler {
         let message = format!("{} could not be started: {why}", info.program);
         let title = format!("Plugin: {}", self.volt_display_name);
         self.core_rpc.show_error(&title, message.clone());
+        self.core_rpc
+            .server_failed(self.volt_display_name.clone(), message.clone());
         if let Some(resp) = info.resp {
             resp.send_err(0, message);
         }

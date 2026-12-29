@@ -6,8 +6,9 @@ use std::ops::Range;
 use domain::{
     Abilities, ActionSteps, Asked, BackendError, CodeAction, CodeDiagnostic,
     Coloured, Completion, Completions, CopyEnded, CopyError, Definition, EditOfFile,
-    FilesEdit, Highlight, Hint, Hover, LanguageServers, Parameter, ParameterLabel,
-    RenameTarget, ServerItem, Signature, Signatures, TextChange, Utf16Position,
+    FilesEdit, Highlight, Hint, Hover, Indent, LanguageServers, Parameter,
+    ParameterLabel, Relation, RenameTarget, ServerItem, Signature, Signatures,
+    Symbol, TextChange, Utf16Position,
 };
 use serde_json::{Value, json};
 
@@ -76,6 +77,52 @@ fn defined(text: &str, word: &str) -> Option<Range<usize>> {
     })
 }
 
+/// The names that are defined in the text, with what they are.
+fn symbols(text: &str) -> Vec<Symbol> {
+    let kinds = [
+        ("fn ", "function"),
+        ("struct ", "struct"),
+        ("trait ", "interface"),
+    ];
+    let mut found: Vec<_> = kinds
+        .into_iter()
+        .flat_map(|(before, kind)| {
+            text.match_indices(before).filter_map(move |(at, _)| {
+                let start = at + before.len();
+                let rest = &text[start..];
+                let end = rest.find(|it| !is_letter(it)).unwrap_or(rest.len());
+                let name = rest[..end].to_string();
+                (!name.is_empty()).then_some((start, name, kind))
+            })
+        })
+        .collect();
+    found.sort();
+    let symbol = |(start, name, kind)| Symbol {
+        name,
+        kind,
+        container: None,
+        depth: 0,
+        path: None,
+        at: position(text, start),
+    };
+    found.into_iter().map(symbol).collect()
+}
+
+/// Each line with single spaces between its words and none at its end.
+fn formatted(text: &str) -> String {
+    let lines = text.split_inclusive('\n').map(|line| {
+        let words = line.trim_start_matches(' ');
+        let indent = &line[..line.len() - words.len()];
+        let end = if words.ends_with('\n') { "\n" } else { "" };
+        let words: Vec<_> = words.split_whitespace().collect();
+        match words.is_empty() {
+            true => end.to_string(),
+            false => format!("{indent}{}{end}", words.join(" ")),
+        }
+    });
+    lines.collect()
+}
+
 fn ready<T: Send + 'static>(answer: T) -> Result<Asked<T>, CopyEnded> {
     Ok(Box::pin(async move { Ok(answer) }))
 }
@@ -123,7 +170,89 @@ impl LanguageServers for MockCopy {
             prepares_rename: true,
             hints: true,
             colours: true,
+            finds_references: true,
+            finds_implementations: true,
+            finds_types: true,
+            lists_symbols: true,
+            finds_symbols: true,
+            formats: true,
+            formats_ranges: true,
         })
+    }
+
+    fn related(
+        &self,
+        relation: Relation,
+        at: Utf16Position,
+    ) -> Result<Asked<Vec<Definition>>, CopyEnded> {
+        let (text, word) = self.word(at)?;
+        let Some(word) = word.map(|word| text[word].to_string()) else {
+            return ready(Vec::new());
+        };
+        let files = self.documents.texts(&self.key.0).into_iter();
+        let found = files.flat_map(|(path, _, other)| {
+            let definition = defined(&other, &word);
+            let mut places = uses(&other, &word);
+            places.retain(|it| match relation {
+                Relation::References => Some(it) != definition.as_ref(),
+                Relation::Implementations => other[..it.start].ends_with("impl "),
+                Relation::Types => other[..it.start].ends_with("struct "),
+            });
+            let places = places.into_iter().map(|range| Definition {
+                path: path.clone(),
+                range: place(&other, range),
+                origin: None,
+            });
+            places.collect::<Vec<_>>()
+        });
+        ready(found.collect())
+    }
+
+    fn symbols(&self) -> Result<Asked<Vec<Symbol>>, CopyEnded> {
+        ready(symbols(&self.text()?))
+    }
+
+    fn find_symbols(&self, query: &str) -> Result<Asked<Vec<Symbol>>, CopyEnded> {
+        self.update(|_| ())?;
+        let files = self.documents.texts(&self.key.0).into_iter();
+        let mut all: Vec<_> = files
+            .flat_map(|(path, _, text)| {
+                let of_file = symbols(&text).into_iter();
+                of_file.map(move |it| Symbol {
+                    path: Some(path.clone()),
+                    ..it
+                })
+            })
+            .collect();
+        all.retain(|it| it.name.contains(query));
+        ready(all)
+    }
+
+    /// As one change of all the lines, as some servers do it.
+    fn format(
+        &self,
+        range: Option<Range<Utf16Position>>,
+        _: Indent,
+    ) -> Result<Asked<Vec<TextChange>>, CopyEnded> {
+        let text = self.text()?;
+        if self.documents.never_formats() {
+            return Ok(Box::pin(std::future::pending()));
+        }
+        let range = match range {
+            Some(range) => {
+                let (start, end) =
+                    (offset(&text, range.start), offset(&text, range.end));
+                let start = text[..start].rfind('\n').map_or(0, |it| it + 1);
+                let end =
+                    text[end..].find('\n').map_or(text.len(), |it| end + it + 1);
+                start..end
+            }
+            None => 0..text.len(),
+        };
+        ready(vec![TextChange {
+            text: formatted(&text[range.clone()]),
+            range: place(&text, range),
+        }])
     }
 
     /// The other words of the file, and one that needs an import and can be of two crates.

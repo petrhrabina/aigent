@@ -6,6 +6,8 @@
 
 mod changes_panel;
 mod items;
+mod match_list;
+mod places_panel;
 mod search_panel;
 mod section;
 mod sources;
@@ -36,6 +38,7 @@ use gpui_kit::*;
 
 use changes_panel::ChangesPanel;
 use items::{action, active, placeholder, project_item, run_item, worktree_item};
+use places_panel::PlacesPanel;
 use search_panel::SearchPanel;
 use section::{AddButton, ArchiveToggle, Section};
 use sources::{FileExplorerSource, PageSource};
@@ -57,6 +60,7 @@ pub struct SidebarPanel {
     project_pages: Entity<TreePanel>,
     search: Entity<SearchPanel>,
     changes: Entity<ChangesPanel>,
+    places: Entity<PlacesPanel>,
     /// The workspace and the project whose data the trees show.
     shown: (Option<WorkspaceId>, Option<ProjectId>),
     /// The folder whose files the Explorer shows.
@@ -113,6 +117,7 @@ impl SidebarPanel {
         let mut panel = Self {
             search: cx.new(|cx| SearchPanel::new(state.clone(), window, cx)),
             changes: cx.new(|cx| ChangesPanel::new(state.clone(), window, cx)),
+            places: cx.new(|cx| PlacesPanel::new(state.clone(), window, cx)),
             shown_cwd: None,
             shown_files: 0,
             state,
@@ -226,6 +231,7 @@ impl SidebarPanel {
             Panel::Main
             | Panel::Search
             | Panel::Changes
+            | Panel::Places
             | Panel::Workflows
             | Panel::Project => None,
             Panel::FileExplorer => Some(("Explorer", self.file_explorer.clone())),
@@ -673,6 +679,9 @@ impl Render for SidebarPanel {
                 }
                 Panel::Changes => {
                     Some(("Changes", self.changes.clone().into_any_element()))
+                }
+                Panel::Places => {
+                    Some(("Places", self.places.clone().into_any_element()))
                 }
                 _ => None,
             };
