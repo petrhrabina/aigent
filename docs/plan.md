@@ -399,7 +399,8 @@ Nástroje pracují nad kořenem (worktree nebo hlavní složka), který následu
 
 **Postup**
 
-1. Fáze se plní v pořadí. Další začíná, až je předchozí hotová podle svého „Hotovo, když“.
+1. Fáze se plní v pořadí. Balíček pozdější fáze smí začít dřív, když nestojí na ničem, co ještě
+   není v `main` (9.5). Fáze je hotová podle svého „Hotovo, když“.
 2. Na začátku fáze přečti části příloh, na které odkazuje, a kód Aigentu, který nahrazuje.
    Odstraněný kód je v gitu: `git show floem-final:crates/…`.
 3. Kde fáze říká „podle Zedu“, nejdřív přečti uvedená místa v `~/code/ade/zed-fork/crates`
@@ -1009,8 +1010,19 @@ flowchart LR
 - Souběžně běží jen balíčky, které nesahají na stejné crates ani na stejné sdílené soubory
   (`Cargo.toml` workspace, taskfily, hooky). Kdo na ně sahá, jde sám.
 - Další balíček startuje z `main`, ve kterém už je to, na čem stojí.
-- Fáze jdou v pořadí z kapitoly 6. Další začíná, až je předchozí celá v `main` a platí její
-  „Hotovo, když“.
+- Fáze jdou v pořadí z kapitoly 6. Druhé místo ale nemá zůstat prázdné: když na něj není balíček
+  téže fáze, dostane ho nezávislý balíček pozdější fáze (rozhodl uživatel 29. 12. 2026). Přednost
+  má cesta k fázi 4. Předem jdou pustit:
+
+| Větev | Fáze | Na čem pracuje |
+|---|---|---|
+| `rewrite/run-schema` | 10 | jen `sidecar/` |
+| `rewrite/records`, potom `rewrite/workflow-store` | 5, 10 | `store` |
+| `rewrite/pages` | 5 | nový crate `pages` |
+| `rewrite/transcript` | 3 | převod zpráv Clauda, `thread_view` |
+| `rewrite/terminal-element` | 6 | `terminal_view` |
+
+- Testy pod zátěží se opakují nejvýš pětkrát. Dlouhé náhodné testy běží jednou na konci balíčku.
 
 Fáze 0:
 
