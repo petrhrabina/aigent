@@ -15,7 +15,7 @@ mod conversations;
 mod stand_in;
 
 use app_state::{AppState, Layout, Panel};
-use backend::LocalBackend;
+use backend::{LocalBackend, ShellSettings};
 use conversations::{Conversations, Said, uuid};
 use diagnostics::Capture;
 use domain::{
@@ -27,13 +27,14 @@ use gpui_kit::*;
 use mock_backend::MockBackend;
 use stand_in::StandIn;
 use store::Store;
+use terminal_view::{SplitTerminalDown, SplitTerminalRight};
 use workbench::Workbench;
 use workbench::actions::{OpenCommands, OpenPalette, OpenThreads};
 
 type Prepare = fn(&mut AppState, &mut Context<AppState>);
 
 /// The name of the picture, the index of the workspace and what is done before drawing.
-const PAGES: [(&str, usize, Prepare); 36] = [
+const PAGES: [(&str, usize, Prepare); 38] = [
     ("overview", 0, |_, _| {}),
     ("overview-failed-threads", 2, |_, _| {}),
     ("collapsed", 0, |state, cx| state.toggle_sidebar(cx)),
@@ -134,6 +135,9 @@ const PAGES: [(&str, usize, Prepare); 36] = [
         state.toggle_bottom(cx);
         state.run_task("build".into(), cx);
     }),
+    // `split_terminals` puts them next to each other and prints into them.
+    ("terminal-splits", 0, |state, cx| state.toggle_bottom(cx)),
+    ("terminal-question", 0, |state, cx| state.toggle_bottom(cx)),
     ("thread-with-file", 0, |state, cx| {
         state.open_panel(Panel::FileExplorer, cx);
         state.open_file("docs/projects.md".into(), cx);
@@ -311,13 +315,17 @@ fn change_file(
 }
 
 /// The names of the pictures over a real folder, what is done before drawing and how the folder is.
-const REAL: [(&str, Folder, Prepare); 11] = [
+const REAL: [(&str, Folder, Prepare); 12] = [
     ("real-no-workspace", Folder::None, |_, _| {}),
     ("real-overview", Folder::There, |_, _| {}),
     ("real-missing", Folder::Gone, |_, _| {}),
     ("real-explorer", Folder::There, |state, cx| {
         state.open_panel(Panel::FileExplorer, cx);
         state.open_file("src/main.rs".into(), cx);
+    }),
+    // Its shell is an editor over the whole screen, see `real_backend`.
+    ("real-terminal-vim", Folder::There, |state, cx| {
+        state.toggle_bottom(cx);
     }),
     // An action of the window opens the palette, see `palette_of`.
     ("real-palette-commands", Folder::There, |_, _| {}),
@@ -443,8 +451,79 @@ fn real_backend(name: &str, folder: &Path, kind: &Folder) -> LocalBackend {
         Folder::Claude(_) | Folder::BrokenClaude => {
             with_claude(backend, &folder.join(name), kind)
         }
-        Folder::None | Folder::There => backend,
+        Folder::None | Folder::There => backend.with_shell(vim()),
     }
+}
+
+/// Without the files of the user.
+fn vim() -> ShellSettings {
+    let arguments = [
+        "-u",
+        "NONE",
+        "-i",
+        "NONE",
+        "-n",
+        "--cmd",
+        "set shm=aFI",
+        "-c",
+        "syntax on",
+        "-c",
+        "set nu ls=2 ru",
+        "-c",
+        "vsplit src/total.rs",
+        "src/main.rs",
+    ];
+    ShellSettings {
+        program: "/usr/bin/vim".into(),
+        arguments: arguments.map(String::from).to_vec(),
+        ..ShellSettings::of_user()
+    }
+}
+
+/// All the colours and shapes of text that a terminal has.
+fn sample() -> String {
+    let mut text = String::from("\x1b[2J\x1b[H");
+    for row in ["", "1;", "2;", "7;"] {
+        for color in (30..38).chain(90..98) {
+            text += &format!("\x1b[{row}{color}m {color} \x1b[0m");
+        }
+        text += "\r\n";
+    }
+    for index in 16..=255 {
+        text += &format!("\x1b[48;5;{index}m \x1b[0m");
+        if index % 60 == 15 {
+            text += "\r\n";
+        }
+    }
+    text += "\x1b[1mbold\x1b[0m \x1b[3mitalic\x1b[0m \x1b[4munderline\x1b[0m \
+             \x1b[4:3;58;5;196mwavy\x1b[0m \x1b[9mstruck\x1b[0m -> != ===\r\n\
+             ┌──────┬──────┐  příliš žluťoučký kůň\r\n\
+             │ 漢字 │ ok ✓ │  e\u{301} ö ⌘ →\r\n\
+             └──────┴──────┘  🙂 done\r\n$ ";
+    text
+}
+
+fn split_terminals(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    backend: &MockBackend,
+) {
+    let draw = |cx: &mut HeadlessAppContext| {
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .expect("the window is still open");
+        cx.run_until_parked();
+    };
+    draw(cx);
+    let splits: [Box<dyn Action>; 2] =
+        [Box::new(SplitTerminalRight), Box::new(SplitTerminalDown)];
+    for split in splits {
+        cx.update_window(window, |_, window, cx| window.dispatch_action(split, cx))
+            .expect("the window is still open");
+        draw(cx);
+    }
+    backend.terminals()[0].print(&sample());
+    cx.run_until_parked();
 }
 
 /// Gives the only workspace of the backend a thread.
@@ -620,6 +699,26 @@ fn main() {
         if name == "status-threads" {
             finish_unseen(&mut cx, &state, &backend);
         }
+        if name == "terminal-splits" {
+            split_terminals(&mut cx, window, &backend);
+        }
+        if name == "terminal-question" {
+            cx.run_until_parked();
+            cx.update_window(window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+            })
+            .expect("the window is still open");
+            cx.run_until_parked();
+            cx.update(|cx| {
+                state.update(cx, |state, cx| {
+                    let id = state.terminal.clone().expect("the panel has one");
+                    let open = state.find_terminal(&id).expect("it is open");
+                    let terminal = open.terminal.clone();
+                    terminal.update(cx, |it, cx| it.write("sleep 60\r", cx));
+                    state.close_terminal(id, cx);
+                });
+            });
+        }
         if let Some(items) = items_of(name) {
             give_items(&mut cx, window, &state, &backend, items);
         }
@@ -646,6 +745,15 @@ fn main() {
         let backend = Arc::new(real_backend(name, disk.path(), &kind));
         let (window, state) = open(&mut cx, &capture, backend);
         cx.update(|cx| state.update(cx, prepare));
+        if name == "real-terminal-vim" {
+            // It starts once it is drawn, and prints in real time.
+            for _ in 0..20 {
+                cx.run_until_parked();
+                cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+                    .expect("the window is still open");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
         let file = folder.join(format!("{name}.png"));
         save(&mut cx, window, &capture, &file, palette_of(name));
     }
