@@ -4,7 +4,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::{
-    Claude, Error, Event, Message, Options, Result, TurnResult, tool::schema_of,
+    Claude, Error, Event, Message, Options, Result, TurnResult, schema::Schema,
+    tool::schema_of,
 };
 
 /// What a task ended with.
@@ -26,9 +27,49 @@ impl Claude {
     pub async fn run<T: DeserializeOwned + JsonSchema>(
         &self,
         prompt: impl Into<Value>,
-        mut options: Options,
+        options: Options,
     ) -> Result<Answer<T>> {
-        let format = json!({ "type": "json_schema", "schema": schema_of::<T>() });
+        let answer = self
+            .answer(prompt.into(), schema_of::<T>(), options)
+            .await?;
+
+        Ok(Answer {
+            output: serde_json::from_value(answer.output)?,
+            cost_usd: answer.cost_usd,
+            conversation: answer.conversation,
+        })
+    }
+
+    /// The same as [`run`](Self::run) with a JSON Schema that is known only at run time. The output
+    /// is sure to fit it, formats included.
+    ///
+    /// The root of the schema has to say `"type": "object"` and references have to stay inside it.
+    /// Without `$schema` it is read by draft 2020-12. Another schema is [`Error::Schema`] before
+    /// Claude starts. Claude Code itself then refuses keywords it does not know, which are those of
+    /// drafts after 7 and any made up.
+    pub async fn run_with_schema(
+        &self,
+        prompt: impl Into<Value>,
+        schema: &Value,
+        options: Options,
+    ) -> Result<Answer<Value>> {
+        let schema = Schema::new(schema)?;
+        let answer = self
+            .answer(prompt.into(), schema.for_claude(), options)
+            .await?;
+
+        schema.check(&answer.output)?;
+
+        Ok(answer)
+    }
+
+    async fn answer(
+        &self,
+        prompt: Value,
+        schema: Value,
+        mut options: Options,
+    ) -> Result<Answer<Value>> {
+        let format = json!({ "type": "json_schema", "schema": schema });
 
         options.asks_permission = false;
         options.asks_input = false;
@@ -53,7 +94,7 @@ impl Claude {
     }
 }
 
-fn answer_of<T: DeserializeOwned>(result: TurnResult) -> Result<Answer<T>> {
+fn answer_of(result: TurnResult) -> Result<Answer<Value>> {
     let Some(output) = result.structured_output else {
         let detail = if result.errors.is_empty() {
             result.result.unwrap_or_default()
@@ -68,7 +109,7 @@ fn answer_of<T: DeserializeOwned>(result: TurnResult) -> Result<Answer<T>> {
     };
 
     Ok(Answer {
-        output: serde_json::from_value(output)?,
+        output,
         cost_usd: result.total_cost_usd,
         conversation: result.session_id,
     })
@@ -79,7 +120,7 @@ mod tests {
     use super::*;
 
     fn failure(result: TurnResult) -> String {
-        answer_of::<u32>(result).unwrap_err().to_string()
+        answer_of(result).unwrap_err().to_string()
     }
 
     #[test]
@@ -99,15 +140,5 @@ mod tests {
         };
 
         assert_eq!(failure(result), "No output (success): I cannot");
-    }
-
-    #[test]
-    fn an_output_of_another_type_is_an_error() {
-        let result = TurnResult {
-            structured_output: Some(json!("text")),
-            ..TurnResult::default()
-        };
-
-        assert!(matches!(answer_of::<u32>(result), Err(Error::Data(_))));
     }
 }

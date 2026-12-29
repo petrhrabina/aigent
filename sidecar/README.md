@@ -35,6 +35,7 @@ crate/                 # to, co používají aplikace
 │   ├── info.rs           # modely, limity, kontext a výstup úloh
 │   ├── conversations.rs  # uložené rozhovory
 │   ├── task.rs           # krok workflow s typovaným výstupem
+│   ├── schema.rs         # schéma výstupu známé až za běhu
 │   ├── tool.rs           # funkce aplikace jako nástroj Clauda
 │   ├── options.rs        # volby rozhovoru
 │   ├── message.rs        # typy zpráv
@@ -145,6 +146,14 @@ let (bugs, names) = try_join!(step("Najdi chyby."), step("Najdi matoucí jména.
 - Z typu vznikne schéma výstupu a odpověď se do něj rovnou načte. `Answer` nese i cenu a id rozhovoru.
 - Zahozená future krok zastaví. Když v `try_join!` jeden krok selže, ostatní skončí také.
 - `Tool::new` nabídne Claudovi funkci z Rustu. Povoluje se jako `mcp__host__{jméno}` v `allowed_tools`.
+- Schéma známé až za běhu, třeba načtené ze souboru, vezme `run_with_schema` a vrátí JSON, který mu určitě odpovídá:
+
+  ```rust
+  let schema: Value = serde_json::from_slice(&fs::read(path)?)?;
+  let answer: Answer<Value> = claude.run_with_schema("Najdi chyby.", &schema, options).await?;
+  ```
+
+  Kořen schématu musí mít `"type": "object"` a `$ref` smí ukazovat jen dovnitř. Rozbité schéma vrátí `Error::Schema` dřív, než Claude začne. Výstup, který neodpovídá (třeba formát data, ten Claude Code nekontroluje), je `Error::Failed` s cestou k chybě. Klíčová slova, která nejsou v draftu 7, například `prefixItems` nebo vlastní `x-…`, odmítne Claude Code při startu.
 - Aby krok nezávisel na nastavení počítače, dej mu `setting_sources: Some(vec![])`, `strict_mcp_config: true` a vyjmenované `builtin_tools`.
 
 ### Úprava starší zprávy
