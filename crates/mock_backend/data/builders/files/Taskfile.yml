@@ -1,0 +1,339 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+version: '3'
+
+output: group
+
+includes:
+  rules:
+    taskfile: assets/rules/Taskfile.yml
+    dir: assets/rules
+  service:
+    taskfile: service/Taskfile.yml
+    dir: service
+
+vars:
+  # binary of @raycast/api, only packages/raycast depends on it
+  RAY: '{{.ROOT_DIR}}/packages/raycast/node_modules/.bin/ray'
+  # the builds leave nothing in packages: work files are in var/build, results in dist
+  BUILD: '{{.ROOT_DIR}}/var/build'
+  DIST: '{{.ROOT_DIR}}/dist'
+  SERVER_URL: http://127.0.0.1:5601
+  MINT: npx --yes mint@4.3.153
+  # the live data of the server, outside the repository
+  DATA_DIR: '{{.HOME}}/Library/Application Support/builders/data'
+
+tasks:
+  default:
+    silent: true
+    cmd: task --list --sort none
+
+  install:
+    desc: Install the dependencies and the git hooks
+    cmds:
+      - bun install --silent
+      - install -m 755 assets/hooks/pre-commit assets/hooks/pre-push "$(git rev-parse --git-path hooks)"
+      - task: docs
+
+  docs:
+    desc: Build docs/**/*.md for agents from assets/docs/**/*.mdx, the task pages from the live data
+    env:
+      BUILDERS_DATA_DIR: '{{.DATA_DIR}}'
+    cmd: bun packages/pages/src/main.ts
+
+  docs:watch:
+    desc: Rewrite docs/**/*.md whenever a page or a module it imports changes, until Ctrl+C
+    interactive: true
+    env:
+      BUILDERS_DATA_DIR: '{{.DATA_DIR}}'
+    cmd: bun packages/pages/src/main.ts watch
+
+  start:
+    desc: Run the server and the web until one of them ends (Ctrl+C ends both)
+    preconditions:
+      - sh: '! curl --silent --fail --max-time 2 --output /dev/null {{.SERVER_URL}}/api/health'
+        msg: 'Builders už běží. Nový kód načte task restart, agenta vypne task service:uninstall.'
+    cmds:
+      - task: install
+      # the web is served as it was built, only the first start builds it
+      - task: build:mintlify
+        if: '! test -f {{.DIST}}/mintlify/serve.cjs'
+      - task: start:all
+
+  start:all:
+    internal: true
+    # the end of one ends the other, launchd then starts both again
+    failfast: true
+    deps: [start:server, start:web]
+
+  start:server:
+    internal: true
+    interactive: true
+    env:
+      BUILDERS_DATA_DIR: '{{.DATA_DIR}}'
+    cmds:
+      # not dotenv: .env has to win over the variables from ~/.zshenv
+      - if [ -f .env ]; then set -a; . ./.env; set +a; fi; bun packages/server/src/main.ts
+      - exit 1
+
+  start:web:
+    internal: true
+    interactive: true
+    env:
+      PORT: 5198
+    cmds:
+      - node {{.DIST}}/mintlify/serve.cjs
+      - exit 1
+
+  build:
+    desc: Build the web into dist/mintlify and the Raycast extension into dist/raycast, then install the extension into Raycast
+    cmds:
+      - task: install
+      - task: build:all
+      - task: raycast:install
+
+  build:all:
+    internal: true
+    deps: [build:mintlify, build:raycast]
+
+  build:mintlify:
+    desc: Export the web as a static site into dist/mintlify, the running web serves it at once
+    dir: web
+    cmds:
+      - mkdir -p {{.BUILD}}
+      - '{{.MINT}} export --output {{.BUILD}}/mintlify.zip'
+      - rm -rf {{.DIST}}/mintlify
+      - mkdir -p {{.DIST}}
+      - unzip -q {{.BUILD}}/mintlify.zip -d {{.DIST}}/mintlify
+      # the exported server is CommonJS and opens a browser on every start
+      - sed '/^    openInBrowser(url);$/d' {{.DIST}}/mintlify/serve.js > {{.DIST}}/mintlify/serve.cjs
+
+  build:raycast:
+    desc: Build the Raycast extension into dist/raycast, the installed one stays
+    vars:
+      STAGE: '{{.BUILD}}/raycast'
+      MANIFEST_RAW: { sh: cat packages/raycast/package.json }
+      MANIFEST: { ref: fromJson .MANIFEST_RAW }
+      WIDGETS: { ref: .MANIFEST.widgets }
+    cmds:
+      # the CLI wants the widgets in src/widgets/ and assets/ next to package.json, src/ of the package is flat
+      - rm -rf {{.STAGE}} {{.DIST}}/raycast
+      - mkdir -p {{.STAGE}}
+      - cp -R packages/raycast/src packages/raycast/package.json {{.STAGE}}/
+      - mkdir {{.STAGE}}/src/widgets
+      - for: { var: WIDGETS }
+        cmd: mv {{.STAGE}}/src/{{.ITEM.name}}.tsx {{.STAGE}}/src/widgets/
+      - cp -R assets/raycast {{.STAGE}}/assets
+      - ln -s {{.ROOT_DIR}}/packages/raycast/node_modules {{.STAGE}}/node_modules
+      - task: build:raycast:bundle
+        vars: { STAGE: '{{.STAGE}}' }
+
+  build:raycast:bundle:
+    internal: true
+    dir: '{{.STAGE}}'
+    # --skip-types: the CLI looks for its own tsc, types are checked by check:types
+    cmd: '{{.RAY}} build --environment dist --output {{.DIST}}/raycast --skip-types'
+
+  raycast:install:
+    desc: Copy the built extension from dist/raycast into Raycast (replaces the installed one) and reload its commands
+    vars:
+      INSTALLED: '{{.HOME}}/.config/raycast/extensions/builders'
+    preconditions:
+      - sh: test -d {{.DIST}}/raycast
+        msg: 'Rozšíření není postavené. Postaví ho task build:raycast.'
+    cmds:
+      - rsync -a --delete {{.DIST}}/raycast/ "{{.INSTALLED}}/"
+      # Raycast keeps the commands in its database, ray build sends this only without --output
+      - open -g -b com.raycast.macos "raycast://cli/builders/build-refresh?cwd={{.INSTALLED | urlquery}}"
+
+  restart:
+    desc: Restart the launchd agent with the new code, asks first when a workflow runs
+    vars:
+      RUNS_JSON: { sh: 'curl --silent --fail {{.SERVER_URL}}/api/workflow/runs || echo ''{"runs":[]}''' }
+      RUNS: { ref: fromJson .RUNS_JSON }
+    # Task skips an empty prompt, so it asks only when a workflow runs
+    prompt: '{{range .RUNS.runs}}{{if eq .status "running"}}Běží workflow {{.workflow}} nad {{.key}}. {{end}}{{end}}'
+    cmds:
+      - task: service:uninstall
+      - task: service:install
+      - curl --silent --fail --output /dev/null --retry 60 --retry-delay 1 --retry-all-errors {{.SERVER_URL}}/api/health
+
+  fix:
+    desc: Fix the autofixable findings and format the code (task fix PACKAGES=clock,agent)
+    cmds:
+      - task: lint:fix
+      - task: fmt
+
+  fmt:
+    desc: Format the code (task fmt PACKAGES=clock,agent)
+    vars: &fmt
+      PATHS: '{{if .PACKAGES}}packages/{{.PACKAGES | replace "," " packages/"}}{{else}}.dependency-cruiser.mjs .jscpd.json bunfig.toml eslint.config.ts knip.json package.json Taskfile.yml tsconfig.base.json tsconfig.json .claude web assets/docs packages{{end}}'
+    cmd: bun fmt {{.PATHS}}
+
+  lint:
+    desc: Show all lint findings (task lint PACKAGES=clock,agent)
+    vars: &code
+      PATHS: '{{if .PACKAGES}}packages/{{.PACKAGES | replace "," " packages/"}}{{else}}.dependency-cruiser.mjs eslint.config.ts web packages{{end}}'
+    cmd: bun lint --all {{.PATHS}}
+
+  lint:fix:
+    desc: Fix the autofixable findings and print how many were fixed
+    vars: *code
+    # exit code 1 = findings for a manual fix remain, 2 = lint itself failed
+    cmd: bun lint --fix -o /dev/null {{.PATHS}} || [ $? -eq 1 ]
+
+  lint:manual:
+    desc: Show only the findings that need a manual fix, change nothing
+    vars: *code
+    cmd: bun lint --all --fix-dry-run {{.PATHS}}
+
+  check:
+    desc: Run all checks (task check PACKAGES=clock,agent)
+    deps: [check:lint, check:fmt, check:types, check:knip, check:jscpd, check:depcruise, check:lints, check:plugins, check:checks, check:layout, check:doctest, check:hooks, check:protocol, check:migrations, check:snippets, check:docs, check:deadcode, check:coverage, check:reuse-principle]
+
+  check:lint:
+    desc: Check the lint, task lint shows all findings
+    vars: *code
+    cmd: bun packages/harness/src/main.ts brief lint bun lint --all {{.PATHS}}
+
+  check:fmt:
+    desc: Check the format
+    vars: *fmt
+    cmd: bun packages/harness/src/main.ts brief fmt bun fmt --check {{.PATHS}}
+
+  check:types:
+    desc: Check the types of the whole workspace
+    cmd: bun packages/harness/src/main.ts brief types bunx tsc --noEmit
+
+  check:knip:
+    desc: Find the unused code
+    cmd: bun packages/harness/src/main.ts brief knip bunx knip --production{{if .PACKAGES}} --workspace packages/{{.PACKAGES | replace "," " --workspace packages/"}}{{end}}
+
+  check:deadcode:
+    desc: Find the exports and public methods that nobody uses, tests count as a use
+    deps: [check:deadcode:exports, check:deadcode:methods]
+
+  check:deadcode:exports:
+    internal: true
+    cmd: bun packages/harness/src/main.ts brief deadcode-exports bunx knip --include-entry-exports
+
+  check:deadcode:methods:
+    internal: true
+    cmd: bun packages/harness/src/main.ts brief deadcode-methods bun packages/harness/src/main.ts deadcode
+
+  check:protocol:
+    desc: Check that the generated API types match the specifications
+    cmd: bun packages/harness/src/main.ts brief protocol bun packages/harness/src/main.ts protocol --check
+
+  protocol:
+    desc: Generate the API types from assets/openapi
+    cmd: bun packages/harness/src/main.ts protocol
+
+  check:migrations:
+    desc: Check that the migrations in assets/migrations match the tables in the code
+    cmd: bun packages/harness/src/main.ts brief migrations bun packages/harness/src/main.ts migrations
+
+  migrations:
+    desc: Generate a migration into assets/migrations from the changed tables (task migrations NAME=board-tasks)
+    requires:
+      vars: [NAME]
+    cmd: bun packages/harness/src/main.ts migrations {{.NAME}}
+
+  drizzle:studio:
+    desc: Open Drizzle Studio over builders.db at https://local.drizzle.studio (task drizzle:studio DATA=var/data)
+    dir: packages/harness
+    interactive: true
+    vars:
+      DATA: '{{.DATA | default .DATA_DIR}}'
+      DATABASE: '{{.DATA}}/builders.db'
+      CONFIG: '{{.BUILD}}/drizzle.config.json'
+    preconditions:
+      - sh: test -f "{{.DATABASE}}"
+        msg: 'Databáze {{.DATABASE}} neexistuje. Založí ji start serveru.'
+    cmds:
+      - mkdir -p {{.BUILD}}
+      - echo '{{toJson (dict "dialect" "sqlite" "dbCredentials" (dict "url" .DATABASE))}}' > {{.CONFIG}}
+      - node_modules/.bin/drizzle-kit studio --config {{.CONFIG}}
+
+  check:docs:
+    desc: Check that every documentation page builds and its links lead somewhere
+    cmd: bun packages/harness/src/main.ts brief docs bun packages/pages/src/main.ts --check
+
+  check:snippets:
+    desc: Check that every API call of the web pages is in the specifications
+    cmd: bun packages/harness/src/main.ts brief snippets bun packages/harness/src/main.ts snippets
+
+  check:jscpd:
+    desc: Find the duplicated code
+    vars: &packages
+      PATHS: '{{if .PACKAGES}}packages/{{.PACKAGES | replace "," " packages/"}}{{else}}packages{{end}}'
+    cmd: bun packages/harness/src/main.ts brief jscpd bunx jscpd {{.PATHS}}
+
+  check:depcruise:
+    desc: Check the dependencies between modules and packages
+    vars: *packages
+    cmd: bun packages/harness/src/main.ts brief depcruise bunx depcruise {{.PATHS}}{{if .PACKAGES}} --do-not-follow 'node_modules|^packages/(?!({{.PACKAGES | replace "," "|"}})/)'{{end}}
+
+  check:lints:
+    desc: Test the lint rules and their examples
+    cmd: bun packages/harness/src/main.ts brief lints bun packages/harness/src/main.ts lints
+
+  check:plugins:
+    desc: Test the examples of the enabled plugin rules
+    cmd: bun packages/harness/src/main.ts brief plugins bun packages/harness/src/main.ts plugins
+
+  check:checks:
+    desc: Test the examples of the repository-wide checks
+    cmd: bun packages/harness/src/main.ts brief checks bun packages/harness/src/main.ts checks
+
+  check:layout:
+    desc: Check that a package has only package.json, src/ with sources and tests/ with tests
+    cmd: bun packages/harness/src/main.ts brief layout bun packages/harness/src/main.ts layout
+
+  check:hooks:
+    desc: Test the commit message hook
+    cmd: bun packages/harness/src/main.ts brief hooks bun test ./.claude/hooks/before-commit.ts
+
+  test:
+    desc: Run the tests (task test PACKAGES=clock,agent)
+    cmd: bun packages/harness/src/main.ts brief test bun test --bail {{if .PACKAGES}}./packages/{{.PACKAGES | replace "," "/ ./packages/"}}/{{else}}./packages/{{end}}
+
+  check:coverage:
+    desc: Check that the tests load every file with code
+    cmd: bun packages/harness/src/main.ts brief coverage bun packages/harness/src/main.ts coverage
+
+  mutate:
+    desc: Show the code changes that no test notices, a few minutes for a big package (task mutate PACKAGES=timesheet)
+    requires:
+      vars: [PACKAGES]
+    cmd: bun packages/harness/src/main.ts mutate {{.PACKAGES | replace "," " "}}
+
+  imports:
+    desc: Show which files import a module and which of its exports they use (task imports MODULE=./packages/workflow/src/workflow.ts)
+    requires:
+      vars: [MODULE]
+    cmd: bun packages/harness/src/main.ts imports {{.MODULE}}
+
+  check:reuse-principle:
+    desc: Check that code is split into files and packages by who uses it
+    vars:
+      NAMES: { sh: ls packages }
+    env:
+      COMPOSITION: '{{.NAMES | splitLines | join ","}}'
+    cmd: bun packages/harness/src/main.ts brief reuse-principle bun lint --all packages
+
+  doctest:
+    desc: Fix, format and run the examples in docblocks and write them back (task doctest PACKAGES=clock,agent)
+    vars: &names
+      NAMES: '{{.PACKAGES | default "" | replace "," " "}}'
+    cmd: bun packages/harness/src/main.ts doctest {{.NAMES}}
+
+  check:doctest:
+    desc: Check and run the examples in docblocks, change nothing
+    vars: *names
+    cmd: bun packages/harness/src/main.ts brief doctest bun packages/harness/src/main.ts doctest --check {{.NAMES}}
+
+  web:dev:
+    desc: Preview the web with live reload on http://localhost:5298, the web on 5198 changes only after task build
+    dir: web
+    interactive: true
+    cmd: '{{.MINT}} dev --client-version 0.0.4577 --no-open --port 5298'

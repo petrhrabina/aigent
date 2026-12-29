@@ -52,6 +52,11 @@ impl Directory {
         Ok(made(home()?)?.join("settings.toml"))
     }
 
+    /// The log of each run, `run-<time>.jsonl`, and `problems.jsonl` of all runs.
+    pub fn logs_directory() -> io::Result<PathBuf> {
+        made(home()?.join("logs"))
+    }
+
     /// Each plugin has a folder there, with its `volt.toml` and its program.
     pub fn plugins_directory() -> io::Result<PathBuf> {
         made(home()?.join("plugins"))
@@ -141,6 +146,7 @@ mod tests {
             home.join("settings.toml")
         );
         for (name, dir) in [
+            ("logs", Directory::logs_directory()),
             ("plugins", Directory::plugins_directory()),
             ("grammars", Directory::grammars_directory()),
             ("queries", Directory::queries_directory()),

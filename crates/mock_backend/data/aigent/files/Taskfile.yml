@@ -1,0 +1,59 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+
+version: '3'
+
+includes:
+  verify: ./taskfiles/verify.yml
+  test: ./taskfiles/test.yml
+  crates: ./taskfiles/crates.yml
+  mac: ./taskfiles/mac.yml
+  checks: ./taskfiles/checks.yml
+  repo: ./taskfiles/repo.yml
+
+vars:
+  # Stejný překlad jako v CI: profil ci, všechny cíle včetně UI testů.
+  CI_BUILD: --profile ci --workspace --all-targets --features lapce/test-support
+  # Nightly překladač, ve kterém je Miri. Pevný, aby výsledek nezávisel na dni.
+  MIRI_TOOLCHAIN: nightly-2026-11-17
+  MISSING_TOOL: 'Chybí nástroj pro tuhle úlohu: task repo:setup:tools'
+
+env:
+  # Překladač přes sccache, když je nainstalovaný (brew install sccache): přeložené závislosti
+  # pak sdílejí všechny worktree. Prázdná hodnota znamená bez něj.
+  RUSTC_WRAPPER:
+    sh: command -v sccache || true
+
+tasks:
+  default:
+    desc: Vypíše tasky
+    silent: true
+    cmd: '{{.TASK_EXE}} --list --sort none'
+
+  run:
+    desc: 'Přeloží a spustí Aigent: task run -- ~/code/projekt'
+    cmd: PATH="{{.HOME}}/code/ade/claude-acp/dist-bin:$PATH" cargo run --profile fastdev --bin aigent -- --wait --new {{.CLI_ARGS}}
+
+  build:
+    desc: Přeloží debug build do target/fastdev (bez spuštění)
+    cmd: cargo build --profile fastdev --bin aigent {{.CLI_ARGS}}
+
+  release:
+    desc: Přeloží optimalizovaný build do target/release-lto (pomalý překlad)
+    cmd: cargo build --profile release-lto --bin aigent {{.CLI_ARGS}}
+
+  errors:
+    desc: 'Vypíše chyby Aigentu z posledního dne, celý záznam N-té od konce: task errors -- N'
+    vars:
+      FILE:
+        sh: ls "${TMPDIR:-/tmp}"/aigent/errors-*.jsonl 2>/dev/null | tail -n 1
+    preconditions:
+      - sh: test -n "{{.FILE}}"
+        msg: Žádná chyba není zapsaná.
+      - sh: command -v jq
+        msg: 'Chybí jq: brew install jq'
+    cmds:
+      - cmd: >-
+          jq -r '"\(.time) \(.kind) \(.title // .target): \(.message | split("\n")[0])"' "{{.FILE}}"
+        if: '[ -z "{{.CLI_ARGS}}" ]'
+      - cmd: tail -n {{.CLI_ARGS}} "{{.FILE}}" | head -n 1 | jq .
+        if: '[ -n "{{.CLI_ARGS}}" ]'

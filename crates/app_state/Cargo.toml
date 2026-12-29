@@ -1,0 +1,27 @@
+[package]
+name         = "app_state"
+description  = "The state of the window, its actions and the calls of the backend"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "app_state"
+path = "src/app_state.rs"
+
+[dependencies]
+futures    = { workspace = true }
+gpui-kit   = { workspace = true }
+serde_json = { workspace = true }
+tracing    = { workspace = true }
+
+diagnostics = { workspace = true }
+domain      = { workspace = true }
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+
+mock_backend = { workspace = true }

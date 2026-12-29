@@ -1,0 +1,68 @@
+//! The model of the application and the interface through which it reads and changes all data. It
+//! does not depend on GPUI.
+//!
+//! A workspace is a codebase. A project is a long-lived context of work in it and does not end. A
+//! worktree is a place where the project is worked on, it comes and goes.
+
+mod backend;
+mod code;
+mod error;
+mod thread;
+mod workflow;
+mod workspace;
+
+pub use backend::{Backend, Listing, NewProject, NewRun, NewThread};
+pub use code::{
+    Change, ChangeKind, Diagnostic, FileMatches, GitStatus, LineMatch, SearchQuery,
+    Severity, TaskInfo, Terminal, TerminalColor, TerminalLine, TerminalSpan,
+    added_file_patch, find_in_text, parse_taskfile,
+};
+pub use error::{BackendError, ErrorKind, Result};
+pub use thread::{
+    Chat, ChatOptions, ContextUse, Effort, Message, MessageContent, Mode, Model,
+    PermissionRequest, Place, Thread, ThreadDetail, ThreadStatus, main_thread,
+    place,
+};
+pub use workflow::{
+    Agent, Call, Role, Run, State, Step, StepRun, Tokens, Tool, ToolCall, Verdict,
+    Workflow,
+};
+pub use workspace::{
+    ContextPage, FileEntry, Page, PageScope, Profile, Project, Workspace, Worktree,
+};
+
+/// An id is a text in a type of its own, so that the id of a project cannot be mistaken for that of
+/// a thread. TS: `type ProjectId = string & { __brand: "ProjectId" }`.
+macro_rules! ids {
+    ($($name:ident),*) => {$(
+        #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub struct $name(String);
+
+        impl $name {
+            pub fn new(id: impl Into<String>) -> Self {
+                Self(id.into())
+            }
+
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str(&self.0)
+            }
+        }
+    )*};
+}
+
+ids!(
+    WorkspaceId,
+    ProfileId,
+    ProjectId,
+    WorktreeId,
+    ThreadId,
+    WorkflowId,
+    RunId,
+    TerminalId
+);

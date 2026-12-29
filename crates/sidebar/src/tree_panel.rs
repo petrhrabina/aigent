@@ -1,0 +1,448 @@
+//! A tree with search, common to the documentation and the files. The contents of a folder are
+//! loaded when it is first expanded, and only the rows in sight are drawn.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use app_state::update;
+use domain::{BackendError, Listing};
+use gpui_kit::component::{
+    ActiveTheme, Icon, IconName, Sizable, h_flex,
+    input::{Input, InputEvent, InputState},
+    list::ListItem,
+    tree::{TreeEvent, TreeItem, TreeState, tree},
+    v_flex,
+};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+
+/// The id of the root folder.
+const ROOT: &str = "";
+
+/// How long it waits for the next letter before it searches.
+const SEARCH_DELAY: Duration = Duration::from_millis(150);
+
+/// A row of the tree.
+pub struct Node {
+    /// The path from the root, it is unique.
+    pub id: String,
+    pub title: String,
+    pub is_folder: bool,
+}
+
+/// Where the tree takes its data from. Is called in the background, so it may read the disk. TS:
+/// `interface TreeSource`.
+pub trait TreeSource: Send + Sync {
+    /// The contents of one folder, the root has an empty id.
+    fn read_folder(&self, folder: &str) -> Result<Listing<Node>, BackendError>;
+    /// The pages or files of all folders.
+    fn search(&self, query: &str) -> Result<Listing<Node>, BackendError>;
+}
+
+pub enum TreePanelEvent {
+    /// The user clicked on the main page above the tree.
+    OpenHome,
+    /// The user clicked on a row that is no folder.
+    Open { id: String, title: String },
+    /// The user expanded or collapsed a folder or searches for something, only for the record of
+    /// actions.
+    Used {
+        action: &'static str,
+        detail: String,
+    },
+    /// Something could not be read.
+    Failed(BackendError),
+}
+
+/// The end of the id of a row that stands in place of the contents of a folder that cannot be read.
+const FAILED: &str = "#failed";
+
+pub struct TreePanel {
+    source: Arc<dyn TreeSource>,
+    search: Entity<InputState>,
+    /// The results of a search. `None` when nothing is searched for and the tree is shown.
+    results: Option<Vec<Node>>,
+    /// The search that runs, a new one takes its place and that ends it.
+    searching: Option<Task<()>>,
+    tree: Entity<TreeState>,
+    /// The contents of the folders already loaded. They are not loaded twice.
+    folders: HashMap<String, Vec<Node>>,
+    /// The folders that could not be loaded.
+    failed: HashSet<String>,
+    /// The search failed, so the results are not complete.
+    search_error: Option<String>,
+    /// The folders that are being loaded.
+    loading: HashMap<String, Task<()>>,
+    expanded: HashSet<String>,
+    /// The id of the open page or file.
+    selected: Option<String>,
+    /// The title of the main page, which stands above the tree and is not from `source`.
+    home: Option<&'static str>,
+    is_home_open: bool,
+}
+
+impl EventEmitter<TreePanelEvent> for TreePanel {}
+
+impl TreePanel {
+    pub fn new(
+        placeholder: &'static str,
+        source: Arc<dyn TreeSource>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let tree = cx.new(|cx| TreeState::new(cx));
+
+        cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.start_search(cx);
+            }
+        })
+        .detach();
+
+        cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| match event {
+            TreeEvent::Expanded(folder) => {
+                this.used("expand folder", folder, cx);
+                this.expanded.insert(folder.to_string());
+                this.load(folder.to_string(), cx);
+            }
+            TreeEvent::Collapsed(folder) => {
+                this.used("collapse folder", folder, cx);
+                this.expanded.remove(folder.as_ref());
+            }
+        })
+        .detach();
+
+        Self {
+            source,
+            search,
+            results: None,
+            searching: None,
+            tree,
+            folders: HashMap::new(),
+            failed: HashSet::new(),
+            search_error: None,
+            loading: HashMap::new(),
+            expanded: HashSet::new(),
+            selected: None,
+            home: None,
+            is_home_open: false,
+        }
+    }
+
+    pub(crate) fn with_home(mut self, title: &'static str) -> Self {
+        self.home = Some(title);
+        self
+    }
+
+    /// Marks the main page, the page of the tree is then no longer selected.
+    pub(crate) fn set_home_open(&mut self, is_open: bool, cx: &mut Context<Self>) {
+        if self.is_home_open == is_open {
+            return;
+        }
+        self.is_home_open = is_open;
+        if is_open {
+            self.selected = None;
+        }
+        self.update_tree(cx);
+    }
+
+    /// The row of the main page, it looks like the rows of the tree below it.
+    fn home_row(
+        &self,
+        title: &'static str,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        ListItem::new("home")
+            .w_full()
+            .rounded(cx.theme().radius)
+            .text_sm()
+            .px_2()
+            .when(self.is_home_open, |this| this.bg(cx.theme().sidebar_accent))
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(Icon::new(IconName::LayoutDashboard).size_4())
+                    .child(title),
+            )
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(TreePanelEvent::OpenHome)))
+    }
+
+    /// Loads the root when the panel is shown for the first time.
+    pub fn open(&mut self, cx: &mut Context<Self>) {
+        self.load(ROOT.to_string(), cx);
+    }
+
+    /// Changes the data, such as after a switch of the workspace. The tree begins from the root
+    /// again.
+    pub(crate) fn set_source(
+        &mut self,
+        source: Arc<dyn TreeSource>,
+        cx: &mut Context<Self>,
+    ) {
+        self.source = source;
+        self.folders.clear();
+        self.failed.clear();
+        // Dropping the tasks ends them, so the old workspace does not overwrite the new one.
+        self.loading.clear();
+        self.expanded.clear();
+        self.selected = None;
+        self.start_search(cx);
+    }
+
+    fn load(&mut self, folder: String, cx: &mut Context<Self>) {
+        if self.folders.contains_key(&folder) || self.loading.contains_key(&folder) {
+            return;
+        }
+
+        self.failed.remove(&folder);
+        let source = self.source.clone();
+        let task = cx.spawn({
+            let folder = folder.clone();
+            async move |this, cx| {
+                let nodes = cx
+                    .background_spawn({
+                        let folder = folder.clone();
+                        async move { source.read_folder(&folder) }
+                    })
+                    .await;
+
+                update(&this, cx, |this, cx| {
+                    this.loading.remove(&folder);
+                    match nodes {
+                        Ok(nodes) => {
+                            this.report(nodes.problems, cx);
+                            this.folders.insert(folder, nodes.items);
+                        }
+                        Err(error) => {
+                            this.report([error], cx);
+                            this.failed.insert(folder);
+                        }
+                    }
+                    this.update_tree(cx);
+                });
+            }
+        });
+        self.loading.insert(folder, task);
+        self.update_tree(cx);
+    }
+
+    /// Searches in the background by the text of the field. With an empty field the tree comes
+    /// back.
+    fn start_search(&mut self, cx: &mut Context<Self>) {
+        let query = self.search.read(cx).value();
+        if query.trim().is_empty() {
+            self.searching = None;
+            self.results = None;
+            self.search_error = None;
+            self.update_tree(cx);
+            return;
+        }
+
+        let source = self.source.clone();
+        let searched = query.to_string();
+        self.searching = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SEARCH_DELAY).await;
+            let results = cx
+                .background_spawn(async move { source.search(&query) })
+                .await;
+
+            update(&this, cx, |this, cx| {
+                this.searching = None;
+                this.used("search", &searched, cx);
+                this.search_error =
+                    results.as_ref().err().map(|error| error.message.clone());
+                let results = results.unwrap_or_else(|error| Listing {
+                    items: Vec::new(),
+                    problems: vec![error],
+                });
+                this.report(results.problems, cx);
+                this.results = Some(results.items);
+                this.update_tree(cx);
+            });
+        }));
+    }
+
+    /// Makes the tree of the loaded folders, or a flat list of results when searching.
+    fn update_tree(&mut self, cx: &mut Context<Self>) {
+        let items = match &self.results {
+            None => self.tree_items(ROOT),
+            Some(results) => results
+                .iter()
+                .map(|node| TreeItem::new(node.id.clone(), node.title.clone()))
+                .collect(),
+        };
+
+        let selected = self.selected.clone().map(SharedString::from);
+        self.tree.update(cx, |tree, cx| {
+            tree.set_items(items, cx);
+            // New items clear the selection, we return it by the id.
+            let index = selected.and_then(|id| tree.index_of(&id));
+            tree.set_selected_index(index, cx);
+        });
+        cx.notify();
+    }
+
+    fn used(&self, action: &'static str, detail: &str, cx: &mut Context<Self>) {
+        cx.emit(TreePanelEvent::Used {
+            action,
+            detail: detail.to_string(),
+        });
+    }
+
+    fn report(
+        &self,
+        errors: impl IntoIterator<Item = BackendError>,
+        cx: &mut Context<Self>,
+    ) {
+        for error in errors {
+            cx.emit(TreePanelEvent::Failed(error));
+        }
+    }
+
+    fn tree_items(&self, folder: &str) -> Vec<TreeItem> {
+        if self.failed.contains(folder) {
+            let id = format!("{folder}{FAILED}");
+            return vec![TreeItem::new(id, "Cannot be read, click to retry")];
+        }
+        let Some(nodes) = self.folders.get(folder) else {
+            let id = format!("{folder}#loading");
+            return vec![TreeItem::new(id, "Loading…").disabled(true)];
+        };
+
+        nodes
+            .iter()
+            .map(|node| {
+                let item = TreeItem::new(node.id.clone(), node.title.clone());
+                if !node.is_folder {
+                    return item;
+                }
+
+                let is_expanded = self.expanded.contains(&node.id);
+                let item = item.folder(true).expanded(is_expanded);
+                // A closed folder that is not loaded stays empty, it gets its contents when it is
+                // expanded.
+                if is_expanded || self.folders.contains_key(&node.id) {
+                    item.children(self.tree_items(&node.id))
+                } else {
+                    item
+                }
+            })
+            .collect()
+    }
+
+    fn select(
+        &mut self,
+        id: &SharedString,
+        title: &SharedString,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(folder) = id.strip_suffix(FAILED) {
+            self.used("retry folder", folder, cx);
+            return self.load(folder.to_string(), cx);
+        }
+        self.selected = Some(id.to_string());
+        cx.emit(TreePanelEvent::Open {
+            id: id.to_string(),
+            title: title.to_string(),
+        });
+        cx.notify();
+    }
+}
+
+impl Render for TreePanel {
+    fn render(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let view = cx.entity();
+        let is_empty = self.results.as_ref().is_some_and(Vec::is_empty);
+        let nothing = self
+            .search_error
+            .clone()
+            .unwrap_or_else(|| "Nothing found".to_string());
+
+        v_flex()
+            .size_full()
+            .gap_2()
+            .child(
+                Input::new(&self.search)
+                    .small()
+                    .cleanable(true)
+                    .prefix(Icon::new(IconName::Search).small()),
+            )
+            .children(
+                self.home
+                    .filter(|_| self.results.is_none())
+                    .map(|title| self.home_row(title, cx)),
+            )
+            .when(is_empty, |this| {
+                this.child(
+                    div()
+                        .p_2()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(nothing),
+                )
+            })
+            .child(div().flex_1().min_h_0().child(tree(
+                &self.tree,
+                move |ix, entry, _is_selected, _, cx| {
+                    let item = entry.item();
+                    let is_page = !entry.is_folder() && !entry.is_disabled();
+                    let chevron = if entry.is_expanded() {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    };
+
+                    ListItem::new(ix)
+                        .w_full()
+                        .rounded(cx.theme().radius)
+                        .text_sm()
+                        .px_2()
+                        .pl(px(14.) * entry.depth() + px(8.))
+                        .child(
+                            h_flex()
+                                .gap_1()
+                                .child(
+                                    // Pages have a space in place of the arrow, so that the titles
+                                    // are aligned.
+                                    div().size_4().flex_shrink_0().when(
+                                        entry.is_folder(),
+                                        |this| {
+                                            this.child(
+                                                Icon::new(chevron)
+                                                    .size_4()
+                                                    .text_color(
+                                                        cx.theme().muted_foreground,
+                                                    ),
+                                            )
+                                        },
+                                    ),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .child(item.label.clone()),
+                                ),
+                        )
+                        .when(is_page, |this| {
+                            let view = view.clone();
+                            let id = item.id.clone();
+                            let title = item.label.clone();
+                            this.on_click(move |_, _, cx| {
+                                view.update(cx, |this, cx| {
+                                    this.select(&id, &title, cx)
+                                });
+                            })
+                        })
+                },
+            )))
+    }
+}

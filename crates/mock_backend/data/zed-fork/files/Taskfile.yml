@@ -1,0 +1,84 @@
+version: '3'
+
+includes:
+  check: ./taskfiles/check.taskfile.yml
+  test: ./taskfiles/test.taskfile.yml
+  sidecar:
+    taskfile: ./sidecar
+    dir: ./sidecar
+    internal: true
+
+vars:
+  FORK_CRATES_COMMAND: git grep -l '// fork:' -- 'crates/*.rs' | cut -d/ -f2 | sort -u
+
+silent: true
+
+tasks:
+  default:
+    desc: Vypíše tasky
+    cmd: '{{.TASK_EXE}} --list'
+
+  run:
+    desc: 'Spustí debug build Zedu: task run -- ~/code/projekt'
+    deps: [sidecar:deps]
+    vars:
+      SANDBOX: '{{.HOME}}/.cache/zed-fork/dev-sandbox'
+    cmds:
+      - bun script/fork-dev-credentials.ts
+      - cargo build
+      - codesign --force --sign "Zed Fork" target/debug/zed
+      - mkdir -p {{.SANDBOX}}
+      - env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" SHELL="$SHELL" TMPDIR="$TMPDIR" LANG="${LANG:-en_US.UTF-8}" PATH=/usr/bin:/bin:/usr/sbin:/sbin ./target/debug/zed {{.CLI_ARGS | default .SANDBOX}}
+
+  build:
+    desc: Zkompiluje debug build
+    cmd: cargo build {{.CLI_ARGS}}
+
+  install:
+    desc: Nainstaluje stable Zed.app do /Applications
+    prompt:
+      - "Install spouští pouze uživatel. Jsi uživatel?"
+    vars:
+      SIGNING_HASH:
+        sh: security find-identity -p codesigning | awk '/"Zed Fork"/{print $2; exit}'
+    env:
+      FORK_RELEASE_CHANNEL: stable
+      ZED_UPDATE_EXPLANATION: 'Zed fork: aktualizace přes task install v ~/code/ade/zed-fork'
+      MACOS_SIGNING_KEY: '{{.SIGNING_HASH}}'
+      FORK_ADAPTER_BINARIES: '{{.ROOT_DIR}}/sidecar/dist-bin'
+    preconditions:
+      - sh: test -n '{{.SIGNING_HASH}}'
+        msg: 'Chybí certifikát „Zed Fork“. Vytvoř ho v Keychain Access: Certificate Assistant → Create a Certificate…, Self Signed Root, Code Signing.'
+    cmds:
+      - task: sidecar
+      - script/bundle-mac -i
+      - cmd: echo "Restartuj Zed."
+        silent: true
+
+  verify:
+    desc: Pustí všechny kontroly a testy
+    cmds:
+      - task: check
+      - task: test
+
+  docs:images:
+    desc: Obnoví obrázky featur v docs/fork
+    vars:
+      IMAGES:
+        sh: grep -oh 'images/[a-z0-9_]*\.png' docs/fork/*.md | sort -u
+    cmds:
+      - task: test:visual
+      - for: { var: IMAGES }
+        cmd: cp target/visual_tests/{{base .ITEM}} docs/fork/{{.ITEM}}
+
+  fmt:
+    desc: Zformátuje Rust kód
+    cmd: cargo fmt --all
+
+  bench:
+    desc: Změří výkon editoru a markdownu
+    cmd: cargo bench -p benchmarks --profile release-fast {{.CLI_ARGS}}
+
+  clean:
+    desc: Smaže vývojový build
+    cmd: cargo clean --profile dev

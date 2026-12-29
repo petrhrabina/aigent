@@ -1,0 +1,743 @@
+//! The whole window over the mock world. Each test fails when an error was written that it did not
+//! expect.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use app_state::{AppState, Panel, TabKind, View};
+use diagnostics::{Capture, capture};
+use domain::{
+    Mode, Page, PageScope, Place, SearchQuery, ThreadId, ThreadStatus, WorkflowId,
+};
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{
+    AnyWindowHandle, AppContext as _, Entity, TestAppContext, WindowOptions,
+};
+use mock_backend::MockBackend;
+use workbench::Workbench;
+use workbench::actions::{
+    CloseTab, OpenCommands, OpenPalette, ShowSearch, ToggleBottom,
+};
+
+struct Test {
+    capture: Capture,
+    backend: Arc<MockBackend>,
+    state: Entity<AppState>,
+    window: AnyWindowHandle,
+}
+
+fn open(name: &str, workspace: usize, cx: &mut TestAppContext) -> Test {
+    let capture = capture(name);
+    let backend = Arc::new(MockBackend::new(Duration::ZERO));
+    let diagnostics = capture.diagnostics.clone();
+    cx.update(gpui_kit::init);
+    cx.update(workbench::init);
+    let state = cx.new(|cx| AppState::new(backend.clone(), diagnostics, cx));
+    let opening = cx.update(|cx| {
+        let state = state.clone();
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| Workbench::new(state, window, cx))
+        })
+    });
+    cx.run_until_parked();
+    drop(opening);
+    let window = cx.windows()[0];
+    let test = Test {
+        capture,
+        backend,
+        state,
+        window,
+    };
+    if workspace > 0 {
+        test.act(cx, |state, cx| {
+            let workspace = state.workspaces.items()[workspace].clone();
+            state.select_workspace(workspace, cx);
+        });
+    }
+    test.draw(cx);
+    test
+}
+
+impl Test {
+    fn act(
+        &self,
+        cx: &mut TestAppContext,
+        action: impl FnOnce(&mut AppState, &mut gpui_kit::Context<AppState>),
+    ) {
+        self.state.update(cx, action);
+        self.draw(cx);
+    }
+
+    fn draw(&self, cx: &mut TestAppContext) {
+        for _ in 0..2 {
+            cx.run_until_parked();
+            cx.update_window(self.window, |_, window, cx| window.render_frame(cx))
+                .unwrap();
+        }
+    }
+
+    fn click(&self, id: impl Into<gpui_kit::ElementId>, cx: &mut TestAppContext) {
+        cx.update_window(self.window, |_, window, cx| window.click(id, cx))
+            .unwrap();
+        self.draw(cx);
+    }
+
+    fn write(&self, text: &str, cx: &mut TestAppContext) {
+        cx.update_window(self.window, |_, window, cx| window.input(text, cx))
+            .unwrap();
+        self.draw(cx);
+    }
+
+    /// Runs an action of the window as if the user had pressed its key.
+    fn run(&self, action: impl gpui_kit::Action, cx: &mut TestAppContext) {
+        cx.update_window(self.window, |_, window, cx| {
+            window.dispatch_action(Box::new(action), cx);
+        })
+        .unwrap();
+        self.draw(cx);
+    }
+
+    fn press(&self, key: &str, cx: &mut TestAppContext) {
+        cx.update_window(self.window, |_, window, cx| window.press(key, cx))
+            .unwrap();
+        self.draw(cx);
+    }
+
+    /// Moves the time so that Claude gets to its next question or to the end.
+    fn pass(&self, cx: &mut TestAppContext) {
+        self.backend.skip(Duration::from_secs(60));
+        cx.executor().advance_clock(Duration::from_millis(100));
+        self.draw(cx);
+    }
+
+    fn read<T>(&self, cx: &TestAppContext, read: impl FnOnce(&AppState) -> T) -> T {
+        cx.read(|cx| read(self.state.read(cx)))
+    }
+
+    /// How many elements with this id are drawn.
+    fn count(
+        &self,
+        id: impl Into<gpui_kit::ElementId>,
+        cx: &mut TestAppContext,
+    ) -> usize {
+        cx.update_window(self.window, |_, window, _| window.find_all(id).len())
+            .unwrap()
+    }
+
+    /// Clicks on a tab of the center, the zeroth is the tab of the page.
+    fn click_center_tab(&self, index: usize, cx: &mut TestAppContext) {
+        cx.update_window(self.window, |_, window, cx| {
+            window.within("center-tabs").click(index, cx);
+        })
+        .unwrap();
+        self.draw(cx);
+    }
+
+    /// Lets the wait for the next letter and the search pass.
+    fn wait_for_search(&self, cx: &mut TestAppContext) {
+        cx.executor().advance_clock(Duration::from_millis(300));
+        self.draw(cx);
+    }
+
+    fn thread(&self, title: &str, cx: &TestAppContext) -> ThreadId {
+        self.read(cx, |state| {
+            let mut threads = state.threads.items().iter();
+            let thread = threads.find(|it| it.title.contains(title));
+            thread.unwrap().id.clone()
+        })
+    }
+}
+
+fn tab_id(prefix: &str, thread: &ThreadId) -> gpui_kit::ElementId {
+    gpui_kit::SharedString::from(format!("{prefix}-{thread}")).into()
+}
+
+#[gpui_kit::test]
+fn every_page_of_every_workspace_is_drawn(cx: &mut TestAppContext) {
+    let test = open("ui-pages", 0, cx);
+    for index in 0..5 {
+        test.act(cx, |state, cx| {
+            let workspace = state.workspaces.items()[index].clone();
+            state.select_workspace(workspace, cx);
+        });
+        for panel in [
+            Panel::FileExplorer,
+            Panel::Search,
+            Panel::Changes,
+            Panel::Pages,
+            Panel::Workflows,
+            Panel::Main,
+        ] {
+            test.act(cx, |state, cx| state.open_panel(panel, cx));
+        }
+        let (projects, threads, runs, workflows) = test.read(cx, |state| {
+            (
+                state.projects.items().to_vec(),
+                state.threads.items().to_vec(),
+                state.runs.items().to_vec(),
+                state.workflows.items().to_vec(),
+            )
+        });
+        for project in projects {
+            test.act(cx, |state, cx| state.open_project(project.id, cx));
+            test.act(cx, |state, cx| {
+                state.open_panel(Panel::ProjectPages, cx);
+            });
+        }
+        // The palette opens the archived ones, so they have to draw too. One is enough.
+        let archived = threads.iter().find(|it| it.archived).cloned();
+        let active = threads.into_iter().filter(|it| !it.archived);
+        for thread in active.chain(archived) {
+            test.act(cx, |state, cx| state.open_thread(thread.id, cx));
+        }
+        for run in runs {
+            test.act(cx, |state, cx| state.open_run(run.id, cx));
+        }
+        for workflow in workflows {
+            test.act(cx, |state, cx| state.open_workflow(workflow.id.clone(), cx));
+        }
+        test.act(cx, |state, cx| state.open_problems(cx));
+        test.act(cx, |state, cx| state.toggle_sidebar(cx));
+        test.act(cx, |state, cx| state.toggle_sidebar(cx));
+
+        // A file, a diff and a terminal next to an open thread and without it.
+        let changed =
+            test.read(cx, |state| state.git.ready().unwrap().changes.clone());
+        test.act(cx, |state, cx| state.open_file("Taskfile.yml".into(), cx));
+        test.act(cx, |state, cx| state.open_file("locked.txt".into(), cx));
+        for change in changed {
+            test.act(cx, |state, cx| state.open_diff(change.path, cx));
+        }
+        test.act(cx, |state, cx| state.toggle_bottom(cx));
+        test.act(cx, |state, cx| state.run_task("build".into(), cx));
+        test.act(cx, |state, cx| state.close_thread_panel(cx));
+        test.act(cx, |state, cx| state.select_page_tab(cx));
+        test.act(cx, |state, cx| state.toggle_bottom(cx));
+    }
+    test.capture.expect_errors(&[
+        "The threads cannot be loaded",
+        "locked.txt cannot be read",
+    ]);
+}
+
+#[gpui_kit::test]
+fn project_is_created_through_the_form(cx: &mut TestAppContext) {
+    let test = open("ui-form", 0, cx);
+    test.act(cx, |state, cx| state.open_problems(cx));
+    let window = test.window;
+    let state = test.state.clone();
+    cx.update_window(window, |_, window, cx| {
+        project_view::new_project(state, window, cx);
+    })
+    .unwrap();
+    test.draw(cx);
+
+    // An empty name is refused and the form stays open.
+    test.click("submit-form", cx);
+    assert_eq!(test.read(cx, |state| state.project.clone()), None);
+    test.write("Returns", cx);
+    test.click("submit-form", cx);
+    test.read(cx, |state| {
+        assert_eq!(state.current_project().unwrap().name, "Returns");
+        assert_eq!(state.view, View::Project);
+    });
+    // In a test the library warns that it has no icons and no font, those warnings do not belong
+    // here.
+    let mut problems = test.capture.diagnostics.problems();
+    problems.retain(|problem| problem.record["target"] == diagnostics::BACKEND);
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0].level(), "WARN");
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn failed_threads_are_loaded_by_retry(cx: &mut TestAppContext) {
+    let test = open("ui-retry", 2, cx);
+    assert!(test.read(cx, |state| state.threads.error().is_some()));
+    test.click("retry-activity", cx);
+    assert!(test.read(cx, |state| state.threads.ready().is_some()));
+    test.capture
+        .expect_errors(&["The threads cannot be loaded"]);
+}
+
+#[gpui_kit::test]
+fn workflow_is_started_and_stopped_by_its_buttons(cx: &mut TestAppContext) {
+    let test = open("ui-run", 0, cx);
+    test.act(cx, |state, cx| {
+        let research = state.projects.items()[2].id.clone();
+        state.open_project(research, cx);
+        state.open_workflow(WorkflowId::new("statics"), cx);
+    });
+    test.click("start-run", cx);
+    assert!(test.read(cx, |state| state.running_run().is_some()));
+    test.click("stop-run", cx);
+    assert!(test.read(cx, |state| state.running_run().is_none()));
+    test.click("archive-run", cx);
+    test.click("start-run", cx);
+    assert!(test.read(cx, |state| state.running_run().is_some()));
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn thread_that_cannot_be_archived_says_so(cx: &mut TestAppContext) {
+    let test = open("ui-archive", 0, cx);
+    let thread = test.read(cx, |state| {
+        let threads = state.placed_threads();
+        let threads = threads.ready().unwrap().iter();
+        let locked = threads.clone().find(|(it, _)| it.title.contains("locked"));
+        let (thread, place) = locked.unwrap();
+        assert_eq!(*place, Place::Workspace);
+        thread.id.clone()
+    });
+    test.act(cx, |state, cx| state.open_thread(thread.clone(), cx));
+    test.click("archive-thread", cx);
+    assert!(!test.read(cx, |state| state.find_thread(&thread).unwrap().archived));
+    test.capture.expect_errors(&["cannot be archived"]);
+}
+
+#[gpui_kit::test]
+fn plus_creates_a_thread_and_the_message_is_answered(cx: &mut TestAppContext) {
+    let test = open("ui-chat", 0, cx);
+    test.click("new-thread", cx);
+    let status = |cx: &TestAppContext| {
+        test.read(cx, |state| state.thread.ready().unwrap().thread.status)
+    };
+    let texts = |cx: &TestAppContext| {
+        test.read(cx, |state| state.thread.ready().unwrap().messages.len())
+    };
+    assert_eq!(texts(cx), 0);
+
+    // An empty message is not sent, a written one is. The second waits in the queue and can be
+    // taken back.
+    test.press("enter", cx);
+    assert_eq!(texts(cx), 0);
+    test.write("Fix the total", cx);
+    test.press("enter", cx);
+    assert_eq!(status(cx), ThreadStatus::Working);
+    test.write("And the invoices", cx);
+    test.press("enter", cx);
+    let queue = |cx: &TestAppContext| {
+        test.read(cx, |state| {
+            let detail = state.thread.ready().unwrap();
+            detail.chat.as_ref().unwrap().queue.len()
+        })
+    };
+    assert_eq!(queue(cx), 1);
+    test.click(("edit-queued", 0usize), cx);
+    assert_eq!(queue(cx), 0);
+
+    test.pass(cx);
+    assert_eq!(status(cx), ThreadStatus::Idle);
+    test.click(("steps", 0usize), cx);
+    test.click(("tool", 2usize), cx);
+    // The returned text is still being written.
+    test.press("enter", cx);
+    assert_eq!(status(cx), ThreadStatus::Working);
+    test.press("escape", cx);
+    assert_eq!(status(cx), ThreadStatus::Idle);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn waiting_thread_goes_on_after_yes(cx: &mut TestAppContext) {
+    let test = open("ui-permission", 0, cx);
+    let worktree = test.read(cx, |state| state.worktrees.items()[0].id.clone());
+    test.act(cx, |state, cx| state.open_worktree(worktree, cx));
+    let chat = |cx: &TestAppContext| {
+        test.read(cx, |state| {
+            state.thread.ready().unwrap().chat.clone().unwrap()
+        })
+    };
+    assert_eq!(chat(cx).options.mode, Mode::Manual);
+    assert!(chat(cx).request.is_some());
+    test.click("allow", cx);
+    assert!(chat(cx).request.is_none());
+    test.pass(cx);
+    assert_eq!(
+        test.read(cx, |state| state.thread.ready().unwrap().thread.status),
+        ThreadStatus::Idle
+    );
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn pages_begin_with_the_overview(cx: &mut TestAppContext) {
+    let test = open("ui-pages-home", 0, cx);
+    let scope = PageScope::Workspace(
+        test.read(cx, |state| state.workspace.as_ref().unwrap().id.clone()),
+    );
+    let page = Page {
+        id: "errors".into(),
+        title: "Errors".into(),
+        is_folder: false,
+    };
+    test.act(cx, |state, cx| state.open_page(scope, page, cx));
+    // A page that is being read stays, the first row leads to the overview.
+    test.act(cx, |state, cx| state.open_panel(Panel::Pages, cx));
+    assert!(test.read(cx, |state| matches!(state.view, View::Page { .. })));
+    test.click("home", cx);
+    assert_eq!(test.read(cx, |state| state.view.clone()), View::Overview);
+
+    test.act(cx, |state, cx| state.open_problems(cx));
+    test.act(cx, |state, cx| state.open_panel(Panel::Pages, cx));
+    assert_eq!(test.read(cx, |state| state.view.clone()), View::Overview);
+
+    let project = test.read(cx, |state| state.projects.items()[0].id.clone());
+    test.act(cx, |state, cx| state.open_project(project, cx));
+    test.act(cx, |state, cx| state.open_problems(cx));
+    test.act(cx, |state, cx| state.open_panel(Panel::ProjectPages, cx));
+    assert_eq!(test.read(cx, |state| state.view.clone()), View::Project);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn thread_tab_opens_the_panel_and_the_second_click_closes_it(
+    cx: &mut TestAppContext,
+) {
+    let test = open("ui-thread-tabs", 0, cx);
+    let (mdx, waiting, working) = (
+        test.thread("mdx", cx),
+        test.thread("crate acp", cx),
+        test.thread("Mermaid", cx),
+    );
+    // The sidebar no longer shows threads, each thread of the workspace that is not archived has a
+    // tab.
+    assert_eq!(test.count("new-project", cx), 1);
+    let tabs = test.read(cx, |state| state.thread_tabs().len());
+    assert!(tabs > 3);
+    for thread in [&mdx, &waiting, &working] {
+        assert_eq!(test.count(tab_id("thread-tab", thread), cx), 1);
+    }
+    assert_eq!(test.count("thread-panel", cx), 0);
+
+    test.click(tab_id("thread-tab", &mdx), cx);
+    assert_eq!(
+        test.read(cx, |state| state.shown_thread().cloned()),
+        Some(mdx.clone())
+    );
+    assert_eq!(test.count("thread-panel", cx), 1);
+    // A thread without a project has only its name in the header.
+    assert_eq!(test.count("thread-project", cx), 0);
+    // The page in the center stayed.
+    assert_eq!(test.read(cx, |state| state.view.clone()), View::Overview);
+    assert_eq!(test.count("page-tab", cx), 1);
+
+    test.click(tab_id("thread-tab", &mdx), cx);
+    assert!(!test.read(cx, |state| state.is_thread_open));
+    assert_eq!(test.count("thread-panel", cx), 0);
+
+    // A thread in a worktree of a project shows the project before the name.
+    test.act(cx, |state, cx| state.open_thread(waiting.clone(), cx));
+    assert_eq!(test.count("thread-project", cx), 1);
+    test.click("close-thread-panel", cx);
+    assert_eq!(test.count("thread-panel", cx), 0);
+
+    // Only a thread that does not work and asks nothing can be archived from its tab.
+    assert_eq!(test.count(tab_id("archive-tab", &waiting), cx), 0);
+    assert_eq!(test.count(tab_id("archive-tab", &working), cx), 0);
+    test.click(tab_id("archive-tab", &mdx), cx);
+    assert!(test.read(cx, |state| state.find_thread(&mdx).unwrap().archived));
+    assert_eq!(test.count(tab_id("thread-tab", &mdx), cx), 0);
+    // The click on the button did not open the tab.
+    assert!(!test.read(cx, |state| state.is_thread_open));
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn strip_of_thread_tabs_scrolls_to_the_opened_one(cx: &mut TestAppContext) {
+    let test = open("ui-thread-strip", 0, cx);
+    // This many threads do not fit into the status bar.
+    for _ in 0..16 {
+        test.click("new-thread", cx);
+    }
+    let (oldest, newest) = test.read(cx, |state| {
+        let tabs = state.thread_tabs();
+        assert_eq!(state.shown_thread(), Some(&tabs.last().unwrap().id));
+        (tabs[0].id.clone(), tabs.last().unwrap().id.clone())
+    });
+    // Is the tab whole in the bar, or at least partly beyond its edge?
+    let is_whole = |thread: &ThreadId, cx: &mut TestAppContext| {
+        let id = tab_id("thread-tab", thread);
+        cx.update_window(test.window, |_, window, _| {
+            let (strip, tab) = (
+                window.find("thread-tabs").bounds(),
+                window.find(id).bounds(),
+            );
+            strip.left() <= tab.left() && tab.right() <= strip.right()
+        })
+        .unwrap()
+    };
+    assert!(is_whole(&newest, cx) && !is_whole(&oldest, cx));
+    // The button of a new thread stays in sight even when the tabs do not fit.
+    assert_eq!(test.count("new-thread", cx), 1);
+
+    test.act(cx, |state, cx| state.open_thread(oldest.clone(), cx));
+    assert!(is_whole(&oldest, cx) && !is_whole(&newest, cx));
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn page_tab_and_file_tabs_share_the_center(cx: &mut TestAppContext) {
+    let test = open("ui-center-tabs", 0, cx);
+    assert_eq!(test.count("page-tab", cx), 1);
+    test.act(cx, |state, cx| state.open_file("README.md".into(), cx));
+    assert_eq!(test.count("page-tab", cx), 0);
+
+    // The tab of the page is the first and cannot be closed, the files have a cross.
+    assert_eq!(test.count(("close-tab", 0usize), cx), 1);
+    assert_eq!(test.count(("close-tab", 1usize), cx), 0);
+    test.click_center_tab(0, cx);
+    assert_eq!(test.read(cx, |state| state.tab), None);
+    assert_eq!(test.count("page-tab", cx), 1);
+    test.click_center_tab(1, cx);
+    assert_eq!(test.read(cx, |state| state.tab), Some(0));
+
+    // The arrow back moves in the page and selects it.
+    test.act(cx, |state, cx| state.open_problems(cx));
+    test.click_center_tab(1, cx);
+    test.click("go-back", cx);
+    test.read(cx, |state| {
+        assert_eq!((&state.view, state.tab), (&View::Overview, None));
+        assert_eq!(state.tabs.len(), 1);
+    });
+
+    // The sidebar is hidden from the title bar, the bottom panel from the status bar.
+    test.click("toggle-sidebar", cx);
+    assert!(test.read(cx, |state| state.is_sidebar_collapsed));
+    test.click("toggle-bottom", cx);
+    assert!(test.read(cx, |state| state.is_bottom_open));
+    for gone in ["toggle-main", "toggle-editor"] {
+        assert_eq!(test.count(gone, cx), 0);
+    }
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn menu_of_the_title_bar_is_only_prepared(cx: &mut TestAppContext) {
+    let test = open("ui-menu", 0, cx);
+    let count = |label: &'static str, cx: &mut TestAppContext| {
+        cx.update_window(test.window, |_, window, _| {
+            window.find_all_by_label(label).len()
+        })
+        .unwrap()
+    };
+    assert_eq!(count("Extensions", cx), 0);
+    test.click("app-menu", cx);
+    for label in ["Settings", "Themes", "Extensions"] {
+        assert_eq!(count(label, cx), 1, "{label}");
+    }
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn palette_chooses_its_mode_by_the_first_character(cx: &mut TestAppContext) {
+    let test = open("ui-palette", 0, cx);
+    let is_open = |cx: &mut TestAppContext| test.count("palette", cx) > 0;
+
+    // `>` is commands, the key opens them with the prefix at once.
+    test.run(OpenCommands, cx);
+    assert!(is_open(cx));
+    test.write("sidebar toggle", cx);
+    test.press("enter", cx);
+    assert!(!is_open(cx));
+    assert!(test.read(cx, |state| state.is_sidebar_collapsed));
+
+    // Without a prefix it finds a file in the folder that is worked over.
+    test.click("palette-field", cx);
+    test.write("mermaid theme", cx);
+    test.wait_for_search(cx);
+    test.press("enter", cx);
+    assert!(!is_open(cx));
+    test.read(cx, |state| {
+        assert_eq!(
+            state.active_tab().unwrap().path,
+            "crates/mermaid/src/theme.rs"
+        );
+        // The search belonged to the palette, nothing is left of it after the closing.
+        assert!(state.file_query.is_empty());
+    });
+
+    // `@` is threads, they open in the panel and the file in the center stays.
+    let mdx = test.thread("mdx", cx);
+    test.run(OpenPalette, cx);
+    test.write("@mdx", cx);
+    test.press("enter", cx);
+    test.read(cx, |state| {
+        assert_eq!(state.shown_thread(), Some(&mdx));
+        assert_eq!(state.tab, Some(0));
+    });
+    // The archived ones are only here, after the open ones.
+    let archived = test.read(cx, |state| {
+        let mut threads = state.threads.items().iter();
+        threads.find(|it| it.archived).unwrap().clone()
+    });
+    test.run(OpenPalette, cx);
+    test.write(&format!("@{}", archived.title), cx);
+    test.press("enter", cx);
+    assert_eq!(
+        test.read(cx, |state| state.shown_thread().cloned()),
+        Some(archived.id)
+    );
+
+    // `:` is projects and workspaces.
+    test.run(OpenPalette, cx);
+    test.write(":rewrite to gpui", cx);
+    test.press("enter", cx);
+    test.read(cx, |state| {
+        assert_eq!(state.current_project().unwrap().name, "Rewrite to GPUI");
+        assert_eq!((&state.view, state.tab), (&View::Project, None));
+    });
+
+    // `/` runs a task of the Taskfile in the terminal.
+    test.run(OpenPalette, cx);
+    test.write("/build", cx);
+    test.press("enter", cx);
+    assert_eq!(
+        test.read(cx, |state| state.active_terminal().unwrap().title.clone()),
+        "task build"
+    );
+
+    // `#` searches for a text and opens the file on the line of the match.
+    test.act(cx, |state, cx| state.select_root(None, cx));
+    test.run(OpenPalette, cx);
+    test.write("#ThemeSelection", cx);
+    test.wait_for_search(cx);
+    test.press("enter", cx);
+    test.read(cx, |state| {
+        assert_eq!(state.search_query.text, "ThemeSelection");
+        assert_eq!(
+            state.active_tab().unwrap().path,
+            "crates/mermaid/src/theme.rs"
+        );
+    });
+
+    // `?` lists the modes, the selected one only writes its prefix and the palette stays open.
+    test.run(OpenPalette, cx);
+    test.write("?", cx);
+    test.press("down", cx);
+    test.press("enter", cx);
+    assert!(is_open(cx));
+    // Meanwhile the jump to a project has expanded the sidebar.
+    assert!(!test.read(cx, |state| state.is_sidebar_collapsed));
+    test.write("sidebar toggle", cx);
+    test.press("enter", cx);
+    assert!(!is_open(cx));
+    assert!(test.read(cx, |state| state.is_sidebar_collapsed));
+
+    // Escape first erases the text after the prefix, the second time it closes the palette.
+    test.run(OpenCommands, cx);
+    test.write("nothing like this", cx);
+    test.press("escape", cx);
+    assert!(is_open(cx));
+    test.press("escape", cx);
+    assert!(!is_open(cx));
+    // The keys of the window hold after the palette is closed too.
+    test.press("cmd-b", cx);
+    assert!(!test.read(cx, |state| state.is_sidebar_collapsed));
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn changed_file_opens_its_diff_and_the_tab_closes(cx: &mut TestAppContext) {
+    let test = open("ui-diff", 0, cx);
+    test.act(cx, |state, cx| state.open_panel(Panel::Changes, cx));
+    test.click(("change", 0usize), cx);
+    test.read(cx, |state| {
+        let tab = state.active_tab().unwrap();
+        assert_eq!(
+            (tab.path.as_str(), tab.kind),
+            ("docs/testing.md", TabKind::Diff)
+        );
+        assert!(state.tab == Some(0) && state.diff.ready().is_some());
+    });
+    test.click("diff-unified", cx);
+    test.click(("stage", 0usize), cx);
+    assert!(test.read(cx, |state| state.git.ready().unwrap().changes[0].staged));
+
+    test.act(cx, |state, cx| state.open_file("README.md".into(), cx));
+    test.click(("close-tab", 1usize), cx);
+    test.run(CloseTab, cx);
+    // After the last file the tab of the page is left.
+    test.read(cx, |state| {
+        assert!(state.tabs.is_empty() && state.tab.is_none())
+    });
+    assert_eq!(test.count("page-tab", cx), 1);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn terminal_opens_with_the_panel_and_takes_a_line(cx: &mut TestAppContext) {
+    let test = open("ui-terminal", 4, cx);
+    let lines = |cx: &TestAppContext| {
+        test.read(cx, |state| {
+            let terminal = state.active_terminal().unwrap();
+            terminal
+                .lines
+                .iter()
+                .map(|it| it.text())
+                .collect::<Vec<_>>()
+        })
+    };
+    // The workspace gpui has no terminal, the first opening of the panel makes one.
+    assert!(test.read(cx, |state| state.terminals.items().is_empty()));
+    test.run(ToggleBottom, cx);
+    assert_eq!(lines(cx), ["~/code/ade/gpui main"]);
+    for key in [
+        "g", "i", "t", "space", "s", "t", "a", "t", "u", "s", "enter",
+    ] {
+        test.press(key, cx);
+    }
+    assert_eq!(lines(cx)[1..3], ["$ git status", "On branch main"]);
+
+    test.click("run-task", cx);
+    test.act(cx, |state, cx| state.run_task("build".into(), cx));
+    test.read(cx, |state| {
+        assert_eq!(state.terminals.items().len(), 2);
+        assert_eq!(state.active_terminal().unwrap().title, "task build");
+    });
+    test.click(("close-terminal", 1usize), cx);
+    assert_eq!(
+        test.read(cx, |state| state.active_terminal().unwrap().title.clone()),
+        "zsh"
+    );
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn search_result_opens_the_file_on_its_line(cx: &mut TestAppContext) {
+    let test = open("ui-search", 0, cx);
+    test.run(ShowSearch, cx);
+    test.write("unresolved", cx);
+    cx.executor().advance_clock(Duration::from_millis(300));
+    test.draw(cx);
+    let found = test.read(cx, |state| state.search.ready().unwrap().clone());
+    assert!(
+        found.is_empty(),
+        "the word is only in a diagnostic, not in a file"
+    );
+
+    test.act(cx, |state, cx| {
+        let query = SearchQuery {
+            text: "ThemeSelection".into(),
+            is_case_sensitive: true,
+            is_whole_word: true,
+        };
+        state.search(query, cx);
+    });
+    test.click("search-line-0-0", cx);
+    test.read(cx, |state| {
+        assert_eq!(
+            state.active_tab().unwrap().path,
+            "crates/mermaid/src/theme.rs"
+        );
+        // The editor took the line and jumped to it.
+        assert_eq!(state.reveal, None);
+    });
+    test.click("problems", cx);
+    test.click(("code-problem", 0usize), cx);
+    assert_eq!(
+        test.read(cx, |state| state.active_tab().unwrap().path.clone()),
+        "crates/keypress/src/key.rs"
+    );
+    test.capture.expect_errors(&[]);
+}

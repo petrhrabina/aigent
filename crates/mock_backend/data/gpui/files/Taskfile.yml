@@ -1,0 +1,38 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+
+version: '3'
+
+includes:
+  app:
+    taskfile: ./crates/app
+    dir: ./crates/app
+
+tasks:
+  default:
+    cmd: task --list --sort none
+    silent: true
+
+  build:
+    desc: Fix and check the code, run all tests and compile the program for `task run`
+    cmd:
+      task: app:build
+
+  run:
+    desc: Start the program compiled by the last `task build`, without checks
+    cmd: target/debug/app
+    preconditions:
+      - sh: test -x target/debug/app
+        msg: The program is not compiled yet, run `task build` first.
+
+  errors:
+    desc: Print problems of the last run, `task errors -- 3` prints the third from the end whole
+    cmd: cargo run -q -p diagnostics --bin errors -- {{.CLI_ARGS}}
+    silent: true
+
+  clean:
+    desc: Delete the build output, the next build compiles it again
+    cmd: cargo clean
+
+  tree:
+    desc: Print which libraries the program uses and what they depend on
+    cmd: cargo tree

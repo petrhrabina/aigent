@@ -1,0 +1,1056 @@
+//! A backend that has everything in memory only. It neither reads nor writes the disk and starts no
+//! processes. After a restart it always begins the same, so that an error from the log can be
+//! repeated.
+
+mod chat;
+mod code;
+mod conversation;
+mod files;
+mod pages;
+mod simulation;
+mod world;
+
+use std::collections::{HashMap, HashSet};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime};
+
+use domain::{
+    Backend, BackendError, Change, ChatOptions, Diagnostic, FileEntry, FileMatches,
+    GitStatus, Listing, NewProject, NewRun, NewThread, Page, PageScope, Profile,
+    ProfileId, Project, ProjectId, Result, Run, RunId, SearchQuery, State, TaskInfo,
+    Terminal, TerminalId, Thread, ThreadDetail, ThreadId, ThreadStatus, Workflow,
+    Workspace, WorkspaceId, Worktree, WorktreeId, main_thread, parse_taskfile,
+};
+use simulation::Simulation;
+
+use chat::{Chat, Clock};
+use code::Repo;
+use files::Files;
+use pages::MockPage;
+
+/// How long the world existed before the start. Even the oldest run has to fit into it.
+const HISTORY: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+struct RunRecord {
+    id: RunId,
+    simulation: Simulation,
+    workspace: WorkspaceId,
+    project: ProjectId,
+    worktree: Option<WorktreeId>,
+    /// The time from the beginning of the world.
+    started: Duration,
+    stopped_after: Option<Duration>,
+    archived: bool,
+}
+
+#[derive(Default)]
+struct Data {
+    workspaces: Vec<(Workspace, Vec<Simulation>)>,
+    profiles: Vec<Profile>,
+    projects: Vec<Project>,
+    worktrees: Vec<Worktree>,
+    threads: Vec<(WorkspaceId, Thread)>,
+    chats: HashMap<ThreadId, Chat>,
+    pages: HashMap<PageScope, Vec<MockPage>>,
+    /// The files by the main folder of a workspace, its worktrees have the same ones.
+    files: Vec<(PathBuf, &'static Files)>,
+    /// Git by the folder, of the main one and of each worktree.
+    repos: HashMap<PathBuf, Repo>,
+    terminals: Vec<(WorkspaceId, Terminal)>,
+    /// Diagnostics by the main folder of a workspace.
+    diagnostics: Vec<(PathBuf, Vec<Diagnostic>)>,
+    runs: Vec<RunRecord>,
+    damaged_threads: HashMap<WorkspaceId, String>,
+    /// The workspaces whose next load of threads fails.
+    failing_threads: HashSet<WorkspaceId>,
+    next_id: usize,
+}
+
+pub struct MockBackend {
+    data: Mutex<Data>,
+    /// The delay of each answer, so that loading is seen.
+    delay: Duration,
+    created: Instant,
+    /// When the world began. A fixed time, or the times of messages would differ at each read.
+    origin: SystemTime,
+    /// How far tests and previews have moved the time forward.
+    skipped: Mutex<Duration>,
+}
+
+impl MockBackend {
+    /// Without workspaces and projects, the caller fills it.
+    pub fn empty(delay: Duration) -> Self {
+        Self {
+            data: Mutex::default(),
+            delay,
+            created: Instant::now(),
+            origin: SystemTime::now() - HISTORY,
+            skipped: Mutex::default(),
+        }
+    }
+
+    pub fn new(delay: Duration) -> Self {
+        let backend = Self::empty(delay);
+        world::fill(&backend);
+        backend
+    }
+
+    /// Moves the time, so that runs finish without waiting.
+    pub fn skip(&self, time: Duration) {
+        *self
+            .skipped
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) += time;
+    }
+
+    /// A panic in one call must not break all the others.
+    fn data(&self) -> MutexGuard<'_, Data> {
+        self.data
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The data for one call of the backend, with the delay.
+    fn answer(&self) -> MutexGuard<'_, Data> {
+        std::thread::sleep(self.delay);
+        self.data()
+    }
+
+    fn now(&self) -> Duration {
+        let skipped = *self
+            .skipped
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        HISTORY + self.created.elapsed() + skipped
+    }
+
+    fn clock(&self) -> Clock {
+        Clock {
+            now: self.now(),
+            origin: self.origin,
+        }
+    }
+
+    /// The data in which the conversations got as far as they should have.
+    fn threads_now(&self) -> (MutexGuard<'_, Data>, Clock) {
+        let mut data = self.answer();
+        let clock = self.clock();
+        data.advance_chats(clock);
+        (data, clock)
+    }
+
+    /// Changes a conversation and by it the thread in the list too.
+    fn change_chat<T>(
+        &self,
+        id: &ThreadId,
+        change: impl FnOnce(&mut Chat, Clock) -> Result<T>,
+    ) -> Result<T> {
+        let (mut data, clock) = self.threads_now();
+        let result = change(data.chat_mut(id)?, clock);
+        data.advance_chats(clock);
+        result
+    }
+
+    pub(crate) fn add_workspace(&self, workspace: Workspace, workflows: &[&str]) {
+        let simulations = workflows
+            .iter()
+            .filter_map(|id| Simulation::find(id))
+            .collect();
+        let mut data = self.data();
+        data.pages
+            .insert(PageScope::Workspace(workspace.id.clone()), Vec::new());
+        data.workspaces.push((workspace, simulations));
+    }
+
+    pub(crate) fn add_project(
+        &self,
+        workspace: &WorkspaceId,
+        name: &str,
+        description: &str,
+    ) -> ProjectId {
+        let mut data = self.data();
+        let project = Project {
+            id: ProjectId::new(data.new_id("project")),
+            workspace: workspace.clone(),
+            name: name.to_string(),
+            description: description.to_string(),
+            archived: false,
+        };
+        let id = project.id.clone();
+        data.pages
+            .insert(PageScope::Project(id.clone()), Vec::new());
+        data.projects.push(project);
+        id
+    }
+
+    fn add_profile(&self, profile: Profile) {
+        self.data().profiles.push(profile);
+    }
+
+    fn set_pages(&self, scope: PageScope, pages: Vec<MockPage>) {
+        self.data().pages.insert(scope, pages);
+    }
+
+    fn set_files(&self, workspace: &Path, files: &'static Files) {
+        self.data().files.push((workspace.to_path_buf(), files));
+    }
+
+    fn set_branch(&self, cwd: &Path, branch: &str) {
+        let mut data = self.data();
+        data.repos.entry(cwd.to_path_buf()).or_default().branch = branch.to_string();
+    }
+
+    fn add_change(&self, cwd: &Path, change: (Change, String)) {
+        let mut data = self.data();
+        let repo = data.repos.entry(cwd.to_path_buf()).or_default();
+        repo.changes.push(change);
+    }
+
+    fn set_diagnostics(&self, cwd: &Path, diagnostics: Vec<Diagnostic>) {
+        self.data()
+            .diagnostics
+            .push((cwd.to_path_buf(), diagnostics));
+    }
+
+    fn add_terminal(&self, workspace: &WorkspaceId, cwd: &Path, commands: &[&str]) {
+        let mut data = self.data();
+        let id = TerminalId::new(data.new_id("terminal"));
+        let repo = data.repo(cwd);
+        let (branch, changes) = (repo.branch, repo.changes);
+        let mut terminal = code::new_terminal(id, cwd, &branch, None);
+        for command in commands {
+            code::write(&mut terminal, &branch, command, &changes);
+        }
+        data.terminals.push((workspace.clone(), terminal));
+    }
+
+    fn archive_project_of_world(&self, project: &ProjectId) {
+        for known in &mut self.data().projects {
+            known.archived |= known.id == *project;
+        }
+    }
+
+    /// Returns the folder of a worktree, threads belong to it by that.
+    fn add_worktree_of_world(
+        &self,
+        project: &ProjectId,
+        branch: &str,
+        missing: bool,
+    ) -> String {
+        let mut data = self.data();
+        let main = data
+            .project(project)
+            .and_then(|project| data.workspace(&project.workspace))
+            .map(|(workspace, _)| workspace.cwd.display().to_string());
+        let main =
+            main.unwrap_or_else(|error| panic!("the worktree {branch}: {error}"));
+        let cwd = format!("{main}/.claude/worktrees/{branch}");
+        data.repos.entry(PathBuf::from(&cwd)).or_default().branch =
+            branch.to_string();
+        let id = WorktreeId::new(data.new_id("worktree"));
+        data.worktrees.push(Worktree {
+            id,
+            project: project.clone(),
+            name: branch.to_string(),
+            branch: branch.to_string(),
+            cwd: cwd.clone().into(),
+            missing,
+        });
+        cwd
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add_thread(
+        &self,
+        workspace: &WorkspaceId,
+        profile: &str,
+        cwd: &str,
+        project: Option<&ProjectId>,
+        title: &str,
+        status: ThreadStatus,
+        age: Duration,
+        archived: bool,
+    ) {
+        let modified = SystemTime::now() - age;
+        let chat = Chat::seeded(title, status, modified, self.now());
+        let mut data = self.data();
+        let thread = Thread {
+            id: ThreadId::new(data.new_id("thread")),
+            profile: ProfileId::new(profile),
+            title: title.to_string(),
+            cwd: cwd.into(),
+            project: project.cloned(),
+            status,
+            created: modified,
+            modified,
+            archived,
+        };
+        data.chats.insert(thread.id.clone(), chat);
+        data.threads.push((workspace.clone(), thread));
+    }
+
+    fn damage_thread(&self, workspace: &WorkspaceId, file: &str) {
+        self.data()
+            .damaged_threads
+            .insert(workspace.clone(), file.to_string());
+    }
+
+    fn fail_threads_once(&self, workspace: &WorkspaceId) {
+        self.data().failing_threads.insert(workspace.clone());
+    }
+
+    fn add_run(
+        &self,
+        workflow: &str,
+        project: &ProjectId,
+        cwd: Option<&str>,
+        age: Duration,
+        stopped_after: Option<Duration>,
+        archived: bool,
+    ) {
+        let started = self.now() - age;
+        let mut data = self.data();
+        let workspace = data
+            .project(project)
+            .map(|project| project.workspace.clone());
+        let (Ok(workspace), Some(simulation)) =
+            (workspace, Simulation::find(workflow))
+        else {
+            panic!(
+                "the mock world has a run of the unknown {workflow} or {project}"
+            );
+        };
+        let worktree = data
+            .worktrees
+            .iter()
+            .find(|worktree| cwd.is_some_and(|cwd| worktree.cwd == Path::new(cwd)))
+            .map(|worktree| worktree.id.clone());
+        let id = RunId::new(data.new_id("run"));
+        data.runs.push(RunRecord {
+            id,
+            simulation,
+            workspace,
+            project: project.clone(),
+            worktree,
+            started,
+            stopped_after,
+            archived,
+        });
+    }
+
+    fn snapshot(&self, record: &RunRecord) -> Run {
+        let elapsed = self.now().saturating_sub(record.started);
+        let snapshot = record.simulation.snapshot(elapsed, record.stopped_after);
+        Run {
+            id: record.id.clone(),
+            workflow: record.simulation.workflow.clone(),
+            project: record.project.clone(),
+            worktree: record.worktree.clone(),
+            started: SystemTime::now() - elapsed,
+            elapsed: snapshot.elapsed,
+            expected: Some(snapshot.expected),
+            state: snapshot.state,
+            steps: snapshot.steps,
+            archived: record.archived,
+        }
+    }
+
+    fn state(&self, record: &RunRecord) -> State {
+        let elapsed = self.now().saturating_sub(record.started);
+        record
+            .simulation
+            .snapshot(elapsed, record.stopped_after)
+            .state
+    }
+}
+
+impl Data {
+    fn new_id(&mut self, kind: &str) -> String {
+        self.next_id += 1;
+        format!("{kind}-{}", self.next_id)
+    }
+
+    fn workspace(&self, id: &WorkspaceId) -> Result<&(Workspace, Vec<Simulation>)> {
+        self.workspaces
+            .iter()
+            .find(|(workspace, _)| workspace.id == *id)
+            .ok_or_else(|| BackendError::not_found(format!("The workspace {id}")))
+    }
+
+    fn project(&self, id: &ProjectId) -> Result<&Project> {
+        self.projects
+            .iter()
+            .find(|project| project.id == *id)
+            .ok_or_else(|| BackendError::not_found(format!("The project {id}")))
+    }
+
+    fn project_mut(&mut self, id: &ProjectId) -> Result<&mut Project> {
+        self.projects
+            .iter_mut()
+            .find(|project| project.id == *id)
+            .ok_or_else(|| BackendError::not_found(format!("The project {id}")))
+    }
+
+    fn thread_mut(&mut self, id: &ThreadId) -> Result<&mut (WorkspaceId, Thread)> {
+        self.threads
+            .iter_mut()
+            .find(|(_, thread)| thread.id == *id)
+            .ok_or_else(|| BackendError::not_found(format!("The thread {id}")))
+    }
+
+    fn chat_mut(&mut self, id: &ThreadId) -> Result<&mut Chat> {
+        self.chats
+            .get_mut(id)
+            .ok_or_else(|| BackendError::not_found(format!("The thread {id}")))
+    }
+
+    fn advance_chats(&mut self, clock: Clock) {
+        for (_, thread) in &mut self.threads {
+            let Some(chat) = self.chats.get_mut(&thread.id) else {
+                continue;
+            };
+            chat.advance(clock);
+            thread.status = chat.status();
+            thread.modified = chat.modified().unwrap_or(thread.modified);
+            // A new thread is named by its first message.
+            if thread.title == NEW_THREAD
+                && let Some(title) = chat.title()
+            {
+                thread.title = title;
+            }
+        }
+    }
+
+    fn new_thread(
+        &mut self,
+        workspace: &WorkspaceId,
+        profile: &ProfileId,
+        cwd: &Path,
+    ) -> Thread {
+        let thread = Thread {
+            id: ThreadId::new(self.new_id("thread")),
+            profile: profile.clone(),
+            title: NEW_THREAD.to_string(),
+            cwd: cwd.to_path_buf(),
+            project: None,
+            status: ThreadStatus::Idle,
+            created: SystemTime::now(),
+            modified: SystemTime::now(),
+            archived: false,
+        };
+        self.chats.insert(thread.id.clone(), Chat::empty());
+        self.threads.push((workspace.clone(), thread.clone()));
+        thread
+    }
+
+    fn run_mut(&mut self, id: &RunId) -> Result<&mut RunRecord> {
+        self.runs
+            .iter_mut()
+            .find(|run| run.id == *id)
+            .ok_or_else(|| BackendError::not_found(format!("The run {id}")))
+    }
+
+    fn pages_of(&self, scope: &PageScope) -> Result<&[MockPage]> {
+        self.pages
+            .get(scope)
+            .map(Vec::as_slice)
+            .ok_or_else(|| BackendError::not_found("The pages"))
+    }
+
+    fn files_in(&self, cwd: &Path) -> Result<&'static Files> {
+        self.check_folder(cwd)?;
+        code::main_folder(&self.files, cwd)
+            .map(|(_, files)| *files)
+            .ok_or_else(|| {
+                BackendError::not_found(format!("The folder {}", cwd.display()))
+            })
+    }
+
+    /// The branch and the changes of a folder. One the world knows nothing about is clean and on
+    /// `main`.
+    fn repo(&self, cwd: &Path) -> GitStatus {
+        match self.repos.get(cwd) {
+            Some(repo) => repo.status(),
+            None => GitStatus {
+                branch: "main".to_string(),
+                changes: Vec::new(),
+            },
+        }
+    }
+
+    fn change_mut(
+        &mut self,
+        cwd: &Path,
+        path: &str,
+    ) -> Result<&mut (Change, String)> {
+        let repo = self.repos.get_mut(cwd);
+        let change = repo.and_then(|repo| {
+            repo.changes.iter_mut().find(|(it, _)| it.path == path)
+        });
+        change
+            .ok_or_else(|| BackendError::not_found(format!("The change of {path}")))
+    }
+
+    fn terminal_mut(&mut self, id: &TerminalId) -> Result<&mut Terminal> {
+        let terminal = self.terminals.iter_mut().find(|(_, it)| it.id == *id);
+        terminal
+            .map(|(_, terminal)| terminal)
+            .ok_or_else(|| BackendError::not_found(format!("The terminal {id}")))
+    }
+
+    /// A folder that is gone cannot be read.
+    fn check_folder(&self, cwd: &Path) -> Result<()> {
+        let missing = self
+            .worktrees
+            .iter()
+            .any(|worktree| worktree.cwd == cwd && worktree.missing);
+        if missing {
+            return Err(BackendError::failed(
+                format!("The folder {} cannot be read", cwd.display()),
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "no such file or directory (os error 2)",
+                ),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// A name from the user without the spaces around it, an empty one is refused.
+fn checked_name<'a>(name: &'a str, what: &str) -> Result<&'a str> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(BackendError::refused(format!("{what} needs a name")));
+    }
+    Ok(name)
+}
+
+impl Backend for MockBackend {
+    fn name(&self) -> &'static str {
+        "mock"
+    }
+
+    fn workspaces(&self) -> Result<Listing<Workspace>> {
+        let data = self.answer();
+        let workspaces = data.workspaces.iter();
+        Ok(workspaces
+            .map(|(workspace, _)| workspace.clone())
+            .collect::<Vec<_>>()
+            .into())
+    }
+
+    fn profiles(&self) -> Result<Listing<Profile>> {
+        Ok(self.answer().profiles.clone().into())
+    }
+
+    fn projects(&self, workspace: &WorkspaceId) -> Result<Listing<Project>> {
+        let data = self.answer();
+        data.workspace(workspace)?;
+        let projects = data.projects.iter();
+        Ok(projects
+            .filter(|project| project.workspace == *workspace)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into())
+    }
+
+    fn create_project(&self, new: &NewProject) -> Result<Project> {
+        let name = checked_name(&new.name, "A project")?;
+        {
+            let data = self.answer();
+            data.workspace(&new.workspace)?;
+            let is_taken = data.projects.iter().any(|project| {
+                project.workspace == new.workspace
+                    && project.name.eq_ignore_ascii_case(name)
+            });
+            if is_taken {
+                return Err(BackendError::refused(format!(
+                    "The project “{name}” already exists"
+                )));
+            }
+        }
+        let id = self.add_project(&new.workspace, name, new.description.trim());
+        self.data().project(&id).cloned()
+    }
+
+    fn rename_project(&self, project: &ProjectId, name: &str) -> Result<()> {
+        let name = checked_name(name, "A project")?;
+        self.answer().project_mut(project)?.name = name.to_string();
+        Ok(())
+    }
+
+    fn set_project_archived(
+        &self,
+        project: &ProjectId,
+        is_archived: bool,
+    ) -> Result<()> {
+        let mut data = self.answer();
+        let is_running = data
+            .runs
+            .iter()
+            .any(|run| run.project == *project && self.state(run) == State::Running);
+        if is_archived && is_running {
+            return Err(BackendError::refused(
+                "A workflow runs over the project, stop it first",
+            ));
+        }
+        data.project_mut(project)?.archived = is_archived;
+        Ok(())
+    }
+
+    fn worktrees(&self, workspace: &WorkspaceId) -> Result<Listing<Worktree>> {
+        let data = self.answer();
+        data.workspace(workspace)?;
+        let is_here = |id: &ProjectId| {
+            data.projects
+                .iter()
+                .any(|project| project.id == *id && project.workspace == *workspace)
+        };
+        let worktrees = data.worktrees.iter();
+        Ok(worktrees
+            .filter(|worktree| is_here(&worktree.project))
+            .cloned()
+            .collect::<Vec<_>>()
+            .into())
+    }
+
+    fn add_worktree(&self, project: &ProjectId, branch: &str) -> Result<Worktree> {
+        let branch = checked_name(branch, "A worktree")?;
+        if branch.contains(char::is_whitespace) {
+            return Err(BackendError::refused(
+                "The name of a branch cannot have spaces",
+            ));
+        }
+        {
+            let data = self.answer();
+            data.project(project)?;
+            if data.worktrees.iter().any(|other| other.branch == branch) {
+                return Err(BackendError::refused(format!(
+                    "The branch {branch} already has a worktree"
+                )));
+            }
+        }
+        let cwd = self.add_worktree_of_world(project, branch, false);
+        let data = self.data();
+        data.worktrees
+            .iter()
+            .find(|worktree| worktree.cwd == Path::new(&cwd))
+            .cloned()
+            .ok_or_else(|| BackendError::not_found("The new worktree"))
+    }
+
+    fn remove_worktree(&self, worktree: &WorktreeId) -> Result<()> {
+        let mut data = self.answer();
+        let is_running = data.runs.iter().any(|run| {
+            run.worktree.as_ref() == Some(worktree)
+                && self.state(run) == State::Running
+        });
+        if is_running {
+            return Err(BackendError::refused(
+                "A workflow runs in the worktree, stop it first",
+            ));
+        }
+        let index = data
+            .worktrees
+            .iter()
+            .position(|known| known.id == *worktree)
+            .ok_or_else(|| {
+                BackendError::not_found(format!("The worktree {worktree}"))
+            })?;
+        let removed = data.worktrees.remove(index);
+        // Without the link the threads would fall to the workspace when the folder is gone.
+        for (_, thread) in &mut data.threads {
+            if thread.cwd == removed.cwd {
+                thread.project = Some(removed.project.clone());
+            }
+        }
+        Ok(())
+    }
+
+    fn threads(
+        &self,
+        workspace: &WorkspaceId,
+        profile: &ProfileId,
+    ) -> Result<Listing<Thread>> {
+        let (mut data, _) = self.threads_now();
+        data.workspace(workspace)?;
+        if data.failing_threads.remove(workspace) {
+            return Err(BackendError::failed(
+                "The threads cannot be loaded",
+                BackendError::failed(
+                    "cannot read ~/.claude/projects",
+                    io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "permission denied (os error 13)",
+                    ),
+                ),
+            ));
+        }
+
+        let mut threads: Vec<_> = data
+            .threads
+            .iter()
+            .filter(|(owner, thread)| {
+                owner == workspace && thread.profile == *profile
+            })
+            .map(|(_, thread)| thread.clone())
+            .collect();
+        threads.sort_by_key(|thread| std::cmp::Reverse(thread.modified));
+        let problems = data.damaged_threads.get(workspace).map(|file| {
+            BackendError::failed(
+                format!("The thread {file} cannot be read"),
+                io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "EOF while parsing a string at line 1 column 87",
+                ),
+            )
+        });
+        Ok(Listing {
+            items: threads,
+            problems: problems.into_iter().collect(),
+        })
+    }
+
+    fn thread(&self, id: &ThreadId) -> Result<ThreadDetail> {
+        let (mut data, clock) = self.threads_now();
+        let thread = data.thread_mut(id)?.1.clone();
+        let chat = data.chat_mut(id)?;
+        Ok(ThreadDetail {
+            messages: chat.messages(clock),
+            chat: Some(chat.detail(&thread.cwd)),
+            thread,
+        })
+    }
+
+    fn create_thread(&self, new: &NewThread) -> Result<Thread> {
+        let mut data = self.answer();
+        let cwd = data.workspace(&new.workspace)?.0.cwd.clone();
+        Ok(data.new_thread(&new.workspace, &new.profile, &cwd))
+    }
+
+    fn worktree_thread(
+        &self,
+        id: &WorktreeId,
+        profile: &ProfileId,
+    ) -> Result<Thread> {
+        let (mut data, _) = self.threads_now();
+        let worktree = data
+            .worktrees
+            .iter()
+            .find(|worktree| worktree.id == *id)
+            .cloned()
+            .ok_or_else(|| BackendError::not_found(format!("The worktree {id}")))?;
+        let threads = data.threads.iter().map(|(_, thread)| thread);
+        let of_profile = threads.filter(|thread| thread.profile == *profile);
+        if let Some(thread) = main_thread(&worktree, of_profile) {
+            return Ok(thread.clone());
+        }
+        if worktree.missing {
+            return Err(BackendError::refused(
+                "The folder of the worktree is missing and it has no thread",
+            ));
+        }
+        let workspace = data.project(&worktree.project)?.workspace.clone();
+        Ok(data.new_thread(&workspace, profile, &worktree.cwd))
+    }
+
+    fn send_message(&self, id: &ThreadId, text: &str) -> Result<()> {
+        self.change_chat(id, |chat, clock| chat.send(text, clock))
+    }
+
+    fn stop_thread(&self, id: &ThreadId) -> Result<()> {
+        self.change_chat(id, Chat::stop)
+    }
+
+    fn answer_permission(&self, id: &ThreadId, is_allowed: bool) -> Result<()> {
+        self.change_chat(id, |chat, clock| chat.answer(is_allowed, clock))
+    }
+
+    fn set_chat_options(&self, id: &ThreadId, options: ChatOptions) -> Result<()> {
+        self.change_chat(id, |chat, clock| {
+            chat.set_options(options, clock);
+            Ok(())
+        })
+    }
+
+    fn take_queued(&self, id: &ThreadId, index: usize) -> Result<String> {
+        self.change_chat(id, |chat, _| chat.take_queued(index))
+    }
+
+    fn set_thread_archived(&self, id: &ThreadId, is_archived: bool) -> Result<()> {
+        let mut data = self.answer();
+        let (_, thread) = data.thread_mut(id)?;
+        if thread.title.contains(world::LOCKED) {
+            return Err(BackendError::failed(
+                format!("The thread “{}” cannot be archived", thread.title),
+                BackendError::failed(
+                    "cannot write ~/.claude/archived.json",
+                    io::Error::new(
+                        io::ErrorKind::ReadOnlyFilesystem,
+                        "read-only file system (os error 30)",
+                    ),
+                ),
+            ));
+        }
+        thread.archived = is_archived;
+        Ok(())
+    }
+
+    fn assign_thread(
+        &self,
+        id: &ThreadId,
+        project: Option<&ProjectId>,
+    ) -> Result<()> {
+        let mut data = self.answer();
+        if let Some(project) = project {
+            let workspace = data.project(project)?.workspace.clone();
+            if data.thread_mut(id)?.0 != workspace {
+                return Err(BackendError::refused(
+                    "The project is in another workspace than the thread",
+                ));
+            }
+        }
+        data.thread_mut(id)?.1.project = project.cloned();
+        Ok(())
+    }
+
+    fn pages(&self, scope: &PageScope, folder: &str) -> Result<Listing<Page>> {
+        pages::read_folder(self.answer().pages_of(scope)?, folder)
+    }
+
+    fn search_pages(&self, scope: &PageScope, query: &str) -> Result<Listing<Page>> {
+        Ok(pages::search(self.answer().pages_of(scope)?, query))
+    }
+
+    fn page(&self, scope: &PageScope, id: &str) -> Result<String> {
+        pages::text(self.answer().pages_of(scope)?, id)
+    }
+
+    fn workflows(&self, workspace: &WorkspaceId) -> Result<Listing<Arc<Workflow>>> {
+        let data = self.answer();
+        let (_, simulations) = data.workspace(workspace)?;
+        Ok(simulations
+            .iter()
+            .map(|simulation| simulation.workflow.clone())
+            .collect::<Vec<_>>()
+            .into())
+    }
+
+    fn runs(&self, workspace: &WorkspaceId) -> Result<Listing<Run>> {
+        let data = self.answer();
+        data.workspace(workspace)?;
+        let mut runs: Vec<_> = data
+            .runs
+            .iter()
+            .filter(|run| run.workspace == *workspace)
+            .collect();
+        runs.sort_by_key(|run| std::cmp::Reverse(run.started));
+        Ok(runs
+            .into_iter()
+            .map(|run| self.snapshot(run))
+            .collect::<Vec<_>>()
+            .into())
+    }
+
+    /// Only one run runs at once, and a project has at most one run of each workflow that is not
+    /// archived. `builders` has the same rules.
+    fn start_run(&self, new: &NewRun) -> Result<RunId> {
+        let mut data = self.answer();
+        let project = data.project(&new.project)?.clone();
+        if project.archived {
+            return Err(BackendError::refused("The project is archived"));
+        }
+        let (_, simulations) = data.workspace(&project.workspace)?;
+        let simulation = simulations
+            .iter()
+            .find(|simulation| simulation.workflow.id == new.workflow)
+            .cloned()
+            .ok_or_else(|| {
+                BackendError::not_found(format!("The workflow {}", new.workflow))
+            })?;
+
+        if let Some(worktree) = &new.worktree {
+            let worktree = data
+                .worktrees
+                .iter()
+                .find(|known| known.id == *worktree && known.project == new.project)
+                .ok_or_else(|| {
+                    BackendError::not_found(format!("The worktree {worktree}"))
+                })?;
+            data.check_folder(&worktree.cwd)?;
+        }
+        if let Some(running) = data
+            .runs
+            .iter()
+            .find(|run| self.state(run) == State::Running)
+        {
+            return Err(BackendError::refused(format!(
+                "{} is running, one run goes at a time",
+                running.simulation.workflow.name
+            )));
+        }
+        let is_kept = data.runs.iter().any(|run| {
+            !run.archived
+                && run.project == new.project
+                && run.simulation.workflow.id == new.workflow
+        });
+        if is_kept {
+            return Err(BackendError::refused(
+                "Archive the last run to start a new one",
+            ));
+        }
+
+        let id = RunId::new(data.new_id("run"));
+        data.runs.push(RunRecord {
+            id: id.clone(),
+            simulation,
+            workspace: project.workspace,
+            project: project.id,
+            worktree: new.worktree.clone(),
+            started: self.now(),
+            stopped_after: None,
+            archived: false,
+        });
+        Ok(id)
+    }
+
+    fn stop_run(&self, id: &RunId) -> Result<()> {
+        let mut data = self.answer();
+        let now = self.now();
+        let run = data.run_mut(id)?;
+        if self.state(run) != State::Running {
+            return Err(BackendError::refused("The run has already ended"));
+        }
+        run.stopped_after = Some(now.saturating_sub(run.started));
+        Ok(())
+    }
+
+    fn archive_run(&self, id: &RunId) -> Result<()> {
+        let mut data = self.answer();
+        let run = data.run_mut(id)?;
+        if self.state(run) == State::Running {
+            return Err(BackendError::refused("The run has not ended yet"));
+        }
+        run.archived = true;
+        Ok(())
+    }
+
+    fn files(&self, cwd: &Path, folder: &str) -> Result<Listing<FileEntry>> {
+        Ok(self.answer().files_in(cwd)?.read_folder(folder))
+    }
+
+    fn search_files(&self, cwd: &Path, query: &str) -> Result<Listing<FileEntry>> {
+        Ok(self.answer().files_in(cwd)?.search(query))
+    }
+
+    fn file_text(&self, cwd: &Path, path: &str) -> Result<String> {
+        self.answer().files_in(cwd)?.text(path)
+    }
+
+    fn search_text(
+        &self,
+        cwd: &Path,
+        query: &SearchQuery,
+    ) -> Result<Listing<FileMatches>> {
+        Ok(self.answer().files_in(cwd)?.search_text(query))
+    }
+
+    fn git_status(&self, cwd: &Path) -> Result<GitStatus> {
+        let data = self.answer();
+        data.check_folder(cwd)?;
+        Ok(data.repo(cwd))
+    }
+
+    fn diff(&self, cwd: &Path, path: &str) -> Result<String> {
+        let mut data = self.answer();
+        data.check_folder(cwd)?;
+        Ok(data.change_mut(cwd, path)?.1.clone())
+    }
+
+    fn set_staged(&self, cwd: &Path, path: &str, is_staged: bool) -> Result<()> {
+        self.answer().change_mut(cwd, path)?.0.staged = is_staged;
+        Ok(())
+    }
+
+    fn commit(&self, cwd: &Path, message: &str) -> Result<()> {
+        checked_name(message, "A commit")?;
+        let mut data = self.answer();
+        let repo = data.repos.get_mut(cwd);
+        let repo = repo.filter(|repo| repo.changes.iter().any(|(it, _)| it.staged));
+        let Some(repo) = repo else {
+            return Err(BackendError::refused("Nothing is staged for the commit"));
+        };
+        repo.changes.retain(|(change, _)| !change.staged);
+        Ok(())
+    }
+
+    fn tasks(&self, cwd: &Path) -> Result<Listing<TaskInfo>> {
+        let files = self.answer().files_in(cwd)?;
+        match files.text("Taskfile.yml") {
+            Ok(text) => Ok(parse_taskfile(&text).into()),
+            // Without a Taskfile there are no tasks, it is no error.
+            Err(error) if error.kind == domain::ErrorKind::NotFound => {
+                Ok(Listing::default())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn diagnostics(&self, cwd: &Path) -> Result<Listing<Diagnostic>> {
+        let data = self.answer();
+        data.check_folder(cwd)?;
+        let found = code::main_folder(&data.diagnostics, cwd);
+        Ok(found.map(|(_, it)| it.clone()).unwrap_or_default().into())
+    }
+
+    fn terminals(&self, workspace: &WorkspaceId) -> Result<Listing<Terminal>> {
+        let data = self.answer();
+        let terminals = data.terminals.iter().filter(|(id, _)| id == workspace);
+        Ok(terminals
+            .map(|(_, it)| it.clone())
+            .collect::<Vec<_>>()
+            .into())
+    }
+
+    fn open_terminal(
+        &self,
+        workspace: &WorkspaceId,
+        cwd: &Path,
+        task: Option<&str>,
+    ) -> Result<TerminalId> {
+        let mut data = self.answer();
+        data.workspace(workspace)?;
+        data.check_folder(cwd)?;
+        let id = TerminalId::new(data.new_id("terminal"));
+        let branch = data.repo(cwd).branch;
+        let terminal = code::new_terminal(id.clone(), cwd, &branch, task);
+        data.terminals.push((workspace.clone(), terminal));
+        Ok(id)
+    }
+
+    fn close_terminal(&self, terminal: &TerminalId) -> Result<()> {
+        let mut data = self.answer();
+        data.terminal_mut(terminal)?;
+        data.terminals.retain(|(_, it)| it.id != *terminal);
+        Ok(())
+    }
+
+    fn write_terminal(&self, terminal: &TerminalId, line: &str) -> Result<()> {
+        let mut data = self.answer();
+        let cwd = data.terminal_mut(terminal)?.cwd.clone();
+        let repo = data.repo(&cwd);
+        code::write(
+            data.terminal_mut(terminal)?,
+            &repo.branch,
+            line,
+            &repo.changes,
+        );
+        Ok(())
+    }
+}
+
+/// The name of a thread nobody has written anything to yet.
+const NEW_THREAD: &str = "New thread";

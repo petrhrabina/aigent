@@ -1,0 +1,190 @@
+//! A form in a dialog and the confirmation of an action.
+
+use app_state::update;
+use domain::Result;
+use gpui_kit::component::{
+    ActiveTheme, WindowExt,
+    button::{Button, ButtonVariants},
+    h_flex,
+    input::{Input, InputEvent, InputState},
+    v_flex,
+};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+
+/// One text field of a form.
+pub struct Field {
+    pub label: &'static str,
+    pub placeholder: &'static str,
+    pub value: String,
+}
+
+/// Sends the values in the same order as the fields.
+type Submit = Box<dyn Fn(Vec<String>, &mut App) -> Task<Result<()>>>;
+
+struct Form {
+    fields: Vec<(&'static str, Entity<InputState>)>,
+    submit_label: &'static str,
+    submit: Submit,
+    /// Why the sending failed. The form stays open, so that it can be mended.
+    error: Option<String>,
+    sending: Option<Task<()>>,
+}
+
+/// Opens a form. It closes only when the sending succeeds.
+pub fn open_form(
+    title: &'static str,
+    submit_label: &'static str,
+    fields: Vec<Field>,
+    submit: impl Fn(Vec<String>, &mut App) -> Task<Result<()>> + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let form =
+        cx.new(|cx| Form::new(submit_label, fields, Box::new(submit), window, cx));
+    let first = form
+        .read(cx)
+        .fields
+        .first()
+        .map(|(_, input)| input.focus_handle(cx));
+    let needs_focus = std::cell::Cell::new(true);
+
+    window.open_dialog(cx, move |dialog, window, cx| {
+        // The dialog can be made more times, the cursor is put into the field only the first time.
+        if let Some(first) = first.as_ref().filter(|_| needs_focus.replace(false)) {
+            first.focus(window, cx);
+        }
+        dialog.title(title).w(px(420.)).child(form.clone())
+    });
+}
+
+impl Form {
+    fn new(
+        submit_label: &'static str,
+        fields: Vec<Field>,
+        submit: Submit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let fields = fields
+            .into_iter()
+            .map(|field| {
+                let input = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .placeholder(field.placeholder)
+                        .default_value(field.value)
+                });
+                cx.subscribe_in(
+                    &input,
+                    window,
+                    |this, _, event: &InputEvent, window, cx| {
+                        if matches!(event, InputEvent::PressEnter { .. }) {
+                            this.send(window, cx);
+                        }
+                    },
+                )
+                .detach();
+                (field.label, input)
+            })
+            .collect();
+        Self {
+            fields,
+            submit_label,
+            submit,
+            error: None,
+            sending: None,
+        }
+    }
+
+    fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sending.is_some() {
+            return;
+        }
+        let values = self
+            .fields
+            .iter()
+            .map(|(_, input)| input.read(cx).value().to_string())
+            .collect();
+        let result = (self.submit)(values, cx);
+        self.error = None;
+        self.sending = Some(cx.spawn_in(window, async move |this, cx| {
+            let error = result.await.err();
+            let is_sent = error.is_none();
+            update(&this, cx, |this, cx| {
+                this.sending = None;
+                this.error = error.map(|error| error.message);
+                cx.notify();
+            });
+            if is_sent && let Err(error) = cx.update(|window, cx| window.close_dialog(cx)) {
+                tracing::debug!(%error, "the form was sent after its window was closed");
+            }
+        }));
+        cx.notify();
+    }
+}
+
+impl Render for Form {
+    fn render(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let is_sending = self.sending.is_some();
+
+        v_flex()
+            .gap_3()
+            .children(self.fields.iter().map(|(label, input)| {
+                v_flex()
+                    .gap_1()
+                    .child(div().text_sm().child(*label))
+                    .child(Input::new(input).disabled(is_sending))
+            }))
+            .when_some(self.error.clone(), |this, error| {
+                this.child(
+                    div().text_sm().text_color(cx.theme().danger).child(error),
+                )
+            })
+            .child(
+                h_flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("cancel-form")
+                            .label("Cancel")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("submit-form")
+                            .primary()
+                            .label(self.submit_label)
+                            .loading(is_sending)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.send(window, cx)
+                            })),
+                    ),
+            )
+    }
+}
+
+/// Asks before an action that is hard to take back.
+pub fn confirm(
+    title: &'static str,
+    description: String,
+    ok: &'static str,
+    action: impl Fn(&mut App) + Clone + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let action = action.clone();
+        alert
+            .confirm()
+            .title(title)
+            .description(description.clone())
+            .ok_text(ok)
+            .on_ok(move |_, _, cx| {
+                action(cx);
+                true
+            })
+    });
+}

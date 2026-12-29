@@ -1,0 +1,20 @@
+[package]
+name         = "terminal_view"
+description  = "A terminal of the bottom panel"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "terminal_view"
+path = "src/terminal_view.rs"
+
+[dependencies]
+gpui-kit = { workspace = true }
+
+app_state = { workspace = true }
+domain    = { workspace = true }
+ui        = { workspace = true }

@@ -1,0 +1,376 @@
+//! The window of the application: the title bar, the sidebar, the center with tabs, the bottom
+//! panel, the panel of a thread and the status bar.
+
+pub mod actions;
+mod bottom_panel;
+mod center;
+mod page;
+mod palette;
+mod status_bar;
+mod thread_panel;
+mod title_bar;
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use app_state::{AppState, Notice, NoticeLevel, Panel, update};
+use diff_view::DiffView;
+use domain::{SearchQuery, ThreadId};
+use file_view::FileView;
+use gpui_kit::component::{
+    ActiveTheme, WindowExt,
+    command::CommandState,
+    h_flex,
+    notification::Notification,
+    resizable::{h_resizable, resizable_panel, v_resizable},
+    v_flex,
+};
+use gpui_kit::*;
+use overview::Overview;
+use problems_view::ProblemsView;
+use project_view::ProjectView;
+use sidebar::SidebarPanel;
+use terminal_view::TerminalView;
+use thread_view::ThreadView;
+use workflow_view::WorkflowView;
+
+use actions::*;
+use palette::{Mode, Palette};
+
+pub use title_bar::window_options;
+
+/// The default height of the bottom panel and the width of the panel of a thread.
+const BOTTOM_HEIGHT: Pixels = px(260.);
+const THREAD_WIDTH: Pixels = px(480.);
+
+/// The options below the message would not fit into a narrower panel of a thread, a wider one would
+/// leave no place for the center.
+const THREAD_WIDTHS: std::ops::Range<Pixels> = px(360.)..px(900.);
+
+/// How long the palette waits for the next letter before it searches for files or a text.
+const SEARCH_DELAY: Duration = Duration::from_millis(200);
+
+/// Registers the keys of the window. Is called once at the start.
+pub fn init(cx: &mut App) {
+    actions::init(cx);
+}
+
+/// The whole window. The sidebar and the pages do not know about each other, only `AppState` joins
+/// them.
+pub struct Workbench {
+    state: Entity<AppState>,
+    focus: FocusHandle,
+    sidebar: Entity<SidebarPanel>,
+    overview: Entity<Overview>,
+    project: Entity<ProjectView>,
+    thread: Entity<ThreadView>,
+    workflow: Entity<WorkflowView>,
+    file: Entity<FileView>,
+    diff: Entity<DiffView>,
+    terminal: Entity<TerminalView>,
+    problems: Entity<ProblemsView>,
+    /// The open palette. A new one each time it opens, so that it begins with an empty query.
+    palette: Option<Entity<CommandState>>,
+    /// The wait of the palette for the next letter, a new one takes its place and that ends it.
+    palette_search: Option<Task<()>>,
+    /// The scroll of the tabs of threads in the status bar.
+    thread_scroll: ScrollHandle,
+    /// For which thread and for how many tabs the bar was scrolled the last time.
+    revealed: (Option<ThreadId>, usize),
+}
+
+impl Workbench {
+    pub fn new(
+        state: Entity<AppState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(&state, window, |_, _, notice: &Notice, window, cx| {
+            window.push_notification(notification(notice), cx);
+        })
+        .detach();
+
+        let file = cx.new(|cx| FileView::new(state.clone(), window, cx));
+        // The status bar shows the cursor of the editor.
+        cx.observe(&file, |_, _, cx| cx.notify()).detach();
+        // The keys of the window and the palette need the focus inside of the window from the
+        // start.
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        Self {
+            focus,
+            sidebar: cx.new(|cx| SidebarPanel::new(state.clone(), window, cx)),
+            overview: cx.new(|cx| Overview::new(state.clone(), cx)),
+            project: cx.new(|cx| ProjectView::new(state.clone(), cx)),
+            thread: cx.new(|cx| ThreadView::new(state.clone(), window, cx)),
+            workflow: cx.new(|cx| WorkflowView::new(state.clone(), cx)),
+            file,
+            diff: cx.new(|cx| DiffView::new(state.clone(), cx)),
+            terminal: cx.new(|cx| TerminalView::new(state.clone(), cx)),
+            problems: cx.new(|cx| ProblemsView::new(state.clone(), cx)),
+            palette: None,
+            palette_search: None,
+            thread_scroll: ScrollHandle::new(),
+            revealed: (None, 0),
+            state,
+        }
+    }
+
+    /// Opens the palette, `prefix` selects a mode in it at once.
+    fn open_palette(
+        &mut self,
+        prefix: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.read(cx).note("open palette", prefix);
+        let palette = cx.new(|cx| CommandState::new(window, cx));
+        palette.update(cx, |palette, cx| {
+            palette.set_query(prefix, window, cx);
+            palette.focus(window, cx);
+        });
+        self.palette = Some(palette);
+        cx.notify();
+    }
+
+    fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.take().is_some() {
+            self.palette_search = None;
+            // The results of the search for files belonged to the palette alone.
+            self.state.update(cx, |state, cx| {
+                if !state.file_query.is_empty() {
+                    state.find_files(String::new(), cx);
+                }
+            });
+            // The keys of the window hold only with the focus inside of the window.
+            self.focus.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// The query of the palette has changed. The backend searches for files and texts, so it waits
+    /// for the next letter.
+    fn palette_changed(&mut self, query: &str, cx: &mut Context<Self>) {
+        let (mode, _) = Mode::parse(query);
+        self.palette_search = matches!(mode, Mode::Files | Mode::Text).then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SEARCH_DELAY).await;
+                update(&this, cx, |this, cx| this.palette_search(cx));
+            })
+        });
+        cx.notify();
+    }
+
+    fn palette_search(&mut self, cx: &mut Context<Self>) {
+        self.palette_search = None;
+        let Some(palette) = &self.palette else {
+            return;
+        };
+        let query = palette.read(cx).query(cx);
+        let (mode, rest) = Mode::parse(&query);
+        let text = rest.trim().to_string();
+        self.state.update(cx, |state, cx| match mode {
+            Mode::Files if state.file_query != text => state.find_files(text, cx),
+            // An empty query would erase the results in the panel Search, so it is left alone.
+            Mode::Text if !text.is_empty() && state.search_query.text != text => {
+                let query = SearchQuery {
+                    text,
+                    ..SearchQuery::default()
+                };
+                state.search(query, cx);
+            }
+            _ => {}
+        });
+    }
+
+    /// Scrolls the bar of tabs so that the open thread is seen. Only when another one was opened or
+    /// a tab was added, or the bar would run away under the user's hand.
+    fn reveal_thread_tab(&mut self, cx: &App) {
+        let state = self.state.read(cx);
+        let tabs = state.thread_tabs();
+        let shown = state.shown_thread().cloned();
+        let now = (shown, tabs.len());
+        if now == self.revealed {
+            return;
+        }
+        let index = tabs.iter().position(|it| Some(&it.id) == now.0.as_ref());
+        if let Some(index) = index {
+            self.thread_scroll.scroll_to_item(index);
+        }
+        self.revealed = now;
+    }
+
+    /// The items of the menu of the application open nothing yet, they are only written down.
+    fn not_ready(&mut self, what: &str, cx: &mut Context<Self>) {
+        self.state.read(cx).note("menu", what);
+    }
+
+    fn open_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        self.state
+            .update(cx, |state, cx| state.open_panel(panel, cx));
+    }
+
+    /// Joins the actions of the window to the state. Each action is handled in one place.
+    fn with_actions(&self, root: Div, cx: &mut Context<Self>) -> Div {
+        // An action that only calls a method of the state.
+        macro_rules! state_action {
+            ($root:expr, $action:ty, $method:ident) => {
+                $root.on_action(cx.listener(|this, _: &$action, _, cx| {
+                    this.state.update(cx, |state, cx| state.$method(cx));
+                }))
+            };
+        }
+        macro_rules! panel_action {
+            ($root:expr, $action:ty, $panel:expr) => {
+                $root.on_action(cx.listener(|this, _: &$action, _, cx| {
+                    this.open_panel($panel, cx);
+                }))
+            };
+        }
+        let root = state_action!(root, GoBack, go_back);
+        let root = state_action!(root, GoForward, go_forward);
+        let root = state_action!(root, ToggleSidebar, toggle_sidebar);
+        let root = state_action!(root, ToggleThreadPanel, toggle_thread_panel);
+        let root = state_action!(root, NewThread, create_thread);
+        let root = state_action!(root, ShowOverview, go_home);
+        let root = state_action!(root, ShowProblems, open_problems);
+        let root = panel_action!(root, ShowExplorer, Panel::FileExplorer);
+        let root = panel_action!(root, ShowChanges, Panel::Changes);
+        let root = panel_action!(root, ShowPages, Panel::Pages);
+        let root = panel_action!(root, ShowWorkflows, Panel::Workflows);
+
+        root.on_action(cx.listener(|this, _: &OpenPalette, window, cx| {
+            this.open_palette(Mode::Files.prefix(), window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &OpenCommands, window, cx| {
+            this.open_palette(Mode::Commands.prefix(), window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &OpenThreads, window, cx| {
+            this.open_palette(Mode::Threads.prefix(), window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ShowSearch, window, cx| {
+            this.open_panel(Panel::Search, cx);
+            let sidebar = this.sidebar.clone();
+            sidebar.update(cx, |sidebar, cx| sidebar.focus_search(window, cx));
+        }))
+        .on_action(cx.listener(|this, _: &ToggleBottom, window, cx| {
+            this.state.update(cx, |state, cx| state.toggle_bottom(cx));
+            if this.state.read(cx).is_bottom_open {
+                let terminal = this.terminal.clone();
+                terminal.update(cx, |terminal, cx| terminal.focus(window, cx));
+            }
+        }))
+        .on_action(cx.listener(|this, _: &NewTerminal, window, cx| {
+            this.state.update(cx, |state, cx| state.open_terminal(cx));
+            let terminal = this.terminal.clone();
+            terminal.update(cx, |terminal, cx| terminal.focus(window, cx));
+        }))
+        .on_action(cx.listener(|this, _: &NewProject, window, cx| {
+            project_view::new_project(this.state.clone(), window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
+            this.state.update(cx, |state, cx| {
+                if let Some(index) = state.tab {
+                    state.close_tab(index, cx);
+                }
+            });
+        }))
+        .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
+            this.not_ready("Settings", cx)
+        }))
+        .on_action(
+            cx.listener(|this, _: &OpenThemes, _, cx| this.not_ready("Themes", cx)),
+        )
+        .on_action(cx.listener(|this, _: &OpenExtensions, _, cx| {
+            this.not_ready("Extensions", cx);
+        }))
+    }
+}
+
+fn notification(notice: &Notice) -> Notification {
+    let message = notice.message.clone();
+    let notification = match notice.level {
+        NoticeLevel::Success => Notification::success(message),
+        NoticeLevel::Warning => Notification::warning(message),
+        NoticeLevel::Error => Notification::error(message),
+    };
+    notification.title(notice.title.clone())
+}
+
+impl Render for Workbench {
+    fn render(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        // A closed tab or dialog took the focus with it.
+        if window.focused(cx).is_none() {
+            self.focus.focus(window, cx);
+        }
+        self.reveal_thread_tab(cx);
+        let state = self.state.read(cx);
+        let (is_bottom_open, is_thread_open) =
+            (state.is_bottom_open, state.is_thread_open);
+        let file = self.file.read(cx).status(cx);
+        let palette = self.palette.as_ref().map(|command| {
+            let (closing, changing) = (cx.entity(), cx.entity());
+            let close: palette::Close = Rc::new(move |window, cx| {
+                closing.update(cx, |this, cx| this.close_palette(window, cx));
+            });
+            let changed: palette::Changed = Rc::new(move |query, _, cx| {
+                changing.update(cx, |this, cx| this.palette_changed(query, cx));
+            });
+            let query = command.read(cx).query(cx);
+            Palette::new(state, &query, cx).render(
+                command,
+                &self.state,
+                close,
+                changed,
+                cx,
+            )
+        });
+
+        // The center and the terminal below it, on the right over the whole height the thread. The
+        // borders can be dragged.
+        let center = v_resizable("center")
+            .child(resizable_panel().child(self.center(cx)))
+            .child(
+                resizable_panel()
+                    .visible(is_bottom_open)
+                    .size(BOTTOM_HEIGHT)
+                    .child(self.bottom_panel(cx)),
+            );
+        let content = h_resizable("content")
+            .child(resizable_panel().child(center))
+            .child(
+                resizable_panel()
+                    .visible(is_thread_open)
+                    .size(THREAD_WIDTH)
+                    .size_range(THREAD_WIDTHS)
+                    .child(self.thread_panel(cx)),
+            );
+
+        let root = v_flex()
+            .relative()
+            .size_full()
+            // An empty element holds the focus of the window. On the root each click would take it
+            // from the field the user types into.
+            .child(div().absolute().size_0().track_focus(&self.focus))
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground);
+        self.with_actions(root, cx)
+            .child(title_bar::title_bar(&self.state, cx))
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(self.sidebar.clone())
+                    .child(div().h_full().flex_1().min_w_0().child(content)),
+            )
+            .child(self.status_bar(file, cx))
+            .children(palette)
+    }
+}

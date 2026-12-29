@@ -7,6 +7,7 @@ profile   = "ci"
 exclude_globs = [
   "crates/**/tests.rs",
   "crates/**/*_tests.rs",
+  "crates/mock_backend/**",
 ]
 
 # Flags are joined by `|`, and `^` joins them the same when they are not the same flag.

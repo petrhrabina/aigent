@@ -18,10 +18,18 @@ ignore = [
 [bans]
 # Two versions of one dependency come from others; `cargo tree --duplicates` lists them.
 multiple-versions = "allow"
+deny = [
+  # GPUI comes only through gpui-kit: another version of it would have types of its own.
+  { crate = "gpui", deny-multiple-versions = true },
+  # Two would have a subscriber each, and the logs of all that use the second would be lost.
+  { crate = "tracing-core", deny-multiple-versions = true },
+]
 
 [licenses]
 # use SPDX short identifiers
 allow = [
+  # The BSD licence without its only condition: enum-iterator, by gpui-component.
+  "0BSD",
   "Apache-2.0",
   "Apache-2.0 WITH LLVM-exception",
   "BSD-2-Clause",
@@ -32,6 +40,5 @@ allow = [
   "MIT",
   "MPL-2.0",
   "Unicode-3.0",
-  "Unicode-DFS-2016",
   "Zlib",
 ]

@@ -2,7 +2,7 @@
 
 pub mod buffer;
 pub mod core;
-pub mod counter;
+pub(crate) mod counter;
 pub mod dap_types;
 pub mod disk;
 pub mod file;

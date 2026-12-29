@@ -1,0 +1,226 @@
+//! Workflows, their runs and what agents did in them.
+
+use std::iter::Sum;
+use std::ops::Add;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use crate::{ProjectId, RunId, WorkflowId, WorktreeId};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Workflow {
+    pub id: WorkflowId,
+    pub name: String,
+    pub description: String,
+    /// What comes out of it in the end.
+    pub result: String,
+    /// A step is always in the list after the steps it waits for.
+    pub steps: Vec<Step>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    pub name: String,
+    pub description: String,
+    /// The names of the steps it waits for. Steps that do not wait for each other run at the same
+    /// time.
+    pub needs: Vec<String>,
+    /// The agents of the step. Empty when the step is just a script.
+    pub agents: Vec<Agent>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Agent {
+    pub name: String,
+    pub role: Role,
+    pub model: String,
+    pub effort: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Role {
+    Analyst,
+    Architect,
+    /// Judges the proposals of the others.
+    Challenger,
+    Writer,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum State {
+    /// Only for a step, a run never waits.
+    Waiting,
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+/// A snapshot of a run at one moment. It has only what has already happened.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Run {
+    pub id: RunId,
+    pub workflow: Arc<Workflow>,
+    pub project: ProjectId,
+    /// `None` when it runs in the main folder.
+    pub worktree: Option<WorktreeId>,
+    pub started: SystemTime,
+    pub elapsed: Duration,
+    /// An estimate of the whole length, so that the time axis does not stretch during the run.
+    pub expected: Option<Duration>,
+    pub state: State,
+    /// In the same order as `Workflow::steps`.
+    pub steps: Vec<StepRun>,
+    pub archived: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepRun {
+    pub state: State,
+    /// From the start of the run.
+    pub start: Duration,
+    pub elapsed: Duration,
+    pub calls: Vec<Call>,
+    pub error: Option<String>,
+}
+
+/// One call of an agent. In a duel the agents take turns, so each has more calls.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Call {
+    /// The index of the agent in `Step::agents`.
+    pub agent: usize,
+    /// From the start of the run.
+    pub start: Duration,
+    pub elapsed: Duration,
+    pub cost_usd: f64,
+    /// Known only after the end, as is `verdict`.
+    pub tokens: Tokens,
+    pub verdict: Verdict,
+    pub tools: Vec<ToolCall>,
+    pub is_done: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tokens {
+    pub input: u64,
+    pub output: u64,
+    pub cached: u64,
+}
+
+/// How an agent in a duel answered the proposals.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Verdict {
+    pub proposed: usize,
+    pub agreed: usize,
+    pub objected: usize,
+    /// How many objections the proposer accepted.
+    pub accepted: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tool {
+    Read,
+    Grep,
+    Bash,
+    StructuredOutput,
+    /// The name is at the start of the input.
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolCall {
+    pub tool: Tool,
+    pub input: String,
+    /// `None` while the tool runs.
+    pub output: Option<String>,
+    pub is_error: bool,
+    /// The language of the output, for its highlighting.
+    pub language: String,
+    /// From the start of the run or of the thread.
+    pub start: Duration,
+    pub elapsed: Duration,
+}
+
+impl Tool {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Read => "Read",
+            Self::Grep => "Grep",
+            Self::Bash => "Bash",
+            Self::StructuredOutput => "StructuredOutput",
+            Self::Other => "Tool",
+        }
+    }
+}
+
+impl Run {
+    pub fn cost_usd(&self) -> f64 {
+        self.steps.iter().map(StepRun::cost_usd).sum()
+    }
+
+    /// What the run cost by the time `time` from its start. The price of a call grows evenly.
+    pub fn cost_at(&self, time: Duration) -> f64 {
+        self.steps
+            .iter()
+            .flat_map(|step| &step.calls)
+            .filter(|call| !call.elapsed.is_zero())
+            .map(|call| {
+                let ran = time.saturating_sub(call.start).min(call.elapsed);
+                call.cost_usd * ran.div_duration_f64(call.elapsed)
+            })
+            .sum()
+    }
+
+    /// The length of the time axis.
+    pub fn length(&self) -> Duration {
+        match self.expected {
+            Some(expected) if self.state == State::Running => {
+                expected.max(self.elapsed)
+            }
+            _ => self.elapsed,
+        }
+    }
+
+    /// The step the run failed on, and why.
+    pub fn failure(&self) -> Option<(&Step, &str)> {
+        self.workflow
+            .steps
+            .iter()
+            .zip(&self.steps)
+            .find_map(|(step, run)| Some((step, run.error.as_deref()?)))
+    }
+}
+
+impl StepRun {
+    pub fn cost_usd(&self) -> f64 {
+        self.calls.iter().map(|call| call.cost_usd).sum()
+    }
+
+    pub fn end(&self) -> Duration {
+        self.start + self.elapsed
+    }
+}
+
+impl Call {
+    pub fn end(&self) -> Duration {
+        self.start + self.elapsed
+    }
+}
+
+impl Add for Tokens {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
+        Self {
+            input: self.input + other.input,
+            output: self.output + other.output,
+            cached: self.cached + other.cached,
+        }
+    }
+}
+
+impl Sum for Tokens {
+    fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
+        iter.fold(Self::default(), Add::add)
+    }
+}

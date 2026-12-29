@@ -1,0 +1,181 @@
+//! The center of the window: one bar of tabs and below it the contents of the selected one. The
+//! first tab is the page (`View`), it cannot be closed, and the arrows back and forward move in it.
+//! The files and diffs are after it.
+
+use app_state::{EditorTab, TabKind, View};
+use gpui_kit::assets::IconName;
+use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::component::{
+    ActiveTheme, Icon, Selectable, Sizable,
+    button::{Button, ButtonVariants},
+    diff::DiffMode,
+    h_flex,
+    tab::{Tab, TabBar},
+    v_flex,
+};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use ui::message;
+
+use crate::{Workbench, page};
+
+/// A longer name is cut on the tab.
+const TAB_WIDTH: Pixels = px(220.);
+
+impl Workbench {
+    pub(crate) fn center(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let state = self.state.read(cx);
+        let page_tab = Tab::new()
+            .label(state.title())
+            .prefix(Icon::new(page_icon(&state.view)).xsmall().ml_2());
+        let files = state.tabs.iter().enumerate().map(|(ix, tab)| {
+            let closing = self.state.clone();
+            let icon = match tab.kind {
+                TabKind::File => IconName::File,
+                TabKind::Diff => IconName::FileDiff,
+            };
+            Tab::new()
+                .label(tab.name().to_string())
+                .prefix(Icon::new(icon).xsmall().ml_2())
+                .suffix(
+                    Button::new(("close-tab", ix))
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::X)
+                        .tooltip("Close")
+                        .mr_1()
+                        .on_click(move |_, _, cx| {
+                            // A click would select the tab as well.
+                            cx.stop_propagation();
+                            closing.update(cx, |state, cx| state.close_tab(ix, cx));
+                        }),
+                )
+        });
+        let selecting = self.state.clone();
+        let tabs = TabBar::new("center-tabs")
+            .w_full()
+            .flex_shrink_0()
+            .max_width(TAB_WIDTH)
+            // The tab of the page is the first, the indexes of the files are greater by one.
+            .selected_index(state.tab.map_or(0, |ix| ix + 1))
+            .on_click(move |ix, _, cx| {
+                selecting.update(cx, |state, cx| match ix.checked_sub(1) {
+                    Some(file) => state.select_tab(file, cx),
+                    None => state.select_page_tab(cx),
+                });
+            })
+            .child(page_tab)
+            .children(files);
+
+        let content = match state.active_tab() {
+            Some(tab) => self.file_content(tab, cx).into_any_element(),
+            None => self.page_content(cx).into_any_element(),
+        };
+        v_flex()
+            .size_full()
+            .min_w_0()
+            .child(tabs)
+            .child(div().w_full().flex_1().min_h_0().child(content))
+    }
+
+    /// The page of the selected place. Its tab says what it shows.
+    fn page_content(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let content = match &self.state.read(cx).view {
+            View::Overview => self.overview.clone().into_any_element(),
+            View::Project => self.project.clone().into_any_element(),
+            View::Page { .. } => page::page(&self.state, cx),
+            View::Workflow(_) => self.workflow.clone().into_any_element(),
+            View::Problems => self.problems.clone().into_any_element(),
+        };
+        div()
+            .id("page-tab")
+            .test_support()
+            .size_full()
+            .overflow_hidden()
+            .p_4()
+            .child(content)
+    }
+
+    fn file_content(
+        &self,
+        tab: &EditorTab,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let content = match tab.kind {
+            TabKind::File => self.file.clone().into_any_element(),
+            TabKind::Diff => self.diff.clone().into_any_element(),
+        };
+        v_flex()
+            .size_full()
+            .child(self.path_bar(tab, cx))
+            .child(div().w_full().flex_1().min_h_0().child(content))
+    }
+
+    /// The path of a file by folders, for a diff the switch of its layout too.
+    fn path_bar(
+        &self,
+        tab: &EditorTab,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let parts: Vec<_> = tab.path.split('/').collect();
+        let last = parts.len() - 1;
+        let path = parts.into_iter().enumerate().map(|(ix, part)| {
+            h_flex()
+                .gap_1()
+                .when(ix == last, |this| this.text_color(theme.foreground))
+                .child(part.to_string())
+                .when(ix < last, |this| {
+                    this.child(Icon::new(IconName::ChevronRight).xsmall())
+                })
+        });
+        let mode = self.diff.read(cx).mode();
+        let choice = |id: &'static str, label: &'static str, wanted: DiffMode| {
+            Button::new(id)
+                .ghost()
+                .xsmall()
+                .label(label)
+                .selected(mode == wanted)
+                .tooltip(match wanted {
+                    DiffMode::Split => "The old and the new file side by side",
+                    _ => "One column, removed lines over the added ones",
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.diff.update(cx, |diff, cx| diff.set_mode(wanted, cx));
+                }))
+        };
+
+        h_flex()
+            .w_full()
+            .h_7()
+            .flex_shrink_0()
+            .justify_between()
+            .gap_2()
+            .px_3()
+            .text_xs()
+            .text_color(theme.muted_foreground)
+            .border_b_1()
+            .border_color(theme.border)
+            .child(h_flex().min_w_0().gap_1().overflow_hidden().children(path))
+            .when(tab.kind == TabKind::Diff, |this| {
+                this.child(
+                    h_flex()
+                        .flex_shrink_0()
+                        .gap_0p5()
+                        .child(message("vs. HEAD", cx))
+                        .child(choice("diff-split", "Split", DiffMode::Split))
+                        .child(choice("diff-unified", "Unified", DiffMode::Unified)),
+                )
+            })
+    }
+}
+
+fn page_icon(view: &View) -> IconName {
+    match view {
+        View::Overview => IconName::LayoutDashboard,
+        View::Project => IconName::Layers,
+        View::Page { .. } => IconName::BookOpen,
+        View::Workflow(_) => IconName::Workflow,
+        View::Problems => IconName::TriangleAlert,
+    }
+}

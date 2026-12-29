@@ -1,0 +1,229 @@
+//! The record of everything that happens in the application, and the journal of problems.
+//!
+//! `run-<time>.jsonl` has each event of one run. `problems.jsonl` has each WARN, ERROR and panic of
+//! all runs together with what came before them. There is one JSON on each line.
+//!
+//! It is written at once and synchronously, so that the last lines survive a crash.
+
+mod fields;
+mod journal;
+
+use std::backtrace::Backtrace;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::{env, fs, io, panic};
+
+use futures::channel::mpsc::UnboundedReceiver;
+use serde_json::{Value, json};
+use tracing_subscriber::filter::{LevelFilter, Targets};
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+
+use journal::Journal;
+pub use journal::Problem;
+
+/// What the user did. The last few actions are added to each problem.
+pub const ACTION: &str = "aigent::action";
+/// What the application showed to the user.
+pub const SHOWN: &str = "aigent::shown";
+/// The calls of the backend.
+pub const BACKEND: &str = "aigent::backend";
+
+/// Our crates are written from DEBUG on, libraries from WARN on. `aigent` is the binary and the
+/// targets above.
+const OWN_CRATES: [&str; 35] = [
+    "aigent",
+    "app",
+    "app_state",
+    "app_types",
+    "buffer",
+    "claude_agent",
+    "diagnostics",
+    "diff_view",
+    "domain",
+    "encoding",
+    "file_view",
+    "http_client",
+    "language",
+    "math",
+    "mermaid",
+    "meta",
+    "mock_backend",
+    "overview",
+    "paths",
+    "plugin_host",
+    "problems_view",
+    "project_view",
+    "proxy",
+    "pty",
+    "release_channel",
+    "rpc",
+    "settings",
+    "sidebar",
+    "terminal",
+    "terminal_view",
+    "text_util",
+    "thread_view",
+    "ui",
+    "workbench",
+    "workflow_view",
+];
+
+/// The access to the records. Copies point to the same journal.
+#[derive(Clone)]
+pub struct Diagnostics {
+    journal: Arc<Journal>,
+}
+
+impl Diagnostics {
+    /// Makes the files in `folder`. It captures nothing by itself, that is what `init` and
+    /// `capture` do.
+    fn create(folder: &Path) -> io::Result<Self> {
+        fs::create_dir_all(folder)?;
+        Ok(Self {
+            journal: Arc::new(Journal::create(folder)?),
+        })
+    }
+
+    /// A snapshot of the state of the application, it is added to the problems to come.
+    pub fn set_state(&self, state: Value) {
+        self.journal.set_state(state);
+    }
+
+    /// The problems of this run, the oldest first.
+    pub fn problems(&self) -> Vec<Arc<Problem>> {
+        self.journal.problems()
+    }
+
+    /// Speaks up after each problem, one from another thread too.
+    pub fn watch(&self) -> UnboundedReceiver<()> {
+        self.journal.watch()
+    }
+
+    pub fn run_file(&self) -> &Path {
+        self.journal.run_file()
+    }
+
+    /// A clean end. When the file of the run does not have it, the application crashed.
+    pub fn finish(&self) {
+        self.journal.finish();
+    }
+
+    fn subscriber(&self) -> impl tracing::Subscriber + Send + Sync + use<> {
+        let filter = Targets::new()
+            .with_default(LevelFilter::WARN)
+            .with_targets(OWN_CRATES.map(|name| (name, LevelFilter::DEBUG)));
+        tracing_subscriber::registry()
+            .with(filter)
+            .with(journal::JournalLayer(self.journal.clone()))
+    }
+
+    /// Writes a panic down and then lets the original hook print it to the terminal.
+    pub fn install_panic_hook(&self) {
+        let journal = self.journal.clone();
+        let original = panic::take_hook();
+        panic::set_hook(Box::new(move |info| {
+            let message = info
+                .payload_as_str()
+                .unwrap_or("panic without a text message");
+            let location = info.location().map(ToString::to_string);
+            journal.panic(message, location, &Backtrace::force_capture());
+            original(info);
+        }));
+    }
+}
+
+/// Turns the record on for the whole application. `environment` describes the run on its first
+/// line.
+pub fn init(folder: &Path, environment: Value) -> io::Result<Diagnostics> {
+    let diagnostics = Diagnostics::create(folder)?;
+    diagnostics
+        .subscriber()
+        .try_init()
+        .map_err(io::Error::other)?;
+    diagnostics.install_panic_hook();
+    diagnostics.journal.start(environment);
+    Ok(diagnostics)
+}
+
+/// A record for one test. It captures while it lives, and only in the thread of the test.
+pub struct Capture {
+    pub diagnostics: Diagnostics,
+    folder: PathBuf,
+    _guard: tracing::subscriber::DefaultGuard,
+}
+
+pub fn capture(name: &str) -> Capture {
+    let folder =
+        env::temp_dir().join(format!("aigent-{name}-{}", std::process::id()));
+    let diagnostics =
+        Diagnostics::create(&folder).expect("the test folder can be written");
+    diagnostics.journal.start(json!({ "test": name }));
+    Capture {
+        _guard: tracing::subscriber::set_default(diagnostics.subscriber()),
+        diagnostics,
+        folder,
+    }
+}
+
+impl Capture {
+    /// The test fails when an error was written that it did not expect. A part of the message is
+    /// compared.
+    pub fn expect_errors(&self, expected: &[&str]) {
+        let errors: Vec<_> = self
+            .diagnostics
+            .problems()
+            .iter()
+            .filter(|problem| problem.level() != "WARN")
+            .map(|problem| problem.summary())
+            .collect();
+        let is_expected =
+            |error: &String| expected.iter().any(|part| error.contains(part));
+        assert!(
+            errors.iter().all(is_expected),
+            "unexpected errors: {errors:#?}"
+        );
+        for part in expected {
+            assert!(
+                errors.iter().any(|error| error.contains(part)),
+                "missing error {part:?} in {errors:#?}"
+            );
+        }
+    }
+
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        // When the test fails, the folder stays, so that the reason can be found.
+        if !std::thread::panicking()
+            && let Err(error) = fs::remove_dir_all(&self.folder)
+        {
+            eprintln!("cannot remove {}: {error}", self.folder.display());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::OWN_CRATES;
+
+    /// One that is missing would be written from WARN on, as if it was a library.
+    #[test]
+    fn every_crate_of_the_workspace_is_our_own() {
+        let crates = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+        let folders = fs::read_dir(crates).unwrap().map(|entry| entry.unwrap());
+        let mut names: Vec<String> = folders
+            .filter(|folder| folder.path().join("Cargo.toml").is_file())
+            .map(|folder| folder.file_name().into_string().unwrap())
+            .chain(["aigent".into(), "claude_agent".into()])
+            .collect();
+        names.sort();
+        assert_eq!(names, OWN_CRATES);
+    }
+}

@@ -8,12 +8,13 @@ use crate::workspace::Workspace;
 /// Each workspace crate's layer, by package name. A new crate gets a line here.
 ///
 /// - 0, backend: what the proxy is built from, and Claude (`sidecar/crate`). No UI.
-/// - 1, foundation: plain data and text helpers the UI crates share. No views.
-/// - 2, base UI: the settings, small shared widgets.
-/// - 3, domain: one part of the application each, with its data and its views.
+/// - 1, foundation: plain data and text helpers the UI crates share, the model of the window with
+///   the trait of its backend, the journal. No GPUI.
+/// - 2, base UI: the state of the window, small shared widgets, the settings.
+/// - 3, domain: one part of the window each, with its views.
 /// - 4, shell: the window, which puts the parts together.
 /// - 5, app: the start-up and the binary.
-const LAYERS: [(&str, u8); 18] = [
+const LAYERS: [(&str, u8); 34] = [
     ("buffer", 0),
     ("claude-agent", 0),
     ("encoding", 0),
@@ -27,11 +28,27 @@ const LAYERS: [(&str, u8); 18] = [
     ("release_channel", 0),
     ("rpc", 0),
     ("app_types", 1),
+    ("diagnostics", 1),
+    ("domain", 1),
     ("math", 1),
     ("mermaid", 1),
+    ("mock_backend", 1),
     ("text_util", 1),
+    ("app_state", 2),
     ("settings", 2),
+    ("ui", 2),
+    ("diff_view", 3),
+    ("file_view", 3),
+    ("overview", 3),
+    ("problems_view", 3),
+    ("project_view", 3),
+    ("sidebar", 3),
     ("terminal", 3),
+    ("terminal_view", 3),
+    ("thread_view", 3),
+    ("workflow_view", 3),
+    ("workbench", 4),
+    ("app", 5),
 ];
 
 /// What is wrong by the layers, one line for each fault.

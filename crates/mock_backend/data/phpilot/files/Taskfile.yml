@@ -1,0 +1,41 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+
+version: '3'
+
+silent: true
+
+includes:
+  phpilot:
+    taskfile: ./src/taskfile.yml
+    flatten: true
+    vars: { PROJECT_HOME_DIRECTORY: '{{.ROOT_DIR}}' }
+
+tasks:
+  default: task --list
+
+  test:
+    desc: 'Vývojová pipeline: fix (bun fmt, bun lint --fix) → static (bun fmt --check, bun lint, tsc) → unit (testy s pokrytím); první chyba ukončí běh jako red'
+    cmds:
+      - bun fmt
+      - bun lint --fix
+      - bun fmt --check
+      - bun lint
+      - bunx tsc --noEmit -p .
+      - CI=true bun test --bail --isolate --dots --only-failures ./tests ./tests/e2e/*.e2e.ts --pass-with-no-tests --coverage {{.CLI_ARGS}}
+
+  commit:
+    desc: Odevzdání hotového zadání.
+    summary: |
+      Každá implementace musí být uživateli odevzdaná pomocí tohoto tasku,
+      který slouží jako důkaz, že je jeho požadovaná implementace splněná a funkční:
+      po green `task test` (fix → static → unit) restartuje server (kontejner phpilot z compose.yml) s novým kódem a teprve pak commitne;
+      při red necommitne ani nerestartuje nic.
+      Přidá všechny změny kromě .claude.
+      Příklad: `task commit MESSAGE="restrukturalizace testů"`
+    requires:
+      vars: [MESSAGE]
+    cmds:
+      - task: test
+      - task: server:restart
+      - git add -A -- . ':(exclude).claude'
+      - printf '%b\n' {{q .MESSAGE}} | git commit -q -F -
