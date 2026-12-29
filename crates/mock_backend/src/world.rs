@@ -242,7 +242,7 @@ fn aigent(backend: &MockBackend) {
         backend.add_thread(&aigent, "main", main, None, title, status, age, true);
     }
 
-    aigent_code(backend, &aigent, [main, &acp_cwd, &mermaid_cwd]);
+    aigent_code(backend, [main, &acp_cwd, &mermaid_cwd]);
 
     backend.add_run("context", &acp, Some(&acp_cwd), 26 * HOUR, None, true);
     backend.add_run("review", &acp, Some(&acp_cwd), 2 * HOUR, None, false);
@@ -256,12 +256,8 @@ fn aigent(backend: &MockBackend) {
     );
 }
 
-/// Work under way in the main folder and in two worktrees, errors in the code and one terminal.
-fn aigent_code(
-    backend: &MockBackend,
-    aigent: &WorkspaceId,
-    [main, acp, mermaid]: [&str; 3],
-) {
+/// Work under way in the main folder and in two worktrees, and errors in the code.
+fn aigent_code(backend: &MockBackend, [main, acp, mermaid]: [&str; 3]) {
     let (main, acp, mermaid) = (Path::new(main), Path::new(acp), Path::new(mermaid));
     let change = |cwd: &Path, path: &str, edits: &[Edit]| {
         let now = AIGENT.known(path);
@@ -359,7 +355,6 @@ fn aigent_code(
             ),
         ],
     );
-    backend.add_terminal(aigent, main, &["git status"]);
 }
 
 /// One long-lived project that is worked on in more worktrees.

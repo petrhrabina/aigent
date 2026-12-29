@@ -1,6 +1,6 @@
 //! The backend of the window over real data. For now it has the workspaces and the state of the
-//! window, both in `store`, files, open documents and git, by the proxy of each folder, and threads, by
-//! Claude Code. The rest comes by the phases of `docs/plan.md`, until then it is not offered.
+//! window, both in `store`, files, open documents, git and terminals, by the proxy of each folder, and
+//! threads, by Claude Code. The rest comes by the phases of `docs/plan.md`, until then it is not offered.
 //!
 //! The calls wait for the answer of the proxy, of Claude and for the disk, so they belong to a background thread, as those of
 //! every [`Backend`] do.
@@ -13,6 +13,8 @@ mod git;
 mod handle;
 mod language_server;
 mod notifications;
+mod terminal_output;
+mod terminals;
 mod threads;
 mod transcript;
 
@@ -26,11 +28,11 @@ use std::{env, fs, io};
 use domain::{
     Backend, BackendError, BackendEvent, ChatOption, Decision, Diagnostic,
     DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature, FileEdit,
-    FileEntry, FileMatches, GitStatus, Listing, NewProject, NewRun, NewThread,
-    OpenedDocument, Page, PageScope, Patch, Profile, ProfileId, Project, ProjectId,
-    Result, Run, RunId, SearchQuery, TaskInfo, Terminal, TerminalId, Thread,
-    ThreadDetail, ThreadId, Workflow, Workspace, WorkspaceId, Worktree, WorktreeId,
-    checked_name, folder_name,
+    FileEntry, FileMatches, GitStatus, Listing, NewProject, NewRun, NewTerminal,
+    NewThread, OpenedDocument, OpenedTerminal, Page, PageScope, Patch, Profile,
+    ProfileId, Project, ProjectId, Result, Run, RunId, SearchQuery, TaskInfo,
+    Thread, ThreadDetail, ThreadId, Workflow, Workspace, WorkspaceId, Worktree,
+    WorktreeId, checked_name, folder_name,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use grammars::Grammars;
@@ -48,6 +50,7 @@ use handle::{Handle, NoAnswer};
 use threads::Threads;
 
 pub use claude::ClaudeSettings;
+pub use terminals::ShellSettings;
 pub use transcript::TranscriptReader;
 
 /// How long an answer of the proxy may take. A large repository on a slow disk fits into it.
@@ -66,6 +69,8 @@ pub struct LocalBackend {
     threads: Option<Threads>,
     /// Without it only the languages that are compiled in the kit have colours.
     grammars: Option<Grammars>,
+    /// `None` offers no terminals and no tasks.
+    shell: Option<ShellSettings>,
     /// The program git does not start until it is set.
     environment: Arc<OnceLock<()>>,
 }
@@ -80,6 +85,7 @@ impl LocalBackend {
             events: EventSender::default(),
             threads: None,
             grammars: None,
+            shell: None,
             environment: Arc::new(OnceLock::from(())),
         }
     }
@@ -100,6 +106,15 @@ impl LocalBackend {
         }
     }
 
+    /// Offers terminals and the tasks of the Taskfile too. A shell reads and writes the files of its user,
+    /// such as the history, so only this adds them.
+    pub fn with_shell(self, shell: ShellSettings) -> Self {
+        Self {
+            shell: Some(shell),
+            ..self
+        }
+    }
+
     /// Offers the threads of Claude Code too. It starts with the first use, and ends with the backend.
     pub fn with_claude(mut self, settings: ClaudeSettings) -> Result<Self> {
         let (store, events) = (self.store.clone(), self.events.clone());
@@ -110,6 +125,11 @@ impl LocalBackend {
     fn threads(&self, call: &str) -> Result<&Threads> {
         let threads = self.threads.as_ref();
         threads.ok_or_else(|| BackendError::not_offered(call))
+    }
+
+    fn shell(&self, call: &str) -> Result<&ShellSettings> {
+        let shell = self.shell.as_ref();
+        shell.ok_or_else(|| BackendError::not_offered(call))
     }
 
     /// The main folder of a workspace.
@@ -259,6 +279,7 @@ impl Backend for LocalBackend {
         match feature {
             Feature::Files | Feature::Git | Feature::Changes => true,
             Feature::Threads | Feature::Profiles => self.threads.is_some(),
+            Feature::Terminals | Feature::Tasks => self.shell.is_some(),
             _ => false,
         }
     }
@@ -628,33 +649,40 @@ impl Backend for LocalBackend {
         self.change_git(cwd, request, "The changes were not thrown away")
     }
 
-    fn tasks(&self, _: &Path) -> Result<Listing<TaskInfo>> {
-        not_offered("tasks")
+    fn tasks(&self, cwd: &Path) -> Result<Listing<TaskInfo>> {
+        let shell = self.shell("tasks")?;
+        // Its `PATH` is that by which the program is found.
+        self.environment.wait();
+        shell.tasks(cwd)
     }
 
     fn diagnostics(&self, _: &Path) -> Result<Listing<Diagnostic>> {
         not_offered("diagnostics")
     }
 
-    fn terminals(&self, _: &WorkspaceId) -> Result<Listing<Terminal>> {
-        not_offered("terminals")
-    }
-
-    fn open_terminal(
-        &self,
-        _: &WorkspaceId,
-        _: &Path,
-        _: Option<&str>,
-    ) -> Result<TerminalId> {
-        not_offered("open terminal")
-    }
-
-    fn close_terminal(&self, _: &TerminalId) -> Result<()> {
-        not_offered("close terminal")
-    }
-
-    fn write_terminal(&self, _: &TerminalId, _: &str) -> Result<()> {
-        not_offered("write to terminal")
+    fn open_terminal(&self, terminal: &NewTerminal) -> Result<OpenedTerminal> {
+        let shell = self.shell("open terminal")?;
+        let task = terminal.task.as_deref();
+        // A login shell makes its own.
+        if task.is_some() {
+            self.environment.wait();
+        }
+        let opened = self.ask(&terminal.cwd, |proxy| {
+            let line = proxy.line();
+            match line.has_ended() {
+                true => Err(NoAnswer::Ended),
+                false => Ok(terminals::open(
+                    line,
+                    proxy.terminals(),
+                    shell.profile(terminal),
+                    task,
+                    terminal.size,
+                )),
+            }
+        })?;
+        opened.map_err(|error| {
+            BackendError::failed("The terminal cannot be opened", error)
+        })
     }
 }
 

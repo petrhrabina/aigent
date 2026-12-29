@@ -27,7 +27,7 @@ use lsp_types::{
 };
 use parking_lot::Mutex;
 use plugin_host::{PluginCatalogRpcHandler, catalog::PluginCatalog};
-use pty::{Msg, Terminal, TerminalSender, WindowSize};
+use pty::{Message, Terminal, TerminalSender};
 use rpc::{
     RequestId, RpcError,
     buffer::BufferId,
@@ -157,7 +157,7 @@ impl ProxyHandler for Dispatcher {
             Shutdown {} => {
                 self.catalog_rpc.shutdown();
                 for sender in self.terminals.values() {
-                    sender.send(Msg::Shutdown);
+                    sender.send(Message::Close);
                 }
                 self.proxy_rpc.shutdown();
             }
@@ -235,8 +235,14 @@ impl ProxyHandler for Dispatcher {
                     tracing::error!("{:?}", err);
                 }
             }
-            NewTerminal { term_id, profile } => {
-                let mut terminal = match Terminal::new(term_id, profile, 50, 10) {
+            NewTerminal {
+                term_id,
+                profile,
+                width,
+                height,
+            } => {
+                let terminal = Terminal::new(term_id, profile, width, height);
+                let terminal = match terminal {
                     Ok(terminal) => terminal,
                     Err(e) => {
                         self.core_rpc.terminal_launch_failed(term_id, e.to_string());
@@ -244,21 +250,23 @@ impl ProxyHandler for Dispatcher {
                     }
                 };
 
-                let child_id = Some(terminal.pty.child().id());
+                let child_id = Some(terminal.process_id());
 
                 self.core_rpc.terminal_process_id(term_id, child_id);
-                let tx = terminal.tx.clone();
-                let poller = terminal.poller.clone();
-                let sender = TerminalSender::new(tx, poller);
-                self.terminals.insert(term_id, sender);
+                self.terminals.insert(term_id, terminal.sender());
                 let rpc = self.core_rpc.clone();
                 thread::spawn(move || {
-                    terminal.run(rpc);
+                    terminal.run(&rpc);
                 });
             }
             TerminalWrite { term_id, content } => {
                 if let Some(tx) = self.terminals.get(&term_id) {
-                    tx.send(Msg::Input(content.into_bytes().into()));
+                    tx.send(Message::Input(content.into_bytes()));
+                }
+            }
+            TerminalTook { term_id, bytes } => {
+                if let Some(tx) = self.terminals.get(&term_id) {
+                    tx.send(Message::Took(bytes));
                 }
             }
             TerminalResize {
@@ -267,19 +275,12 @@ impl ProxyHandler for Dispatcher {
                 height,
             } => {
                 if let Some(tx) = self.terminals.get(&term_id) {
-                    let size = WindowSize {
-                        num_lines: height as u16,
-                        num_cols: width as u16,
-                        cell_width: 1,
-                        cell_height: 1,
-                    };
-
-                    tx.send(Msg::Resize(size));
+                    tx.send(Message::Resize { width, height });
                 }
             }
             TerminalClose { term_id } => {
                 if let Some(tx) = self.terminals.remove(&term_id) {
-                    tx.send(Msg::Shutdown);
+                    tx.send(Message::Close);
                 }
             }
             DapStart {

@@ -1,9 +1,6 @@
-//! The work with code in one folder: search, tasks, terminals and diagnostics.
+//! The work with code in one folder: search, tasks and diagnostics.
 
 use std::ops::Range;
-use std::path::PathBuf;
-
-use crate::TerminalId;
 
 /// What is searched for in the contents of files.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -111,63 +108,6 @@ pub fn parse_taskfile(text: &str) -> Vec<TaskInfo> {
         }
     }
     tasks
-}
-
-/// The colour of a text in the terminal, the window converts it to a colour of the theme.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TerminalColor {
-    #[default]
-    Plain,
-    Muted,
-    Green,
-    Blue,
-    Yellow,
-    Red,
-    Magenta,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct TerminalSpan {
-    pub color: TerminalColor,
-    pub is_bold: bool,
-    pub text: String,
-}
-
-/// A line of the terminal as pieces of the same look.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TerminalLine(pub Vec<TerminalSpan>);
-
-impl TerminalLine {
-    pub fn plain(text: impl Into<String>) -> Self {
-        Self::default().with(TerminalColor::Plain, false, text)
-    }
-
-    pub fn with(
-        mut self,
-        color: TerminalColor,
-        is_bold: bool,
-        text: impl Into<String>,
-    ) -> Self {
-        self.0.push(TerminalSpan {
-            color,
-            is_bold,
-            text: text.into(),
-        });
-        self
-    }
-
-    pub fn text(&self) -> String {
-        self.0.iter().map(|span| span.text.as_str()).collect()
-    }
-}
-
-/// A terminal and what is seen in it. The last line is the prompt the user types after.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Terminal {
-    pub id: TerminalId,
-    pub title: String,
-    pub cwd: PathBuf,
-    pub lines: Vec<TerminalLine>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

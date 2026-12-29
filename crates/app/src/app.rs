@@ -11,7 +11,7 @@ mod quit;
 use std::{env, error::Error, io, sync::Arc};
 
 use app_state::{AppState, Layout};
-use backend::{ClaudeSettings, LocalBackend};
+use backend::{ClaudeSettings, LocalBackend, ShellSettings};
 use diagnostics::Diagnostics;
 use domain::{Backend, BackendError};
 use environment::Known;
@@ -99,6 +99,7 @@ fn open_backend(environment: Known) -> domain::Result<(Arc<dyn Backend>, Layout)
     let grammars = Grammars::new(grammars, Release::current(who));
     let backend = LocalBackend::new(Store::open(&path)?)
         .with_grammars(grammars)
+        .with_shell(ShellSettings::of_user())
         .with_environment(environment.clone());
     let backend = backend.with_claude(ClaudeSettings {
         environment,

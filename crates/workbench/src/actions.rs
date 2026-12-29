@@ -4,6 +4,10 @@
 use app_state::AppState;
 use domain::Feature;
 use gpui_kit::*;
+use terminal_view::{
+    CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, SplitTerminalDown,
+    SplitTerminalRight,
+};
 
 use crate::{changes, editor};
 
@@ -33,7 +37,6 @@ actions!(
         ToggleThreadPanel,
         NewThread,
         NewProject,
-        NewTerminal,
         /// Saves the file of the selected tab.
         Save,
         SaveAll,
@@ -83,6 +86,16 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState) -> bool {
     if is(&CloseTab) {
         return state.tab.is_some();
     }
+    let of_terminal: [&dyn Action; 5] = [
+        &SplitTerminalRight,
+        &SplitTerminalDown,
+        &CloseTerminal,
+        &NextTerminal,
+        &PreviousTerminal,
+    ];
+    if of_terminal.iter().any(|it| is(*it)) {
+        return state.is_bottom_open && state.terminal.is_some();
+    }
     if is(&Save) {
         return state.active_file().is_some_and(|it| it.state.can_save());
     }
@@ -123,7 +136,6 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-alt-b", ToggleThreadPanel, None),
         KeyBinding::new("cmd-n", NewThread, None),
         KeyBinding::new("cmd-shift-n", NewProject, None),
-        KeyBinding::new("ctrl-shift-`", NewTerminal, None),
         KeyBinding::new("cmd-s", Save, None),
         KeyBinding::new("cmd-alt-s", SaveAll, None),
         KeyBinding::new("cmd-w", CloseTab, None),

@@ -1,45 +1,73 @@
+//! The processes of the terminals. Each has a thread that reads what they print and writes what the
+//! user types, over a pseudoterminal of the system.
+//!
+//! The one who reads the output says how much of it is done with ([`Message::Took`]). When it is far
+//! behind, nothing more is read, so the program waits in its `write` as in any other terminal: a fast
+//! output fills no memory, and `ctrl-c` is not behind all of it.
+
+mod processes;
+
 use std::{
-    borrow::Cow,
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
+    env,
+    fs::File,
     io::{self, ErrorKind, Read, Write},
     num::NonZeroUsize,
-    path::PathBuf,
+    os::fd::AsRawFd,
+    path::{Path, PathBuf},
+    process::ExitStatus,
     sync::Arc,
-    time::Duration,
 };
 
-// What the one that owns a terminal sends it, for it to need no dependency of its own for them.
 use alacritty_terminal::{
-    event::OnResize,
-    tty::{self, EventedPty, EventedReadWrite, Options, Shell, setup_env},
+    event::WindowSize,
+    tty::{self, EventedPty, EventedReadWrite, Options, Pty, Shell},
 };
-pub use alacritty_terminal::{event::WindowSize, event_loop::Msg};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use crossbeam_channel::{Receiver, Sender};
 use directories::BaseDirs;
-use polling::PollMode;
+use polling::{Event, PollMode, Poller};
 use rpc::{
     core::CoreRpcHandler,
     terminal::{TermId, TerminalProfile},
 };
 
-const READ_BUFFER_SIZE: usize = 0x10_0000;
+pub use processes::{folder_of, running_in};
+
+/// How much is read at once. Then the messages have their turn, however fast the output is.
+const READ_BUFFER_SIZE: usize = 0x1_0000;
+
+/// How much output may be on its way to the reader.
+const LIMIT: usize = 8 * READ_BUFFER_SIZE;
+
+/// How much is read after the end of the shell. What it printed is less, the rest would come from what it
+/// left in the background.
+const REST: usize = LIMIT;
 
 const PTY_READ_WRITE_TOKEN: usize = 0;
 const PTY_CHILD_EVENT_TOKEN: usize = 1;
 
+/// What a terminal is told.
+pub enum Message {
+    Input(Vec<u8>),
+    Resize {
+        width: usize,
+        height: usize,
+    },
+    /// The reader is done with that many bytes of the output.
+    Took(usize),
+    /// Ends the shell and all that runs in it.
+    Close,
+}
+
 pub struct TerminalSender {
-    tx: Sender<Msg>,
-    poller: Arc<polling::Poller>,
+    tx: Sender<Message>,
+    poller: Arc<Poller>,
 }
 
 impl TerminalSender {
-    pub fn new(tx: Sender<Msg>, poller: Arc<polling::Poller>) -> Self {
-        Self { tx, poller }
-    }
-
-    pub fn send(&self, msg: Msg) {
-        if self.tx.send(msg).is_err() {
+    pub fn send(&self, message: Message) {
+        if self.tx.send(message).is_err() {
             // The terminal's loop has ended, as it does when its shell exits, and took the
             // receiver along: there is no one left to tell, which is no error.
             tracing::debug!("a message for a terminal that has ended is dropped");
@@ -55,375 +83,353 @@ impl TerminalSender {
 
 pub struct Terminal {
     term_id: TermId,
-    pub poller: Arc<polling::Poller>,
-    pub pty: alacritty_terminal::tty::Pty,
-    rx: Receiver<Msg>,
-    pub tx: Sender<Msg>,
+    poller: Arc<Poller>,
+    pty: Pty,
+    rx: Receiver<Message>,
+    tx: Sender<Message>,
 }
 
 impl Terminal {
+    /// Starts the program of the profile, or the shell of the user without one.
     pub fn new(
         term_id: TermId,
         profile: TerminalProfile,
         width: usize,
         height: usize,
     ) -> Result<Terminal> {
-        let poll = polling::Poller::new()?.into();
-
+        let poller = Poller::new()?.into();
+        let working_directory = working_directory(&profile);
         let options = Options {
-            shell: Terminal::program(&profile),
-            working_directory: Terminal::workdir(&profile),
-            hold: false,
-            env: profile.environment.unwrap_or_default(),
+            shell: profile.command.map(|command| {
+                Shell::new(command, profile.arguments.unwrap_or_default())
+            }),
+            working_directory,
+            env: environment(profile.environment.unwrap_or_default()),
+            ..Options::default()
         };
-
-        setup_env();
-
-        #[cfg(target_os = "macos")]
-        set_locale_environment();
-
-        let size = WindowSize {
-            num_lines: height as u16,
-            num_cols: width as u16,
-            cell_width: 1,
-            cell_height: 1,
-        };
-        let pty = alacritty_terminal::tty::new(&options, size, 0)?;
-
+        let pty = tty::new(&options, window_size(width, height), 0)?;
+        // Another program that Aigent starts would hold the terminal open after its end.
+        // SAFETY: the file is open and only its flag is set.
+        if unsafe {
+            libc::fcntl(pty.file().as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC)
+        } != 0
+        {
+            return Err(io::Error::last_os_error())
+                .context("the terminal cannot be kept from other programs");
+        }
         let (tx, rx) = crossbeam_channel::unbounded();
-
         Ok(Terminal {
             term_id,
-            poller: poll,
+            poller,
             pty,
             tx,
             rx,
         })
     }
 
-    pub fn run(&mut self, core_rpc: CoreRpcHandler) {
-        let mut state = State::default();
-        let mut buf = [0u8; READ_BUFFER_SIZE];
+    pub fn process_id(&self) -> u32 {
+        self.pty.child().id()
+    }
 
-        let poll_opts = PollMode::Level;
-        let mut interest = polling::Event::readable(0);
+    pub fn sender(&self) -> TerminalSender {
+        TerminalSender {
+            tx: self.tx.clone(),
+            poller: self.poller.clone(),
+        }
+    }
 
-        // Register TTY through EventedRW interface.
-        if let Err(err) =
-            unsafe { self.pty.register(&self.poller, interest, poll_opts) }
-        {
+    /// Reads and writes until the shell ends or is told to. After this nothing of it runs.
+    pub fn run(mut self, core_rpc: &CoreRpcHandler) {
+        let status = self.serve(core_rpc);
+        if let Err(err) = self.pty.deregister(&self.poller) {
+            tracing::debug!(
+                "the PTY of the terminal {:?} could not be deregistered: {err:?}",
+                self.term_id
+            );
+        }
+        if status.is_none() {
+            processes::end_all(self.process_id());
+        }
+        let term_id = self.term_id;
+        // Waits for the shell, which has ended.
+        drop(self);
+        // One that a signal has ended has no code.
+        let code = status.and_then(|status| status.code());
+        core_rpc.terminal_process_stopped(term_id, code);
+    }
+
+    /// Returns how the shell ended, `None` when it still runs and is to be ended.
+    fn serve(&mut self, core_rpc: &CoreRpcHandler) -> Option<ExitStatus> {
+        let mut input = Input::default();
+        let mut buffer = vec![0u8; READ_BUFFER_SIZE];
+        // The output that the reader is not done with.
+        let mut ahead = 0;
+        // Nobody can print any more, though the shell runs.
+        let mut has_hung_up = false;
+
+        let mut interest = Event::readable(0);
+        // SAFETY: the file is deregistered before it is closed, see `run`.
+        let registered =
+            unsafe { self.pty.register(&self.poller, interest, PollMode::Level) };
+        if let Err(err) = registered {
             tracing::error!(
                 "the terminal {:?} does not run, its PTY could not be \
                  registered: {err:?}",
                 self.term_id
             );
-            core_rpc.terminal_process_stopped(self.term_id, None);
-            return;
+            return None;
         }
 
         let mut events =
-            polling::Events::with_capacity(NonZeroUsize::new(1024).unwrap());
-
-        let timeout = Some(Duration::from_secs(6));
-        let mut exit_code = None;
-        'event_loop: loop {
+            polling::Events::with_capacity(NonZeroUsize::new(16).unwrap());
+        loop {
             events.clear();
-            if let Err(err) = self.poller.wait(&mut events, timeout) {
-                match err.kind() {
-                    ErrorKind::Interrupted => continue,
-                    _ => {
-                        tracing::error!(
-                            "the terminal {:?} ends, waiting for its events \
-                             failed: {err:?}",
-                            self.term_id
-                        );
-                        break;
-                    }
+            if let Err(err) = self.poller.wait(&mut events, None) {
+                if err.kind() == ErrorKind::Interrupted {
+                    continue;
                 }
+                tracing::error!(
+                    "the terminal {:?} ends, waiting for its events failed: {err:?}",
+                    self.term_id
+                );
+                return None;
             }
 
-            // Handle channel events, if there are any.
-            if !self.drain_recv_channel(&mut state) {
-                break;
+            while let Ok(message) = self.rx.try_recv() {
+                match message {
+                    Message::Input(bytes) => input.push(bytes),
+                    Message::Resize { width, height } => {
+                        self.resize(window_size(width, height));
+                    }
+                    Message::Took(bytes) => ahead -= bytes.min(ahead),
+                    Message::Close => return None,
+                }
             }
 
             for event in events.iter() {
                 match event.key {
                     PTY_CHILD_EVENT_TOKEN => {
-                        if let Some(tty::ChildEvent::Exited(exited_code)) =
-                            self.pty.next_child_event()
-                        {
-                            if let Err(err) = self.pty_read(&core_rpc, &mut buf) {
-                                if has_hung_up(&err) {
-                                    tracing::debug!(
-                                        "the PTY of the terminal {:?} hung up as \
-                                         its process exited: {err:?}",
-                                        self.term_id
-                                    );
-                                } else {
-                                    tracing::error!(
-                                        "reading the last output of the terminal \
-                                         {:?} failed: {err:?}",
-                                        self.term_id
-                                    );
-                                }
-                            }
-                            exit_code = exited_code;
-                            break 'event_loop;
+                        let ended = self.pty.next_child_event();
+                        if let Some(tty::ChildEvent::Exited(status)) = ended {
+                            self.read_rest(core_rpc, &mut buffer);
+                            return Some(status.unwrap_or_default());
                         }
                     }
-
                     PTY_READ_WRITE_TOKEN => {
-                        if event.is_interrupt() {
-                            // Don't try to do I/O on a dead PTY.
-                            continue;
-                        }
-
-                        if event.readable
-                            && let Err(err) = self.pty_read(&core_rpc, &mut buf)
-                        {
-                            // Loop back round for the inevitable `Exited` event.
-                            if has_hung_up(&err) {
-                                continue;
+                        if event.readable && ahead < LIMIT {
+                            match read(self.pty.reader(), &mut buffer) {
+                                Ok((0, is_end)) => has_hung_up |= is_end,
+                                Ok((length, _)) => {
+                                    ahead += length;
+                                    core_rpc.update_terminal(
+                                        self.term_id,
+                                        buffer[..length].to_vec(),
+                                    );
+                                }
+                                Err(err) => {
+                                    // The end of the shell comes as an event of its own.
+                                    tracing::debug!(
+                                        "reading the terminal {:?} failed: {err:?}",
+                                        self.term_id
+                                    );
+                                    has_hung_up = true;
+                                }
                             }
-
-                            tracing::error!(
-                                "Error reading from PTY in event loop: {}",
-                                err
-                            );
-                            break 'event_loop;
                         }
-
                         if event.writable
-                            && let Err(err) = self.pty_write(&mut state)
+                            && let Err(err) = input.write(self.pty.writer())
                         {
                             // A shell that has just exited takes no more input:
                             // the system's failure or the shell's end, no bug.
                             tracing::warn!(
-                                "the terminal {:?} ends, writing to its PTY \
-                                     failed: {err:#}",
+                                "writing to the terminal {:?} failed: {err:?}",
                                 self.term_id
                             );
-                            break 'event_loop;
+                            input = Input::default();
                         }
                     }
-                    _ => (),
+                    _ => {}
                 }
             }
 
-            // Register write interest if necessary.
-            let needs_write = state.needs_write();
-            if needs_write != interest.writable {
-                interest.writable = needs_write;
-
-                // Re-register with new interest.
-                if let Err(err) =
-                    self.pty.reregister(&self.poller, interest, poll_opts)
-                {
+            let readable = ahead < LIMIT && !has_hung_up;
+            let writable = !input.is_empty();
+            if (readable, writable) != (interest.readable, interest.writable) {
+                interest = Event::new(0, readable, writable);
+                let changed =
+                    self.pty.reregister(&self.poller, interest, PollMode::Level);
+                if let Err(err) = changed {
                     tracing::error!(
                         "the terminal {:?} ends, its PTY could not be registered \
                          again: {err:?}",
                         self.term_id
                     );
-                    break;
+                    return None;
                 }
             }
         }
-        core_rpc.terminal_process_stopped(self.term_id, exit_code);
-        if let Err(err) = self.pty.deregister(&self.poller) {
-            tracing::error!(
-                "the PTY of the terminal {:?} could not be deregistered: {err:?}",
-                self.term_id
+    }
+
+    /// Reads what the shell printed before its end.
+    fn read_rest(&mut self, core_rpc: &CoreRpcHandler, buffer: &mut [u8]) {
+        let mut rest = REST;
+        while rest > 0 {
+            match read(self.pty.reader(), buffer) {
+                Ok((0, _)) => return,
+                Ok((length, _)) => {
+                    rest = rest.saturating_sub(length);
+                    let bytes = buffer[..length].to_vec();
+                    core_rpc.update_terminal(self.term_id, bytes);
+                }
+                Err(err) => {
+                    tracing::debug!(
+                        "the terminal {:?} has nothing more: {err:?}",
+                        self.term_id
+                    );
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Not by `OnResize` of the library, which ends the whole application when it fails.
+    fn resize(&self, size: WindowSize) {
+        let size = libc::winsize {
+            ws_row: size.num_lines,
+            ws_col: size.num_cols,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        let file = self.pty.file().as_raw_fd();
+        // SAFETY: the file is open and the call only reads the size.
+        if unsafe { libc::ioctl(file, libc::TIOCSWINSZ, &raw const size) } != 0 {
+            tracing::warn!(
+                "the terminal {:?} keeps its size: {}",
+                self.term_id,
+                io::Error::last_os_error()
             );
         }
     }
-
-    /// Drain the channel.
-    ///
-    /// Returns `false` when a shutdown message was received.
-    fn drain_recv_channel(&mut self, state: &mut State) -> bool {
-        while let Ok(msg) = self.rx.try_recv() {
-            match msg {
-                Msg::Input(input) => state.write_list.push_back(input),
-                Msg::Shutdown => return false,
-                Msg::Resize(size) => self.pty.on_resize(size),
-            }
-        }
-
-        true
-    }
-
-    #[inline]
-    fn pty_read(
-        &mut self,
-        core_rpc: &CoreRpcHandler,
-        buf: &mut [u8],
-    ) -> io::Result<()> {
-        loop {
-            match self.pty.reader().read(buf) {
-                Ok(0) => break,
-                Ok(n) => {
-                    core_rpc.update_terminal(self.term_id, buf[..n].to_vec());
-                }
-                Err(err) => match err.kind() {
-                    ErrorKind::Interrupted | ErrorKind::WouldBlock => {
-                        break;
-                    }
-                    _ => return Err(err),
-                },
-            }
-        }
-        Ok(())
-    }
-
-    #[inline]
-    fn pty_write(&mut self, state: &mut State) -> io::Result<()> {
-        state.ensure_next();
-
-        'write_many: while let Some(mut current) = state.take_current() {
-            'write_one: loop {
-                match self.pty.writer().write(current.remaining_bytes()) {
-                    Ok(0) => {
-                        state.set_current(Some(current));
-                        break 'write_many;
-                    }
-                    Ok(n) => {
-                        current.advance(n);
-                        if current.finished() {
-                            state.goto_next();
-                            break 'write_one;
-                        }
-                    }
-                    Err(err) => {
-                        state.set_current(Some(current));
-                        match err.kind() {
-                            ErrorKind::Interrupted | ErrorKind::WouldBlock => {
-                                break 'write_many;
-                            }
-                            _ => return Err(err),
-                        }
-                    }
-                }
-            }
-        }
-
-        Ok(())
-    }
-
-    fn workdir(profile: &TerminalProfile) -> Option<PathBuf> {
-        if let Some(cwd) = &profile.workdir {
-            match cwd.to_file_path() {
-                Ok(cwd) => {
-                    if cwd.exists() {
-                        return Some(cwd);
-                    }
-                    tracing::warn!(
-                        "the working folder {cwd:?} of the terminal's profile is \
-                         not there, the home folder is used"
-                    );
-                }
-                // The error carries nothing.
-                Err(()) => {
-                    tracing::warn!(
-                        "the working folder {cwd} of the terminal's profile is no \
-                         path of this computer, the home folder is used"
-                    );
-                }
-            }
-        }
-
-        BaseDirs::new().map(|d| PathBuf::from(d.home_dir()))
-    }
-
-    fn program(profile: &TerminalProfile) -> Option<Shell> {
-        if let Some(command) = &profile.command {
-            if let Some(arguments) = &profile.arguments {
-                Some(Shell::new(command.to_owned(), arguments.to_owned()))
-            } else {
-                Some(Shell::new(command.to_owned(), Vec::new()))
-            }
-        } else {
-            None
-        }
-    }
 }
 
-struct Writing {
-    source: Cow<'static, [u8]>,
+/// Reads as much as there is, up to the size of the buffer: the system hands it out in small pieces.
+/// Returns the length and whether it is the end.
+fn read(file: &mut File, buffer: &mut [u8]) -> io::Result<(usize, bool)> {
+    let mut length = 0;
+    while length < buffer.len() {
+        match file.read(&mut buffer[length..]) {
+            Ok(0) => return Ok((length, true)),
+            Ok(more) => length += more,
+            Err(err) if err.kind() == ErrorKind::Interrupted => {}
+            Err(err) if err.kind() == ErrorKind::WouldBlock => break,
+            // What was read before it is not lost, the error comes again.
+            Err(_) if length > 0 => break,
+            Err(err) => return Err(err),
+        }
+    }
+    Ok((length, false))
+}
+
+/// What waits until the shell takes it.
+#[derive(Default)]
+struct Input {
+    waiting: VecDeque<Vec<u8>>,
+    /// How much of the first one is written.
     written: usize,
 }
 
-impl Writing {
-    #[inline]
-    fn new(c: Cow<'static, [u8]>) -> Writing {
-        Writing {
-            source: c,
-            written: 0,
+impl Input {
+    fn push(&mut self, bytes: Vec<u8>) {
+        if !bytes.is_empty() {
+            self.waiting.push_back(bytes);
         }
     }
 
-    #[inline]
-    fn advance(&mut self, n: usize) {
-        self.written += n;
+    fn is_empty(&self) -> bool {
+        self.waiting.is_empty()
     }
 
-    #[inline]
-    fn remaining_bytes(&self) -> &[u8] {
-        &self.source[self.written..]
-    }
-
-    #[inline]
-    fn finished(&self) -> bool {
-        self.written >= self.source.len()
+    fn write(&mut self, to: &mut impl Write) -> io::Result<()> {
+        while let Some(first) = self.waiting.front() {
+            match to.write(&first[self.written..]) {
+                Ok(0) => return Ok(()),
+                Ok(length) => self.written += length,
+                Err(err) if err.kind() == ErrorKind::Interrupted => {}
+                Err(err) if err.kind() == ErrorKind::WouldBlock => return Ok(()),
+                Err(err) => return Err(err),
+            }
+            if self.written >= first.len() {
+                self.waiting.pop_front();
+                self.written = 0;
+            }
+        }
+        Ok(())
     }
 }
 
-#[derive(Default)]
-pub struct State {
-    write_list: VecDeque<Cow<'static, [u8]>>,
-    writing: Option<Writing>,
+fn window_size(width: usize, height: usize) -> WindowSize {
+    let small = |number: usize| u16::try_from(number).unwrap_or(u16::MAX);
+    WindowSize {
+        num_lines: small(height),
+        num_cols: small(width),
+        cell_width: 0,
+        cell_height: 0,
+    }
 }
 
-impl State {
-    #[inline]
-    fn ensure_next(&mut self) {
-        if self.writing.is_none() {
-            self.goto_next();
+fn working_directory(profile: &TerminalProfile) -> Option<PathBuf> {
+    if let Some(cwd) = &profile.workdir {
+        match cwd.to_file_path() {
+            Ok(cwd) => {
+                if cwd.exists() {
+                    return Some(cwd);
+                }
+                tracing::warn!(
+                    "the working folder {cwd:?} of the terminal's profile is \
+                     not there, the home folder is used"
+                );
+            }
+            // The error carries nothing.
+            Err(()) => {
+                tracing::warn!(
+                    "the working folder {cwd} of the terminal's profile is no \
+                     path of this computer, the home folder is used"
+                );
+            }
         }
     }
-
-    #[inline]
-    fn goto_next(&mut self) {
-        self.writing = self.write_list.pop_front().map(Writing::new);
-    }
-
-    #[inline]
-    fn take_current(&mut self) -> Option<Writing> {
-        self.writing.take()
-    }
-
-    #[inline]
-    fn needs_write(&self) -> bool {
-        self.writing.is_some() || !self.write_list.is_empty()
-    }
-
-    #[inline]
-    fn set_current(&mut self, new: Option<Writing>) {
-        self.writing = new;
-    }
+    BaseDirs::new().map(|d| PathBuf::from(d.home_dir()))
 }
 
-/// Whether a read of the PTY failed because its other side has hung up, which on Linux is `EIO`.
-fn has_hung_up(err: &std::io::Error) -> bool {
-    cfg!(target_os = "linux") && err.raw_os_error() == Some(libc::EIO)
+/// What the shell gets over the environment of Aigent. It is given to it alone, the environment of the
+/// whole application stays as it is.
+fn environment(profile: HashMap<String, String>) -> HashMap<String, String> {
+    let mut environment = HashMap::from([
+        // Every system knows it, that of Alacritty would be missing on a server.
+        ("TERM".to_string(), "xterm-256color".to_string()),
+        ("COLORTERM".into(), "truecolor".into()),
+        // Without it a start from Terminal would leave its name here, for which the system has
+        // rules of its own in `/etc/zshrc`.
+        ("TERM_PROGRAM".into(), "Aigent".into()),
+    ]);
+    let has_locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .iter()
+        .any(|name| env::var_os(name).is_some_and(|value| !value.is_empty()));
+    if !has_locale {
+        environment.insert("LANG".into(), locale());
+    }
+    environment.extend(profile);
+    environment
 }
 
-#[cfg(target_os = "macos")]
-fn set_locale_environment() {
-    let locale = locale_config::Locale::global_default()
-        .to_string()
-        .replace('-', "_");
-    unsafe {
-        std::env::set_var("LC_ALL", locale + ".UTF-8");
+/// The locale of the user. A language and a country that do not belong together have none, and the
+/// shell would then not know UTF-8.
+fn locale() -> String {
+    let locale = locale_config::Locale::global_default().to_string();
+    let locale = locale.split(',').next().unwrap_or_default();
+    let locale = format!("{}.UTF-8", locale.replace('-', "_"));
+    match Path::new("/usr/share/locale").join(&locale).is_dir() {
+        true => locale,
+        false => "en_US.UTF-8".to_string(),
     }
 }

@@ -346,6 +346,8 @@ pub enum ProxyNotification {
     NewTerminal {
         term_id: TermId,
         profile: TerminalProfile,
+        width: usize,
+        height: usize,
     },
     InstallVolt {
         volt: VoltInfo,
@@ -377,6 +379,11 @@ pub enum ProxyNotification {
         term_id: TermId,
         width: usize,
         height: usize,
+    },
+    /// The reader is done with that many bytes of the output, so as many more can come.
+    TerminalTook {
+        term_id: TermId,
+        bytes: usize,
     },
     TerminalClose {
         term_id: TermId,
@@ -795,24 +802,8 @@ impl ProxyRpcHandler {
         });
     }
 
-    pub fn new_terminal(&self, term_id: TermId, profile: TerminalProfile) {
-        self.notification(ProxyNotification::NewTerminal { term_id, profile })
-    }
-
     pub fn terminal_close(&self, term_id: TermId) {
         self.notification(ProxyNotification::TerminalClose { term_id });
-    }
-
-    pub fn terminal_resize(&self, term_id: TermId, width: usize, height: usize) {
-        self.notification(ProxyNotification::TerminalResize {
-            term_id,
-            width,
-            height,
-        });
-    }
-
-    pub fn terminal_write(&self, term_id: TermId, content: String) {
-        self.notification(ProxyNotification::TerminalWrite { term_id, content });
     }
 
     pub fn get_buffer_head(&self, path: PathBuf, f: impl ProxyCallback + 'static) {

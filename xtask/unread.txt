@@ -49,7 +49,6 @@ unused-export rpc set_ok
 unused-export rpc set_pending
 unused-export rpc set_pending_hook
 unused-export rpc stdio
-unused-export rpc terminal_resize
 unused-export rpc test_create_at_path
 unused-export rpc text_comes_from
 unused-export rpc trash_path
@@ -75,9 +74,6 @@ unused-export settings terminal_font_size
 unused-export settings terminal_line_height
 unused-export settings to_launch
 unused-export settings update_file
-unused-export terminal RawTerminal
-unused-export terminal TermEvent
-unused-export terminal terminal_update_process
 unused-export text_util Letters
 unused-export text_util best
 unused-export text_util fuzzy

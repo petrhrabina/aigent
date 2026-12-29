@@ -1,6 +1,6 @@
 [package]
 name         = "terminal"
-description  = "A terminal's screen and the events that update it"
+description  = "An open terminal: its screen, the program in it and the output that comes from it"
 license      = { workspace = true }
 version      = { workspace = true }
 authors      = { workspace = true }
@@ -14,6 +14,12 @@ path = "src/terminal.rs"
 
 [dependencies]
 alacritty_terminal = { workspace = true }
+futures            = { workspace = true }
+gpui-kit           = { workspace = true }
 parking_lot        = { workspace = true }
-rpc                = { workspace = true }
 tracing            = { workspace = true }
+
+domain = { workspace = true }
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }

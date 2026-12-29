@@ -12,6 +12,7 @@ mod files;
 mod languages;
 mod layout;
 mod loading;
+mod terminals;
 mod threads;
 mod workspaces;
 
@@ -21,14 +22,15 @@ use std::sync::Arc;
 
 use diagnostics::{ACTION, Diagnostics, SHOWN};
 use document::KnownDiagnostics;
-use domain::{Backend, BackendError, ErrorKind, Feature, ThreadId};
+use domain::{Backend, BackendError, ErrorKind, Feature, TerminalId, ThreadId};
 use futures::StreamExt;
 use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
 
 pub use conversation::TranscriptChanged;
 pub use data::{
-    Answer, Data, EditorTab, Loadable, Location, OpenFile, Panel, PanelSizes,
-    Question, TabKind, ThrowAway, View, WindowPlace,
+    Answer, Data, EditorTab, Loadable, Location, OpenFile, OpenTerminal, Panel,
+    PanelSizes, Question, RunningProgram, TabKind, TerminalLayout, ThrowAway, View,
+    WindowPlace,
 };
 pub use files::CloseWindow;
 pub use layout::Layout;
@@ -77,6 +79,10 @@ pub struct AppState {
     leaving: Option<Task<()>>,
     /// The threads that the user has agreed to end, so that they are not asked about again.
     given_up: HashSet<ThreadId>,
+    /// The terminals whose program the user has agreed to end.
+    given_up_terminals: HashSet<TerminalId>,
+    /// The number of the last terminal.
+    next_terminal: usize,
     /// A move back or forward is under way, so the change of the place is not kept in the history.
     is_travelling: bool,
     /// The layout that was saved last or waits for it.
@@ -143,6 +149,8 @@ impl AppState {
             grammars: HashMap::new(),
             leaving: None,
             given_up: HashSet::new(),
+            given_up_terminals: HashSet::new(),
+            next_terminal: 0,
             is_travelling: false,
             kept_layout: layout,
             saving_layout: None,

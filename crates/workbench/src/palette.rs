@@ -20,6 +20,10 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::*;
+use terminal_view::{
+    CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, SplitTerminalDown,
+    SplitTerminalRight,
+};
 
 use crate::actions::*;
 use crate::changes::{self, path_of};
@@ -247,7 +251,7 @@ impl Palette {
     }
 
     fn commands(&mut self, state: &AppState, words: &Words) {
-        let commands: [(&'static str, IconName, Box<dyn Action>); 29] = [
+        let commands: [(&'static str, IconName, Box<dyn Action>); 34] = [
             ("New Thread", IconName::Plus, Box::new(NewThread)),
             ("New Project", IconName::Layers, Box::new(NewProject)),
             (
@@ -255,6 +259,27 @@ impl Palette {
                 IconName::SquareTerminal,
                 Box::new(NewTerminal),
             ),
+            (
+                "Split Terminal Right",
+                IconName::SquareSplitHorizontal,
+                Box::new(SplitTerminalRight),
+            ),
+            (
+                "Split Terminal Down",
+                IconName::SquareSplitVertical,
+                Box::new(SplitTerminalDown),
+            ),
+            (
+                "Next Terminal",
+                IconName::ArrowRight,
+                Box::new(NextTerminal),
+            ),
+            (
+                "Previous Terminal",
+                IconName::ArrowLeft,
+                Box::new(PreviousTerminal),
+            ),
+            ("Close Terminal", IconName::X, Box::new(CloseTerminal)),
             (
                 "Show Overview",
                 IconName::LayoutDashboard,

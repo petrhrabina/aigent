@@ -5,16 +5,18 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crossbeam_channel::Sender;
-use domain::{BackendEvent, EventSender};
+use domain::{BackendEvent, EventSender, TerminalOutput};
 use lsp_types::MessageType;
 use parking_lot::Mutex;
 use rpc::{
     RequestId,
     core::{CoreHandler, CoreNotification, CoreRequest, LogLevel},
     source_control::DiffInfo,
+    terminal::TermId,
 };
 
 use crate::language_server;
+use crate::terminal_output::Terminals;
 
 /// The state of git as the proxy told it last, `None` before the first time.
 pub(crate) type KnownGit = Arc<Mutex<Option<DiffInfo>>>;
@@ -26,6 +28,14 @@ pub(crate) struct Reader {
     git: KnownGit,
     /// Dropped once the state of git is known, which wakes who waits for it.
     telling: Option<Sender<Infallible>>,
+    terminals: Terminals,
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        // Nothing more comes from them, and who reads one is to know.
+        self.terminals.lock().clear();
+    }
 }
 
 impl Reader {
@@ -34,12 +44,21 @@ impl Reader {
         events: EventSender,
         git: KnownGit,
         telling: Sender<Infallible>,
+        terminals: Terminals,
     ) -> Self {
         Self {
             cwd,
             events,
             git,
             telling: Some(telling),
+            terminals,
+        }
+    }
+
+    /// The last that a terminal says.
+    fn terminal_ended(&self, id: TermId, end: TerminalOutput) {
+        if let Some(terminal) = self.terminals.lock().remove(&id) {
+            terminal.tell(end);
         }
     }
 }
@@ -98,6 +117,29 @@ impl CoreHandler for Reader {
                 });
             }
 
+            CoreNotification::UpdateTerminal { term_id, content } => {
+                if let Some(terminal) = self.terminals.lock().get(&term_id) {
+                    terminal.tell(TerminalOutput::Bytes(content));
+                }
+            }
+            CoreNotification::TerminalProcessId {
+                term_id,
+                process_id,
+            } => {
+                let terminals = self.terminals.lock();
+                if let (Some(terminal), Some(pid)) =
+                    (terminals.get(&term_id), process_id)
+                {
+                    terminal.started(pid);
+                }
+            }
+            CoreNotification::TerminalProcessStopped { term_id, exit_code } => {
+                self.terminal_ended(term_id, TerminalOutput::Ended(exit_code));
+            }
+            CoreNotification::TerminalLaunchFailed { term_id, error } => {
+                self.terminal_ended(term_id, TerminalOutput::Failed(error));
+            }
+
             // Nothing in the window reads these yet, each comes with its phase of docs/plan.md.
             // They are named so that a new one has to be thought of.
             CoreNotification::CompletionResponse { .. }
@@ -110,10 +152,6 @@ impl CoreHandler for Reader {
             | CoreNotification::VoltInstalled { .. }
             | CoreNotification::VoltInstalling { .. }
             | CoreNotification::VoltRemoved { .. }
-            | CoreNotification::UpdateTerminal { .. }
-            | CoreNotification::TerminalLaunchFailed { .. }
-            | CoreNotification::TerminalProcessId { .. }
-            | CoreNotification::TerminalProcessStopped { .. }
             | CoreNotification::RunInTerminal { .. }
             | CoreNotification::DapStopped { .. }
             | CoreNotification::DapContinued { .. }

@@ -1,11 +1,8 @@
-//! Made-up edits, terminals and diagnostics over the real texts of files.
+//! Made-up edits and diagnostics over the real texts of files.
 
 use std::path::{Path, PathBuf};
 
-use domain::{
-    Change, ChangeKind, CodeDiagnostic, Diagnostic, FileDiagnostics, Severity,
-    Terminal, TerminalColor, TerminalId, TerminalLine, Utf16Position,
-};
+use domain::{CodeDiagnostic, Diagnostic, FileDiagnostics, Severity, Utf16Position};
 
 /// An edit by which the working copy differs from the last commit. The numbers of lines are from
 /// one and are those of the present text of the file.
@@ -104,104 +101,6 @@ pub(crate) fn of_file(
     }
 }
 
-/// The prompt of the shell: the folder and the branch.
-fn prompt(cwd: &Path, branch: &str) -> TerminalLine {
-    let name = cwd.file_name().unwrap_or_default().to_string_lossy();
-    let parent = cwd.parent().map(|it| it.display().to_string());
-    let parent = parent.unwrap_or_default();
-    let parent = match parent.split_once("/code") {
-        Some((_, rest)) => format!("~/code{rest}/"),
-        None => format!("{parent}/"),
-    };
-    TerminalLine::default()
-        .with(TerminalColor::Muted, false, parent)
-        .with(TerminalColor::Plain, true, name)
-        .with(TerminalColor::Magenta, true, format!(" {branch}"))
-}
-
-pub fn new_terminal(
-    id: TerminalId,
-    cwd: &Path,
-    branch: &str,
-    task: Option<&str>,
-) -> Terminal {
-    let mut terminal = Terminal {
-        id,
-        title: task.map_or_else(|| "zsh".to_string(), |task| format!("task {task}")),
-        cwd: cwd.to_path_buf(),
-        lines: vec![prompt(cwd, branch)],
-    };
-    if let Some(task) = task {
-        write(&mut terminal, branch, &format!("task {task}"), &[]);
-    }
-    terminal
-}
-
-/// Writes a command and its made-up output. Nothing is run.
-pub fn write(
-    terminal: &mut Terminal,
-    branch: &str,
-    command: &str,
-    changes: &[Change],
-) {
-    let command = command.trim();
-    let line = TerminalLine::default()
-        .with(TerminalColor::Muted, false, "$ ")
-        .with(TerminalColor::Plain, false, command);
-    terminal.lines.push(line);
-
-    let mut words = command.split_whitespace();
-    let output: Vec<TerminalLine> = match (words.next(), words.next()) {
-        (None, _) => Vec::new(),
-        (Some("clear"), _) => {
-            terminal.lines.clear();
-            Vec::new()
-        }
-        (Some("git"), Some("status")) => git_status(branch, changes),
-        (Some("task"), Some(task)) => vec![
-            TerminalLine::default().with(TerminalColor::Green, false, format!("task: [{task}] …")),
-            TerminalLine::default().with(
-                TerminalColor::Muted,
-                false,
-                "simulated: the mock world runs no processes",
-            ),
-            TerminalLine::default().with(TerminalColor::Green, true, "✓ done in 0.0s"),
-        ],
-        (Some(program), _) => vec![TerminalLine::default().with(
-            TerminalColor::Muted,
-            false,
-            format!("simulated: `{program}` was not run, the mock world runs no processes"),
-        )],
-    };
-    terminal.lines.extend(output);
-    terminal.lines.push(prompt(&terminal.cwd, branch));
-}
-
-fn git_status(branch: &str, changes: &[Change]) -> Vec<TerminalLine> {
-    let mut lines = vec![TerminalLine::plain(format!("On branch {branch}"))];
-    if changes.is_empty() {
-        lines.push(TerminalLine::plain("nothing to commit, working tree clean"));
-        return lines;
-    }
-    for change in changes {
-        let color = match change.is_staged() {
-            true => TerminalColor::Green,
-            false => TerminalColor::Red,
-        };
-        let word = match change.kind {
-            ChangeKind::Modified => "modified:   ",
-            ChangeKind::Added if change.is_staged() => "new file:   ",
-            ChangeKind::Added => "untracked:  ",
-            ChangeKind::Deleted => "deleted:    ",
-            ChangeKind::Renamed => "renamed:    ",
-            ChangeKind::Conflicted => "both modified:   ",
-        };
-        let text = format!("        {word}{}", change.path);
-        lines.push(TerminalLine::default().with(color, false, text));
-    }
-    lines
-}
-
 /// The main folder `cwd` belongs to: the longest one it starts with.
 pub(crate) fn main_folder<'a, T>(
     folders: &'a [(PathBuf, T)],
@@ -227,17 +126,5 @@ mod tests {
         ];
         let before = before("one\ntwo\nthree\nfour\n", &edits);
         assert_eq!(before, "one\n2\ngone\ntoo\nfour\n");
-    }
-
-    #[test]
-    fn written_command_ends_with_a_new_prompt() {
-        let cwd = Path::new("/Users/me/code/ade/aigent");
-        let mut terminal = new_terminal(TerminalId::new("t"), cwd, "main", None);
-        assert_eq!(terminal.lines[0].text(), "~/code/ade/aigent main");
-        write(&mut terminal, "main", "git status", &[]);
-        let texts: Vec<_> = terminal.lines.iter().map(TerminalLine::text).collect();
-        assert_eq!(texts[1], "$ git status");
-        assert!(texts[3].contains("nothing to commit"));
-        assert_eq!(texts.last().unwrap(), "~/code/ade/aigent main");
     }
 }
