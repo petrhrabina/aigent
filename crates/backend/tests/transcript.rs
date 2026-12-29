@@ -137,6 +137,7 @@ fn ids(ids: &[&str]) -> Vec<ItemId> {
 
 fn end(outcome: Outcome) -> ItemContent {
     ItemContent::TurnEnd(TurnEnd {
+        edits: Vec::new(),
         outcome,
         elapsed: None,
         cost_usd: None,
@@ -337,6 +338,7 @@ fn an_interrupted_turn_stops_what_ran() {
     assert_eq!(
         all[4..],
         [ItemContent::TurnEnd(TurnEnd {
+            edits: Vec::new(),
             outcome: Outcome::Stopped,
             elapsed: Some(Duration::from_millis(1500)),
             cost_usd: Some(0.25),
@@ -559,6 +561,95 @@ fn an_end_without_a_reason_closes_the_turn() {
     let reason = ItemContent::Error("The process has ended".to_string());
     assert_eq!(contents(&reader)[2..], [reason, end(Outcome::Failed)]);
     assert_eq!(reader.close(None), []);
+}
+
+/// The result of `Write` with the data that Claude Code adds to it.
+fn written(
+    second: u64,
+    call: &str,
+    parent: Option<&str>,
+    before: Option<&str>,
+    after: &str,
+) -> Message {
+    let result = result_of(second, call, parent, "It has been updated.", false);
+    let mut result = serde_json::to_value(result).unwrap();
+    result["tool_use_result"] = json!({
+        "type": if before.is_some() { "update" } else { "create" },
+        "filePath": format!("/{}", call.split('-').next().unwrap()),
+        "content": after, "originalFile": before, "structuredPatch": [],
+    });
+    message(result)
+}
+
+/// The paths at the end of the turn, with the texts before and after.
+fn edits(reader: &TranscriptReader, end: &str) -> Vec<String> {
+    let ItemContent::TurnEnd(end) = content(reader.items(), end) else {
+        panic!("{end} is no end");
+    };
+    let edits = end.edits.iter().map(|edit| {
+        let texts = edit.texts.as_ref().map(|it| (&*it.before, &*it.after));
+        let lines = edit.lines.map(|it| (it.added, it.removed));
+        format!("{} {texts:?} {lines:?}", edit.path.display())
+    });
+    edits.collect()
+}
+
+#[test]
+fn a_turn_ends_with_the_files_it_has_changed() {
+    let write = |second, id: &str, parent| {
+        let path = format!("/{}", id.split('-').next().unwrap());
+        says(
+            second,
+            id,
+            parent,
+            call(id, "Write", json!({ "file_path": path })),
+        )
+    };
+    let task = json!({ "prompt": "Help", "description": "Help" });
+    let mut reader = TranscriptReader::default();
+    reader.sent("u", "Do it", time(0));
+    read(
+        &mut reader,
+        &[
+            write(1, "a-1", None),
+            written(2, "a-1", None, None, "1\n"),
+            write(3, "b-1", None),
+            written(4, "b-1", None, Some("1\n"), "2\n"),
+            says(5, "agent", None, call("agent", "Agent", task)),
+            // Another program has formatted the file in the meantime.
+            write(6, "a-2", None),
+            written(7, "a-2", None, Some("one\n"), "one\ntwo\n"),
+            // Put back as it was.
+            write(8, "b-2", None),
+            written(9, "b-2", None, Some("2\n"), "1\n"),
+            // Not allowed, and what a command does is not known.
+            write(10, "c-1", None),
+            result_of(11, "c-1", None, "No", true),
+            says(
+                12,
+                "sh",
+                None,
+                call("sh", "Bash", json!({ "command": "x > d" })),
+            ),
+            result_of(13, "sh", None, "", false),
+            result_of(14, "agent", None, "It works in the background", false),
+        ],
+    );
+    let own = r#"/a Some(("", "one\ntwo\n")) Some((2, 0))"#;
+    reader.read(&turn_end(json!({})));
+    assert_eq!(edits(&reader, "u/end"), [own]);
+    assert_eq!(tool(&reader, "c-1").edit, None);
+
+    // The subagent goes on after the end, also when the next turn runs.
+    reader.sent("v", "And then?", time(15));
+    let inside = Some("agent");
+    reader.read(&write(16, "e-1", inside));
+    let changed = reader.read(&written(17, "e-1", inside, Some("1\n"), "2\n"));
+    assert_eq!(changed, ids(&["agent", "u/end"]));
+    let of_agent = r#"/e Some(("1\n", "2\n")) Some((1, 1))"#;
+    assert_eq!(edits(&reader, "u/end"), [own, of_agent]);
+    reader.read(&turn_end(json!({ "uuid": "r2" })));
+    assert_eq!(edits(&reader, "v/end"), [""; 0]);
 }
 
 #[test]

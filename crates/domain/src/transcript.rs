@@ -1,9 +1,10 @@
 //! What was said and done in a conversation, as the items that the window shows one below another.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use crate::ItemId;
+use crate::{ItemId, LineCounts};
 
 /// One thing in a conversation. Whoever changes an item makes a new `Arc` of it, so a reader finds
 /// the changed ones by comparing the pointers.
@@ -49,6 +50,29 @@ pub struct ToolUse {
     pub language: String,
     /// How long it ran, or how long it has been running, as far as it is known.
     pub elapsed: Option<Duration>,
+    /// What it has changed in a file, when it is a tool for that and has done so.
+    pub edit: Option<FileEdit>,
+}
+
+/// How a call of a tool, or a whole turn, has changed one file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileEdit {
+    /// As Claude called it, mostly from the root of the disk.
+    pub path: PathBuf,
+    /// The file was not there before.
+    pub is_new: bool,
+    /// `None` where it is not known.
+    pub lines: Option<LineCounts>,
+    /// `None` where the conversation does not have them, such as those of a large file. Then there is no
+    /// diff to show.
+    pub texts: Option<EditTexts>,
+}
+
+/// The whole text of a file before an edit and after it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EditTexts {
+    pub before: Arc<str>,
+    pub after: Arc<str>,
 }
 
 /// Another Claude that this one has given a task to.
@@ -80,12 +104,15 @@ pub enum ToolState {
 
 /// The end of what Claude did for one message of the user. A stored conversation does not have the
 /// numbers.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TurnEnd {
     pub outcome: Outcome,
     pub elapsed: Option<Duration>,
     /// By the prices of the API.
     pub cost_usd: Option<f64>,
+    /// What the tools for it have changed since the turn began, also those of subagents, each file once.
+    /// The conversation does not say which files a command has changed, so those are not here.
+    pub edits: Vec<FileEdit>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

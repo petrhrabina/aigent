@@ -37,6 +37,7 @@ impl Workbench {
             let icon = match tab.kind {
                 TabKind::File => IconName::File,
                 TabKind::Diff => IconName::FileDiff,
+                TabKind::Edit(_) => IconName::FilePen,
             };
             let icon = Icon::new(icon).xsmall();
             let file = state.file_of(tab).map(|it| it.state.clone());
@@ -51,9 +52,10 @@ impl Workbench {
                 false => icon.into_any_element(),
             };
             let name = format!("{}{}", tab.name(), disk_mark(&file));
-            let spoken = match file.is_unsaved {
-                true => format!("{name}, not saved"),
-                false => name.clone(),
+            let spoken = match (file.is_unsaved, tab.kind) {
+                (true, _) => format!("{name}, not saved"),
+                (_, TabKind::Edit(_)) => format!("{name}, a change by Claude"),
+                _ => name.clone(),
             };
             Tab::new()
                 .label(name)
@@ -127,7 +129,7 @@ impl Workbench {
     ) -> impl IntoElement + use<> {
         let content = match tab.kind {
             TabKind::File => self.file.clone().into_any_element(),
-            TabKind::Diff => self.diff.clone().into_any_element(),
+            TabKind::Diff | TabKind::Edit(_) => self.diff.clone().into_any_element(),
         };
         v_flex()
             .size_full()
@@ -142,7 +144,8 @@ impl Workbench {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
-        let parts: Vec<_> = path_of(tab).split('/').collect();
+        let parts = path_of(tab).trim_start_matches('/').split('/');
+        let parts: Vec<_> = parts.collect();
         let last = parts.len() - 1;
         let path = parts.into_iter().enumerate().map(|(ix, part)| {
             h_flex()
@@ -208,12 +211,19 @@ impl Workbench {
             .border_b_1()
             .border_color(theme.border)
             .child(h_flex().min_w_0().gap_1().overflow_hidden().children(path))
-            .when(tab.kind == TabKind::Diff, |this| {
+            .when(tab.kind.is_diff(), |this| {
                 this.child(
                     h_flex()
                         .flex_shrink_0()
                         .gap_0p5()
-                        .child(message("vs. HEAD", cx))
+                        .children(self.ways_from_edit(cx))
+                        .child(message(
+                            match tab.kind {
+                                TabKind::Edit(_) => "by Claude",
+                                _ => "vs. HEAD",
+                            },
+                            cx,
+                        ))
                         .child(steps)
                         .child(choice("diff-split", "Split", DiffMode::Split))
                         .child(choice("diff-unified", "Unified", DiffMode::Unified)),
@@ -231,6 +241,42 @@ impl Workbench {
                         }),
                 )
             })
+    }
+}
+
+impl Workbench {
+    /// From an edit of Claude to its file as it is now. One that is gone has none of them.
+    fn ways_from_edit(&self, cx: &Context<Self>) -> Vec<Button> {
+        let state = self.state.read(cx);
+        let Some(path) = state.file_of_edit().map(str::to_string) else {
+            return Vec::new();
+        };
+        let opening = self.state.clone();
+        let file = Button::new("open-edited-file")
+            .ghost()
+            .xsmall()
+            .icon(IconName::File)
+            .tooltip("Open the file as it is now")
+            .on_click(move |_, _, cx| {
+                let path = path.clone();
+                opening.update(cx, |state, cx| {
+                    state.open_file_of_diff(path, None, cx);
+                });
+            });
+        let comparing = self.state.clone();
+        let diff = state.is_edited_file_changed().then(|| {
+            Button::new("diff-of-edited-file")
+                .ghost()
+                .xsmall()
+                .icon(IconName::FileDiff)
+                .tooltip(
+                    "Show all that is changed in the file since the last commit",
+                )
+                .on_click(move |_, _, cx| {
+                    comparing.update(cx, |state, cx| state.open_diff_of_edit(cx));
+                })
+        });
+        [file].into_iter().chain(diff).collect()
     }
 }
 

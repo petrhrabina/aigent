@@ -26,7 +26,6 @@ use domain::{
     ThreadDetail, ThreadId, ThreadStatus, WorkspaceId, begins_anew, checked_name,
 };
 use futures::executor::block_on_stream;
-use futures::future::try_join_all;
 use parking_lot::Mutex;
 use serde_json::json;
 use store::{Store, ThreadMeta};
@@ -653,11 +652,8 @@ impl Shared {
             let (conversations, id) = (claude.conversations(None), id.clone());
             async move {
                 let messages = conversations.messages(&id, Page::default()).await?;
-                let agents = conversations.subagents(&id).await?;
-                let agents = agents.iter().map(|agent| {
-                    conversations.subagent_messages(&id, agent, Page::default())
-                });
-                Ok((messages, try_join_all(agents).await?))
+                let agents = conversations.all_subagent_messages(&id).await?;
+                Ok((messages, agents))
             }
         });
         let (messages, agents) = read.map_err(|it| {

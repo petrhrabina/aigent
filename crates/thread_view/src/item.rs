@@ -5,21 +5,29 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use app_state::AppState;
-use domain::{Item, ItemContent, Subagent, ToolState, ToolUse, TurnEnd};
+use domain::{FileEdit, Item, ItemContent, Subagent, ToolState, ToolUse, TurnEnd};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{
-    ActiveTheme, Icon, IconName, Sizable, alert::Alert, h_flex, spinner::Spinner,
+    ActiveTheme, Icon, IconName, Sizable,
+    alert::Alert,
+    button::{Button, ButtonVariants},
+    h_flex,
+    spinner::Spinner,
+    tooltip::Tooltip,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use ui::{dollars, message, seconds};
+use ui::{dollars, line_counts, message, seconds};
 
 use crate::markdown::markdown;
 use crate::output::{OnToggle, Output, Part};
 
 /// After this long a running tool shows how long it has been running.
 const LONG: Duration = Duration::from_secs(10);
+
+/// So many files of a turn are in sight before the user wants all of them.
+const FILES: usize = 5;
 
 /// What a tool is called with fits on its row up to this length.
 const SHORT: usize = 40;
@@ -179,13 +187,33 @@ impl ItemView {
             "Bash" => Icon::new(IconName::SquareTerminal),
             "Grep" | "Glob" | "WebSearch" => Icon::new(IconName::Search),
             "Read" => Icon::new(assets::IconName::FileText),
-            "Edit" | "Write" | "NotebookEdit" => Icon::new(assets::IconName::Pencil),
+            "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => {
+                Icon::new(assets::IconName::Pencil)
+            }
             "WebFetch" => Icon::new(assets::IconName::Globe),
             _ => Icon::new(assets::IconName::Wrench),
         };
         let folder = format!("{}/", self.cwd.display());
         let subject = tool.subject.lines().next().unwrap_or_default();
         let subject = subject.strip_prefix(&folder).unwrap_or(subject);
+        // What an edit was called with and what it says are both in its diff.
+        let edit = tool.edit.as_ref();
+        if let Some(edit) = edit.filter(|it| it.texts.is_some()) {
+            let head = self
+                .file_row(self.id("tool"), edit, cx)
+                .tooltip(does("Show what this call has changed"))
+                .child(icon.small().text_color(cx.theme().muted_foreground))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_sm()
+                        .child(tool_name(&tool.name).to_string()),
+                )
+                .child(self.path(subject, cx))
+                .children(edit.lines.map(|lines| line_counts(lines, cx)))
+                .test_support();
+            return framed(cx).child(head).into_any_element();
+        }
         let head = self.call(
             self.head("tool", cx),
             icon,
@@ -230,6 +258,127 @@ impl ItemView {
             self.body(cx).children(input).child(output).test_support()
         });
         framed(cx).child(head).children(body).into_any_element()
+    }
+
+    /// A row that opens the diff of the edit.
+    fn file_row(
+        &self,
+        id: SharedString,
+        edit: &FileEdit,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let edit = edit.clone();
+        h_flex()
+            .id(id)
+            .w_full()
+            .h_8()
+            .gap_2()
+            .px_3()
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let (app, cwd) = (this.app.clone(), this.cwd.clone());
+                app.update(cx, |state, cx| state.open_edit(&cwd, &edit, cx));
+            }))
+    }
+
+    /// The end of a turn: the files that it has changed, and its numbers.
+    fn turn_end(&self, end: &TurnEnd, cx: &Context<Self>) -> AnyElement {
+        let numbers = numbers(end);
+        let numbers =
+            (!numbers.is_empty()).then(|| div().px_3().child(message(numbers, cx)));
+        v_flex()
+            .id(self.id("end"))
+            .test_support()
+            .w_full()
+            .gap_2()
+            .when(!end.edits.is_empty(), |this| {
+                this.child(self.edits(&end.edits, cx))
+            })
+            .children(numbers)
+            .into_any_element()
+    }
+
+    fn edits(&self, edits: &[FileEdit], cx: &Context<Self>) -> Div {
+        let title = match edits.len() {
+            1 => "1 file changed".to_string(),
+            count => format!("{count} files changed"),
+        };
+        let count = match self.is_open {
+            true => edits.len(),
+            false => edits.len().min(FILES),
+        };
+        let rows = edits.iter().take(count).enumerate().map(|(ix, edit)| {
+            let id = SharedString::from(format!("edit-{}-{ix}", self.item.id));
+            let path = edit.path.strip_prefix(&self.cwd).unwrap_or(&edit.path);
+            let row = match edit.texts {
+                Some(_) => self
+                    .file_row(id, edit, cx)
+                    .tooltip(does("Show what this turn has changed in the file"))
+                    .hover(|this| this.bg(cx.theme().accent)),
+                None => h_flex().id(id).w_full().h_8().gap_2().px_3().tooltip(does(
+                    "There is no diff, the conversation does not have the text of the file",
+                )),
+            };
+            row.border_t_1()
+                .border_color(cx.theme().border)
+                .child(self.path(&path.to_string_lossy(), cx))
+                .when(edit.is_new, |this| this.child(message("new", cx)))
+                .when(edit.texts.is_none(), |this| {
+                    this.child(message("no diff", cx))
+                })
+                .children(edit.lines.map(|lines| line_counts(lines, cx)))
+                .test_support()
+        });
+        let label = match self.is_open {
+            true => "Show fewer".to_string(),
+            false => format!("Show all {} files", edits.len()),
+        };
+        let all = (edits.len() > FILES).then(|| {
+            div()
+                .px_2()
+                .py_1()
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .child(
+                    Button::new(self.id("all-edits"))
+                        .ghost()
+                        .xsmall()
+                        .label(label)
+                        .tooltip(
+                            "Show all the changed files, or only the first ones",
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.toggle("edits", cx);
+                        })),
+                )
+        });
+        framed(cx)
+            .child(
+                div()
+                    .id(self.id("edits"))
+                    .px_3()
+                    .py_1()
+                    .text_sm()
+                    .tooltip(does(
+                        "What Claude has changed by its tools for files. It is not known what \
+                         commands have changed.",
+                    ))
+                    .child(title),
+            )
+            .children(rows)
+            .children(all)
+    }
+
+    /// The name of a file or another subject of a tool, over all the space that is left.
+    fn path(&self, text: &str, cx: &App) -> Div {
+        div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_xs()
+            .font_family(cx.theme().mono_font_family.clone())
+            .text_color(cx.theme().muted_foreground)
+            .child(text.to_string())
     }
 
     /// The row of a subagent, a click shows what it said and did.
@@ -284,16 +433,7 @@ impl ItemView {
         let long = elapsed.filter(|elapsed| is_running && *elapsed >= LONG);
         head.child(icon.small().text_color(theme.muted_foreground))
             .child(div().flex_shrink_0().text_sm().child(name.to_string()))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .font_family(theme.mono_font_family.clone())
-                    .text_color(theme.muted_foreground)
-                    .child(subject.to_string()),
-            )
+            .child(self.path(subject, cx))
             .children(long.map(|elapsed| message(seconds(elapsed), cx)))
             .when(is_running, |this| this.child(Spinner::new().xsmall()))
             .map(|this| match state {
@@ -349,12 +489,7 @@ impl Render for ItemView {
             ItemContent::Thinking(text) => self.thinking(text, cx),
             ItemContent::Tool(tool) => self.tool(tool, cx),
             ItemContent::Subagent(agent) => self.subagent(agent, cx),
-            ItemContent::TurnEnd(end) => div()
-                .id(self.id("end"))
-                .test_support()
-                .px_3()
-                .child(message(numbers(end), cx))
-                .into_any_element(),
+            ItemContent::TurnEnd(end) => self.turn_end(end, cx),
             ItemContent::Error(text) => Alert::error(self.id("error"), text.clone())
                 .title("The thread failed")
                 .into_any_element(),
@@ -364,6 +499,11 @@ impl Render for ItemView {
                 .into_any_element(),
         }
     }
+}
+
+/// The tooltip that says what a click does.
+fn does(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    move |window, cx| Tooltip::new(text).build(window, cx)
 }
 
 fn framed(cx: &App) -> Div {

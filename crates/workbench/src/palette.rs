@@ -210,6 +210,9 @@ impl Palette {
                     TabKind::Diff => {
                         (IconName::FileDiff, format!("{}  ·  diff", path_of(tab)))
                     }
+                    TabKind::Edit(_) => {
+                        (IconName::FilePen, format!("{}  ·  by Claude", tab.path))
+                    }
                 };
                 item(label, Icon::new(icon), move |state, cx| {
                     state.select_tab(ix, cx);

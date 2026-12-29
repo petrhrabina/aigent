@@ -53,7 +53,7 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState) -> Option<bool> 
     let has_changes = state.active_file().is_some_and(|it| it.state.has_changes);
     if is(&NextChange) || is(&PreviousChange) {
         let tab = state.active_tab();
-        let is_diff = tab.is_some_and(|tab| tab.kind == TabKind::Diff);
+        let is_diff = tab.is_some_and(|tab| tab.kind.is_diff());
         return Some(is_diff || has_changes);
     }
     if is(&ShowFileChanges) {
@@ -112,7 +112,7 @@ impl Workbench {
     ) {
         let kind = self.state.read(cx).active_tab().map(|tab| tab.kind);
         match kind {
-            Some(TabKind::Diff) => self
+            Some(TabKind::Diff | TabKind::Edit(_)) => self
                 .diff
                 .update(cx, |diff, cx| diff.go_to_change(is_next, cx)),
             Some(TabKind::File) => self.file.update(cx, |file, cx| {

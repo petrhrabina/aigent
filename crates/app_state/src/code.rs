@@ -54,6 +54,7 @@ impl AppState {
         self.data.tabs.clear();
         self.data.files.clear();
         self.data.diffs.clear();
+        self.data.edits.clear();
         self.data.tab = None;
     }
 
@@ -183,6 +184,9 @@ impl AppState {
         self.data.tabs.remove(index);
         self.data.files.remove(tab);
         self.data.diffs.remove(tab);
+        if let TabKind::Edit(number) = tab.kind {
+            self.data.edits.remove(&number);
+        }
         let Some(selected) = self.data.tab else {
             // The tab of the page is selected, and it stays so.
             self.changed(cx);

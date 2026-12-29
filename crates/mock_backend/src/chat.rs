@@ -6,9 +6,10 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use domain::{
-    BackendError, ChatOption, ChatOptions, ClaudeState, ContextUse, Decision, Grant,
-    Item, ItemContent, ItemId, Mode, Model, Outcome, Permission, Queue, Queued,
-    Request, RequestKind, Result, ThreadStatus, ToolState, ToolUse, begins_anew,
+    BackendError, ChatOption, ChatOptions, ClaudeState, ContextUse, Decision,
+    FileEdit, Grant, Item, ItemContent, ItemId, Mode, Model, Outcome, Permission,
+    Queue, Queued, Request, RequestKind, Result, ThreadStatus, ToolState, ToolUse,
+    begins_anew,
 };
 
 use crate::conversation::{self, Step};
@@ -143,8 +144,21 @@ impl Chat {
     fn end(&mut self, outcome: Outcome, now: Duration, clock: Clock) {
         if let Some(turn) = self.turn.take() {
             let elapsed = now.saturating_sub(turn.started);
-            self.add(conversation::end(outcome, elapsed), clock.time(now));
+            let end = conversation::end(outcome, elapsed, self.edits());
+            self.add(end, clock.time(now));
         }
+    }
+
+    /// What the last turn has changed. A made-up answer changes a file at most once.
+    fn edits(&self) -> Vec<FileEdit> {
+        let turn = self.done.iter().rev();
+        let turn =
+            turn.take_while(|it| !matches!(it.content, ItemContent::TurnEnd(_)));
+        let edits = turn.filter_map(|item| match &item.content {
+            ItemContent::Tool(tool) => tool.edit.clone(),
+            _ => None,
+        });
+        edits.collect()
     }
 
     /// Any items in place of those of the simulation.
@@ -307,6 +321,7 @@ impl Chat {
         }
         turn.steps = conversation::after_rejection().into();
         tool.elapsed = None;
+        tool.edit = None;
         tool.output = Some("Rejected by the user".into());
         tool.state = ToolState::Failed;
         self.add(ItemContent::Tool(tool), clock.time(clock.now));
@@ -377,6 +392,7 @@ impl Chat {
             Step::Tool(tool) => Some(ItemContent::Tool(ToolUse {
                 state: ToolState::Running,
                 output: None,
+                edit: None,
                 // Whole seconds, or the item would change at each read.
                 elapsed: match turn.asks(self.options.mode) {
                     Some(_) => None,
@@ -420,6 +436,7 @@ impl Chat {
                         tool: tool.name.clone(),
                         purpose: Some("Check that the chat still works".into()),
                         input: tool.input.clone(),
+                        patch: None,
                         cwd: cwd.to_path_buf(),
                         warnings: Vec::new(),
                         grants: vec![Grant {

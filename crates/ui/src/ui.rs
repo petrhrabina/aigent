@@ -13,6 +13,6 @@ pub use format::{
     agent_color, ago, branch_name, dollars, seconds, short_number, tokens,
     tool_color, verdict,
 };
-pub use status::{row, run_status, section, thread_icon};
+pub use status::{line_counts, row, run_status, section, thread_icon};
 pub use theme::apply_theme;
 pub use tools::{code, tool_dot, tool_item};

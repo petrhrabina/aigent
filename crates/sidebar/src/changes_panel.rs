@@ -2,7 +2,7 @@
 //! are the index of git itself, so what was staged in a terminal is checked too.
 
 use app_state::{AppState, Loadable, Slot};
-use domain::{Change, ChangeKind, GitStatus, LineCounts, Operation, Staged};
+use domain::{Change, ChangeKind, GitStatus, Operation, Staged};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
@@ -16,7 +16,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use ui::{branch_name, failed, loading, message};
+use ui::{branch_name, failed, line_counts, loading, message};
 
 /// The height of a changed file in the list.
 const ROW: Pixels = px(28.);
@@ -191,20 +191,7 @@ impl ChangesPanel {
                             }),
                     ),
             )
-            .children(change.lines.map(|LineCounts { added, removed }| {
-                h_flex()
-                    .flex_shrink_0()
-                    .gap_1()
-                    .text_xs()
-                    .when(added > 0, |this| {
-                        let added = format!("+{added}");
-                        this.child(div().text_color(theme.success).child(added))
-                    })
-                    .when(removed > 0, |this| {
-                        let removed = format!("−{removed}");
-                        this.child(div().text_color(theme.danger).child(removed))
-                    })
-            }))
+            .children(change.lines.map(|lines| line_counts(lines, cx)))
             .child(
                 div()
                     .w_3()

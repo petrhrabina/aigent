@@ -3,10 +3,15 @@
 //! cannot end at something else.
 
 use app_state::AppState;
-use domain::{Decision, Permission, Question, Request, RequestKind, ThreadId};
+use domain::{
+    Decision, Patch, Permission, Question, Request, RequestKind, ThreadId,
+};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, Sizable, StyledExt,
     button::Button,
+    diff::{
+        Diff, DiffChangeIndicator, DiffFile, DiffHunkSeparator, DiffMode, DiffState,
+    },
     h_flex,
     input::{Input, InputEvent, InputState},
     questionnaire::{
@@ -67,7 +72,8 @@ pub(crate) struct RequestView {
 
 /// What a kind of a request needs to be shown.
 enum Body {
-    Permission,
+    /// With the diff of an edit and the number of its rows.
+    Permission(Option<(Entity<DiffState>, usize)>),
     Questions(Entity<QuestionnaireState>),
     /// The parsed plan, when there is one.
     Plan(Option<Entity<TextViewState>>),
@@ -97,7 +103,9 @@ impl RequestView {
         })
         .detach();
         let body = match &request.kind {
-            RequestKind::Permission(_) => Body::Permission,
+            RequestKind::Permission(asked) => {
+                Body::Permission(asked.patch.as_ref().and_then(|it| diff(it, cx)))
+            }
             RequestKind::Questions(questions) => {
                 let form = form(questions, window, cx);
                 cx.observe(&form, |_, _, cx| cx.notify()).detach();
@@ -234,24 +242,54 @@ impl RequestView {
     fn permission(
         &self,
         asked: &Permission,
+        diff: Option<&(Entity<DiffState>, usize)>,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
+        let id = SharedString::from(format!("request-{}", self.request.id));
+        let input = match (diff, &asked.patch) {
+            (Some((diff, rows)), Some(patch)) => {
+                let path = patch.files.first().map(|it| it.path.clone());
+                // The library draws only the rows in sight, so it has to know its height.
+                let height = theme.mono_font_size * 1.6 * (*rows as f32);
+                let diff = Diff::new(diff)
+                    .line_number(true)
+                    .syntax_highlight(true)
+                    .header_visible(false)
+                    .hunk_separator(DiffHunkSeparator::Simple)
+                    .change_indicator(DiffChangeIndicator::Bars)
+                    .size_full();
+                v_flex()
+                    .id(id)
+                    .test_support()
+                    .gap_1()
+                    .text_sm()
+                    .font_family(theme.mono_font_family.clone())
+                    .children(path)
+                    .child(
+                        div()
+                            .id("request-diff")
+                            .test_support()
+                            .w_full()
+                            .h(height.min(HEIGHT))
+                            .child(diff),
+                    )
+            }
+            _ => div()
+                .id(id)
+                .test_support()
+                .max_h(HEIGHT)
+                .overflow_y_scroll()
+                .text_sm()
+                .font_family(theme.mono_font_family.clone())
+                .child(asked.input.clone()),
+        };
         v_flex()
             .gap_1()
             .child(self.title(format!("Allow {}?", asked.tool), cx))
             .children(asked.purpose.clone().map(|it| message(it, cx)))
             // All of it can be read before the answer, however long it is.
-            .child(
-                div()
-                    .id(SharedString::from(format!("request-{}", self.request.id)))
-                    .test_support()
-                    .max_h(HEIGHT)
-                    .overflow_y_scroll()
-                    .text_sm()
-                    .font_family(theme.mono_font_family.clone())
-                    .child(asked.input.clone()),
-            )
+            .child(input)
             .children(asked.warnings.iter().map(|text| {
                 h_flex()
                     .items_start()
@@ -522,8 +560,8 @@ impl Render for RequestView {
                 self.questions(questions, form, cx).into_any_element(),
                 self.question_buttons(form, cx).into_any_element(),
             ),
-            (RequestKind::Permission(asked), _) => (
-                self.permission(asked, cx).into_any_element(),
+            (RequestKind::Permission(asked), Body::Permission(diff)) => (
+                self.permission(asked, diff.as_ref(), cx).into_any_element(),
                 self.yes_or_no(
                     "Allow it this once",
                     !asked.needs_care,
@@ -561,6 +599,34 @@ impl Render for RequestView {
                     .child(buttons),
             )
     }
+}
+
+/// The patch in one column. `None` when the library does not understand it, then the words of Claude are
+/// there.
+fn diff(
+    patch: &Patch,
+    cx: &mut Context<RequestView>,
+) -> Option<(Entity<DiffState>, usize)> {
+    let files = match DiffFile::parse(&patch.text) {
+        Ok(files) => files,
+        Err(error) => {
+            let (line, reason) = (error.line(), error.message().to_string());
+            tracing::error!(
+                line,
+                reason,
+                "the patch of a question cannot be parsed"
+            );
+            return None;
+        }
+    };
+    // From the first hunk on, each has a header, which is a row too.
+    let rows = patch
+        .text
+        .lines()
+        .skip_while(|line| !line.starts_with("@@"));
+    let rows = rows.count();
+    let diff = cx.new(|cx| DiffState::new(files, cx).with_mode(DiffMode::Unified));
+    Some((diff, rows))
 }
 
 /// The form of the kit. The questions and the choices go by their order, their texts can repeat.

@@ -3,7 +3,8 @@
 use std::time::Duration;
 
 use domain::{
-    ItemContent, Mode, Outcome, ThreadStatus, ToolState, ToolUse, TurnEnd,
+    EditTexts, FileEdit, ItemContent, LineCounts, Mode, Outcome, ThreadStatus,
+    ToolState, ToolUse, TurnEnd,
 };
 
 /// One step of an answer.
@@ -99,7 +100,7 @@ pub(crate) fn seeded(
                 "Done. **The cause is in `crates/markdown`**, the tests pass."
                     .into(),
             ));
-            items.push(end(Outcome::Done, Duration::from_secs(80)));
+            items.push(end(Outcome::Done, Duration::from_secs(80), Vec::new()));
         }
         // A command long enough to open the working thread at leisure and stop it.
         ThreadStatus::Working => rest.extend([
@@ -120,18 +121,23 @@ pub(crate) fn seeded(
         }
         ThreadStatus::Failed => {
             items.push(ItemContent::Error(OVERLOADED.into()));
-            items.push(end(Outcome::Failed, Duration::from_secs(20)));
+            items.push(end(Outcome::Failed, Duration::from_secs(20), Vec::new()));
         }
     }
     (items, rest)
 }
 
 /// The end of a turn. Its price grows with its time.
-pub(crate) fn end(outcome: Outcome, elapsed: Duration) -> ItemContent {
+pub(crate) fn end(
+    outcome: Outcome,
+    elapsed: Duration,
+    edits: Vec<FileEdit>,
+) -> ItemContent {
     ItemContent::TurnEnd(TurnEnd {
         outcome,
         elapsed: Some(elapsed),
         cost_usd: Some(elapsed.as_secs_f64() * 0.004),
+        edits,
     })
 }
 
@@ -150,8 +156,23 @@ pub(crate) fn tool(
         output: Some(output.into()),
         language: language.into(),
         elapsed: Some(Duration::from_millis(millis)),
+        edit: None,
     }
 }
+
+const BEFORE: &str = "fn code_block(block: &Block) -> impl View {
+    // TODO: draw mermaid
+    code(&block.text, &block.language)
+}
+";
+
+const AFTER: &str = "fn code_block(block: &Block) -> impl View {
+    if block.language == \"mermaid\" && block.is_closed {
+        return diagram(mermaid::render(&block.text, options)?);
+    }
+    code(&block.text, &block.language)
+}
+";
 
 fn grep() -> ToolUse {
     tool(
@@ -174,13 +195,22 @@ fn read() -> ToolUse {
 }
 
 fn edit() -> ToolUse {
-    tool(
-        "Edit",
-        "crates/agent_ui/src/message.rs",
-        "diff",
-        "-    // TODO: draw mermaid\n+    if block.language == \"mermaid\" && block.is_closed {\n+        return diagram(mermaid::render(&block.text, options)?);\n+    }",
-        500,
-    )
+    let path = "crates/agent_ui/src/message.rs";
+    ToolUse {
+        edit: Some(FileEdit {
+            path: path.into(),
+            is_new: false,
+            lines: Some(LineCounts {
+                added: 3,
+                removed: 1,
+            }),
+            texts: Some(EditTexts {
+                before: BEFORE.into(),
+                after: AFTER.into(),
+            }),
+        }),
+        ..tool("Edit", path, "text", "The file has been updated.", 500)
+    }
 }
 
 fn test() -> ToolUse {

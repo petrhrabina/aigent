@@ -75,6 +75,7 @@ impl Workbench {
                     .right(line_ending(&file, &self.state))
                     .right(language_of(&file, &self.state)),
                 (_, Some(TabKind::Diff)) => bar.right("Diff vs. HEAD"),
+                (_, Some(TabKind::Edit(_))) => bar.right("Change by Claude"),
                 // A page has neither a cursor nor a language.
                 _ => bar,
             })

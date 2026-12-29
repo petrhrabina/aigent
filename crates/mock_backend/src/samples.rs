@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use domain::{
-    Item, ItemContent, ItemId, Outcome, Subagent, ToolState, ToolUse, TurnEnd,
+    EditTexts, FileEdit, Item, ItemContent, ItemId, LineCounts, Outcome, Subagent,
+    ToolState, ToolUse, TurnEnd,
 };
 
 use crate::conversation::{end, tool};
@@ -154,7 +155,10 @@ pub fn every_item() -> Vec<Arc<Item>> {
             )),
         ),
         ("answer-rich", answer(RICH)),
-        ("end", end(Outcome::Done, Duration::from_secs(95))),
+        (
+            "end",
+            end(Outcome::Done, Duration::from_secs(95), Vec::new()),
+        ),
         ("user-second", ItemContent::User("Draw it".into())),
         ("answer-diagrams", answer(DIAGRAMS)),
         // As it is in a stored conversation.
@@ -164,18 +168,79 @@ pub fn every_item() -> Vec<Arc<Item>> {
                 outcome: Outcome::Done,
                 elapsed: None,
                 cost_usd: None,
+                edits: Vec::new(),
             }),
         ),
         ("user-third", ItemContent::User("Run it again".into())),
         ("tool-stopped", ItemContent::Tool(stopped)),
         ("stopped", ItemContent::Stopped),
-        ("end-third", end(Outcome::Stopped, Duration::from_secs(4))),
+        (
+            "end-third",
+            end(Outcome::Stopped, Duration::from_secs(4), Vec::new()),
+        ),
         ("user-fourth", ItemContent::User("Go on".into())),
         (
             "error",
             ItemContent::Error("API Error 529: the service is overloaded.".into()),
         ),
-        ("end-fourth", end(Outcome::Failed, Duration::from_secs(2))),
+        (
+            "end-fourth",
+            end(Outcome::Failed, Duration::from_secs(2), Vec::new()),
+        ),
+    ];
+    items(contents.map(|(id, content)| (id.to_string(), content)))
+}
+
+/// A turn that has changed seven files. One of them was too large for the conversation to have its text.
+pub fn edited_turn() -> Vec<Arc<Item>> {
+    let path = |name: &str| format!("crates/total/src/{name}.rs");
+    let edit = |name: &str, before: &str, after: &str, lines: (usize, usize)| {
+        let (added, removed) = lines;
+        FileEdit {
+            path: path(name).into(),
+            is_new: before.is_empty(),
+            lines: Some(LineCounts { added, removed }),
+            texts: Some(EditTexts {
+                before: before.into(),
+                after: after.into(),
+            }),
+        }
+    };
+    let mut edits = vec![
+        edit(
+            "total",
+            "fn total(items: &[u64]) -> u64 {\n    items[1..].iter().sum()\n}\n",
+            "fn total(items: &[u64]) -> u64 {\n    items.iter().sum()\n}\n",
+            (1, 1),
+        ),
+        edit("tests", "", "#[test]\nfn all_items_count() {}\n", (2, 0)),
+        FileEdit {
+            path: path("generated").into(),
+            is_new: false,
+            lines: None,
+            texts: None,
+        },
+    ];
+    edits.extend(
+        (1..=4)
+            .map(|ix| edit(&format!("part_{ix}"), "old\n", "new\nnewer\n", (2, 1))),
+    );
+    let call = |edit: &FileEdit| {
+        ItemContent::Tool(ToolUse {
+            edit: Some(edit.clone()),
+            ..tool("Edit", &edit.path.to_string_lossy(), "text", "Updated.", 40)
+        })
+    };
+    let elapsed = Duration::from_secs(42);
+    let contents = [
+        ("user", ItemContent::User("Fix the total".into())),
+        ("edit-total", call(&edits[0])),
+        ("edit-tests", call(&edits[1])),
+        (
+            "answer",
+            answer("The first item was left out, now it counts."),
+        ),
+        ("end", end(Outcome::Done, elapsed, edits)),
     ];
     items(contents.map(|(id, content)| (id.to_string(), content)))
 }
@@ -193,7 +258,7 @@ pub fn long_conversation(count: usize) -> Vec<Arc<Item>> {
                 answer(&format!("Part {ix} is **done**, I go on with `file_{ix}`."))
             }
             8 => answer(&long_answer(ix)),
-            9 => end(Outcome::Done, Duration::from_secs(ix as u64)),
+            9 => end(Outcome::Done, Duration::from_secs(ix as u64), Vec::new()),
             _ => ItemContent::Tool(tool(
                 "Bash",
                 &format!("cargo test -p crate_{ix}"),

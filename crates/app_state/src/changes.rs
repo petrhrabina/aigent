@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use domain::{Backend, BackendError, Change, Patch, Result};
+use domain::{Backend, BackendError, Change, FileEdit, Patch, Result};
 use gpui_kit::{AppContext, Context};
 use language::Language;
 
@@ -39,6 +39,43 @@ impl AppState {
         }
     }
 
+    /// The diff of what Claude has changed in a file. `cwd` is the folder of the thread.
+    pub fn open_edit(
+        &mut self,
+        cwd: &Path,
+        edit: &FileEdit,
+        cx: &mut Context<Self>,
+    ) {
+        self.note("open edit", edit.path.display());
+        let (cwd, path) = self.data.place_of_file(cwd, &edit.path);
+        let known = self.data.tabs.iter().find(|tab| match tab.kind {
+            TabKind::Edit(number) => {
+                tab.cwd == cwd
+                    && tab.path == path
+                    && self.data.edits.get(&number) == Some(edit)
+            }
+            _ => false,
+        });
+        let tab = known.cloned().unwrap_or_else(|| {
+            let last = self.data.edits.keys().max();
+            let number = last.map_or(0, |last| last + 1);
+            self.data.edits.insert(number, edit.clone());
+            let kind = TabKind::Edit(number);
+            EditorTab { cwd, path, kind }
+        });
+        self.show_file(tab, None, cx);
+    }
+
+    /// From an edit of Claude to all that its file has against the last commit.
+    pub fn open_diff_of_edit(&mut self, cx: &mut Context<Self>) {
+        if !self.data.is_edited_file_changed() {
+            return;
+        }
+        if let Some(path) = self.data.file_of_edit().map(str::to_string) {
+            self.open_diff(path, cx);
+        }
+    }
+
     /// Opens a file of the diff in the selected tab, which can be of another folder than the tools
     /// work over. `line` counts from one.
     pub fn open_file_of_diff(
@@ -60,7 +97,12 @@ impl AppState {
     /// time there still is an end of one.
     pub(crate) fn load_diff(&mut self, tab: EditorTab, cx: &mut Context<Self>) {
         const OPERATION: &str = "diff";
-        if !self.offers(domain::Feature::Changes) {
+        // An edit of Claude is in the conversation, git is not asked.
+        let edit = match tab.kind {
+            TabKind::Edit(number) => self.data.edits.get(&number).cloned(),
+            _ => None,
+        };
+        if edit.is_none() && !self.offers(domain::Feature::Changes) {
             let error = BackendError::not_offered(OPERATION);
             self.data.diffs.insert(tab, Loadable::Failed(error));
             return self.changed(cx);
@@ -88,8 +130,12 @@ impl AppState {
             let params = format!("{} {path}", cwd.display());
             let loading = cx.background_spawn(async move {
                 let path = (path != EditorTab::ALL).then_some(path.as_str());
-                observe(backend.as_ref(), OPERATION, &params, true, |it| {
-                    it.diff(&cwd, path)
+                observe(backend.as_ref(), OPERATION, &params, true, |it| match &edit
+                {
+                    Some(edit) => {
+                        it.diff_of_edit(&cwd, path.unwrap_or_default(), edit)
+                    }
+                    None => it.diff(&cwd, path),
                 })
             });
             let loaded = loading.await;
@@ -141,7 +187,7 @@ impl AppState {
             return;
         };
         match tab.kind {
-            TabKind::Diff => self.load_diff(tab, cx),
+            TabKind::Diff | TabKind::Edit(_) => self.load_diff(tab, cx),
             TabKind::File => self.look_at_changes(cx),
         }
     }

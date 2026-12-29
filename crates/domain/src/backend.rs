@@ -9,11 +9,11 @@ use serde_json::Value;
 
 use crate::{
     BackendError, BackendEvent, ChatOption, ContextPage, Decision, Diagnostic,
-    DocumentCopy, DocumentOrigin, DocumentText, ErrorKind, FileEntry, FileMatches,
-    GitStatus, OpenedDocument, Page, PageScope, Patch, Profile, ProfileId, Project,
-    ProjectId, Result, Run, RunId, SearchQuery, TaskInfo, Terminal, TerminalId,
-    Thread, ThreadDetail, ThreadId, Workflow, WorkflowId, Workspace, WorkspaceId,
-    Worktree, WorktreeId,
+    DocumentCopy, DocumentOrigin, DocumentText, ErrorKind, FileEdit, FileEntry,
+    FileMatches, GitStatus, OpenedDocument, Page, PageScope, Patch, Profile,
+    ProfileId, Project, ProjectId, Result, Run, RunId, SearchQuery, TaskInfo,
+    Terminal, TerminalId, Thread, ThreadDetail, ThreadId, Workflow, WorkflowId,
+    Workspace, WorkspaceId, Worktree, WorktreeId,
 };
 
 /// A list and what failed while it was read. So one folder that cannot be read does not hide the
@@ -249,6 +249,11 @@ pub trait Backend: Send + Sync {
     /// document goes before that of the disk. The patch has the whole file around the changes, if it
     /// is not a large one.
     fn diff(&self, cwd: &Path, path: Option<&str>) -> Result<Patch>;
+    /// What Claude has changed by the edit of the file at `path`, from the texts in the conversation, so
+    /// it stays the same after a commit and after later edits. [`Patch::files`] is empty when the file
+    /// is not in the folder now, so that it cannot be opened.
+    fn diff_of_edit(&self, cwd: &Path, path: &str, edit: &FileEdit)
+    -> Result<Patch>;
     /// Puts the files into the index of git as they are on the disk, or takes them back out of it.
     /// A renamed file needs both its paths.
     fn set_staged(

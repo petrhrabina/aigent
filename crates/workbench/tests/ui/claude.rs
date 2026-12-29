@@ -3,9 +3,10 @@
 //! conversations are made up and in a folder of the test, those of the person are not read.
 
 use std::cell::RefCell;
+use std::fs;
 use std::path::PathBuf;
 
-use app_state::{Notice, NoticeLevel};
+use app_state::{Notice, NoticeLevel, TabKind};
 use backend::{ClaudeSettings, LocalBackend};
 use diagnostics::capture_all_threads;
 use domain::{
@@ -17,7 +18,7 @@ use serde_json::json;
 
 use super::*;
 use crate::conversations::{Conversations, Said, uuid};
-use crate::real::{Disk, open_again, open_store};
+use crate::real::{Disk, commit_all, commit_changes, open_again, open_store};
 use crate::stand_in::StandIn;
 
 /// A home, one folder that is a workspace, the stand-in and its conversations.
@@ -863,5 +864,157 @@ async fn clear_opens_a_new_thread(cx: &mut TestAppContext) {
     test.ask("echo there", cx).await;
     test.click(tab_id("thread-tab", &old), cx);
     assert_eq!(test.answers(cx), ["hi"]);
+    test.capture.expect_errors(&[]);
+}
+
+impl Test<LocalBackend> {
+    /// The patch in the selected tab, which is that of an edit by Claude.
+    fn edit(&self, cx: &TestAppContext) -> String {
+        self.read(cx, |state| {
+            let tab = state.active_tab().unwrap();
+            assert!(matches!(tab.kind, TabKind::Edit(_)), "{tab:?}");
+            state.active_diff().unwrap().ready().unwrap().text.clone()
+        })
+    }
+
+    /// The id of the first file that the last turn has changed.
+    fn edited(&self, cx: &TestAppContext) -> gpui_kit::SharedString {
+        let items = self.detail(cx).items;
+        let end = items.last().unwrap();
+        assert!(
+            matches!(&end.content, ItemContent::TurnEnd(end) if end.edits.len() == 1)
+        );
+        format!("edit-{}-0", end.id).into()
+    }
+}
+
+#[gpui_kit::test]
+async fn an_edit_is_asked_about_and_opened_as_a_diff_which_stays(
+    cx: &mut TestAppContext,
+) {
+    let world = World::new();
+    let file = world.cwd.join("a.txt");
+    fs::write(&file, "one\n\ttwo\nthree\n").unwrap();
+    commit_all(&world.cwd);
+    let test = world.open("claude-edit", cx);
+    test.click("new-thread", cx);
+    let edit = |old: &str, new: &str| {
+        let input =
+            json!({ "file_path": file, "old_string": old, "new_string": new });
+        format!("use Edit {input}")
+    };
+
+    // The question has the diff, a yes leads to the edit.
+    test.send(&edit("two", "2"), cx);
+    test.wait_for(cx, |window, _| is_there(window, "request-diff"))
+        .await;
+    test.press("cmd-y", cx);
+    test.wait_for_status(ThreadStatus::Idle, cx).await;
+    test.click(test.edited(cx), cx);
+    let first = test.edit(cx);
+    assert!(first.contains(" one\n-\ttwo\n+\t2\n three\n"), "{first}");
+    test.expect_rest(cx);
+
+    // Git tells of the change, so there is a way to it, and one to the file.
+    test.wait_for(cx, |window, _| is_there(window, "diff-of-edited-file"))
+        .await;
+    test.click("diff-of-edited-file", cx);
+    let kind = |cx: &TestAppContext| {
+        test.read(cx, |state| state.active_tab().unwrap().kind)
+    };
+    assert_eq!(kind(cx), TabKind::Diff);
+    test.click_center_tab(1, cx);
+    test.click("open-edited-file", cx);
+    assert_eq!(kind(cx), TabKind::File);
+
+    // The cursor is in the file now.
+    let tell = |text: &str, cx: &mut TestAppContext| {
+        test.act(cx, |state, cx| {
+            let thread = state.selected_thread.clone().unwrap();
+            state.send_message(thread, text.to_string(), cx).detach();
+        });
+    };
+    // What Claude does next and a commit change nothing in it.
+    tell(&edit("three", "3"), cx);
+    test.wait_for_status(ThreadStatus::Waiting, cx).await;
+    test.click("allow", cx);
+    test.wait_for_status(ThreadStatus::Idle, cx).await;
+    commit_changes(&world.cwd);
+    test.wait_for(cx, |_, state| {
+        state.git.ready().is_some_and(|git| git.changes.is_empty())
+    })
+    .await;
+    test.click_center_tab(1, cx);
+    assert_eq!(test.edit(cx), first);
+    assert_eq!(test.count("diff-of-edited-file", cx), 0);
+
+    // A no leaves nothing to show.
+    tell(&edit("one", "1"), cx);
+    test.wait_for_status(ThreadStatus::Waiting, cx).await;
+    test.click("reject", cx);
+    test.wait_for_status(ThreadStatus::Idle, cx).await;
+    let items = test.detail(cx).items;
+    let ItemContent::TurnEnd(end) = &items.last().unwrap().content else {
+        panic!("{items:?}");
+    };
+    assert_eq!(end.edits, []);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn the_edits_of_a_stored_thread_are_there_after_a_restart(
+    cx: &mut TestAppContext,
+) {
+    let world = World::new();
+    let file = world.cwd.join("a.txt");
+    let agent = json!({ "subagent_type": "Explore", "prompt": "Help", "description": "Help" });
+    let said = [
+        Said::User("Fix it"),
+        Said::Wrote(&file, "one\n", "two\n"),
+        Said::Tool("Agent", agent, "Done"),
+        Said::Claude("It is fixed"),
+    ];
+    world
+        .stored
+        .store(&world.cwd, &uuid(1), &said, Duration::ZERO);
+    let gone = world.cwd.join("gone.txt");
+    let inside = [Said::User("Help"), Said::Wrote(&gone, "1\n", "2\n")];
+    world
+        .stored
+        .store_subagent(&world.cwd, &uuid(1), "a1", &inside);
+
+    let settings = || ClaudeSettings {
+        program: Some("/no/such/program".into()),
+        ..world.settings()
+    };
+    let backend = LocalBackend::new(open_store())
+        .with_claude(settings())
+        .unwrap();
+    let workspace = backend.add_workspace(&world.cwd).unwrap();
+    let main = domain::ProfileId::new("main");
+    let threads = backend.threads(&workspace.id, &main).unwrap();
+    assert_eq!(threads.items.len(), 1);
+    let detail = backend.thread(&ThreadId::new(uuid(1))).unwrap();
+    let ItemContent::TurnEnd(end) = &detail.items.last().unwrap().content else {
+        panic!("{detail:?}");
+    };
+    let paths: Vec<_> = end.edits.iter().map(|it| it.path.clone()).collect();
+    assert_eq!(paths, [file, gone], "Claude did not run");
+    let row = |ix: usize| {
+        let id = format!("edit-{}-{ix}", detail.items.last().unwrap().id);
+        gpui_kit::SharedString::from(id)
+    };
+    drop(backend);
+
+    let test = world.open("claude-stored-edits", cx);
+    test.click(tab_id("thread-tab", &ThreadId::new(uuid(1))), cx);
+    test.click(row(0), cx);
+    assert!(test.edit(cx).contains("-one\n+two\n"));
+    assert_eq!(test.count("open-edited-file", cx), 1);
+    // The diff of a file that is gone is there, the file is not offered.
+    test.click(row(1), cx);
+    assert!(test.edit(cx).contains("-1\n+2\n"));
+    assert_eq!(test.count("open-edited-file", cx), 0);
+    test.expect_rest(cx);
     test.capture.expect_errors(&[]);
 }

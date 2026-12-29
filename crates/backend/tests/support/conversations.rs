@@ -21,6 +21,9 @@ pub enum Said<'a> {
     /// The tool, its input and its output.
     #[allow(dead_code, reason = "the tests of the window do without")]
     Tool(&'a str, Value, &'a str),
+    /// The file that Claude has written, its text before and after.
+    #[allow(dead_code, reason = "only the tests of edits need it")]
+    Wrote(&'a Path, &'a str, &'a str),
 }
 
 impl Conversations {
@@ -75,16 +78,19 @@ fn lines(cwd: &Path, id: &str, said: &[Said], agent: Option<&str>) -> Vec<String
     let beginning: jiff::Timestamp = BEGINNING.parse().unwrap();
     let mut lines = Vec::new();
     let mut parent = Value::Null;
-    let mut add = |kind: &str, message: Value| {
+    let mut add = |kind: &str, message: Value, result: Option<Value>| {
         let number = lines.len();
         // The same ones in every conversation, they are told apart by it.
         let uuid = uuid(number + 1);
         let time = beginning + Duration::from_secs(number as u64);
-        let line = json!({
+        let mut line = json!({
             "type": kind, "uuid": uuid, "parentUuid": parent, "sessionId": id, "cwd": cwd,
             "timestamp": time.to_string(), "isSidechain": agent.is_some(), "agentId": agent,
             "userType": "external", "version": "2.1.358", "gitBranch": "main", "message": message,
         });
+        if let Some(result) = result {
+            line["toolUseResult"] = result;
+        }
         lines.push(line.to_string());
         parent = uuid.into();
     };
@@ -95,25 +101,38 @@ fn lines(cwd: &Path, id: &str, said: &[Said], agent: Option<&str>) -> Vec<String
                 "model": "claude", "content": [block], "usage": {},
             })
         };
+        let call = format!("toolu_{}{number}", agent.unwrap_or_default());
+        let calls = |name: &str, input: &Value| {
+            answer(
+                json!({ "type": "tool_use", "id": call, "name": name, "input": input }),
+            )
+        };
+        let returns = |output: &str| {
+            let result = json!({
+                "type": "tool_result", "tool_use_id": call, "content": output,
+            });
+            json!({ "role": "user", "content": [result] })
+        };
         match said {
             Said::User(text) => {
-                add("user", json!({ "role": "user", "content": text }))
+                add("user", json!({ "role": "user", "content": text }), None);
             }
             Said::Claude(text) => {
-                add("assistant", answer(json!({ "type": "text", "text": text })));
+                let text = answer(json!({ "type": "text", "text": text }));
+                add("assistant", text, None);
             }
             Said::Tool(name, input, output) => {
-                let call = format!("toolu_{number}");
-                add(
-                    "assistant",
-                    answer(json!({
-                        "type": "tool_use", "id": call, "name": name, "input": input,
-                    })),
-                );
+                add("assistant", calls(name, input), None);
+                add("user", returns(output), None);
+            }
+            Said::Wrote(path, before, after) => {
+                let input = json!({ "file_path": path, "content": after });
+                add("assistant", calls("Write", &input), None);
                 let result = json!({
-                    "type": "tool_result", "tool_use_id": call, "content": output,
+                    "type": "update", "filePath": path, "content": after,
+                    "originalFile": before, "structuredPatch": [],
                 });
-                add("user", json!({ "role": "user", "content": [result] }));
+                add("user", returns("It has been updated."), Some(result));
             }
         }
     }
