@@ -74,16 +74,20 @@ impl SidebarPanel {
         search.update(cx, |search, cx| search.focus(window, cx));
     }
 
+    /// Searches in files for a text that is selected elsewhere.
+    pub fn search_for(&self, text: String, window: &mut Window, cx: &mut App) {
+        let search = self.search.clone();
+        search.update(cx, |search, cx| search.search_for(text, window, cx));
+    }
+
     pub fn new(
         state: Entity<AppState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let file_explorer = cx.new(|cx| {
-            let source = Arc::new(FileExplorerSource {
-                backend: state.read(cx).backend(),
-                cwd: None,
-            });
+            let backend = state.read(cx).backend();
+            let source = Arc::new(FileExplorerSource::new(backend, None));
             let is_searchable = state.read(cx).backend().offers(Feature::FileSearch);
             TreePanel::new("Search files", source, window, cx)
                 .searchable(is_searchable)
@@ -134,10 +138,7 @@ impl SidebarPanel {
         let cwd = state.cwd().filter(|_| state.offers(Feature::Files));
         let files_version = state.files_version;
         if self.shown_cwd != cwd {
-            let files = FileExplorerSource {
-                backend: backend.clone(),
-                cwd: cwd.clone(),
-            };
+            let files = FileExplorerSource::new(backend.clone(), cwd.clone());
             self.file_explorer
                 .update(cx, |tree, cx| tree.set_source(Arc::new(files), cx));
             self.shown_cwd = cwd;

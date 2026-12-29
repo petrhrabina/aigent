@@ -1,10 +1,11 @@
 //! Joins the documentation and the files of the backend to the common tree.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use app_state::observe;
-use domain::{Backend, BackendError, FileEntry, Listing, Page, PageScope};
+use domain::{Backend, BackendError, Listing, Page, PageScope};
+use text_util::fuzzy;
 
 use crate::tree_panel::{Node, TreeSource};
 
@@ -42,10 +43,25 @@ impl TreeSource for PageSource {
     }
 }
 
+/// How many files a search gives, the best ones.
+const MOST_FILES: usize = 200;
+
 /// The files of the main folder of the workspace. Without a workspace the tree is empty.
 pub struct FileExplorerSource {
-    pub backend: Arc<dyn Backend>,
-    pub cwd: Option<PathBuf>,
+    backend: Arc<dyn Backend>,
+    cwd: Option<PathBuf>,
+    /// The paths of all files, from the first search until a file comes or goes.
+    paths: Mutex<Option<Arc<Vec<String>>>>,
+}
+
+impl FileExplorerSource {
+    pub fn new(backend: Arc<dyn Backend>, cwd: Option<PathBuf>) -> Self {
+        Self {
+            backend,
+            cwd,
+            paths: Mutex::default(),
+        }
+    }
 }
 
 impl TreeSource for FileExplorerSource {
@@ -70,15 +86,35 @@ impl TreeSource for FileExplorerSource {
         let Some(cwd) = &self.cwd else {
             return Ok(Listing::default());
         };
-        let params = format!("{} {query}", cwd.display());
-        observe(
-            self.backend.as_ref(),
-            "search_files",
-            &params,
-            false,
-            |it| it.search_files(cwd, query),
-        )
-        .map(|files| nodes(files, found_file))
+        // A search does not wait for another one that reads them.
+        let known = || self.paths.lock().unwrap_or_else(PoisonError::into_inner);
+        let paths = known().clone();
+        let (paths, problems) = match paths {
+            Some(paths) => (paths, Vec::new()),
+            None => {
+                let params = cwd.display().to_string();
+                let listing = observe(
+                    self.backend.as_ref(),
+                    "file_paths",
+                    &params,
+                    false,
+                    |it| it.file_paths(cwd),
+                )?;
+                let paths = Arc::new(listing.items);
+                *known() = Some(paths.clone());
+                (paths, listing.problems)
+            }
+        };
+        let texts = paths.iter().map(String::as_str);
+        let best = fuzzy::best(query.trim(), texts, MOST_FILES);
+        Ok(Listing {
+            items: best.into_iter().map(|at| found_file(&paths[at])).collect(),
+            problems,
+        })
+    }
+
+    fn forget(&self) {
+        *self.paths.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 }
 
@@ -98,13 +134,13 @@ fn page_node(page: Page) -> Node {
 }
 
 /// There are often more files of one name, so a result shows the folder too.
-fn found_file(file: FileEntry) -> Node {
-    let title = match file.path.rsplit_once('/') {
-        Some((folder, _)) => format!("{} – {folder}", file.name),
-        None => file.name,
+fn found_file(path: &str) -> Node {
+    let title = match path.rsplit_once('/') {
+        Some((folder, name)) => format!("{name} – {folder}"),
+        None => path.to_string(),
     };
     Node {
-        id: file.path,
+        id: path.to_string(),
         title,
         is_folder: false,
     }

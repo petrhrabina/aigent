@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use domain::{SearchQuery, WorktreeId};
+use domain::WorktreeId;
 use gpui_kit::Context;
 
 use crate::AppState;
@@ -14,6 +14,9 @@ use crate::loading::Slot;
 
 /// How many places the history keeps.
 const HISTORY_LIMIT: usize = 50;
+
+/// How many tabs the palette remembers.
+const RECENT_LIMIT: usize = 50;
 
 impl AppState {
     // The folder the tools work over
@@ -43,12 +46,7 @@ impl AppState {
         for slot in [Slot::Git, Slot::Tasks, Slot::CodeProblems] {
             self.reload(slot, cx);
         }
-        if !self.data.search_query.text.is_empty() {
-            self.reload(Slot::Search, cx);
-        }
-        if !self.data.file_query.is_empty() {
-            self.reload(Slot::FoundFiles, cx);
-        }
+        self.search_elsewhere(cx);
     }
 
     /// The files of another workspace. Nobody is asked here any more, see [`Leaving`].
@@ -69,15 +67,10 @@ impl AppState {
         data.throw_away = None;
         data.tasks = Loadable::Loading;
         data.code_problems = Loadable::Loading;
-        data.search_query = SearchQuery::default();
-        data.search = Loadable::Ready(Vec::new());
-        data.file_query.clear();
-        data.found_files = Loadable::Ready(Vec::new());
         data.back.clear();
         data.forward.clear();
         data.location = Location::default();
-        self.loads.remove(&Slot::Search);
-        self.loads.remove(&Slot::FoundFiles);
+        self.forget_search();
     }
 
     // The tabs of the center
@@ -147,7 +140,13 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.data.tab = Some(index);
+        if let Some(tab) = self.data.tabs.get(index).cloned() {
+            self.data.recent_tabs.retain(|it| *it != tab);
+            self.data.recent_tabs.insert(0, tab);
+            self.data.recent_tabs.truncate(RECENT_LIMIT);
+        }
         self.data.reveal = reveal;
+        self.data.reveal_length = 0;
         self.changed(cx);
         self.reload(Slot::File, cx);
     }
@@ -161,6 +160,7 @@ impl AppState {
     ) {
         self.note("go to line", format!("{line}:{column}"));
         self.data.reveal = Some(Reveal::Place(line, column));
+        self.data.reveal_length = 0;
         self.changed(cx);
     }
 
@@ -168,6 +168,11 @@ impl AppState {
     /// calls this while it draws itself.
     pub fn take_reveal(&mut self) -> Option<Reveal> {
         self.data.reveal.take()
+    }
+
+    /// Returns how many characters it is to select there, and forgets that.
+    pub fn take_reveal_length(&mut self) -> usize {
+        std::mem::take(&mut self.data.reveal_length)
     }
 
     /// Closes the tab. When its text is not saved, the user is asked first.
@@ -220,34 +225,6 @@ impl AppState {
             self.changed(cx);
         } else {
             self.show_tab(next.min(self.data.tabs.len() - 1), None, cx);
-        }
-    }
-
-    // Search
-
-    /// Finds files by a part of the path, for the palette. Without a query it finds nothing.
-    pub fn find_files(&mut self, query: String, cx: &mut Context<Self>) {
-        self.note("find files", &query);
-        self.data.file_query = query;
-        if self.data.file_query.is_empty() {
-            self.loads.remove(&Slot::FoundFiles);
-            self.data.found_files = Loadable::Ready(Vec::new());
-            self.changed(cx);
-        } else {
-            self.reload(Slot::FoundFiles, cx);
-        }
-    }
-
-    pub fn search(&mut self, query: SearchQuery, cx: &mut Context<Self>) {
-        self.note("search", format!("{query:?}"));
-        self.data.search_query = query;
-        if self.data.search_query.text.is_empty() {
-            // Dropping the task ends the search that runs.
-            self.loads.remove(&Slot::Search);
-            self.data.search = Loadable::Ready(Vec::new());
-            self.changed(cx);
-        } else {
-            self.reload(Slot::Search, cx);
         }
     }
 

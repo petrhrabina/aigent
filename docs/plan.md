@@ -831,7 +831,7 @@ Všechny testy prošly při sloučení, `task checks:full` poběží až po fáz
 
 **Kroky**
 
-1. Proxy: čítač zrušení patří dispatcheru, výsledky chodí po dávkách jako události, strop shod
+1. (*hotovo, kroky 1 až 4*) Proxy: čítač zrušení patří dispatcheru, výsledky chodí po dávkách jako události, strop shod
    s příznakem „je toho víc“.
 2. Panel hledání nad událostmi: prodleva 200 ms, velikost písmen, celé slovo, regex.
 3. Paleta bez předpony: soubory kořene (seznam načtený jednou a obnovovaný událostmi
@@ -845,6 +845,19 @@ Všechny testy prošly při sloučení, `task checks:full` poběží až po fáz
 - testy proxy: dávky, strop, zrušení jen vlastního hledání,
 - test okna: výsledek otevře soubor na řádku,
 - hledání v repozitáři Aigentu ukáže první výsledky dřív, než doběhne.
+
+**Stav: hotovo 29. 12. 2026.** Větev `rewrite/search`. Rozhodnutí jsou v [decisions.md](decisions.md).
+Všechny testy prošly při sloučení, `task checks:full` poběží až po fázi 9.
+
+- **Změřeno nad tímto repozitářem:** první výsledek za 3 až 10 ms, všechny do 73 ms. Jméno mezi
+  100 tisíci soubory najde paleta za 7 až 66 ms.
+- **Ověřeno testem:** dávky, strop, zrušení jen vlastního hledání, všechny shody řádku, neuložený
+  text, výsledek otevře a vybere shodu, `soubor:řádek:sloupec`, nový soubor na disku.
+- **Neověřeno:** hledání v Exploreru, spuštěná aplikace.
+- **Omezení:** výsledky se po změně souborů samy neobnoví, hledá se po řádcích.
+
+**Stav: hotovo 29. 12. 2026.** Větev `rewrite/search`. Rozhodnutí a naměřené časy jsou na konci
+`docs/decisions.md`.
 
 ### Fáze 9: LSP
 

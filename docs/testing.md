@@ -59,7 +59,7 @@ Test otevře celé okno v paměti nad vymyšleným světem z `mock_backend`, kli
 - **Rozhovor s libovolnými položkami** dá threadu `MockBackend::give_items`, vzory položek jsou `every_item` a `long_conversation`. Změna se v okně ukáže nejdřív za 30 ms falešného času.
 - **Dialog systému na výběr složky** test zodpoví přes `cx.simulate_path_prompt_response`.
 
-**Vzhled** ukáže `task preview`: nakreslí do `target/preview` 39 stránek nad vymyšleným světem a 12 (`real-*`) nad skutečnou dočasnou složkou, okno neotevře. Obrázky se zatím s ničím neporovnávají, prohlédni si je.
+**Vzhled** ukáže `task preview`: nakreslí do `target/preview` stránky nad vymyšleným světem a další (`real-*`) nad skutečnou dočasnou složkou, okno neotevře. Obrázky se zatím s ničím neporovnávají, prohlédni si je.
 
 **Rychlost** velkých souborů a diffů (`-- diff`) změří `cargo run --release -p workbench --example large [-- část názvu]`: otevření, písmeno, vrácení, posun a hledání. Z jejích čísel jsou meze v `document/src/limits.rs` a `LONG` v `diff_view`.
 
@@ -92,6 +92,7 @@ Nic z toho nestojí peníze a nic nečte ani nemění rozhovory uživatele: `CLA
 - **Kam test patří:** pravidla threadů do `crates/backend/tests/threads.rs`, ovládání Clauda (volby, dotazy, fronta) do `threads/controls.rs`, cesta do okna do `crates/workbench/tests/ui/claude.rs`. `LocalBackend::new` bez `with_claude` threads nenabízí, ostatní testy se tak Clauda netýkají.
 - **Skutečný Claude Code proti vymyšlenému API** je v `crates/backend/tests/claude_code.rs`: soubory rozhovorů, jména, archiv, povolení, pokračování, plán, volby, příkazy a zpráva poslaná hned. Claude Code musí být nainstalovaný, přihlášený ne.
 - **Rychlost** seznamu stovek rozhovorů a rozhovoru o desítkách MB změří `cargo run --profile fastdev -p backend --example threads`.
+- **Rychlost** hledání (seznam souborů, první výsledek, konec, sto tisíc jmen) změří `cargo run --profile fastdev -p backend --example search [-- složka]`.
 
 ### Stránky
 

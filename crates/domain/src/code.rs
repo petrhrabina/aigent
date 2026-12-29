@@ -1,6 +1,7 @@
 //! The work with code in one folder: search, tasks and diagnostics.
 
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// What is searched for in the contents of files.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -8,58 +9,71 @@ pub struct SearchQuery {
     pub text: String,
     pub is_case_sensitive: bool,
     pub is_whole_word: bool,
+    /// The text is a regular expression.
+    pub is_regex: bool,
+}
+
+/// The number of one search. A later search has a greater one, in the whole application.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SearchId(u64);
+
+impl SearchId {
+    #[allow(clippy::new_without_default, reason = "each one is another")]
+    pub fn new() -> Self {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        Self(LAST.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+
+    pub fn number(self) -> u64 {
+        self.0
+    }
+}
+
+impl From<u64> for SearchId {
+    fn from(number: u64) -> Self {
+        Self(number)
+    }
+}
+
+/// Why a search has ended by itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SearchEnd {
+    /// All files were searched.
+    All,
+    /// There are more matches than a search tells of.
+    Limit,
+    /// The regular expression is wrong, and why.
+    BadPattern(String),
 }
 
 /// A file and the lines the text was found on.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileMatches {
     /// The path from `cwd`.
     pub path: String,
     pub lines: Vec<LineMatch>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// A line with all its matches. A long line comes as its parts around them.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineMatch {
     /// The number of the line, from one.
     pub line: usize,
+    /// How many characters of the line are before `text`.
+    pub cut: usize,
     pub text: String,
     /// Where in `text` the matches are, in bytes.
     pub ranges: Vec<Range<usize>>,
 }
 
-/// Finds `query` in the text of one file. Without `is_case_sensitive` the case is ignored for ASCII
-/// only, so the lengths in bytes stay the same.
-pub fn find_in_text(text: &str, query: &SearchQuery) -> Vec<LineMatch> {
-    let fold = |text: &str| match query.is_case_sensitive {
-        true => text.to_string(),
-        false => text.to_ascii_lowercase(),
-    };
-    let needle = fold(&query.text);
-    if needle.is_empty() {
-        return Vec::new();
+impl LineMatch {
+    /// The column of the first match, from one, and its length, both in characters.
+    pub fn first(&self) -> (usize, usize) {
+        let range = self.ranges.first().cloned().unwrap_or_default();
+        let count = |text: &str| text.chars().count();
+        let column = self.cut + count(&self.text[..range.start]) + 1;
+        (column, count(&self.text[range]))
     }
-    let is_word = |c: char| c.is_alphanumeric() || c == '_';
-
-    let lines = text.lines().enumerate();
-    let found = lines.filter_map(|(ix, line)| {
-        let folded = fold(line);
-        let ranges: Vec<_> = folded
-            .match_indices(&needle)
-            .map(|(start, found)| start..start + found.len())
-            .filter(|range| {
-                let before = line[..range.start].chars().next_back();
-                let after = line[range.end..].chars().next();
-                !query.is_whole_word
-                    || (!before.is_some_and(is_word) && !after.is_some_and(is_word))
-            })
-            .collect();
-        (!ranges.is_empty()).then(|| LineMatch {
-            line: ix + 1,
-            text: line.to_string(),
-            ranges,
-        })
-    });
-    found.collect()
 }
 
 /// A task of `Taskfile.yml`.
@@ -137,37 +151,15 @@ pub struct Diagnostic {
 mod tests {
     use super::*;
 
-    fn query(text: &str) -> SearchQuery {
-        SearchQuery {
-            text: text.into(),
-            ..SearchQuery::default()
-        }
-    }
-
-    // A list with one range is meant here, it is no mistake for `collect`.
-    #[allow(clippy::single_range_in_vec_init)]
     #[test]
-    fn text_is_found_by_case_and_by_whole_words() {
-        let text = "let total = Total::new();\nsubtotal\n";
-        let lines = |query: &SearchQuery| -> Vec<_> {
-            let found = find_in_text(text, query);
-            found.into_iter().map(|it| (it.line, it.ranges)).collect()
+    fn a_match_is_placed_by_the_characters_of_the_whole_line() {
+        let found = LineMatch {
+            line: 1,
+            cut: 10,
+            text: "čau žlutý".into(),
+            ranges: vec!["čau ".len().."čau žlutý".len()],
         };
-        assert_eq!(
-            lines(&query("total")),
-            [(1, vec![4..9, 12..17]), (2, vec![3..8])]
-        );
-        let exact = SearchQuery {
-            is_case_sensitive: true,
-            ..query("Total")
-        };
-        assert_eq!(lines(&exact), [(1, vec![12..17])]);
-        let word = SearchQuery {
-            is_whole_word: true,
-            ..query("total")
-        };
-        assert_eq!(lines(&word), [(1, vec![4..9, 12..17])]);
-        assert!(find_in_text(text, &query("")).is_empty());
+        assert_eq!(found.first(), (15, 5));
     }
 
     #[test]

@@ -31,8 +31,6 @@ unused-export rpc find_file_at_line
 unused-export rpc get_buffer_head
 unused-export rpc get_file_node
 unused-export rpc get_file_node_mut
-unused-export rpc get_files
-unused-export rpc global_search
 unused-export rpc is_accepting_input
 unused-export rpc plain_path
 unused-export rpc read_disk_text

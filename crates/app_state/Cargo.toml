@@ -24,6 +24,7 @@ document    = { workspace = true }
 domain      = { workspace = true }
 language    = { workspace = true }
 terminal    = { workspace = true }
+text_util   = { workspace = true }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

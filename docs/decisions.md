@@ -339,3 +339,25 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
 - **Server smí sám měnit soubory (`workspace/applyEdit`), jen dokud běží příkaz, který uživatel vybral.** Jinak dostane odmítnutí.
 - **Skok na definici si pamatuje místo v souboru**, šipka zpět se vrátí na řádek a sloupec. Z více definic se bere první, seznam přijde s referencemi.
 - **Když pro Rust nebo TypeScript chybí plugin**, je to jednou v deníku problémů. V okně nejsou příkazy, které by nic neudělaly.
+- **Číslo hledání dává okno a roste v celé aplikaci.** Proxy si pamatuje jen nejmenší číslo, které smí běžet. Nezáleží tak na pořadí, v jakém zprávy z vláken na pozadí dojdou, a zrušení může předběhnout start. Zamítnuto: číslo z proxy v odpovědi, výsledky by mohly přijít dřív než ona.
+- **První nález jde hned, další po 50 ms**, soubory podle jména. Hledá jedno vlákno, pořadí je tak pokaždé stejné. Zamítnuto: souběžný průchod, seznam by se pod rukou přeskupoval.
+- **Hledání končí po 10 tisících shodách** a panel řekne, že je jich víc. Dlouhý řádek (nad 200 bajtů) přijde po částech kolem shod, takže se neztratí žádná a panel nedostane celý minifikovaný soubor.
+- **Hledá se v tom, co zná git, a ve skrytých souborech.** Vynechá se, co git ignoruje, složky verzovacích systémů, soubory, které nejsou text v UTF-8 (editor je neotevře), a soubory nad 20 MB. Panel to říká, jen když nic nenašel. Seznam pro paletu má stejná pravidla, jen bez velikosti a obsahu. Pravidla nad složkou platí jen uvnitř repozitáře, jinak by `.gitignore` v domovské složce schoval celý projekt.
+- **V otevřeném souboru se hledá v textu editoru**, i neuloženém. Zamítnuto: hledat na disku a řádek po kliknutí dohledat, nový text by se nenašel.
+- **Hledání, které nikdo nevidí, se zastaví** a s dalším otevřením panelu začne znovu. Doběhnuté zůstane. Po změně souborů se samo neopakuje, zopakuje ho Enter v poli.
+- **Staré výsledky zůstanou, dokud nepřijdou první nové**, jinak by seznam při psaní blikal.
+- **Chybný regulární výraz je konec hledání, ne chyba volání.** Rozepsaný výraz je chybný skoro vždy a deník problémů by se jimi plnil. Důvod je pod polem.
+- **Co uživatel hledá, není v logu ani ve stavu u problému**, ani v Exploreru. Zapisují se jen přepínače a počty.
+- **`cmd-shift-f` hledá označený text doslova**, vypne tedy regulární výraz. Označení přes víc řádků se nebere, hledá se po řádcích.
+- **`Backend` dává seznam všech cest, ne hledání jmen** (`file_paths` místo `search_files`). Paleta ho načte jednou, po změně souborů ho obnoví jen otevřená, jinak až při dalším otevření. Jména se porovnávají na pozadí po každém písmenu bez prodlevy. Explorer hledá stejně, seznam si drží sám.
+- **Prázdná paleta začíná souborem, který byl vidět naposled před tímhle**, takže `cmd-p` a Enter přepíná mezi dvěma. Pod otevřenými záložkami jsou zavřené soubory, jen z tohoto běhu.
+- **Rychlost hledání**, závislosti optimalizované, náš kód ne, počítač zároveň překládal (zátěž 19 až 22):
+
+  | Co | První výsledek | Konec |
+  | --- | --- | --- |
+  | Seznam 518 souborů Aigentu | | 6 ms, poprvé i se startem proxy 38 ms |
+  | Text v Aigentu | 3 až 10 ms | 17 až 73 ms |
+  | `e` v Aigentu, končí na stropu | 1 ms | 5 ms |
+  | Seznam 100 tisíc souborů | | 0,2 s |
+  | Jméno mezi 100 tisíci | | 7 až 66 ms |
+  | Text ve 100 tisících souborů, není tam | | 2,6 s |

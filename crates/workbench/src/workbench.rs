@@ -21,7 +21,7 @@ use app_state::{
     ThrowAway, update,
 };
 use diff_view::DiffView;
-use domain::{Feature, SearchQuery, ThreadId, WorkspaceId};
+use domain::{Feature, ThreadId, WorkspaceId};
 use file_view::FileView;
 use gpui_kit::component::{
     ActiveTheme, Placement, Theme, WindowExt,
@@ -59,7 +59,7 @@ const THREAD_WIDTH: Pixels = px(480.);
 /// leave no place for the center.
 const THREAD_WIDTHS: std::ops::Range<Pixels> = px(360.)..px(900.);
 
-/// How long the palette waits for the next letter before it searches for files or a text.
+/// How long the palette waits for the next letter before it searches for a text.
 const SEARCH_DELAY: Duration = Duration::from_millis(200);
 
 /// How long the caret blinks after the last key. Each blink draws the window, which is to be still
@@ -193,6 +193,7 @@ impl Workbench {
         });
         self.palette = Some(palette);
         self.palette_threads(prefix, cx);
+        self.palette_files(prefix, cx);
         cx.notify();
     }
 
@@ -200,11 +201,9 @@ impl Workbench {
         if self.palette.take().is_some() {
             self.palette_search = None;
             self.has_threads = false;
-            // The results of the search for files belonged to the palette alone.
             self.state.update(cx, |state, cx| {
-                if !state.file_query.is_empty() {
-                    state.find_files(String::new(), cx);
-                }
+                state.stop_finding_files(cx);
+                state.leave_search(cx);
             });
             // The keys of the window hold only with the focus inside of the window.
             let focus = self.focus_before.take();
@@ -213,18 +212,31 @@ impl Workbench {
         }
     }
 
-    /// The query of the palette has changed. The backend searches for files and texts, so it waits
-    /// for the next letter.
+    /// The query of the palette has changed. The files are matched at once, a search for a text
+    /// waits for the next letter.
     fn palette_changed(&mut self, query: &str, cx: &mut Context<Self>) {
         let (mode, _) = Mode::of(query, self.state.read(cx));
         self.palette_threads(query, cx);
-        self.palette_search = matches!(mode, Mode::Files | Mode::Text).then(|| {
+        self.palette_files(query, cx);
+        self.palette_search = (mode == Mode::Text).then(|| {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(SEARCH_DELAY).await;
                 update(&this, cx, |this, cx| this.palette_search(cx));
             })
         });
         cx.notify();
+    }
+
+    fn palette_files(&mut self, query: &str, cx: &mut Context<Self>) {
+        let (mode, rest) = Mode::of(query, self.state.read(cx));
+        let path = palette::place_in(rest).0.to_string();
+        self.state.update(cx, |state, cx| match mode {
+            Mode::Files if state.file_query.as_ref() != Some(&path) => {
+                state.find_files(path, cx);
+            }
+            Mode::Files => {}
+            _ => state.stop_finding_files(cx),
+        });
     }
 
     /// The threads of the other workspaces are read when the mode with them begins.
@@ -246,18 +258,11 @@ impl Workbench {
         let query = palette.read(cx).query(cx);
         let (mode, rest) = Mode::of(&query, self.state.read(cx));
         let text = rest.trim().to_string();
-        self.state.update(cx, |state, cx| match mode {
-            Mode::Files if state.file_query != text => state.find_files(text, cx),
-            // An empty query would erase the results in the panel Search, so it is left alone.
-            Mode::Text if !text.is_empty() && state.search_query.text != text => {
-                let query = SearchQuery {
-                    text,
-                    ..SearchQuery::default()
-                };
-                state.search(query, cx);
-            }
-            _ => {}
-        });
+        // An empty query would erase the results in the panel Search, so it is left alone.
+        if mode == Mode::Text && !text.is_empty() {
+            self.state
+                .update(cx, |state, cx| state.search_plain(text, cx));
+        }
     }
 
     /// Scrolls the bar of tabs so that the open thread is seen. Only when another one was opened or
@@ -381,9 +386,15 @@ impl Workbench {
         let root = self.on::<ShowSearch>(
             root,
             |this, window, cx| {
+                let selected = this.selected_words(window, cx);
                 this.open_panel(Panel::Search, cx);
                 let sidebar = this.sidebar.clone();
-                sidebar.update(cx, |sidebar, cx| sidebar.focus_search(window, cx));
+                sidebar.update(cx, |sidebar, cx| {
+                    if let Some(text) = selected {
+                        sidebar.search_for(text, window, cx);
+                    }
+                    sidebar.focus_search(window, cx);
+                });
             },
             cx,
         );
@@ -506,6 +517,25 @@ impl Workbench {
             },
             cx,
         )
+    }
+
+    /// What is selected in the editor, when it has the focus. Not more lines, a search goes by one.
+    fn selected_words(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        if !self.file.read(cx).has_focus(window, cx) {
+            return None;
+        }
+        let file = self.state.read(cx).active_file()?;
+        let document = file.document.ready()?.clone();
+        let editor = document.update(cx, |document, cx| {
+            document.editor(window, cx, |editor| editor)
+        });
+        let text = editor.read(cx).selected_value().to_string();
+        let is_line = !text.trim().is_empty() && !text.contains('\n');
+        is_line.then_some(text)
     }
 
     /// Does something with the selected workspace.

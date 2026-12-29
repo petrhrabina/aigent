@@ -425,6 +425,7 @@ dependencies = [
  "serde",
  "serde_json",
  "terminal",
+ "text_util",
  "tracing",
 ]
 
@@ -816,6 +817,7 @@ dependencies = [
  "serde_json",
  "store",
  "tempfile",
+ "text_util",
  "thiserror 1.0.69",
  "tracing",
  "url",
@@ -6305,6 +6307,7 @@ dependencies = [
  "domain",
  "futures",
  "language",
+ "regex",
  "serde_json",
  "similar",
 ]
@@ -7862,7 +7865,6 @@ dependencies = [
  "grep-regex",
  "grep-searcher",
  "ignore",
- "indexmap",
  "jsonrpc-lite",
  "lsp-types 0.95.1",
  "notify 5.2.0",
@@ -8700,7 +8702,6 @@ dependencies = [
  "crossbeam-channel",
  "floem_rope",
  "human-sort",
- "indexmap",
  "lsp-types 0.95.1",
  "parking_lot",
  "serde",
@@ -9315,6 +9316,7 @@ dependencies = [
  "domain",
  "gpui-kit",
  "project_view",
+ "text_util",
  "tracing",
  "ui",
 ]

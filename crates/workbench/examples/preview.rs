@@ -108,6 +108,15 @@ const PAGES: &[(&str, usize, Prepare)] = &[
         state.search(query, cx);
         state.open_file_at("docs/agent-panel.md".into(), 7, cx);
     }),
+    ("search-expression", 0, |state, cx| {
+        state.open_panel(Panel::Search, cx);
+        let query = SearchQuery {
+            text: "fn (open".into(),
+            is_regex: true,
+            ..SearchQuery::default()
+        };
+        state.search(query, cx);
+    }),
     ("changes", 0, |state, cx| {
         open_thread(state, ThreadStatus::Waiting, cx);
         state.open_panel(Panel::Changes, cx);
@@ -168,6 +177,9 @@ const PAGES: &[(&str, usize, Prepare)] = &[
     ("palette", 0, |_, _| {}),
     ("palette-commands", 0, |_, _| {}),
     ("palette-threads", 0, |_, _| {}),
+    // `query_of` is written into these.
+    ("palette-files", 0, |_, _| {}),
+    ("palette-text", 0, |_, _| {}),
     ("workflow", 0, |state, cx| {
         state.open_workflow(WorkflowId::new("review"), cx);
     }),
@@ -589,10 +601,19 @@ fn with_claude(backend: LocalBackend, folder: &Path, kind: &Folder) -> LocalBack
 /// The palette that is open on the page.
 fn palette_of(name: &str) -> Option<Box<dyn Action>> {
     match name {
-        "palette" => Some(Box::new(OpenPalette)),
+        "palette" | "palette-files" | "palette-text" => Some(Box::new(OpenPalette)),
         "palette-commands" | "real-palette-commands" => Some(Box::new(OpenCommands)),
         "palette-threads" => Some(Box::new(OpenThreads)),
         _ => None,
+    }
+}
+
+/// What is written into the palette.
+fn query_of(name: &str) -> &'static str {
+    match name {
+        "palette-files" => "mermaid rs:12",
+        "palette-text" => "#bridge",
+        _ => "",
     }
 }
 
@@ -636,11 +657,19 @@ fn save(
     window: AnyWindowHandle,
     capture: &Capture,
     file: &Path,
-    palette: Option<Box<dyn Action>>,
+    name: &str,
 ) {
-    if let Some(action) = palette {
-        cx.update_window(window, |_, window, cx| window.dispatch_action(action, cx))
-            .expect("the window is still open");
+    if let Some(action) = palette_of(name) {
+        cx.update_window(window, |_, window, cx| {
+            window.dispatch_action(action, cx);
+        })
+        .expect("the window is still open");
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.input(query_of(name), cx);
+        })
+        .expect("the window is still open");
     }
     // The animations and the tree need a few frames.
     for _ in 0..3 {
@@ -743,7 +772,7 @@ fn main() {
             cx.update(|cx| state.update(cx, |state, cx| state.close_tab(0, cx)));
         }
         let file = folder.join(format!("{name}.png"));
-        save(&mut cx, window, &capture, &file, palette_of(name));
+        save(&mut cx, window, &capture, &file, name);
     }
 
     let disk = tempfile::tempdir().expect("a temporary folder can be made");
@@ -769,6 +798,6 @@ fn main() {
             }
         }
         let file = folder.join(format!("{name}.png"));
-        save(&mut cx, window, &capture, &file, palette_of(name));
+        save(&mut cx, window, &capture, &file, name);
     }
 }

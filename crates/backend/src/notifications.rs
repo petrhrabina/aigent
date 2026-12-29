@@ -1,17 +1,20 @@
 //! What a proxy says by itself, taken apart in one place.
 
 use std::convert::Infallible;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crossbeam_channel::Sender;
-use domain::{BackendEvent, EventSender, TerminalOutput};
+use domain::{
+    BackendEvent, EventSender, FileMatches, LineMatch, SearchEnd, SearchId,
+    TerminalOutput,
+};
 use lsp_types::MessageType;
 use parking_lot::Mutex;
 use rpc::{
     RequestId,
     core::{CoreHandler, CoreNotification, CoreRequest, LogLevel},
-    proxy::{ProxyNotification, ProxyRpcHandler},
+    proxy::{self, FoundFile, FoundLine, ProxyNotification, ProxyRpcHandler},
     source_control::DiffInfo,
     terminal::TermId,
 };
@@ -83,6 +86,14 @@ impl CoreHandler for Reader {
             CoreNotification::PatchesChanged {} => {
                 self.events
                     .send(&BackendEvent::PatchesChanged { cwd: cwd() });
+            }
+            CoreNotification::TextFound {
+                search: number,
+                files,
+                end,
+            } => {
+                let found = found(&self.cwd, number, files, end);
+                self.events.send(&found);
             }
 
             // What went wrong in the proxy and in the plugins belongs to the journal.
@@ -190,6 +201,34 @@ impl CoreHandler for Reader {
 
     fn handle_request(&mut self, _: RequestId, request: CoreRequest) {
         match request {}
+    }
+}
+
+/// What the proxy has found, as the window takes it.
+fn found(
+    cwd: &Path,
+    search: u64,
+    files: Vec<FoundFile>,
+    end: Option<proxy::SearchEnd>,
+) -> BackendEvent {
+    let line = |it: FoundLine| LineMatch {
+        line: it.line,
+        cut: it.column,
+        text: it.text,
+        ranges: it.ranges,
+    };
+    let file = |it: FoundFile| FileMatches {
+        path: language_server::path_from(cwd, &it.path),
+        lines: it.lines.into_iter().map(line).collect(),
+    };
+    BackendEvent::TextFound {
+        search: SearchId::from(search),
+        files: files.into_iter().map(file).collect(),
+        end: end.map(|end| match end {
+            proxy::SearchEnd::All => SearchEnd::All,
+            proxy::SearchEnd::Limit => SearchEnd::Limit,
+            proxy::SearchEnd::BadPattern(reason) => SearchEnd::BadPattern(reason),
+        }),
     }
 }
 

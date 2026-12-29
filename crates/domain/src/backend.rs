@@ -10,8 +10,8 @@ use serde_json::Value;
 use crate::{
     BackendError, BackendEvent, ChatOption, ContextPage, Decision, Diagnostic,
     DocumentCopy, DocumentOrigin, DocumentText, ErrorKind, FileEdit, FileEntry,
-    FileMatches, GitStatus, NewTerminal, OpenedDocument, OpenedTerminal, Page,
-    PageScope, Patch, Profile, ProfileId, Project, ProjectId, Result, Run, RunId,
+    GitStatus, NewTerminal, OpenedDocument, OpenedTerminal, Page, PageScope, Patch,
+    Profile, ProfileId, Project, ProjectId, Result, Run, RunId, SearchId,
     SearchQuery, TaskInfo, Thread, ThreadDetail, ThreadId, Workflow, WorkflowId,
     Workspace, WorkspaceId, Worktree, WorktreeId,
 };
@@ -217,7 +217,9 @@ pub trait Backend: Send + Sync {
 
     /// The contents of one folder, `folder` is the path from `cwd`, an empty one is `cwd` itself.
     fn files(&self, cwd: &Path, folder: &str) -> Result<Listing<FileEntry>>;
-    fn search_files(&self, cwd: &Path, query: &str) -> Result<Listing<FileEntry>>;
+    /// The paths of all files under `cwd` from there, in the order of their names. Those that git
+    /// ignores are left out.
+    fn file_paths(&self, cwd: &Path) -> Result<Listing<String>>;
     /// Opens a file for the window and for the language servers. One that is no text or is too big
     /// is refused.
     fn open_document(&self, cwd: &Path, path: &str) -> Result<OpenedDocument>;
@@ -236,12 +238,17 @@ pub trait Backend: Send + Sync {
     /// The grammar for the colours of a language, after those that are used inside of its files. Can
     /// download it. None when there is none for now and it is no news, an error tells the user why.
     fn grammars(&self, language: &'static Language) -> Result<Vec<Grammar>>;
-    /// Searches in the contents of files.
+    /// Starts a search in the contents of the files of [`Backend::file_paths`], for an open one in
+    /// its text of now. What it finds comes as [`BackendEvent::TextFound`] with the number `search`.
+    /// It ends the search in this folder that was started before it.
     fn search_text(
         &self,
         cwd: &Path,
         query: &SearchQuery,
-    ) -> Result<Listing<FileMatches>>;
+        search: SearchId,
+    ) -> Result<()>;
+    /// Ends the search, also one whose start is still on its way. It does not wait.
+    fn stop_search(&self, cwd: &Path, search: SearchId);
 
     /// The branch and the files that differ from the last commit.
     fn git_status(&self, cwd: &Path) -> Result<GitStatus>;

@@ -25,8 +25,8 @@ pub use chat::{
     begins_anew,
 };
 pub use code::{
-    Diagnostic, FileMatches, LineMatch, SearchQuery, Severity, TaskInfo,
-    find_in_text, parse_taskfile,
+    Diagnostic, FileMatches, LineMatch, SearchEnd, SearchId, SearchQuery, Severity,
+    TaskInfo, parse_taskfile,
 };
 pub use document::{
     Answer, CodeDiagnostic, CopyEnded, CopyError, DocumentCopy, DocumentEdit,
