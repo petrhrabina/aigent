@@ -1,6 +1,53 @@
-import type { SessionStore, SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
-import { getSessionMessages, importSessionToStore } from '@anthropic-ai/claude-agent-sdk';
+import type { SessionMessage, SessionStore, SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
+import { getSessionMessages, getSubagentMessages, importSessionToStore, listSubagents } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
+
+/**
+ * Gives the messages what tools have changed in files, as a live conversation has it. The SDK leaves the outputs of tools as data out. The others are left out here too, they would only repeat what is in the message.
+ */
+const withChanges = (messages: readonly SessionMessage[], entries: readonly SessionStoreEntry[]): readonly unknown[] => {
+  const editSchema = z.looseObject({ structuredPatch: z.array(z.unknown()) });
+  const notebookSchema = z.looseObject({ updated_file: z.string() });
+  const changeSchema = z.union([editSchema, notebookSchema]);
+
+  const changes = new Map(
+    entries.flatMap(({ toolUseResult, uuid }) => {
+      const { success } = changeSchema.safeParse(toolUseResult);
+
+      return success && uuid !== undefined ? [[uuid, toolUseResult] as const] : [];
+    }),
+  );
+
+  return messages.map((message) => (changes.has(message.uuid) ? { ...message, tool_use_result: changes.get(message.uuid) } : message));
+};
+
+/**
+ * Reads what each subagent of a stored conversation said, in the order of `listSubagents`.
+ */
+export const readSubagents = async (id: unknown, options: unknown): Promise<unknown> => {
+  const optionsSchema = z.object({ dir: z.string().optional() });
+  const sessionId = z.uuid().parse(id);
+  const { dir } = optionsSchema.parse(options ?? {});
+  const where = dir === undefined ? {} : { dir };
+  const agents = await listSubagents(sessionId, where);
+
+  if (agents.length === 0) {
+    return [];
+  }
+
+  const batches: (readonly SessionStoreEntry[])[] = [];
+
+  const store: SessionStore = {
+    append: async ({ subpath }, batch) => Promise.try(() => void (subpath === undefined || batches.push(batch))),
+    load: async () => Promise.resolve(null),
+  };
+
+  await importSessionToStore(sessionId, store, { ...where, includeSubagents: true });
+
+  const entries = batches.flat();
+
+  return Promise.all(agents.map(async (agent) => withChanges(await getSubagentMessages(sessionId, agent, where), entries)));
+};
 
 /**
  * Reads a stored conversation from its first message, also over compactions.
@@ -40,5 +87,5 @@ export const readHistory = async (id: unknown, options: unknown): Promise<unknow
 
   const messages = await getSessionMessages(sessionId, { ...where, sessionStore: store });
 
-  return messages.slice(offset, limit === undefined ? undefined : offset + limit);
+  return withChanges(messages.slice(offset, limit === undefined ? undefined : offset + limit), batches.flat());
 };

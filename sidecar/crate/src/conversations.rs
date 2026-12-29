@@ -99,7 +99,8 @@ impl Conversations {
     }
 
     /// What was said, from the beginning and also before compactions. A summary that Claude Code wrote
-    /// for itself has [`User::is_compact_summary`](crate::User::is_compact_summary).
+    /// for itself has [`User::is_compact_summary`](crate::User::is_compact_summary). Of the outputs of tools
+    /// as data only those of changed files are here.
     pub async fn messages(&self, id: &str, page: Page) -> Result<Vec<Message>> {
         self.call("readHistory", vec![json!(id)], json!(page)).await
     }
@@ -125,6 +126,16 @@ impl Conversations {
         let args = vec![json!(id), json!(agent)];
 
         self.call("getSubagentMessages", args, json!(page)).await
+    }
+
+    /// What all the subagents said, in the order of [`Conversations::subagents`]. Unlike
+    /// [`Conversations::subagent_messages`], those that changed a file have
+    /// [`User::tool_use_result`](crate::User::tool_use_result).
+    pub async fn all_subagent_messages(
+        &self,
+        id: &str,
+    ) -> Result<Vec<Vec<Message>>> {
+        self.call("readSubagents", vec![json!(id)], json!({})).await
     }
 
     /// Gives a conversation a title.

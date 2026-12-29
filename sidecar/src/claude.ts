@@ -7,7 +7,7 @@
 import type { Options, Query } from '@anthropic-ai/claude-agent-sdk';
 import { archiveSession, deleteSession, forkSession, getSessionInfo, getSessionMessages, getSubagentMessages, listSessions, listSubagents, renameSession, tagSession, unarchiveSession } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
-import { readHistory } from '#history';
+import { readHistory, readSubagents } from '#history';
 import { errorCodes, ProtocolError } from '#rpc';
 
 /**
@@ -36,7 +36,7 @@ export const optionsSchema = z.record(z.string(), z.unknown()).transform((option
  * Calls a function of the SDK that needs no session, mostly over stored conversations.
  */
 export const callFunction = async (method: string, args: readonly unknown[]): Promise<unknown> => {
-  const functions: Readonly<Record<string, unknown>> = { archiveSession, deleteSession, forkSession, getSessionInfo, getSessionMessages, getSubagentMessages, listSessions, listSubagents, readHistory, renameSession, tagSession, unarchiveSession };
+  const functions: Readonly<Record<string, unknown>> = { archiveSession, deleteSession, forkSession, getSessionInfo, getSessionMessages, getSubagentMessages, listSessions, listSubagents, readHistory, readSubagents, renameSession, tagSession, unarchiveSession };
 
   if (!Object.hasOwn(functions, method)) {
     throw new ProtocolError(errorCodes.unknownMethod, `Unknown method of the SDK: ${method}`);

@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { z } from 'zod';
 import { StandInClaude } from '#testing';
 
@@ -98,6 +101,24 @@ describe('questions', () => {
     const [request] = await claude.say('run ls');
 
     expect(await claude.receive(answer(request, { error: 'broken' }))).toMatchObject(answerOf('denied: broken'));
+  });
+
+  test('use of Edit and Write changes the file and says how', async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), 'agent-testing-'));
+    const file = path.join(folder, 'a.txt');
+
+    const use = async (name: string, input: Readonly<Record<string, unknown>>) => {
+      const claude = createClaude();
+      const [, request] = await claude.say(`use ${name} ${JSON.stringify({ file_path: file, ...input })}`);
+
+      return claude.receive(answer(request, { response: { behavior: 'allow' } }));
+    };
+
+    expect(await use('Write', { content: 'one\ntwo\n' })).toMatchObject([{ type: 'user', tool_use_result: { type: 'create', filePath: file, originalFile: null, content: 'one\ntwo\n' } }, {}, {}]);
+    expect(await use('Edit', { old_string: 'two', new_string: '$&2' })).toMatchObject([{ type: 'user', tool_use_result: { filePath: file, originalFile: 'one\ntwo\n', oldString: 'two', newString: '$&2' } }, {}, {}]);
+    expect(await Bun.file(file).text()).toBe('one\n$&2\n');
+    expect(await use('Write', { content: '' })).toMatchObject([{ type: 'user', tool_use_result: { type: 'update', originalFile: 'one\n$&2\n' } }, {}, {}]);
+    await rm(folder, { recursive: true });
   });
 
   test.each([

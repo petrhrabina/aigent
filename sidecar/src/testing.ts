@@ -5,6 +5,8 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { z } from 'zod';
 import { readLines } from '#rpc';
@@ -179,7 +181,7 @@ export class Host implements AsyncDisposable {
  *
  * - `echo TEXT` answers with the text
  * - `run COMMAND` asks for permission to use Bash and answers with the decision
- * - `use NAME JSON` calls a tool of Claude Code with a permission and answers with its output
+ * - `use NAME JSON` calls a tool of Claude Code with a permission and answers with its output. `Edit` and `Write` of an absolute path really change the file
  * - `ask [JSON…]` asks for permissions, all of them at once, and answers with the decisions as they came
  * - `write TEXT` answers with the text in pieces and works until it is interrupted
  * - `tools` answers with the tools of the host
@@ -212,6 +214,8 @@ export class StandInClaude {
   static readonly #commandSchema = z.object({ command: z.string() });
 
   static readonly #decisionSchema = z.object({ behavior: z.string(), message: z.string().optional(), updatedInput: StandInClaude.#commandSchema.optional() });
+
+  static readonly #editSchema = z.object({ file_path: z.string(), content: z.string().default(''), old_string: z.string().default(''), new_string: z.string().default('') });
 
   static readonly #permissionSchema = z.object({ behavior: z.string(), message: z.string().optional() });
 
@@ -311,8 +315,9 @@ export class StandInClaude {
       const { behavior, message } = StandInClaude.#permissionSchema.parse(decision);
       const isAllowed = behavior === 'allow';
       const text = isAllowed ? 'used' : String(message);
+      const change = isAllowed ? StandInClaude.#change(name, input) : undefined;
 
-      this.#emit({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: text, is_error: !isAllowed }] }, parent_tool_use_id: null });
+      this.#emit({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: text, is_error: !isAllowed }] }, parent_tool_use_id: null, ...(change !== undefined && { tool_use_result: change }) });
 
       return this.#say(`${name}: ${text}`);
     },
@@ -332,6 +337,25 @@ export class StandInClaude {
       });
     },
   };
+
+  /**
+   * Changes a file and says so as Claude Code does.
+   */
+  static #change(tool: string, input: Fields): Fields | undefined {
+    const { data } = StandInClaude.#editSchema.safeParse(input);
+
+    if (data === undefined || !path.isAbsolute(data.file_path) || !['Edit', 'Write'].includes(tool)) {
+      return undefined;
+    }
+
+    const { content, file_path: filePath, new_string: newString, old_string: oldString } = data;
+    const originalFile = existsSync(filePath) ? readFileSync(filePath, 'utf8') : null;
+    const isEdit = tool === 'Edit';
+
+    writeFileSync(filePath, isEdit ? (originalFile ?? '').replace(oldString, () => newString) : content);
+
+    return { filePath, originalFile, structuredPatch: [], ...(isEdit ? { oldString, newString, replaceAll: false } : { type: originalFile === null ? 'create' : 'update', content }) };
+  }
 
   public constructor(parts: StandInParts) {
     this.#parts = parts;

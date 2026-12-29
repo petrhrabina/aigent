@@ -245,7 +245,7 @@ Vnitřní věc mezi crate a sidecarem, aplikace ho nevidí. JSON-RPC 2.0, jedna 
 - Bez `asksPermission` se nikdo neptá a co by potřebovalo povolení, je zakázané.
 - Povolené metody pro `session/call` jsou v `callQuery` v `src/claude.ts`: třeba `interrupt`, `setModel`, `setPermissionMode`, `stopTask`, `rewindFiles` nebo `getContextUsage`.
 - `cancelAsyncMessage` a `getTaskOutput` v typech SDK chybí, i když je má. Že po aktualizaci nezmizely, hlídá test.
-- `readHistory` není z SDK, je v `src/history.ts`.
+- `readHistory` a `readSubagents` nejsou z SDK, jsou v `src/history.ts`. Ke zprávám přidají `tool_use_result` nástrojů, které změnily soubor: SDK ho z uložených rozhovorů vynechává.
 - Povolené funkce pro `sdk/call` jsou v `callFunction` v `src/claude.ts`: třeba `listSessions`, `getSessionMessages`, `renameSession` nebo `forkSession`.
 
 ### Sidecar → crate
