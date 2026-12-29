@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use document::{Document, DocumentState};
 use domain::{
-    BackendError, ContextPage, Diagnostic, Feature, FileEntry, FileMatches,
-    GitStatus, PageScope, Place, Profile, Project, ProjectId, Run, RunId,
+    BackendError, Change, ContextPage, Diagnostic, Feature, FileEntry, FileMatches,
+    GitStatus, PageScope, Patch, Place, Profile, Project, ProjectId, Run, RunId,
     SearchQuery, Severity, State, TaskInfo, Terminal, TerminalId, Thread,
     ThreadDetail, ThreadId, ThreadStatus, Workflow, WorkflowId, Workspace,
     WorkspaceId, Worktree, WorktreeId, main_thread, place,
@@ -153,8 +153,14 @@ pub struct EditorTab {
 }
 
 impl EditorTab {
+    /// The path of the diff of all changes.
+    pub const ALL: &'static str = "";
+
     pub fn name(&self) -> &str {
-        self.path.rsplit('/').next().unwrap_or(&self.path)
+        match (self.kind, self.path.as_str()) {
+            (TabKind::Diff, Self::ALL) => "All Changes",
+            (_, path) => path.rsplit('/').next().unwrap_or(path),
+        }
     }
 }
 
@@ -199,6 +205,15 @@ pub enum Answer {
     Save,
     Discard,
     Cancel,
+}
+
+/// Changes are to be thrown away, and the user is asked first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThrowAway {
+    pub(crate) cwd: PathBuf,
+    pub changes: Vec<Change>,
+    /// The files whose text in the editor is not saved. That one stays there.
+    pub unsaved: Vec<String>,
 }
 
 /// A place the arrows back and forward can return to.
@@ -293,8 +308,14 @@ pub struct Data {
     pub tab: Option<usize>,
     /// The documents of the tabs of files that were shown already.
     pub(crate) files: Files,
-    /// The patch of the selected tab.
-    pub diff: Loadable<String>,
+    /// The patches of the tabs of diffs that were shown already.
+    pub(crate) diffs: HashMap<EditorTab, Loadable<Arc<Patch>>>,
+    /// A commit is under way, with the hooks of the repository.
+    pub committing: bool,
+    /// Why the last commit was not made, until the next one.
+    pub commit_error: Option<BackendError>,
+    /// What the user has to answer before changes are thrown away.
+    pub throw_away: Option<ThrowAway>,
     /// What the user has to answer before unsaved files are closed.
     pub question: Option<Question>,
     /// The line and the column the editor is to jump to once the file is loaded, from one.
@@ -360,6 +381,18 @@ impl Data {
 
     pub fn file_of(&self, tab: &EditorTab) -> Option<&OpenFile> {
         self.files.get(tab)
+    }
+
+    /// The patch of the selected tab. `None` for a tab of another kind.
+    pub fn active_diff(&self) -> Option<&Loadable<Arc<Patch>>> {
+        self.diffs.get(self.active_tab()?)
+    }
+
+    /// Whether the file of the folder the tools work over is open with a text that is not saved.
+    pub fn is_unsaved(&self, path: &str) -> bool {
+        let files = self.files.iter().filter(|(_, it)| it.state.is_unsaved);
+        let mut files = files.filter(|(tab, _)| tab.path == path);
+        files.any(|(tab, _)| Some(&tab.cwd) == self.cwd().as_ref())
     }
 
     pub fn has_unsaved_files(&self) -> bool {
@@ -521,10 +554,13 @@ impl Data {
 
     /// The files whose text is not simply that of the disk.
     fn file_states(&self) -> Value {
-        let files = self
-            .files
-            .iter()
-            .filter(|(_, it)| it.state != Default::default());
+        let files = self.files.iter().filter(|(_, it)| {
+            let is_plain = DocumentState {
+                has_changes: it.state.has_changes,
+                ..DocumentState::default()
+            };
+            it.state != is_plain
+        });
         let files =
             files.map(|(tab, it)| (tab.path.clone(), format!("{:?}", it.state)));
         Value::Object(files.map(|(path, state)| (path, state.into())).collect())
@@ -550,6 +586,7 @@ impl Data {
             "files": self.file_states(),
             "files_version": self.files_version,
             "terminal": self.terminal.as_ref().map(TerminalId::as_str),
+            "committing": self.committing,
             "search": self.search_query.text,
             "history": [self.back.len(), self.forward.len()],
             "run": self.run.as_ref().map(RunId::as_str),
@@ -574,7 +611,7 @@ impl Data {
                 "thread": self.thread.status(),
                 "page": self.page.status(),
                 "file": self.active_file().map(|it| it.document.status()),
-                "diff": self.diff.status(),
+                "diff": self.active_diff().map(Loadable::status),
                 "context": self.context.status(),
             },
         })

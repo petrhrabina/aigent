@@ -1,8 +1,9 @@
 //! The backend over real folders: what it answers and what it says by itself.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, OnceLock, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -174,6 +175,66 @@ fn changes_on_the_disk_are_told_and_then_known() {
     fs::remove_file(cwd.join("b.md")).unwrap();
     test.wait_for(&BackendEvent::FilesChanged { cwd: cwd.clone() });
     assert_eq!(test.files(&cwd, ""), ["a.md"]);
+}
+
+#[test]
+fn a_commit_waits_for_the_environment_and_nothing_waits_for_its_hook() {
+    for name in ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"] {
+        // SAFETY: nextest gives each test a process of its own, and nothing else runs in it yet.
+        unsafe { std::env::set_var(name, "/dev/null") };
+    }
+    let mut test = start();
+    let environment = Arc::new(OnceLock::new());
+    test.backend = test.backend.with_environment(environment.clone());
+    let cwd = test.folder("app", &["a.md"]);
+    let repository = init(&cwd);
+    commit_all(&repository);
+    let mut config = repository.config().unwrap();
+    config.set_str("user.name", "Test").unwrap();
+    config
+        .set_str("user.email", "test@example.invalid")
+        .unwrap();
+    // The hook says that it runs and ends when it is let go.
+    let hook = cwd.join(".git/hooks/pre-commit");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    let script = "#!/bin/sh\ntouch .git/runs\n\
+                  while [ ! -e .git/go ]; do sleep 0.02; done\n";
+    fs::write(&hook, script).unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(cwd.join("a.md"), "another").unwrap();
+    let index = || {
+        repository
+            .statuses(None)
+            .unwrap()
+            .iter()
+            .next()
+            .unwrap()
+            .status()
+    };
+
+    let backend = &test.backend;
+    thread::scope(|scope| {
+        let committing = scope.spawn(|| {
+            backend.set_staged(&cwd, &["a.md".to_string()], true)?;
+            backend.commit(&cwd, "Second")
+        });
+        thread::sleep(Duration::from_millis(200));
+        assert!(!index().is_index_modified(), "it did not wait");
+        environment.get_or_init(|| ());
+        let started = std::time::Instant::now();
+        while !cwd.join(".git/runs").exists() {
+            assert!(started.elapsed() < LIMIT, "the hook does not run");
+            thread::sleep(Duration::from_millis(10));
+        }
+        // It can be read and compared meanwhile.
+        assert_eq!(backend.git_status(&cwd).unwrap().changes.len(), 1);
+        let patch = backend.diff(&cwd, Some("a.md")).unwrap();
+        assert!(patch.text.contains("+another"));
+        assert!(!committing.is_finished());
+        fs::write(cwd.join(".git/go"), "").unwrap();
+        committing.join().unwrap().unwrap();
+    });
+    assert_eq!(test.changes(&cwd), []);
 }
 
 #[test]

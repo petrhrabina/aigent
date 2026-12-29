@@ -312,13 +312,8 @@ fn tools_follow_the_opened_thread_and_tabs_keep_their_folder(
             tabs,
             [(TabKind::File, main), (TabKind::Diff, &worktree.cwd)]
         );
-        assert!(
-            state
-                .diff
-                .ready()
-                .unwrap()
-                .contains("+++ b/docs/agent-panel.md")
-        );
+        let patch = state.active_diff().unwrap().ready().unwrap();
+        assert!(patch.text.contains("+++ b/docs/agent-panel.md"));
     });
 
     test.act(cx, |state, cx| state.select_root(None, cx));
@@ -346,7 +341,8 @@ fn commit_takes_the_staged_files_and_closes_their_diffs(cx: &mut TestAppContext)
     });
     assert_eq!(changes(cx).len(), 2);
     test.act(cx, |state, cx| {
-        state.set_staged("docs/testing.md".into(), true, cx)
+        let change = state.git.ready().unwrap().changes[0].clone();
+        state.set_staged(&[change], true, cx)
     });
     test.act(cx, |state, cx| {
         state.commit("docs: tools".into(), cx).detach()
@@ -355,7 +351,8 @@ fn commit_takes_the_staged_files_and_closes_their_diffs(cx: &mut TestAppContext)
     test.read(cx, |state| {
         let tabs: Vec<_> = state.tabs.iter().map(|it| it.path.as_str()).collect();
         assert_eq!(tabs, ["Taskfile.yml"]);
-        assert!(state.diff.ready().unwrap().contains("Taskfile.yml"));
+        let patch = state.active_diff().unwrap().ready().unwrap();
+        assert!(patch.text.contains("Taskfile.yml"));
     });
     let problem = test.capture.diagnostics.problems().pop().unwrap();
     assert!(problem.summary().contains("Nothing is staged"));
@@ -652,7 +649,11 @@ fn a_save_that_fails_keeps_what_was_to_be_closed(cx: &mut TestAppContext) {
     test.act(cx, |state, cx| state.save_file(cx));
     let file = test.document(README, cx);
     let state = cx.read(|cx| file.read(cx).state().clone());
-    assert_eq!(state, Default::default());
+    let expected = document::DocumentState {
+        has_changes: true,
+        ..Default::default()
+    };
+    assert_eq!(state, expected);
     test.capture
         .expect_errors(&["a document was not saved", "a save broke off"]);
 }

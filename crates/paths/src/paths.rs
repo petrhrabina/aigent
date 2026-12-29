@@ -69,6 +69,12 @@ impl Directory {
     pub fn grammars_directory() -> io::Result<PathBuf> {
         made(home()?.join("grammars"))
     }
+
+    /// Where a test finds what was thrown away. `None` is the trash of the system, which no test may
+    /// fill.
+    pub fn trash_directory() -> io::Result<Option<PathBuf>> {
+        test_trash()
+    }
 }
 
 fn home() -> io::Result<PathBuf> {
@@ -106,6 +112,16 @@ fn user_home() -> Option<PathBuf> {
 #[cfg(all(feature = "test-support", not(test)))]
 fn user_home() -> Option<PathBuf> {
     None
+}
+
+#[cfg(any(test, not(feature = "test-support")))]
+fn test_trash() -> io::Result<Option<PathBuf>> {
+    Ok(None)
+}
+
+#[cfg(all(feature = "test-support", not(test)))]
+fn test_trash() -> io::Result<Option<PathBuf>> {
+    Ok(Some(made(home()?.join("trash"))?))
 }
 
 fn absolute(dir: &Path) -> io::Result<PathBuf> {

@@ -82,6 +82,18 @@ pub fn observe<T>(
     is_quiet: bool,
     call: impl FnOnce(&dyn Backend) -> Result<T>,
 ) -> Result<T> {
+    observe_within(SLOW, backend, operation, params, is_quiet, call)
+}
+
+/// A call that takes longer than `limit` is written down as a slow one.
+pub(crate) fn observe_within<T>(
+    limit: Duration,
+    backend: &dyn Backend,
+    operation: &'static str,
+    params: &str,
+    is_quiet: bool,
+    call: impl FnOnce(&dyn Backend) -> Result<T>,
+) -> Result<T> {
     let span = tracing::info_span!(
         target: BACKEND, "backend", backend = backend.name(), operation, params
     );
@@ -98,7 +110,7 @@ pub fn observe<T>(
             }
             Err(error) => log_error(operation, error),
         }
-        if elapsed > SLOW {
+        if elapsed > limit {
             // The time is in the field of the span, here it would make another problem of each
             // repetition.
             tracing::warn!(target: BACKEND, "{operation} is slow");
@@ -138,6 +150,12 @@ impl AppState {
             }
             BackendEvent::GitChanged { cwd } if Some(&cwd) == shown.as_ref() => {
                 self.reload(Slot::Git, cx);
+            }
+            BackendEvent::PatchesChanged { cwd } => {
+                let tab = self.data.active_tab();
+                if tab.is_some_and(|tab| tab.cwd == cwd) {
+                    self.patches_changed(cx);
+                }
             }
             BackendEvent::ThreadChanged { thread } => {
                 self.on_thread_changed(&thread, cx);
@@ -360,17 +378,12 @@ impl AppState {
         let Some(tab) = self.data.active_tab().cloned() else {
             return;
         };
-        let params = format!("{} {}", tab.cwd.display(), tab.path);
         match tab.kind {
-            TabKind::File => self.open_document(tab, cx),
-            TabKind::Diff => self.load_one(
-                Slot::Diff,
-                "diff",
-                params,
-                move |backend| backend.diff(&tab.cwd, &tab.path),
-                |data| &mut data.diff,
-                cx,
-            ),
+            TabKind::File => {
+                self.open_document(tab, cx);
+                self.look_at_changes(cx);
+            }
+            TabKind::Diff => self.load_diff(tab, cx),
         }
     }
 

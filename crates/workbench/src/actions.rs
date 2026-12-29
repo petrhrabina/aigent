@@ -5,7 +5,7 @@ use app_state::AppState;
 use domain::Feature;
 use gpui_kit::*;
 
-use crate::editor;
+use crate::{changes, editor};
 
 actions!(
     aigent,
@@ -55,6 +55,9 @@ actions!(
 /// does nothing.
 pub(crate) fn is_offered(action: &dyn Action, state: &AppState) -> bool {
     if let Some(is_offered) = editor::is_offered(action, state) {
+        return is_offered;
+    }
+    if let Some(is_offered) = changes::is_offered(action, state) {
         return is_offered;
     }
     let is = |other: &dyn Action| action.partial_eq(other);
@@ -131,4 +134,5 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-,", OpenSettings, None),
     ]);
     editor::bind_keys(cx);
+    changes::bind_keys(cx);
 }

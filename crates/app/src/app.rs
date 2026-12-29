@@ -97,7 +97,9 @@ fn open_backend(environment: Known) -> domain::Result<(Arc<dyn Backend>, Layout)
     })?;
     let who = format!("{}/{}", meta::NAME, meta::VERSION);
     let grammars = Grammars::new(grammars, Release::current(who));
-    let backend = LocalBackend::new(Store::open(&path)?).with_grammars(grammars);
+    let backend = LocalBackend::new(Store::open(&path)?)
+        .with_grammars(grammars)
+        .with_environment(environment.clone());
     let backend = backend.with_claude(ClaudeSettings {
         environment,
         ..ClaudeSettings::default()
