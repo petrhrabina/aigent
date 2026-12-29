@@ -308,7 +308,8 @@ order: 30
 
 - Parametry `:workspace` a `:project` dosadí aplikace podle toho, pro co se stránka kreslí.
 - Dotaz je jeden `SELECT`. Spojení je otevřené jen pro čtení a dotaz má časový limit.
-- `Section` se skryje, když všechny dotazy uvnitř vrátí nula řádků. Stránka, která má skryté
+- `Section` se skryje, když všechny dotazy uvnitř vrátí nula řádků. `null` ve `Value` je totéž, jinak
+  by se kvůli `sum` neskryl ani příklad výše. Stránka, která má skryté
   všechny sekce a žádný jiný obsah, se v seznamu nenabídne.
 - Každá komponenta má dvě podoby: view pro okno a Markdown pro agenta.
 - Nástroje pro čtení stránek (dostane je každý thread i každý agent workflow): seznam stránek,
@@ -713,7 +714,8 @@ větve, push a pull.
 **Kroky**
 
 1. **P4:** přečti šablonu MDX parserem, který používá kit (crate `markdown`), a získej strom
-   s komponentami a jejich atributy.
+   s komponentami a jejich atributy. *Vyšel, kroky 1 až 5 jsou hotové, co se při nich rozhodlo, je
+   v `docs/decisions.md`. Jak se šablona píše, říká [pages.md](pages.md).*
 2. `store`: tabulka `record`, načtení schémat z `~/.aigent/schema`, pohled na každé schéma,
    zápis záznamu s kontrolou proti schématu. Pohledy nad tabulkami aplikace.
 3. Spojení pro dotazy šablon: jen pro čtení, jeden `SELECT`, časový limit. Chyba dotazu se
@@ -2011,7 +2013,7 @@ konec řádku, jazyk.
 
 - Parser je po ruce: crate `markdown` 1.0, který kit používá, umí konstrukce MDX (prvky JSX
   s atributy) a vrací je jako uzly stromu. `TextView` má MDX jako volitelné rozšíření
-  **(ověřit, pokus P4)**: buď pustí vlastní komponenty přes pluginy, nebo se strom projde
+  *(ověřeno pokusem P4, platí druhá cesta)*: buď pustí vlastní komponenty přes pluginy, nebo se strom projde
   vlastním kódem a `TextView` kreslí jen text mezi komponentami.
 - Sada komponent má výchozí bod v dnešních druzích bloků. Na začátek stačí sekce, tabulka,
   seznam, hodnota a detail. Tabulka přes `Table` kitu.

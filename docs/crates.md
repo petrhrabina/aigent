@@ -31,7 +31,8 @@ of one part then rebuilds that part and what is above it, not the whole applicat
 | `domain` | 1 foundation | The model of the window: workspaces, projects, worktrees, threads, workflows, code. Its rules and the trait `Backend`, behind which all data are. No GPUI. | `language` |
 | `diagnostics` | 1 foundation | The log of a run and the journal of problems, and the binary `errors`, which prints it. No GPUI. | `paths` |
 | `mock_backend` | 1 foundation | `Backend` over a made-up world in memory: for the tests of the window and for `task preview`, never for the application. The files of its workspaces are in `data/`. | `domain`, `language` |
-| `store` | 1 foundation | What arises in the application, in one SQLite database: the workspaces, what is known of threads (unread, drafts, options, queues) and the state of the window. One thread writes, reads do not wait for it. No GPUI. | `domain` |
+| `store` | 1 foundation | What arises in the application, in one SQLite database: the workspaces, what is known of threads (unread, drafts, options, queues), the state of the window, and the records of pages with a view for each JSON Schema. One thread writes, reads do not wait for it. `Queries` is what a template may read. No GPUI. | `domain` |
+| `pages` | 1 foundation | A page: a template in MDX read to a tree, its queries, and what they make of it, as data for the window and as Markdown for an agent. How to write one: [pages.md](pages.md). No GPUI. | `store` |
 | `backend` | 1 foundation | `Backend` over real data: the workspaces and the state of the window from `store`, and one proxy for each folder that is used, its answers, and its notifications as events of `domain`. For now files with their saves, git, the copies of open documents that the language servers see, and threads: conversations of Claude Code, listed and read from its files, and the one `Claude` with a session for each open thread. `TranscriptReader` makes the items of a conversation from the messages of Claude. The grammars for colours, when it is given them. | `claude-agent`, `domain`, `grammars`, `language`, `proxy`, `rpc`, `store` |
 | `math` | 1 foundation | A formula as SVG. | none |
 | `mermaid` | 1 foundation | A diagram as SVG. | none |
@@ -44,6 +45,7 @@ of one part then rebuilds that part and what is above it, not the whole applicat
 | `overview` | 3 domain | The page of a workspace. | `app_state`, `domain`, `ui` |
 | `project_view` | 3 domain | The page of a project. | `app_state`, `domain`, `ui` |
 | `workflow_view` | 3 domain | The page of a workflow: the graph of steps, the Observatory, the detail of an agent. | `app_state`, `domain`, `ui` |
+| `page_view` | 3 domain | A page of `pages` drawn: its text, tables, lists, details and problems. What has not changed stays as the user left it. Nothing opens it yet, the window does in the next step of phase 5. | `pages`, `store`, `ui` |
 | `problems_view` | 3 domain | The page of problems: those in the code and those of the application, from the journal. | `app_state`, `diagnostics`, `domain`, `ui` |
 | `thread_view` | 3 domain | The conversation with Claude: the list of its items, tools and their output, diagrams and formulas in Markdown, what Claude asks about, the queue, the composer with the options of Claude. | `app_state`, `domain`, `math`, `mermaid`, `ui` |
 | `file_view` | 3 domain | The editor of a file, and above it what is wrong between the text and the disk, or that the file is too large. | `app_state`, `document`, `language`, `ui` |
