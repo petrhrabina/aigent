@@ -1,39 +1,56 @@
-//! The start of Aigent: turns the log on, makes the backend and opens the window.
+//! The start of Aigent: turns the log on, opens the database and then the window.
+//!
+//! The window waits only for the database. The environment of the login shell comes later, whoever
+//! starts a program needs it, and nothing does yet.
 
-use std::{env, error::Error, io, process::ExitCode, sync::Arc};
+mod crash;
+mod environment;
+mod failure;
+
+use std::{env, error::Error, io, sync::Arc};
 
 use app_state::{AppState, Layout};
+use backend::LocalBackend;
 use diagnostics::Diagnostics;
-use domain::Backend;
+use domain::{Backend, BackendError};
 use gpui_kit::*;
 use paths::Directory;
 use serde_json::json;
+use store::Store;
 use workbench::Workbench;
 
 /// Runs the application until its window is closed.
-pub fn run() -> ExitCode {
-    // Without the log the errors would be lost, so the application does not start at all.
-    let diagnostics = match start_log() {
-        Ok(diagnostics) => diagnostics,
-        Err(error) => {
-            eprintln!("cannot write the log: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    println!("Log: {}", diagnostics.run_file().display());
+pub fn run() {
+    let log = start_log();
+    crash::install(log.as_ref().ok().map(Diagnostics::run_file));
 
-    match backend() {
-        Ok(backend) => {
-            open(backend, diagnostics);
-            ExitCode::SUCCESS
+    // `AllAssets` has every icon of Lucide, the basic `Assets` only those of the components.
+    application().with_assets(assets::AllAssets).run(move |cx| {
+        init(cx);
+        ui::apply_theme(cx);
+        workbench::init(cx);
+        // There is one window, and the application ends when it is closed.
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+
+        match log {
+            Ok(diagnostics) => {
+                println!("Log: {}", diagnostics.run_file().display());
+                environment::load(cx);
+                start(diagnostics, cx);
+            }
+            // Without the log the errors would be lost, so nothing else starts.
+            Err(error) => {
+                eprintln!("the log cannot be written: {error}");
+                let error = BackendError::failed("The log cannot be written", error);
+                failure::show(&error, None, cx);
+            }
         }
-        Err(error) => {
-            tracing::error!(error = &error as &dyn Error, "cannot start");
-            eprintln!("cannot start: {error}");
-            diagnostics.finish();
-            ExitCode::FAILURE
-        }
-    }
+    });
 }
 
 fn start_log() -> io::Result<Diagnostics> {
@@ -45,63 +62,62 @@ fn start_log() -> io::Result<Diagnostics> {
     diagnostics::init(&Directory::logs_directory()?, environment)
 }
 
-/// The made-up world of `mock_backend`. The package that brings the real backend puts it here, for
-/// every build, and takes the feature `mock` away.
-#[cfg(feature = "mock")]
-fn backend() -> io::Result<Arc<dyn Backend>> {
-    use std::time::Duration;
-
-    use mock_backend::MockBackend;
-
-    /// How long each answer takes, in milliseconds.
-    const DELAY: &str = "AIGENT_MOCK_DELAY_MS";
-    // Loading can be seen by then, and is not in the way.
-    let delay = match env::var(DELAY) {
-        Ok(text) => text.parse().map_err(|error| {
-            io::Error::other(format!("{DELAY}={text} is not a number: {error}"))
-        })?,
-        Err(env::VarError::NotPresent) => 100,
-        Err(error) => return Err(io::Error::other(error)),
-    };
-    Ok(Arc::new(MockBackend::new(Duration::from_millis(delay))))
-}
-
-/// There is no real backend yet, see the one above.
-#[cfg(not(feature = "mock"))]
-fn backend() -> io::Result<Arc<dyn Backend>> {
-    Err(io::Error::other(
-        "this build has no backend yet, `task run` starts one with made-up data",
-    ))
-}
-
-fn open(backend: Arc<dyn Backend>, diagnostics: Diagnostics) {
-    let finished = diagnostics.clone();
-    // `AllAssets` has every icon of Lucide, the basic `Assets` only those of the components.
-    application().with_assets(assets::AllAssets).run(move |cx| {
-        init(cx);
-        ui::apply_theme(cx);
-        workbench::init(cx);
-
-        cx.on_app_quit(move |_| {
-            finished.finish();
-            async {}
-        })
-        .detach();
-        // There is one window, and the application ends when it is closed.
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
+/// Opens the database in the background, and the window once it is open.
+fn start(diagnostics: Diagnostics, cx: &mut App) {
+    let opening = cx.background_spawn(async { open_backend() });
+    cx.spawn(async move |cx| {
+        let opened = opening.await;
+        cx.update(|cx| match opened {
+            Ok((backend, layout)) => open(backend, layout, diagnostics, cx),
+            Err(error) => {
+                tracing::error!(error = &error as &dyn Error, "cannot start");
+                failure::show(&error, Some(diagnostics.run_file()), cx);
+                cx.on_app_quit(move |_| {
+                    diagnostics.finish();
+                    async {}
+                })
+                .detach();
             }
-        })
-        .detach();
+        });
+    })
+    .detach();
+}
 
-        let options = workbench::window_options(None, cx);
-        open_window(options, cx, move |window, cx| {
-            let state = cx.new(|cx| {
-                AppState::new(backend, diagnostics, Layout::default(), cx)
-            });
-            cx.new(|cx| Workbench::new(state, window, cx))
-        })
-        .detach_and_log_err(cx);
+fn open_backend() -> domain::Result<(Arc<dyn Backend>, Layout)> {
+    let path = Directory::database_path().map_err(|error| {
+        BackendError::failed("The home folder of Aigent cannot be used", error)
+    })?;
+    let backend = LocalBackend::new(Store::open(&path)?);
+    let layout = Layout::load(&backend);
+    Ok((Arc::new(backend), layout))
+}
+
+fn open(
+    backend: Arc<dyn Backend>,
+    layout: Layout,
+    diagnostics: Diagnostics,
+    cx: &mut App,
+) {
+    let options = workbench::window_options(layout.place.as_ref(), cx);
+    let state = cx.new({
+        let diagnostics = diagnostics.clone();
+        |cx| AppState::new(backend, diagnostics, layout, cx)
     });
+    cx.on_app_quit({
+        let state = state.clone();
+        move |cx| {
+            // The window can be closed within the pause before its layout is saved.
+            let saved = state.update(cx, AppState::save_layout);
+            let diagnostics = diagnostics.clone();
+            async move {
+                saved.await;
+                diagnostics.finish();
+            }
+        }
+    })
+    .detach();
+    open_window(options, cx, move |window, cx| {
+        cx.new(|cx| Workbench::new(state, window, cx))
+    })
+    .detach_and_log_err(cx);
 }

@@ -391,13 +391,14 @@ name = "app"
 version = "0.4.6"
 dependencies = [
  "app_state",
+ "backend",
  "diagnostics",
  "domain",
  "gpui-kit",
  "meta",
- "mock_backend",
  "paths",
  "serde_json",
+ "store",
  "tempfile",
  "tracing",
  "ui",
