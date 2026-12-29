@@ -1,10 +1,15 @@
 //! What language servers offer in the editor, over the made-up one of the mock.
 
+use std::cell::RefCell;
 use std::path::PathBuf;
 
-use app_state::Loadable;
+use app_state::{Loadable, Notice};
+use domain::{
+    BackendEvent, CodeDiagnostic, FileDiagnostics, ServerWork, Severity,
+    Utf16Position,
+};
 use gpui_kit::component::input::EditorState;
-use workbench::actions::{GoBack, GoForward};
+use workbench::actions::{GoBack, GoForward, ShowProblems};
 
 use super::*;
 
@@ -238,8 +243,16 @@ fn an_action_is_chosen_from_the_menu(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn only_a_file_with_a_server_has_its_commands(cx: &mut TestAppContext) {
     let (test, _) = open_files("servers-commands", &[("a.rs", "fn a() {}\n")], cx);
-    const NAMES: [&str; 6] = [
+    const NAMES: [&str; 14] = [
         "Go to Definition",
+        "Find All References",
+        "Go to Implementation",
+        "Go to Type Definition",
+        "Go to Symbol in File",
+        "Go to Symbol in Project",
+        "Format File",
+        "Format Selection",
+        "Restart Language Servers",
         "Show Hover",
         "Show Parameters",
         "Trigger Completion",
@@ -258,10 +271,11 @@ fn only_a_file_with_a_server_has_its_commands(cx: &mut TestAppContext) {
         };
         NAMES.iter().filter(is_there).count()
     };
-    assert_eq!(offered(cx), 6);
+    assert_eq!(offered(cx), 14);
     test.act(cx, |state, cx| state.open_file("CLAUDE.md".into(), cx));
     test.pass_a_while(cx);
-    assert_eq!(offered(cx), 0);
+    // The servers of the other files can be started again from anywhere.
+    assert_eq!(offered(cx), 1);
     test.capture.expect_errors(&[]);
 }
 
@@ -291,5 +305,350 @@ fn an_open_file_with_a_server_rests(cx: &mut TestAppContext) {
         "one letter was drawn {drawn} times"
     );
     test.expect_rest(cx);
+    test.capture.expect_errors(&[]);
+}
+
+/// What a server says of a file: the line from zero, how bad it is and the message.
+fn told(
+    cwd: &std::path::Path,
+    path: &str,
+    items: &[(u32, Severity, &str)],
+) -> BackendEvent {
+    let items = items.iter().map(|(line, severity, message)| {
+        let at = |column| Utf16Position {
+            line: *line,
+            column,
+        };
+        CodeDiagnostic {
+            range: at(3)..at(4),
+            severity: *severity,
+            code: None,
+            source: Some("strict".into()),
+            message: message.to_string(),
+            item: serde_json::Value::Null,
+        }
+    });
+    BackendEvent::Diagnostics(FileDiagnostics {
+        cwd: cwd.to_path_buf(),
+        path: path.into(),
+        server: 7,
+        revision: None,
+        items: items.collect(),
+    })
+}
+
+impl Test {
+    /// How many problems of the code the list draws.
+    fn drawn_problems(&self, cx: &mut TestAppContext) -> usize {
+        let drawn = |ix: &usize, cx: &mut TestAppContext| {
+            self.count(("code-problem", *ix), cx) > 0
+        };
+        (0..3000).take_while(|ix| drawn(ix, cx)).count()
+    }
+
+    fn sidebar_says(&self, text: &str, cx: &TestAppContext) {
+        let title = self.read(cx, |state| state.places.title.clone());
+        assert_eq!(title, text);
+    }
+}
+
+#[gpui_kit::test]
+fn the_problems_are_listed_by_files_and_lead_to_their_places(
+    cx: &mut TestAppContext,
+) {
+    use Severity::{Error, Hint, Warning};
+    let text = "fn a() {}\nfn b() {}\nfn c() {}\n";
+    let (test, cwd) =
+        open_files("servers-problems", &[("a.rs", text), ("b.rs", text)], cx);
+    let send = |path: &str, items: &[(u32, Severity, &str)]| {
+        test.backend.send(&told(&cwd, path, items));
+    };
+    send("a.rs", &[(2, Warning, "unused"), (0, Hint, "a hint")]);
+    send(
+        "b.rs",
+        &[(1, Warning, "unused too"), (2, Error, "it is bad")],
+    );
+    test.pass_a_while(cx);
+    let counts = |cx: &TestAppContext| {
+        test.read(cx, |state| {
+            let it = &state.code_problems;
+            (it.errors, it.warnings, it.notes)
+        })
+    };
+    assert_eq!(counts(cx), (1, 2, 1));
+    test.run(ShowProblems, cx);
+    // The file with an error is the first one, and the error in it. Hints are hidden.
+    let paths = test.read(cx, |state| {
+        let files = state.code_problems.files.iter();
+        files.map(|it| it.path.clone()).collect::<Vec<_>>()
+    });
+    assert_eq!(paths, ["b.rs", "a.rs"]);
+    assert_eq!(test.drawn_problems(cx), 3);
+    test.click("show-notes", cx);
+    assert_eq!(test.drawn_problems(cx), 4);
+    test.click("show-errors", cx);
+    test.click("show-warnings", cx);
+    assert_eq!(test.drawn_problems(cx), 1);
+    test.click("show-errors", cx);
+    test.click("show-warnings", cx);
+    test.click(("problem-file", 0usize), cx);
+    assert_eq!(test.drawn_problems(cx), 2);
+    test.click(("problem-file", 0usize), cx);
+
+    // It leads to a file that was not open, and the arrow returns.
+    test.click(("code-problem", 0usize), cx);
+    test.pass_a_while(cx);
+    assert_eq!(test.place(cx), ("b.rs".into(), 3, 4));
+    test.run(GoBack, cx);
+    // The text of an open file has moved since the server has spoken.
+    test.click_center_tab(1, cx);
+    test.go_to(1, 1, cx);
+    test.write("// new\n", cx);
+    test.run(ShowProblems, cx);
+    test.click(("code-problem", 2usize), cx);
+    test.pass_a_while(cx);
+    assert_eq!(test.place(cx), ("a.rs".into(), 4, 4));
+
+    // What is gone goes from the list.
+    send("b.rs", &[]);
+    test.pass_a_while(cx);
+    assert_eq!(counts(cx), (0, 1, 1));
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn thousands_of_problems_rest_and_only_those_in_sight_are_drawn(
+    cx: &mut TestAppContext,
+) {
+    let (test, cwd) = open_files("servers-many", &[("a.rs", "fn a() {}\n")], cx);
+    let many: Vec<_> = (0..2000)
+        .map(|line| (line, Severity::Error, "it is bad"))
+        .collect();
+    test.backend.send(&told(&cwd, "b.rs", &many));
+    test.pass_a_while(cx);
+    test.run(ShowProblems, cx);
+    test.pass_a_while(cx);
+    let drawn = test.drawn_problems(cx);
+    assert!((5..200).contains(&drawn), "{drawn} rows are drawn");
+    test.expect_rest(cx);
+    // A server that says the same again changes nothing.
+    let before = test.draws.get();
+    for _ in 0..20 {
+        test.backend.send(&told(&cwd, "b.rs", &many));
+        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.run_until_parked();
+    }
+    assert_eq!(test.draws.get(), before);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn references_are_listed_with_their_lines(cx: &mut TestAppContext) {
+    let files = [
+        ("a.rs", "fn main() { helper(); }\n"),
+        ("b.rs", "fn helper() {}\n// one\nfn other() { helper() }\n"),
+    ];
+    let (test, _) = open_files("servers-references", &files, cx);
+    test.go_to(1, 1, cx);
+    // The list has the text of the editor and not that of the disk.
+    test.write("/* é */ ", cx);
+    test.go_to(1, 23, cx);
+    test.press("shift-f12", cx);
+    test.pass_a_while(cx);
+    test.sidebar_says("References to helper", cx);
+    let listed = test.read(cx, |state| {
+        assert_eq!(state.panel, Panel::Places);
+        let files = state.places.files.iter();
+        let lines = files.flat_map(|file| {
+            let lines = file.lines.iter();
+            lines.map(|it| (file.path.clone(), it.line, it.text.clone()))
+        });
+        lines.collect::<Vec<_>>()
+    });
+    let line = |path: &str, line, text: &str| (path.into(), line, text.into());
+    let expected: [(String, usize, String); 2] = [
+        line("a.rs", 1, "/* é */ fn main() { helper(); }"),
+        line("b.rs", 3, "fn other() { helper() }"),
+    ];
+    assert_eq!(listed, expected);
+    test.click("place-line-1-0", cx);
+    test.pass_a_while(cx);
+    assert_eq!(test.place(cx).0, "b.rs");
+    assert_eq!(test.selected(cx), "helper");
+    test.run(GoBack, cx);
+    assert_eq!(test.place(cx), ("a.rs".into(), 1, 23));
+    test.expect_rest(cx);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn one_implementation_is_a_jump_and_more_of_them_a_list(cx: &mut TestAppContext) {
+    let files = [
+        ("a.rs", "trait Draw {}\ntrait Move {}\ntrait Rest {}\n"),
+        ("b.rs", "impl Draw for A {}\nimpl Move for A {}\n"),
+        ("c.rs", "impl Move for B {}\n"),
+    ];
+    let (test, _) = open_files("servers-implementations", &files, cx);
+    test.go_to(1, 8, cx);
+    test.press("cmd-f12", cx);
+    test.pass_a_while(cx);
+    assert_eq!(test.place(cx), ("b.rs".into(), 1, 6));
+    test.sidebar_says("", cx);
+    test.run(GoBack, cx);
+    test.go_to(2, 8, cx);
+    test.press("cmd-f12", cx);
+    test.pass_a_while(cx);
+    test.sidebar_says("Implementations of Move", cx);
+    assert_eq!(test.read(cx, |state| state.places.count), 2);
+    // Nothing to go to is said.
+    test.go_to(3, 8, cx);
+    test.press("cmd-f12", cx);
+    test.pass_a_while(cx);
+    assert_eq!(test.place(cx), ("a.rs".into(), 3, 8));
+    test.sidebar_says("Implementations of Move", cx);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn the_palette_goes_to_symbols(cx: &mut TestAppContext) {
+    let files = [
+        ("a.rs", "fn first() {}\n\nfn second() {}\n"),
+        ("lib/b.rs", "struct Third;\nfn fourth() {}\n"),
+    ];
+    let (test, _) = open_files("servers-symbols", &files, cx);
+    let found = |cx: &TestAppContext| {
+        test.read(cx, |state| {
+            let found = state.symbols.found.items().iter();
+            found.map(|it| it.name.clone()).collect::<Vec<_>>()
+        })
+    };
+    test.press("cmd-shift-o", cx);
+    test.pass_a_while(cx);
+    assert_eq!(found(cx), ["first", "second"]);
+    test.write("scnd", cx);
+    test.pass_a_while(cx);
+    assert_eq!(found(cx), ["second"]);
+    test.press("enter", cx);
+    test.pass_a_while(cx);
+    assert_eq!(test.place(cx), ("a.rs".into(), 3, 4));
+    assert!(test.read(cx, |state| state.symbols.query.is_none()));
+
+    test.press("cmd-t", cx);
+    test.pass_a_while(cx);
+    assert!(found(cx).is_empty(), "the whole project is not listed");
+    test.write("Thi", cx);
+    test.pass_a_while(cx);
+    assert_eq!(found(cx), ["Third"]);
+    test.press("enter", cx);
+    test.pass_a_while(cx);
+    assert_eq!(test.place(cx), ("lib/b.rs".into(), 1, 8));
+    test.run(GoBack, cx);
+    assert_eq!(test.place(cx), ("a.rs".into(), 3, 4));
+    test.expect_rest(cx);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_file_is_formatted_by_a_key_and_when_it_is_saved(cx: &mut TestAppContext) {
+    let text = "fn  a() {}\nfn  b() {}\n";
+    let (test, cwd) = open_files("servers-format", &[("a.rs", text)], cx);
+    let on_disk = || test.backend.file_on_disk(&cwd, "a.rs").unwrap();
+    test.go_to(2, 6, cx);
+    test.press("alt-shift-f", cx);
+    test.pass_a_while(cx);
+    assert_eq!(test.text(cx), "fn a() {}\nfn b() {}\n");
+    assert_eq!(test.place(cx), ("a.rs".into(), 2, 5));
+    test.press("cmd-z", cx);
+    assert_eq!(test.text(cx), text);
+    // Only the line with the selection.
+    test.go_to(2, 6, cx);
+    test.press("cmd-k", cx);
+    test.press("cmd-f", cx);
+    test.pass_a_while(cx);
+    assert_eq!(test.text(cx), "fn  a() {}\nfn b() {}\n");
+
+    // A save does it only when the user wants it.
+    test.press("cmd-s", cx);
+    test.pass_a_while(cx);
+    assert_eq!(on_disk(), "fn  a() {}\nfn b() {}\n");
+    test.act(cx, |state, cx| state.toggle_format_on_save(cx));
+    test.go_to(1, 1, cx);
+    test.write("//   c\n", cx);
+    test.press("cmd-s", cx);
+    test.pass_a_while(cx);
+    let formatted = "// c\nfn a() {}\nfn b() {}\n";
+    assert_eq!(
+        (on_disk().as_str(), test.text(cx).as_str()),
+        (formatted, formatted)
+    );
+
+    // Without an answer it is saved as it is.
+    test.backend.never_format();
+    test.write("//   d\n", cx);
+    test.press("cmd-s", cx);
+    let started = on_disk();
+    assert_eq!(started, formatted, "it waits for the server");
+    test.pass_a_while(cx);
+    test.pass_a_while(cx);
+    assert_eq!(on_disk(), test.text(cx));
+    assert!(on_disk().contains("//   d\n"));
+    let is_unsaved = test.read(cx, |it| it.has_unsaved_files());
+    assert!(!is_unsaved);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn the_work_of_a_server_is_seen_seldom_and_its_end_is_told(cx: &mut TestAppContext) {
+    let (test, cwd) = open_files("servers-work", &[("a.rs", "fn a() {}\n")], cx);
+    test.expect_rest(cx);
+    let send = |message: Option<String>| {
+        let work = message.map(|message| ServerWork {
+            title: "Indexing".into(),
+            message: Some(message),
+            percent: None,
+        });
+        test.backend.send(&BackendEvent::ServerWork {
+            cwd: cwd.clone(),
+            id: (7, "index".into()),
+            work,
+        });
+    };
+    let before = test.draws.get();
+    // A second of it, with a word each 5 ms.
+    for step in 0..200 {
+        send(Some(format!("{step}/200")));
+        cx.executor().advance_clock(Duration::from_millis(5));
+        cx.run_until_parked();
+    }
+    let drawn = test.draws.get() - before;
+    assert!((5..=11).contains(&drawn), "it was drawn {drawn} times");
+    assert_eq!(test.count("server-work", cx), 1);
+    // Nothing moves while the server is quiet, however long the work takes.
+    test.expect_rest(cx);
+    assert_eq!(test.count_label("Indexing 199/200", cx), 1);
+    send(None);
+    test.pass_a_while(cx);
+    assert_eq!(test.count("server-work", cx), 0);
+
+    let notices = Rc::new(RefCell::new(Vec::new()));
+    let (state, told) = (test.state.clone(), notices.clone());
+    cx.update(|cx| {
+        cx.subscribe(&state, move |_, notice: &Notice, _| {
+            told.borrow_mut().push(notice.title.clone());
+        })
+        .detach();
+    });
+    test.backend.send(&BackendEvent::ServerFailed {
+        cwd: cwd.clone(),
+        name: "Rust".into(),
+        why: "It has stopped by itself".into(),
+    });
+    test.pass_a_while(cx);
+    let title = "Rust: a language server does not run";
+    assert_eq!(*notices.borrow(), [title]);
+    test.press("cmd-k", cx);
+    test.press("cmd-r", cx);
+    test.pass_a_while(cx);
+    assert_eq!(test.backend.restarts(), [cwd]);
     test.capture.expect_errors(&[]);
 }

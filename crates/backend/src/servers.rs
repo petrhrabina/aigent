@@ -6,11 +6,11 @@ use std::ops::Range;
 use domain::{
     Abilities, ActionSteps, Asked, BackendError, CodeAction, CodeDiagnostic,
     Coloured, Completions, CopyEnded, CopyError, Definition, FilesEdit, Highlight,
-    Hint, Hover, LanguageServers, RenameTarget, ServerItem, Signatures, TextChange,
-    Utf16Position,
+    Hint, Hover, Indent, LanguageServers, Relation, RenameTarget, ServerItem,
+    Signatures, Symbol, TextChange, Utf16Position,
 };
 use futures::channel::oneshot;
-use lsp_types::Diagnostic;
+use lsp_types::{Diagnostic, FormattingOptions, GotoDefinitionResponse};
 use rpc::{
     RequestId, RpcError,
     plugin::PluginId,
@@ -330,6 +330,84 @@ impl LanguageServers for OpenCopy {
         Ok(Box::pin(async move {
             asked.await?.unwrap_or_else(|| Ok(FilesEdit::default()))
         }))
+    }
+
+    fn related(
+        &self,
+        relation: Relation,
+        at: Utf16Position,
+    ) -> Result<Asked<Vec<Definition>>, CopyEnded> {
+        let (path, position) = (self.path.clone(), told::to_lsp(at));
+        let request = match relation {
+            Relation::References => ProxyRequest::GetReferences { path, position },
+            Relation::Implementations => {
+                ProxyRequest::GotoImplementation { path, position }
+            }
+            Relation::Types => ProxyRequest::GetTypeDefinition {
+                request_id: 0,
+                path,
+                position,
+            },
+        };
+        let cwd = self.cwd.clone();
+        self.ask_servers(request, move |answer| {
+            let places = match answer {
+                ProxyResponse::GetReferencesResponse { references } => {
+                    GotoDefinitionResponse::Array(references)
+                }
+                ProxyResponse::GotoImplementationResponse { resp, .. } => {
+                    resp.unwrap_or(GotoDefinitionResponse::Array(Vec::new()))
+                }
+                ProxyResponse::GetTypeDefinition { definition, .. } => definition,
+                _ => return None,
+            };
+            Some(told::definitions(&cwd, places))
+        })
+    }
+
+    fn symbols(&self) -> Result<Asked<Vec<Symbol>>, CopyEnded> {
+        let path = self.path.clone();
+        let request = ProxyRequest::GetDocumentSymbols { path };
+        self.ask_servers(request, |answer| match answer {
+            ProxyResponse::GetDocumentSymbols { resp } => Some(told::symbols(resp)),
+            _ => None,
+        })
+    }
+
+    fn find_symbols(&self, query: &str) -> Result<Asked<Vec<Symbol>>, CopyEnded> {
+        let request = ProxyRequest::GetWorkspaceSymbols {
+            path: self.path.clone(),
+            query: query.to_string(),
+        };
+        let cwd = self.cwd.clone();
+        self.ask_servers(request, move |answer| match answer {
+            ProxyResponse::GetWorkspaceSymbols { symbols } => {
+                Some(told::found_symbols(&cwd, symbols))
+            }
+            _ => None,
+        })
+    }
+
+    fn format(
+        &self,
+        range: Option<Range<Utf16Position>>,
+        indent: Indent,
+    ) -> Result<Asked<Vec<TextChange>>, CopyEnded> {
+        let request = ProxyRequest::GetDocumentFormatting {
+            path: self.path.clone(),
+            range: range.map(told::range_to_lsp),
+            options: FormattingOptions {
+                tab_size: indent.width,
+                insert_spaces: !indent.is_by_tabs,
+                ..FormattingOptions::default()
+            },
+        };
+        self.ask_servers(request, |answer| match answer {
+            ProxyResponse::GetDocumentFormatting { edits } => {
+                Some(edits.into_iter().map(told::change).collect())
+            }
+            _ => None,
+        })
     }
 
     fn hints(&self) -> Result<Asked<Vec<Hint>>, CopyEnded> {

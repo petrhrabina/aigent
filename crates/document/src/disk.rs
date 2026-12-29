@@ -145,6 +145,22 @@ impl Disk {
         &self.origin
     }
 
+    pub(crate) fn ending(&self) -> LineEnding {
+        self.ending
+    }
+
+    /// Whether a save would write something, as far as it is known.
+    pub(crate) fn takes_save(&self) -> bool {
+        self.differs && self.against.is_none()
+    }
+
+    /// The save under way goes on with the end of the task.
+    pub(crate) fn save_waits_for(&mut self, task: Task<()>) {
+        if let Some(save) = &mut self.save {
+            save._task = Some(task);
+        }
+    }
+
     fn compare(&mut self, text: &Rope) {
         let known = self.text.as_ref();
         self.differs = known.is_none_or(|known| !edits::is_same(known, text));
@@ -284,7 +300,7 @@ impl Document {
         cx.defer(move |cx| {
             settle(&this, cx);
             cx.defer(move |cx| {
-                let sent = this.update(cx, |this, cx| this.send_save(cx));
+                let sent = this.update(cx, |this, cx| this.format_and_save(cx));
                 if let Err(error) = sent {
                     tracing::debug!(%error, "a document was closed before its save");
                 }
@@ -292,7 +308,7 @@ impl Document {
         });
     }
 
-    fn send_save(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn send_save(&mut self, cx: &mut Context<Self>) {
         if !self.disk.differs && self.disk.against.is_none() {
             return self.end_save(Ok(()), cx);
         }

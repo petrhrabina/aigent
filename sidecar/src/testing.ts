@@ -188,7 +188,7 @@ export class Host implements AsyncDisposable {
  * - `tool NAME JSON` calls a tool of the host and answers with its output
  * - `json JSON` ends with the value as the structured output
  * - `raw JSON` sends any message of the SDK
- * - `control` answers with the last request to control the session
+ * - `control` answers with the last request to control the session, but for a question about the context
  * - `flag NAME`, `env NAME`, `pid` and `priority` answer with what the program got
  * - `form` lets an MCP server ask the user and answers with what the user filled in
  * - `hold` works until it is interrupted
@@ -370,7 +370,10 @@ export class StandInClaude {
       case 'control_request': {
         const { request, request_id: id } = data;
 
-        this.#control = request;
+        // The application asks for the context by itself after each answer, whenever it gets to it.
+        if (request.subtype !== 'get_context_usage') {
+          this.#control = request;
+        }
 
         if (request.subtype === 'set_model' && request.model === 'refused') {
           this.#write({ type: 'control_response', response: { subtype: 'error', request_id: id, error: 'The model is not known' } });

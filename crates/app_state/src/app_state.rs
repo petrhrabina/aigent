@@ -6,6 +6,7 @@
 mod actions;
 mod changes;
 mod code;
+mod code_data;
 mod conversation;
 mod data;
 mod edits;
@@ -13,7 +14,10 @@ mod files;
 mod languages;
 mod layout;
 mod loading;
+mod places;
 mod search;
+mod servers;
+mod symbols;
 mod terminals;
 mod threads;
 mod workspaces;
@@ -28,11 +32,12 @@ use domain::{Backend, BackendError, ErrorKind, Feature, TerminalId, ThreadId};
 use futures::StreamExt;
 use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
 
+pub use code_data::{CodeProblem, CodeProblems, FileProblems, Places, SymbolsOf};
 pub use conversation::TranscriptChanged;
 pub use data::{
     Answer, Data, EditorTab, FilePlace, Loadable, Location, OpenFile, OpenTerminal,
-    Panel, PanelSizes, Question, Reveal, RunningProgram, SearchState, TabKind,
-    TerminalLayout, TextSearch, ThrowAway, View, WindowPlace,
+    Panel, PanelSizes, Question, Reveal, RunningProgram, SearchState, SymbolSearch,
+    TabKind, TerminalLayout, TextSearch, ThrowAway, View, WindowPlace,
 };
 pub use files::CloseWindow;
 pub use layout::Layout;
@@ -75,6 +80,10 @@ pub struct AppState {
     /// The partial failures of lists that the user has already seen.
     known_problems: HashSet<String>,
     known_diagnostics: KnownDiagnostics,
+    from_servers: servers::FromServers,
+    /// The question whose answer is a list of places, a new one takes its place.
+    placing: Option<Task<()>>,
+    symbol_list: symbols::SymbolList,
     /// The grammars on their way, by the name in the kit.
     grammars: HashMap<&'static str, Task<()>>,
     /// Waiting for saves before files are closed.
@@ -153,6 +162,9 @@ impl AppState {
             drafts: threads::Drafts::default(),
             known_problems: HashSet::new(),
             known_diagnostics: KnownDiagnostics::default(),
+            from_servers: servers::FromServers::default(),
+            placing: None,
+            symbol_list: symbols::SymbolList::default(),
             grammars: HashMap::new(),
             leaving: None,
             given_up: HashSet::new(),
@@ -197,7 +209,7 @@ impl AppState {
                 | Feature::Git
                 | Feature::Changes
                 | Feature::Tasks
-                | Feature::Diagnostics => {
+                | Feature::LanguageServers => {
                     self.data.workspace.as_ref().is_some_and(|it| !it.missing)
                 }
             }

@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use app_state::{
     AppState, CloseWindow, Notice, NoticeLevel, Panel, PanelSizes, Question,
-    ThrowAway, update,
+    SymbolsOf, ThrowAway, update,
 };
 use diff_view::DiffView;
 use domain::{Feature, ThreadId, WorkspaceId};
@@ -46,7 +46,7 @@ use thread_view::ThreadView;
 use workflow_view::WorkflowView;
 
 use actions::*;
-use editor::GoToLine;
+use editor::{GoToLine, GoToProjectSymbol, GoToSymbol};
 use palette::{Mode, Palette};
 
 pub use title_bar::window_options;
@@ -162,7 +162,7 @@ impl Workbench {
             file,
             diff: cx.new(|cx| DiffView::new(state.clone(), cx)),
             terminals: cx.new(|cx| TerminalPanels::new(state.clone(), window, cx)),
-            problems: cx.new(|cx| ProblemsView::new(state.clone(), cx)),
+            problems: cx.new(|cx| ProblemsView::new(state.clone(), window, cx)),
             palette: None,
             focus_before: None,
             palette_search: None,
@@ -194,6 +194,7 @@ impl Workbench {
         self.palette = Some(palette);
         self.palette_threads(prefix, cx);
         self.palette_files(prefix, cx);
+        self.palette_symbols(prefix, cx);
         cx.notify();
     }
 
@@ -203,6 +204,7 @@ impl Workbench {
             self.has_threads = false;
             self.state.update(cx, |state, cx| {
                 state.stop_finding_files(cx);
+                state.stop_finding_symbols(cx);
                 state.leave_search(cx);
             });
             // The keys of the window hold only with the focus inside of the window.
@@ -218,6 +220,7 @@ impl Workbench {
         let (mode, _) = Mode::of(query, self.state.read(cx));
         self.palette_threads(query, cx);
         self.palette_files(query, cx);
+        self.palette_symbols(query, cx);
         self.palette_search = (mode == Mode::Text).then(|| {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(SEARCH_DELAY).await;
@@ -236,6 +239,16 @@ impl Workbench {
             }
             Mode::Files => {}
             _ => state.stop_finding_files(cx),
+        });
+    }
+
+    fn palette_symbols(&mut self, query: &str, cx: &mut Context<Self>) {
+        let (mode, rest) = Mode::of(query, self.state.read(cx));
+        let query = rest.trim().to_string();
+        self.state.update(cx, |state, cx| match mode {
+            Mode::Symbols => state.find_symbols(SymbolsOf::File, query, cx),
+            Mode::AllSymbols => state.find_symbols(SymbolsOf::Project, query, cx),
+            _ => state.stop_finding_symbols(cx),
         });
     }
 
@@ -369,6 +382,10 @@ impl Workbench {
         let root = palette_action!(root, OpenThreads, Mode::Threads);
         let root = palette_action!(root, OpenPlaces, Mode::Places);
         let root = palette_action!(root, GoToLine, Mode::Line);
+        let root = palette_action!(root, GoToSymbol, Mode::Symbols);
+        let root = palette_action!(root, GoToProjectSymbol, Mode::AllSymbols);
+        let root = state_action!(root, RestartServers, restart_servers);
+        let root = state_action!(root, ToggleFormatOnSave, toggle_format_on_save);
         let root = self.with_editor_actions(root, cx);
         let root = self.with_change_actions(root, cx);
         let root = prepared_action!(root, OpenSettings, "Settings");

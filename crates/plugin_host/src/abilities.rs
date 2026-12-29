@@ -35,6 +35,13 @@ pub(crate) fn abilities(
         ),
         hints: answers(InlayHintRequest::METHOD),
         colours: answers(SemanticTokensFullRequest::METHOD),
+        finds_references: answers(References::METHOD),
+        finds_implementations: answers(GotoImplementation::METHOD),
+        finds_types: answers(GotoTypeDefinition::METHOD),
+        lists_symbols: answers(DocumentSymbolRequest::METHOD),
+        finds_symbols: answers(WorkspaceSymbolRequest::METHOD),
+        formats: answers(Formatting::METHOD),
+        formats_ranges: answers(RangeFormatting::METHOD),
     }
 }
 
@@ -63,6 +70,13 @@ pub(crate) fn both(a: Abilities, b: &Abilities) -> Abilities {
         prepares_rename: a.prepares_rename || b.prepares_rename,
         hints: a.hints || b.hints,
         colours: a.colours || b.colours,
+        finds_references: a.finds_references || b.finds_references,
+        finds_implementations: a.finds_implementations || b.finds_implementations,
+        finds_types: a.finds_types || b.finds_types,
+        lists_symbols: a.lists_symbols || b.lists_symbols,
+        finds_symbols: a.finds_symbols || b.finds_symbols,
+        formats: a.formats || b.formats,
+        formats_ranges: a.formats_ranges || b.formats_ranges,
     }
 }
 

@@ -15,6 +15,8 @@ pub mod watcher;
 
 use anyhow::{Result, anyhow};
 
+pub use plugin_host::lsp::wait_for_servers;
+
 pub fn register_lapce_path() -> Result<()> {
     let exedir = std::env::current_exe()?
         .parent()

@@ -2,18 +2,21 @@ use std::{
     io::{BufRead, BufReader, BufWriter, Write},
     path::{Path, PathBuf},
     process::{self, Child, Command, Stdio},
+    sync::atomic::Ordering,
     thread,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Result, anyhow};
 use crossbeam_channel::{Receiver, Sender, select};
 use floem_rope::Rope;
-use jsonrpc_lite::{Id, Params};
+use jsonrpc_lite::{Id, JsonRpc, Params};
 use lsp_types::{
-    notification::{Initialized, Notification},
+    notification::{Exit, Initialized, Notification},
     request::{Initialize, Request},
     *,
 };
+use parking_lot::{Condvar, Mutex};
 use rpc::{
     RpcError,
     plugin::{PluginId, VoltID},
@@ -36,10 +39,51 @@ use crate::PluginCatalogRpcHandler;
 const HEADER_CONTENT_LENGTH: &str = "content-length";
 const HEADER_CONTENT_TYPE: &str = "content-type";
 
+/// How long a server may take to answer `shutdown`, and then to end by itself. One that does not
+/// listen is killed.
+const TO_LET_GO: Duration = Duration::from_secs(2);
+const TO_EXIT: Duration = Duration::from_secs(1);
+
+/// How many processes of servers there are.
+static RUNNING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+/// Waits until all language servers have ended, but not for longer than `limit`. Returns whether
+/// they have. Somebody has to have told them to.
+pub fn wait_for_servers(limit: Duration) -> bool {
+    let (running, has_changed) = &RUNNING;
+    let end = Instant::now() + limit;
+    let mut running = running.lock();
+    while *running > 0 {
+        if has_changed.wait_until(&mut running, end).timed_out() {
+            return *running == 0;
+        }
+    }
+    true
+}
+
+/// Counts one process of a server from its start to its drop.
+struct Counted(Child);
+
+impl Counted {
+    fn new(process: Child) -> Self {
+        *RUNNING.0.lock() += 1;
+        Self(process)
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        *RUNNING.0.lock() -= 1;
+        RUNNING.1.notify_all();
+    }
+}
+
 pub struct LspClient {
     plugin_rpc: PluginCatalogRpcHandler,
     server_rpc: PluginServerRpcHandler,
-    process: Child,
+    process: Counted,
+    /// It has answered `initialize`, so it knows of `shutdown` too.
+    is_ready: bool,
     workspace: Option<PathBuf>,
     host: PluginHostHandler,
     options: Option<Value>,
@@ -180,10 +224,11 @@ impl LspClient {
             _ => return Err(anyhow!("uri not supported")),
         };
 
-        let mut process = Self::process(workspace.as_ref(), &server, &args)?;
-        let stdin = process.stdin.take().unwrap();
-        let stdout = process.stdout.take().unwrap();
-        let stderr = process.stderr.take().unwrap();
+        let process = Self::process(workspace.as_ref(), &server, &args)?;
+        let mut process = Counted::new(process);
+        let stdin = process.0.stdin.take().unwrap();
+        let stdout = process.0.stdout.take().unwrap();
+        let stderr = process.0.stderr.take().unwrap();
 
         let mut writer = Box::new(BufWriter::new(stdin));
         let (io_tx, io_rx) = crossbeam_channel::unbounded();
@@ -194,15 +239,10 @@ impl LspClient {
             io_tx.clone(),
         );
         let written_to = server.clone();
+        let stop_flag = server_rpc.stop_flag();
         thread::spawn(move || {
             for msg in io_rx {
-                if msg
-                    .get_method()
-                    .map(|x| x == lsp_types::request::Shutdown::METHOD)
-                    .unwrap_or_default()
-                {
-                    break;
-                }
+                let is_last = msg.get_method() == Some(Exit::METHOD);
                 match serde_json::to_string(&msg) {
                     Ok(msg) => {
                         tracing::debug!("write to lsp: {}", msg);
@@ -214,10 +254,15 @@ impl LspClient {
                             .write_all(msg.as_bytes())
                             .and_then(|()| writer.flush())
                         {
-                            tracing::warn!(
+                            let text = format!(
                                 "writing a message to the language server \
                                  {written_to} failed: {err:#}"
                             );
+                            // One that was asked to stop can be gone before it reads all.
+                            match stop_flag.load(Ordering::SeqCst) {
+                                true => tracing::debug!("{text}"),
+                                false => tracing::warn!("{text}"),
+                            }
                         }
                     }
                     Err(err) => {
@@ -227,6 +272,10 @@ impl LspClient {
                              not be serialized and is dropped: {err:#}"
                         );
                     }
+                }
+                // The end of its input tells the server the same once more.
+                if is_last {
+                    break;
                 }
             }
         });
@@ -243,6 +292,16 @@ impl LspClient {
                     Ok(message_str) => {
                         if !message_str.contains("$/progress") {
                             tracing::debug!("read from lsp: {}", message_str);
+                        }
+                        // Its host waits for its end and answers nothing, so who waited for that
+                        // would not read that it is let go.
+                        if local_server_rpc.stop_was_asked()
+                            && matches!(
+                                JsonRpc::parse(&message_str),
+                                Ok(JsonRpc::Request(_))
+                            )
+                        {
+                            continue;
                         }
                         if let Some(resp) = handle_plugin_server_message(
                             &local_server_rpc,
@@ -335,6 +394,7 @@ impl LspClient {
             plugin_rpc,
             server_rpc,
             process,
+            is_ready: false,
             workspace,
             host,
             options,
@@ -432,6 +492,7 @@ impl LspClient {
         };
         match result {
             Ok(result) => {
+                self.is_ready = true;
                 self.host.server_capabilities = result.capabilities;
                 self.host.tell_abilities();
                 self.server_rpc.server_notification(
@@ -492,18 +553,58 @@ impl LspClient {
         // );
     }
 
+    /// Ends the process: by the protocol when it listens, or else by force. The server was asked
+    /// to let go already, see [`PluginServerRpcHandler::shutdown`].
     fn shutdown(&mut self) {
-        if let Err(err) = self.process.kill() {
+        if self.is_ready && self.server_rpc.is_let_go(Instant::now() + TO_LET_GO) {
+            self.server_rpc.server_notification(
+                Exit::METHOD,
+                Value::Null,
+                None,
+                None,
+                false,
+            );
+            if self.has_exited_by(Instant::now() + TO_EXIT) {
+                return;
+            }
+        }
+        tracing::debug!(
+            "the language server of {} is killed",
+            self.server_rpc.volt_id
+        );
+        let process = &mut self.process.0;
+        if let Err(err) = process.kill() {
             tracing::warn!(
                 "the language server of {} could not be killed: {err:#}",
                 self.server_rpc.volt_id
             );
         }
-        if let Err(err) = self.process.wait() {
+        if let Err(err) = process.wait() {
             tracing::warn!(
                 "waiting for the language server of {} to exit failed: {err:#}",
                 self.server_rpc.volt_id
             );
+        }
+    }
+
+    /// The system tells of the end of a process only who asks.
+    fn has_exited_by(&mut self, end: Instant) -> bool {
+        loop {
+            match self.process.0.try_wait() {
+                Ok(Some(_)) => return true,
+                Ok(None) if Instant::now() < end => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Ok(None) => return false,
+                Err(err) => {
+                    tracing::warn!(
+                        "whether the language server of {} has ended is not \
+                         known: {err:#}",
+                        self.server_rpc.volt_id
+                    );
+                    return false;
+                }
+            }
         }
     }
 

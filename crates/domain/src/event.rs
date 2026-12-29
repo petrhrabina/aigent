@@ -34,6 +34,24 @@ pub enum BackendEvent {
     /// A language server knows more than before, so the hints and the colours are to be asked for
     /// again.
     ServersKnowMore { cwd: PathBuf },
+    /// How far a language server of `cwd` is with a longer work, such as reading the project. It can
+    /// come hundreds of times in a second.
+    ServerWork {
+        cwd: PathBuf,
+        /// Which work of which server it is.
+        id: (u64, String),
+        /// `None` once it is done.
+        work: Option<ServerWork>,
+    },
+    /// A language server of `cwd` has ended by itself or could not start. It does not start again
+    /// before [`crate::Backend::restart_servers`].
+    ServerFailed {
+        cwd: PathBuf,
+        /// Of the plugin that starts it.
+        name: String,
+        /// In a sentence without its full stop.
+        why: String,
+    },
     /// A language server wants files to be edited, as a part of the command that it carries out. It
     /// waits for [`crate::Backend::answer_edit`] with this number.
     EditAsked {
@@ -64,6 +82,15 @@ pub enum BackendEvent {
         files: Vec<FileMatches>,
         end: Option<SearchEnd>,
     },
+}
+
+/// A longer work of a language server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerWork {
+    pub title: String,
+    /// What it is at, such as `12/48 (serde)`.
+    pub message: Option<String>,
+    pub percent: Option<u32>,
 }
 
 /// The side of the backend: hands each event to all who listen. Copies share the listeners.

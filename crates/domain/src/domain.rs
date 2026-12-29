@@ -25,8 +25,8 @@ pub use chat::{
     begins_anew,
 };
 pub use code::{
-    Diagnostic, FileMatches, LineMatch, SearchEnd, SearchId, SearchQuery, Severity,
-    TaskInfo, parse_taskfile,
+    FileMatches, LineMatch, SearchEnd, SearchId, SearchQuery, Severity, TaskInfo,
+    parse_taskfile,
 };
 pub use document::{
     Answer, CodeDiagnostic, CopyEnded, CopyError, DocumentCopy, DocumentEdit,
@@ -34,16 +34,16 @@ pub use document::{
     Utf16Position,
 };
 pub use error::{BackendError, ErrorKind, Result};
-pub use event::{BackendEvent, EventSender};
+pub use event::{BackendEvent, EventSender, ServerWork};
 pub use git::{
     Change, ChangeKind, GitStatus, LeftOut, LineChange, LineCounts, Operation,
     Patch, PatchFile, Staged,
 };
 pub use server::{
     Abilities, ActionSteps, Asked, CodeAction, Coloured, Completion, Completions,
-    Definition, EditOfFile, FilesEdit, Highlight, Hint, Hover, LanguageServers,
-    Parameter, ParameterLabel, RenameTarget, ServerItem, Signature, Signatures,
-    TextChange,
+    Definition, EditOfFile, FilesEdit, Highlight, Hint, Hover, Indent,
+    LanguageServers, Parameter, ParameterLabel, Relation, RenameTarget, ServerItem,
+    Signature, Signatures, Symbol, TextChange,
 };
 pub use terminal::{
     NewTerminal, OpenedTerminal, TerminalOutput, TerminalProcess, TerminalSize,

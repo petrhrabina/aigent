@@ -20,7 +20,7 @@ use conversations::{Conversations, Said, uuid};
 use diagnostics::Capture;
 use domain::{
     Backend, BackendError, ChatOption, Item, Mode, NewThread, Page, PageScope,
-    ProfileId, SearchQuery, ThreadId, ThreadStatus, WorkflowId,
+    ProfileId, Relation, SearchQuery, ThreadId, ThreadStatus, WorkflowId,
 };
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::*;
@@ -172,6 +172,17 @@ const PAGES: &[(&str, usize, Prepare)] = &[
             state.set_thread_archived(thread, true, cx);
         }
         state.create_thread(cx);
+    }),
+    // The mock tells of the problems with the first file. `main` opens the page.
+    ("problems-code", 0, |state, cx| {
+        state.open_file(CHANGED.into(), cx);
+    }),
+    // `find_references` asks for them.
+    ("references", 0, |state, cx| {
+        state.open_file(CHANGED.into(), cx);
+    }),
+    ("palette-symbols", 0, |state, cx| {
+        state.open_file(CHANGED.into(), cx);
     }),
     // An action of the window opens the palette, see `main`.
     ("palette", 0, |_, _| {}),
@@ -331,6 +342,39 @@ fn change_file(
     let cwd = cwd.expect("the window is still open");
     backend.write_file(&cwd, CHANGED, Some("// Theirs\n"));
     cx.run_until_parked();
+}
+
+/// Asks for the references to the type in the fifteenth line, which another file has too.
+fn find_references(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    state: &Entity<AppState>,
+    backend: &MockBackend,
+) {
+    let draw = |cx: &mut HeadlessAppContext| {
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .expect("the window is still open");
+        cx.run_until_parked();
+    };
+    let text = "use crate::theme::ThemeSelection;\n\npub fn render(selection: &ThemeSelection) {\n    selection.apply();\n}\n";
+    let cwd = cx.update(|cx| state.read(cx).cwd());
+    let cwd = cwd.expect("a workspace is selected");
+    backend.write_file(&cwd, "crates/mermaid/src/render.rs", Some(text));
+    draw(cx);
+    let column = cx.update(|cx| {
+        let file = state.read(cx).active_file().expect("its tab is selected");
+        let document = file.document.ready().expect("it is loaded");
+        let text = document.read(cx).text();
+        let line = text.lines().nth(14).expect("it has more lines");
+        line.find("ThemeSelection").expect("the type is there") + 1
+    });
+    cx.update(|cx| state.update(cx, |it, cx| it.go_to_line(15, column, cx)));
+    draw(cx);
+    cx.update(|cx| {
+        state.update(cx, |it, cx| it.find_related(Relation::References, cx));
+    });
+    draw(cx);
 }
 
 /// The names of the pictures over a real folder, what is done before drawing and how the folder is.
@@ -601,7 +645,9 @@ fn with_claude(backend: LocalBackend, folder: &Path, kind: &Folder) -> LocalBack
 /// The palette that is open on the page.
 fn palette_of(name: &str) -> Option<Box<dyn Action>> {
     match name {
-        "palette" | "palette-files" | "palette-text" => Some(Box::new(OpenPalette)),
+        "palette" | "palette-files" | "palette-text" | "palette-symbols" => {
+            Some(Box::new(OpenPalette))
+        }
         "palette-commands" | "real-palette-commands" => Some(Box::new(OpenCommands)),
         "palette-threads" => Some(Box::new(OpenThreads)),
         _ => None,
@@ -613,6 +659,7 @@ fn query_of(name: &str) -> &'static str {
     match name {
         "palette-files" => "mermaid rs:12",
         "palette-text" => "#bridge",
+        "palette-symbols" => "=",
         _ => "",
     }
 }
@@ -764,6 +811,13 @@ fn main() {
         }
         if let Some(items) = items_of(name) {
             give_items(&mut cx, window, &state, &backend, items);
+        }
+        if name == "problems-code" {
+            cx.run_until_parked();
+            cx.update(|cx| state.update(cx, |state, cx| state.open_problems(cx)));
+        }
+        if name == "references" {
+            find_references(&mut cx, window, &state, &backend);
         }
         if name.starts_with("file-") {
             change_file(&mut cx, window, &state, &backend);

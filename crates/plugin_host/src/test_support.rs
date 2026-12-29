@@ -2,8 +2,16 @@
 //! the catalog run on.
 
 use std::process::Command;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use serde_json::json;
+
+/// Has the servers of the proxies that start from now on end so long after their last file was closed.
+pub fn end_servers_after(rest: Duration) {
+    let rest = u64::try_from(rest.as_millis()).unwrap_or(u64::MAX);
+    crate::catalog::REST.store(rest, Ordering::Relaxed);
+}
 
 /// A volt that answers `initialize`, so that Lapce sends it a second message, and tells of each
 /// message once it has read its stdin until nothing is left. Then it does what `end` says.

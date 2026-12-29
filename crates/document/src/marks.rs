@@ -4,11 +4,11 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use domain::{CodeDiagnostic, FileDiagnostics, Severity};
+use domain::{CodeDiagnostic, FileDiagnostics, Severity, Utf16Position};
 use gpui_kit::component::highlighter::{Diagnostic, DiagnosticSeverity};
 use gpui_kit::component::{Rope, RopeExt};
 
-use crate::convert::utf16_range;
+use crate::convert::{utf16, utf16_range};
 use crate::edits::Span;
 use crate::history::{History, In, NotKnown};
 
@@ -19,6 +19,7 @@ fn reads_disk(diagnostic: &CodeDiagnostic) -> bool {
 }
 
 /// One diagnostic and its place, in bytes.
+#[derive(PartialEq)]
 struct Mark {
     range: Range<usize>,
     about: CodeDiagnostic,
@@ -32,12 +33,12 @@ pub(crate) struct Marks {
 
 impl Marks {
     /// Takes the whole list of a server, of the text with the number it says. One whose text is gone
-    /// since is left out.
+    /// since is left out. Returns whether anything is another now.
     pub fn replace(
         &mut self,
         told: &FileDiagnostics,
         history: &History,
-    ) -> Result<(), NotKnown> {
+    ) -> Result<bool, NotKnown> {
         let of_text = history.places(In::Revision(told.revision))?;
         let of_disk = history.places(In::Disk)?;
         let marks = told.items.iter().filter_map(|about| {
@@ -50,8 +51,11 @@ impl Marks {
                 about: about.clone(),
             })
         });
-        self.by_server.insert(told.server, marks.collect());
-        Ok(())
+        let marks: Vec<_> = marks.collect();
+        let known = self.by_server.get(&told.server);
+        let is_same = known.map_or(marks.is_empty(), |known| *known == marks);
+        self.by_server.insert(told.server, marks);
+        Ok(!is_same)
     }
 
     pub fn follow(&mut self, spans: &[Span]) {
@@ -82,6 +86,17 @@ impl Marks {
             ..it.about.clone()
         });
         known.collect()
+    }
+
+    /// Where that one is now.
+    pub(crate) fn place_of(
+        &self,
+        about: &CodeDiagnostic,
+        text: &Rope,
+    ) -> Option<Utf16Position> {
+        let mut marks = self.by_server.values().flatten();
+        let mark = marks.find(|it| it.about == *about)?;
+        Some(utf16(text, mark.range.start))
     }
 
     pub fn is_empty(&self) -> bool {

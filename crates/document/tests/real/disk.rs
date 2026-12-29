@@ -21,7 +21,7 @@ impl Test {
         self.cwd.join(FILE)
     }
 
-    fn on_disk(&self) -> Option<String> {
+    pub(crate) fn on_disk(&self) -> Option<String> {
         fs::read_to_string(self.file()).ok()
     }
 

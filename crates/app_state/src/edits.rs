@@ -61,6 +61,10 @@ impl AppState {
     ) {
         match wish {
             Wish::Show { path, at } => self.show_place(tab, path, *at, cx),
+            Wish::Choose(found) => {
+                let title = "Definitions".to_string();
+                self.show_places(tab, title, found.clone(), cx);
+            }
             Wish::Rename { at, new_name, end } => {
                 self.rename(tab, document, *at, new_name.clone(), end.clone(), cx);
             }
@@ -91,14 +95,24 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.note("go to definition", path);
-        let here = self.place_now(cx);
-        self.keep_place(here);
         let tab = EditorTab {
             cwd: from.cwd.clone(),
             path: path.to_string(),
             kind: TabKind::File,
         };
-        self.show_file(tab, Some(Reveal::Server(at)), cx);
+        self.jump(tab, Reveal::Server(at), cx);
+    }
+
+    /// Shows a place of a file and keeps the one of now, so that the arrow back returns to it.
+    pub(crate) fn jump(
+        &mut self,
+        tab: EditorTab,
+        to: Reveal,
+        cx: &mut Context<Self>,
+    ) {
+        let here = self.place_now(cx);
+        self.keep_place(here);
+        self.show_file(tab, Some(to), cx);
     }
 
     /// Where the user is, with the caret in the open file.

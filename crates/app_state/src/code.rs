@@ -43,9 +43,10 @@ impl AppState {
         self.data.root = root;
         self.data.git = Loadable::Loading;
         self.data.commit_error = None;
-        for slot in [Slot::Git, Slot::Tasks, Slot::CodeProblems] {
+        for slot in [Slot::Git, Slot::Tasks] {
             self.reload(slot, cx);
         }
+        self.look_at_servers();
         self.search_elsewhere(cx);
     }
 
@@ -66,11 +67,12 @@ impl AppState {
         data.commit_error = None;
         data.throw_away = None;
         data.tasks = Loadable::Loading;
-        data.code_problems = Loadable::Loading;
         data.back.clear();
         data.forward.clear();
         data.location = Location::default();
         self.forget_search();
+        self.forget_places();
+        self.look_at_servers();
     }
 
     // The tabs of the center

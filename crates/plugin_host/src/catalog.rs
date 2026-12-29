@@ -4,9 +4,10 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     thread,
+    time::{Duration, Instant},
 };
 
 use floem_rope::Rope;
@@ -14,7 +15,6 @@ use lsp_types::{
     DidCloseTextDocumentParams, DidOpenTextDocumentParams, MessageType,
     SemanticTokens, ShowMessageParams, TextDocumentIdentifier, TextDocumentItem,
     notification::{DidCloseTextDocument, DidOpenTextDocument},
-    request::Request,
 };
 use paths::Directory;
 use psp_types::Notification;
@@ -53,6 +53,13 @@ pub struct PluginCatalog {
     pub debuggers: HashMap<String, DebuggerData>,
     pub plugin_configurations: HashMap<String, HashMap<String, serde_json::Value>>,
     pub unactivated_volts: HashMap<VoltID, VoltMetadata>,
+    /// The volts that were started and not ended since. One can have failed.
+    pub active: HashMap<VoltID, VoltMetadata>,
+    /// Those of them that no open file needs, and when they end. Another file can come before that.
+    pub idle: HashMap<VoltID, Instant>,
+    /// How long a volt and its servers go on after the last file they are for was closed. A server
+    /// reads the whole project at its start, so it is not to start with each opening of a file.
+    pub rest: Duration,
     /// The volts that are turned off, and those removed since the start. One can still be on its way to start.
     pub stopped: HashSet<VoltID>,
     /// The volts removed since the start: one that is installed again is a new one.
@@ -70,6 +77,9 @@ pub struct PluginCatalog {
     pub known_languages: Option<HashSet<String>>,
     pub extra_plugin_paths: Vec<PathBuf>,
 }
+
+/// See [`PluginCatalog::rest`]. In milliseconds, a test makes it shorter.
+pub(crate) static REST: AtomicU64 = AtomicU64::new(2 * 60 * 1000);
 
 /// An open document as the servers have been told of it. One that starts later is given this.
 pub struct OpenFile {
@@ -104,6 +114,9 @@ impl PluginCatalog {
             daps: HashMap::new(),
             debuggers: HashMap::new(),
             unactivated_volts: HashMap::new(),
+            active: HashMap::new(),
+            idle: HashMap::new(),
+            rest: Duration::from_millis(REST.load(Ordering::Relaxed)),
             stopped: disabled_volts.iter().cloned().collect(),
             removed: HashSet::new(),
             installing: HashMap::new(),
@@ -247,7 +260,59 @@ impl PluginCatalog {
     fn stop_volt(&mut self, volt_id: &VoltID) {
         self.stopped.insert(volt_id.clone());
         self.unactivated_volts.remove(volt_id);
+        self.end_active(volt_id);
+    }
+
+    /// Ends what runs of `volt_id` and gives back what it was started from.
+    fn end_active(&mut self, volt_id: &VoltID) -> Option<VoltMetadata> {
         self.end_plugins(volt_id, None);
+        self.idle.remove(volt_id);
+        self.active.remove(volt_id)
+    }
+
+    /// Ends the volts, which start again with the next file that needs them.
+    fn give_back(&mut self, volts: &[VoltID]) {
+        for id in volts {
+            if let Some(meta) = self.end_active(id) {
+                self.unactivated_volts.insert(id.clone(), meta);
+            }
+        }
+    }
+
+    /// Notes which volts no open file needs any more.
+    fn look_for_idle(&mut self) {
+        let end = Instant::now() + self.rest;
+        for (id, meta) in &self.active {
+            let activation = meta.activation.as_ref();
+            let is_needed = match activation.and_then(|it| it.language.as_ref()) {
+                Some(named) if !named.is_empty() => {
+                    let mut open = self.open_files.values();
+                    open.any(|open| named.contains(&open.language_id))
+                }
+                _ => !self.open_files.is_empty(),
+            };
+            if is_needed {
+                self.idle.remove(id);
+            } else {
+                self.idle.entry(id.clone()).or_insert(end);
+            }
+        }
+    }
+
+    /// When [`Self::end_idle`] has something to do, if nothing happens until then.
+    pub(crate) fn next_end(&self) -> Option<Instant> {
+        self.idle.values().min().copied()
+    }
+
+    /// Ends the volts whose time has come.
+    pub(crate) fn end_idle(&mut self) {
+        let now = Instant::now();
+        let ended = self.idle.iter().filter(|(_, end)| **end <= now);
+        let ended: Vec<_> = ended.map(|(id, _)| id.clone()).collect();
+        for id in &ended {
+            tracing::debug!("{id} ends, no open file needs it");
+        }
+        self.give_back(&ended);
     }
 
     /// Ends what runs of `volt_id`, the plugin and the servers it has started, but not the servers
@@ -269,19 +334,6 @@ impl PluginCatalog {
 
     fn end(&mut self, plugin: PluginServerRpcHandler) {
         self.ended.insert(plugin.plugin_id);
-        // A server may exit as soon as it reads the request below, before `shutdown` is called.
-        plugin.stop_is_asked();
-        // Without this request the thread that a plugin runs on would wait for the next message.
-        plugin.server_request_async(
-            lsp_types::request::Shutdown::METHOD,
-            Value::Null,
-            None,
-            None,
-            false,
-            // The request is never written, the writing thread ends at it: there is no
-            // answer but the error every pending request ends with.
-            |_| {},
-        );
         plugin.shutdown();
         self.plugin_rpc.given.lock().take_back(plugin.plugin_id);
         self.plugin_rpc.core_rpc.servers_changed();
@@ -295,7 +347,8 @@ impl PluginCatalog {
         }
     }
 
-    fn start(&self, meta: VoltMetadata) {
+    fn start(&mut self, meta: VoltMetadata) {
+        self.active.insert(meta.id(), meta.clone());
         let workspace = self.workspace.clone();
         let configurations = self.plugin_configurations.get(&meta.name).cloned();
         tracing::debug!("{:?} {:?}", meta.id(), configurations);
@@ -446,6 +499,7 @@ impl PluginCatalog {
             }
         }
         self.check_unactivated_volts();
+        self.look_for_idle();
         self.tell_without_plugin(&document.language_id);
 
         let path = document.uri.to_file_path().ok();
@@ -482,6 +536,7 @@ impl PluginCatalog {
                 true,
             );
         }
+        self.look_for_idle();
     }
 
     pub fn handle_did_save_text_document(
@@ -667,7 +722,11 @@ impl PluginCatalog {
             PluginServerLoaded(plugin) => {
                 let is_ended = match plugin.spawned_by {
                     Some(spawned_by) => self.ended.contains(&spawned_by),
-                    None => self.stopped.contains(&plugin.volt_id),
+                    // It can have been given back while it started.
+                    None => {
+                        self.stopped.contains(&plugin.volt_id)
+                            || self.unactivated_volts.contains_key(&plugin.volt_id)
+                    }
                 };
                 if is_ended || self.ended.contains(&plugin.plugin_id) {
                     let spawner =
@@ -713,6 +772,7 @@ impl PluginCatalog {
 
                 let plugin_id = plugin.plugin_id;
                 let spawned_by = plugin.spawned_by;
+                self.look_for_idle();
 
                 self.plugins.insert(plugin.plugin_id, plugin);
                 self.plugin_rpc.core_rpc.servers_changed();
@@ -726,12 +786,28 @@ impl PluginCatalog {
                 }
             }
             ServerStopped(server) => match self.plugins.remove(&server) {
-                Some(server) => self.end(server),
+                Some(server) => {
+                    if !server.stop_was_asked() {
+                        let volt = self.active.get(&server.volt_id);
+                        let name = volt.map_or_else(
+                            || server.volt_id.name.clone(),
+                            |volt| volt.display_name.clone(),
+                        );
+                        let why = "It has stopped by itself".to_string();
+                        self.plugin_rpc.core_rpc.server_failed(name, why);
+                    }
+                    self.end(server);
+                }
                 None => {
                     // It can have died before the word that it runs is here.
                     self.ended.insert(server);
                 }
             },
+            RestartServers => {
+                let volts: Vec<_> = self.active.keys().cloned().collect();
+                self.give_back(&volts);
+                self.check_unactivated_volts();
+            }
             InstallVolt(volt) => {
                 tracing::debug!("InstallVolt {:?}", volt);
                 let volt_id = volt.id();
@@ -762,7 +838,7 @@ impl PluginCatalog {
                     }
                 };
                 self.unactivated_volts.remove(&volt_id);
-                self.end_plugins(&volt_id, None);
+                self.end_active(&volt_id);
                 let plugin_rpc = self.plugin_rpc.clone();
                 thread::spawn(move || {
                     let _alone = CHANGES_PLUGINS.lock();
@@ -1050,8 +1126,8 @@ impl PluginCatalog {
                 );
             }
             Shutdown => {
-                for plugin in self.plugins.values() {
-                    plugin.shutdown();
+                for (_, plugin) in std::mem::take(&mut self.plugins) {
+                    self.end(plugin);
                 }
             }
         }

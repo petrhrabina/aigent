@@ -171,11 +171,15 @@ impl AppState {
         tabs: Vec<EditorTab>,
         cx: &mut Context<Self>,
     ) -> Task<Option<EditorTab>> {
+        let formats = self.data.formats_on_save;
         let saves: Vec<_> = tabs
             .into_iter()
             .filter_map(|tab| {
                 let document = self.document_of(&tab)?;
-                let end = document.update(cx, |document, cx| document.save(cx));
+                let end = document.update(cx, |document, cx| {
+                    document.set_formats_on_save(formats);
+                    document.save(cx)
+                });
                 Some(async move { (tab, end.await) })
             })
             .collect();
@@ -220,6 +224,44 @@ impl AppState {
             NotSaved::Failed(error) => (NoticeLevel::Error, error.message),
         };
         self.show(level, &format!("{} was not saved", tab.name()), message, cx);
+    }
+
+    // The formatting
+
+    /// Formats the file of the selected tab, or only what is selected in it.
+    pub fn format_file(&mut self, only_selected: bool, cx: &mut Context<Self>) {
+        let Some((tab, document)) = self.active_document() else {
+            return;
+        };
+        let detail = format!("{}, only selected: {only_selected}", tab.path);
+        self.note("format file", detail);
+        let formatted =
+            document.update(cx, |document, cx| document.format(only_selected, cx));
+        cx.spawn(async move |this, cx| {
+            if let Err(why) = formatted.await {
+                update(&this, cx, |this, cx| {
+                    let title = format!("{} was not formatted", tab.name());
+                    this.show(NoticeLevel::Warning, &title, why, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Whether each save formats the file first.
+    pub fn toggle_format_on_save(&mut self, cx: &mut Context<Self>) {
+        let formats = !self.data.formats_on_save;
+        self.data.formats_on_save = formats;
+        self.note("toggle format on save", formats);
+        let (title, message) = match formats {
+            true => (
+                "Files are formatted on save",
+                "Those whose language server can do it.",
+            ),
+            false => ("Files are saved as they are", "Nothing formats them."),
+        };
+        self.show(NoticeLevel::Success, title, message.into(), cx);
+        self.changed(cx);
     }
 
     // The answers to a trouble with the disk, for the file of the selected tab

@@ -23,8 +23,8 @@ use std::time::Duration;
 use anyhow::anyhow;
 use domain::{
     Abilities, Asked, BackendError, CodeAction, CodeDiagnostic, Completions,
-    CopyEnded, CopyError, EditOfFile, FilesEdit, LanguageServers, ServerItem,
-    Utf16Position,
+    CopyEnded, CopyError, Definition, EditOfFile, FilesEdit, LanguageServers,
+    ServerItem, Utf16Position,
 };
 use futures::channel::oneshot;
 use futures::future::{Either, select};
@@ -43,7 +43,7 @@ use crate::history::{In, NotKnown};
 use crate::{Document, Link, convert, disk};
 
 /// How long who has asked waits. A server that reads a large project first answers late.
-const LIMIT: Duration = Duration::from_secs(30);
+pub(crate) const LIMIT: Duration = Duration::from_secs(30);
 
 /// The rest in writing before the whole text is asked about. The kit itself waits 100 ms for what
 /// is at the caret. So the servers get the questions one after another, and in the middle of a word
@@ -61,6 +61,8 @@ const BEFORE_RETRY: Duration = Duration::from_millis(100);
 pub enum Wish {
     /// Show a place of a file, whose path is as in [`domain::Definition::path`].
     Show { path: String, at: Utf16Position },
+    /// Let the user choose one of the places where the name is defined.
+    Choose(Vec<Definition>),
     /// Rename the name at the place in all files, this one too.
     Rename {
         at: Utf16Position,
@@ -110,14 +112,15 @@ struct Colours {
 
 /// The answer, or an error when it takes too long. Dropping the question gives it up at the server.
 async fn within<T>(
-    limit: Task<()>,
+    limit: Duration,
+    timer: Task<()>,
     asked: Asked<T>,
 ) -> std::result::Result<T, CopyError> {
-    match select(asked, limit).await {
+    match select(asked, timer).await {
         Either::Left((answer, _)) => answer,
         Either::Right(_) => Err(CopyError::Failed(BackendError::refused(format!(
             "The language server has not answered in {} seconds",
-            LIMIT.as_secs()
+            limit.as_secs_f32()
         )))),
     }
 }
@@ -145,14 +148,26 @@ impl Document {
         ) -> std::result::Result<Asked<T>, CopyEnded>,
         cx: &Context<Self>,
     ) -> Task<std::result::Result<T, CopyError>> {
+        self.ask_within(LIMIT, what, question, cx)
+    }
+
+    pub(crate) fn ask_within<T: 'static>(
+        &self,
+        limit: Duration,
+        what: &'static str,
+        question: impl FnOnce(
+            &dyn LanguageServers,
+        ) -> std::result::Result<Asked<T>, CopyEnded>,
+        cx: &Context<Self>,
+    ) -> Task<std::result::Result<T, CopyError>> {
         let asked = match &self.copy {
             Link::Open(copy) => question(copy.servers()),
             Link::Opening { .. } | Link::Gone => Err(CopyEnded),
         };
-        let limit = cx.background_executor().timer(LIMIT);
+        let timer = cx.background_executor().timer(limit);
         cx.spawn(async move |_, _| {
             let answer = match asked {
-                Ok(asked) => within(limit, asked).await,
+                Ok(asked) => within(limit, timer, asked).await,
                 Err(CopyEnded) => Err(CopyError::Ended),
             };
             answer.inspect_err(|error| log(what, error))
@@ -468,12 +483,48 @@ impl Document {
         offset_at(self.history.text(), at)
     }
 
+    /// The place of the caret for a server, and the word there.
+    pub fn name_at_caret(&self, cx: &App) -> Option<(Utf16Position, String)> {
+        let (editor, _) = self.editor.as_ref()?;
+        let editor = editor.read(cx);
+        let text = editor.text();
+        let offset = text.position_to_offset(&editor.cursor_position());
+        let word = text.word_range(offset).map(|it| text.slice(it).to_string());
+        Some((convert::utf16(text, offset), word.unwrap_or_default()))
+    }
+
+    /// The part of the line `number`, from zero, that is at a place of a server, in its bytes. With
+    /// the line itself.
+    pub fn line_with(&self, place: &Range<Utf16Position>) -> (String, Range<usize>) {
+        let text = self.history.text();
+        let row = place.start.line as usize;
+        let line = match row < text.lines_len() {
+            true => text.slice_line(row).to_string(),
+            false => String::new(),
+        };
+        let line = line.trim_end_matches(['\r', '\n']).to_string();
+        let range = in_line(&line, place);
+        (line, range)
+    }
+
     /// The line and the column of the caret, in characters and from one.
     pub fn caret(&self, cx: &App) -> Option<(usize, usize)> {
         let (editor, _) = self.editor.as_ref()?;
         let at = editor.read(cx).cursor_position();
         Some((at.line as usize + 1, at.character as usize + 1))
     }
+}
+
+/// Where a place of a server is in its first line, in bytes.
+pub fn in_line(line: &str, place: &Range<Utf16Position>) -> Range<usize> {
+    let line = Rope::from(line);
+    let first = |at: Utf16Position| Utf16Position { line: 0, ..at };
+    let start = offset_at(&line, first(place.start));
+    let end = match place.end.line == place.start.line {
+        true => offset_at(&line, first(place.end)),
+        false => line.len(),
+    };
+    start..end.max(start)
 }
 
 /// Answers the editor for one document, as long as its servers can do the same.
@@ -495,6 +546,8 @@ struct Inner {
     offered: RefCell<Option<Offered>>,
     /// The actions in the menu. The kit gives the index back.
     actions: RefCell<Vec<CodeAction>>,
+    /// The last definitions. The kit goes to the first of them, whatever their number is.
+    found: RefCell<Vec<Definition>>,
     /// The text was edited since the hints were asked for the last time.
     has_edits: Cell<bool>,
 }
@@ -508,6 +561,7 @@ impl Provider {
             abilities,
             offered: RefCell::new(None),
             actions: RefCell::new(Vec::new()),
+            found: RefCell::new(Vec::new()),
             has_edits: Cell::new(false),
         }))
     }
@@ -530,17 +584,22 @@ impl Provider {
         };
         lsp.set_completion_highlighter(Rc::new(highlight_characters));
         lsp.completion_menu.max_width = px(480.);
-        let document = self.document.clone();
+        let (this, document) = (self.clone(), self.document.clone());
         lsp.show_document = Some(Rc::new(move |params, _, cx| {
             let Some((path, at)) = convert::target(params) else {
                 return false;
             };
+            let found = this.found.borrow();
+            let is_of_them =
+                |it: &Definition| it.path == path && it.range.start == at;
+            let wish = match found.len() > 1 && found.iter().any(is_of_them) {
+                true => Wish::Choose(found.clone()),
+                false => Wish::Show { path, at },
+            };
             // The editor is in use now, and another place in it can be the target.
             let document = document.clone();
             cx.defer(move |cx| {
-                let shown = document.update(cx, |_, cx| {
-                    cx.emit(Wish::Show { path, at });
-                });
+                let shown = document.update(cx, |_, cx| cx.emit(wish));
                 if let Err(error) = shown {
                     tracing::debug!(%error, "a document was closed before a jump");
                 }
@@ -712,9 +771,18 @@ impl DefinitionProvider for Provider {
         let at = convert::utf16(text, offset);
         let question = move |it: &dyn LanguageServers| it.definitions(at);
         let asked = self.ask("definitions", text, Duration::ZERO, question, cx);
-        let text = text.clone();
+        let (this, text) = (self.clone(), text.clone());
         cx.spawn(async move |_| {
-            let found = asked.await?;
+            let mut found = asked.await?;
+            // More servers of one file can know the same place.
+            let mut known = Vec::new();
+            found.retain(|it| {
+                let place = (it.path.clone(), it.range.start);
+                let is_new = !known.contains(&place);
+                known.push(place);
+                is_new
+            });
+            this.found.replace(found.clone());
             let links = found.iter().filter_map(|it| convert::definition(&text, it));
             Ok(links.collect())
         })

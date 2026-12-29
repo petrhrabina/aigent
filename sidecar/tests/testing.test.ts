@@ -193,6 +193,15 @@ describe('control', () => {
     }
   });
 
+  test('a question about the context is not what it was told last', async () => {
+    const claude = createClaude();
+
+    await claude.receive(control({ subtype: 'set_model', model: 'haiku' }));
+    await claude.receive(control({ subtype: 'get_context_usage' }));
+
+    expect(await claude.say('control')).toMatchObject([{ message: { content: [{ text: expect.stringContaining('set_model') }] } }, { type: 'result' }]);
+  });
+
   test('refuses a model and tells of another mode', async () => {
     const claude = createClaude();
 

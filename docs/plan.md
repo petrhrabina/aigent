@@ -870,7 +870,7 @@ Všechny testy prošly při sloučení, `task checks:full` poběží až po fáz
 **Kroky**
 
 1. Studium Zedu a zápis rozhodnutí: verze dokumentu u serveru, staré odpovědi, pořadí při
-   uložení, start a konec serveru. *Hotovo kromě startu a konce serveru.*
+   uložení, start a konec serveru. *Hotovo.*
 2. Volty: zkopíruj nainstalované do `~/.aigent/plugins` (ručně, jednou) a ověř start serveru.
    *Start ověřený nad kopií ve složce testu, do `~/.aigent` je zkopíruje uživatel.*
 3. Převod typů mezi `lsp-types` 0.95 (proxy) a 0.97 (kit) a převod pozic (znaky ↔ UTF-16) na
@@ -881,10 +881,10 @@ Všechny testy prošly při sloučení, `task checks:full` poběží až po fáz
    k parametrům, stejný symbol, akce kódu, přejmenování, inlay hints, sémantické tokeny. *Hotovo, sémantické tokeny
    nejdou přes trait kitu, viz [decisions.md](decisions.md).*
 6. Požadavek jen pro nejnovější revizi, starší se ruší (`LspCancel`). *Hotovo.*
-7. Panel problémů, seznam referencí, symboly dokumentu v paletě.
-8. Formátování přes `replace_ranges`, volitelně při uložení.
+7. Panel problémů, seznam referencí, symboly dokumentu v paletě. *Hotovo, i se symboly projektu, implementacemi a definicemi typů.*
+8. Formátování přes `replace_ranges`, volitelně při uložení. *Hotovo, při uložení je výchozí stav vypnuto.*
 9. Server startuje s první záložkou souboru jazyka v kořenu a končí po zavření poslední,
-   řádně přes `shutdown` a `exit`. Průběh serveru ve status baru nejvýš jednou za 100 ms.
+   řádně přes `shutdown` a `exit`. Průběh serveru ve status baru nejvýš jednou za 100 ms. *Hotovo.*
 
 **Nedělá se:** code lens, hierarchie volání, debugger, panel pluginů, instalace voltů z aplikace.
 
@@ -894,6 +894,9 @@ Všechny testy prošly při sloučení, `task checks:full` poběží až po fáz
   zahodí, konec serveru,
 - ručně: `rust-analyzer` nad Aigentem a `typescript-language-server` nad `sidecar/src`,
 - psaní v souboru s diagnostikou nebliká.
+
+**Stav: kód hotový 29. 12. 2026.** Větev `rewrite/lsp-panels`, rozhodnutí jsou na konci
+`docs/decisions.md`. Zbývá ruční zkouška nad `rust-analyzer` a `typescript-language-server`.
 
 ### Fáze 10: workflows
 

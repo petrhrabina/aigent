@@ -67,6 +67,27 @@ pub struct LineMatch {
 }
 
 impl LineMatch {
+    /// How many bytes of a longer line are kept, and how many of them can be before the match.
+    const KEPT: usize = 400;
+    const KEPT_BEFORE: usize = 100;
+
+    /// The line `text` with one match, in bytes of it. Of a long line only what is around it.
+    pub fn around(line: usize, text: &str, range: Range<usize>) -> Self {
+        let from = match text.len() > Self::KEPT {
+            true => range.start.saturating_sub(Self::KEPT_BEFORE),
+            false => 0,
+        };
+        let from = text.floor_char_boundary(from);
+        let to = text.floor_char_boundary(from + Self::KEPT);
+        let moved = |at: usize| at.clamp(from, to) - from;
+        Self {
+            line,
+            cut: text[..from].chars().count(),
+            text: text[from..to].to_string(),
+            ranges: vec![moved(range.start)..moved(range.end)],
+        }
+    }
+
     /// The column of the first match, from one, and its length, both in characters.
     pub fn first(&self) -> (usize, usize) {
         let range = self.ranges.first().cloned().unwrap_or_default();
@@ -124,27 +145,13 @@ pub fn parse_taskfile(text: &str) -> Vec<TaskInfo> {
     tasks
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The worst is the first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
     Error,
     Warning,
     Info,
     Hint,
-}
-
-/// An error or a warning in the code, as a language server reports it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Diagnostic {
-    /// The path from `cwd`.
-    pub path: String,
-    /// The number of the line and of the column, from one.
-    pub line: usize,
-    pub column: usize,
-    /// How many characters are marked.
-    pub length: usize,
-    pub severity: Severity,
-    pub message: String,
-    pub source: String,
 }
 
 #[cfg(test)]
@@ -160,6 +167,17 @@ mod tests {
             ranges: vec!["čau ".len().."čau žlutý".len()],
         };
         assert_eq!(found.first(), (15, 5));
+    }
+
+    #[test]
+    fn of_a_long_line_only_what_is_around_the_match_is_kept() {
+        let short = LineMatch::around(3, "let a = b;", 4..5);
+        assert_eq!((short.text.as_str(), short.first()), ("let a = b;", (5, 1)));
+        let long = format!("{}name{}", "é".repeat(500), "x".repeat(500));
+        let found = LineMatch::around(1, &long, 1000..1004);
+        assert_eq!(found.first(), (501, 4));
+        assert_eq!(&found.text[found.ranges[0].clone()], "name");
+        assert!(found.text.len() <= LineMatch::KEPT);
     }
 
     #[test]

@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use document::{Document, DocumentState};
 use domain::{
-    BackendError, Change, ContextPage, Diagnostic, Feature, FileEdit, FileMatches,
-    GitStatus, PageScope, Patch, Place, Profile, Project, ProjectId, Run, RunId,
-    SearchId, SearchQuery, Severity, State, TaskInfo, TerminalId, Thread,
+    BackendError, Change, ContextPage, Feature, FileEdit, FileMatches, GitStatus,
+    PageScope, Patch, Place, Profile, Project, ProjectId, Run, RunId, SearchId,
+    SearchQuery, ServerWork, State, Symbol, TaskInfo, TerminalId, Thread,
     ThreadDetail, ThreadId, ThreadStatus, Utf16Position, Workflow, WorkflowId,
     Workspace, WorkspaceId, Worktree, WorktreeId, main_thread, place,
 };
@@ -17,6 +17,8 @@ use gpui_kit::{Entity, Subscription, Task};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use terminal::Terminal;
+
+use crate::code_data::{CodeProblems, Places, SymbolsOf};
 
 /// How many last used threads have a tab. Each one costs time in every frame.
 const TABS: usize = 20;
@@ -116,6 +118,8 @@ pub enum Panel {
     Search,
     /// The changes in git and the commit.
     Changes,
+    /// The places that a language server has named, such as the references to a name.
+    Places,
     Pages,
     Workflows,
     Project,
@@ -130,6 +134,7 @@ impl Panel {
             Self::FileExplorer => Feature::Files,
             Self::Search => Feature::TextSearch,
             Self::Changes => Feature::Changes,
+            Self::Places => Feature::LanguageServers,
             Self::Pages | Self::ProjectPages => Feature::Pages,
             Self::Workflows => Feature::Workflows,
             Self::Project => Feature::Projects,
@@ -366,6 +371,15 @@ impl TextSearch {
     }
 }
 
+/// What the palette searches for among the symbols.
+#[derive(Default)]
+pub struct SymbolSearch {
+    /// `None` while it does not.
+    pub query: Option<(SymbolsOf, String)>,
+    /// Those of the last query stay until the next ones are known.
+    pub found: Loadable<Vec<Symbol>>,
+}
+
 #[derive(Default)]
 pub struct Data {
     pub workspaces: Loadable<Vec<Workspace>>,
@@ -419,7 +433,13 @@ pub struct Data {
     pub tasks: Loadable<Vec<TaskInfo>>,
     /// The errors and warnings in the code. The problems of the application itself are in
     /// `diagnostics()`.
-    pub code_problems: Loadable<Vec<Diagnostic>>,
+    pub code_problems: CodeProblems,
+    /// What the language servers of the folder are at, the one that says the most first.
+    pub server_works: Vec<ServerWork>,
+    pub places: Places,
+    pub symbols: SymbolSearch,
+    /// Each save formats the file first, when a language server can do it.
+    pub formats_on_save: bool,
     pub search_query: SearchQuery,
     pub search: TextSearch,
     /// The terminals of all workspaces, in the order they were opened.
@@ -582,14 +602,6 @@ impl Data {
     ) -> impl DoubleEndedIterator<Item = &OpenTerminal> {
         let terminals = self.terminals.iter();
         terminals.filter(move |it| it.workspace == *workspace)
-    }
-
-    /// How many errors and how many warnings the code has.
-    pub fn code_problem_counts(&self) -> (usize, usize) {
-        let problems = self.code_problems.items();
-        let errors = problems.iter().filter(|it| it.severity == Severity::Error);
-        let errors = errors.count();
-        (errors, problems.len() - errors)
     }
 
     pub fn current_project(&self) -> Option<&Project> {
@@ -769,6 +781,9 @@ impl Data {
             "terminal": self.terminal.as_ref().map(TerminalId::as_str),
             "committing": self.committing,
             "search": self.search.summary(),
+            "code_problems": [self.code_problems.errors, self.code_problems.warnings],
+            "places": self.places.count,
+            "formats_on_save": self.formats_on_save,
             "history": [self.back.len(), self.forward.len()],
             "run": self.run.as_ref().map(RunId::as_str),
             "run_project": self.run_project.as_ref().map(ProjectId::as_str),
@@ -782,7 +797,6 @@ impl Data {
                 "workflows": self.workflows.summary(),
                 "runs": self.runs.summary(),
                 "tasks": self.tasks.summary(),
-                "code_problems": self.code_problems.summary(),
                 "found_files": self.found_files.summary(),
                 "git": self.git.status(),
             },

@@ -8,11 +8,11 @@ use domain::{
     Abilities, ActionSteps, BackendError, CodeAction, CodeDiagnostic, Completion,
     Completions, CopyError, Definition, EditOfFile, FileDiagnostics, FilesEdit,
     Highlight, Hint, Hover, Parameter, ParameterLabel, RenameTarget, ServerItem,
-    Severity, Signature, Signatures, TextChange, Utf16Position,
+    ServerWork, Severity, Signature, Signatures, Symbol, TextChange, Utf16Position,
 };
 use lsp_types::{
     Diagnostic, DiagnosticSeverity, NumberOrString, Position,
-    PublishDiagnosticsParams,
+    PublishDiagnosticsParams, SymbolKind, WorkDoneProgress,
 };
 use rpc::plugin::PluginId;
 use serde::Serialize;
@@ -112,6 +112,13 @@ pub(crate) fn abilities(it: rpc::proxy::Abilities) -> Abilities {
         prepares_rename: it.prepares_rename,
         hints: it.hints,
         colours: it.colours,
+        finds_references: it.finds_references,
+        finds_implementations: it.finds_implementations,
+        finds_types: it.finds_types,
+        lists_symbols: it.lists_symbols,
+        finds_symbols: it.finds_symbols,
+        formats: it.formats,
+        formats_ranges: it.formats_ranges,
     }
 }
 
@@ -232,6 +239,109 @@ pub(crate) fn definitions(
         })
     });
     found.collect()
+}
+
+fn kind(it: SymbolKind) -> &'static str {
+    match it {
+        SymbolKind::FILE => "file",
+        SymbolKind::MODULE => "module",
+        SymbolKind::NAMESPACE => "namespace",
+        SymbolKind::PACKAGE => "package",
+        SymbolKind::CLASS => "class",
+        SymbolKind::METHOD => "method",
+        SymbolKind::PROPERTY => "property",
+        SymbolKind::FIELD => "field",
+        SymbolKind::CONSTRUCTOR => "constructor",
+        SymbolKind::ENUM => "enum",
+        SymbolKind::INTERFACE => "interface",
+        SymbolKind::FUNCTION => "function",
+        SymbolKind::VARIABLE => "variable",
+        SymbolKind::CONSTANT => "constant",
+        SymbolKind::ENUM_MEMBER => "variant",
+        SymbolKind::STRUCT => "struct",
+        SymbolKind::TYPE_PARAMETER => "type parameter",
+        // Such as an `impl` of Rust, and the values of JSON.
+        _ => "symbol",
+    }
+}
+
+pub(crate) fn symbols(answer: lsp_types::DocumentSymbolResponse) -> Vec<Symbol> {
+    use lsp_types::{DocumentSymbol, DocumentSymbolResponse};
+    fn put(all: &mut Vec<Symbol>, it: DocumentSymbol, inside: Option<&Symbol>) {
+        let symbol = Symbol {
+            name: it.name,
+            kind: kind(it.kind),
+            container: inside.map(|it| it.name.clone()),
+            depth: inside.map_or(0, |it| it.depth + 1),
+            path: None,
+            at: position(it.selection_range.start),
+        };
+        all.push(symbol.clone());
+        for child in it.children.into_iter().flatten() {
+            put(all, child, Some(&symbol));
+        }
+    }
+    let mut all = Vec::new();
+    match answer {
+        DocumentSymbolResponse::Nested(symbols) => {
+            for symbol in symbols {
+                put(&mut all, symbol, None);
+            }
+        }
+        DocumentSymbolResponse::Flat(symbols) => {
+            all.extend(symbols.into_iter().map(|it| Symbol {
+                name: it.name,
+                kind: kind(it.kind),
+                container: it.container_name,
+                depth: 0,
+                path: None,
+                at: position(it.location.range.start),
+            }));
+        }
+    }
+    all
+}
+
+/// Those of a whole project, each with its file.
+pub(crate) fn found_symbols(
+    cwd: &Path,
+    found: Vec<lsp_types::SymbolInformation>,
+) -> Vec<Symbol> {
+    let found = found.into_iter().filter_map(|it| {
+        let Ok(path) = it.location.uri.to_file_path() else {
+            tracing::debug!(uri = %it.location.uri, "a symbol is in what is no file");
+            return None;
+        };
+        Some(Symbol {
+            name: it.name,
+            kind: kind(it.kind),
+            container: it.container_name.filter(|it| !it.is_empty()),
+            depth: 0,
+            path: Some(path_from(cwd, &path)),
+            at: position(it.location.range.start),
+        })
+    });
+    found.collect()
+}
+
+/// What the work is at after one more word of the server. It says the title only once.
+pub(crate) fn work(
+    before: Option<&ServerWork>,
+    told: WorkDoneProgress,
+) -> Option<ServerWork> {
+    match told {
+        WorkDoneProgress::Begin(it) => Some(ServerWork {
+            title: it.title,
+            message: it.message,
+            percent: it.percentage,
+        }),
+        WorkDoneProgress::Report(it) => before.map(|before| ServerWork {
+            title: before.title.clone(),
+            message: it.message.or_else(|| before.message.clone()),
+            percent: it.percentage.or(before.percent),
+        }),
+        WorkDoneProgress::End(_) => None,
+    }
 }
 
 pub(crate) fn signatures(it: lsp_types::SignatureHelp) -> Option<Signatures> {
@@ -462,6 +572,56 @@ mod tests {
         assert!(it.is_snippet && it.is_deprecated && !all.is_incomplete);
         assert_eq!((it.additional.as_ref(), it.item.server), (None, 7));
         assert_eq!(it.item.item["data"], json!({ "imports": [1] }));
+    }
+
+    #[test]
+    fn symbols_come_with_what_they_are_in() {
+        let place = |line: u32| {
+            let at = json!({ "line": line, "character": 4 });
+            json!({ "start": at, "end": at })
+        };
+        let nested = json!([{
+            "name": "Shop", "kind": 23, "range": place(0), "selectionRange": place(1),
+            "children": [
+                { "name": "open", "kind": 6, "range": place(2), "selectionRange": place(3) },
+            ],
+        }]);
+        let all = symbols(serde_json::from_value(nested).unwrap());
+        let told: Vec<_> = all
+            .iter()
+            .map(|it| (it.name.as_str(), it.kind, it.depth, it.at.line))
+            .collect();
+        assert_eq!(told, [("Shop", "struct", 0, 1), ("open", "method", 1, 3)]);
+        assert_eq!(all[1].container.as_deref(), Some("Shop"));
+
+        let found = json!([
+            { "name": "a", "kind": 12, "containerName": "",
+                "location": { "uri": "file:///w/src/a.rs", "range": place(7) } },
+            { "name": "b", "kind": 12,
+                "location": { "uri": "untitled:b", "range": place(7) } },
+        ]);
+        let all =
+            found_symbols(Path::new("/w"), serde_json::from_value(found).unwrap());
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].path.as_deref(), Some("src/a.rs"));
+        assert_eq!(all[0].container, None);
+    }
+
+    #[test]
+    fn a_work_keeps_what_the_server_does_not_say_again() {
+        let told =
+            |value| serde_json::from_value::<WorkDoneProgress>(value).unwrap();
+        let begin = json!({ "kind": "begin", "title": "Indexing", "percentage": 0 });
+        let begun = work(None, told(begin)).unwrap();
+        let report = json!({ "kind": "report", "message": "1/2 (core)" });
+        let at = work(Some(&begun), told(report.clone())).unwrap();
+        assert_eq!(at.title, "Indexing");
+        assert_eq!(
+            (at.message.as_deref(), at.percent),
+            (Some("1/2 (core)"), Some(0))
+        );
+        assert_eq!(work(Some(&at), told(json!({ "kind": "end" }))), None);
+        assert_eq!(work(None, told(report)), None, "of one that has not begun");
     }
 
     #[test]

@@ -23,13 +23,13 @@ use std::time::{Duration, Instant, SystemTime};
 
 use domain::{
     Backend, BackendError, BackendEvent, ChatOption, CopyError, Decision,
-    Diagnostic, DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature,
-    FileEdit, FileEntry, GitStatus, Item, Listing, NewProject, NewRun, NewTerminal,
-    NewThread, OpenedDocument, OpenedTerminal, Page, PageScope, Patch, Profile,
-    ProfileId, Project, ProjectId, Result, Run, RunId, Saved, SearchId, SearchQuery,
-    State, TaskInfo, Thread, ThreadDetail, ThreadId, ThreadStatus, Workflow,
-    Workspace, WorkspaceId, Worktree, WorktreeId, checked_name, folder_name,
-    main_thread, parse_taskfile,
+    DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature, FileEdit,
+    FileEntry, GitStatus, Item, Listing, NewProject, NewRun, NewTerminal, NewThread,
+    OpenedDocument, OpenedTerminal, Page, PageScope, Patch, Profile, ProfileId,
+    Project, ProjectId, Result, Run, RunId, Saved, SearchId, SearchQuery, State,
+    TaskInfo, Thread, ThreadDetail, ThreadId, ThreadStatus, Workflow, Workspace,
+    WorkspaceId, Worktree, WorktreeId, checked_name, folder_name, main_thread,
+    parse_taskfile,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use language::{Grammar, Language};
@@ -77,7 +77,9 @@ struct Data {
     branches: HashMap<PathBuf, String>,
     terminals: Vec<MockTerminal>,
     /// Diagnostics by the main folder of a workspace.
-    diagnostics: Vec<(PathBuf, Vec<Diagnostic>)>,
+    diagnostics: Vec<(PathBuf, Vec<code::Mark>)>,
+    /// The folders whose language servers were started again, in that order.
+    restarts: Vec<PathBuf>,
     runs: Vec<RunRecord>,
     ui_state: HashMap<String, Value>,
     damaged_threads: HashMap<WorkspaceId, String>,
@@ -330,10 +332,20 @@ impl MockBackend {
         self.documents.write(cwd, path, now, committed);
     }
 
-    fn set_diagnostics(&self, cwd: &Path, diagnostics: Vec<Diagnostic>) {
+    fn set_diagnostics(&self, cwd: &Path, diagnostics: Vec<code::Mark>) {
         self.data()
             .diagnostics
             .push((cwd.to_path_buf(), diagnostics));
+    }
+
+    /// The folders whose language servers the user has started again.
+    pub fn restarts(&self) -> Vec<PathBuf> {
+        self.data().restarts.clone()
+    }
+
+    /// From now on the language server never answers how a text is to be formatted.
+    pub fn never_format(&self) {
+        self.documents.never_format();
     }
 
     /// The terminals in the order they were opened, the closed ones too.
@@ -1184,9 +1196,14 @@ impl Backend for MockBackend {
             Some(text) => text,
             None => data.files_in(cwd)?.text(path)?,
         };
-        if let Some((_, all)) = code::main_folder(&data.diagnostics, cwd) {
-            let told = code::of_file(cwd, path, all);
-            self.send(&BackendEvent::Diagnostics(told));
+        // The server starts with the first file and looks at the whole project. It says it all again
+        // with each next one.
+        if let Some((_, all)) = code::main_folder(&data.diagnostics, cwd)
+            && documents::serves(path)
+        {
+            for told in code::of_files(cwd, all) {
+                self.send(&BackendEvent::Diagnostics(told));
+            }
         }
         let events = self.events.clone();
         self.documents.open(cwd, path, text, events)
@@ -1302,11 +1319,25 @@ impl Backend for MockBackend {
         }
     }
 
-    fn diagnostics(&self, cwd: &Path) -> Result<Listing<Diagnostic>> {
+    fn lines(
+        &self,
+        cwd: &Path,
+        path: &str,
+        numbers: &[usize],
+    ) -> Result<Vec<String>> {
         let data = self.answer();
-        data.check_folder(cwd)?;
-        let found = code::main_folder(&data.diagnostics, cwd);
-        Ok(found.map(|(_, it)| it.clone()).unwrap_or_default().into())
+        let text = match self.documents.on_disk(cwd, path) {
+            Some(text) => text,
+            None => data.files_in(cwd)?.text(path)?,
+        };
+        let line = |number: &usize| text.lines().nth(number.checked_sub(1)?);
+        let lines = numbers.iter().map(|it| line(it).unwrap_or_default());
+        Ok(lines.map(str::to_string).collect())
+    }
+
+    fn restart_servers(&self, cwd: &Path) -> Result<()> {
+        self.answer().restarts.push(cwd.to_path_buf());
+        Ok(())
     }
 
     fn open_terminal(&self, terminal: &NewTerminal) -> Result<OpenedTerminal> {

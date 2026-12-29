@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use domain::{CodeDiagnostic, Diagnostic, FileDiagnostics, Severity, Utf16Position};
+use domain::{CodeDiagnostic, FileDiagnostics, Severity, Utf16Position};
 
 /// An edit by which the working copy differs from the last commit. The numbers of lines are from
 /// one and are those of the present text of the file.
@@ -52,35 +52,44 @@ pub fn before(text: &str, edits: &[Edit]) -> String {
     before
 }
 
-pub fn diagnostic(
-    path: &str,
-    (line, column, length): (usize, usize, usize),
+/// What is wrong at a place of a file.
+pub(crate) struct Mark {
+    path: &'static str,
+    /// The line and the column, from one, and how many characters are marked.
+    place: (usize, usize, usize),
     severity: Severity,
-    message: &str,
-) -> Diagnostic {
-    Diagnostic {
-        path: path.to_string(),
-        line,
-        column,
-        length,
+    message: &'static str,
+}
+
+pub(crate) fn mark(
+    path: &'static str,
+    place: (usize, usize, usize),
+    severity: Severity,
+    message: &'static str,
+) -> Mark {
+    Mark {
+        path,
+        place,
         severity,
-        message: message.to_string(),
-        source: "rust-analyzer (mock)".to_string(),
+        message,
     }
 }
 
-/// The diagnostics of one file as a language server tells them.
-pub(crate) fn of_file(
-    cwd: &Path,
-    path: &str,
-    all: &[Diagnostic],
-) -> FileDiagnostics {
+/// The diagnostics of all the files as a language server tells them.
+pub(crate) fn of_files(cwd: &Path, all: &[Mark]) -> Vec<FileDiagnostics> {
+    let mut paths: Vec<_> = all.iter().map(|it| it.path).collect();
+    paths.dedup();
+    paths.into_iter().map(|it| of_file(cwd, it, all)).collect()
+}
+
+fn of_file(cwd: &Path, path: &str, all: &[Mark]) -> FileDiagnostics {
     let small = |number: usize| u32::try_from(number).unwrap_or(u32::MAX);
     let items = all.iter().filter(|it| it.path == path).map(|it| {
         // The texts are in ASCII there, where a character is one unit.
-        let line = small(it.line.saturating_sub(1));
-        let column = small(it.column.saturating_sub(1));
-        let end = column + small(it.length);
+        let (line, column, length) = it.place;
+        let line = small(line.saturating_sub(1));
+        let column = small(column.saturating_sub(1));
+        let end = column + small(length);
         CodeDiagnostic {
             range: Utf16Position { line, column }..Utf16Position {
                 line,
@@ -88,8 +97,8 @@ pub(crate) fn of_file(
             },
             severity: it.severity,
             code: None,
-            source: Some(it.source.clone()),
-            message: it.message.clone(),
+            source: Some("rust-analyzer (mock)".to_string()),
+            message: it.message.to_string(),
             item: serde_json::Value::Null,
         }
     });
