@@ -7193,6 +7193,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "page_view"
+version = "0.4.6"
+dependencies = [
+ "gpui-kit",
+ "pages",
+ "serde_json",
+ "store",
+ "tempfile",
+ "ui",
+]
+
+[[package]]
 name = "pages"
 version = "0.4.6"
 dependencies = [

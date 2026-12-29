@@ -8,6 +8,7 @@ extend-exclude = [
   "taskfiles",
   "CLAUDE.md",
   "docs/decisions.md",
+  "docs/pages.md",
   "docs/plan.md",
   "docs/testing.md",
   "sidecar/README.md",
@@ -30,6 +31,8 @@ rcall = "rcall"
 tese = "tese"
 
 [default.extend-words]
+# A function of SQL
+iif = "iif"
 # Czech, in what xtask prints
 modul = "modul"
 modulu = "modulu"

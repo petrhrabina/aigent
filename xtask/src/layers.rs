@@ -14,7 +14,7 @@ use crate::workspace::Workspace;
 /// - 3, domain: one part of the window each, with its views.
 /// - 4, shell: the window, which puts the parts together.
 /// - 5, app: the start-up and the binary.
-const LAYERS: [(&str, u8); 39] = [
+const LAYERS: [(&str, u8); 40] = [
     ("buffer", 0),
     ("claude-agent", 0),
     ("encoding", 0),
@@ -45,6 +45,7 @@ const LAYERS: [(&str, u8); 39] = [
     ("diff_view", 3),
     ("file_view", 3),
     ("overview", 3),
+    ("page_view", 3),
     ("problems_view", 3),
     ("project_view", 3),
     ("sidebar", 3),

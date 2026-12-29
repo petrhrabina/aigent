@@ -1,0 +1,25 @@
+[package]
+name         = "page_view"
+description  = "A page drawn in the window: its text, tables, lists and problems"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "page_view"
+path = "src/page_view.rs"
+
+[dependencies]
+gpui-kit = { workspace = true }
+
+pages = { workspace = true }
+store = { workspace = true }
+ui    = { workspace = true }
+
+[dev-dependencies]
+gpui-kit   = { workspace = true, features = ["test-support"] }
+serde_json = { workspace = true }
+tempfile   = { workspace = true }
