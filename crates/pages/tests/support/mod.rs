@@ -2,8 +2,8 @@
 
 use std::fs;
 
-use domain::WorkspaceId;
-use pages::{Page, Problem, Template};
+use domain::{PageBlock, PageContent, PageProblem, WorkspaceId};
+use pages::Template;
 use serde_json::{Value, json};
 use store::{Owner, Record, Store};
 use tempfile::TempDir;
@@ -76,29 +76,29 @@ impl World {
         self.store.write_records(vec![record]).unwrap();
     }
 
-    pub fn page(&self, owner: &Owner, template: &str) -> Page {
+    pub fn page(&self, owner: &Owner, template: &str) -> PageContent {
         let template = Template::parse("page", template);
-        let page =
+        let (page, _) =
             template.evaluate(&mut self.store.queries(owner.clone()).unwrap());
         // The quick answer is that of the whole page.
         let mut queries = self.store.queries(owner.clone()).unwrap();
-        assert_eq!(template.is_offered(&mut queries), !page.blocks.is_empty());
+        assert_eq!(template.is_offered(&mut queries).0, !page.blocks.is_empty());
         page
     }
 
     pub fn markdown(&self, template: &str) -> String {
-        self.page(&self.shop, template).markdown()
+        pages::markdown(&self.page(&self.shop, template))
     }
 }
 
 /// All problems of the page, also those inside of sections.
-pub fn problems(blocks: &[pages::Block]) -> Vec<Problem> {
+pub fn problems(blocks: &[PageBlock]) -> Vec<PageProblem> {
     let mut found = Vec::new();
     for block in blocks {
         match block {
-            pages::Block::Problem(problem) => found.push(problem.clone()),
-            pages::Block::Section { blocks, .. }
-            | pages::Block::Details { blocks, .. } => found.extend(problems(blocks)),
+            PageBlock::Problem(problem) => found.push(problem.clone()),
+            PageBlock::Section { blocks, .. }
+            | PageBlock::Details { blocks, .. } => found.extend(problems(blocks)),
             _ => {}
         }
     }

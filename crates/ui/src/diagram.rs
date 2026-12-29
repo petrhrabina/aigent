@@ -6,9 +6,9 @@ use gpui_kit::component::text::{
 use gpui_kit::component::{ActiveTheme, v_flex};
 use gpui_kit::*;
 use mermaid::{Color, RenderOptions};
-use ui::{code, message};
 
 use crate::pictures::{Source, picture};
+use crate::{code, message};
 
 pub(crate) struct Diagrams;
 

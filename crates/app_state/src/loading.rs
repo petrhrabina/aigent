@@ -11,7 +11,7 @@ use domain::{
 };
 use gpui_kit::{AppContext, Context, Task};
 
-use crate::data::{Data, Loadable, TabKind, View};
+use crate::data::{Data, Loadable, TabKind};
 use crate::{AppState, MessageReturned, NoticeLevel, update};
 
 /// A slower call is written down as a warning.
@@ -214,6 +214,15 @@ impl AppState {
             BackendEvent::EditAsked { cwd, id, edit } => {
                 self.on_edit_asked(cwd, id, edit, cx);
             }
+            BackendEvent::PagesChanged { workspace } => {
+                self.on_pages_changed(workspace.as_ref(), cx);
+            }
+            BackendEvent::PageChanged { scope, id } => {
+                self.on_page_changed(&scope, &id, cx);
+            }
+            BackendEvent::PageProblems(problems) => {
+                self.on_page_problems(&problems, cx);
+            }
             BackendEvent::DocumentFileChanged { cwd, path } => {
                 if let Some(document) = self.document(cwd, path) {
                     document.update(cx, |document, cx| document.read_disk(cx));
@@ -291,17 +300,8 @@ impl AppState {
             Slot::Runs => self.load_runs(false, cx),
             Slot::Thread => self.load_thread(cx),
             Slot::Page => {
-                let View::Page { scope, id, .. } = self.data.view.clone() else {
-                    return;
-                };
-                self.load_one(
-                    slot,
-                    "page",
-                    format!("{scope:?} {id}"),
-                    move |backend| backend.page(&scope, &id),
-                    |data| &mut data.page,
-                    cx,
-                );
+                self.data.page = Loadable::Loading;
+                self.read_page(cx);
             }
             Slot::Context => {
                 let (Some(id), Some(project)) =
@@ -399,22 +399,6 @@ impl AppState {
         });
         self.loads.insert(slot, task);
         self.changed(cx);
-    }
-
-    fn load_one<T: Send + 'static>(
-        &mut self,
-        slot: Slot,
-        operation: &'static str,
-        params: String,
-        call: impl FnOnce(&dyn Backend) -> Result<T> + Send + 'static,
-        target: fn(&mut Data) -> &mut Loadable<T>,
-        cx: &mut Context<Self>,
-    ) {
-        *target(&mut self.data) = Loadable::Loading;
-        let done = move |this: &mut Self, result, cx: &mut Context<Self>| {
-            *target(&mut this.data) = this.loadable(operation, result, cx);
-        };
-        self.load(slot, operation, params, false, call, done, cx);
     }
 
     /// A loaded list stays in sight while it is renewed. After a failure it no longer counts as

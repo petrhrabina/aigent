@@ -1,7 +1,7 @@
-//! Draws a page with each component and with mistakes to `target/preview/page.png`, by a template over
+//! Draws a page with each component and with mistakes to `target/preview/template.png`, by a template over
 //! a database, without opening a window.
 //!
-//! `cargo run --profile fastdev -p page_view --example preview`
+//! `cargo run --profile fastdev -p page_view --example page_preview`
 
 use std::{fs, path::Path, sync::Arc, time::Duration};
 
@@ -92,7 +92,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let folder =
         Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/preview"));
     fs::create_dir_all(folder)?;
-    let file = folder.canonicalize()?.join("page.png");
+    let file = folder.canonicalize()?.join("template.png");
     cx.capture_screenshot(window)?.save(&file)?;
     println!("{}", file.display());
     Ok(())
@@ -109,7 +109,7 @@ impl Render for Padded {
 
 fn page(
     home: &Path,
-) -> std::result::Result<pages::Page, Box<dyn std::error::Error>> {
+) -> std::result::Result<domain::PageContent, Box<dyn std::error::Error>> {
     let store = Store::open(&home.join("aigent.db"))?;
     let schemas = home.join("schema");
     fs::create_dir(&schemas)?;
@@ -143,5 +143,6 @@ fn page(
         })
         .collect();
     store.write_records(records)?;
-    Ok(Template::parse("page", TEMPLATE).evaluate(&mut store.queries(owner)?))
+    let template = Template::parse("page", TEMPLATE);
+    Ok(template.evaluate(&mut store.queries(owner)?).0)
 }

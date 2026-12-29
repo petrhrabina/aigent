@@ -1,21 +1,20 @@
 //! The parts of a page: what is drawn for each of its blocks.
 
+use domain::{Cell, PageBlock, PageProblem, Rows};
 use gpui_kit::component::{
     IconName, Sizable, StyledExt,
     alert::Alert,
     button::{Button, ButtonVariants},
     h_flex,
-    text::{MarkdownExtensions, TextView, TextViewState},
+    text::TextViewState,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use pages::{Block, Problem};
-use store::{Cell, Rows};
-use ui::{code, message};
+use ui::{code, markdown, message};
 
 use crate::{
-    PageView,
+    LinkClicked, PageView,
     rows::{one_line, rest},
     table::TableView,
 };
@@ -50,7 +49,7 @@ enum Kind {
     },
     Table(TableView),
     /// Without a state of its own.
-    Plain(Block),
+    Plain(PageBlock),
 }
 
 impl Parts {
@@ -61,7 +60,7 @@ impl Parts {
     /// Makes the parts those of `blocks`. Says whether anything has changed.
     pub(crate) fn update(
         &mut self,
-        blocks: &[Block],
+        blocks: &[PageBlock],
         window: &mut Window,
         cx: &mut Context<PageView>,
     ) -> bool {
@@ -148,22 +147,26 @@ impl Parts {
 }
 
 impl Kind {
-    fn new(block: &Block, window: &mut Window, cx: &mut Context<PageView>) -> Self {
-        let mut inside = |blocks: &[Block], cx: &mut Context<PageView>| {
+    fn new(
+        block: &PageBlock,
+        window: &mut Window,
+        cx: &mut Context<PageView>,
+    ) -> Self {
+        let mut inside = |blocks: &[PageBlock], cx: &mut Context<PageView>| {
             let mut parts = Parts::default();
             parts.update(blocks, window, cx);
             parts
         };
         match block {
-            Block::Text(text) => Self::Text {
+            PageBlock::Text(text) => Self::Text {
                 text: text.clone(),
                 state: cx.new(|cx| TextViewState::markdown(text, cx)),
             },
-            Block::Section { title, blocks } => Self::Section {
+            PageBlock::Section { title, blocks } => Self::Section {
                 title: title.clone(),
                 parts: inside(blocks, cx),
             },
-            Block::Details {
+            PageBlock::Details {
                 title,
                 is_open,
                 blocks,
@@ -172,14 +175,16 @@ impl Kind {
                 is_open: *is_open,
                 parts: inside(blocks, cx),
             },
-            Block::Table(rows) => Self::Table(TableView::new(rows, window, cx)),
-            Block::List { .. } | Block::Problem(_) => Self::Plain(block.clone()),
+            PageBlock::Table(rows) => Self::Table(TableView::new(rows, window, cx)),
+            PageBlock::List { .. } | PageBlock::Problem(_) => {
+                Self::Plain(block.clone())
+            }
         }
     }
 
     /// Whether it draws this very block. Details that the user has opened are the same ones.
-    fn is(&self, block: &Block, cx: &App) -> bool {
-        let same = |parts: &Parts, blocks: &[Block]| {
+    fn is(&self, block: &PageBlock, cx: &App) -> bool {
+        let same = |parts: &Parts, blocks: &[PageBlock]| {
             parts.parts.len() == blocks.len()
                 && parts
                     .parts
@@ -188,29 +193,29 @@ impl Kind {
                     .all(|(part, block)| part.kind.is(block, cx))
         };
         match (self, block) {
-            (Self::Text { text, .. }, Block::Text(new)) => text == new,
+            (Self::Text { text, .. }, PageBlock::Text(new)) => text == new,
             (
                 Self::Section { title, parts },
-                Block::Section { title: new, blocks },
+                PageBlock::Section { title: new, blocks },
             )
             | (
                 Self::Details { title, parts, .. },
-                Block::Details {
+                PageBlock::Details {
                     title: new, blocks, ..
                 },
             ) => title == new && same(parts, blocks),
-            (Self::Table(table), Block::Table(rows)) => table.rows(cx) == rows,
+            (Self::Table(table), PageBlock::Table(rows)) => table.rows(cx) == rows,
             (Self::Plain(old), new) => old == new,
             _ => false,
         }
     }
 
-    fn can_become(&self, block: &Block) -> bool {
+    fn can_become(&self, block: &PageBlock) -> bool {
         match (self, block) {
-            (Self::Text { .. }, Block::Text(_))
-            | (Self::Table(_), Block::Table(_)) => true,
-            (Self::Section { title, .. }, Block::Section { title: new, .. })
-            | (Self::Details { title, .. }, Block::Details { title: new, .. }) => {
+            (Self::Text { .. }, PageBlock::Text(_))
+            | (Self::Table(_), PageBlock::Table(_)) => true,
+            (Self::Section { title, .. }, PageBlock::Section { title: new, .. })
+            | (Self::Details { title, .. }, PageBlock::Details { title: new, .. }) => {
                 title == new
             }
             _ => false,
@@ -220,18 +225,18 @@ impl Kind {
     /// Only for a block that it [`can_become`](Self::can_become).
     fn become_block(
         &mut self,
-        block: &Block,
+        block: &PageBlock,
         window: &mut Window,
         cx: &mut Context<PageView>,
     ) {
         match (self, block) {
-            (Self::Text { text, state }, Block::Text(new)) => {
+            (Self::Text { text, state }, PageBlock::Text(new)) => {
                 *text = new.clone();
                 state.update(cx, |state, cx| state.set_text(new, cx));
             }
-            (Self::Table(table), Block::Table(rows)) => table.set_rows(rows, cx),
-            (Self::Section { parts, .. }, Block::Section { blocks, .. })
-            | (Self::Details { parts, .. }, Block::Details { blocks, .. }) => {
+            (Self::Table(table), PageBlock::Table(rows)) => table.set_rows(rows, cx),
+            (Self::Section { parts, .. }, PageBlock::Section { blocks, .. })
+            | (Self::Details { parts, .. }, PageBlock::Details { blocks, .. }) => {
                 parts.update(blocks, window, cx);
             }
             (kind, block) => *kind = Self::new(block, window, cx),
@@ -241,11 +246,21 @@ impl Kind {
     fn draw(&self, path: Vec<usize>, cx: &Context<PageView>) -> AnyElement {
         let id = path.last().copied().unwrap_or_default();
         match self {
-            Self::Text { state, .. } => TextView::new(state)
-                .selectable(true)
-                // Data are escaped, and a template has no HTML either.
-                .markdown_extensions(MarkdownExtensions::default().raw_html(false))
-                .into_any_element(),
+            // Data are escaped, and a template has no HTML either.
+            Self::Text { state, .. } => {
+                let view = cx.weak_entity();
+                markdown(state)
+                    .on_link_click(move |link, event, _, cx| {
+                        if event.is_right_click() {
+                            return;
+                        }
+                        let link = LinkClicked(link.to_string());
+                        if let Err(error) = view.update(cx, |_, cx| cx.emit(link)) {
+                            tracing::debug!(%error, "the page of a link is gone");
+                        }
+                    })
+                    .into_any_element()
+            }
             Self::Section { title, parts } => v_flex()
                 .w_full()
                 .gap_3()
@@ -263,10 +278,10 @@ impl Kind {
                 })
                 .into_any_element(),
             Self::Table(table) => table.draw(cx),
-            Self::Plain(Block::List { rows, is_ordered }) => {
+            Self::Plain(PageBlock::List { rows, is_ordered }) => {
                 list(rows, *is_ordered, cx)
             }
-            Self::Plain(Block::Problem(it)) => problem(id, it),
+            Self::Plain(PageBlock::Problem(it)) => problem(id, it),
             // They have a state, so they are never plain.
             Self::Plain(_) => Empty.into_any_element(),
         }
@@ -335,7 +350,7 @@ fn list(rows: &Rows, is_ordered: bool, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn problem(id: usize, problem: &Problem) -> AnyElement {
+fn problem(id: usize, problem: &PageProblem) -> AnyElement {
     let title = format!("Line {} of the template", problem.line);
     v_flex()
         .id(("page-problem", id))

@@ -19,8 +19,8 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use ui::message;
 
+use crate::Workbench;
 use crate::changes::{NextChange, PreviousChange, ShowFileChanges, path_of};
-use crate::{Workbench, page};
 
 /// A longer name is cut on the tab.
 const TAB_WIDTH: Pixels = px(220.);
@@ -109,7 +109,7 @@ impl Workbench {
         let content = match &self.state.read(cx).view {
             View::Overview => self.overview.clone().into_any_element(),
             View::Project => self.project.clone().into_any_element(),
-            View::Page { .. } => page::page(&self.state, cx),
+            View::Page { .. } => self.page.draw(&self.state, cx),
             View::Workflow(_) => self.workflow.clone().into_any_element(),
             View::Problems => self.problems.clone().into_any_element(),
         };

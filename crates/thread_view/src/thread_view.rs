@@ -2,12 +2,8 @@
 
 mod composer;
 mod context;
-mod diagram;
-mod formula;
 mod item;
-mod markdown;
 mod output;
-mod pictures;
 mod queue;
 mod request;
 mod rows;

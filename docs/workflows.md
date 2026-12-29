@@ -36,7 +36,7 @@ Workflow dostane číslo úkolu, stáhne ho a Claude v něm najde problémy. Vý
       "output": "findings",
       "settings": {
         "instructions": "Najdi v úkolu místa, podle kterých nejde začít pracovat.",
-        "context": [{ "page": "rules", "section": "writing" }],
+        "context": [{ "page": "rules.mdx", "section": "writing" }],
         "model": "sonnet",
         "effort": "medium",
         "max_cost_usd": 0.5

@@ -22,7 +22,7 @@ mod workspaces;
 
 pub use database::Store;
 pub use projects::{ProjectRow, WorktreeRow};
-pub use queries::{Cell, Queries, QueryError, Rows};
+pub use queries::{Queries, QueryError};
 pub use records::{Owner, Record, Which};
 pub use schema::Kind;
 pub use threads::ThreadMeta;

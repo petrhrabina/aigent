@@ -3,7 +3,6 @@
 //! names, the archive and the permissions. Claude Code has to be installed, nobody has to be logged in.
 
 #[path = "../../../sidecar/crate/tests/support/fake_api.rs"]
-#[expect(dead_code, reason = "the tests of `claude-agent` use the rest")]
 mod fake_api;
 
 use std::os::unix::fs::PermissionsExt;
@@ -11,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
-use backend::{ClaudeSettings, LocalBackend};
+use backend::{ClaudeSettings, LocalBackend, PageFolders};
 use domain::{
     Backend, ChatOption, Decision, ItemContent, Mode, NewProject, NewRun, NewThread,
     ProfileId, Request, RequestKind, State, Thread, ThreadDetail, ThreadId,
@@ -493,4 +492,53 @@ fn an_agent_of_a_workflow_stays_in_its_folder() {
     names.retain(|it| *it != "DeferredToolPlaceholder");
     names.sort_unstable();
     assert_eq!(names, ["Read", "StructuredOutput", "Write"]);
+}
+
+/// The three tools of pages get through without a question, and nothing else does.
+#[test]
+fn claude_reads_a_page_without_asking_and_still_asks_before_a_file() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().canonicalize().unwrap();
+    fs::create_dir(root.join("app")).unwrap();
+    let folders = PageFolders {
+        pages: root.join("pages"),
+        of_projects: "projects".into(),
+        schemas: root.join("schema"),
+    };
+    fs::create_dir(&folders.pages).unwrap();
+    fs::create_dir(&folders.schemas).unwrap();
+    fs::write(folders.pages.join("rules.mdx"), "Totals are in cents.").unwrap();
+    let file = root.join("app/total.txt");
+    let read = json!({ "page": "rules.mdx" });
+    let api = FakeApi::start([
+        fake_api::tool("mcp__host__read_page", &read),
+        write(&file, "toolu_1"),
+        text("Done"),
+    ]);
+    let test = open(&root, &api);
+    let test = Test {
+        backend: test.backend.with_pages(folders).unwrap(),
+        ..test
+    };
+    let new = NewThread {
+        workspace: test.workspace.clone(),
+        profile: ProfileId::new("main"),
+    };
+    let id = test.backend.create_thread(&new).unwrap().id;
+    test.backend.watch_thread(Some(&id));
+    test.backend.send_message(&id, "Write the total").unwrap();
+    // The first question is that before the file, so the page was read without one.
+    let asked = test.wait(&id, ThreadStatus::Waiting);
+    let request = asked.chat.unwrap().requests.remove(0);
+    let RequestKind::Permission(permission) = &request.kind else {
+        panic!("{request:?}")
+    };
+    assert_eq!(permission.tool, "Write");
+    let told = api.requests().last().unwrap()["messages"].to_string();
+    assert!(told.contains("Totals are in cents."), "{told}");
+    test.backend
+        .answer_request(&id, &request.id, &Decision::Deny(String::new()))
+        .unwrap();
+    test.wait(&id, ThreadStatus::Idle);
+    assert!(!file.exists());
 }

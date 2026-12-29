@@ -18,9 +18,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use ui::{dollars, line_counts, message, seconds};
+use ui::{dollars, line_counts, markdown, message, seconds};
 
-use crate::markdown::markdown;
 use crate::output::{OnToggle, Output, Part};
 
 /// After this long a running tool shows how long it has been running.

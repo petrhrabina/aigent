@@ -23,6 +23,7 @@ domain        = { workspace = true }
 file_view     = { workspace = true }
 language      = { workspace = true }
 overview      = { workspace = true }
+page_view     = { workspace = true }
 problems_view = { workspace = true }
 project_view  = { workspace = true }
 sidebar       = { workspace = true }

@@ -31,6 +31,7 @@ mermaid         = { path = "crates/mermaid" }
 meta            = { path = "crates/meta" }
 mock_backend    = { path = "crates/mock_backend" }
 overview        = { path = "crates/overview" }
+page_view       = { path = "crates/page_view" }
 pages           = { path = "crates/pages" }
 paths           = { path = "crates/paths" }
 plugin_host     = { path = "crates/plugin_host" }
@@ -74,6 +75,7 @@ proptest           = { version = "1.12", default-features = false, features = ["
 regex              = { version = "1.10.5" }
 reqwest            = { version = "0.11", features = ["blocking", "json", "socks"] }
 rusqlite           = { version = "0.44", default-features = false, features = ["bundled", "fallible_uint", "hooks", "limits"] }
+schemars           = { version = "1.2" }
 serde              = { version = "1.0" }
 serde_json         = { version = "1.0" }
 serde_json_path    = { version = "0.7" }

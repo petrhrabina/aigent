@@ -254,8 +254,8 @@ fn an_agent_reads_pages_as_they_are_now() {
     };
 
     let row = run(json!([
-        { "page": "about", "section": "known" },
-        { "page": "about", "section": "empty" }
+        { "page": "about.mdx", "section": "known" },
+        { "page": "about.mdx", "section": "empty" }
     ]));
     let (asked, _) = conversation(&engine, &row.id, "a");
     assert!(asked.contains("## Title of known\n\n- app"), "{asked}");
@@ -264,9 +264,12 @@ fn an_agent_reads_pages_as_they_are_now() {
 
     // A page that is wrong would be paid for in vain.
     let asked = *world.asked.lock().unwrap();
-    let row = run(json!([{ "page": "about" }]));
+    let row = run(json!([{ "page": "about.mdx" }]));
     let error = row.steps[0].error.as_deref().unwrap();
-    assert!(error.contains("The page about has a mistake"), "{error}");
+    assert!(
+        error.contains("The page about.mdx has a mistake"),
+        "{error}"
+    );
     assert_eq!(*world.asked.lock().unwrap(), asked);
 }
 
@@ -286,7 +289,7 @@ fn an_output_is_a_record_that_a_page_shows() {
             ..world.owner.clone()
         };
         let mut queries = world.store.queries(owner).unwrap();
-        template.evaluate(&mut queries).markdown()
+        pages::markdown(&template.evaluate(&mut queries).0)
     };
     let mut step = agent("ticket", r#"json {"title":"Crash"}"#, "ticket");
     step["record"] = json!({ "key": "title" });

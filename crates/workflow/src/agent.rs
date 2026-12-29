@@ -16,13 +16,13 @@ use claude_agent::{
     Claude, Effort, Error, Message, Options, PermissionMode, SystemPrompt,
     TurnResult,
 };
-use domain::BrickInfo;
+use domain::{BrickInfo, PageBlock, PageProblem};
 use futures::{
     channel::oneshot,
     executor::block_on,
     future::{AbortHandle, Abortable},
 };
-use pages::{Block, Template};
+use pages::Template;
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -123,8 +123,8 @@ impl Brick for Agent {
                             "properties": {
                                 "page": {
                                     "type": "string",
-                                    "pattern": "^(projects/)?[A-Za-z0-9_-]+$",
-                                    "description": "The name of its template"
+                                    "pattern": r"^([^/.][^/]*/)*[^/.][^/]*\.mdx$",
+                                    "description": "The path of its template in the folder of pages"
                                 },
                                 "section": {
                                     "type": "string", "minLength": 1,
@@ -436,13 +436,14 @@ impl Agent {
     /// The template of the page, or of its section.
     fn template(&self, context: &Context) -> Result<Template, String> {
         let Context { page, section } = context;
-        let path = self.pages.join(format!("{page}.mdx"));
+        let path = self.pages.join(page);
         let source =
             fs::read_to_string(&path).map_err(|error| match error.kind() {
                 io::ErrorKind::NotFound => format!("there is no page {page}"),
                 _ => format!("the page {page} cannot be read: {error}"),
             })?;
-        let template = Template::parse(page, &source);
+        let name = path.file_stem().unwrap_or(path.as_os_str());
+        let template = Template::parse(&name.to_string_lossy(), &source);
         match section {
             Some(id) => template
                 .section(id)
@@ -461,14 +462,14 @@ impl Agent {
         };
         let queries = self.store.queries(owner);
         let mut queries = queries.map_err(|error| told(&error))?;
-        let page = template.evaluate(&mut queries);
+        let (page, _) = template.evaluate(&mut queries);
         if let Some(problem) = problem_in(&page.blocks) {
             return Err(format!(
                 "The page {} has a mistake on the line {}: {}",
                 context.page, problem.line, problem.message
             ));
         }
-        let text = page.markdown();
+        let text = pages::markdown(&page);
         Ok(match page.blocks.is_empty() {
             true => format!("{text}\n_Nothing is known here yet._"),
             false => text,
@@ -476,10 +477,10 @@ impl Agent {
     }
 }
 
-fn problem_in(blocks: &[Block]) -> Option<&pages::Problem> {
+fn problem_in(blocks: &[PageBlock]) -> Option<&PageProblem> {
     blocks.iter().find_map(|block| match block {
-        Block::Problem(problem) => Some(problem),
-        Block::Section { blocks, .. } | Block::Details { blocks, .. } => {
+        PageBlock::Problem(problem) => Some(problem),
+        PageBlock::Section { blocks, .. } | PageBlock::Details { blocks, .. } => {
             problem_in(blocks)
         }
         _ => None,

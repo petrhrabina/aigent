@@ -808,11 +808,14 @@ dependencies = [
  "jiff 1.1.1",
  "language",
  "lsp-types 0.95.1",
+ "notify 5.2.0",
+ "pages",
  "parking_lot",
  "paths",
  "proxy",
  "pty",
  "rpc",
+ "schemars",
  "serde",
  "serde_json",
  "store",
@@ -6308,6 +6311,7 @@ dependencies = [
  "domain",
  "futures",
  "language",
+ "pages",
  "regex",
  "serde_json",
  "similar",
@@ -7209,11 +7213,13 @@ dependencies = [
 name = "page_view"
 version = "0.4.6"
 dependencies = [
+ "domain",
  "gpui-kit",
  "pages",
  "serde_json",
  "store",
  "tempfile",
+ "tracing",
  "ui",
 ]
 
@@ -10067,10 +10073,7 @@ version = "0.4.6"
 dependencies = [
  "app_state",
  "domain",
- "futures",
  "gpui-kit",
- "math",
- "mermaid",
  "tracing",
  "ui",
 ]
@@ -10768,7 +10771,10 @@ version = "0.4.6"
 dependencies = [
  "app_state",
  "domain",
+ "futures",
  "gpui-kit",
+ "math",
+ "mermaid",
  "tracing",
 ]
 
@@ -12747,6 +12753,7 @@ dependencies = [
  "language",
  "mock_backend",
  "overview",
+ "page_view",
  "paths",
  "problems_view",
  "project_view",

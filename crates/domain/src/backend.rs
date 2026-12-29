@@ -10,11 +10,11 @@ use serde_json::Value;
 use crate::{
     BackendError, BackendEvent, BrickInfo, ChatOption, ContextPage, Decision,
     DocumentCopy, DocumentOrigin, DocumentText, ErrorKind, FileEdit, FileEntry,
-    GitStatus, NewTerminal, OpenedDocument, OpenedTerminal, Page, PageScope, Patch,
-    Profile, ProfileId, Project, ProjectId, Result, Run, RunId, SearchId,
-    SearchQuery, TaskInfo, Thread, ThreadDetail, ThreadId, Trial, Workflow,
-    WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree, WorktreeId,
-    WorktreeLoss,
+    GitStatus, NewTerminal, OpenedDocument, OpenedTerminal, Page, PageContent,
+    PageScope, Patch, Profile, ProfileId, Project, ProjectId, Result, Run, RunId,
+    SearchId, SearchQuery, TaskInfo, Thread, ThreadDetail, ThreadId, Trial,
+    Workflow, WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree,
+    WorktreeId, WorktreeLoss,
 };
 
 /// A list and what failed while it was read. So one folder that cannot be read does not hide the
@@ -242,11 +242,14 @@ pub trait Backend: Send + Sync {
     /// queue goes on after it.
     fn send_queued(&self, thread: &ThreadId, message: u64) -> Result<()>;
 
-    /// The contents of one folder, the root has an empty id.
+    /// The contents of one folder, the root has an empty id. Pages that have nothing to show are left
+    /// out, and so are folders of only such pages.
     fn pages(&self, scope: &PageScope, folder: &str) -> Result<Listing<Page>>;
+    /// The pages of all folders that have all the words in their titles.
     fn search_pages(&self, scope: &PageScope, query: &str) -> Result<Listing<Page>>;
-    /// The text of a document in Markdown.
-    fn page(&self, scope: &PageScope, id: &str) -> Result<String>;
+    /// The page with the data of now. When it may be another one, [`BackendEvent::PageChanged`] says so,
+    /// once for each call of this.
+    fn page(&self, scope: &PageScope, id: &str) -> Result<PageContent>;
 
     fn workflows(&self, workspace: &WorkspaceId) -> Result<Listing<Arc<Workflow>>>;
     /// The bricks that steps are made of.

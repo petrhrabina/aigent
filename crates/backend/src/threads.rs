@@ -10,7 +10,7 @@ mod talk;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -35,6 +35,8 @@ use uuid::Uuid;
 
 use crate::claude::{Account, ClaudeSettings, Fault, within};
 use crate::keeper;
+use crate::page_tools::{self, Reader};
+use crate::pages::Pages;
 use crate::transcript::TranscriptReader;
 use choices::Choices;
 use talk::{NEW_THREAD, NOT_SENT, STOPPED, State, Talk};
@@ -59,6 +61,8 @@ struct Shared {
     account: Account,
     store: Store,
     events: EventSender,
+    /// Set when there are pages.
+    pages: Arc<OnceLock<Arc<Pages>>>,
     /// All that the window was told about.
     talks: Mutex<HashMap<ThreadId, Arc<Talk>>>,
     /// The one in sight.
@@ -76,6 +80,7 @@ impl Threads {
         settings: ClaudeSettings,
         store: Store,
         events: EventSender,
+        pages: Arc<OnceLock<Arc<Pages>>>,
     ) -> Result<Self> {
         let (keeper, woken) = crossbeam_channel::unbounded();
         let shared = Arc::new_cyclic(|this| Shared {
@@ -83,6 +88,7 @@ impl Threads {
             choices: Mutex::new(Choices::load(&store)),
             store,
             events,
+            pages,
             talks: Mutex::default(),
             watched: Mutex::default(),
             keeper,
@@ -856,6 +862,15 @@ impl Shared {
                 options.other.insert("sessionId".into(), json!(id));
             }
         }
+        if let Some(pages) = self.pages.get() {
+            let (shared, talk) = (self.this.clone(), Arc::downgrade(talk));
+            let reader = move || match (shared.upgrade(), talk.upgrade()) {
+                (Some(shared), Some(talk)) => shared.reader(&talk),
+                _ => Err(gone()),
+            };
+            options.tools = page_tools::tools(pages, reader);
+            options.allowed_tools = page_tools::names();
+        }
         let opened = self.account.call(OPENING, move |claude| {
             let options = options.clone();
             async move { claude.open(options).await }
@@ -906,6 +921,38 @@ impl Shared {
         // The user can be elsewhere already.
         self.wake_keeper();
         Ok(())
+    }
+
+    /// Whose pages the thread reads now: in a worktree those of its project, whatever the user has said of
+    /// the thread.
+    fn reader(&self, talk: &Talk) -> Result<Reader> {
+        let (workspace, cwd, placed) = {
+            let state = talk.state.lock();
+            let placed = state.is_placed.then(|| state.thread.project.clone());
+            (state.workspace.clone(), state.thread.cwd.clone(), placed)
+        };
+        let mut rows = self.store.workspaces()?.into_iter();
+        let main = rows.find(|row| row.id == workspace).ok_or_else(|| {
+            BackendError::not_found(format!("The workspace {workspace}"))
+        })?;
+        let folders = self.store.worktree_folders(&main.cwd)?;
+        let of_folder = folders.into_iter().find(|row| row.cwd == cwd);
+        let of_folder = of_folder.and_then(|row| row.project);
+        let project = match placed {
+            // Only a worktree that is still there goes before the word of the user.
+            Some(placed) => {
+                let now = worktrees::list(&main.cwd).map_err(|error| {
+                    let cause = std::io::Error::other(error.message);
+                    BackendError::failed("The worktrees are not known", cause)
+                })?;
+                match now.iter().any(|it| it.path == cwd) {
+                    true => of_folder,
+                    false => placed,
+                }
+            }
+            None => of_folder,
+        };
+        Ok(Reader { workspace, project })
     }
 
     /// Keeps what Claude Code has said it offers. Returns the name of the chosen model when it is not there

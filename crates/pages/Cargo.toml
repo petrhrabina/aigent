@@ -17,10 +17,10 @@ markdown   = { workspace = true }
 serde      = { workspace = true, features = ["derive"] }
 yaml_serde = { workspace = true }
 
-store = { workspace = true }
+domain = { workspace = true }
+store  = { workspace = true }
 
 [dev-dependencies]
-domain     = { workspace = true }
 proptest   = { workspace = true }
 serde_json = { workspace = true }
 tempfile   = { workspace = true }

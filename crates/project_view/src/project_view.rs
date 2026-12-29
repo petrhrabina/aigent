@@ -220,6 +220,9 @@ impl ProjectView {
     /// shown.
     fn threads(&self, project: &Project, cx: &Context<Self>) -> Option<AnyElement> {
         let state = self.state.read(cx);
+        if !state.offers(Feature::Threads) {
+            return None;
+        }
         let content = match state.placed_threads() {
             Loadable::Loading => loading(cx),
             Loadable::Failed(error) => {
@@ -336,6 +339,7 @@ impl ProjectView {
                                     "{label}-{}",
                                     it.page.id
                                 )))
+                                .test_support()
                                 .gap_2()
                                 .text_sm()
                                 .cursor_pointer()

@@ -6,6 +6,7 @@
 
 use std::{cell::RefCell, collections::BTreeSet, ops::Range};
 
+use domain::PageProblem;
 use markdown::{
     Constructs, MdxSignal, ParseOptions,
     mdast::{AttributeContent, Node as Mdast},
@@ -17,7 +18,6 @@ use markdown::{
 use crate::{
     component::{Component, is_comment, no_script},
     front_matter::{self, FrontMatter},
-    problem::Problem,
 };
 
 /// A template, also one with mistakes: they are shown at their places in the page.
@@ -52,7 +52,7 @@ pub(crate) enum Node {
         query: Query,
         is_ordered: bool,
     },
-    Problem(Problem),
+    Problem(PageProblem),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -136,10 +136,15 @@ fn options() -> ParseOptions {
             mdx_expression_text: true,
             mdx_jsx_flow: true,
             mdx_jsx_text: true,
+            // A bracket in a formula is no script.
+            math_flow: true,
+            math_text: true,
             ..Constructs::gfm()
         },
         // Whatever it is, it is only told that it cannot be there.
         mdx_esm_parse: Some(Box::new(|_| MdxSignal::Ok)),
+        // Two prices in a line would take the component between them for a formula.
+        math_text_single_dollar: false,
         ..ParseOptions::gfm()
     }
 }
@@ -156,13 +161,13 @@ fn only_head(source: &str) -> Mdast {
     to_mdast(source, &options).expect("Markdown without MDX has no errors")
 }
 
-fn syntax(message: &Message) -> Problem {
+fn syntax(message: &Message) -> PageProblem {
     let line = match message.place.as_deref() {
         Some(Place::Position(position)) => position.start.line,
         Some(Place::Point(point)) => point.line,
         None => 1,
     };
-    Problem {
+    PageProblem {
         line,
         message: message.reason.clone(),
         query: None,
@@ -388,7 +393,7 @@ fn without(indent: &str, text: &str) -> String {
 }
 
 /// Finds what is not Markdown in a text, in the order in which it is there.
-fn holes_in(node: &Mdast, holes: &mut Vec<Hole>, problems: &mut Vec<Problem>) {
+fn holes_in(node: &Mdast, holes: &mut Vec<Hole>, problems: &mut Vec<PageProblem>) {
     let mut hole = |position: Option<&Position>, value| {
         holes.push(Hole {
             range: range(position),
@@ -462,8 +467,8 @@ fn has_nothing_inside(component: Component) -> String {
     format!("<{name}> has nothing inside, it is written as <{name} … />")
 }
 
-fn found(line: usize, message: String) -> Problem {
-    Problem {
+fn found(line: usize, message: String) -> PageProblem {
+    PageProblem {
         line,
         message,
         query: None,

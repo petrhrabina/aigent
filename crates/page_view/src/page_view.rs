@@ -5,10 +5,10 @@ mod parts;
 mod rows;
 mod table;
 
+use domain::PageContent;
 use gpui_kit::component::{StyledExt, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use pages::Page;
 use ui::message;
 
 use crate::parts::Parts;
@@ -18,13 +18,20 @@ use crate::parts::Parts;
 pub struct PageView {
     title: SharedString,
     parts: Parts,
+    /// It stays while something else is in the place of the page.
+    scroll: ScrollHandle,
 }
+
+/// The user has clicked on a link in the text, this is what it leads to.
+pub struct LinkClicked(pub String);
+
+impl EventEmitter<LinkClicked> for PageView {}
 
 impl PageView {
     /// Shows `page` in place of the one before. The same one is not drawn again.
     pub fn show(
         &mut self,
-        page: &Page,
+        page: &PageContent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -51,6 +58,7 @@ impl Render for PageView {
             .test_support()
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .child(
                 v_flex()
                     .w_full()

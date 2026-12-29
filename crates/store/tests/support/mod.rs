@@ -5,9 +5,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use domain::{Listing, WorkspaceId};
+use domain::{Cell, Listing, Rows, WorkspaceId};
 use serde_json::{Value, json};
-use store::{Cell, Kind, Owner, Record, Rows, Store};
+use store::{Kind, Owner, Record, Store};
 use tempfile::TempDir;
 
 pub struct World {

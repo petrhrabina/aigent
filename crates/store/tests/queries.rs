@@ -7,10 +7,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use domain::{ProjectId, ThreadId};
+use domain::{Cell, ProjectId, ThreadId};
 use rusqlite::Connection;
 use serde_json::json;
-use store::{Cell, Owner, ThreadMeta};
+use store::{Owner, ThreadMeta};
 use support::{World, price, prices, texts};
 
 #[test]

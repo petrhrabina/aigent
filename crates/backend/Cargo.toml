@@ -17,7 +17,9 @@ crossbeam-channel = { workspace = true }
 futures           = { workspace = true }
 git2              = { workspace = true }
 jiff              = { workspace = true }
+notify            = { workspace = true }
 parking_lot       = { workspace = true }
+schemars          = { workspace = true }
 serde             = { workspace = true, features = ["derive"] }
 serde_json        = { workspace = true }
 thiserror         = { workspace = true }
@@ -34,6 +36,7 @@ claude-agent = { workspace = true }
 domain       = { workspace = true }
 grammars     = { workspace = true }
 language     = { workspace = true }
+pages        = { workspace = true }
 paths        = { workspace = true }
 proxy        = { workspace = true }
 pty          = { workspace = true }

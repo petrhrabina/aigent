@@ -1,12 +1,12 @@
 //! A table of a page, by the table of the kit, which draws only the rows that are seen.
 
+use domain::Rows;
 use gpui_kit::component::{
     Sizable, Size,
     table::{Column, DataTable, TableDelegate, TableState},
     v_flex,
 };
 use gpui_kit::*;
-use store::Rows;
 use ui::message;
 
 use crate::rows::{one_line, rest};

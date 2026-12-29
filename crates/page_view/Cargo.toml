@@ -14,12 +14,15 @@ path = "src/page_view.rs"
 
 [dependencies]
 gpui-kit = { workspace = true }
+tracing  = { workspace = true }
 
-pages = { workspace = true }
-store = { workspace = true }
-ui    = { workspace = true }
+domain = { workspace = true }
+ui     = { workspace = true }
 
 [dev-dependencies]
 gpui-kit   = { workspace = true, features = ["test-support"] }
 serde_json = { workspace = true }
 tempfile   = { workspace = true }
+
+pages = { workspace = true }
+store = { workspace = true }

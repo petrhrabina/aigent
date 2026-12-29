@@ -14,6 +14,7 @@ mod files;
 mod languages;
 mod layout;
 mod loading;
+mod pages;
 mod places;
 mod search;
 mod servers;
@@ -75,6 +76,7 @@ pub struct AppState {
     chat_ticker: Option<Task<()>>,
     /// The open conversation has changed since its last read began.
     is_thread_stale: bool,
+    page_read: pages::PageRead,
     /// The threads whose Claude starts.
     starting: HashMap<ThreadId, Task<()>>,
     drafts: threads::Drafts,
@@ -161,6 +163,7 @@ impl AppState {
             ticker: None,
             chat_ticker: None,
             is_thread_stale: false,
+            page_read: pages::PageRead::default(),
             starting: HashMap::new(),
             drafts: threads::Drafts::default(),
             known_problems: HashSet::new(),

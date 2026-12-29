@@ -2,9 +2,9 @@
 
 mod support;
 
-use pages::{Block, Template};
+use domain::{Cell, PageBlock, Rows};
+use pages::{Reads, Template, markdown};
 use serde_json::json;
-use store::{Cell, Rows};
 use support::{World, problems};
 
 /// The example of the plan.
@@ -40,17 +40,19 @@ fn a_template_is_a_page_of_data() {
         ],
         has_more: false,
     };
-    let section = Block::Section {
+    let section = PageBlock::Section {
         title: "Aktivní položky".to_string(),
         blocks: vec![
-            Block::Table(table),
-            Block::Text("Celkem: 52.5 Kč".to_string()),
+            PageBlock::Table(table),
+            PageBlock::Text("Celkem: 52.5 Kč".to_string()),
         ],
     };
     assert_eq!(page.blocks, [section]);
-    assert_eq!(page.views.iter().collect::<Vec<_>>(), ["price_list"]);
+    let mut queries = world.store.queries(world.shop.clone()).unwrap();
+    let (_, reads) = template.evaluate(&mut queries);
+    assert_eq!(reads, Reads::Views(["price_list".to_string()].into()));
     assert_eq!(
-        page.markdown(),
+        markdown(&page),
         "# Ceník\n\n## Aktivní položky\n\n\
          | name | price |\n| --- | ---: |\n| Apple | 12.5 |\n| Bread \\| rye | 40 |\n\n\
          Celkem: 52.5 Kč\n"
@@ -62,9 +64,9 @@ fn a_template_is_a_page_of_data() {
 fn a_section_is_hidden_only_when_all_its_queries_give_nothing() {
     let world = World::new();
     let titles = |template: &str| -> Vec<String> {
-        fn collect(blocks: &[Block], titles: &mut Vec<String>) {
+        fn collect(blocks: &[PageBlock], titles: &mut Vec<String>) {
             for block in blocks {
-                if let Block::Section { title, blocks } = block {
+                if let PageBlock::Section { title, blocks } = block {
                     titles.push(title.clone());
                     collect(blocks, titles);
                 }
@@ -118,7 +120,7 @@ fn a_page_with_nothing_to_show_is_not_offered() {
     let is_offered = |template: &str| {
         let template = Template::parse("page", template);
         let mut queries = world.store.queries(world.empty.clone()).unwrap();
-        template.is_offered(&mut queries)
+        template.is_offered(&mut queries).0
     };
     let hidden =
         "<Section title=\"A\">\n<Table query=\"select 1 where 0\"/>\n</Section>";
@@ -176,10 +178,10 @@ fn details_know_whether_they_are_open() {
     let world = World::new();
     for (word, expected) in [("", false), ("open", true)] {
         let template = format!("<Details title=\"More\" {word}>\nText\n</Details>");
-        let details = Block::Details {
+        let details = PageBlock::Details {
             title: "More".to_string(),
             is_open: expected,
-            blocks: vec![Block::Text("Text".to_string())],
+            blocks: vec![PageBlock::Text("Text".to_string())],
         };
         assert_eq!(world.page(&world.shop, &template).blocks, [details]);
     }
@@ -234,10 +236,10 @@ if a < b {
 
 A \\{ bracket and 1 < 2.";
     let page = world.page(&world.shop, template);
-    let [Block::Section { blocks, .. }] = &page.blocks[..] else {
+    let [PageBlock::Section { blocks, .. }] = &page.blocks[..] else {
         panic!("{page:?}");
     };
-    assert_eq!(blocks[..], [Block::Text(expected.to_string())]);
+    assert_eq!(blocks[..], [PageBlock::Text(expected.to_string())]);
 
     let windows = template.replace('\n', "\r\n");
     let page = world.page(&world.shop, &windows);
@@ -282,14 +284,15 @@ After
 <Table query=\"delete from record\"/>
 </Section>";
     let page = world.page(&world.shop, template);
-    let [Block::Text(_), Block::Section { blocks, .. }] = &page.blocks[..] else {
+    let [PageBlock::Text(_), PageBlock::Section { blocks, .. }] = &page.blocks[..]
+    else {
         panic!("{page:?}");
     };
     let [
-        Block::Text(text),
-        Block::Problem(value),
-        Block::Text(after),
-        Block::Problem(table),
+        PageBlock::Text(text),
+        PageBlock::Problem(value),
+        PageBlock::Text(after),
+        PageBlock::Problem(table),
     ] = &blocks[..]
     else {
         panic!("{blocks:?}");
@@ -303,7 +306,7 @@ After
     );
     assert_eq!(table.line, 10);
     assert!(table.message.contains("only one SELECT"), "{table:?}");
-    let markdown = page.markdown();
+    let markdown = markdown(&page);
     let expected = "**Line 10 of the template:** only one SELECT is allowed, it can begin with a \
                     WITH\n\n```sql\ndelete from record\n```";
     assert!(markdown.contains(expected), "{markdown}");
@@ -443,7 +446,7 @@ fn what_was_cut_is_said() {
              where i &lt; {count}) select i from n\"/>"
         );
         let page = world.page(&world.shop, &template);
-        let markdown = page.markdown();
+        let markdown = markdown(&page);
         let last = markdown.trim_end().lines().last().unwrap().to_string();
         (page.blocks, last)
     };
@@ -453,12 +456,12 @@ fn what_was_cut_is_said() {
     assert_eq!(last, "_These are the first 200 rows of 201._");
     let (blocks, last) = numbers("Table", 5001);
     assert!(
-        matches!(&blocks[0], Block::Table(it) if it.rows.len() == 5000 && it.has_more)
+        matches!(&blocks[0], PageBlock::Table(it) if it.rows.len() == 5000 && it.has_more)
     );
     assert_eq!(last, "_These are the first 200 rows of more than 5000._");
     let (blocks, last) = numbers("List", 201);
     assert!(
-        matches!(&blocks[0], Block::List { rows, .. } if rows.rows.len() == 200)
+        matches!(&blocks[0], PageBlock::List { rows, .. } if rows.rows.len() == 200)
     );
     assert_eq!(last, "_These are the first 200 rows of more than 200._");
 }
@@ -508,9 +511,21 @@ fn the_example_of_the_document_works() {
     store.write_records(records).unwrap();
 
     let template = Template::parse("price_list", block("mdx"));
-    let page = template.evaluate(&mut store.queries(owner).unwrap());
+    let (page, _) = template.evaluate(&mut store.queries(owner).unwrap());
     assert_eq!(problems(&page.blocks), []);
-    assert_eq!(page.markdown().trim_end(), block("md"));
+    assert_eq!(markdown(&page).trim_end(), block("md"));
+}
+
+#[test]
+fn a_formula_and_a_diagram_are_text_of_the_template() {
+    let world = World::new();
+    let text = "Costs $5 and $6.\n\n$$\nx_{1}^{2}\n$$\n\n$$a_{i}$$ inside.\n\n\
+                ```mermaid\nflowchart LR\n  a{b} --> c\n```";
+    let page = world.page(&world.shop, text);
+    assert_eq!(page.blocks, [PageBlock::Text(text.to_string())]);
+    let prices = "From $<Value query=\"select 5\"/> to $<Value query=\"select 9\"/>";
+    let page = world.page(&world.shop, prices);
+    assert_eq!(page.blocks, [PageBlock::Text("From $5 to $9".to_string())]);
 }
 
 #[test]
@@ -529,9 +544,9 @@ fn a_section_can_be_taken_by_its_id() {
 </Section>"#,
     );
     let mut queries = world.store.queries(world.shop.clone()).unwrap();
-    let cheap = template.section("cheap").unwrap().evaluate(&mut queries);
+    let (cheap, _) = template.section("cheap").unwrap().evaluate(&mut queries);
     // The query of the broken one was not asked.
-    assert_eq!(cheap.markdown(), "# page\n\n## Cheap\n\n- Salt\n");
+    assert_eq!(markdown(&cheap), "# page\n\n## Cheap\n\n- Salt\n");
     assert_eq!(template.section("dear"), None);
 
     let twice = r#"<Section title="A" id="a">Text</Section>

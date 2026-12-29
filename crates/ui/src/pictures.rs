@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 use mermaid::RenderOptions;
 
-/// With more pictures than this the old ones are forgotten when another conversation is shown.
+/// With more pictures than this the old ones are forgotten when another conversation or page is shown.
 const KEPT: usize = 300;
 
 /// A diagram takes a core for up to ten seconds, so they are drawn one after another.
@@ -95,9 +95,9 @@ pub(crate) fn picture(
     None
 }
 
-/// The pictures are kept as long as a conversation can show them. Forgetting one in sight would mean
+/// The pictures are kept as long as what is in sight can show them. Forgetting one in sight would mean
 /// drawing it for ever.
-pub(crate) fn forget_old(cx: &mut App) {
+pub fn forget_old(cx: &mut App) {
     let pictures = cx.default_global::<Pictures>();
     if pictures.drawn.len() > KEPT {
         pictures.drawn.clear();

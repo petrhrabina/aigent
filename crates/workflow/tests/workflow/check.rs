@@ -42,7 +42,7 @@ fn definition() -> Value {
                 "output": "titled", "record": { "key": "title" },
                 "settings": {
                     "instructions": "Look", "model": "haiku",
-                    "context": [{ "page": "about", "section": "a" }]
+                    "context": [{ "page": "about.mdx", "section": "a" }]
                 }
             }
         ]
@@ -158,18 +158,18 @@ fn each_mistake_is_told_with_its_step_and_field() {
         ),
         (
             "/steps/1/settings/context/0/page",
-            json!("../../secret"),
+            json!("../../secret.mdx"),
             "analysis settings/context/0/page: ",
         ),
         (
             "/steps/1/settings/context/0/page",
-            json!("nothing"),
-            "analysis settings/context/0: there is no page nothing",
+            json!("nothing.mdx"),
+            "analysis settings/context/0: there is no page nothing.mdx",
         ),
         (
             "/steps/1/settings/context/0/section",
             json!("b"),
-            "analysis settings/context/0: the page about has no section b",
+            "analysis settings/context/0: the page about.mdx has no section b",
         ),
         (
             "/steps/1/record/key",

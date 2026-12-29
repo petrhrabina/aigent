@@ -15,18 +15,19 @@ mod conversations;
 mod stand_in;
 
 use app_state::{AppState, Layout, Panel};
-use backend::{LocalBackend, ShellSettings};
+use backend::{LocalBackend, PageFolders, ShellSettings};
 use conversations::{Conversations, Said, uuid};
 use diagnostics::Capture;
 use domain::{
-    Backend, BackendError, ChatOption, Item, Mode, NewThread, Page, PageScope,
-    ProfileId, Relation, SearchQuery, ThreadId, ThreadStatus, WorkflowId,
+    Backend, BackendError, ChatOption, Item, Mode, NewProject, NewThread, Page,
+    PageScope, ProfileId, Relation, SearchQuery, ThreadId, ThreadStatus, WorkflowId,
 };
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::*;
 use mock_backend::MockBackend;
+use serde_json::json;
 use stand_in::StandIn;
-use store::Store;
+use store::{Owner, Record, Store};
 use terminal_view::{SplitTerminalDown, SplitTerminalRight};
 use workbench::Workbench;
 use workbench::actions::{OpenCommands, OpenPalette, OpenThreads};
@@ -88,10 +89,10 @@ const PAGES: &[(&str, usize, Prepare)] = &[
         state.open_workflow(WorkflowId::new("review"), cx);
     }),
     ("page", 0, |state, cx| {
-        open_page(state, "panels/agent", "Agent", cx);
+        open_page(state, "panels/agent.mdx", "Agent", cx);
     }),
     ("page-failed", 0, |state, cx| {
-        open_page(state, "release/rollback", "Rollback", cx);
+        open_page(state, "release/rollback.mdx", "Rollback", cx);
     }),
     ("explorer", 0, |state, cx| {
         state.open_panel(Panel::FileExplorer, cx);
@@ -241,6 +242,7 @@ fn open_page(
     let page = Page {
         id: id.into(),
         title: title.into(),
+        icon: None,
         is_folder: false,
     };
     state.open_panel(Panel::Pages, cx);
@@ -393,6 +395,29 @@ const REAL: &[(&str, Folder, Prepare)] = &[
         state.open_panel(Panel::FileExplorer, cx);
         state.open_file("src/main.rs".into(), cx);
     }),
+    // The pages that Aigent brings, over a few records, and one of a project.
+    ("real-page-workspace", Folder::Pages, |state, cx| {
+        open_page(state, "workspace.mdx", "Workspace", cx);
+    }),
+    ("real-page-records", Folder::Pages, |state, cx| {
+        open_page(state, "decisions.mdx", "Decisions", cx);
+    }),
+    ("real-page-project", Folder::Pages, |state, cx| {
+        open_project(state, 0, cx);
+        state.open_panel(Panel::ProjectPages, cx);
+        let project = state.projects.items()[0].id.clone();
+        let page = Page {
+            id: "summary.mdx".into(),
+            title: "Summary".into(),
+            icon: None,
+            is_folder: false,
+        };
+        state.open_page(PageScope::Project(project), page, cx);
+    }),
+    // What an agent gets is on the page of the project.
+    ("real-project-context", Folder::Pages, |state, cx| {
+        open_project(state, 0, cx);
+    }),
     // Its shell is an editor over the whole screen, see `real_backend`.
     ("real-terminal-vim", Folder::There, |state, cx| {
         state.toggle_bottom(cx);
@@ -486,6 +511,8 @@ enum Folder {
     None,
     There,
     Gone,
+    /// With templates of pages, records and a project.
+    Pages,
     /// With a thread where Claude, played by `StandInClaude`, asks about these.
     Claude(&'static str),
     /// With a stored thread whose Claude cannot start.
@@ -495,7 +522,8 @@ enum Folder {
 /// The real backend with a home folder and a workspace in `folder`.
 fn real_backend(name: &str, folder: &Path, kind: &Folder) -> LocalBackend {
     let store = Store::open(&folder.join(format!("{name}.db")));
-    let backend = LocalBackend::new(store.expect("a new database opens"));
+    let store = store.expect("a new database opens");
+    let backend = LocalBackend::new(store.clone());
     if matches!(kind, Folder::None) {
         return backend;
     }
@@ -528,8 +556,118 @@ fn real_backend(name: &str, folder: &Path, kind: &Folder) -> LocalBackend {
         Folder::Claude(_) | Folder::BrokenClaude => {
             with_claude(backend, &folder.join(name), kind)
         }
+        Folder::Pages => with_pages(backend, &store, &folder.join(name)),
         Folder::None | Folder::There => backend.with_shell(vim()),
     }
+}
+
+/// A page of a project with each component, a diagram and a formula.
+const SUMMARY: &str = r#"---
+title: Summary
+icon: clipboard-list
+---
+
+What is known of **<Value query="select name from projects where id = :project" />**.
+More is in [the workspace](../workspace.mdx) and in [the total](src/total.rs:1).
+
+<Section title="Decided">
+  <Table query="select day as [Day], title as [Decision], reason as [Why]
+                from decision where project = :project order by day" />
+  <List ordered query="select title, day from decision where project = :project" />
+</Section>
+
+<Details title="How the total is counted" open>
+  The total is $$\sum_{i=1}^{n} p_i q_i$$ without tax.
+
+  ```mermaid
+  flowchart LR
+    Items --> Total --> Export
+  ```
+</Details>
+
+<Details title="Closed">Not in sight.</Details>
+
+<Table query="select prise from decision" />
+"#;
+
+fn with_pages(backend: LocalBackend, store: &Store, folder: &Path) -> LocalBackend {
+    let folders = PageFolders {
+        pages: folder.join("pages"),
+        of_projects: "projects".into(),
+        schemas: folder.join("schema"),
+    };
+    fs::create_dir_all(folders.pages.join("projects"))
+        .expect("the temporary folder can be written");
+    fs::create_dir_all(&folders.schemas)
+        .expect("the temporary folder can be written");
+    // Aigent itself adds them only where there is no page yet.
+    for (path, text) in [
+        ("pages/projects/summary.mdx", SUMMARY),
+        (
+            "pages/workspace.mdx",
+            include_str!("../../../defaults/pages/workspace.mdx"),
+        ),
+        (
+            "pages/decisions.mdx",
+            include_str!("../../../defaults/pages/decisions.mdx"),
+        ),
+        (
+            "schema/decision.json",
+            include_str!("../../../defaults/schema/decision.json"),
+        ),
+    ] {
+        fs::write(folder.join(path), text)
+            .expect("the temporary folder can be written");
+    }
+    let backend = backend.with_pages(folders).expect("a thread can start");
+    let workspace = backend
+        .workspaces()
+        .expect("it was added")
+        .items
+        .remove(0)
+        .id;
+    let project = |name: &str, description: &str| {
+        let new = NewProject {
+            workspace: workspace.clone(),
+            name: name.into(),
+            description: description.into(),
+        };
+        backend.create_project(&new).expect("the name is new").id
+    };
+    let export = project("Export", "Invoices as PDF and CSV");
+    let old = project("Old totals", "They were rounded twice");
+    backend
+        .set_project_archived(&old, true)
+        .expect("the project was made");
+    // It waits until the schemas are read.
+    let scope = PageScope::Workspace(workspace.clone());
+    backend.pages(&scope, "").expect("the pages can be read");
+    let decision =
+        |project: Option<&domain::ProjectId>, day: &str, title: &str| Record {
+            kind: "decision".into(),
+            owner: Owner {
+                workspace: workspace.clone(),
+                project: project.cloned(),
+            },
+            key: None,
+            data: json!({
+                "title": title,
+                "reason": "The law says so, and the other way was slower.",
+                "day": day,
+            }),
+            run: None,
+        };
+    let mut replaced = decision(None, "2026-10-01", "Totals are rounded twice");
+    replaced.data["replaced_by"] = "Totals are rounded to cents".into();
+    let records = vec![
+        decision(None, "2026-12-01", "Totals are rounded to cents"),
+        decision(None, "2026-11-15", "Exports keep the order of the items"),
+        replaced,
+        decision(Some(&export), "2026-12-05", "PDF before CSV"),
+        decision(Some(&export), "2026-12-07", "One file for each invoice"),
+    ];
+    store.write_records(records).expect("they fit the schema");
+    backend
 }
 
 /// Without the files of the user.

@@ -4,14 +4,13 @@ use std::cell::Cell as Count;
 use std::rc::Rc;
 use std::time::Duration;
 
+use domain::{Cell, PageBlock, PageContent, PageProblem, Rows};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, ElementId, Entity, ScrollDelta,
-    TestAppContext, WindowOptions, point, px,
+    AnyWindowHandle, AppContext as _, ElementId, Entity, Modifiers, ScrollDelta,
+    TestAppContext, VisualTestContext, WindowOptions, point, px,
 };
-use page_view::PageView;
-use pages::{Block, Page, Problem};
-use store::{Cell, Rows};
+use page_view::{LinkClicked, PageView};
 
 struct Test {
     window: AnyWindowHandle,
@@ -20,7 +19,7 @@ struct Test {
     changes: Rc<Count<usize>>,
 }
 
-fn open(page: &Page, cx: &mut TestAppContext) -> Test {
+fn open(page: &PageContent, cx: &mut TestAppContext) -> Test {
     cx.update(gpui_kit::init);
     let view = cx.new(|_| PageView::default());
     let changes = Rc::new(Count::new(0));
@@ -44,7 +43,7 @@ fn open(page: &Page, cx: &mut TestAppContext) -> Test {
 }
 
 impl Test {
-    fn show(&self, page: &Page, cx: &mut TestAppContext) {
+    fn show(&self, page: &PageContent, cx: &mut TestAppContext) {
         cx.update_window(self.window, |_, window, cx| {
             self.view.update(cx, |view, cx| view.show(page, window, cx));
         })
@@ -83,37 +82,36 @@ impl Test {
     }
 }
 
-fn numbers(count: i64) -> Block {
+fn numbers(count: i64) -> PageBlock {
     let row = |it| vec![Cell::Integer(it), Cell::Text(format!("row {it}\nof it"))];
-    Block::Table(Rows {
+    PageBlock::Table(Rows {
         columns: vec!["n".to_string(), "name".to_string()],
         rows: (0..count).map(row).collect(),
         has_more: false,
     })
 }
 
-fn text(text: &str) -> Block {
-    Block::Text(text.to_string())
+fn text(text: &str) -> PageBlock {
+    PageBlock::Text(text.to_string())
 }
 
-fn section(title: &str, blocks: Vec<Block>) -> Block {
-    Block::Section {
+fn section(title: &str, blocks: Vec<PageBlock>) -> PageBlock {
+    PageBlock::Section {
         title: title.to_string(),
         blocks,
     }
 }
 
-fn page(blocks: Vec<Block>) -> Page {
-    Page {
+fn page(blocks: Vec<PageBlock>) -> PageContent {
+    PageContent {
         title: "Page".to_string(),
         blocks,
-        views: Default::default(),
     }
 }
 
 #[gpui_kit::test]
 fn each_block_is_drawn(cx: &mut TestAppContext) {
-    let list = |is_ordered| Block::List {
+    let list = |is_ordered| PageBlock::List {
         rows: Rows {
             columns: vec!["a".to_string(), "b".to_string()],
             rows: vec![
@@ -124,12 +122,12 @@ fn each_block_is_drawn(cx: &mut TestAppContext) {
         },
         is_ordered,
     };
-    let problem = Block::Problem(Problem {
+    let problem = PageBlock::Problem(PageProblem {
         line: 3,
         message: "no such column: a".to_string(),
         query: Some("select a".to_string()),
     });
-    let details = Block::Details {
+    let details = PageBlock::Details {
         title: "More".to_string(),
         is_open: true,
         blocks: vec![numbers(2)],
@@ -158,7 +156,7 @@ fn a_long_table_draws_only_what_is_seen(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn what_has_not_changed_stays_as_it_is(cx: &mut TestAppContext) {
-    let details = |blocks| Block::Details {
+    let details = |blocks| PageBlock::Details {
         title: "More".to_string(),
         is_open: false,
         blocks,
@@ -199,11 +197,34 @@ fn what_has_not_changed_stays_as_it_is(cx: &mut TestAppContext) {
     assert_eq!(test.count(("page-details", 1_usize), cx), 1);
 
     // Another table is another place.
-    let third = page(vec![Block::Table(Rows {
+    let third = page(vec![PageBlock::Table(Rows {
         columns: vec!["x".to_string()],
         rows: vec![vec![Cell::Integer(1)]; 3],
         has_more: true,
     })]);
     test.show(&third, cx);
     assert_eq!(test.rows(1001, cx), [0, 1, 2]);
+}
+
+#[gpui_kit::test]
+fn a_click_on_a_link_says_where_it_leads(cx: &mut TestAppContext) {
+    let test = open(&page(vec![text("[prices](guides/prices.mdx)")]), cx);
+    let link = Rc::new(Count::new(None));
+    cx.update(|cx| {
+        let link = link.clone();
+        cx.subscribe(&test.view, move |_, clicked: &LinkClicked, _| {
+            link.set(Some(clicked.0.clone()));
+        })
+        .detach();
+    });
+    let place = cx
+        .update_window(test.window, |_, window, _| {
+            window.find(("page-part", 1_usize)).bounds()
+        })
+        .unwrap();
+    let mut cx = VisualTestContext::from_window(test.window, cx);
+    let place = place.origin + point(px(10.), px(10.));
+    cx.simulate_click(place, Modifiers::default());
+    assert_eq!(link.take().as_deref(), Some("guides/prices.mdx"));
+    assert_eq!(cx.opened_url(), None);
 }

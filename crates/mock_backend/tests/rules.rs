@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use domain::{
     Backend, Chat, ChatOption, Decision, ErrorKind, ItemContent, Mode, NewRun,
-    NewThread, Outcome, PageScope, Place, ProfileId, ProjectId, RequestKind, State,
-    ThreadDetail, ThreadId, ThreadStatus, ToolState, WorkflowId, WorkspaceId,
-    WorktreeLoss, place,
+    NewThread, Outcome, PageBlock, PageScope, Place, ProfileId, ProjectId,
+    RequestKind, State, ThreadDetail, ThreadId, ThreadStatus, ToolState, WorkflowId,
+    WorkspaceId, WorktreeLoss, place,
 };
 use mock_backend::MockBackend;
 
@@ -276,8 +276,33 @@ fn agent_gets_pages_of_the_workspace_and_then_of_its_project() {
     assert!(of_project.is_sorted());
     assert_eq!(of_project.iter().filter(|it| **it).count(), 2);
     // Folders are walked through, but they are not in the context themselves.
-    assert!(context.iter().any(|it| it.page.id == "panels/projects"));
+    assert!(context.iter().any(|it| it.page.id == "panels/projects.mdx"));
     assert!(context.iter().all(|it| !it.page.is_folder));
+}
+
+/// The files of real projects were not written as templates.
+#[test]
+fn every_page_can_be_read_but_the_one_that_is_broken() {
+    let backend = backend();
+    let mut broken = Vec::new();
+    for workspace in backend.workspaces().unwrap().items {
+        let projects = backend.projects(&workspace.id).unwrap().items;
+        let projects = projects.into_iter().map(|it| PageScope::Project(it.id));
+        for scope in projects.chain([PageScope::Workspace(workspace.id)]) {
+            for page in backend.search_pages(&scope, "").unwrap().items {
+                let Ok(content) = backend.page(&scope, &page.id) else {
+                    broken.push(page.id);
+                    continue;
+                };
+                assert_eq!(content.title, page.title);
+                assert!(!content.blocks.is_empty(), "{}", page.id);
+                let mut blocks = content.blocks.iter();
+                let is_text = |it: &PageBlock| matches!(it, PageBlock::Text(_));
+                assert!(blocks.all(is_text), "{}: {:?}", page.id, content.blocks);
+            }
+        }
+    }
+    assert_eq!(broken, ["release/rollback.mdx"]);
 }
 
 #[test]
@@ -344,7 +369,7 @@ fn broken_things_say_why() {
     assert!(!builders.items.is_empty());
 
     let scope = PageScope::Workspace(aigent());
-    assert!(backend.page(&scope, "release/rollback").is_err());
+    assert!(backend.page(&scope, "release/rollback.mdx").is_err());
 
     let threads = backend.threads(&aigent(), &main).unwrap().items;
     let locked = threads

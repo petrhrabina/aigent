@@ -76,13 +76,14 @@ fn main() {
         ),
     );
     measure("page with ten queries", || {
-        let page =
+        let (page, _) =
             page.evaluate(&mut store.queries(owner.clone()).expect("queries"));
         assert_eq!(page.blocks.len(), 1);
     });
-    let made = page.evaluate(&mut store.queries(owner.clone()).expect("queries"));
+    let (made, _) =
+        page.evaluate(&mut store.queries(owner.clone()).expect("queries"));
     measure("its Markdown", || {
-        assert!(!made.markdown().is_empty());
+        assert!(!pages::markdown(&made).is_empty());
     });
 
     let templates = |query: &str| -> Vec<_> {
@@ -110,7 +111,8 @@ fn main() {
         let templates = templates(query);
         measure(&format!("which of 50 pages are offered, {name}"), || {
             let mut queries = store.queries(owner.clone()).expect("queries");
-            let offered = templates.iter().filter(|it| it.is_offered(&mut queries));
+            let offered =
+                templates.iter().filter(|it| it.is_offered(&mut queries).0);
             assert_eq!(offered.count(), if name == "with rows" { 50 } else { 0 });
         });
     }

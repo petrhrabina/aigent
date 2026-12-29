@@ -14,7 +14,7 @@ mod sources;
 mod tree_panel;
 mod workspaces;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -65,8 +65,8 @@ pub struct SidebarPanel {
     shown: (Option<WorkspaceId>, Option<ProjectId>),
     /// The folder whose files the Explorer shows.
     shown_cwd: Option<PathBuf>,
-    /// The number of the change of files that the Explorer was last loaded after.
-    shown_files: usize,
+    /// The number of the change of the data that each tree was last loaded after.
+    loaded: HashMap<EntityId, usize>,
     /// Which lists show only archived items.
     archived: HashSet<List>,
 }
@@ -119,7 +119,7 @@ impl SidebarPanel {
             changes: cx.new(|cx| ChangesPanel::new(state.clone(), window, cx)),
             places: cx.new(|cx| PlacesPanel::new(state.clone(), window, cx)),
             shown_cwd: None,
-            shown_files: 0,
+            loaded: HashMap::new(),
             state,
             file_explorer,
             pages,
@@ -141,30 +141,32 @@ impl SidebarPanel {
 
         // The Explorer follows the selected worktree, not only the workspace.
         let cwd = state.cwd().filter(|_| state.offers(Feature::Files));
-        let files_version = state.files_version;
+        let (files, pages) = (state.files_version, state.pages_version);
         if self.shown_cwd != cwd {
-            let files = FileExplorerSource::new(backend.clone(), cwd.clone());
+            let source = FileExplorerSource::new(backend.clone(), cwd.clone());
             self.file_explorer
-                .update(cx, |tree, cx| tree.set_source(Arc::new(files), cx));
+                .update(cx, |tree, cx| tree.set_source(Arc::new(source), cx));
             self.shown_cwd = cwd;
-            self.shown_files = files_version;
+            self.loaded.remove(&self.file_explorer.entity_id());
         }
         if self.shown.0 != shown.0 {
             self.archived.clear();
-            let pages = PageSource {
+            let source = PageSource {
                 backend: backend.clone(),
                 scope: shown.0.clone().map(PageScope::Workspace),
             };
             self.pages
-                .update(cx, |tree, cx| tree.set_source(Arc::new(pages), cx));
+                .update(cx, |tree, cx| tree.set_source(Arc::new(source), cx));
+            self.loaded.remove(&self.pages.entity_id());
         }
         if self.shown.1 != shown.1 {
-            let pages = PageSource {
+            let source = PageSource {
                 backend,
                 scope: shown.1.clone().map(PageScope::Project),
             };
             self.project_pages
-                .update(cx, |tree, cx| tree.set_source(Arc::new(pages), cx));
+                .update(cx, |tree, cx| tree.set_source(Arc::new(source), cx));
+            self.loaded.remove(&self.project_pages.entity_id());
         }
         self.shown = shown;
 
@@ -180,10 +182,12 @@ impl SidebarPanel {
         if let Some((_, tree)) = self.open_tree(cx)
             && self.shown.0.is_some()
         {
-            let is_old =
-                tree == self.file_explorer && self.shown_files != files_version;
-            if is_old {
-                self.shown_files = files_version;
+            let now = match tree == self.file_explorer {
+                true => files,
+                false => pages,
+            };
+            let before = self.loaded.insert(tree.entity_id(), now);
+            if before.is_some_and(|before| before != now) {
                 tree.update(cx, |tree, cx| tree.refresh(cx));
             }
             tree.update(cx, |tree, cx| tree.open(cx));
@@ -217,6 +221,7 @@ impl SidebarPanel {
                     let page = Page {
                         id: id.clone(),
                         title: title.clone(),
+                        icon: None,
                         is_folder: false,
                     };
                     state.open_page(scope, page, cx);

@@ -25,21 +25,21 @@ use domain::{
     Backend, BackendError, BackendEvent, ChatOption, CopyError, Decision,
     DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature, FileEdit,
     FileEntry, GitStatus, Item, Listing, LostFile, NewProject, NewRun, NewTerminal,
-    NewThread, NewWorktree, OpenedDocument, OpenedTerminal, Page, PageScope, Patch,
-    Profile, ProfileId, Project, ProjectId, Result, Run, RunId, Saved, SearchId,
-    SearchQuery, State, TaskInfo, Thread, ThreadDetail, ThreadId, ThreadStatus,
-    Workflow, Workspace, WorkspaceId, Worktree, WorktreeId, WorktreeLoss,
-    checked_name, folder_name, main_thread, parse_taskfile,
+    NewThread, NewWorktree, OpenedDocument, OpenedTerminal, Page, PageContent,
+    PageScope, Patch, Profile, ProfileId, Project, ProjectId, Result, Rows, Run,
+    RunId, Saved, SearchId, SearchQuery, State, TaskInfo, Thread, ThreadDetail,
+    ThreadId, ThreadStatus, Workflow, Workspace, WorkspaceId, Worktree, WorktreeId,
+    WorktreeLoss, checked_name, folder_name, main_thread, parse_taskfile,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use language::{Grammar, Language};
 use serde_json::Value;
 use simulation::Simulation;
 
+use crate::pages::{MockPage, Pages};
 use chat::{Chat, Clock};
 use documents::Documents;
 use files::Files;
-use pages::MockPage;
 
 pub use samples::{edited_turn, every_item, long_answer, long_conversation};
 pub use terminal::MockTerminal;
@@ -70,7 +70,6 @@ struct Data {
     drafts: HashMap<ThreadId, String>,
     /// The thread in sight, another one that finishes is unread.
     watched: Option<ThreadId>,
-    pages: HashMap<PageScope, Vec<MockPage>>,
     /// The files by the main folder of a workspace, its worktrees have the same ones.
     files: Vec<(PathBuf, &'static Files)>,
     /// The branch by the folder, of the main one and of each worktree.
@@ -100,6 +99,7 @@ pub struct MockBackend {
     skipped: Mutex<Duration>,
     events: EventSender,
     documents: Documents,
+    pages: Pages,
 }
 
 impl MockBackend {
@@ -113,6 +113,7 @@ impl MockBackend {
             skipped: Mutex::default(),
             events: EventSender::default(),
             documents: Documents::default(),
+            pages: Pages::default(),
         }
     }
 
@@ -149,6 +150,31 @@ impl MockBackend {
         self.send(&BackendEvent::ThreadChanged {
             thread: thread.clone(),
         });
+        Ok(())
+    }
+
+    /// Writes the template of a page as another program does, such as `prices.mdx`. `None` removes it.
+    pub fn write_template(
+        &self,
+        scope: &PageScope,
+        id: &str,
+        source: Option<&str>,
+    ) -> Result<()> {
+        let events = self.pages.write_template(scope, id, source)?;
+        events.iter().for_each(|event| self.send(event));
+        Ok(())
+    }
+
+    /// Puts records of one kind there in place of those before. A template reads them by `select <columns>
+    /// from <kind>`.
+    pub fn write_records(
+        &self,
+        scope: &PageScope,
+        kind: &str,
+        rows: Rows,
+    ) -> Result<()> {
+        let events = self.pages.write_rows(scope, kind, rows)?;
+        events.iter().for_each(|event| self.send(event));
         Ok(())
     }
 
@@ -274,10 +300,8 @@ impl MockBackend {
             .iter()
             .filter_map(|id| Simulation::find(id))
             .collect();
-        let mut data = self.data();
-        data.pages
-            .insert(PageScope::Workspace(workspace.id.clone()), Vec::new());
-        data.workspaces.push((workspace, simulations));
+        self.set_pages(PageScope::Workspace(workspace.id.clone()), Vec::new());
+        self.data().workspaces.push((workspace, simulations));
     }
 
     pub(crate) fn add_project(
@@ -295,9 +319,9 @@ impl MockBackend {
             archived: false,
         };
         let id = project.id.clone();
-        data.pages
-            .insert(PageScope::Project(id.clone()), Vec::new());
         data.projects.push(project);
+        drop(data);
+        self.set_pages(PageScope::Project(id.clone()), Vec::new());
         id
     }
 
@@ -306,7 +330,7 @@ impl MockBackend {
     }
 
     fn set_pages(&self, scope: PageScope, pages: Vec<MockPage>) {
-        self.data().pages.insert(scope, pages);
+        self.pages.set(scope, pages);
     }
 
     fn set_files(&self, workspace: &Path, files: &'static Files) {
@@ -626,13 +650,6 @@ impl Data {
             .iter_mut()
             .find(|run| run.id == *id)
             .ok_or_else(|| BackendError::not_found(format!("The run {id}")))
-    }
-
-    fn pages_of(&self, scope: &PageScope) -> Result<&[MockPage]> {
-        self.pages
-            .get(scope)
-            .map(Vec::as_slice)
-            .ok_or_else(|| BackendError::not_found("The pages"))
     }
 
     fn files_in(&self, cwd: &Path) -> Result<&'static Files> {
@@ -1158,15 +1175,18 @@ impl Backend for MockBackend {
     }
 
     fn pages(&self, scope: &PageScope, folder: &str) -> Result<Listing<Page>> {
-        pages::read_folder(self.answer().pages_of(scope)?, folder)
+        drop(self.answer());
+        self.pages.folder(scope, folder)
     }
 
     fn search_pages(&self, scope: &PageScope, query: &str) -> Result<Listing<Page>> {
-        Ok(pages::search(self.answer().pages_of(scope)?, query))
+        drop(self.answer());
+        self.pages.search(scope, query)
     }
 
-    fn page(&self, scope: &PageScope, id: &str) -> Result<String> {
-        pages::text(self.answer().pages_of(scope)?, id)
+    fn page(&self, scope: &PageScope, id: &str) -> Result<PageContent> {
+        drop(self.answer());
+        self.pages.page(scope, id)
     }
 
     fn workflows(&self, workspace: &WorkspaceId) -> Result<Listing<Arc<Workflow>>> {

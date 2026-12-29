@@ -1,0 +1,21 @@
+---
+title: Decisions
+icon: scale
+order: 20
+---
+
+{/* An example over the records of schema/decision.json. The page is offered once there is one. */}
+
+<Section title="What holds">
+  <Table query="select day as [Day], title as [Decision], reason as [Why]
+                from decision
+                where workspace = :workspace and project is null and replaced_by is null
+                order by day desc, title" />
+</Section>
+
+<Section title="What was replaced">
+  <List query="select title, 'now: ' || replaced_by
+               from decision
+               where workspace = :workspace and project is null and replaced_by is not null
+               order by day desc, title" />
+</Section>

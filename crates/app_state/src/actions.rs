@@ -2,7 +2,7 @@
 //! them.
 
 use domain::{
-    Backend, ChatOption, Decision, NewProject, NewRun, NewThread, NewWorktree, Page,
+    Backend, ChatOption, Decision, NewProject, NewRun, NewThread, NewWorktree,
     PageScope, Profile, Project, ProjectId, Result, RunId, Thread, ThreadId,
     WorkflowId, Worktree, WorktreeId, begins_anew,
 };
@@ -630,23 +630,6 @@ impl AppState {
             cx,
         )
         .detach();
-    }
-
-    // Documentation and files
-
-    pub fn open_page(
-        &mut self,
-        scope: PageScope,
-        page: Page,
-        cx: &mut Context<Self>,
-    ) {
-        self.note("open page", format!("{scope:?} {}", page.id));
-        self.set_view(View::Page {
-            scope,
-            id: page.id,
-            title: page.title,
-        });
-        self.reload(Slot::Page, cx);
     }
 
     // Workflows
