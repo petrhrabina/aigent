@@ -14,7 +14,6 @@ unused-export language indent_unit
 unused-export language languages
 unused-export mermaid DEFAULT_FONT_SIZE
 unused-export mermaid get_or_render
-unused-export mermaid light
 unused-export mermaid rgba
 unused-export meta RELEASE
 unused-export plugin_host dap

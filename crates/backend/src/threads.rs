@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Weak};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use claude_agent::{
     Conversation, Error, Event, Events, Message, Options, Page, PermissionMode,
@@ -81,7 +81,10 @@ impl Threads {
             keeper,
             this: this.clone(),
         });
-        keeper::start(Arc::downgrade(&shared), woken).map_err(|error| {
+        let tidied = Arc::downgrade(&shared);
+        // Without the threads there is nothing to come back to, and the next wait is the end.
+        let tidy = move || tidied.upgrade()?.tidy();
+        keeper::start(woken, tidy).map_err(|error| {
             BackendError::failed("The threads cannot be used", error)
         })?;
         Ok(Self { shared })
@@ -159,7 +162,11 @@ impl Threads {
     }
 
     /// Hides the thread, or takes it back. Its Claude is closed.
-    pub fn set_archived(&self, id: &ThreadId, is_archived: bool) -> Result<()> {
+    pub(crate) fn set_archived(
+        &self,
+        id: &ThreadId,
+        is_archived: bool,
+    ) -> Result<()> {
         let talk = self.shared.talk(id)?;
         let (is_new, is_blank, is_busy) = {
             let state = talk.state.lock();
@@ -322,6 +329,53 @@ impl Threads {
 }
 
 impl Shared {
+    /// Marks the thread in sight as read and closes the Claude of a thread that nobody looks at and that
+    /// has done nothing for long enough: each is a process of hundreds of megabytes. Returns when to look
+    /// again.
+    fn tidy(&self) -> Option<Instant> {
+        let watched = self.watched.lock().clone();
+        let talks: Vec<_> = self.talks.lock().values().cloned().collect();
+        let (now, mut next) = (Instant::now(), None);
+        for talk in talks {
+            let mut state = talk.state.lock();
+            if watched.as_ref() == Some(&talk.id) {
+                state.quiet_since = None;
+                let is_unread = state.thread.unread;
+                drop(state);
+                if is_unread {
+                    self.change(&talk, |state| {
+                        state.thread.unread = false;
+                        state.is_unsaved = true;
+                    });
+                }
+                continue;
+            }
+            if !state.is_idle() {
+                state.quiet_since = None;
+                continue;
+            }
+            let since = *state.quiet_since.get_or_insert(now);
+            // It was only looked at, so there is nothing to come back to.
+            let is_unused = state.session.is_some() && !state.is_used;
+            let end = since + self.account.settings.idle;
+            drop(state);
+            if is_unused || end <= now {
+                let session = self.change(&talk, |state| {
+                    state.is_idle().then(|| state.put_away()).flatten()
+                });
+                if session.is_some() {
+                    tracing::debug!(
+                        thread = talk.id.as_str(),
+                        "an idle Claude is closed"
+                    );
+                }
+            } else {
+                next = Some(next.map_or(end, |next: Instant| next.min(end)));
+            }
+        }
+        next
+    }
+
     fn wake_keeper(&self) {
         if self.keeper.send(()).is_err() {
             tracing::error!("the thread that closes idle conversations has ended");

@@ -108,6 +108,10 @@ impl ThreadView {
         let state = self.state.read(cx);
         let Some(id) = state.shown_thread().cloned() else {
             self.is_shown = false;
+            // The window takes the focus over. In a field that is not drawn no key would work.
+            if self.input.focus_handle(cx).is_focused(window) {
+                window.blur(cx);
+            }
             return;
         };
         if !std::mem::replace(&mut self.is_shown, true) {
@@ -244,6 +248,7 @@ impl ThreadView {
         cx: &mut Context<Self>,
     ) {
         let is_shown = self.thread.as_ref() == Some(&thread);
+        let has_panel = self.is_shown;
         let written = if is_shown {
             self.input.read(cx).value()
         } else {
@@ -257,7 +262,9 @@ impl ThreadView {
         if is_shown {
             self.input.update(cx, |input, cx| {
                 input.set_value(text, window, cx);
-                input.focus(window, cx);
+                if has_panel {
+                    input.focus(window, cx);
+                }
             });
             // The field does not tell of a text that the user has not typed.
             self.keep_draft(cx);

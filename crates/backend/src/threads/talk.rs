@@ -143,12 +143,12 @@ impl State {
     }
 
     /// Whether the end of its Claude would end something that runs.
-    pub fn has_work(&self) -> bool {
+    pub(crate) fn has_work(&self) -> bool {
         self.is_busy() || self.background > 0
     }
 
     /// Nothing was written to it, not even a part of a message.
-    pub fn is_blank(&self) -> bool {
+    pub(crate) fn is_blank(&self) -> bool {
         self.is_new && !self.is_used && !self.has_work() && self.written().is_empty()
     }
 
@@ -211,7 +211,7 @@ impl State {
     }
 
     /// Takes over what Claude Code knows about the conversation.
-    pub fn learn(&mut self, stored: &Conversation) {
+    pub(crate) fn learn(&mut self, stored: &Conversation) {
         self.is_new = false;
         if let Some(title) = title(&stored.summary) {
             self.thread.title = title;
@@ -248,7 +248,7 @@ impl State {
     }
 
     /// The message was not sent. It is a draft again, until the window takes it over.
-    pub fn not_sent(&mut self) {
+    pub(crate) fn not_sent(&mut self) {
         let text = self.sending.take();
         self.draft = joined(text.as_ref(), &self.draft);
         self.is_unsaved = true;
@@ -377,15 +377,22 @@ impl State {
         returned
     }
 
+    /// Whether there is something to put away and nothing that needs it.
+    pub(crate) fn is_idle(&self) -> bool {
+        !self.has_work()
+            && self.claude != ClaudeState::Starting
+            && (self.session.is_some() || self.is_only_read())
+    }
+
     /// Whether its transcript can be read from the disk again. What a failure has said, and a
     /// conversation that is not on the disk, are only here.
-    pub fn is_only_read(&self) -> bool {
+    pub(crate) fn is_only_read(&self) -> bool {
         self.reader.is_some() && !self.is_new && !self.has_failed
     }
 
     /// Drops the transcript and Claude, both come back when somebody opens the thread. Returns what is to
     /// be dropped without the lock.
-    pub fn put_away(&mut self) -> Option<Arc<Session>> {
+    pub(crate) fn put_away(&mut self) -> Option<Arc<Session>> {
         self.quiet_since = None;
         if self.is_only_read() {
             self.reader = None;

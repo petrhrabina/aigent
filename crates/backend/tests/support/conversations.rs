@@ -19,6 +19,7 @@ pub enum Said<'a> {
     User(&'a str),
     Claude(&'a str),
     /// The tool, its input and its output.
+    #[allow(dead_code, reason = "the tests of the window do without")]
     Tool(&'a str, Value, &'a str),
 }
 
@@ -49,6 +50,7 @@ impl Conversations {
     }
 
     /// Stores what a subagent of the conversation said.
+    #[allow(dead_code, reason = "the tests of the window do without")]
     pub fn store_subagent(&self, cwd: &Path, id: &str, agent: &str, said: &[Said]) {
         let folder = self.file(cwd, id).with_extension("").join("subagents");
         let lines = lines(cwd, id, said, Some(agent));

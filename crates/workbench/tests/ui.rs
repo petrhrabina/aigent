@@ -1,8 +1,15 @@
-//! The whole window over the mock world, and in `real` over real folders. Each test fails when an
+//! The whole window over the mock world, and in `real` over real folders, in `claude` over the
+//! stand-in for Claude Code. Each test fails when an
 //! error was written that it did not expect.
 
+#[path = "ui/claude.rs"]
+mod claude;
+#[path = "../../backend/tests/support/conversations.rs"]
+mod conversations;
 #[path = "ui/real.rs"]
 mod real;
+#[path = "../../backend/tests/support/stand_in.rs"]
+mod stand_in;
 #[path = "ui/transcript.rs"]
 mod transcript;
 
@@ -440,6 +447,19 @@ fn plus_creates_a_thread_and_the_message_is_answered(cx: &mut TestAppContext) {
     assert_eq!(status(cx), ThreadStatus::Working);
     test.press("escape", cx);
     assert_eq!(status(cx), ThreadStatus::Idle);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn the_keys_hold_after_the_panel_with_the_focus_is_closed(cx: &mut TestAppContext) {
+    let test = open("ui-lost-focus", 0, cx);
+    test.click("new-thread", cx);
+    test.write("not sent", cx);
+    let id = test.read(cx, |state| state.shown_thread().cloned().unwrap());
+    test.click(tab_id("thread-tab", &id), cx);
+    assert!(test.read(cx, |state| state.shown_thread().is_none()));
+    test.press("cmd-p", cx);
+    assert_eq!(test.count("palette", cx), 1);
     test.capture.expect_errors(&[]);
 }
 

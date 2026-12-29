@@ -22,19 +22,19 @@ use super::*;
 const LIMIT: Duration = Duration::from_secs(20);
 
 /// A home folder and folders of workspaces, removed at the end.
-struct Disk {
+pub struct Disk {
     folder: tempfile::TempDir,
 }
 
 impl Disk {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
         paths::Directory::set_home(folder.path().join("home")).unwrap();
         Self { folder }
     }
 
     /// Makes a folder with these files, whose text is their path.
-    fn folder(&self, name: &str, files: &[&str]) -> PathBuf {
+    pub fn folder(&self, name: &str, files: &[&str]) -> PathBuf {
         let cwd = self.folder.path().join(name);
         fs::create_dir(&cwd).unwrap();
         for file in files {
@@ -81,7 +81,7 @@ fn open_real(
 }
 
 /// The window over what is in the home folder already, as after another start.
-fn open_again(
+pub fn open_again(
     capture: Capture,
     backend: LocalBackend,
     cx: &mut TestAppContext,
@@ -91,13 +91,13 @@ fn open_again(
     open_over(capture, Arc::new(backend), cx)
 }
 
-fn open_store() -> Store {
+pub fn open_store() -> Store {
     Store::open(&paths::Directory::database_path().unwrap()).unwrap()
 }
 
 impl Test<LocalBackend> {
     /// Draws the window again and again until it shows what the backend said by itself.
-    async fn wait_for(
+    pub async fn wait_for(
         &self,
         cx: &mut TestAppContext,
         mut is_there: impl FnMut(&gpui_kit::Window, &AppState) -> bool,

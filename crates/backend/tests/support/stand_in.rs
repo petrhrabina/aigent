@@ -48,6 +48,7 @@ impl StandIn {
         }
     }
 
+    #[allow(dead_code, reason = "the preview of the window does without")]
     /// The processes that were started, the last one is the last.
     pub fn starts(&self) -> Vec<u32> {
         match fs::read_to_string(self.record()) {

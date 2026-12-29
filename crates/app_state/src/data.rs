@@ -16,6 +16,9 @@ use gpui_kit::{Entity, Subscription, Task};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// How many last used threads have a tab. Each one costs time in every frame.
+const TABS: usize = 20;
+
 /// Data that are loaded in the background. TS: `{ status: "loading" } | { status: "ready", value: T
 /// } | { status: "failed", error }`.
 #[derive(Clone, Debug, Default)]
@@ -449,12 +452,29 @@ impl Data {
 
     /// The tabs of the status bar: the threads of the whole workspace that are not archived, the
     /// oldest first. The order is that of their creation, a message does not move the tab of its
-    /// thread.
+    /// thread. A folder can have hundreds of threads, so only [`TABS`] last used are there, the one in
+    /// the panel, and those that want the user to know of them.
     pub fn thread_tabs(&self) -> Vec<&Thread> {
         let threads = self.threads.items().iter();
         let mut tabs: Vec<_> = threads.filter(|it| !it.archived).collect();
+        tabs.sort_by_key(|it| std::cmp::Reverse(it.modified));
+        let mut index = 0;
+        tabs.retain(|it| {
+            index += 1;
+            index <= TABS
+                || it.unread
+                || it.status != ThreadStatus::Idle
+                || self.shown_thread() == Some(&it.id)
+        });
         tabs.sort_by(|a, b| (a.created, &a.id).cmp(&(b.created, &b.id)));
         tabs
+    }
+
+    /// How many threads that are not archived have no tab.
+    pub fn threads_without_tab(&self) -> usize {
+        let threads = self.threads.items().iter();
+        let open = threads.filter(|it| !it.archived).count();
+        open - self.thread_tabs().len()
     }
 
     /// The project a thread belongs to: by the folder, or else by the link.

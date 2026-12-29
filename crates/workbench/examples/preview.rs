@@ -9,15 +9,23 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::{env, fs};
 
+#[path = "../../backend/tests/support/conversations.rs"]
+mod conversations;
+#[path = "../../backend/tests/support/stand_in.rs"]
+mod stand_in;
+
 use app_state::{AppState, Layout, Panel};
 use backend::LocalBackend;
+use conversations::{Conversations, Said, uuid};
 use diagnostics::Capture;
 use domain::{
-    Backend, Page, PageScope, SearchQuery, ThreadId, ThreadStatus, WorkflowId,
+    Backend, NewThread, Page, PageScope, ProfileId, SearchQuery, ThreadId,
+    ThreadStatus, WorkflowId,
 };
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::*;
 use mock_backend::MockBackend;
+use stand_in::StandIn;
 use store::Store;
 use workbench::Workbench;
 use workbench::actions::{OpenCommands, OpenPalette, OpenThreads};
@@ -276,7 +284,7 @@ fn change_file(
 }
 
 /// The names of the pictures over a real folder, what is done before drawing and how the folder is.
-const REAL: [(&str, Folder, Prepare); 5] = [
+const REAL: [(&str, Folder, Prepare); 7] = [
     ("real-no-workspace", Folder::None, |_, _| {}),
     ("real-overview", Folder::There, |_, _| {}),
     ("real-missing", Folder::Gone, |_, _| {}),
@@ -286,7 +294,19 @@ const REAL: [(&str, Folder, Prepare); 5] = [
     }),
     // An action of the window opens the palette, see `palette_of`.
     ("real-palette-commands", Folder::There, |_, _| {}),
+    ("real-thread-asks", Folder::Claude, open_first_thread),
+    (
+        "real-thread-broken",
+        Folder::BrokenClaude,
+        open_first_thread,
+    ),
 ];
+
+fn open_first_thread(state: &mut AppState, cx: &mut Context<AppState>) {
+    let thread = state.threads.items().first();
+    let thread = thread.expect("`real_backend` has made it").id.clone();
+    state.open_thread(thread, cx);
+}
 
 /// The folder of the only workspace.
 enum Folder {
@@ -294,6 +314,10 @@ enum Folder {
     None,
     There,
     Gone,
+    /// With a thread where Claude, played by `StandInClaude`, asks for a permission.
+    Claude,
+    /// With a stored thread whose Claude cannot start.
+    BrokenClaude,
 }
 
 /// The real backend with a home folder and a workspace in `folder`.
@@ -324,9 +348,60 @@ fn real_backend(name: &str, folder: &Path, kind: &Folder) -> LocalBackend {
     }
     git2::Repository::init(&cwd).expect("a repository can be made");
     backend.add_workspace(&cwd).expect("the folder is new");
-    if matches!(kind, Folder::Gone) {
-        fs::remove_dir_all(&cwd).expect("the folder was made above");
+    match kind {
+        Folder::Gone => {
+            fs::remove_dir_all(&cwd).expect("the folder was made above");
+            backend
+        }
+        Folder::Claude | Folder::BrokenClaude => {
+            with_claude(backend, &folder.join(name), kind)
+        }
+        Folder::None | Folder::There => backend,
     }
+}
+
+/// Gives the only workspace of the backend a thread.
+fn with_claude(backend: LocalBackend, folder: &Path, kind: &Folder) -> LocalBackend {
+    let stored = Conversations::new(folder.join("claude"));
+    let mut settings = StandIn::new(folder.join("bin")).settings(stored.folder());
+    if matches!(kind, Folder::BrokenClaude) {
+        settings.program = Some(folder.join("claude-of-yesterday"));
+        let cwd = folder.join("invoices").canonicalize();
+        let said = [
+            Said::User("Why is the total wrong?"),
+            Said::Claude("It leaves out the last item, see `src/total.rs`."),
+        ];
+        let cwd = cwd.expect("the folder was made");
+        stored.store(&cwd, &uuid(1), &said, Duration::ZERO);
+        return backend.with_claude(settings).expect("it has a profile");
+    }
+    let backend = backend.with_claude(settings).expect("it has a profile");
+    let workspaces = backend.workspaces().expect("it was added");
+    let new = NewThread {
+        workspace: workspaces.items[0].id.clone(),
+        profile: ProfileId::new("main"),
+    };
+    let thread = backend
+        .create_thread(&new)
+        .expect("a thread can be made")
+        .id;
+    let ask = |text: &str, wanted: ThreadStatus| {
+        backend.send_message(&thread, text).expect("Claude starts");
+        for _ in 0..1000 {
+            let detail = backend.thread(&thread).expect("it was made");
+            if detail.thread.status == wanted {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("Claude did not answer to {text}");
+    };
+    ask(
+        "echo The total leaves out the last item.",
+        ThreadStatus::Idle,
+    );
+    let command = r#"use Bash {"command":"cargo test --package invoices","description":"Run the tests"}"#;
+    ask(command, ThreadStatus::Waiting);
     backend
 }
 

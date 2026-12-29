@@ -644,7 +644,11 @@ fn hide_archived(panel: &Entity<SidebarPanel>, list: List, cx: &mut App) {
 }
 
 fn profile_label(profile: &Profile) -> String {
-    format!("~/{}", profile.name)
+    // A folder outside of the home one has its whole path as the name.
+    match profile.name.starts_with('/') {
+        true => profile.name.clone(),
+        false => format!("~/{}", profile.name),
+    }
 }
 
 impl Render for SidebarPanel {
@@ -700,5 +704,24 @@ impl Render for SidebarPanel {
             })
             .when_some(self.footer(cx), |this, footer| this.footer(footer))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use domain::{Profile, ProfileId};
+
+    use super::profile_label;
+
+    #[test]
+    fn a_profile_outside_of_the_home_folder_has_its_whole_path() {
+        let label = |name: &str| {
+            profile_label(&Profile {
+                id: ProfileId::new("main"),
+                name: name.to_string(),
+            })
+        };
+        assert_eq!(label(".claude"), "~/.claude");
+        assert_eq!(label("/opt/claude"), "/opt/claude");
     }
 }
