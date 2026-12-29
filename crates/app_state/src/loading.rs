@@ -383,7 +383,7 @@ impl AppState {
                 self.open_document(tab, cx);
                 self.look_at_changes(cx);
             }
-            TabKind::Diff => self.load_diff(tab, cx),
+            TabKind::Diff | TabKind::Edit(_) => self.load_diff(tab, cx),
         }
     }
 

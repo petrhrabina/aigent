@@ -22,6 +22,7 @@ use domain::{
 };
 use serde_json::{Map, Value};
 
+use crate::edits::{self, Latest};
 use items::Items;
 use turn::Turn;
 use words::Words;
@@ -95,6 +96,8 @@ pub struct TranscriptReader {
     sources: HashMap<String, Vec<ItemId>>,
     /// The items the message that is being read has made.
     made: Vec<ItemId>,
+    /// The files as the tools have left them.
+    latest: Latest,
     /// What the conversation has cost so far, Claude says only the sum.
     cost_usd: f64,
     /// The unknown kinds that a warning was already written about.
@@ -395,6 +398,10 @@ impl TranscriptReader {
             }
             Content::Blocks(blocks) => blocks.clone(),
         };
+        // The data are those of a single result.
+        let is_result = |it: &&Block| matches!(it, Block::ToolResult { .. });
+        let is_single = blocks.iter().filter(is_result).count() == 1;
+        let data = message.tool_use_result.as_ref().filter(|_| is_single);
         let mut said = Vec::new();
         for block in &blocks {
             match block {
@@ -407,6 +414,7 @@ impl TranscriptReader {
                     tool_use_id,
                     &tool::text_of(content),
                     is_error.unwrap_or_default(),
+                    data,
                     time,
                 ),
                 Block::Text { text, .. } => said.push(text.clone()),
@@ -519,7 +527,7 @@ impl TranscriptReader {
             let content = &block["content"];
             let is_error = content["error_code"].is_string();
             let text = tool::text_of_value(content);
-            self.finish(id, &text, is_error, time);
+            self.finish(id, &text, is_error, None, time);
         } else if kind != "redacted_thinking" && kind != "fallback" {
             self.not_known(&format!("block {kind}"), block);
         }
@@ -561,9 +569,21 @@ impl TranscriptReader {
         id: &str,
         text: &str,
         is_error: bool,
+        data: Option<&Value>,
         time: Option<SystemTime>,
     ) {
-        let is_known = self.items.edit(&ItemId::new(id), |item| {
+        let id = ItemId::new(id);
+        let mut edit = match self.items.get(&id).map(|item| &item.content) {
+            Some(ItemContent::Tool(tool)) if !is_error => {
+                edits::done(&tool.name, &tool.subject, data)
+            }
+            _ => None,
+        };
+        if let Some(edit) = &mut edit {
+            self.latest.share(edit);
+        }
+        let has_edit = edit.is_some();
+        let is_known = self.items.edit(&id, |item| {
             let began = item.time;
             let state = match is_error {
                 true if words::is_interruption(text) => ToolState::Stopped,
@@ -580,6 +600,7 @@ impl TranscriptReader {
                     let (output, language) = tool::output(tool, text);
                     tool.output = Some(output);
                     tool.language = language;
+                    tool.edit = edit;
                 }
                 ItemContent::Subagent(agent) => {
                     agent.state = state;
@@ -589,7 +610,39 @@ impl TranscriptReader {
             }
         });
         if !is_known {
-            tracing::warn!(id, "the result of a tool has no call");
+            tracing::warn!(%id, "the result of a tool has no call");
+        }
+        if has_edit {
+            self.tell_end(&id);
+        }
+    }
+
+    /// The turn of the item has ended already and there is another edit in it: a subagent works in the
+    /// background, or it was read after the conversation.
+    fn tell_end(&mut self, id: &ItemId) {
+        let is_end =
+            |item: &Arc<Item>| matches!(item.content, ItemContent::TurnEnd(_));
+        let list = self.items.list();
+        let Some(index) = self.items.index(id) else {
+            return;
+        };
+        let Some(end) = list[index..].iter().position(is_end) else {
+            return;
+        };
+        let end = index + end;
+        let start = list[..index].iter().rposition(is_end);
+        let start = start.map_or(0, |before| before + 1);
+        let ItemContent::TurnEnd(known) = &list[end].content else {
+            return;
+        };
+        let edits = edits::of_turn(&list[start..end], &known.edits);
+        if edits != known.edits {
+            let end = list[end].id.clone();
+            self.items.edit(&end, |item| {
+                if let ItemContent::TurnEnd(end) = &mut item.content {
+                    end.edits = edits;
+                }
+            });
         }
     }
 
@@ -711,10 +764,13 @@ impl TranscriptReader {
             return;
         };
         self.items.stop_from(&turn.first);
+        let first = self.items.index(&turn.first);
+        let items = &self.items.list()[first.unwrap_or(self.items.list().len())..];
         let end = TurnEnd {
             outcome: turn.outcome(),
             elapsed,
             cost_usd,
+            edits: edits::of_turn(items, &[]),
         };
         let item = Item {
             id: turn::end_of(turn.first.as_str()),

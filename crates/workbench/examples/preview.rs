@@ -19,8 +19,8 @@ use backend::LocalBackend;
 use conversations::{Conversations, Said, uuid};
 use diagnostics::Capture;
 use domain::{
-    Backend, BackendError, ChatOption, Mode, NewThread, Page, PageScope, ProfileId,
-    SearchQuery, ThreadId, ThreadStatus, WorkflowId,
+    Backend, BackendError, ChatOption, Item, Mode, NewThread, Page, PageScope,
+    ProfileId, SearchQuery, ThreadId, ThreadStatus, WorkflowId,
 };
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::*;
@@ -33,7 +33,7 @@ use workbench::actions::{OpenCommands, OpenPalette, OpenThreads};
 type Prepare = fn(&mut AppState, &mut Context<AppState>);
 
 /// The name of the picture, the index of the workspace and what is done before drawing.
-const PAGES: [(&str, usize, Prepare); 36] = [
+const PAGES: [(&str, usize, Prepare); 37] = [
     ("overview", 0, |_, _| {}),
     ("overview-failed-threads", 2, |_, _| {}),
     ("collapsed", 0, |state, cx| state.toggle_sidebar(cx)),
@@ -67,6 +67,10 @@ const PAGES: [(&str, usize, Prepare); 36] = [
         open_thread(state, ThreadStatus::Idle, cx);
     }),
     ("thread-items", 0, |state, cx| {
+        open_thread(state, ThreadStatus::Idle, cx);
+    }),
+    // With the diff of a call, which is clicked.
+    ("thread-edits", 0, |state, cx| {
         open_thread(state, ThreadStatus::Idle, cx);
     }),
     ("thread-new", 0, |state, cx| state.create_thread(cx)),
@@ -241,10 +245,13 @@ fn finish_unseen(
     cx.update(|cx| state.update(cx, |state, cx| state.close_thread_panel(cx)));
 }
 
-/// Which of the items of each kind are in the picture of this name, and what is clicked in it.
-fn items_of(name: &str) -> Option<(Range<usize>, &'static [&'static str])> {
-    match name {
-        "thread-tools" => Some((
+/// The items in the picture of this name, and what is clicked in it.
+fn items_of(name: &str) -> Option<(Vec<Arc<Item>>, &'static [&'static str])> {
+    let (range, clicks): (Range<usize>, &[&str]) = match name {
+        "thread-edits" => {
+            return Some((mock_backend::edited_turn(), &["tool-edit-total"]));
+        }
+        "thread-tools" => (
             0..7,
             &[
                 "subagent-subagent",
@@ -252,11 +259,12 @@ fn items_of(name: &str) -> Option<(Range<usize>, &'static [&'static str])> {
                 "thinking-thinking",
                 "tool-tool-ticket",
             ],
-        )),
-        "thread-answer" => Some((7..9, &[])),
-        "thread-items" => Some((0..19, &[])),
-        _ => None,
-    }
+        ),
+        "thread-answer" => (7..9, &[]),
+        "thread-items" => (0..19, &[]),
+        _ => return None,
+    };
+    Some((mock_backend::every_item()[range].to_vec(), clicks))
 }
 
 fn give_items(
@@ -264,11 +272,10 @@ fn give_items(
     window: AnyWindowHandle,
     state: &Entity<AppState>,
     backend: &MockBackend,
-    (range, clicks): (Range<usize>, &[&'static str]),
+    (items, clicks): (Vec<Arc<Item>>, &[&'static str]),
 ) {
     let thread = cx.update(|cx| state.read(cx).selected_thread.clone());
     let thread = thread.expect("the thread is open");
-    let items = mock_backend::every_item()[range].to_vec();
     // The last turn of a waiting thread is not folded.
     backend
         .give_items(&thread, items, ThreadStatus::Waiting)
@@ -311,7 +318,7 @@ fn change_file(
 }
 
 /// The names of the pictures over a real folder, what is done before drawing and how the folder is.
-const REAL: [(&str, Folder, Prepare); 11] = [
+const REAL: [(&str, Folder, Prepare); 12] = [
     ("real-no-workspace", Folder::None, |_, _| {}),
     ("real-overview", Folder::There, |_, _| {}),
     ("real-missing", Folder::Gone, |_, _| {}),
@@ -326,6 +333,7 @@ const REAL: [(&str, Folder, Prepare); 11] = [
         Folder::Claude(PERMISSIONS),
         open_first_thread,
     ),
+    ("real-thread-edit", Folder::Claude(EDIT), open_first_thread),
     (
         "real-thread-questions",
         Folder::Claude(QUESTIONS),
@@ -369,6 +377,11 @@ const PERMISSIONS: &str = r##"[
         { "type": "addDirectories", "destination": "session", "directories": ["/tmp"] }
       ] },
     { "tool_name": "Edit", "input": { "file_path": "src/total.rs", "old_string": "a", "new_string": "b" } }
+]"##;
+
+/// ... an edit, ...
+const EDIT: &str = r##"[
+    { "tool_name": "Edit", "input": { "file_path": "src/total.rs", "old_string": "    items.iter().sum()", "new_string": "    // Each item counts.\n    items.iter().copied().sum()" } }
 ]"##;
 
 /// ... questions, ...

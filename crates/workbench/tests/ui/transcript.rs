@@ -3,14 +3,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use app_state::TranscriptChanged;
+use app_state::{TabKind, TranscriptChanged};
 use domain::{Item, ItemContent, ItemId, ThreadId, ThreadStatus};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, Bounds, Pixels, ScrollDelta, SharedString, TestAppContext,
     point, px,
 };
-use mock_backend::{every_item, long_conversation};
+use mock_backend::{edited_turn, every_item, long_conversation};
 
 use crate::{Test, open};
 
@@ -236,6 +236,43 @@ fn a_diagram_that_cannot_be_drawn_shows_its_source(cx: &mut TestAppContext) {
 
     // Formulas, a table and alerts are there too.
     test.give(&thread, items[..8].to_vec(), cx);
+    test.expect_rest(cx);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_turn_lists_its_files_and_each_opens_its_diff(cx: &mut TestAppContext) {
+    let (test, _) = open_items("ui-edits", edited_turn(), cx);
+    // Five of the seven are in sight until the user wants all.
+    assert_eq!(test.count("edit-end-4", cx), 1);
+    assert_eq!(test.count("edit-end-5", cx), 0);
+    test.click("all-edits-end", cx);
+    assert_eq!(test.count("edit-end-6", cx), 1);
+    test.click("all-edits-end", cx);
+    assert_eq!(test.count("edit-end-5", cx), 0);
+
+    // The text of this one is not known.
+    test.click("edit-end-2", cx);
+    assert!(test.read(cx, |state| state.tabs.is_empty()));
+
+    test.click("tool-edit-total", cx);
+    let tabs = |cx: &TestAppContext| test.read(cx, |state| state.tabs.clone());
+    assert_eq!(tabs(cx)[0].path, "crates/total/src/total.rs");
+    assert!(matches!(tabs(cx)[0].kind, TabKind::Edit(_)));
+    let patch = |cx: &TestAppContext| {
+        test.read(cx, |state| {
+            state.active_diff().unwrap().ready().unwrap().text.clone()
+        })
+    };
+    assert!(patch(cx).contains("-    items[1..].iter().sum()"));
+    // The world has no such file, so there is no way to it.
+    assert_eq!(test.count("open-edited-file", cx), 0);
+    // The turn has changed nothing more in it, so it is the same tab.
+    test.click("edit-end-0", cx);
+    assert_eq!(tabs(cx).len(), 1);
+    test.click("edit-end-1", cx);
+    assert_eq!(tabs(cx).len(), 2);
+    assert!(patch(cx).contains("+fn all_items_count() {}"));
     test.expect_rest(cx);
     test.capture.expect_errors(&[]);
 }

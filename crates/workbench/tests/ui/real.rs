@@ -70,6 +70,22 @@ pub fn commit_all(cwd: &Path) {
         .unwrap();
 }
 
+/// Commits all that is changed, as another program does.
+pub(super) fn commit_changes(cwd: &Path) {
+    let repository = git2::Repository::open(cwd).unwrap();
+    let mut index = repository.index().unwrap();
+    index
+        .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
+        .unwrap();
+    index.write().unwrap();
+    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+    let who = git2::Signature::now("Test", "test@example.invalid").unwrap();
+    let parent = repository.head().unwrap().peel_to_commit().unwrap();
+    repository
+        .commit(Some("HEAD"), &who, &who, "next", &tree, &[&parent])
+        .unwrap();
+}
+
 /// The window over the folders, which are added as workspaces first.
 fn open_real(
     name: &str,

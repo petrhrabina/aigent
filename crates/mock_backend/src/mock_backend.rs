@@ -22,11 +22,12 @@ use std::time::{Duration, Instant, SystemTime};
 use domain::{
     Backend, BackendError, BackendEvent, ChatOption, CopyError, Decision,
     Diagnostic, DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature,
-    FileEntry, FileMatches, GitStatus, Item, Listing, NewProject, NewRun, NewThread,
-    OpenedDocument, Page, PageScope, Patch, Profile, ProfileId, Project, ProjectId,
-    Result, Run, RunId, Saved, SearchQuery, State, TaskInfo, Terminal, TerminalId,
-    Thread, ThreadDetail, ThreadId, ThreadStatus, Workflow, Workspace, WorkspaceId,
-    Worktree, WorktreeId, checked_name, folder_name, main_thread, parse_taskfile,
+    FileEdit, FileEntry, FileMatches, GitStatus, Item, Listing, NewProject, NewRun,
+    NewThread, OpenedDocument, Page, PageScope, Patch, Profile, ProfileId, Project,
+    ProjectId, Result, Run, RunId, Saved, SearchQuery, State, TaskInfo, Terminal,
+    TerminalId, Thread, ThreadDetail, ThreadId, ThreadStatus, Workflow, Workspace,
+    WorkspaceId, Worktree, WorktreeId, checked_name, folder_name, main_thread,
+    parse_taskfile,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use language::{Grammar, Language};
@@ -38,7 +39,7 @@ use documents::Documents;
 use files::Files;
 use pages::MockPage;
 
-pub use samples::{every_item, long_answer, long_conversation};
+pub use samples::{edited_turn, every_item, long_answer, long_conversation};
 
 /// How long the world existed before the start. Even the oldest run has to fit into it.
 const HISTORY: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -1228,6 +1229,16 @@ impl Backend for MockBackend {
             changes: self.documents.changes(cwd),
             ..GitStatus::default()
         })
+    }
+
+    fn diff_of_edit(
+        &self,
+        cwd: &Path,
+        path: &str,
+        edit: &FileEdit,
+    ) -> Result<Patch> {
+        let is_there = self.answer().files_in(cwd)?.text(path).is_ok();
+        documents::patch_of_edit(path, edit, is_there)
     }
 
     fn diff(&self, cwd: &Path, path: Option<&str>) -> Result<Patch> {

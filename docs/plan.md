@@ -700,7 +700,7 @@ rozhovoru, kvóta, víc účtů naráz.
 
 **Kroky**
 
-1. (*hotovo, kroky 1 až 5*) Proxy: požadavek, který vrátí sjednocený patch mezi HEAD a pracovní kopií (text otevřeného
+1. (*hotovo, kroky 1 až 6*) Proxy: požadavek, který vrátí sjednocený patch mezi HEAD a pracovní kopií (text otevřeného
    bufferu má přednost před diskem) s celým souborem jako kontextem.
 2. Panel změn nad stavem z proxy (`DiffInfo` přichází sám jako událost).
 3. Diff komponentou kitu, sjednocený i ve dvou sloupcích. Klik na řádek otevře soubor na tom řádku.
@@ -717,6 +717,17 @@ větve, push a pull.
 - testy proxy: patch pro změněný, nový, smazaný a přejmenovaný soubor,
 - test okna: změna → diff → commit → seznam je prázdný,
 - diff se obnoví, když agent soubor změní.
+
+**Stav: hotovo 29. 12. 2026.** Větve `rewrite/changes` a `rewrite/chat-changes`. Rozhodnutí jsou
+v [decisions.md](decisions.md). Všechny testy prošly při sloučení, `task checks:full` poběží až po fázi 9.
+
+- **Ověřeno testem:** patche všech druhů změn, zaškrtnutí, commit i s hooky a podpisem, zahození
+  přes koš, značky v okraji, diff obnovený z disku, diff úpravy z chatu a seznam souborů tahu,
+  živě i z historie.
+- **Neověřeno:** přesun do skutečného koše macOS, skutečný Claude, rychlost velmi dlouhých
+  rozhovorů s mnoha úpravami.
+- **Omezení:** soubory změněné příkazem v Bashi chat nezná, jsou v panelu změn. Hook, který se při
+  commitu zasekne, nejde z okna zastavit.
 
 ### Fáze 5: stránky
 

@@ -35,6 +35,11 @@ impl Items {
         Some(item)
     }
 
+    /// The index in the list of the item, or of the subagent that it is inside of.
+    pub(super) fn index(&self, id: &ItemId) -> Option<usize> {
+        self.places.get(id)?.first().copied()
+    }
+
     /// Returns `false` when there is no such item.
     pub(super) fn edit(
         &mut self,

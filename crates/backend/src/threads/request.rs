@@ -8,6 +8,7 @@ use domain::{Choice, Decision, Grant, Mode, Question, Request, RequestKind};
 use serde_json::{Map, Value};
 
 use super::choices::mode_named;
+use crate::edits;
 use crate::transcript::tool;
 
 /// The tool by which Claude lets the user choose.
@@ -177,6 +178,7 @@ fn asked_permission(asked: &Permission, cwd: &Path) -> domain::Permission {
         tool: asked.tool_name.clone(),
         purpose: purpose.map(str::to_string),
         input,
+        patch: edits::proposed(&asked.tool_name, &asked.input, cwd),
         cwd: cwd.to_path_buf(),
         warnings: warnings(asked, cwd),
         grants,

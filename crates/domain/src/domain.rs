@@ -39,7 +39,8 @@ pub use git::{
 };
 pub use thread::{Place, Thread, ThreadDetail, ThreadStatus, main_thread, place};
 pub use transcript::{
-    Item, ItemContent, Outcome, Subagent, ToolState, ToolUse, TurnEnd,
+    EditTexts, FileEdit, Item, ItemContent, Outcome, Subagent, ToolState, ToolUse,
+    TurnEnd,
 };
 pub use workflow::{
     Agent, Call, Role, Run, State, Step, StepRun, Tokens, Tool, ToolCall, Verdict,

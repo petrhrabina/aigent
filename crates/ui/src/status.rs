@@ -1,10 +1,11 @@
 //! The states of threads and runs, and the rows of lists on pages.
 
-use domain::{Run, State, ThreadStatus};
+use domain::{LineCounts, Run, State, ThreadStatus};
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, StyledExt, h_flex, spinner::Spinner,
     tag::Tag, v_flex,
 };
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::format::{dollars, seconds};
@@ -52,6 +53,23 @@ pub fn run_status(run: &Run) -> Div {
         .child(state_tag(run.state))
         .child(seconds(run.elapsed))
         .child(dollars(run.cost_usd()))
+}
+
+/// How many lines a change adds and removes, such as `+3 −1`.
+pub fn line_counts(LineCounts { added, removed }: LineCounts, cx: &App) -> Div {
+    let theme = cx.theme();
+    h_flex()
+        .flex_shrink_0()
+        .gap_1()
+        .text_xs()
+        .when(added > 0, |this| {
+            let added = format!("+{added}");
+            this.child(div().text_color(theme.success).child(added))
+        })
+        .when(removed > 0, |this| {
+            let removed = format!("−{removed}");
+            this.child(div().text_color(theme.danger).child(removed))
+        })
 }
 
 /// The title of a part of a page, to the right of it is a place for buttons.

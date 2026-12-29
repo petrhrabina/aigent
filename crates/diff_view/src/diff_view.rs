@@ -1,5 +1,5 @@
-//! The difference of a file from the last commit, or of all of them, side by side or one under the
-//! other.
+//! The difference of a file from the last commit, or of all of them, or what Claude has changed in a file,
+//! side by side or one under the other.
 //!
 //! `Diff` of the library draws it. It gets a patch with the whole file as its context and folds the
 //! unchanged parts itself. The patch comes again whenever the file changes, and what the user looks at
@@ -10,7 +10,7 @@ mod lines;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use app_state::{AppState, EditorTab, Loadable, Slot, TabKind, update};
+use app_state::{AppState, EditorTab, Loadable, Slot, update};
 use domain::Patch;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::diff::{
@@ -75,7 +75,7 @@ impl DiffView {
 
     fn tab(&self, cx: &App) -> Option<EditorTab> {
         let tab = self.state.read(cx).active_tab();
-        tab.filter(|tab| tab.kind == TabKind::Diff).cloned()
+        tab.filter(|tab| tab.kind.is_diff()).cloned()
     }
 
     /// Takes the patch of the selected tab, if it has not that one.

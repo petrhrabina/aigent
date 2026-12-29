@@ -1,15 +1,15 @@
 //! The data of the application and questions about them.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use document::{Document, DocumentState};
 use domain::{
-    BackendError, Change, ContextPage, Diagnostic, Feature, FileEntry, FileMatches,
-    GitStatus, PageScope, Patch, Place, Profile, Project, ProjectId, Run, RunId,
-    SearchQuery, Severity, State, TaskInfo, Terminal, TerminalId, Thread,
-    ThreadDetail, ThreadId, ThreadStatus, Workflow, WorkflowId, Workspace,
+    BackendError, Change, ContextPage, Diagnostic, Feature, FileEdit, FileEntry,
+    FileMatches, GitStatus, PageScope, Patch, Place, Profile, Project, ProjectId,
+    Run, RunId, SearchQuery, Severity, State, TaskInfo, Terminal, TerminalId,
+    Thread, ThreadDetail, ThreadId, ThreadStatus, Workflow, WorkflowId, Workspace,
     WorkspaceId, Worktree, WorktreeId, main_thread, place,
 };
 use gpui_kit::{Entity, Subscription, Task};
@@ -140,6 +140,16 @@ pub enum TabKind {
     File,
     /// The difference of a file from the last commit.
     Diff,
+    /// What Claude has changed in a file by one call or one turn. It does not change any more, so it stays
+    /// after a commit and after later edits. The number is only of this run of the application.
+    Edit(u32),
+}
+
+impl TabKind {
+    /// Whether it shows a patch.
+    pub fn is_diff(self) -> bool {
+        matches!(self, Self::Diff | Self::Edit(_))
+    }
 }
 
 /// The tab of a file or of a diff. It carries its folder, so files of different worktrees can be
@@ -310,6 +320,8 @@ pub struct Data {
     pub(crate) files: Files,
     /// The patches of the tabs of diffs that were shown already.
     pub(crate) diffs: HashMap<EditorTab, Loadable<Arc<Patch>>>,
+    /// The edits of Claude that have a tab, by the number in its kind.
+    pub(crate) edits: HashMap<u32, FileEdit>,
     /// A commit is under way, with the hooks of the repository.
     pub committing: bool,
     /// Why the last commit was not made, until the next one.
@@ -386,6 +398,44 @@ impl Data {
     /// The patch of the selected tab. `None` for a tab of another kind.
     pub fn active_diff(&self) -> Option<&Loadable<Arc<Patch>>> {
         self.diffs.get(self.active_tab()?)
+    }
+
+    /// The path of the file in the selected edit of Claude, when it can be opened as it is now.
+    pub fn file_of_edit(&self) -> Option<&str> {
+        let tab = self.active_tab()?;
+        let patch = self.diffs.get(tab)?.ready()?;
+        let file = patch.files.first()?;
+        matches!(tab.kind, TabKind::Edit(_)).then_some(&file.path)
+    }
+
+    /// Whether that file differs from the last commit. It is known only of the folder the tools work over.
+    pub fn is_edited_file_changed(&self) -> bool {
+        let Some(path) = self.file_of_edit() else {
+            return false;
+        };
+        let mut changes = self.git.ready().into_iter().flat_map(|it| &it.changes);
+        self.active_tab().map(|it| &it.cwd) == self.cwd().as_ref()
+            && changes.any(|it| it.path == path)
+    }
+
+    /// The folder of the file, and its path from there: the closest one of the workspace and its worktrees.
+    /// A file outside of them has its whole path. `cwd` is the folder of the thread.
+    pub(crate) fn place_of_file(
+        &self,
+        cwd: &Path,
+        path: &Path,
+    ) -> (PathBuf, String) {
+        let path = cwd.join(path);
+        let worktrees = self.worktrees.items().iter();
+        let worktrees = worktrees.filter(|it| !it.missing).map(|it| &it.cwd);
+        let folders = worktrees.chain(self.workspace.as_ref().map(|it| &it.cwd));
+        let folders = folders.filter(|it| path.starts_with(it));
+        let closest = folders.max_by_key(|it| it.components().count());
+        let from = |folder: &Path| Some(path.strip_prefix(folder).ok()?.to_str()?);
+        match closest.and_then(|it| Some((it.clone(), from(it)?.to_string()))) {
+            Some(place) => place,
+            None => (cwd.to_path_buf(), path.to_string_lossy().into_owned()),
+        }
     }
 
     /// Whether the file of the folder the tools work over is open with a text that is not saved.

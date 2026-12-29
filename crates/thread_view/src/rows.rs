@@ -60,7 +60,7 @@ pub(crate) fn rows(
         }
         rows.extend(
             (end..next)
-                .filter(|ix| has_numbers(&items[*ix]))
+                .filter(|ix| says_something(&items[*ix]))
                 .map(Row::Item),
         );
         start = next;
@@ -71,9 +71,11 @@ pub(crate) fn rows(
     rows
 }
 
-fn has_numbers(item: &Item) -> bool {
+fn says_something(item: &Item) -> bool {
     match &item.content {
-        ItemContent::TurnEnd(end) => end.elapsed.is_some() || end.cost_usd.is_some(),
+        ItemContent::TurnEnd(end) => {
+            end.elapsed.is_some() || end.cost_usd.is_some() || !end.edits.is_empty()
+        }
         _ => true,
     }
 }
@@ -110,6 +112,7 @@ mod tests {
             outcome: Outcome::Done,
             elapsed: None,
             cost_usd,
+            edits: Vec::new(),
         })
     }
 

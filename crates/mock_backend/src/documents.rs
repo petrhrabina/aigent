@@ -2,13 +2,13 @@
 //! does: what does not fit is refused and the whole text asked for.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use domain::{
     Answer, BackendError, BackendEvent, Change, CopyEnded, CopyError, DocumentCopy,
-    DocumentEdit, DocumentOrigin, DocumentText, EventSender, LineChange, OnDisk,
-    OpenedDocument, Patch, PatchFile, Result as BackendResult, Saved,
+    DocumentEdit, DocumentOrigin, DocumentText, EventSender, FileEdit, LineChange,
+    OnDisk, OpenedDocument, Patch, PatchFile, Result as BackendResult, Saved,
 };
 
 use crate::git::{Key, Text, Tracked, line_changes};
@@ -154,6 +154,32 @@ impl Documents {
         let key = (cwd.to_path_buf(), path.to_string());
         Some(self.state().open.get(&key)?.text.clone())
     }
+}
+
+/// The patch of an edit of Claude, from the texts in the conversation.
+pub(crate) fn patch_of_edit(
+    path: &str,
+    edit: &FileEdit,
+    is_there: bool,
+) -> BackendResult<Patch> {
+    let Some(texts) = &edit.texts else {
+        return Err(BackendError::refused("The texts of the edit are not known"));
+    };
+    let name = path.trim_start_matches('/');
+    let file = Tracked {
+        key: (PathBuf::new(), name.to_string()),
+        head: (!edit.is_new).then(|| texts.before.to_string()),
+        index: None,
+    };
+    let there = is_there.then(|| PatchFile {
+        name: name.to_string(),
+        path: path.to_string(),
+    });
+    Ok(Patch {
+        text: file.patch(&Some(texts.after.to_string())),
+        files: there.into_iter().collect(),
+        left_out: Vec::new(),
+    })
 }
 
 // What git says of the files.

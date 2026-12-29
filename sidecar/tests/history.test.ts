@@ -118,6 +118,32 @@ test('a part of the history can be read', async () => {
   expect(await read(plain, { offset: 3 })).toEqual(['a2']);
 });
 
+test('the edits of files keep their data, also those of subagents', async () => {
+  const edit = { filePath: '/a', originalFile: 'a', oldString: 'a', newString: 'b', structuredPatch: [] };
+  const notebook = { notebook_path: '/b', original_file: '1', updated_file: '2' };
+  const subagent = path.join(folder, 'projects', '-project', SESSION, 'subagents', 'agent-a1.jsonl');
+  const none = { method: 'readSubagents', args: [SESSION] };
+
+  await read([say('user', 'q1', null), say('user', 'r1', 'q1', { toolUseResult: edit }), say('user', 'r2', 'r1', { toolUseResult: { stdout: 'long' } })]);
+
+  await using host = new Host();
+
+  expect(await host.request('sdk/call', none)).toMatchObject({ result: [] });
+
+  const inside = [say('user', 's1', null), say('user', 's2', 's1', { toolUseResult: notebook })].map((entry) => JSON.stringify({ ...entry, isSidechain: true, agentId: 'a1' }));
+
+  await Bun.write(subagent, `${inside.join('\n')}\n`);
+
+  const resultsSchema = z.array(z.object({ tool_use_result: z.unknown().optional() }).transform((message) => message.tool_use_result));
+  const { result } = await host.request('sdk/call', { method: 'readHistory', args: [SESSION] });
+  const { result: agents } = await host.request('sdk/call', none);
+
+  expect(resultsSchema.parse(result)).toEqual([undefined, edit, undefined]);
+  expect(z.array(resultsSchema).parse(agents)).toEqual([[undefined, notebook]]);
+
+  await rm(path.dirname(path.dirname(subagent)), { recursive: true });
+});
+
 test('only the given project is searched', async () => {
   await using host = new Host();
 

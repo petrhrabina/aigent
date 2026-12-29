@@ -53,6 +53,7 @@ pub(super) fn called(name: &str, input: &Value) -> ItemContent {
         output: None,
         language: "text".to_string(),
         elapsed: None,
+        edit: None,
     })
 }
 

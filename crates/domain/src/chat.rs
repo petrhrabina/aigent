@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::BackendError;
+use crate::{BackendError, Patch};
 
 /// What Claude knows about the conversation besides its items.
 #[derive(Clone, Debug, PartialEq)]
@@ -168,6 +168,8 @@ pub struct Permission {
     pub purpose: Option<String>,
     /// All that it would do: the command, the file and what changes in it.
     pub input: String,
+    /// The same as a patch with a few lines around, when it is an edit of a file that is not too long.
+    pub patch: Option<Patch>,
     pub cwd: PathBuf,
     /// What makes it more than it seems, such as a file outside of the workspace.
     pub warnings: Vec<String>,

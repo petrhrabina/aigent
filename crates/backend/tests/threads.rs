@@ -290,13 +290,16 @@ fn a_permission_is_allowed_or_denied_by_its_id() {
     let world = World::new();
     let test = world.open();
     let id = test.create();
+    // The stand-in really writes it.
+    let file = test.cwd.join("a.rs");
+    let path = file.display();
     test.send(
         &id,
-        "use Edit {\"file_path\":\"/a.rs\",\"new_string\":\"b\"}",
+        &format!("use Edit {{\"file_path\":\"{path}\",\"new_string\":\"b\"}}"),
     );
     let first = test.wait_for_request(&id);
     assert_eq!(permission(&first).tool, "Edit");
-    assert_eq!(permission(&first).input, "/a.rs\n+ b");
+    assert_eq!(permission(&first).input, format!("{path}\n+ b"));
     assert_eq!(permission(&first).cwd, test.cwd);
     // An answer to something else cannot say yes to it, nor can one of another kind.
     let answer = |id: &ThreadId, request: &str, decision: Decision| {
@@ -308,11 +311,13 @@ fn a_permission_is_allowed_or_denied_by_its_id() {
     let archive = refusal(test.backend.set_thread_archived(&id, true));
     assert!(archive.message.contains("stop it first"));
     assert_eq!(test.status(&id), ThreadStatus::Waiting);
+    assert!(!file.exists());
     test.decide(&id, &first, Decision::Allow);
     assert_eq!(
         test.said(&id)[1..],
         ["Edit: Done", "claude: Edit: used", "Done"]
     );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "b");
 
     test.send(&id, "use Bash {\"command\":\"rm -r /\"}");
     let second = test.wait_for_request(&id);

@@ -8,6 +8,7 @@
 mod claude;
 mod colours;
 mod documents;
+mod edits;
 mod git;
 mod handle;
 mod language_server;
@@ -24,12 +25,12 @@ use std::{env, fs, io};
 
 use domain::{
     Backend, BackendError, BackendEvent, ChatOption, Decision, Diagnostic,
-    DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature, FileEntry,
-    FileMatches, GitStatus, Listing, NewProject, NewRun, NewThread, OpenedDocument,
-    Page, PageScope, Patch, Profile, ProfileId, Project, ProjectId, Result, Run,
-    RunId, SearchQuery, TaskInfo, Terminal, TerminalId, Thread, ThreadDetail,
-    ThreadId, Workflow, Workspace, WorkspaceId, Worktree, WorktreeId, checked_name,
-    folder_name,
+    DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature, FileEdit,
+    FileEntry, FileMatches, GitStatus, Listing, NewProject, NewRun, NewThread,
+    OpenedDocument, Page, PageScope, Patch, Profile, ProfileId, Project, ProjectId,
+    Result, Run, RunId, SearchQuery, TaskInfo, Terminal, TerminalId, Thread,
+    ThreadDetail, ThreadId, Workflow, Workspace, WorkspaceId, Worktree, WorktreeId,
+    checked_name, folder_name,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use grammars::Grammars;
@@ -579,6 +580,15 @@ impl Backend for LocalBackend {
         _: &SearchQuery,
     ) -> Result<Listing<FileMatches>> {
         not_offered("search in files")
+    }
+
+    fn diff_of_edit(
+        &self,
+        cwd: &Path,
+        path: &str,
+        edit: &FileEdit,
+    ) -> Result<Patch> {
+        edits::patch(cwd, path, edit)
     }
 
     fn diff(&self, cwd: &Path, path: Option<&str>) -> Result<Patch> {
