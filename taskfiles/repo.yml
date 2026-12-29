@@ -6,6 +6,9 @@ version: '3'
 tasks:
   setup:
     desc: Zapne git hooky z .githooks (jednou po naklonování)
+    summary: |
+      Pouští ji i Claude Code po založení worktree: cestu k hookům přitom přepíše na hlavní složku,
+      ale každý worktree má používat hooky ze své větve.
     status:
       - test "$(git config --get core.hooksPath)" = .githooks
     cmd: git config core.hooksPath .githooks

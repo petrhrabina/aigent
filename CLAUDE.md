@@ -24,7 +24,7 @@
 - Po naklonování spusť `task repo:setup`. Zapne git hooky z `.githooks`, které hlídají pravidla níže.
 - Větev stačí vytvořit. Hook `post-checkout` stáhne `origin`, posune lokální `main`, posadí novou větev na `origin/main` a smaže větve a worktree sloučených PR.
 - Před commitem pustí hook `pre-commit` formát, clippy s opravami, pravopis, strukturu crates, závislosti, `cargo check`, testy bez UI testů a testy, které na větvi selhaly v CI. Opravy přidá do commitu sám. Necommituj s `--no-verify`.
-- Nový worktree dostane od hooku klon `target/ci` z hlavní složky, takže překládá jen náš kód. Úlohy Tasku překládají přes `sccache`, když je nainstalovaný (`brew install sccache`).
+- Nový worktree dostane od hooku klon `target/ci` (kontroly a testy) a `target/fastdev` (`task run`) z hlavní složky, takže překládá jen náš kód. Úlohy Tasku překládají přes `sccache`, když je nainstalovaný (`brew install sccache`).
 - První commit v novém worktree i tak trvá pár minut, pusť ho na pozadí.
 - UI testy běží v GitHub Actions, na Linuxu rozdělené na čtyři stroje (`LAPCE_TEST_SHARD=2/4`). Lokálně se pouští jen ty, které v CI selhaly: `task test:ci-failed`.
 - Draft PR má v CI schválně jednu červenou kontrolu, testy se pustí až po označení „ready“.
@@ -36,7 +36,8 @@
 
 - Plán uvádí název větve. Když je větví víc, uvádí název a rozsah každé z nich.
 - Když to práci zrychlí a dává to smysl, rozděl ji mezi více agentů na pozadí.
-- Každý agent pracuje ve vlastním worktree na vlastní větvi podle plánu. Worktree se zakládá jen v projektu pod `.claude/worktrees/<název>` (`git worktree add .claude/worktrees/<název> -b <větev>`), nikdy mimo projekt.
+- Každý agent pracuje ve vlastním worktree na vlastní větvi podle plánu. Worktree zakládá jen nástroj `EnterWorktree` nebo `Agent` s `isolation: "worktree"`, `git worktree add` je zakázaný. Vznikne v `.claude/worktrees/<název>` na větvi `worktree-<název>`, kterou agent hned na začátku přejmenuje podle plánu a posadí na hlavní větev: `git branch -m <větev> && git fetch origin && git reset --hard origin/main`.
+- Vedle hlavní složky smí být nejvýš 2 worktree, hlídá to `.claude/hooks/limit-worktrees.ts`. Dalším agentům dej práci, až se místo uvolní.
 
 ### Implementace mimo plan mode
 
