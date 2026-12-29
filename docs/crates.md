@@ -30,12 +30,12 @@ of one part then rebuilds that part and what is above it, not the whole applicat
 | `domain` | 1 foundation | The model of the window: workspaces, projects, worktrees, threads, workflows, code. Its rules and the trait `Backend`, behind which all data are. No GPUI. | none |
 | `diagnostics` | 1 foundation | The log of a run and the journal of problems, and the binary `errors`, which prints it. No GPUI. | `paths` |
 | `mock_backend` | 1 foundation | `Backend` over a made-up world in memory: for the tests of the window and for `task preview`, never for the application. The files of its workspaces are in `data/`. | `domain` |
-| `store` | 1 foundation | What arises in the application, in one SQLite database: the workspaces, what is known of threads (unread, drafts) and the state of the window. One thread writes, reads do not wait for it. No GPUI. | `domain` |
+| `store` | 1 foundation | What arises in the application, in one SQLite database: the workspaces, what is known of threads (unread, drafts, options, queues) and the state of the window. One thread writes, reads do not wait for it. No GPUI. | `domain` |
 | `backend` | 1 foundation | `Backend` over real data: the workspaces and the state of the window from `store`, and one proxy for each folder that is used, its answers, and its notifications as events of `domain`. For now files with their saves, git, the copies of open documents that the language servers see, and threads: conversations of Claude Code, listed and read from its files, and the one `Claude` with a session for each open thread. `TranscriptReader` makes the items of a conversation from the messages of Claude. | `claude-agent`, `domain`, `proxy`, `rpc`, `store` |
 | `math` | 1 foundation | A formula as SVG. | none |
 | `mermaid` | 1 foundation | A diagram as SVG. | none |
 | `document` | 2 base UI | An open file: the editor of the kit with its text, the copy of the text in the backend told of each change, the save and the changes of the file by other programs, and the diagnostics of the servers moved with the text. | `domain`, `encoding` |
-| `app_state` | 2 base UI | The state of the window, all its actions, the calls of the backend, the open files with the question before unsaved ones are closed, the threads with their drafts, and the layout that comes back after a restart. | `diagnostics`, `document`, `domain` |
+| `app_state` | 2 base UI | The state of the window, all its actions, the calls of the backend, the open files, the question before unsaved ones are closed or a working Claude ends, the threads with their drafts, and the layout that comes back after a restart. | `diagnostics`, `document`, `domain` |
 | `ui` | 2 base UI | What the pages share: numbers, states, errors, forms, tools, the theme. | `app_state`, `domain` |
 | `settings` | 2 base UI | `LapceConfig`: the default settings, the user's file over them, saving a change, the watcher of the file. No themes and no icons, those are of gpui-kit. | `app_types`, `paths`, `rpc` |
 | `terminal` | 3 domain | A terminal's screen (`RawTerminal`) and the events that update it. | `rpc` |
@@ -44,7 +44,7 @@ of one part then rebuilds that part and what is above it, not the whole applicat
 | `project_view` | 3 domain | The page of a project. | `app_state`, `domain`, `ui` |
 | `workflow_view` | 3 domain | The page of a workflow: the graph of steps, the Observatory, the detail of an agent. | `app_state`, `domain`, `ui` |
 | `problems_view` | 3 domain | The page of problems: those in the code and those of the application, from the journal. | `app_state`, `diagnostics`, `domain`, `ui` |
-| `thread_view` | 3 domain | The conversation with Claude: the list of its items, tools and their output, diagrams and formulas in Markdown, the composer. | `app_state`, `domain`, `math`, `mermaid`, `ui` |
+| `thread_view` | 3 domain | The conversation with Claude: the list of its items, tools and their output, diagrams and formulas in Markdown, what Claude asks about, the queue, the composer with the options of Claude. | `app_state`, `domain`, `math`, `mermaid`, `ui` |
 | `file_view` | 3 domain | The editor of a file, and above it what is wrong between the text and the disk. | `app_state`, `document`, `ui` |
 | `diff_view` | 3 domain | The changes of a file against the last commit. | `app_state`, `ui` |
 | `terminal_view` | 3 domain | A terminal in the bottom panel, a sample until phase 6. | `app_state`, `domain`, `ui` |

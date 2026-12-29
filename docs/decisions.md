@@ -148,7 +148,7 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
 - **Místo okna drží UUID obrazovky**, její číslo se po restartu systému mění a souřadnice okna GPUI počítá od ní. Když obrazovka chybí nebo by z horního okraje okna nebylo vidět aspoň 100 × 20 bodů, okno se otevře uprostřed.
 - **`Workspace::missing` říká, že složka není na disku.** Workspace v seznamu zůstane, přehled to řekne a nabídne podívat se znovu nebo ho odebrat. Nástroje nad složkou se do té doby nenabízejí, jinak by každý start zapsal stejné chyby.
 - **`AppState::offers` není totéž co `Backend::offers`:** přidává podmínku, že je vybraný workspace a jeho složka existuje. Views se ptají jen jí.
-- **Odebrání workspace se neptá.** Nic se neztratí, složka zůstane na disku a jde přidat znovu, oznámení to řekne. Až budou mít workspaces projekty a thready (fáze 3 a 7), otázka se musí zvážit znovu.
+- **Odebrání workspace se ptá jen na to, co by se ztratilo:** na neuložené soubory a na threads, kde Claude pracuje. Jinak se neztratí nic, složka zůstane na disku a jde přidat znovu, oznámení to řekne. S projekty (fáze 7) se otázka musí zvážit znovu.
 - **Složka se přidá pod svou skutečnou cestou** (`canonicalize`), takže odkaz ani jiná velikost písmen nevytvoří druhý workspace.
 - **Seznam se přeřazuje po jednom místě**, z přepínače i z palety. Zamítnuto: tažení, nabídka kitu ho neumí.
 - **`cmd-p` otevře do fáze 8 paletu příkazů**, protože soubory ještě hledat nejde. Dotaz bez předpony a s předponou, kterou backend neumí, ukáže seznam režimů. Zamítnuto: prázdný režim souborů a klávesa, která nic neudělá.
@@ -214,11 +214,27 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
 - **Stav threadu se skládá ze zpráv a nese ho událost `ThreadListed`** i s threadem a předchozím stavem. Dotazování po 2 s zmizelo i pro `mock_backend`. Zamítnuto: jen říct „seznam se změnil“, čtení stovek rozhovorů po každé zprávě stojí desítky ms.
 - **Text zprávy se neztratí:** než Claude začne odpovídat, je zpráva uložená jako koncept. Když skončí dřív, vrátí se do pole (`MessageReturned`). Rozepsaný text se ukládá po 0,5 s a při konci aplikace.
 - **Povolení se odpovídá podle id dotazu.** Klik na starou kartu tak nepovolí jiný příkaz. Režim nastavuje aplikace (ptá se na úpravy i příkazy), i když má uživatel v nastavení Claude Code jiný.
-- **Co přijde s `rewrite/thread-controls`, schovává `Feature::ThreadControls`:** fronta, režim, model, effort a kontext. Dokud Claude pracuje, zpráva čeká v poli. Otázka `AskUserQuestion` se sama odmítne s pokynem zeptat se textem, thread se na ní nezasekne.
 - **Zastavení, které Claude do 5 s neposlechne, zavře session.** Stop musí fungovat vždy.
 - **Řádek v `thread_meta` je jen tam, kde má co říct**, a přežije odebrání workspace: `workspace` je pak prázdné a po novém přidání složky se najde podle `cwd`. Rozhovory patří Claudovi, Aigent je nemaže.
-- **Workspace, kde Claude pracuje, nejde odebrat**, dokud ho uživatel nezastaví. Zamítnuto: ukončit ho potichu, přišlo by se o odpověď. Co by zavřením ztratilo práci, říká `AppState::busy_threads`; otázka před zavřením okna se na to zatím neptá.
 - **Seznam se nestránkuje a rozhovor se čte celý.** 503 rozhovorů trvá 70 ms (poprvé 205 ms se startem sidecaru), rozhovor s 36 MB 250 ms, podruhé nic. Měřeno na vytíženém počítači.
 - **Text zprávy ani jméno threadu nejsou v logu**, jméno bývá první zpráva. Dřív log text zprávy obsahoval.
 - **Panel, který se zavře s kurzorem v poli, focus vrátí oknu**, jinak by po něm nefungovala žádná klávesa.
 - **Záložku ve status baru má jen 20 naposledy použitých threads**, otevřený a ty, o kterých má uživatel vědět (pracují, čekají, selhaly, nepřečtené). Ostatní najde tlačítko „+N“ v paletě. S 500 záložkami trval snímek 300 ms místo 13 ms (neoptimalizovaný překlad). Zamítnuto: kreslit jen viditelné záložky, ve stovkách by stejně nikdo nehledal.
+- **`Feature::ThreadControls` zmizelo**, ovládání threadu umí oba backendy.
+- **Modely a efforty říká Claude Code při startu**, náš kód nezná jediné jméno. Poslední známý seznam je v `ui_state` pod klíčem `claude`, ukazuje se do dalšího startu. Režimy povolení Claude Code nevypisuje, proto jsou výčet v `domain`. Zamítnuto: pevný seznam modelů, zastaral by s každým vydáním.
+- **Volby threadu jsou v `thread_meta.options`**, model a effort platí i pro další nový thread. **Režim ne, nový thread se vždy ptá:** volnost, kterou uživatel dal jedné práci, nemá potichu platit pro jinou.
+- **Volba platí, až ji Claude přijme.** Běžící session se to řekne hned, i uprostřed odpovědi, a když odmítne, nic se nezmění a okno řekne proč. Model, který už není v nabídce, nahradí výchozí a thread to napíše. Zamítnuto: nechat ho být, selhala by až první zpráva.
+- **Režim, který přeskočí všechny otázky, se nenabízí** (`bypassPermissions`). Claude Code ho bez přepínače pro nebezpečný start stejně odmítne a celou session by musel spustit s ním. Auto se nabízí jen u modelu, který ho umí.
+- **Volný režim je vidět pořád:** pole pro zprávu má okraj v barvě varování a tlačítko režimu ikonu. Volný je každý, ve kterém Claude mění soubory nebo pouští příkazy bez otázky.
+- **Když režim změní Claude, okno ho následuje a zapamatuje si ho.** Výjimka je režim z „Always“, ten skončí s jeho session, jak to karta slíbila.
+- **„Always“ pošle všechno, co Claude Code navrhl, a karta to celé vypíše** i s místem, kam se to zapíše. Neznámý návrh ukáže tak, jak přišel. Zamítnuto: vybírat z návrhů, pravidla skládá Claude Code a část z nich nemusí stačit.
+- **Z více dotazů naráz je vidět nejstarší a počet ostatních**, u subagenta i jeho úkol. Další dotaz má vlastní kartu, rozepsaný důvod nebo odpověď tak nemůže odejít jinam.
+- **Klávesy dotazu jsou `cmd-y` (ano), `shift-cmd-y` (vždy) a `alt-cmd-y` (ne)** a fungují i s kurzorem ve zprávě. U otázek `cmd-y` jen přejde na volby, dál vybírají číslice. Dotaz, u kterého Claude Code radí opatrnost (`defaultToNo`), klávesou povolit nejde. Zamítnuto: Enter a holá písmena, povolení by šlo dát omylem při psaní.
+- **Otázky jsou formulář z kitu** (`questionnaire`) s jednou otázkou naráz a polem pro vlastní odpověď. Vynechaná otázka jde Claudovi jako `[No preference]`, tak ji čte Claude Code.
+- **Poznámka k plánu patří jen k „ne“**, Claude ji dostane jako důvod. U souhlasu ji Claude Code nemá jak předat, stačí ji napsat jako další zprávu.
+- **Formulář MCP serveru se odmítne a thread to napíše.** Jeho pole popisuje JSON Schema s typy a kontrolami, to je práce na vlastní balíček.
+- **Zaplnění kontextu roste s každou odpovědí** podle jejích tokenů. Rozpis a velikost celku se ptá `context_usage` jednou po odpovědi, vždy s `detail: summary`: výchozí `full` počítá tokeny voláním API.
+- **Fronta je na backendu a v `thread_meta.queue`.** Pokračuje sama jen po hotové odpovědi. Po zastavení, chybě, pádu a restartu čeká, řekne proč a pustí ji až další zpráva uživatele. Zamítnuto: posílat ji dál, další zpráva počítá s odpovědí, která nedoběhla.
+- **„Poslat hned“ ukončí odpověď prioritou `now`** (`send_with`). Claude Code ji uzavře sám a session jde dál. Zamítnuto: zastavit a pak poslat, mezi tím by thread selhal nebo by začala jiná zpráva z fronty.
+- **`/clear`, `/new` a `/reset` otevřou nový thread** a Claudovi se nepošlou. Claude Code by jimi v téže session začal jiný rozhovor a po restartu by z jednoho threadu byly dva. Ostatní příkazy jdou beze změny, `/compact` zůstává v témže rozhovoru.
+- **Konec okna i odebrání workspace mají jednu otázku** na neuložené soubory i na threads, u každého řekne, co se ztratí. Thread v klidu nejmenuje. Na co uživatel jednou odpověděl, se během téhož zavírání neptá znovu.
