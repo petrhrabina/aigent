@@ -1,13 +1,24 @@
-//! The first page of a workspace: counts and the last activity.
+//! The first page of a workspace: counts and the last activity, of what the backend offers. Without
+//! a workspace it leads to the first one.
 
 use std::cmp::Reverse;
 use std::time::SystemTime;
 
-use app_state::{AppState, Loadable, Slot};
-use domain::{State, ThreadStatus};
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, h_flex, v_flex};
+use app_state::{AppState, Loadable, Panel, Slot};
+use domain::{Feature, State, ThreadStatus, Workspace};
+use gpui_kit::component::{
+    ActiveTheme, Icon, IconName, Sizable, StyledExt,
+    alert::Alert,
+    button::{Button, ButtonVariants},
+    empty::{
+        Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia,
+        EmptyMediaVariant, EmptyTitle,
+    },
+    h_flex, v_flex,
+};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use ui::{ago, failed, loading, message, section, thread_icon};
+use ui::{ago, branch_name, failed, loading, message, section, thread_icon};
 
 /// How many of the last events are shown.
 const RECENT: usize = 8;
@@ -56,26 +67,160 @@ impl Overview {
             // Next to the panel of a thread the label wraps, the cards stay equally high even so.
             .items_stretch()
             .gap_3()
-            .child(card("Projects", projects, "active", cx))
-            .child(card("Waiting for you", waiting, "threads", cx))
-            .child(card("Working", working, "threads", cx))
-            .child(card("Failed runs", failed_runs, running, cx))
+            .when(state.offers(Feature::Projects), |this| {
+                this.child(card("Projects", projects, "active", cx))
+            })
+            .when(state.offers(Feature::Threads), |this| {
+                this.child(card("Waiting for you", waiting, "threads", cx))
+                    .child(card("Working", working, "threads", cx))
+            })
+            .when(state.offers(Feature::Workflows), |this| {
+                this.child(card("Failed runs", failed_runs, running, cx))
+            })
+    }
+
+    /// The name, the folder and the state of git.
+    fn header(
+        &self,
+        workspace: &Workspace,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let state = self.state.read(cx);
+        let git = state.git.ready().filter(|_| state.offers(Feature::Git));
+        let git = git.map(|git| {
+            let changes = match git.changes.len() {
+                0 => String::new(),
+                1 => "  ·  1 changed file".to_string(),
+                count => format!("  ·  {count} changed files"),
+            };
+            h_flex()
+                .gap_1()
+                .text_color(cx.theme().muted_foreground)
+                .child(Icon::new(assets::IconName::GitBranch).xsmall())
+                .child(message(format!("{}{changes}", branch_name(git)), cx))
+        });
+        v_flex()
+            .gap_1()
+            .child(
+                div()
+                    .text_2xl()
+                    .font_semibold()
+                    .child(workspace.name.clone()),
+            )
+            .child(message(workspace.cwd.display().to_string(), cx))
+            .children(git)
+    }
+
+    /// The folder is gone, so there is nothing to work over until it is back.
+    fn missing(&self, workspace: &Workspace) -> impl IntoElement + use<> {
+        let (retrying, removing) = (self.state.clone(), self.state.clone());
+        let id = workspace.id.clone();
+        v_flex()
+            .w_full()
+            .gap_2()
+            .child(
+                Alert::warning(
+                    "missing-folder",
+                    "It was moved or deleted, or its disk is not connected.",
+                )
+                .title("The folder of the workspace is not on the disk"),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new("retry-folder")
+                            .small()
+                            .label("Look again")
+                            .tooltip("Look whether the folder is there now")
+                            .on_click(move |_, _, cx| {
+                                retrying.update(cx, |state, cx| {
+                                    state.retry(Slot::Workspaces, cx);
+                                });
+                            }),
+                    )
+                    .child(
+                        Button::new("remove-workspace")
+                            .small()
+                            .label("Remove")
+                            .tooltip("Remove the workspace from the list")
+                            .on_click(move |_, _, cx| {
+                                removing.update(cx, |state, cx| {
+                                    state.remove_workspace(id.clone(), cx);
+                                });
+                            }),
+                    ),
+            )
+    }
+
+    /// What there is to do in a workspace that has only files.
+    fn browse(&self) -> impl IntoElement + use<> {
+        let state = self.state.clone();
+        h_flex().child(
+            Button::new("browse-files")
+                .icon(IconName::Folder)
+                .label("Browse files")
+                .tooltip("Open the tree of files in the sidebar")
+                .on_click(move |_, _, cx| {
+                    state.update(cx, |state, cx| {
+                        state.open_panel(Panel::FileExplorer, cx);
+                    });
+                }),
+        )
+    }
+
+    /// The first start, or the last workspace was removed.
+    fn no_workspace(&self) -> impl IntoElement + use<> {
+        let state = self.state.clone();
+        Empty::new()
+            .size_full()
+            .header(
+                EmptyHeader::new()
+                    .media(
+                        EmptyMedia::new()
+                            .with_variant(EmptyMediaVariant::Icon)
+                            .child(Icon::new(IconName::FolderOpen)),
+                    )
+                    .title(EmptyTitle::new().child("No workspace yet"))
+                    .description(EmptyDescription::new().child(
+                        "A workspace is a folder with code. Add the first one, its files \
+                         stay where they are.",
+                    )),
+            )
+            .content(
+                EmptyContent::new().child(
+                    Button::new("add-first-workspace")
+                        .primary()
+                        .icon(IconName::Plus)
+                        .label("Add workspace")
+                        .tooltip("Choose a folder and add it as a workspace")
+                        .on_click(move |_, _, cx| {
+                            state.update(cx, AppState::choose_workspace);
+                        }),
+                ),
+            )
     }
 
     fn activity(&self, cx: &Context<Self>) -> AnyElement {
         let state = self.state.read(cx);
-        for (slot, error) in [
-            (Slot::Threads, state.threads.error()),
-            (Slot::Runs, state.runs.error()),
+        let (has_threads, has_runs) = (
+            state.offers(Feature::Threads),
+            state.offers(Feature::Workflows),
+        );
+        for (slot, is_offered, error) in [
+            (Slot::Threads, has_threads, state.threads.error()),
+            (Slot::Runs, has_runs, state.runs.error()),
         ] {
-            if let Some(error) = error {
+            if let Some(error) = error.filter(|_| is_offered) {
                 let state = self.state.clone();
                 return failed("retry-activity", error, move |_, _, cx| {
                     state.update(cx, |state, cx| state.retry(slot, cx));
                 });
             }
         }
-        if state.threads.ready().is_none() || state.runs.ready().is_none() {
+        let is_loading = (has_threads && state.threads.ready().is_none())
+            || (has_runs && state.runs.ready().is_none());
+        if is_loading {
             return loading(cx);
         }
 
@@ -198,29 +343,31 @@ impl Render for Overview {
                     failed("retry-workspaces", error, retry(Slot::Workspaces))
                 }
                 Loadable::Loading => loading(cx),
-                Loadable::Ready(_) => message("There is no workspace.", cx),
+                Loadable::Ready(_) => self.no_workspace().into_any_element(),
             });
         };
+        let has = |feature| state.offers(feature);
+        let has_activity = has(Feature::Threads) || has(Feature::Workflows);
+        let has_projects = has(Feature::Projects);
+        let has_only_files = has(Feature::Files) && !has_activity && !has_projects;
         page.child(
             v_flex()
                 .w_full()
                 .gap_4()
-                .child(
-                    v_flex()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_2xl()
-                                .font_semibold()
-                                .child(workspace.name.clone()),
-                        )
-                        .child(message(workspace.cwd.display().to_string(), cx)),
-                )
-                .children(state.projects.error().map(|error| {
-                    failed("retry-projects", error, retry(Slot::Projects))
-                }))
-                .child(self.cards(cx))
-                .child(section("Recent activity", div(), self.activity(cx))),
+                .child(self.header(workspace, cx))
+                .when(workspace.missing, |this| {
+                    this.child(self.missing(workspace))
+                })
+                .children(state.projects.error().filter(|_| has_projects).map(
+                    |error| failed("retry-projects", error, retry(Slot::Projects)),
+                ))
+                .when(has_projects || has_activity, |this| {
+                    this.child(self.cards(cx))
+                })
+                .when(has_activity, |this| {
+                    this.child(section("Recent activity", div(), self.activity(cx)))
+                })
+                .when(has_only_files, |this| this.child(self.browse())),
         )
     }
 }

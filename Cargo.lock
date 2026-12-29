@@ -391,13 +391,14 @@ name = "app"
 version = "0.4.6"
 dependencies = [
  "app_state",
+ "backend",
  "diagnostics",
  "domain",
  "gpui-kit",
  "meta",
- "mock_backend",
  "paths",
  "serde_json",
+ "store",
  "tempfile",
  "tracing",
  "ui",
@@ -413,6 +414,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "mock_backend",
+ "serde",
  "serde_json",
  "tracing",
 ]
@@ -794,6 +796,8 @@ dependencies = [
  "plugin_host",
  "proxy",
  "rpc",
+ "serde_json",
+ "store",
  "tempfile",
  "thiserror 1.0.69",
  "tracing",
@@ -2057,6 +2061,7 @@ name = "domain"
 version = "0.4.6"
 dependencies = [
  "futures",
+ "serde_json",
 ]
 
 [[package]]
@@ -6007,6 +6012,7 @@ version = "0.4.6"
 dependencies = [
  "domain",
  "futures",
+ "serde_json",
 ]
 
 [[package]]
@@ -12303,9 +12309,11 @@ dependencies = [
  "problems_view",
  "project_view",
  "sidebar",
+ "store",
  "tempfile",
  "terminal_view",
  "thread_view",
+ "tracing",
  "ui",
  "workflow_view",
 ]

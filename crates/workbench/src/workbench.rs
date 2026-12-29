@@ -6,6 +6,7 @@ mod bottom_panel;
 mod center;
 mod page;
 mod palette;
+mod place;
 mod status_bar;
 mod thread_panel;
 mod title_bar;
@@ -13,16 +14,16 @@ mod title_bar;
 use std::rc::Rc;
 use std::time::Duration;
 
-use app_state::{AppState, Notice, NoticeLevel, Panel, update};
+use app_state::{AppState, Notice, NoticeLevel, Panel, PanelSizes, update};
 use diff_view::DiffView;
-use domain::{SearchQuery, ThreadId};
+use domain::{Feature, SearchQuery, ThreadId, WorkspaceId};
 use file_view::FileView;
 use gpui_kit::component::{
     ActiveTheme, WindowExt,
     command::CommandState,
     h_flex,
     notification::Notification,
-    resizable::{h_resizable, resizable_panel, v_resizable},
+    resizable::{ResizableState, h_resizable, resizable_panel, v_resizable},
     v_flex,
 };
 use gpui_kit::*;
@@ -39,7 +40,7 @@ use palette::{Mode, Palette};
 
 pub use title_bar::window_options;
 
-/// The default height of the bottom panel and the width of the panel of a thread.
+/// The default height of the bottom panel and the default width of the panel of a thread.
 const BOTTOM_HEIGHT: Pixels = px(260.);
 const THREAD_WIDTH: Pixels = px(480.);
 
@@ -88,6 +89,12 @@ impl Workbench {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(&state, window, |_, _, notice: &Notice, window, cx| {
             window.push_notification(notification(notice), cx);
+        })
+        .detach();
+        cx.observe_window_bounds(window, |this, window, cx| {
+            let place = place::place_of(window, cx);
+            this.state
+                .update(cx, |state, cx| state.set_place(place, cx));
         })
         .detach();
 
@@ -152,7 +159,7 @@ impl Workbench {
     /// The query of the palette has changed. The backend searches for files and texts, so it waits
     /// for the next letter.
     fn palette_changed(&mut self, query: &str, cx: &mut Context<Self>) {
-        let (mode, _) = Mode::parse(query);
+        let (mode, _) = Mode::of(query, self.state.read(cx));
         self.palette_search = matches!(mode, Mode::Files | Mode::Text).then(|| {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(SEARCH_DELAY).await;
@@ -168,7 +175,7 @@ impl Workbench {
             return;
         };
         let query = palette.read(cx).query(cx);
-        let (mode, rest) = Mode::parse(&query);
+        let (mode, rest) = Mode::of(&query, self.state.read(cx));
         let text = rest.trim().to_string();
         self.state.update(cx, |state, cx| match mode {
             Mode::Files if state.file_query != text => state.find_files(text, cx),
@@ -211,21 +218,63 @@ impl Workbench {
             .update(cx, |state, cx| state.open_panel(panel, cx));
     }
 
+    /// Handles an action of the window. One that is not offered is not handled, so its key does
+    /// nothing.
+    fn on<A: Action + Default>(
+        &self,
+        root: Div,
+        run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &Context<Self>,
+    ) -> Div {
+        match is_offered(&A::default(), self.state.read(cx)) {
+            true => root.on_action(
+                cx.listener(move |this, _: &A, window, cx| run(this, window, cx)),
+            ),
+            false => root,
+        }
+    }
+
     /// Joins the actions of the window to the state. Each action is handled in one place.
-    fn with_actions(&self, root: Div, cx: &mut Context<Self>) -> Div {
+    fn with_actions(&self, root: Div, cx: &Context<Self>) -> Div {
         // An action that only calls a method of the state.
         macro_rules! state_action {
             ($root:expr, $action:ty, $method:ident) => {
-                $root.on_action(cx.listener(|this, _: &$action, _, cx| {
-                    this.state.update(cx, |state, cx| state.$method(cx));
-                }))
+                self.on::<$action>(
+                    $root,
+                    |this, _, cx| {
+                        this.state.update(cx, |state, cx| state.$method(cx));
+                    },
+                    cx,
+                )
             };
         }
         macro_rules! panel_action {
             ($root:expr, $action:ty, $panel:expr) => {
-                $root.on_action(cx.listener(|this, _: &$action, _, cx| {
-                    this.open_panel($panel, cx);
-                }))
+                self.on::<$action>(
+                    $root,
+                    |this, _, cx| this.open_panel($panel, cx),
+                    cx,
+                )
+            };
+        }
+        macro_rules! palette_action {
+            ($root:expr, $action:ty, $mode:expr) => {
+                self.on::<$action>(
+                    $root,
+                    |this, window, cx| {
+                        this.open_palette($mode.prefix(), window, cx);
+                    },
+                    cx,
+                )
+            };
+        }
+        macro_rules! prepared_action {
+            ($root:expr, $action:ty, $what:expr) => {
+                self.on::<$action>(
+                    $root,
+                    |this, _, cx| this.not_ready($what, cx),
+                    cx,
+                )
             };
         }
         let root = state_action!(root, GoBack, go_back);
@@ -235,56 +284,139 @@ impl Workbench {
         let root = state_action!(root, NewThread, create_thread);
         let root = state_action!(root, ShowOverview, go_home);
         let root = state_action!(root, ShowProblems, open_problems);
+        let root = state_action!(root, AddWorkspace, choose_workspace);
         let root = panel_action!(root, ShowExplorer, Panel::FileExplorer);
         let root = panel_action!(root, ShowChanges, Panel::Changes);
         let root = panel_action!(root, ShowPages, Panel::Pages);
         let root = panel_action!(root, ShowWorkflows, Panel::Workflows);
+        let root = palette_action!(root, OpenCommands, Mode::Commands);
+        let root = palette_action!(root, OpenThreads, Mode::Threads);
+        let root = palette_action!(root, OpenPlaces, Mode::Places);
+        let root = prepared_action!(root, OpenSettings, "Settings");
+        let root = prepared_action!(root, OpenThemes, "Themes");
+        let root = prepared_action!(root, OpenExtensions, "Extensions");
 
-        root.on_action(cx.listener(|this, _: &OpenPalette, window, cx| {
-            this.open_palette(Mode::Files.prefix(), window, cx);
-        }))
-        .on_action(cx.listener(|this, _: &OpenCommands, window, cx| {
-            this.open_palette(Mode::Commands.prefix(), window, cx);
-        }))
-        .on_action(cx.listener(|this, _: &OpenThreads, window, cx| {
-            this.open_palette(Mode::Threads.prefix(), window, cx);
-        }))
-        .on_action(cx.listener(|this, _: &ShowSearch, window, cx| {
-            this.open_panel(Panel::Search, cx);
-            let sidebar = this.sidebar.clone();
-            sidebar.update(cx, |sidebar, cx| sidebar.focus_search(window, cx));
-        }))
-        .on_action(cx.listener(|this, _: &ToggleBottom, window, cx| {
-            this.state.update(cx, |state, cx| state.toggle_bottom(cx));
-            if this.state.read(cx).is_bottom_open {
+        let root = self.on::<OpenPalette>(
+            root,
+            |this, window, cx| {
+                let mode = Mode::first(this.state.read(cx));
+                this.open_palette(mode.prefix(), window, cx);
+            },
+            cx,
+        );
+        let root = self.on::<ShowSearch>(
+            root,
+            |this, window, cx| {
+                this.open_panel(Panel::Search, cx);
+                let sidebar = this.sidebar.clone();
+                sidebar.update(cx, |sidebar, cx| sidebar.focus_search(window, cx));
+            },
+            cx,
+        );
+        let root = self.on::<ToggleBottom>(
+            root,
+            |this, window, cx| {
+                this.state.update(cx, |state, cx| state.toggle_bottom(cx));
+                if this.state.read(cx).is_bottom_open {
+                    let terminal = this.terminal.clone();
+                    terminal.update(cx, |terminal, cx| terminal.focus(window, cx));
+                }
+            },
+            cx,
+        );
+        let root = self.on::<NewTerminal>(
+            root,
+            |this, window, cx| {
+                this.state.update(cx, |state, cx| state.open_terminal(cx));
                 let terminal = this.terminal.clone();
                 terminal.update(cx, |terminal, cx| terminal.focus(window, cx));
-            }
-        }))
-        .on_action(cx.listener(|this, _: &NewTerminal, window, cx| {
-            this.state.update(cx, |state, cx| state.open_terminal(cx));
-            let terminal = this.terminal.clone();
-            terminal.update(cx, |terminal, cx| terminal.focus(window, cx));
-        }))
-        .on_action(cx.listener(|this, _: &NewProject, window, cx| {
-            project_view::new_project(this.state.clone(), window, cx);
-        }))
-        .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
-            this.state.update(cx, |state, cx| {
-                if let Some(index) = state.tab {
-                    state.close_tab(index, cx);
-                }
-            });
-        }))
-        .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
-            this.not_ready("Settings", cx)
-        }))
-        .on_action(
-            cx.listener(|this, _: &OpenThemes, _, cx| this.not_ready("Themes", cx)),
+            },
+            cx,
+        );
+        let root = self.on::<NewProject>(
+            root,
+            |this, window, cx| {
+                project_view::new_project(this.state.clone(), window, cx);
+            },
+            cx,
+        );
+        let root = self.on::<RenameWorkspace>(
+            root,
+            |this, window, cx| {
+                sidebar::rename_workspace(this.state.clone(), window, cx);
+            },
+            cx,
+        );
+        let root = self.on::<RemoveWorkspace>(
+            root,
+            |this, _, cx| {
+                this.with_workspace(AppState::remove_workspace, cx);
+            },
+            cx,
+        );
+        let root = self.on::<MoveWorkspaceUp>(
+            root,
+            |this, _, cx| {
+                this.with_workspace(
+                    |state, id, cx| state.move_workspace(id, true, cx),
+                    cx,
+                );
+            },
+            cx,
+        );
+        let root = self.on::<MoveWorkspaceDown>(
+            root,
+            |this, _, cx| {
+                this.with_workspace(
+                    |state, id, cx| state.move_workspace(id, false, cx),
+                    cx,
+                );
+            },
+            cx,
+        );
+        self.on::<CloseTab>(
+            root,
+            |this, _, cx| {
+                this.state.update(cx, |state, cx| {
+                    if let Some(index) = state.tab {
+                        state.close_tab(index, cx);
+                    }
+                });
+            },
+            cx,
         )
-        .on_action(cx.listener(|this, _: &OpenExtensions, _, cx| {
-            this.not_ready("Extensions", cx);
-        }))
+    }
+
+    /// Does something with the selected workspace.
+    fn with_workspace(
+        &self,
+        act: impl FnOnce(&mut AppState, WorkspaceId, &mut Context<AppState>),
+        cx: &mut Context<Self>,
+    ) {
+        self.state.update(cx, |state, cx| {
+            if let Some(workspace) = state.workspace.clone() {
+                act(state, workspace.id, cx);
+            }
+        });
+    }
+
+    /// Hands the size of the second panel of a group to the state, after the user has dragged the
+    /// border between the two. A panel that is not seen has no size.
+    fn keep_size(
+        &self,
+        put: fn(&mut PanelSizes, f32),
+    ) -> impl Fn(&Entity<ResizableState>, &mut Window, &mut App) + 'static {
+        let state = self.state.clone();
+        move |group, _, cx| {
+            let size = group.read(cx).sizes().get(1).copied();
+            if let Some(size) = size.filter(|size| *size > px(0.)) {
+                state.update(cx, |state, cx| {
+                    let mut sizes = state.panel_sizes;
+                    put(&mut sizes, size.into());
+                    state.set_panel_sizes(sizes, cx);
+                });
+            }
+        }
     }
 }
 
@@ -312,6 +444,10 @@ impl Render for Workbench {
         let state = self.state.read(cx);
         let (is_bottom_open, is_thread_open) =
             (state.is_bottom_open, state.is_thread_open);
+        let is_bottom_open = is_bottom_open && state.offers(Feature::Terminals);
+        let sizes = state.panel_sizes;
+        let bottom_height = sizes.bottom_height.map_or(BOTTOM_HEIGHT, px);
+        let thread_width = sizes.thread_width.map_or(THREAD_WIDTH, px);
         let file = self.file.read(cx).status(cx);
         let palette = self.palette.as_ref().map(|command| {
             let (closing, changing) = (cx.entity(), cx.entity());
@@ -334,19 +470,23 @@ impl Render for Workbench {
         // The center and the terminal below it, on the right over the whole height the thread. The
         // borders can be dragged.
         let center = v_resizable("center")
+            .on_resize(
+                self.keep_size(|sizes, size| sizes.bottom_height = Some(size)),
+            )
             .child(resizable_panel().child(self.center(cx)))
             .child(
                 resizable_panel()
                     .visible(is_bottom_open)
-                    .size(BOTTOM_HEIGHT)
+                    .size(bottom_height)
                     .child(self.bottom_panel(cx)),
             );
         let content = h_resizable("content")
+            .on_resize(self.keep_size(|sizes, size| sizes.thread_width = Some(size)))
             .child(resizable_panel().child(center))
             .child(
                 resizable_panel()
                     .visible(is_thread_open)
-                    .size(THREAD_WIDTH)
+                    .size(thread_width)
                     .size_range(THREAD_WIDTHS)
                     .child(self.thread_panel(cx)),
             );

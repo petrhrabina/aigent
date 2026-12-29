@@ -1,6 +1,7 @@
 //! The title bar of the window. The application draws it, the system adds only its three buttons.
 
-use app_state::AppState;
+use app_state::{AppState, WindowPlace};
+use domain::Feature;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, Selectable, Sizable, StyledExt,
@@ -17,6 +18,7 @@ use crate::actions::{
     GoBack, GoForward, OpenExtensions, OpenPalette, OpenSettings, OpenThemes,
     ToggleSidebar,
 };
+use crate::place::bounds_for;
 
 const NAME: &str = "Aigent";
 
@@ -25,9 +27,12 @@ const WINDOW_BUTTONS: Pixels = px(80.);
 
 const PALETTE_WIDTH: Pixels = px(520.);
 
-/// A window whose title bar the application draws.
-pub fn window_options() -> WindowOptions {
+/// A window whose title bar the application draws, at the place of the last run.
+pub fn window_options(place: Option<&WindowPlace>, cx: &App) -> WindowOptions {
+    let (display_id, bounds) = bounds_for(place, cx);
     WindowOptions {
+        display_id,
+        window_bounds: Some(bounds),
         titlebar: Some(TitlebarOptions {
             // The bar does not show the title, it is for the switcher of windows and Mission
             // Control.
@@ -115,13 +120,17 @@ pub(crate) fn title_bar(
                 .flex_shrink_0()
                 .gap_1()
                 .pr_2()
-                .child(run_menu(state, cx))
-                .child(app_menu()),
+                .when(data.offers(Feature::Tasks), |this| {
+                    this.child(run_menu(state, cx))
+                })
+                .when(data.offers(Feature::Settings), |this| {
+                    this.child(app_menu())
+                }),
         )
 }
 
 /// The field in the middle of the bar: where the user is, and the key of the palette. A click opens
-/// it in the mode of files.
+/// it as its key does.
 fn palette_field(state: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
     let data = state.read(cx);
     let theme = cx.theme();
@@ -130,7 +139,7 @@ fn palette_field(state: &Entity<AppState>, cx: &App) -> impl IntoElement + use<>
     let place = match (workspace, project) {
         (Some(workspace), Some(project)) => format!("{workspace}  ›  {project}"),
         (Some(workspace), None) => workspace,
-        (None, _) => "Open a workspace".to_string(),
+        (None, _) => "No workspace".to_string(),
     };
 
     h_flex()

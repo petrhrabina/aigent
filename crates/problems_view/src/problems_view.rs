@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use app_state::AppState;
 use diagnostics::Problem;
-use domain::{Diagnostic, Severity};
+use domain::{Diagnostic, Feature, Severity};
 use gpui_kit::component::{
     ActiveTheme, Icon, Sizable, StyledExt, accordion::Accordion, h_flex, tag::Tag,
     v_flex,
@@ -139,6 +139,7 @@ impl Render for ProblemsView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let state = self.state.read(cx);
+        let has_code = state.offers(Feature::Diagnostics);
         let in_code = state.code_problems.items().iter().enumerate();
         let in_code: Vec<_> = in_code
             .map(|(ix, problem)| {
@@ -155,19 +156,21 @@ impl Render for ProblemsView {
                 .gap_2()
                 .pb_4()
                 .child(div().text_2xl().font_semibold().child("Problems"))
-                .child(section(
-                    "In the code",
-                    div(),
-                    v_flex()
-                        .gap_1()
-                        .when(in_code.is_empty(), |this| {
-                            this.child(message(
-                                "The language servers report nothing.",
-                                cx,
-                            ))
-                        })
-                        .children(in_code),
-                ))
+                .when(has_code, |this| {
+                    this.child(section(
+                        "In the code",
+                        div(),
+                        v_flex()
+                            .gap_1()
+                            .when(in_code.is_empty(), |this| {
+                                this.child(message(
+                                    "The language servers report nothing.",
+                                    cx,
+                                ))
+                            })
+                            .children(in_code),
+                    ))
+                })
                 .child(
                     div()
                         .pt_2()

@@ -82,10 +82,11 @@ fn workspace(
         name: name.to_string(),
         label: format!("~/code/{path}"),
         cwd: cwd.clone().into(),
+        missing: false,
     };
     backend.set_files(&workspace.cwd, files);
     backend.set_branch(&workspace.cwd, branch);
-    backend.add_workspace(workspace, workflows);
+    backend.add_workspace_of_world(workspace, workflows);
     backend.set_pages(PageScope::Workspace(id.clone()), pages);
     (id, cwd)
 }

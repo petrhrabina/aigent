@@ -22,9 +22,10 @@ use domain::{
     NewRun, NewThread, Page, PageScope, Profile, ProfileId, Project, ProjectId,
     Result, Run, RunId, SearchQuery, State, TaskInfo, Terminal, TerminalId, Thread,
     ThreadDetail, ThreadId, ThreadStatus, Workflow, Workspace, WorkspaceId,
-    Worktree, WorktreeId, main_thread, parse_taskfile,
+    Worktree, WorktreeId, checked_name, folder_name, main_thread, parse_taskfile,
 };
 use futures::channel::mpsc::UnboundedReceiver;
+use serde_json::Value;
 use simulation::Simulation;
 
 use chat::{Chat, Clock};
@@ -64,6 +65,7 @@ struct Data {
     /// Diagnostics by the main folder of a workspace.
     diagnostics: Vec<(PathBuf, Vec<Diagnostic>)>,
     runs: Vec<RunRecord>,
+    ui_state: HashMap<String, Value>,
     damaged_threads: HashMap<WorkspaceId, String>,
     /// The workspaces whose next load of threads fails.
     failing_threads: HashSet<WorkspaceId>,
@@ -169,7 +171,11 @@ impl MockBackend {
         result
     }
 
-    pub(crate) fn add_workspace(&self, workspace: Workspace, workflows: &[&str]) {
+    pub(crate) fn add_workspace_of_world(
+        &self,
+        workspace: Workspace,
+        workflows: &[&str],
+    ) {
         let simulations = workflows
             .iter()
             .filter_map(|id| Simulation::find(id))
@@ -389,9 +395,13 @@ impl Data {
     }
 
     fn workspace(&self, id: &WorkspaceId) -> Result<&(Workspace, Vec<Simulation>)> {
+        Ok(&self.workspaces[self.workspace_index(id)?])
+    }
+
+    fn workspace_index(&self, id: &WorkspaceId) -> Result<usize> {
         self.workspaces
             .iter()
-            .find(|(workspace, _)| workspace.id == *id)
+            .position(|(workspace, _)| workspace.id == *id)
             .ok_or_else(|| BackendError::not_found(format!("The workspace {id}")))
     }
 
@@ -535,15 +545,6 @@ impl Data {
     }
 }
 
-/// A name from the user without the spaces around it, an empty one is refused.
-fn checked_name<'a>(name: &'a str, what: &str) -> Result<&'a str> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err(BackendError::refused(format!("{what} needs a name")));
-    }
-    Ok(name)
-}
-
 impl Backend for MockBackend {
     fn name(&self) -> &'static str {
         "mock"
@@ -564,6 +565,73 @@ impl Backend for MockBackend {
             .map(|(workspace, _)| workspace.clone())
             .collect::<Vec<_>>()
             .into())
+    }
+
+    fn add_workspace(&self, folder: &Path) -> Result<Workspace> {
+        let mut data = self.answer();
+        if data.workspaces.iter().any(|(it, _)| it.cwd == folder) {
+            return Err(BackendError::refused(format!(
+                "The folder {} is a workspace already",
+                folder.display()
+            )));
+        }
+        let workspace = Workspace {
+            id: WorkspaceId::new(data.new_id("workspace")),
+            name: folder_name(folder),
+            label: folder.display().to_string(),
+            cwd: folder.to_path_buf(),
+            missing: false,
+        };
+        data.files.push((folder.to_path_buf(), &files::UNKNOWN));
+        drop(data);
+        self.add_workspace_of_world(workspace.clone(), &[]);
+        self.send(&BackendEvent::WorkspacesChanged);
+        Ok(workspace)
+    }
+
+    fn rename_workspace(&self, id: &WorkspaceId, name: &str) -> Result<()> {
+        let name = checked_name(name, "A workspace")?;
+        let mut data = self.answer();
+        let index = data.workspace_index(id)?;
+        data.workspaces[index].0.name = name.to_string();
+        drop(data);
+        self.send(&BackendEvent::WorkspacesChanged);
+        Ok(())
+    }
+
+    fn remove_workspace(&self, id: &WorkspaceId) -> Result<()> {
+        let mut data = self.answer();
+        let index = data.workspace_index(id)?;
+        data.workspaces.remove(index);
+        drop(data);
+        self.send(&BackendEvent::WorkspacesChanged);
+        Ok(())
+    }
+
+    fn move_workspace(&self, id: &WorkspaceId, to: usize) -> Result<()> {
+        let mut data = self.answer();
+        let index = data.workspace_index(id)?;
+        let count = data.workspaces.len();
+        if to >= count {
+            return Err(BackendError::refused(format!(
+                "The workspace cannot be at the index {to}, there are {count}"
+            )));
+        }
+        let moved = data.workspaces.remove(index);
+        data.workspaces.insert(to, moved);
+        drop(data);
+        self.send(&BackendEvent::WorkspacesChanged);
+        Ok(())
+    }
+
+    fn ui_state(&self, key: &str) -> Result<Option<Value>> {
+        Ok(self.answer().ui_state.get(key).cloned())
+    }
+
+    fn set_ui_state(&self, key: &str, value: &Value) -> Result<()> {
+        let mut data = self.answer();
+        data.ui_state.insert(key.to_string(), value.clone());
+        Ok(())
     }
 
     fn profiles(&self) -> Result<Listing<Profile>> {

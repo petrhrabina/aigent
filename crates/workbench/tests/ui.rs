@@ -4,10 +4,12 @@
 #[path = "ui/real.rs"]
 mod real;
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use app_state::{AppState, Panel, TabKind, View};
+use app_state::{AppState, Layout, Panel, TabKind, View, WindowPlace};
 use diagnostics::{Capture, capture};
 use domain::{
     Backend, Mode, Page, PageScope, Place, SearchQuery, ThreadId, ThreadStatus,
@@ -15,12 +17,13 @@ use domain::{
 };
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Entity, TestAppContext, WindowOptions,
+    AnyWindowHandle, AppContext as _, Context, Entity, IntoElement, Modifiers,
+    Render, TestAppContext, VisualTestContext, WindowBounds, WindowOptions, px,
 };
 use mock_backend::MockBackend;
 use workbench::Workbench;
 use workbench::actions::{
-    CloseTab, OpenCommands, OpenPalette, ShowSearch, ToggleBottom,
+    AddWorkspace, CloseTab, OpenCommands, OpenPalette, ShowSearch, ToggleBottom,
 };
 
 struct Test<B = MockBackend> {
@@ -28,6 +31,25 @@ struct Test<B = MockBackend> {
     backend: Arc<B>,
     state: Entity<AppState>,
     window: AnyWindowHandle,
+    /// How many times the window was drawn.
+    draws: Rc<Cell<usize>>,
+}
+
+/// The window with a counter of its draws: the root of a window is made anew in each of them.
+struct Counted {
+    workbench: Entity<Workbench>,
+    draws: Rc<Cell<usize>>,
+}
+
+impl Render for Counted {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut Context<Self>,
+    ) -> impl IntoElement {
+        self.draws.set(self.draws.get() + 1);
+        self.workbench.clone()
+    }
 }
 
 fn open(name: &str, workspace: usize, cx: &mut TestAppContext) -> Test {
@@ -51,11 +73,14 @@ fn open_over<B: Backend + 'static>(
     let diagnostics = capture.diagnostics.clone();
     cx.update(gpui_kit::init);
     cx.update(workbench::init);
-    let state = cx.new(|cx| AppState::new(backend.clone(), diagnostics, cx));
+    let layout = Layout::load(backend.as_ref());
+    let state = cx.new(|cx| AppState::new(backend.clone(), diagnostics, layout, cx));
+    let draws = Rc::new(Cell::new(0));
     let opening = cx.update(|cx| {
-        let state = state.clone();
+        let (state, draws) = (state.clone(), draws.clone());
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| Workbench::new(state, window, cx))
+            let workbench = cx.new(|cx| Workbench::new(state, window, cx));
+            cx.new(|_| Counted { workbench, draws })
         })
     });
     cx.run_until_parked();
@@ -66,6 +91,7 @@ fn open_over<B: Backend + 'static>(
         backend,
         state,
         window,
+        draws,
     };
     test.draw(cx);
     test
@@ -137,6 +163,68 @@ impl<B> Test<B> {
         })
         .unwrap();
         self.draw(cx);
+    }
+
+    /// Clicks on what has this text. By the place and not by the id: a row and what is in it have the
+    /// same one.
+    fn click_label(&self, label: &str, cx: &mut TestAppContext) {
+        let mut cx = VisualTestContext::from_window(self.window, cx);
+        let found = cx.update(|window, _| window.find_by_label(label).bounds());
+        cx.simulate_click(found.center(), Modifiers::default());
+        self.draw(&mut cx);
+    }
+
+    /// How many elements with this text are drawn, items of an open menu too.
+    fn count_label(&self, label: &str, cx: &mut TestAppContext) -> usize {
+        cx.update_window(self.window, |_, window, _| {
+            window.find_all_by_label(label).len()
+        })
+        .unwrap()
+    }
+
+    /// The commands that the palette offers.
+    fn commands(&self, cx: &mut TestAppContext) -> Vec<String> {
+        self.run(OpenCommands, cx);
+        let labels = cx
+            .update_window(self.window, |_, window, _| {
+                let items = window.find_all_by_role(gpui_kit::Role::ListBoxOption);
+                let labels = items.iter().filter_map(|item| item.label());
+                labels.map(|label| label.to_string()).collect()
+            })
+            .unwrap();
+        self.press("escape", cx);
+        labels
+    }
+
+    /// Draws the frames that the window itself asks for, such as those of an animation, until it asks
+    /// for none. Then the time moves and the window must not be drawn again.
+    fn expect_rest(&self, cx: &mut TestAppContext) {
+        let frame = |cx: &mut TestAppContext| {
+            cx.run_until_parked();
+            let asked = cx.update_window(self.window, |_, window, cx| {
+                window.simulate_next_frame(cx)
+            });
+            cx.run_until_parked();
+            asked.unwrap()
+        };
+        let mut left = 600;
+        while frame(cx) > 0 {
+            left -= 1;
+            assert!(left > 0, "the window asks for frames for ever");
+            cx.executor().advance_clock(Duration::from_millis(16));
+        }
+        // The pause before the layout is saved and the end of notifications are a part of settling.
+        cx.executor().advance_clock(Duration::from_secs(10));
+        while frame(cx) > 0 {
+            cx.executor().advance_clock(Duration::from_millis(16));
+        }
+
+        let before = self.draws.get();
+        for _ in 0..20 {
+            cx.executor().advance_clock(Duration::from_secs(30));
+            assert_eq!(frame(cx), 0, "the window asks for a frame at rest");
+        }
+        assert_eq!(self.draws.get(), before, "the window was drawn at rest");
     }
 
     /// Lets the wait for the next letter and the search pass.
@@ -757,4 +845,168 @@ fn search_result_opens_the_file_on_its_line(cx: &mut TestAppContext) {
         "crates/keypress/src/key.rs"
     );
     test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_window_at_rest_is_not_drawn(cx: &mut TestAppContext) {
+    // In the workspace gpui no thread works and nothing runs.
+    let test = open("ui-rest", 4, cx);
+    test.expect_rest(cx);
+    // The counter sees a draw that nobody has asked for directly.
+    let before = test.draws.get();
+    test.state.update(cx, |state, cx| state.open_problems(cx));
+    cx.run_until_parked();
+    assert!(test.draws.get() > before);
+
+    test.act(cx, |state, cx| state.open_panel(Panel::FileExplorer, cx));
+    test.act(cx, |state, cx| state.open_file("CLAUDE.md".into(), cx));
+    test.act(cx, |state, cx| state.toggle_bottom(cx));
+    test.expect_rest(cx);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn workspaces_are_managed_from_the_switcher_and_the_palette(
+    cx: &mut TestAppContext,
+) {
+    let test = open("ui-workspaces", 0, cx);
+    let names = |cx: &TestAppContext| {
+        test.read(cx, |state| {
+            let names = state.workspaces.items().iter().map(|it| it.name.clone());
+            names.collect::<Vec<_>>().join(" ")
+        })
+    };
+    let choose = |label: &str, cx: &mut TestAppContext| {
+        test.click("workspace-switcher", cx);
+        test.click_label(label, cx);
+    };
+    choose("Add workspace…", cx);
+    cx.simulate_path_prompt_response(|_| Some(vec!["/code/shop".into()]));
+    test.draw(cx);
+    assert_eq!(names(cx), "aigent builders phpilot zed-fork gpui shop");
+    // The new one is selected and is the last, so it cannot go down.
+    test.click("workspace-switcher", cx);
+    assert_eq!(test.count_label("Move down", cx), 0);
+    test.press("escape", cx);
+    choose("Move up", cx);
+    choose("Rename shop…", cx);
+    test.press("cmd-a", cx);
+    test.write("Shop", cx);
+    test.click("submit-form", cx);
+    assert_eq!(names(cx), "aigent builders phpilot zed-fork Shop gpui");
+    choose("Remove Shop from the list", cx);
+    assert_eq!(names(cx), "aigent builders phpilot zed-fork gpui");
+
+    let run = |command: &str, cx: &mut TestAppContext| {
+        test.run(OpenCommands, cx);
+        test.write(command, cx);
+        test.press("enter", cx);
+    };
+    run("workspace down", cx);
+    assert_eq!(names(cx), "builders aigent phpilot zed-fork gpui");
+    run("workspace up", cx);
+    run("add workspace", cx);
+    cx.simulate_path_prompt_response(|_| Some(vec!["/code/shop".into()]));
+    test.draw(cx);
+    run("rename workspace", cx);
+    test.press("cmd-a", cx);
+    test.write("Shop", cx);
+    test.press("enter", cx);
+    assert!(names(cx).ends_with("gpui Shop"));
+    run("go to workspace", cx);
+    test.write("builders", cx);
+    test.press("enter", cx);
+    assert_eq!(
+        test.read(cx, |state| state.workspace.clone().unwrap().name),
+        "builders"
+    );
+    run("remove workspace", cx);
+    assert_eq!(names(cx), "aigent phpilot zed-fork gpui Shop");
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_dragged_border_is_kept_for_the_next_start(cx: &mut TestAppContext) {
+    let test = open("ui-sizes", 4, cx);
+    test.act(cx, |state, cx| state.toggle_bottom(cx));
+    let thread = test.read(cx, |state| state.thread_tabs()[0].id.clone());
+    test.act(cx, |state, cx| state.open_thread(thread, cx));
+    let left = |cx: &mut TestAppContext| {
+        cx.update_window(test.window, |_, window, _| {
+            window.find("thread-panel").bounds()
+        })
+        .unwrap()
+    };
+    let before = left(cx);
+    cx.update_window(test.window, |_, window, cx| {
+        let from = gpui_kit::point(before.left(), before.center().y);
+        let to = gpui_kit::point(from.x - px(60.), from.y);
+        window.drag(from, to, cx);
+    })
+    .unwrap();
+    test.draw(cx);
+    let width: f32 = left(cx).size.width.into();
+    assert!(width > f32::from(before.size.width) + 50., "{width}");
+    let sizes = test.read(cx, |state| state.panel_sizes);
+    assert!(
+        (sizes.thread_width.unwrap() - width).abs() < 2.,
+        "{sizes:?}"
+    );
+    assert_eq!(sizes.bottom_height, None);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn the_window_opens_where_it_was_unless_it_would_not_be_seen(
+    cx: &mut TestAppContext,
+) {
+    // The screen of a test has 1920 × 1080.
+    let screen = cx.update(|cx| {
+        let display = cx.primary_display().unwrap();
+        display.uuid().unwrap().to_string()
+    });
+    let place = |display: &str, x: f32, width: f32| WindowPlace {
+        display: Some(display.into()),
+        x,
+        y: 40.,
+        width,
+        height: 700.,
+        is_fullscreen: false,
+    };
+    let opened = |place: Option<WindowPlace>, cx: &mut TestAppContext| {
+        let options = cx.update(|cx| workbench::window_options(place.as_ref(), cx));
+        let bounds = options.window_bounds.unwrap();
+        let size = bounds.get_bounds();
+        let numbers = [
+            size.origin.x,
+            size.origin.y,
+            size.size.width,
+            size.size.height,
+        ];
+        (
+            numbers.map(f32::from),
+            matches!(bounds, WindowBounds::Fullscreen(_)),
+        )
+    };
+    let middle = [460., 190., 1000., 700.];
+    for (place, expected) in [
+        (None, [240., 90., 1440., 900.]),
+        (Some(place(&screen, 100., 1000.)), [100., 40., 1000., 700.]),
+        // It may reach over the edge, a part of its top is enough to move it back.
+        (
+            Some(place(&screen, 1700., 1000.)),
+            [1700., 40., 1000., 700.],
+        ),
+        (Some(place(&screen, 1900., 1000.)), middle),
+        (Some(place(&screen, -5000., 1000.)), middle),
+        (Some(place("another screen", 100., 1000.)), middle),
+        // A size that no user has made.
+        (Some(place(&screen, 100., -3.)), [100., 40., 1440., 900.]),
+        (Some(place(&screen, -9e9, 9e9)), [0., 190., 1920., 700.]),
+    ] {
+        assert_eq!(opened(place.clone(), cx), (expected, false), "{place:?}");
+    }
+    let mut full = place(&screen, 100., 1000.);
+    full.is_fullscreen = true;
+    assert_eq!(opened(Some(full), cx), ([100., 40., 1000., 700.], true));
 }

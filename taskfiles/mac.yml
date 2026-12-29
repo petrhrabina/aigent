@@ -1,6 +1,5 @@
 # yaml-language-server: $schema=https://taskfile.dev/schema.json
 # Vydání pro macOS: binárka, Aigent.app, Aigent.dmg a instalace.
-# Dokud Aigent nemá skutečný backend, vydaná aplikace to po spuštění napíše do logu a skončí.
 
 version: '3'
 

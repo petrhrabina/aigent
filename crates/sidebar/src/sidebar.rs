@@ -10,6 +10,7 @@ mod search_panel;
 mod section;
 mod sources;
 mod tree_panel;
+mod workspaces;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -17,12 +18,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use app_state::{AppState, Loadable, Panel, Slot, View};
-use domain::{Page, PageScope, Profile, ProjectId, Workspace};
+use domain::{Feature, Page, PageScope, Profile, ProjectId, WorkspaceId};
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
-    menu::{DropdownMenu, PopupMenu, PopupMenuItem},
+    menu::{DropdownMenu, PopupMenuItem},
     sidebar::{
         Sidebar, SidebarFooter, SidebarHeader, SidebarItem, SidebarMenu,
         SidebarMenuItem,
@@ -38,6 +40,7 @@ use search_panel::SearchPanel;
 use section::{AddButton, ArchiveToggle, Section};
 use sources::{FileExplorerSource, PageSource};
 use tree_panel::{TreePanel, TreePanelEvent};
+pub use workspaces::rename_workspace;
 
 pub const WIDTH: Pixels = px(260.);
 
@@ -55,7 +58,7 @@ pub struct SidebarPanel {
     search: Entity<SearchPanel>,
     changes: Entity<ChangesPanel>,
     /// The workspace and the project whose data the trees show.
-    shown: (Option<Workspace>, Option<ProjectId>),
+    shown: (Option<WorkspaceId>, Option<ProjectId>),
     /// The folder whose files the Explorer shows.
     shown_cwd: Option<PathBuf>,
     /// The number of the change of files that the Explorer was last loaded after.
@@ -81,7 +84,9 @@ impl SidebarPanel {
                 backend: state.read(cx).backend(),
                 cwd: None,
             });
+            let is_searchable = state.read(cx).backend().offers(Feature::FileSearch);
             TreePanel::new("Search files", source, window, cx)
+                .searchable(is_searchable)
         });
         let mut pages = || {
             cx.new(|cx| {
@@ -122,10 +127,11 @@ impl SidebarPanel {
     fn update_trees(&mut self, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         let backend = state.backend();
-        let shown = (state.workspace.clone(), state.project.clone());
+        let workspace = state.workspace.as_ref().map(|it| it.id.clone());
+        let shown = (workspace, state.project.clone());
 
         // The Explorer follows the selected worktree, not only the workspace.
-        let cwd = state.cwd();
+        let cwd = state.cwd().filter(|_| state.offers(Feature::Files));
         let files_version = state.files_version;
         if self.shown_cwd != cwd {
             let files = FileExplorerSource {
@@ -141,10 +147,7 @@ impl SidebarPanel {
             self.archived.clear();
             let pages = PageSource {
                 backend: backend.clone(),
-                scope: shown
-                    .0
-                    .as_ref()
-                    .map(|it| PageScope::Workspace(it.id.clone())),
+                scope: shown.0.clone().map(PageScope::Workspace),
             };
             self.pages
                 .update(cx, |tree, cx| tree.set_source(Arc::new(pages), cx));
@@ -200,7 +203,7 @@ impl SidebarPanel {
             }
             TreePanelEvent::Open { id, title } => {
                 let scope = if tree == self.pages {
-                    workspace.map(|it| PageScope::Workspace(it.id))
+                    workspace.map(PageScope::Workspace)
                 } else {
                     project.map(PageScope::Project)
                 };
@@ -218,7 +221,7 @@ impl SidebarPanel {
 
     /// The title and the tree that is open in place of the menu.
     fn open_tree(&self, cx: &App) -> Option<(&'static str, Entity<TreePanel>)> {
-        match self.state.read(cx).panel {
+        match self.state.read(cx).shown_panel() {
             Panel::Main
             | Panel::Search
             | Panel::Changes
@@ -266,28 +269,25 @@ impl SidebarPanel {
                 .child(Icon::new(IconName::ChevronsUpDown).size_4().flex_shrink_0())
         };
 
-        // The menu is made when it opens, so the closure takes copies of the data.
         let entity = self.state.clone();
-        let workspaces = state.workspaces.items().to_vec();
-        let selected = state.workspace.clone();
-        let switcher = header.dropdown_menu(move |menu, _, _| {
-            switcher_items(
-                menu,
-                &entity,
-                &workspaces,
-                selected.as_ref(),
-                |workspace| workspace.label.clone(),
-                AppState::select_workspace,
-            )
+        let switcher = header.dropdown_menu(move |menu, _, cx| {
+            workspaces::switcher_menu(menu, &entity, cx)
         });
 
         // The menu is only as wide as its contents, the column stretches it to the whole width.
-        v_flex().id("workspace-switcher").w_full().child(switcher)
+        v_flex()
+            .id("workspace-switcher")
+            .test_support()
+            .w_full()
+            .child(switcher)
     }
 
     /// The profile of Claude, a click opens the list of all.
-    fn footer(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn footer(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let state = self.state.read(cx);
+        if !state.offers(Feature::Profiles) {
+            return None;
+        }
         let is_collapsed = state.is_sidebar_collapsed;
         let name = match (&state.profile, &state.profiles) {
             (Some(profile), _) => profile_label(profile),
@@ -320,27 +320,34 @@ impl SidebarPanel {
         let switcher = footer.dropdown_menu_with_anchor(
             Anchor::BottomLeft,
             move |menu, _, _| {
-                switcher_items(
-                    menu,
-                    &entity,
-                    &profiles,
-                    selected.as_ref(),
-                    profile_label,
-                    AppState::select_profile,
-                )
+                profiles
+                    .iter()
+                    .fold(menu.scrollable(true), |menu, profile| {
+                        let (state, clicked) = (entity.clone(), profile.clone());
+                        menu.item(
+                            PopupMenuItem::new(profile_label(profile))
+                                .checked(selected.as_ref() == Some(profile))
+                                .on_click(move |_, _, cx| {
+                                    state.update(cx, |state, cx| {
+                                        state.select_profile(clicked.clone(), cx);
+                                    });
+                                }),
+                        )
+                    })
             },
         );
 
-        v_flex().id("profile-switcher").w_full().child(switcher)
+        let footer = v_flex().id("profile-switcher").test_support().w_full();
+        Some(footer.child(switcher))
     }
 
     /// The contents for a workspace: tools, pages, workflows and projects.
     fn workspace_sections(&self, cx: &Context<Self>) -> Vec<Section> {
-        let projects = self.state.clone();
-        let panel = cx.entity();
-        vec![
-            Section::menu(self.main_menu(cx)),
-            Section::group_with_actions(
+        let mut sections = vec![Section::menu(self.main_menu(cx))];
+        if self.state.read(cx).offers(Feature::Projects) {
+            let projects = self.state.clone();
+            let panel = cx.entity();
+            sections.push(Section::group_with_actions(
                 "Projects",
                 self.archive_toggle("archived-projects", List::Projects, cx),
                 AddButton {
@@ -353,8 +360,9 @@ impl SidebarPanel {
                     }),
                 },
                 self.projects_menu(cx),
-            ),
-        ]
+            ));
+        }
+        sections
     }
 
     fn archive_toggle(
@@ -396,49 +404,40 @@ impl SidebarPanel {
                 }
         );
 
-        SidebarMenu::new()
-            .child(self.panel_item(
-                "Explorer",
-                IconName::Folder,
-                false,
-                Panel::FileExplorer,
-                0,
-            ))
-            .child(self.panel_item(
-                "Search",
-                IconName::Search,
-                false,
-                Panel::Search,
-                0,
-            ))
-            .child(self.panel_item(
+        let tools: [(&str, Icon, Panel); 5] = [
+            ("Explorer", IconName::Folder.into(), Panel::FileExplorer),
+            ("Search", IconName::Search.into(), Panel::Search),
+            (
                 "Changes",
-                assets::IconName::GitCompare,
-                false,
+                assets::IconName::GitCompare.into(),
                 Panel::Changes,
-                changes,
-            ))
-            .child(self.panel_item(
-                "Pages",
-                IconName::BookOpen,
-                is_page,
-                Panel::Pages,
-                0,
-            ))
-            .child(self.panel_item(
+            ),
+            ("Pages", IconName::BookOpen.into(), Panel::Pages),
+            (
                 "Workflows",
-                assets::IconName::Workflow,
-                matches!(view, View::Workflow(_)),
+                assets::IconName::Workflow.into(),
                 Panel::Workflows,
-                0,
-            ))
+            ),
+        ];
+        let tools = tools
+            .into_iter()
+            .filter(|(.., panel)| state.offers_panel(*panel));
+        SidebarMenu::new().children(tools.map(|(label, icon, panel)| {
+            let (is_active, count) = match panel {
+                Panel::Changes => (false, changes),
+                Panel::Pages => (is_page, 0),
+                Panel::Workflows => (matches!(view, View::Workflow(_)), 0),
+                _ => (false, 0),
+            };
+            self.panel_item(label, icon, is_active, panel, count)
+        }))
     }
 
     /// An item that puts something else in the panel when it is clicked.
     fn panel_item(
         &self,
         label: &'static str,
-        icon: impl Into<Icon>,
+        icon: Icon,
         is_active: bool,
         panel: Panel,
         count: usize,
@@ -532,13 +531,11 @@ impl SidebarPanel {
                     ..
                 }
         );
-        let menu = SidebarMenu::new().child(back).child(self.panel_item(
-            "Pages",
-            IconName::BookOpen,
-            is_page,
-            Panel::ProjectPages,
-            0,
-        ));
+        let pages = state.offers(Feature::Pages).then(|| {
+            let panel = Panel::ProjectPages;
+            self.panel_item("Pages", IconName::BookOpen.into(), is_page, panel, 0)
+        });
+        let menu = SidebarMenu::new().child(back).children(pages);
 
         let Some(project) = &state.project else {
             return vec![Section::menu(menu)];
@@ -547,7 +544,9 @@ impl SidebarPanel {
             Section::menu(menu),
             Section::group("Worktrees", self.worktrees_menu(project, cx)),
         ];
-        sections.push(Section::group("Runs", self.runs_menu(project, cx)));
+        if state.offers(Feature::Workflows) {
+            sections.push(Section::group("Runs", self.runs_menu(project, cx)));
+        }
         sections
     }
 
@@ -630,7 +629,10 @@ impl SidebarPanel {
                 ),
             )
             .child(div().flex_1().min_h_0().px_3().pb_2().child(content))
-            .child(div().pb_3().px_3().child(self.footer(cx)))
+            .children(
+                self.footer(cx)
+                    .map(|footer| div().pb_3().px_3().child(footer)),
+            )
     }
 }
 
@@ -645,27 +647,6 @@ fn profile_label(profile: &Profile) -> String {
     format!("~/{}", profile.name)
 }
 
-/// Fills the menu with `items`, the selected one has a check mark. A click calls `select`.
-fn switcher_items<T: Clone + PartialEq + 'static>(
-    menu: PopupMenu,
-    state: &Entity<AppState>,
-    items: &[T],
-    selected: Option<&T>,
-    label: fn(&T) -> String,
-    select: fn(&mut AppState, T, &mut Context<AppState>),
-) -> PopupMenu {
-    items.iter().fold(menu.scrollable(true), |menu, item| {
-        let (state, clicked) = (state.clone(), item.clone());
-        menu.item(
-            PopupMenuItem::new(label(item))
-                .checked(selected == Some(item))
-                .on_click(move |_, _, cx| {
-                    state.update(cx, |state, cx| select(state, clicked.clone(), cx));
-                }),
-        )
-    })
-}
-
 impl Render for SidebarPanel {
     fn render(
         &mut self,
@@ -673,7 +654,8 @@ impl Render for SidebarPanel {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let state = self.state.read(cx);
-        let (is_collapsed, panel) = (state.is_sidebar_collapsed, state.panel);
+        let (is_collapsed, panel) =
+            (state.is_sidebar_collapsed, state.shown_panel());
         if !is_collapsed {
             if let Some((title, tree)) = self.open_tree(cx) {
                 return self
@@ -716,7 +698,7 @@ impl Render for SidebarPanel {
             } else {
                 self.workspace_sections(cx)
             })
-            .footer(self.footer(cx))
+            .when_some(self.footer(cx), |this, footer| this.footer(footer))
             .into_any_element()
     }
 }

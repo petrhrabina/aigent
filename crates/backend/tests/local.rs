@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use backend::LocalBackend;
 use domain::{Backend, BackendEvent, ChangeKind, ErrorKind, Feature};
+use store::Store;
 
 /// Far more than it takes on a busy computer.
 const LIMIT: Duration = Duration::from_secs(20);
@@ -23,7 +24,7 @@ struct Test {
 fn start() -> Test {
     let folder = tempfile::tempdir().unwrap();
     paths::Directory::set_home(folder.path().join("home")).unwrap();
-    let backend = LocalBackend::new(Vec::new());
+    let backend = LocalBackend::new(open_store());
     let (sender, events) = mpsc::channel();
     let heard = backend.events();
     // The stream has no wait with a limit, the channel has.
@@ -39,6 +40,10 @@ fn start() -> Test {
         backend,
         events,
     }
+}
+
+fn open_store() -> Store {
+    Store::open(&paths::Directory::database_path().unwrap()).unwrap()
 }
 
 impl Test {
@@ -204,4 +209,74 @@ fn what_is_not_offered_is_an_error_of_its_own() {
     let error = test.backend.tasks(&cwd).unwrap_err();
     assert_eq!(error.kind, ErrorKind::NotOffered);
     assert_eq!(error.message, "Not available yet: tasks");
+}
+
+/// What the list says, by names.
+fn names(backend: &LocalBackend) -> Vec<String> {
+    let workspaces = backend.workspaces().unwrap().items.into_iter();
+    workspaces.map(|it| it.name).collect()
+}
+
+#[test]
+fn workspaces_are_kept_and_each_change_of_them_is_told() {
+    let test = start();
+    let folders = ["a", "b", "c"].map(|name| test.folder(name, &["file"]));
+    let added = folders.map(|cwd| test.backend.add_workspace(&cwd).unwrap());
+    let told = || test.wait_for(&BackendEvent::WorkspacesChanged);
+    for _ in &added {
+        told();
+    }
+    assert_eq!(names(&test.backend), ["a", "b", "c"]);
+
+    test.backend.move_workspace(&added[2].id, 0).unwrap();
+    told();
+    test.backend
+        .rename_workspace(&added[0].id, "  Shop ")
+        .unwrap();
+    told();
+    test.backend.remove_workspace(&added[1].id).unwrap();
+    told();
+    // Another start over the same home folder has the same list.
+    let next = LocalBackend::new(open_store());
+    assert_eq!(names(&next), ["c", "Shop"]);
+    assert!(added[1].cwd.join("file").is_file(), "the folder stays");
+}
+
+#[test]
+fn a_folder_is_a_workspace_only_once_and_a_name_is_not_empty() {
+    let test = start();
+    let cwd = test.folder("app", &["a.md"]);
+    let added = test.backend.add_workspace(&cwd).unwrap();
+    let link = test.folder.path().join("link");
+    std::os::unix::fs::symlink(&cwd, &link).unwrap();
+    for (folder, kind, message) in [
+        (cwd.clone(), ErrorKind::Refused, "is a workspace already"),
+        (link, ErrorKind::Refused, "is a workspace already"),
+        // The disk of a Mac does not tell letters by their case.
+        (
+            cwd.with_file_name("APP"),
+            ErrorKind::Refused,
+            "is a workspace already",
+        ),
+        (cwd.join("a.md"), ErrorKind::Refused, "is not a folder"),
+        (cwd.join("none"), ErrorKind::NotFound, "does not exist"),
+    ] {
+        let error = test.backend.add_workspace(&folder).unwrap_err();
+        assert!(error.message.contains(message), "{error}");
+        assert_eq!(error.kind, kind);
+    }
+    let error = test.backend.rename_workspace(&added.id, " ").unwrap_err();
+    assert_eq!(error.message, "A workspace needs a name");
+    assert_eq!(names(&test.backend), ["app"]);
+}
+
+#[test]
+fn a_workspace_whose_folder_is_gone_stays_and_says_so() {
+    let test = start();
+    let cwd = test.folder("app", &["a.md"]);
+    test.backend.add_workspace(&cwd).unwrap();
+    let is_missing = || test.backend.workspaces().unwrap().items[0].missing;
+    assert!(!is_missing());
+    fs::remove_dir_all(&cwd).unwrap();
+    assert!(is_missing());
 }

@@ -1,7 +1,7 @@
 # Aigent
 
 - Editor kódu s terminálem v Rustu, fork [lapce/lapce](https://github.com/lapce/lapce) (Apache 2.0).
-- Okno se přepisuje z Floemu na gpui-kit podle [docs/plan.md](docs/plan.md). Okno zatím běží nad vymyšlenými daty z `mock_backend`, se skutečným backendem ho spojí další balíčky fáze 1. Starý kód i jeho dokumentace jsou v tagu `floem-final`: `git show floem-final:crates/…`.
+- Okno se přepisuje z Floemu na gpui-kit podle [docs/plan.md](docs/plan.md). Okno běží nad skutečnými workspaces, zatím umí jejich soubory ke čtení a stav gitu, zbytek přibývá po fázích. Starý kód i jeho dokumentace jsou v tagu `floem-final`: `git show floem-final:crates/…`.
 - Kód je v `crates/`. Mapa crates a pravidla závislostí: [docs/crates.md](docs/crates.md).
 - `sidecar/` je crate `claude-agent` nad Claude Agent SDK, uvnitř s malým programem v TypeScriptu: [sidecar/README.md](sidecar/README.md). Bez `sidecar/dist` se workspace nepřeloží: úlohy Tasku si ho vyrobí samy, před samotným `cargo` pusť `task sidecar:build`. Placené `sidecar:e2e`, `sidecar:chat` a `sidecar:workflow` pouští jen uživatel.
 - Výchozí nastavení a klávesy jsou v `defaults/`.
@@ -29,12 +29,14 @@
 | `View` | co ukazuje záložka stránky: přehled, projekt, stránka dokumentace (`Page`), workflow, problémy |
 
 - **Tok dat:** views (`sidebar`, `thread_view`, …) stav jen čtou a volají akce `AppState`, ten volá `domain::Backend`. O sobě navzájem nevědí, skládá je `workbench`.
-- **Nová data:** metoda v `Backend`, `Slot` a pole v `Data` (`app_state/src/data.rs`), načtení v `loading.rs`, odpověď v `mock_backend` a v `backend`. Data nové části okna patří pod `Feature`, podle ní okno pozná, co backend umí. Co se mění samo, je `BackendEvent` a obsluha v `AppState::on_event`.
+- **Nová data:** metoda v `Backend`, `Slot` a pole v `Data` (`app_state/src/data.rs`), načtení v `loading.rs`, odpověď v `mock_backend` a v `backend`. Data nové části okna patří pod `Feature`. Co backend neumí, se v okně neukazuje: views se ptají `AppState::offers`. Co se mění samo, je `BackendEvent` a obsluha v `AppState::on_event`.
 - **Nová akce:** metoda v `app_state/src/actions.rs` nebo `code.rs`, začíná `note`, aby byla v deníku.
-- **Nový příkaz:** akce a klávesa ve `workbench/src/actions.rs`, obsluha ve `Workbench::with_actions`, položka v `palette.rs`.
+- **Nový příkaz:** akce a klávesa ve `workbench/src/actions.rs`, obsluha ve `Workbench::with_actions`, položka v `palette.rs`. Kdy nemá co dělat, říká `actions::is_offered`: pak není v paletě a klávesa nic neudělá.
 - **Střed** má jeden pruh záložek, první je vždy stránka a zavřít nejde. Thread není stránka: je v panelu vpravo a jeho záložka ve status baru.
 - **Kořen** (`root`) je worktree nebo hlavní složka, nad kterou pracují nástroje, a následuje otevřený thread. Záložka souboru si drží vlastní `cwd`.
 - **Kit:** GPUI jen přes `gpui_kit::*`, žádný jiný crate nad GPUI. Dokumentace kitu není přesná, platí zdrojáky v `~/.cargo/registry/src/*/gpui-component-1.2.0`. Z kódu Zedu nic nekopíruj, je pod GPL.
+- **Co má přežít restart** (místo okna, panely, poslední workspace), patří do `Layout` (`app_state/src/layout.rs`), uloží se samo.
+- **V klidu se okno nekreslí.** Hlídá to `expect_rest` v testech okna.
 - Jak psát test okna: [docs/testing.md](docs/testing.md#okno). Jak okno vypadá, ukáže `task preview`.
 
 ## Pracovní postup

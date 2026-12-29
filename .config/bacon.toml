@@ -6,14 +6,14 @@ default_job = "check"
 [jobs.check]
 command = [
   "cargo", "check", "--profile", "ci", "--workspace", "--all-targets",
-  "--features", "app/mock", "--color", "always",
+  "--color", "always",
 ]
 need_stdout = false
 
 [jobs.clippy]
 command = [
   "cargo", "clippy", "--profile", "ci", "--workspace", "--all-targets",
-  "--features", "app/mock", "--color", "always",
+  "--color", "always",
 ]
 need_stdout = false
 

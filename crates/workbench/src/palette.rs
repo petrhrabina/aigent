@@ -8,6 +8,7 @@
 use std::rc::Rc;
 
 use app_state::{AppState, Loadable, TabKind};
+use domain::Feature;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::base::actions::Cancel;
@@ -30,9 +31,6 @@ const SHOWN: usize = 100;
 /// A longer line of a match is cut.
 const MAX_LINE: usize = 100;
 
-const PLACEHOLDER: &str =
-    "Go to file,  > commands,  @ threads,  : projects,  / tasks,  # text,  ? help";
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Files,
@@ -45,30 +43,88 @@ pub enum Mode {
 }
 
 impl Mode {
-    /// The modes with a prefix and what `?` says about them.
-    const PREFIXED: [(Mode, &str, &str); 6] = [
-        (Mode::Commands, ">", "Run a command"),
-        (Mode::Threads, "@", "Go to a thread, the archived ones too"),
-        (Mode::Places, ":", "Go to a project or another workspace"),
-        (Mode::Tasks, "/", "Run a task of the Taskfile"),
-        (Mode::Text, "#", "Search the text of the files"),
-        (Mode::Help, "?", "Show these modes"),
+    const PREFIXED: [(Mode, &str); 6] = [
+        (Mode::Commands, ">"),
+        (Mode::Threads, "@"),
+        (Mode::Places, ":"),
+        (Mode::Tasks, "/"),
+        (Mode::Text, "#"),
+        (Mode::Help, "?"),
     ];
 
     /// The mode by the first character and the rest of the query after the prefix.
-    pub fn parse(query: &str) -> (Mode, &str) {
+    fn parse(query: &str) -> (Mode, &str) {
         let mut known = Self::PREFIXED.iter();
-        let found = known.find_map(|(mode, prefix, _)| {
-            Some((*mode, query.strip_prefix(prefix)?))
-        });
+        let found = known
+            .find_map(|(mode, prefix)| Some((*mode, query.strip_prefix(prefix)?)));
         found.unwrap_or((Mode::Files, query))
+    }
+
+    /// The mode of the query. In place of one that is not offered there are the modes that are.
+    pub fn of<'a>(query: &'a str, state: &AppState) -> (Mode, &'a str) {
+        let (mode, rest) = Self::parse(query);
+        match mode.is_offered(state) {
+            true => (mode, rest),
+            false => (Mode::Help, ""),
+        }
+    }
+
+    /// The mode the palette opens in when the user has not chosen one.
+    pub fn first(state: &AppState) -> Mode {
+        match Mode::Files.is_offered(state) {
+            true => Mode::Files,
+            false => Mode::Commands,
+        }
+    }
+
+    fn is_offered(self, state: &AppState) -> bool {
+        let feature = match self {
+            Mode::Files => Feature::FileSearch,
+            Mode::Threads => Feature::Threads,
+            Mode::Tasks => Feature::Tasks,
+            Mode::Text => Feature::TextSearch,
+            Mode::Commands | Mode::Places | Mode::Help => return true,
+        };
+        state.offers(feature)
+    }
+
+    /// What it is in one word for the empty field, and in a sentence for `?`.
+    fn describe(self, state: &AppState) -> (&'static str, &'static str) {
+        match self {
+            Mode::Files => ("Go to file", "Go to a file, just type its name"),
+            Mode::Commands => ("commands", "Run a command"),
+            Mode::Threads => ("threads", "Go to a thread, the archived ones too"),
+            Mode::Places if state.offers(Feature::Projects) => {
+                ("projects", "Go to a project or another workspace")
+            }
+            Mode::Places => ("workspaces", "Go to another workspace"),
+            Mode::Tasks => ("tasks", "Run a task of the Taskfile"),
+            Mode::Text => ("text", "Search the text of the files"),
+            Mode::Help => ("help", "Show these modes"),
+        }
+    }
+
+    /// The offered modes, the one without a prefix is the first.
+    fn offered(state: &AppState) -> impl Iterator<Item = (Mode, &'static str)> {
+        std::iter::once((Mode::Files, ""))
+            .chain(Self::PREFIXED)
+            .filter(|(mode, _)| mode.is_offered(state))
+    }
+
+    /// The text of the empty field.
+    fn placeholder(state: &AppState) -> String {
+        let modes = Self::offered(state).map(|(mode, prefix)| {
+            let (name, _) = mode.describe(state);
+            format!("{prefix} {name}").trim_start().to_string()
+        });
+        modes.collect::<Vec<_>>().join(",  ")
     }
 
     pub fn prefix(self) -> &'static str {
         let mut known = Self::PREFIXED.iter();
         known
-            .find(|(mode, ..)| *mode == self)
-            .map_or("", |(_, prefix, _)| prefix)
+            .find(|(mode, _)| *mode == self)
+            .map_or("", |(_, prefix)| prefix)
     }
 }
 
@@ -98,6 +154,7 @@ pub(crate) struct Palette {
     runs: Vec<Vec<Run>>,
     /// What is shown in place of an empty list.
     empty: &'static str,
+    placeholder: String,
 }
 
 impl Palette {
@@ -106,17 +163,18 @@ impl Palette {
             groups: Vec::new(),
             runs: Vec::new(),
             empty: "Nothing matches",
+            placeholder: Mode::placeholder(state),
         };
-        let (mode, rest) = Mode::parse(query);
+        let (mode, rest) = Mode::of(query, state);
         let words = Words::new(rest);
         match mode {
             Mode::Files => palette.files(state, rest.trim(), &words),
-            Mode::Commands => palette.commands(&words),
+            Mode::Commands => palette.commands(state, &words),
             Mode::Threads => palette.threads(state, &words, cx),
             Mode::Places => palette.places(state, &words),
             Mode::Tasks => palette.tasks(state, &words),
             Mode::Text => palette.text(state, rest.trim()),
-            Mode::Help => palette.help(),
+            Mode::Help => palette.help(state),
         }
         palette
     }
@@ -177,8 +235,8 @@ impl Palette {
         self.group("Files", files);
     }
 
-    fn commands(&mut self, words: &Words) {
-        let commands: [(&'static str, IconName, Box<dyn Action>); 21] = [
+    fn commands(&mut self, state: &AppState, words: &Words) {
+        let commands: [(&'static str, IconName, Box<dyn Action>); 27] = [
             ("New Thread", IconName::Plus, Box::new(NewThread)),
             ("New Project", IconName::Layers, Box::new(NewProject)),
             (
@@ -220,6 +278,36 @@ impl Palette {
                 IconName::PanelRight,
                 Box::new(ToggleThreadPanel),
             ),
+            (
+                "Go to Workspace",
+                IconName::FolderGit2,
+                Box::new(OpenPlaces),
+            ),
+            (
+                "Add Workspace",
+                IconName::FolderPlus,
+                Box::new(AddWorkspace),
+            ),
+            (
+                "Rename Workspace",
+                IconName::Pencil,
+                Box::new(RenameWorkspace),
+            ),
+            (
+                "Remove Workspace from the List",
+                IconName::Minus,
+                Box::new(RemoveWorkspace),
+            ),
+            (
+                "Move Workspace Up",
+                IconName::ArrowUp,
+                Box::new(MoveWorkspaceUp),
+            ),
+            (
+                "Move Workspace Down",
+                IconName::ArrowDown,
+                Box::new(MoveWorkspaceDown),
+            ),
             ("Close Tab", IconName::X, Box::new(CloseTab)),
             ("Go to File", IconName::File, Box::new(OpenPalette)),
             (
@@ -240,6 +328,11 @@ impl Palette {
         let commands = commands
             .into_iter()
             .filter(|(label, ..)| words.are_in(label))
+            .filter(|(.., action)| match action.partial_eq(&OpenPalette) {
+                // Its key opens the palette all the same, only in another mode.
+                true => Mode::Files.is_offered(state),
+                false => is_offered(action.as_ref(), state),
+            })
             .map(|(label, icon, action)| command(label, icon, action));
         self.group("Commands", commands);
         self.empty = "No command matches";
@@ -306,7 +399,10 @@ impl Palette {
                 })
             });
         self.group("Workspaces", workspaces.collect::<Vec<_>>());
-        self.empty = "No project or workspace matches";
+        self.empty = match state.offers(Feature::Projects) {
+            true => "No project or other workspace matches",
+            false => "No other workspace matches",
+        };
     }
 
     /// The tasks of the Taskfile of the folder that is worked over. The selected one runs in a new
@@ -357,11 +453,10 @@ impl Palette {
         }
     }
 
-    fn help(&mut self) {
-        let file = (Mode::Files, "", "Go to a file, just type its name");
-        let modes = std::iter::once(file).chain(Mode::PREFIXED);
-        let modes = modes.filter(|(mode, ..)| *mode != Mode::Help);
-        let modes = modes.map(|(_, prefix, hint)| {
+    fn help(&mut self, state: &AppState) {
+        let modes = Mode::offered(state).filter(|(mode, _)| *mode != Mode::Help);
+        let modes = modes.map(|(mode, prefix)| {
+            let (_, hint) = mode.describe(state);
             let label = match prefix {
                 "" => hint.to_string(),
                 prefix => format!("{prefix}   {hint}"),
@@ -388,8 +483,9 @@ impl Palette {
         let (confirmed, cancelled, clicked_out) =
             (close.clone(), close.clone(), close);
         let (prefixed, escaped) = (command.clone(), command.clone());
+        let escaped_state = state.clone();
         let list = Command::new(command)
-            .placeholder(PLACEHOLDER)
+            .placeholder(self.placeholder)
             // The filter has run here, the library would search for the prefix of the mode too.
             .filterable(false)
             .max_h(px(420.))
@@ -445,7 +541,7 @@ impl Palette {
                 .capture_action(move |_: &Cancel, window, cx| {
                     cx.stop_propagation();
                     let query = escaped.read(cx).query(cx);
-                    let (mode, rest) = Mode::parse(&query);
+                    let (mode, rest) = Mode::of(&query, escaped_state.read(cx));
                     if rest.is_empty() {
                         cancelled(window, cx);
                     } else {
@@ -532,7 +628,7 @@ mod tests {
         assert_eq!(Mode::parse("/build"), (Mode::Tasks, "build"));
         assert_eq!(Mode::parse("#a > b"), (Mode::Text, "a > b"));
         assert_eq!(Mode::parse("?"), (Mode::Help, ""));
-        for (mode, prefix, _) in Mode::PREFIXED {
+        for (mode, prefix) in Mode::PREFIXED {
             assert_eq!(mode.prefix(), prefix);
         }
         assert_eq!(Mode::Files.prefix(), "");
