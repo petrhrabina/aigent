@@ -163,7 +163,7 @@ impl SettingsView {
             });
             let items = of_section.map(|setting| {
                 let value = setting.value(&values).cloned().unwrap_or_default();
-                let field = self.fields.item(setting, value, cx);
+                let field = self.fields.item(setting, &value, cx);
                 field.id(setting.key).keywords([setting.key])
             });
             SettingPage::new(title)

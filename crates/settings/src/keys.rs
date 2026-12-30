@@ -68,6 +68,10 @@ fn row(table: &dyn TableLike, line: usize) -> Result<KeyRow, String> {
 }
 
 /// The default keys, the only place where they are.
+///
+/// # Panics
+///
+/// Never, a test reads the same file.
 #[must_use]
 pub fn default_keys() -> Vec<KeyRow> {
     let read = read(include_str!("../../../defaults/keymap.toml"));

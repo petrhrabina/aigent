@@ -129,7 +129,7 @@ impl PluginCatalog {
         };
 
         thread::spawn(move || {
-            load_all_volts(plugin_rpc, &extra_plugin_paths, disabled_volts);
+            load_all_volts(&plugin_rpc, &extra_plugin_paths, &disabled_volts);
         });
 
         plugin
@@ -192,9 +192,8 @@ impl PluginCatalog {
                     }),
                 );
                 return;
-            } else {
-                request_sent.fetch_add(self.plugins.len(), Ordering::Relaxed);
             }
+            request_sent.fetch_add(self.plugins.len(), Ordering::Relaxed);
         }
         for (plugin_id, plugin) in &self.plugins {
             let f = dyn_clone::clone_box(&*f);
@@ -330,19 +329,19 @@ impl PluginCatalog {
             plugin.stop_is_asked();
         }
         for (_, plugin) in plugins {
-            self.end(plugin);
+            self.end(&plugin);
         }
     }
 
-    fn end(&mut self, plugin: PluginServerRpcHandler) {
+    fn end(&mut self, plugin: &PluginServerRpcHandler) {
         self.ended.insert(plugin.plugin_id);
         plugin.shutdown();
         self.plugin_rpc.given.lock().take_back(plugin.plugin_id);
         self.plugin_rpc.core_rpc.servers_changed();
     }
 
-    fn start_unactivated_volts(&mut self, to_be_activated: Vec<VoltID>) {
-        for id in &to_be_activated {
+    fn start_unactivated_volts(&mut self, to_be_activated: &[VoltID]) {
+        for id in to_be_activated {
             if let Some(meta) = self.unactivated_volts.remove(id) {
                 self.start(meta);
             }
@@ -356,7 +355,7 @@ impl PluginCatalog {
         tracing::debug!("{:?} {:?}", meta.id(), configurations);
         let plugin_rpc = self.plugin_rpc.clone();
         thread::spawn(move || {
-            start_or_tell(workspace, configurations, plugin_rpc, meta);
+            start_or_tell(workspace, configurations, &plugin_rpc, &meta);
         });
     }
 
@@ -430,7 +429,7 @@ impl PluginCatalog {
                 })
                 .map(|(id, _)| id.clone()),
         );
-        self.start_unactivated_volts(needed);
+        self.start_unactivated_volts(&needed);
     }
 
     /// Whether a file of the workspace fits one of the globs that the volt `id` activates on.
@@ -475,7 +474,7 @@ impl PluginCatalog {
 
     pub(crate) fn handle_did_open_text_document(
         &mut self,
-        document: TextDocumentItem,
+        document: &TextDocumentItem,
     ) {
         match document.uri.to_file_path() {
             Ok(path) => {
@@ -515,8 +514,8 @@ impl PluginCatalog {
 
     pub(crate) fn handle_did_close_text_document(
         &mut self,
-        language_id: String,
-        document: TextDocumentIdentifier,
+        language_id: &str,
+        document: &TextDocumentIdentifier,
     ) {
         let path = document.uri.to_file_path().ok();
         if let Some(path) = &path {
@@ -528,7 +527,7 @@ impl PluginCatalog {
                 DidCloseTextDocumentParams {
                     text_document: document.clone(),
                 },
-                Some(language_id.clone()),
+                Some(language_id.to_string()),
                 path.clone(),
                 true,
             );
@@ -538,15 +537,15 @@ impl PluginCatalog {
 
     pub fn handle_did_save_text_document(
         &mut self,
-        language_id: String,
-        path: PathBuf,
-        text_document: TextDocumentIdentifier,
-        text: Rope,
+        language_id: &str,
+        path: &Path,
+        text_document: &TextDocumentIdentifier,
+        text: &Rope,
     ) {
         for plugin in self.plugins.values() {
             plugin.handle_rpc(PluginServerRpc::DidSaveTextDocument {
-                language_id: language_id.clone(),
-                path: path.clone(),
+                language_id: language_id.to_string(),
+                path: path.to_path_buf(),
                 text_document: text_document.clone(),
                 text: text.clone(),
             });
@@ -689,6 +688,10 @@ impl PluginCatalog {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each message, and all it does is to pass it on"
+    )]
     pub fn handle_notification(&mut self, notification: PluginCatalogNotification) {
         use PluginCatalogNotification::{
             DapContinue, DapDisconnect, DapDisconnected, DapLoaded, DapPause,
@@ -742,7 +745,7 @@ impl PluginCatalog {
                             },
                         ));
                     }
-                    self.end(plugin);
+                    self.end(&plugin);
                     return;
                 }
                 if plugin.spawned_by.is_none() {
@@ -799,7 +802,7 @@ impl PluginCatalog {
                         let why = "It has stopped by itself".to_string();
                         self.plugin_rpc.core_rpc.server_failed(name, why);
                     }
-                    self.end(server);
+                    self.end(&server);
                 }
                 None => {
                     // It can have died before the word that it runs is here.
@@ -936,7 +939,7 @@ impl PluginCatalog {
                     let core_rpc = plugin_rpc.core_rpc.clone();
                     let name = volt.display_name.clone();
                     if let Err(err) =
-                        enable_volt(plugin_rpc, &extra_plugin_paths, volt)
+                        enable_volt(&plugin_rpc, &extra_plugin_paths, &volt)
                     {
                         tell_not_started(&core_rpc, &name, &err);
                     }
@@ -1130,7 +1133,7 @@ impl PluginCatalog {
             }
             Shutdown => {
                 for (_, plugin) in std::mem::take(&mut self.plugins) {
-                    self.end(plugin);
+                    self.end(&plugin);
                 }
             }
         }
@@ -1151,7 +1154,7 @@ mod tests {
     fn a_server_that_starts_late_gets_the_text_its_first_change_follows() {
         let (core_rpc, proxy_rpc) = (CoreRpcHandler::new(), ProxyRpcHandler::new());
         let folder = tempfile::tempdir().unwrap();
-        paths::Directory::set_home(folder.path().to_path_buf()).unwrap();
+        paths::Directory::set_home(folder.path()).unwrap();
         let mut catalog = PluginCatalog::new(
             None,
             Vec::new(),
@@ -1168,7 +1171,7 @@ mod tests {
             let (before, after) = (Rope::from(before), Rope::from(after));
             DocumentChange::new("rust".into(), document, vec![delta], before, after)
         };
-        catalog.handle_did_open_text_document(TextDocumentItem {
+        catalog.handle_did_open_text_document(&TextDocumentItem {
             uri: uri.clone(),
             language_id: "rust".into(),
             version: 1,

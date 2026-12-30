@@ -88,11 +88,21 @@ impl Conversations {
     }
 
     /// The conversations, the last changed first.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when the conversations cannot be read.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn list(&self, page: Page) -> Result<Vec<Conversation>> {
         self.call("listSessions", vec![], json!(page)).await
     }
 
     /// One conversation, or `None` when it does not exist.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when the conversation cannot be read.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn get(&self, id: &str) -> Result<Option<Conversation>> {
         self.call("getSessionInfo", vec![json!(id)], json!({}))
             .await
@@ -101,6 +111,11 @@ impl Conversations {
     /// What was said, from the beginning and also before compactions. A summary that Claude Code wrote
     /// for itself has [`User::is_compact_summary`](crate::User::is_compact_summary). Of the outputs of tools
     /// as data only those of changed files are here.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when the conversation cannot be read.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn messages(&self, id: &str, page: Page) -> Result<Vec<Message>> {
         self.call("readHistory", vec![json!(id)], json!(page)).await
     }
@@ -112,11 +127,21 @@ impl Conversations {
     }
 
     /// Ids of the subagents of a conversation.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when the conversation cannot be read.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn subagents(&self, id: &str) -> Result<Vec<String>> {
         self.call("listSubagents", vec![json!(id)], json!({})).await
     }
 
     /// What a subagent said.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when the conversation cannot be read.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn subagent_messages(
         &self,
         id: &str,
@@ -131,6 +156,11 @@ impl Conversations {
     /// What all the subagents said, in the order of [`Conversations::subagents`]. Unlike
     /// [`Conversations::subagent_messages`], those that changed a file have
     /// [`User::tool_use_result`](crate::User::tool_use_result).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when the conversation cannot be read.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn all_subagent_messages(
         &self,
         id: &str,
@@ -139,32 +169,62 @@ impl Conversations {
     }
 
     /// Gives a conversation a title.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when there is no such conversation.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn rename(&self, id: &str, title: &str) -> Result<()> {
         self.order("renameSession", vec![json!(id), json!(title)])
             .await
     }
 
     /// Gives a conversation a tag or removes it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when there is no such conversation.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn tag(&self, id: &str, tag: Option<&str>) -> Result<()> {
         self.order("tagSession", vec![json!(id), json!(tag)]).await
     }
 
     /// Hides a conversation from the lists of Claude Code.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when there is no such conversation.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn archive(&self, id: &str) -> Result<()> {
         self.order("archiveSession", vec![json!(id)]).await
     }
 
     /// Takes a conversation back from the archive.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when there is no such conversation.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn unarchive(&self, id: &str) -> Result<()> {
         self.order("unarchiveSession", vec![json!(id)]).await
     }
 
     /// Deletes a conversation for good.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when there is no such conversation.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn delete(&self, id: &str) -> Result<()> {
         self.order("deleteSession", vec![json!(id)]).await
     }
 
     /// Copies a conversation and returns the id of the copy.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when there is no such conversation or message.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn fork(&self, id: &str, fork: Fork) -> Result<String> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]

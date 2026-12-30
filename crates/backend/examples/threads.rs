@@ -83,7 +83,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     for id in &big {
         let size = fs::metadata(stored.file(&cwd, id.as_str()))?.len();
-        println!("A conversation of {:.1} MB", size as f64 / 1e6);
+        println!("A conversation of {} MB", size / 1_000_000);
         let detail = timed("  The first read", || backend.thread(id))?;
         println!("  {} items", detail.items.len());
         timed("  The second read", || backend.thread(id))?;

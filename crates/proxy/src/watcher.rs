@@ -72,6 +72,11 @@ pub trait Notify: Send {
 pub(crate) type PathFilter = dyn Fn(&Path) -> bool + Send + 'static;
 
 impl FileWatcher {
+    /// Watches nothing yet.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the system does not let files be watched.
     #[must_use]
     pub fn new() -> Self {
         let (tx_event, rx_event) = unbounded();
@@ -87,6 +92,11 @@ impl FileWatcher {
         }
     }
 
+    /// Tells `peer` of each change from now on, on a thread of its own.
+    ///
+    /// # Panics
+    ///
+    /// Panics when it is called a second time.
     pub fn notify<T: Notify + 'static>(&mut self, peer: T) {
         let rx_event = self.rx_event.take().expect("a watcher is listened to once");
         let state = self.state.clone();
@@ -405,8 +415,8 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let root = folder.path().canonicalize().unwrap();
         let (inside, outside) = (root.join("in/a.txt"), root.join("b.txt"));
-        let watched = root.join("in");
-        std::fs::create_dir(&watched).unwrap();
+        let folder_in = root.join("in");
+        std::fs::create_dir(&folder_in).unwrap();
         for file in [&inside, &outside] {
             std::fs::write(file, "").unwrap();
         }
@@ -416,16 +426,16 @@ mod tests {
         let asked =
             |watcher: &FileWatcher| watcher.state.lock().asked_system.clone();
 
-        watcher.watch(&watched, true, WatchToken(1));
+        watcher.watch(&folder_in, true, WatchToken(1));
         watcher.watch(&inside, false, WatchToken(2));
-        assert_eq!(asked(&watcher), std::slice::from_ref(&watched));
+        assert_eq!(asked(&watcher), std::slice::from_ref(&folder_in));
         assert!(is_reported(&receiver, &inside));
         watcher.watch(&outside, false, WatchToken(2));
-        assert_eq!(asked(&watcher), [watched.clone(), outside.clone()]);
+        assert_eq!(asked(&watcher), [folder_in.clone(), outside.clone()]);
         assert!(is_reported(&receiver, &outside));
 
         // Without the folder the file is watched on its own.
-        watcher.unwatch(&watched, WatchToken(1));
+        watcher.unwatch(&folder_in, WatchToken(1));
         assert_eq!(asked(&watcher), [outside.clone(), inside.clone()]);
         assert!(is_reported(&receiver, &inside));
         watcher.unwatch(&inside, WatchToken(2));

@@ -211,7 +211,7 @@ impl AppState {
             },
             move |this, (), cx| {
                 this.data.terminal_layouts.remove(workspace.as_str());
-                this.show(
+                Self::show(
                     NoticeLevel::Success,
                     "The workspace was removed",
                     "Its folder and its threads stay on the disk as they were."

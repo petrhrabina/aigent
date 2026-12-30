@@ -96,6 +96,10 @@ pub struct Document {
 
 /// What of a document is seen besides its text. A change of it is an event of the document.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is shown at another place, and all of them can hold at once"
+)]
 pub struct DocumentState {
     /// The disk has another text than the editor.
     pub is_unsaved: bool,
@@ -115,6 +119,7 @@ pub struct DocumentState {
 
 impl DocumentState {
     /// Whether a save has something to do.
+    #[must_use]
     pub fn can_save(&self) -> bool {
         self.is_unsaved || self.trouble.is_some()
     }
@@ -157,30 +162,36 @@ impl Document {
         document
     }
 
+    #[must_use]
     pub fn state(&self) -> &DocumentState {
         &self.state
     }
 
     /// The path from the folder.
+    #[must_use]
     pub fn path(&self) -> &str {
         &self.path
     }
 
     /// The text that the backend has been told of. It is that of the editor, without a letter that is
     /// being composed.
+    #[must_use]
     pub fn text(&self) -> String {
         self.history.text().to_string()
     }
 
+    #[must_use]
     pub fn lines(&self) -> usize {
         self.history.text().lines_len()
     }
 
     /// The number of the text, each change makes it greater.
+    #[must_use]
     pub fn revision(&self) -> u64 {
         self.history.revision()
     }
 
+    #[must_use]
     pub fn language(&self) -> &'static Language {
         self.language
     }
@@ -268,9 +279,9 @@ impl Document {
             // While a letter is composed the kit says of no edit and forgets the diagnostics too.
             cx.observe(&editor, |this, editor, cx| {
                 let shown = editor.read(cx).diagnostics();
-                if shown.is_some_and(|shown| shown.is_empty())
-                    && !this.marks.is_empty()
-                {
+                let is_empty =
+                    shown.is_some_and(|shown| shown.iter().next().is_none());
+                if is_empty && !this.marks.is_empty() {
                     this.show_marks(cx);
                 }
                 mend_carets(&editor, cx);
@@ -430,6 +441,7 @@ impl Document {
     }
 
     /// Where the diagnostic is in the text of now, `None` when what it was about is gone.
+    #[must_use]
     pub fn place_of(&self, about: &CodeDiagnostic) -> Option<Utf16Position> {
         self.marks.place_of(about, self.history.text())
     }

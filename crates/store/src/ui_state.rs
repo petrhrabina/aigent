@@ -7,6 +7,11 @@ use serde_json::Value;
 use crate::database::Store;
 
 impl Store {
+    /// What was kept under `key`, `None` when nothing was.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database cannot be read or the value is no JSON.
     pub fn ui_state(&self, key: &str) -> Result<Option<Value>> {
         let what_failed = format!("The state of the window {key} could not be read");
         let text: Option<String> = self.read(&what_failed, |connection| {
@@ -23,6 +28,11 @@ impl Store {
             .map_err(|cause| BackendError::failed(what_failed, cause))
     }
 
+    /// Keeps `value` under `key`, in place of what was there.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database cannot be written.
     pub fn set_ui_state(&self, key: &str, value: &Value) -> Result<()> {
         let what_failed =
             format!("The state of the window {key} could not be saved");
@@ -38,6 +48,10 @@ impl Store {
     }
 
     /// A key that is not there is no error.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database cannot be written.
     pub fn remove_ui_state(&self, key: &str) -> Result<()> {
         let what_failed =
             format!("The state of the window {key} could not be removed");

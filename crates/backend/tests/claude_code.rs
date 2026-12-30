@@ -220,7 +220,7 @@ fn a_file_is_written_only_after_yes_and_the_thread_goes_on_after_a_restart() {
     test.backend.send_message(&id, "And now?").unwrap();
     let detail = test.wait(&id, ThreadStatus::Failed);
     let has_reason = detail.items.iter().any(|item| {
-        matches!(&item.content, ItemContent::Error(text) if text.contains("Refused by the test"))
+        matches!(&item.content, ItemContent::Error(content) if content.contains("Refused by the test"))
     });
     assert!(has_reason, "{:?}", detail.items);
     // An answer without an end is stopped.
@@ -273,7 +273,7 @@ fn asked(detail: ThreadDetail) -> Request {
     detail.chat.unwrap().requests.remove(0)
 }
 
-fn call(id: &str, name: &str, input: serde_json::Value) -> Reply {
+fn call(id: &str, name: &str, input: &serde_json::Value) -> Reply {
     Reply::Blocks(vec![
         json!({ "type": "tool_use", "id": id, "name": name, "input": input }),
     ])
@@ -308,8 +308,8 @@ fn a_plan_is_approved_and_the_choices_hold() {
     let plan = &told[told.find(folder).unwrap()..];
     let plan = &plan[..plan.find(".md").unwrap() + 3];
     let content = json!({ "file_path": plan, "content": "1. **Do** it" });
-    api.plan(call("t1", "Write", content));
-    api.plan(call("t2", "ExitPlanMode", json!({})));
+    api.plan(call("t1", "Write", &content));
+    api.plan(call("t2", "ExitPlanMode", &json!({})));
     api.plan(text("I do it"));
     test.backend.send_message(&id, "Go on").unwrap();
     let request = asked(test.wait(&id, ThreadStatus::Waiting));
@@ -327,11 +327,8 @@ fn a_plan_is_approved_and_the_choices_hold() {
     }
     let known = chat(&test);
     assert_eq!(known.options.mode, Mode::Ask);
-    let context = known.context.unwrap();
-    assert!(
-        context.used > 0 && context.max > Some(context.used),
-        "{context:?}"
-    );
+    let usage = known.context.unwrap();
+    assert!(usage.used > 0 && usage.max > Some(usage.used), "{usage:?}");
     drop(test);
 
     let test = open(&root, &api);
@@ -419,7 +416,7 @@ fn a_message_at_once_ends_the_answer_and_the_queue_goes_on() {
 #[test]
 fn an_agent_of_a_workflow_stays_in_its_folder() {
     let (_folder, root) = folder();
-    paths::Directory::set_home(root.join("aigent")).unwrap();
+    paths::Directory::set_home(&root.join("aigent")).unwrap();
     let schema = json!({ "type": "object", "properties": { "title": { "type": "string" } },
         "required": ["title"] });
     let schemas = paths::Directory::schema_directory().unwrap();
@@ -436,14 +433,14 @@ fn an_agent_of_a_workflow_stays_in_its_folder() {
 
     let (new, stray) = (root.join("app/new.txt"), root.join("stray.txt"));
     let write = |id: &str, path: &Path| {
-        call(id, "Write", json!({ "file_path": path, "content": "42" }))
+        call(id, "Write", &json!({ "file_path": path, "content": "42" }))
     };
     let api = FakeApi::start([
-        call("t1", "Read", json!({ "file_path": inside })),
-        call("t2", "Read", json!({ "file_path": outside })),
+        call("t1", "Read", &json!({ "file_path": inside })),
+        call("t2", "Read", &json!({ "file_path": outside })),
         write("t3", &new),
         write("t4", &stray),
-        call("t5", "StructuredOutput", json!({ "title": "Done" })),
+        call("t5", "StructuredOutput", &json!({ "title": "Done" })),
         text("Done"),
     ]);
     let test = open(&root, &api);

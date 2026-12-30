@@ -1,6 +1,6 @@
 //! The messages that wait until Claude finishes, above the field they were written in.
 
-use domain::Queue;
+use domain::{Queue, Queued};
 use gpui_kit::component::{
     Icon, Sizable,
     button::{Button, ButtonVariants},
@@ -8,7 +8,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    Context, InteractiveElement, IntoElement, ParentElement, Pixels,
+    Context, Div, InteractiveElement, IntoElement, ParentElement, Pixels,
     StatefulInteractiveElement, Styled, TestSupportExt, assets, div, px,
 };
 use ui::message;
@@ -20,8 +20,91 @@ use crate::composer::card;
 const HEIGHT: Pixels = px(140.);
 
 impl ThreadView {
+    /// A message with what can be done with it.
+    fn queued_row(
+        ix: usize,
+        queued: &Queued,
+        is_busy: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        let id = queued.id;
+        let first = queued.text.lines().next().unwrap_or_default();
+        let button = |name, icon, does: &'static str| {
+            Button::new((name, ix))
+                .xsmall()
+                .ghost()
+                .icon(Icon::new(icon))
+                .tooltip(does)
+        };
+        h_flex()
+            .gap_1()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .child(first.to_string()),
+            )
+            .when(ix > 0, |this| {
+                this.child(
+                    button(
+                        "raise-queued",
+                        assets::IconName::ArrowUp,
+                        "Send it before the one above",
+                    )
+                    .on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.change_queue(cx, |state, thread, cx| {
+                                state.raise_queued(thread, id, cx);
+                            });
+                        },
+                    )),
+                )
+            })
+            .child(
+                button(
+                    "edit-queued",
+                    assets::IconName::Pencil,
+                    "Take it back to the field and edit it",
+                )
+                .on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        this.edit_queued(id, window, cx);
+                    },
+                )),
+            )
+            .child(
+                button(
+                    "remove-queued",
+                    assets::IconName::Trash,
+                    "Remove it, it will not be sent",
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.change_queue(cx, |state, thread, cx| {
+                        state.take_queued(thread, id, cx).detach();
+                    });
+                })),
+            )
+            .child(
+                button(
+                    "send-queued",
+                    assets::IconName::SendHorizontal,
+                    if is_busy {
+                        "Send it now, which stops this answer"
+                    } else {
+                        "Send it now"
+                    },
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.change_queue(cx, |state, thread, cx| {
+                        state.send_queued(thread, id, cx);
+                    });
+                })),
+            )
+    }
+
     pub(crate) fn queue(
-        &self,
         queue: &Queue,
         is_busy: bool,
         cx: &Context<Self>,
@@ -35,87 +118,8 @@ impl ThreadView {
             None => "Queued, sent after this answer".to_string(),
         };
         let messages = queue.messages.iter().enumerate();
-        let rows = messages.map(|(ix, queued)| {
-            let id = queued.id;
-            let first = queued.text.lines().next().unwrap_or_default();
-            let button = |name, icon, does: &'static str| {
-                Button::new((name, ix))
-                    .xsmall()
-                    .ghost()
-                    .icon(Icon::new(icon))
-                    .tooltip(does)
-            };
-            h_flex()
-                .gap_1()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_sm()
-                        .child(first.to_string()),
-                )
-                .when(ix > 0, |this| {
-                    this.child(
-                        button(
-                            "raise-queued",
-                            assets::IconName::ArrowUp,
-                            "Send it before the one above",
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                this.change_queue(cx, |state, thread, cx| {
-                                    state.raise_queued(thread, id, cx);
-                                });
-                            },
-                        )),
-                    )
-                })
-                .child(
-                    button(
-                        "edit-queued",
-                        assets::IconName::Pencil,
-                        "Take it back to the field and edit it",
-                    )
-                    .on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            this.edit_queued(id, window, cx);
-                        },
-                    )),
-                )
-                .child(
-                    button(
-                        "remove-queued",
-                        assets::IconName::Trash,
-                        "Remove it, it will not be sent",
-                    )
-                    .on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.change_queue(cx, |state, thread, cx| {
-                                state.take_queued(thread, id, cx).detach();
-                            });
-                        },
-                    )),
-                )
-                .child(
-                    button(
-                        "send-queued",
-                        assets::IconName::SendHorizontal,
-                        if is_busy {
-                            "Send it now, which stops this answer"
-                        } else {
-                            "Send it now"
-                        },
-                    )
-                    .on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.change_queue(cx, |state, thread, cx| {
-                                state.send_queued(thread, id, cx);
-                            });
-                        },
-                    )),
-                )
-        });
+        let rows =
+            messages.map(|(ix, queued)| Self::queued_row(ix, queued, is_busy, cx));
         card(cx)
             .id("queue")
             .test_support()

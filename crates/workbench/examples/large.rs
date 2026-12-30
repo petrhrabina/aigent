@@ -289,7 +289,7 @@ fn diffs(bench: &mut Bench, cwd: &Path, wanted: &str) {
 
 fn main() {
     let folder = tempfile::tempdir().expect("a temporary folder");
-    paths::Directory::set_home(folder.path().join("home"))
+    paths::Directory::set_home(&folder.path().join("home"))
         .expect("nothing has asked for the home folder yet");
     fs::create_dir(folder.path().join("files")).expect("a new folder");
     let mut bench = open(folder.path());
@@ -300,8 +300,8 @@ fn main() {
             continue;
         }
         println!(
-            "{name}: {:.1} MB, {} lines",
-            text.len() as f64 / MB as f64,
+            "{name}: {} MB, {} lines",
+            text.len() / MB,
             text.lines().count()
         );
         fs::write(folder.path().join("files").join(name), &text)

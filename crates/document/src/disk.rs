@@ -51,6 +51,10 @@ pub enum NotSaved {
 type End = oneshot::Sender<std::result::Result<(), NotSaved>>;
 
 /// The file as it is known here.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the text, the rights and the reads change apart from each other"
+)]
 pub(crate) struct Disk {
     /// What the text comes from.
     origin: DocumentOrigin,
@@ -95,7 +99,7 @@ struct Save {
     ends: Vec<End>,
     /// It was sent again already, after the copy had to be mended.
     is_second: bool,
-    _task: Option<Task<()>>,
+    task: Option<Task<()>>,
 }
 
 /// What was read from the disk, with what the text has to do to be the same.
@@ -159,7 +163,7 @@ impl Disk {
     /// The save under way goes on with the end of the task.
     pub(crate) fn save_waits_for(&mut self, task: Task<()>) {
         if let Some(save) = &mut self.save {
-            save._task = Some(task);
+            save.task = Some(task);
         }
     }
 
@@ -188,6 +192,7 @@ impl Document {
         }
     }
 
+    #[must_use]
     pub fn line_ending(&self) -> LineEnding {
         self.disk.ending
     }
@@ -289,7 +294,7 @@ impl Document {
         self.disk.save = Some(Save {
             ends: std::mem::take(&mut self.disk.next_save),
             is_second: false,
-            _task: None,
+            task: None,
         });
         // What is read now can be older than what is about to be written.
         if self.disk.reading.take().is_some() {
@@ -302,7 +307,7 @@ impl Document {
         cx.defer(move |cx| {
             settle(&this, cx);
             cx.defer(move |cx| {
-                let sent = this.update(cx, |this, cx| this.format_and_save(cx));
+                let sent = this.update(cx, Document::format_and_save);
                 if let Err(error) = sent {
                     tracing::debug!(%error, "a document was closed before its save");
                 }
@@ -312,7 +317,7 @@ impl Document {
 
     pub(crate) fn send_save(&mut self, cx: &mut Context<Self>) {
         if !self.disk.differs && self.disk.against.is_none() {
-            return self.end_save(Ok(()), cx);
+            return self.end_save(&Ok(()), cx);
         }
         let copy = match &self.copy {
             Link::Open(copy) => copy,
@@ -335,7 +340,7 @@ impl Document {
             }
         });
         if let Some(save) = &mut self.disk.save {
-            save._task = Some(task);
+            save.task = Some(task);
         }
     }
 
@@ -394,7 +399,7 @@ impl Document {
                 Err(NotSaved::Failed(error))
             }
         };
-        self.end_save(end, cx);
+        self.end_save(&end, cx);
     }
 
     fn save_failed(&mut self, error: &BackendError) {
@@ -406,10 +411,10 @@ impl Document {
 
     fn end_save(
         &mut self,
-        end: std::result::Result<(), NotSaved>,
+        end: &std::result::Result<(), NotSaved>,
         cx: &mut Context<Self>,
     ) {
-        let ends = self.disk.save.take().map(|it| it.ends).unwrap_or_default();
+        let ends = self.disk.save.take().map_or_default(|it| it.ends);
         for waiting in ends {
             if waiting.send(end.clone()).is_err() {
                 tracing::trace!("nobody waits for the end of a save");
@@ -453,7 +458,7 @@ impl Document {
             self.save_failed(&error);
             // Nobody is there to read the file either.
             self.disk.read_later = false;
-            self.end_save(Err(NotSaved::Failed(error)), cx);
+            self.end_save(&Err(NotSaved::Failed(error)), cx);
         }
     }
 
@@ -685,11 +690,16 @@ pub(crate) fn edit(
         } else {
             text.len()
         };
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a text of eight million lines is not opened"
+        )]
+        let lines = |count: usize| count as f32;
         let above = edits.iter().take_while(|(range, _)| range.end <= top);
         let added = above.map(|(range, new)| {
             let removed = text.slice(range.clone());
             let removed = removed.bytes().filter(|it| *it == b'\n').count();
-            new.matches('\n').count() as f32 - removed as f32
+            lines(new.matches('\n').count()) - lines(removed)
         });
         offset.y -= height * added.sum::<f32>();
     }

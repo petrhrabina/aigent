@@ -29,6 +29,12 @@ pub struct Settings {
 impl Claude {
     /// Starts the process with the SDK, which takes some milliseconds. Claude Code itself starts
     /// with each conversation.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NotInstalled`](crate::Error::NotInstalled) without Claude Code,
+    /// [`Error::Start`](crate::Error::Start) when the program with the SDK cannot be unpacked or
+    /// started, and [`Error::Version`](crate::Error::Version) when it is of another version.
     pub async fn start(settings: Settings) -> Result<Self> {
         let (sender, prepared) = oneshot::channel();
 
@@ -52,6 +58,11 @@ impl Claude {
     ///
     /// Claude Code needs a tenth to a half of a second to start. Open the session as soon as the user
     /// opens a panel, not when they send the first message, and the wait disappears.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when Claude Code does not start with these
+    /// options. [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn open(
         &self,
         mut options: Options,

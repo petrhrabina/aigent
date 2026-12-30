@@ -3,6 +3,11 @@ use lsp_types::Position;
 
 use crate::{offset_utf8_to_utf16, offset_utf16_to_utf8};
 
+/// The protocol counts lines and characters in 32 bits.
+fn in_protocol(count: usize) -> u32 {
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
 pub trait RopeTextPosition: RopeText {
     /// Converts a UTF8 offset to a UTF16 LSP position
     /// Returns None if it is not a valid UTF16 offset
@@ -14,8 +19,8 @@ pub trait RopeTextPosition: RopeText {
             offset_utf8_to_utf16(self.char_indices_iter(line_offset..), col);
 
         Position {
-            line: line as u32,
-            character: utf16_col as u32,
+            line: in_protocol(line),
+            character: in_protocol(utf16_col),
         }
     }
 

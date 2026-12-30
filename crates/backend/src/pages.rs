@@ -373,9 +373,9 @@ impl Keeper {
             };
             let mut has_list = false;
             for library in [&pages.of_workspace, &pages.of_project] {
-                let changed = library.views_changed(&views, is_of);
-                has_list |= changed.has_list;
-                self.tell_of_pages(changed.pages);
+                let news = library.views_changed(&views, is_of);
+                has_list |= news.has_list;
+                self.tell_of_pages(news.pages);
             }
             if has_list {
                 self.events.send(&BackendEvent::PagesChanged { workspace });

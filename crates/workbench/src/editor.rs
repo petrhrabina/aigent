@@ -60,6 +60,10 @@ enum Needs {
 type Command = (&'static str, IconName, Box<dyn Action>, Needs);
 
 /// Those of the palette, by their names there.
+#[expect(
+    clippy::too_many_lines,
+    reason = "it is a table, one row for each command"
+)]
 fn all() -> [Command; 34] {
     use Needs::{Edits, File};
     [

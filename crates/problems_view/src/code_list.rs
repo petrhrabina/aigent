@@ -84,7 +84,7 @@ impl CodeList {
             state: state.clone(),
             hidden: vec![Kind::Notes],
             collapsed: HashSet::new(),
-            rows: Vec::new(),
+            shown: Vec::new(),
             selected: None,
         };
         rows.update(cx);
@@ -105,7 +105,7 @@ impl CodeList {
 
     /// Whether there are no rows, so that the page can give the place to something else.
     pub fn is_empty(&self, cx: &App) -> bool {
-        self.list.read(cx).delegate().rows.is_empty()
+        self.list.read(cx).delegate().shown.is_empty()
     }
 
     /// The button with the number of those of one kind, which shows and hides them.
@@ -209,13 +209,13 @@ struct Rows {
     hidden: Vec<Kind>,
     /// The files whose problems are hidden.
     collapsed: HashSet<String>,
-    rows: Vec<Row>,
+    shown: Vec<Row>,
     selected: Option<IndexPath>,
 }
 
 impl Rows {
     fn update(&mut self, cx: &App) {
-        self.rows.clear();
+        self.shown.clear();
         let mut number = 0;
         let files = &self.state.read(cx).code_problems.files;
         for (file_ix, file) in files.iter().enumerate() {
@@ -226,10 +226,10 @@ impl Rows {
             if shown.is_empty() {
                 continue;
             }
-            self.rows.push(Row::File(file_ix, shown.len()));
+            self.shown.push(Row::File(file_ix, shown.len()));
             if !self.collapsed.contains(&file.path) {
                 for ix in shown {
-                    self.rows.push(Row::Problem(file_ix, ix, number));
+                    self.shown.push(Row::Problem(file_ix, ix, number));
                     number += 1;
                 }
             }
@@ -303,7 +303,7 @@ impl ListDelegate for Rows {
     type Item = ListItem;
 
     fn items_count(&self, _: usize, _: &App) -> usize {
-        self.rows.len()
+        self.shown.len()
     }
 
     fn item_accessibility_label(
@@ -312,7 +312,7 @@ impl ListDelegate for Rows {
         cx: &App,
     ) -> Option<SharedString> {
         let files = &self.state.read(cx).code_problems.files;
-        Some(match *self.rows.get(ix.row)? {
+        Some(match *self.shown.get(ix.row)? {
             Row::File(file, _) => files.get(file)?.path.clone().into(),
             Row::Problem(file, item, _) => {
                 files.get(file)?.items.get(item)?.message.clone().into()
@@ -327,7 +327,7 @@ impl ListDelegate for Rows {
         cx: &mut Context<ListState<Self>>,
     ) -> Option<ListItem> {
         let files = &self.state.read(cx).code_problems.files;
-        let content = match *self.rows.get(ix.row)? {
+        let content = match *self.shown.get(ix.row)? {
             Row::File(file, count) => self.file(file, files.get(file)?, count, cx),
             Row::Problem(file, item, number) => {
                 let problem = files.get(file)?.items.get(item)?;
@@ -362,7 +362,7 @@ impl ListDelegate for Rows {
         _: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) {
-        let row = self.selected.and_then(|ix| self.rows.get(ix.row));
+        let row = self.selected.and_then(|ix| self.shown.get(ix.row));
         let Some(row) = row.copied() else { return };
         let (Row::File(file, _) | Row::Problem(file, ..)) = row;
         let state = self.state.read(cx);

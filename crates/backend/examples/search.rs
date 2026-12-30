@@ -83,7 +83,7 @@ fn search(
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let folder = tempfile::tempdir()?;
-    paths::Directory::set_home(folder.path().join("home"))?;
+    paths::Directory::set_home(&folder.path().join("home"))?;
     let backend = LocalBackend::new(Store::open(&folder.path().join("aigent.db"))?);
     let default = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let cwd = env::args().nth(1).unwrap_or_else(|| default.to_string());

@@ -255,6 +255,10 @@ impl TerminalView {
         self.scrolled += event.delta.pixel_delta(height).y / height;
         let lines = self.scrolled.trunc();
         self.scrolled -= lines;
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "it is a whole number, and one move of the wheel is not of billions of lines"
+        )]
         let lines = lines as i32;
         if lines == 0 {
             return;

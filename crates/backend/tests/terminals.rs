@@ -38,7 +38,7 @@ struct Test {
 fn start() -> Test {
     let folder = tempfile::tempdir().unwrap();
     let home = folder.path().join("home");
-    paths::Directory::set_home(home.clone()).unwrap();
+    paths::Directory::set_home(&home).unwrap();
     let cwd = folder.path().canonicalize().unwrap().join("app");
     fs::create_dir(&cwd).unwrap();
     let store = Store::open(&folder.path().join("aigent.db")).unwrap();
@@ -339,7 +339,7 @@ fn tasks_are_those_the_program_lists() {
     let test = start();
     let tasks = || test.backend.tasks(&test.cwd);
     // Without a Taskfile the program is not needed.
-    assert_eq!(tasks().unwrap(), Default::default());
+    assert_eq!(tasks().unwrap(), domain::Listing::default());
 
     fs::write(test.cwd.join("Taskfile.yml"), "version: '3'\n").unwrap();
     let without = tasks().unwrap();
@@ -364,7 +364,7 @@ echo '{"tasks":[{"name":"docs:build","desc":"Build the docs","up_to_date":false}
 #[test]
 fn without_a_shell_nothing_of_it_is_offered() {
     let folder = tempfile::tempdir().unwrap();
-    paths::Directory::set_home(folder.path().join("home")).unwrap();
+    paths::Directory::set_home(&folder.path().join("home")).unwrap();
     let store = Store::open(&folder.path().join("aigent.db")).unwrap();
     let backend = LocalBackend::new(store);
     assert!(!backend.offers(Feature::Terminals) && !backend.offers(Feature::Tasks));

@@ -69,6 +69,11 @@ impl Grammars {
 
     /// The grammar of the language, after those that are used inside of its files. One of those that
     /// cannot be used is left out. It reads the disk and can wait for the network.
+    ///
+    /// # Errors
+    ///
+    /// [`NoGrammar`] when the release does not have the language, was not downloaded, or cannot be
+    /// used.
     pub fn load(
         &self,
         language: &'static Language,

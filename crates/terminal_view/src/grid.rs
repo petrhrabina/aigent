@@ -260,7 +260,10 @@ mod tests {
         let grey = |light: f32| hsla(0., 0., light, 1.);
         Palette {
             // Each has its own, so that they can be told apart.
-            ansi: std::array::from_fn(|index| hsla(index as f32 / 16., 1., 0.5, 1.)),
+            ansi: std::array::from_fn(|index| {
+                let index = u8::try_from(index).expect("there are sixteen");
+                hsla(f32::from(index) / 16., 1., 0.5, 1.)
+            }),
             foreground: grey(0.9),
             background: grey(0.1),
             cursor: grey(1.),
@@ -347,6 +350,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::unreadable_literal, reason = "a colour is read as RRGGBB")]
     fn colours_of_all_kinds() {
         let grid = grid(
             "\x1b[92mg\x1b[38;5;196mc\x1b[38;5;244my\x1b[38;2;1;2;3mt\x1b[0;2md\x1b[0;8mhidden",
@@ -365,6 +369,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::unreadable_literal, reason = "a colour is read as RRGGBB")]
     fn a_program_can_change_a_colour() {
         let grid = grid("\x1b]4;1;rgb:12/34/56\x07\x1b[31mred");
         assert_eq!(grid.runs[0].look.color, rgb(0x123456).into());
@@ -389,6 +394,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::unreadable_literal, reason = "a colour is read as RRGGBB")]
     fn an_underline_is_only_where_it_was_printed() {
         let grid =
             grid("\x1b[4mu v\x1b[0m \x1b[4mw\x1b[0m \x1b[4:3;58;5;196mz\x1b[0;9ms");

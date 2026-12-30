@@ -456,7 +456,7 @@ mod tests {
         };
         assert_eq!(places(Crlf), [4..4, 5..5]);
         assert_eq!(places(Lf), [1..2]);
-        assert!(places(Mixed).is_empty());
+        assert_eq!(places(Mixed), [] as [std::ops::Range<usize>; 0]);
     }
 
     #[test]

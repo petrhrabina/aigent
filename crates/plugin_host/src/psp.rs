@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicI64, Ordering},
     },
     thread,
     time::Instant,
@@ -211,7 +211,7 @@ pub struct PluginServerRpcHandler {
     stop_asked: Arc<AtomicBool>,
     /// Told once the request `shutdown` is answered, or nobody is there to answer it.
     let_go: (Sender<()>, Receiver<()>),
-    id: Arc<AtomicU64>,
+    id: Arc<AtomicI64>,
     server_pending: Arc<Mutex<HashMap<Id, PendingRequest>>>,
     /// The files that a language server is for and what it can be asked for, set once it runs.
     serves: Arc<OnceLock<(Arc<Vec<DocumentFilter>>, Abilities)>>,
@@ -319,7 +319,7 @@ impl PluginServerRpcHandler {
             io_ended: Arc::new(AtomicBool::new(false)),
             stop_asked: Arc::new(AtomicBool::new(false)),
             let_go: crossbeam_channel::bounded(1),
-            id: Arc::new(AtomicU64::new(0)),
+            id: Arc::new(AtomicI64::new(0)),
             server_pending: Arc::new(Mutex::new(HashMap::new())),
             serves: Arc::new(OnceLock::new()),
         };
@@ -549,7 +549,7 @@ impl PluginServerRpcHandler {
         );
         if check {
             self.handle_rpc(PluginServerRpc::ServerRequest {
-                id: Id::Num(id as i64),
+                id: Id::Num(id),
                 asked_by,
                 method,
                 params,
@@ -558,17 +558,17 @@ impl PluginServerRpcHandler {
                 rh,
             });
         } else {
-            let id = Id::Num(id as i64);
+            let id = Id::Num(id);
             self.send_server_request(id, asked_by, &method, params, rh);
         }
     }
 
     pub(crate) fn handle_server_response(
         &self,
-        id: Id,
+        id: &Id,
         result: Result<Value, RpcError>,
     ) {
-        if let Some(pending) = { self.server_pending.lock().remove(&id) } {
+        if let Some(pending) = { self.server_pending.lock().remove(id) } {
             pending.handler.invoke(result);
         } else {
             // Whoever asked was given an error when the I/O ended, or nobody asked.
@@ -764,13 +764,13 @@ pub(crate) fn handle_plugin_server_message(
         Ok(value @ JsonRpc::Success(_)) => {
             let result = value.get_result().expect("a success has a result").clone();
             let id = value.get_id().expect("a success has an id");
-            server_rpc.handle_server_response(id, Ok(result));
+            server_rpc.handle_server_response(&id, Ok(result));
             None
         }
         Ok(value @ JsonRpc::Error(_)) => {
             let error = value.get_error().expect("an error has its error");
             server_rpc.handle_server_response(
-                value.get_id().expect("an error has an id"),
+                &value.get_id().expect("an error has an id"),
                 Err(RpcError {
                     code: error.code,
                     message: error.message.clone(),
@@ -789,7 +789,7 @@ pub(crate) fn handle_plugin_server_message(
 }
 
 /// Whether the server has the ability: it can say so by `true` or by the options of it.
-fn is_on<T>(ability: &Option<OneOf<bool, T>>) -> bool {
+fn is_on<T>(ability: Option<&OneOf<bool, T>>) -> bool {
     match ability {
         Some(OneOf::Left(is_on)) => *is_on,
         Some(OneOf::Right(_)) => true,
@@ -855,7 +855,7 @@ impl PluginHostHandler {
         pwd: Option<PathBuf>,
         volt_id: VoltID,
         volt_display_name: String,
-        document_selector: DocumentSelector,
+        document_selector: &DocumentSelector,
         core_rpc: CoreRpcHandler,
         server_rpc: PluginServerRpcHandler,
         catalog_rpc: PluginCatalogRpcHandler,
@@ -898,16 +898,16 @@ impl PluginHostHandler {
             .set_serves(self.document_selector.clone(), abilities);
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each method of the protocol"
+    )]
     pub fn method_registered(&mut self, method: &str) -> bool {
         match method {
-            Initialize::METHOD => true,
-            Initialized::METHOD => true,
-            Completion::METHOD => {
-                self.server_capabilities.completion_provider.is_some()
-            }
+            Initialize::METHOD | Initialized::METHOD => true,
             // `rust-analyzer` denies it and does it: only there an import comes from. Which items are
             // worth the question is up to who asks.
-            ResolveCompletionItem::METHOD => {
+            Completion::METHOD | ResolveCompletionItem::METHOD => {
                 self.server_capabilities.completion_provider.is_some()
             }
             DidOpenTextDocument::METHOD | DidCloseTextDocument::METHOD => {
@@ -966,7 +966,7 @@ impl PluginHostHandler {
                 }
             }
             References::METHOD => {
-                is_on(&self.server_capabilities.references_provider)
+                is_on(self.server_capabilities.references_provider.as_ref())
             }
             GotoImplementation::METHOD => {
                 match &self.server_capabilities.implementation_provider {
@@ -983,11 +983,8 @@ impl PluginHostHandler {
                 .as_ref()
                 .is_some_and(|r| match r {
                     FoldingRangeProviderCapability::Simple(support) => *support,
-                    FoldingRangeProviderCapability::FoldingProvider(_) => {
-                        // todo
-                        true
-                    }
-                    FoldingRangeProviderCapability::Options(_) => {
+                    FoldingRangeProviderCapability::FoldingProvider(_)
+                    | FoldingRangeProviderCapability::Options(_) => {
                         // todo
                         true
                     }
@@ -1000,32 +997,35 @@ impl PluginHostHandler {
                     CodeActionProviderCapability::Simple(is_capable) => *is_capable,
                     CodeActionProviderCapability::Options(_) => true,
                 }),
-            Formatting::METHOD => {
-                is_on(&self.server_capabilities.document_formatting_provider)
-            }
-            RangeFormatting::METHOD => {
-                is_on(&self.server_capabilities.document_range_formatting_provider)
-            }
+            Formatting::METHOD => is_on(
+                self.server_capabilities
+                    .document_formatting_provider
+                    .as_ref(),
+            ),
+            RangeFormatting::METHOD => is_on(
+                self.server_capabilities
+                    .document_range_formatting_provider
+                    .as_ref(),
+            ),
             SemanticTokensFullRequest::METHOD => {
                 self.server_capabilities.semantic_tokens_provider.is_some()
             }
             InlayHintRequest::METHOD => {
-                is_on(&self.server_capabilities.inlay_hint_provider)
+                is_on(self.server_capabilities.inlay_hint_provider.as_ref())
             }
             InlineCompletionRequest::METHOD => self
                 .server_capabilities
                 .inline_completion_provider
                 .is_some(),
             DocumentSymbolRequest::METHOD => {
-                is_on(&self.server_capabilities.document_symbol_provider)
+                is_on(self.server_capabilities.document_symbol_provider.as_ref())
             }
             WorkspaceSymbolRequest::METHOD => {
-                is_on(&self.server_capabilities.workspace_symbol_provider)
+                is_on(self.server_capabilities.workspace_symbol_provider.as_ref())
             }
-            PrepareRenameRequest::METHOD => {
-                is_on(&self.server_capabilities.rename_provider)
+            PrepareRenameRequest::METHOD | Rename::METHOD => {
+                is_on(self.server_capabilities.rename_provider.as_ref())
             }
-            Rename::METHOD => is_on(&self.server_capabilities.rename_provider),
             ExecuteCommand::METHOD => {
                 self.server_capabilities.execute_command_provider.is_some()
             }
@@ -1044,15 +1044,14 @@ impl PluginHostHandler {
                 .as_ref()
                 .and_then(|x| x.resolve_provider)
                 .unwrap_or(false),
-            CallHierarchyPrepare::METHOD => {
+            CallHierarchyPrepare::METHOD | CallHierarchyIncomingCalls::METHOD => {
                 self.server_capabilities.call_hierarchy_provider.is_some()
             }
-            CallHierarchyIncomingCalls::METHOD => {
-                self.server_capabilities.call_hierarchy_provider.is_some()
-            }
-            DocumentHighlightRequest::METHOD => {
-                is_on(&self.server_capabilities.document_highlight_provider)
-            }
+            DocumentHighlightRequest::METHOD => is_on(
+                self.server_capabilities
+                    .document_highlight_provider
+                    .as_ref(),
+            ),
             _ => false,
         }
     }
@@ -1148,17 +1147,16 @@ impl PluginHostHandler {
     pub fn handle_request(
         &mut self,
         id: Id,
-        method: String,
+        method: &str,
         params: Params,
-        resp: ResponseSender,
+        resp: &ResponseSender,
     ) {
         if method == ApplyWorkspaceEdit::METHOD {
             // `resp` goes away without an answer: that one comes from the user's window, and the
             // thread that reads what the server says must not wait for it.
-            return self.apply_edit(id, params, &resp);
+            return self.apply_edit(id, params, resp);
         }
-        if let Err(err) = self.process_request(method.clone(), params, resp.clone())
-        {
+        if let Err(err) = self.process_request(method, params, resp.clone()) {
             if err.to_string() == REQUEST_NOT_SUPPORTED {
                 // Servers ask for what a client may refuse: the error answers them.
                 tracing::debug!(
@@ -1195,11 +1193,11 @@ impl PluginHostHandler {
 
     pub(crate) fn process_request(
         &mut self,
-        method: String,
+        method: &str,
         params: Params,
         resp: ResponseSender,
     ) -> Result<()> {
-        match method.as_str() {
+        match method {
             WorkDoneProgressCreate::METHOD => {
                 resp.send_null();
             }
@@ -1307,13 +1305,18 @@ impl PluginHostHandler {
         Ok(())
     }
 
+    /// Does what the plugin or the server says by the notification.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the parameters are not those of the method.
     pub fn handle_notification(
         &mut self,
-        method: String,
+        method: &str,
         params: Params,
         from: String,
     ) -> Result<()> {
-        match method.as_str() {
+        match method {
             // TODO: remove this after the next release and once we convert all the existing plugins to use the request.
             StartLspServer::METHOD => {
                 self.core_rpc.log(
@@ -1405,7 +1408,7 @@ impl PluginHostHandler {
         language_id: String,
         path: PathBuf,
         text_document: TextDocumentIdentifier,
-        text: Rope,
+        text: &Rope,
     ) {
         let (should_send, include_text) =
             self.check_save_capability(language_id.as_str(), &path);
@@ -1466,14 +1469,14 @@ impl PluginHostHandler {
 
     pub fn format_semantic_tokens(
         &self,
-        tokens: SemanticTokens,
-        text: Rope,
+        tokens: &SemanticTokens,
+        text: &Rope,
         f: Box<dyn RpcCallback<Vec<LineStyle>, RpcError>>,
     ) {
         let result = format_semantic_styles(
-            &text,
+            text,
             self.server_capabilities.semantic_tokens_provider.as_ref(),
-            &tokens,
+            tokens,
         )
         .ok_or_else(|| RpcError {
             code: 0,
@@ -1508,17 +1511,17 @@ impl PluginHostHandler {
         thread::spawn(move || {
             if let Err(err) = LspClient::start(
                 catalog_rpc,
-                params.document_selector,
+                &params.document_selector,
                 workspace,
                 volt_id,
                 volt_display_name,
                 Some(spawner.plugin_id),
                 Some(plugin_id),
                 pwd,
-                params.server_uri,
-                params.server_args,
+                &params.server_uri,
+                &params.server_args,
                 params.options,
-                spawner_ended,
+                &spawner_ended,
             ) {
                 // One that was given up with its plugin has not failed.
                 if spawner.stop_was_asked() {
@@ -1807,7 +1810,7 @@ mod tests {
             None,
             volt(),
             "Volt".to_string(),
-            vec![lsp_types::DocumentFilter {
+            &vec![lsp_types::DocumentFilter {
                 language: None,
                 scheme: None,
                 pattern: Some("**/*.txt".to_string()),

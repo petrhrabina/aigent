@@ -236,10 +236,9 @@ impl Brick for Agent {
         let (answer, end) = ask(asked, limit, work)?;
         let output = end.as_ref().and_then(|it| it.structured_output.clone());
         match (answer, output) {
-            (Ok(output), _) => Ok(output),
             // It does not fit the schema. That is told by the check that every step has, and the
             // output is kept, as it was paid for.
-            (Err(_), Some(output)) => Ok(output),
+            (Ok(output), _) | (Err(_), Some(output)) => Ok(output),
             (Err(error), None) => Err(reason(&error, end.as_ref(), &settings)),
         }
     }
@@ -329,24 +328,20 @@ fn ask(
                 return Ok((answer, end.lock().take()));
             }
             is_late |= news.is_err() && halt.is_some();
-            match halt.take() {
-                Some(halt) => {
-                    if halt.send(()).is_err() {
-                        tracing::debug!("a step has just ended by itself");
-                    }
-                    until = Instant::now() + GRACE;
+            if let Some(halt) = halt.take() {
+                if halt.send(()).is_err() {
+                    tracing::debug!("a step has just ended by itself");
                 }
-                None => {
-                    // It does not listen. The price stays unknown, but nothing more is paid for.
-                    abort.abort();
-                    tracing::warn!("Claude did not stop and was ended");
-                    return Err(if is_late {
-                        late(limit)
-                    } else {
-                        "It was stopped, and Claude did not say what it cost"
-                            .to_string()
-                    });
-                }
+                until = Instant::now() + GRACE;
+            } else {
+                // It does not listen. The price stays unknown, but nothing more is paid for.
+                abort.abort();
+                tracing::warn!("Claude did not stop and was ended");
+                return Err(if is_late {
+                    late(limit)
+                } else {
+                    "It was stopped, and Claude did not say what it cost".to_string()
+                });
             }
         }
     })

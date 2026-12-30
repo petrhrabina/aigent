@@ -144,7 +144,7 @@ unsafe_code = "deny"
 
 [workspace.lints.clippy]
 # All of the stricter group. An exception is `#[expect(…, reason = "…")]` at the place, never here.
-pedantic = { level = "warn", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
 
 # A list of one range is often what is meant: ranges of a text come in lists.
 single_range_in_vec_init = "allow"

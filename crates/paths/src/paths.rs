@@ -38,32 +38,55 @@ pub struct Directory {}
 impl Directory {
     /// Makes `dir` the home folder of this process, whatever `AIGENT_HOME` says. An error once
     /// the home folder is in use.
-    pub fn set_home(dir: PathBuf) -> io::Result<()> {
-        HOME.set(absolute(&dir)?).map_err(|_| {
+    ///
+    /// # Errors
+    ///
+    /// Fails when the home folder is in use already, or when the full path of `dir` is not known.
+    pub fn set_home(dir: &Path) -> io::Result<()> {
+        HOME.set(absolute(dir)?).map_err(|_| {
             io::Error::new(
                 io::ErrorKind::AlreadyExists,
-                format!("the home folder cannot become {dir:?}, it is in use"),
+                format!(
+                    "the home folder cannot become \"{}\", it is in use",
+                    dir.display()
+                ),
             )
         })
     }
 
     /// The person's settings, a file that may not be there. Its folder is.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the home folder is not known or cannot be made.
     pub fn settings_path() -> io::Result<PathBuf> {
         Ok(made(home()?)?.join("settings.toml"))
     }
 
     /// The keys of the person, a file that may not be there. Its folder is.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the home folder is not known or cannot be made.
     pub fn keymap_path() -> io::Result<PathBuf> {
         Ok(made(home()?)?.join("keymap.toml"))
     }
 
     /// The database, a file that may not be there. Its folder is.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the home folder is not known or cannot be made.
     pub fn database_path() -> io::Result<PathBuf> {
         Ok(made(home()?)?.join("aigent.db"))
     }
 
     /// The templates of pages of a workspace, `*.mdx`, also in folders of their own. Those of a project
     /// are in its folder [`PROJECT_PAGES`](Self::PROJECT_PAGES).
+    ///
+    /// # Errors
+    ///
+    /// Fails when the home folder is not known or the folder cannot be made.
     pub fn pages_directory() -> io::Result<PathBuf> {
         let pages = home()?.join("pages");
         made(pages.join(Self::PROJECT_PAGES))?;
@@ -74,42 +97,75 @@ impl Directory {
     pub const PROJECT_PAGES: &str = "projects";
 
     /// The runs of workflows, a folder for each with what its steps said.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the home folder is not known or the folder cannot be made.
     pub fn runs_directory() -> io::Result<PathBuf> {
         made(home()?.join("runs"))
     }
 
     /// The schemas of the kinds of records, `<kind>.json`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the home folder is not known or the folder cannot be made.
     pub fn schema_directory() -> io::Result<PathBuf> {
         made(home()?.join("schema"))
     }
 
     /// The log of each run, `run-<time>.jsonl`, and `problems.jsonl` of all runs.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the home folder is not known or the folder cannot be made.
     pub fn logs_directory() -> io::Result<PathBuf> {
         made(home()?.join("logs"))
     }
 
     /// The programs that Aigent carries inside and unpacks, `<name>/<version>/<name>`. All tests
     /// share one folder: a program has tens of megabytes and is the same for each.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the home folder is not known or the folder cannot be made.
     pub fn bin_directory() -> io::Result<PathBuf> {
         made(bin()?)
     }
 
     /// Each plugin has a folder there, with its `volt.toml` and its program.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the home folder is not known or the folder cannot be made.
     pub fn plugins_directory() -> io::Result<PathBuf> {
         made(home()?.join("plugins"))
     }
 
+    /// The grammars that were downloaded.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the home folder is not known or the folder cannot be made.
     pub fn grammars_directory() -> io::Result<PathBuf> {
         made(home()?.join("grammars"))
     }
 
     /// The themes of the person, `*.json` in the format of gpui-kit.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the home folder is not known or the folder cannot be made.
     pub fn themes_directory() -> io::Result<PathBuf> {
         made(home()?.join("themes"))
     }
 
     /// Where a test finds what was thrown away. `None` is the trash of the system, which no test may
     /// fill.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the folder of the test cannot be made.
     pub fn trash_directory() -> io::Result<Option<PathBuf>> {
         test_trash()
     }
@@ -153,6 +209,10 @@ fn user_home() -> Option<PathBuf> {
 }
 
 #[cfg(any(test, not(feature = "test-support")))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "it has the type of the one for tests below"
+)]
 fn test_trash() -> io::Result<Option<PathBuf>> {
     Ok(None)
 }
@@ -180,7 +240,10 @@ fn absolute(dir: &Path) -> io::Result<PathBuf> {
     std::path::absolute(dir).map_err(|err| {
         io::Error::new(
             err.kind(),
-            format!("the full path of the home folder {dir:?} is not known: {err}"),
+            format!(
+                "the full path of the home folder \"{}\" is not known: {err}",
+                dir.display()
+            ),
         )
     })
 }
@@ -190,7 +253,7 @@ fn made(dir: PathBuf) -> io::Result<PathBuf> {
         Ok(()) => Ok(dir),
         Err(err) => Err(io::Error::new(
             err.kind(),
-            format!("the folder {dir:?} could not be made: {err}"),
+            format!("the folder \"{}\" could not be made: {err}", dir.display()),
         )),
     }
 }
@@ -264,7 +327,7 @@ mod tests {
             return;
         }
         assert_all_is_in(&env::home_dir().unwrap().join(".aigent"));
-        let late = Directory::set_home(PathBuf::from("/late")).unwrap_err();
+        let late = Directory::set_home(&PathBuf::from("/late")).unwrap_err();
         assert_eq!(late.kind(), io::ErrorKind::AlreadyExists);
     }
 
@@ -307,7 +370,7 @@ mod tests {
             return;
         }
         let home = env::home_dir().unwrap().join("set");
-        Directory::set_home(home.clone()).unwrap();
+        Directory::set_home(&home).unwrap();
         assert_all_is_in(&home);
     }
 

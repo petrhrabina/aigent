@@ -68,7 +68,8 @@ impl Transcript {
     }
 
     pub(crate) fn scroll_to_end(&mut self, cx: &mut Context<Self>) {
-        self.scroller.update(cx, |it, cx| it.scroll_to_end(cx));
+        self.scroller
+            .update(cx, MessageScrollerState::scroll_to_end);
     }
 
     /// What the user has opened stays where it is and grows down, also at the end.
@@ -172,7 +173,7 @@ impl Transcript {
                 turn,
                 count,
                 is_open,
-            }) => self.steps(turn.clone(), *count, *is_open, cx),
+            }) => Self::steps(turn.clone(), *count, *is_open, cx),
             Some(Row::Working) => div()
                 .px_3()
                 .child(
@@ -197,7 +198,7 @@ impl Transcript {
         let this = cx.weak_entity();
         let on_toggle: OnToggle = Rc::new(move |cx| {
             if let Some(this) = this.upgrade() {
-                this.update(cx, |this, cx| this.stay(cx));
+                this.update(cx, Self::stay);
             }
         });
         let view = cx.new(|_| {
@@ -217,7 +218,6 @@ impl Transcript {
     }
 
     fn steps(
-        &self,
         turn: ItemId,
         count: usize,
         is_open: bool,

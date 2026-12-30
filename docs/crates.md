@@ -64,8 +64,8 @@ while its tab is hidden or another workspace is shown, as `app_state` holds it a
 `claude_agent` is two halves: the crate, and the program in TypeScript in the folder `claude_agent/`
 of the root, which the crate carries inside. The version is in its `package.json`. The crate reads it
 when it is built, refuses a program that is not of the sources, and one that says another version when
-it starts. Its lints are stricter (`missing_docs`, `clippy::pedantic`, a warning fails
-`task claude_agent:checks:clippy`), and some of its dependencies are newer than those of the workspace
+it starts. Each public item has its documentation (`missing_docs`) and no code is `unsafe`, which
+its `lib.rs` says. Some of its dependencies are newer than those of the workspace
 (`thiserror` 2, `zstd` 0.14). It builds only on macOS with Apple silicon, so the whole workspace does
 too. How it works inside: [claude_agent/README.md](../claude_agent/README.md).
 
@@ -77,7 +77,7 @@ examples use its whole API, and they count as readers.
 - A crate depends only on crates of its own layer or of a lower one. The rule `layers` of
   `cargo xtask lint` checks it by the table `LAYERS` in `xtask/src/layers.rs`, in which every crate
   of the workspace is.
-- GPUI comes only through gpui-kit, as `gpui_kit::*`. Another crate over GPUI would bring a version of
+- GPUI comes only through `gpui_kit`, and its names are imported one by one. Another crate over GPUI would bring a version of
   it with types of its own; `task checks:lint:licenses` fails on a second version of `gpui`, and of
   `tracing-core`, whose logs would be lost.
 - A lower crate that needs something from a higher one takes it as a value, a function or a trait.

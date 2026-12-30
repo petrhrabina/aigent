@@ -9,12 +9,15 @@ use std::{
 use anyhow::{Context, Result, anyhow};
 use git2::{
     Delta, DiffFindOptions, DiffOptions, Oid, Repository, RepositoryOpenFlags,
-    RepositoryState,
+    RepositoryState, Tree,
 };
 use lsp_types::Url;
 use rpc::source_control::{
     ChangeState, DiffInfo, FileDiff, LineCounts, Operation, Staged,
 };
+
+/// How many pairs of files are compared at most, to find the renamed ones.
+const COMPARED_AT_MOST: usize = 200 * 200;
 
 /// The folder of `repo` itself and the one with its branches, which a worktree has elsewhere.
 pub(crate) fn git_folders(repo: &Repository) -> (PathBuf, PathBuf) {
@@ -213,21 +216,14 @@ pub(crate) fn git_or_log<T, E: Into<anyhow::Error>>(
     }
 }
 
-pub(crate) fn git_diff_new(workspace_path: &Path) -> Option<DiffInfo> {
+/// The branch, or the first signs of the commit when HEAD is on none.
+fn name_of_head(
+    repo: &Repository,
+    workspace_path: &Path,
+    is_detached: bool,
+) -> Option<String> {
     let log = |what: &str| format!("{what}, its changes are not shown");
-    let files = git_or_log(
-        "open the repository",
-        workspace_path,
-        WorkspaceRepository::of(workspace_path),
-    )?;
-    let repo = &files.repo;
-    let is_detached = git_or_log(
-        "look whether HEAD is on a branch",
-        workspace_path,
-        repo.head_detached(),
-    )
-    .unwrap_or_default();
-    let name = match repo.head() {
+    Some(match repo.head() {
         // The name of a HEAD without a branch would be only `HEAD`.
         Ok(head) if is_detached => head.target().map_or_else(String::new, |id| {
             id.to_string().chars().take(SHORT_ID).collect()
@@ -243,8 +239,11 @@ pub(crate) fn git_diff_new(workspace_path: &Path) -> Option<DiffInfo> {
             tracing::debug!("git in {workspace_path:?} has no branch: {err:#}");
             "(No branch)".to_owned()
         }
-    };
+    })
+}
 
+fn branches_of(repo: &Repository, workspace_path: &Path) -> Option<Vec<String>> {
+    let log = |what: &str| format!("{what}, its changes are not shown");
     let mut branches = Vec::new();
     for branch in git_or_log(
         &log("list the branches"),
@@ -263,7 +262,10 @@ pub(crate) fn git_diff_new(workspace_path: &Path) -> Option<DiffInfo> {
         };
         branches.push(name.to_string());
     }
+    Some(branches)
+}
 
+fn tags_of(repo: &Repository, workspace_path: &Path) -> Vec<String> {
     let mut tags = Vec::new();
     if let Some(git_tags) =
         git_or_log("list the tags", workspace_path, repo.tag_names(None))
@@ -277,7 +279,31 @@ pub(crate) fn git_diff_new(workspace_path: &Path) -> Option<DiffInfo> {
             tags.push(tag.to_owned());
         }
     }
+    tags
+}
 
+/// A change as git has it, with the id of the text that it is told from.
+type Change = (Delta, Oid, PathBuf);
+
+/// What git says of the files, before the renamed ones are known.
+struct Deltas {
+    /// First those of the files against the index, then those of the index against the last commit.
+    all: Vec<Change>,
+    /// How many of them are of the files.
+    unstaged: usize,
+    /// The new and the deleted ones in the index, by git's names.
+    added: Vec<(usize, PathBuf)>,
+    deleted: Vec<(usize, PathBuf)>,
+    conflicted: Vec<PathBuf>,
+}
+
+fn deltas_of(
+    files: &WorkspaceRepository,
+    head: Option<&Tree>,
+    workspace_path: &Path,
+) -> Option<Deltas> {
+    let repo = &files.repo;
+    let log = |what: &str| format!("{what}, its changes are not shown");
     let mut deltas = Vec::new();
     let mut diff_options = DiffOptions::new();
     let diff = repo.diff_index_to_workdir(
@@ -298,23 +324,17 @@ pub(crate) fn git_diff_new(workspace_path: &Path) -> Option<DiffInfo> {
         if delta.status() == Delta::Conflicted {
             let path = delta.new_file().path().or(delta.old_file().path());
             conflicted.extend(path.map(|path| files.path_of(path)));
-        } else if let Some(delta) = git_delta_format(&files, &delta) {
+        } else if let Some(delta) = git_delta_format(files, &delta) {
             deltas.push(delta);
         }
     }
     let unstaged = deltas.len();
 
-    let head = git_or_log(
-        "read the tree of HEAD",
-        workspace_path,
-        repo.head().and_then(|head| head.peel_to_tree()),
-    );
-    // The new and the deleted ones in it, by git's names.
     let (mut added, mut deleted) = (Vec::new(), Vec::new());
     if let Some(staged_diff) = git_or_log(
         "compare the index with HEAD, what is staged is not shown",
         workspace_path,
-        repo.diff_tree_to_index(head.as_ref(), None, None),
+        repo.diff_tree_to_index(head, None, None),
     ) {
         for delta in staged_diff.deltas() {
             let of_its_kind = match delta.status() {
@@ -326,10 +346,27 @@ pub(crate) fn git_diff_new(workspace_path: &Path) -> Option<DiffInfo> {
             {
                 paths.push((deltas.len(), path.to_path_buf()));
             }
-            deltas.extend(git_delta_format(&files, &delta));
+            deltas.extend(git_delta_format(files, &delta));
         }
     }
+    Some(Deltas {
+        all: deltas,
+        unstaged,
+        added,
+        deleted,
+        conflicted,
+    })
+}
 
+/// The files that were renamed, each with whether it is edited too, and the deltas that they are made of.
+fn renames_of(
+    known: &Deltas,
+    repo: &Repository,
+    head: Option<&Tree>,
+    workspace_path: &Path,
+) -> (Vec<Rename>, HashSet<usize>) {
+    let (deltas, unstaged) = (&known.all, known.unstaged);
+    let (mut added, mut deleted) = (known.added.clone(), known.deleted.clone());
     // One that is staged and gone from the disk since was not renamed to anything.
     let gone: HashSet<PathBuf> = deltas[..unstaged]
         .iter()
@@ -368,7 +405,6 @@ pub(crate) fn git_diff_new(workspace_path: &Path) -> Option<DiffInfo> {
     added.retain(|(i, _)| !renamed_deltas.contains(i));
     deleted.retain(|(i, _)| !renamed_deltas.contains(i));
     // Each is compared with each, and this runs after every save.
-    const COMPARED_AT_MOST: usize = 200 * 200;
     if !added.is_empty()
         && !deleted.is_empty()
         && added.len() * deleted.len() <= COMPARED_AT_MOST
@@ -378,7 +414,7 @@ pub(crate) fn git_diff_new(workspace_path: &Path) -> Option<DiffInfo> {
         let pairs = git_or_log(
             "find the renamed files, they are shown as added and deleted",
             workspace_path,
-            similar_files(repo, head.as_ref(), paths()),
+            similar_files(repo, head, paths()),
         )
         .unwrap_or_default();
         let index_of = |all: &[(usize, PathBuf)], path: &Path| {
@@ -393,7 +429,24 @@ pub(crate) fn git_diff_new(workspace_path: &Path) -> Option<DiffInfo> {
             }
         }
     }
+    (renames, renamed_deltas)
+}
 
+/// The old and the new path, and whether the text is another one too.
+type Rename = ((PathBuf, PathBuf), bool);
+
+/// One change for each file, in the order of their paths.
+fn file_diffs_of(
+    known: Deltas,
+    renames: Vec<Rename>,
+    mut renamed_deltas: HashSet<usize>,
+) -> Vec<FileDiff> {
+    let Deltas {
+        all: deltas,
+        unstaged,
+        conflicted,
+        ..
+    } = known;
     let mut file_diffs = Vec::new();
     for ((old, new), mut edited) in renames {
         for (i, delta) in deltas.iter().enumerate() {
@@ -422,6 +475,66 @@ pub(crate) fn git_diff_new(workspace_path: &Path) -> Option<DiffInfo> {
     file_diffs.retain(|diff| !conflicted.contains(diff.path()));
     file_diffs.extend(conflicted.into_iter().map(FileDiff::Conflicted));
     file_diffs.sort_by_key(|diff| diff.path().clone());
+    file_diffs
+}
+
+/// What of each change is staged, and how many lines it has.
+fn states_of(
+    file_diffs: &[FileDiff],
+    [of_folder, of_index]: [&HashSet<PathBuf>; 2],
+    counts: &HashMap<PathBuf, LineCounts>,
+) -> Vec<ChangeState> {
+    let states = file_diffs.iter().map(|diff| {
+        let is_in = |paths: &HashSet<PathBuf>| {
+            let old = match diff {
+                FileDiff::Renamed { old, .. } => paths.contains(old),
+                _ => false,
+            };
+            old || paths.contains(diff.path())
+        };
+        ChangeState {
+            staged: match (is_in(of_index), is_in(of_folder)) {
+                (true, false) => Staged::Yes,
+                (true, true) => Staged::Partly,
+                (false, _) => Staged::No,
+            },
+            lines: counts.get(diff.path()).copied(),
+        }
+    });
+    states.collect()
+}
+
+pub(crate) fn git_diff_new(workspace_path: &Path) -> Option<DiffInfo> {
+    let files = git_or_log(
+        "open the repository",
+        workspace_path,
+        WorkspaceRepository::of(workspace_path),
+    )?;
+    let repo = &files.repo;
+    let is_detached = git_or_log(
+        "look whether HEAD is on a branch",
+        workspace_path,
+        repo.head_detached(),
+    )
+    .unwrap_or_default();
+    let name = name_of_head(repo, workspace_path, is_detached)?;
+    let branches = branches_of(repo, workspace_path)?;
+    let tags = tags_of(repo, workspace_path);
+
+    let head = git_or_log(
+        "read the tree of HEAD",
+        workspace_path,
+        repo.head().and_then(|head| head.peel_to_tree()),
+    );
+    let deltas = deltas_of(&files, head.as_ref(), workspace_path)?;
+    let paths = |deltas: &[Change]| -> HashSet<PathBuf> {
+        deltas.iter().map(|(_, _, path)| path.clone()).collect()
+    };
+    let (of_folder, of_index) = deltas.all.split_at(deltas.unstaged);
+    let (of_folder, of_index) = (paths(of_folder), paths(of_index));
+    let (renames, renamed_deltas) =
+        renames_of(&deltas, repo, head.as_ref(), workspace_path);
+    let file_diffs = file_diffs_of(deltas, renames, renamed_deltas);
 
     let counts = if file_diffs.is_empty() || file_diffs.len() > COUNTED_FILES {
         HashMap::new()
@@ -437,29 +550,7 @@ pub(crate) fn git_diff_new(workspace_path: &Path) -> Option<DiffInfo> {
         )
         .unwrap_or_default()
     };
-    let (of_folder, of_index) = deltas.split_at(unstaged);
-    let paths = |deltas: &[(Delta, Oid, PathBuf)]| -> HashSet<PathBuf> {
-        deltas.iter().map(|(_, _, path)| path.clone()).collect()
-    };
-    let (of_folder, of_index) = (paths(of_folder), paths(of_index));
-    let states = file_diffs.iter().map(|diff| {
-        let is_in = |paths: &HashSet<PathBuf>| {
-            let old = match diff {
-                FileDiff::Renamed { old, .. } => paths.contains(old),
-                _ => false,
-            };
-            old || paths.contains(diff.path())
-        };
-        ChangeState {
-            staged: match (is_in(&of_index), is_in(&of_folder)) {
-                (true, false) => Staged::Yes,
-                (true, true) => Staged::Partly,
-                (false, _) => Staged::No,
-            },
-            lines: counts.get(diff.path()).copied(),
-        }
-    });
-    let states = states.collect();
+    let states = states_of(&file_diffs, [&of_folder, &of_index], &counts);
     let lines = counts
         .values()
         .fold(LineCounts::default(), |all, one| LineCounts {
@@ -558,12 +649,12 @@ fn changed_lines(
             continue;
         };
         let delta = patch.delta();
-        let path = delta.new_file().path().or(delta.old_file().path());
-        let Some(path) = path.filter(|_| !delta.flags().is_binary()) else {
+        let file = delta.new_file().path().or(delta.old_file().path());
+        let Some(file) = file.filter(|_| !delta.flags().is_binary()) else {
             continue;
         };
         let (_, added, removed) = patch.line_stats()?;
-        counts.insert(files.path_of(path), LineCounts { added, removed });
+        counts.insert(files.path_of(file), LineCounts { added, removed });
     }
     Ok(counts)
 }

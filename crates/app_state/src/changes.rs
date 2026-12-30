@@ -323,7 +323,7 @@ impl AppState {
     fn committed(&mut self, cwd: &Path, ended: &Result<()>, cx: &mut Context<Self>) {
         self.data.committing = false;
         match ended {
-            Ok(()) => self.show(
+            Ok(()) => Self::show(
                 NoticeLevel::Success,
                 "Committed",
                 "The staged changes are in a new commit.".into(),
@@ -397,8 +397,8 @@ impl AppState {
             "throw_away",
             format!("{} {}", cwd.display(), named(&paths)),
             move |backend| backend.throw_away(&cwd, &paths),
-            |this, (), cx| {
-                this.show(
+            |_, (), cx| {
+                Self::show(
                     NoticeLevel::Success,
                     "Thrown away",
                     "What the files were is in the Trash.".into(),

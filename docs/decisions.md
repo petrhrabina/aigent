@@ -454,3 +454,7 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
 - **Program, který neodpovídá zdrojům, je chyba překladu, ne varování.** Úloha zapíše součty zdrojů přes `shasum` a `build.rs` je porovná. Čas souboru nestačí: `git checkout` ho mění i bez změny obsahu. Bun se dál pouští jen z Tasku.
 - **Rozbalený program nese čas svého sestavení**, podle něj se pozná jiné sestavení stejné verze. Zamítnuto: soubor s otiskem vedle, dva Aigenti naráz by ho mohli nechat u cizího programu.
 - **Testy sdílí jednu složku s rozbaleným programem** (`paths` s funkcí `test-support`). Má 75 MB a pro všechny je stejný.
+- **Celá skupina `clippy::pedantic` je chyba, bez plošných výjimek** (rozhodl uživatel 30. 12. 2026). Výjimka je jen `#[expect(clippy::…, reason = "…")]` na místě. Jsou to hlavně: převod čísla, u kterého důvod říká jeho mez, funkce, která je jen tabulka nebo rozcestník s jednou větví na zprávu, struktura s nezávislými přepínači a zápis, který se čte po dvojicích nebo šesticích číslic (barva, práva souboru v gitu).
+- **Každá veřejná funkce s `Result` říká v oddílu `# Errors`, kdy selže.** Druh chyby jmenuje odkazem (`ErrorKind::NotFound`), ostatní větou. Metody traitu `Backend` ho mají u traitu, ne u implementace.
+- **Nikde není `use …::*`** kromě `super::*` v testech a `prelude::*`. Soubor tak říká, co z kitu používá, a nové jméno v kitu ho nemůže změnit.
+- **`claude_agent` má společná pravidla.** Vlastní tabulka zmizela, protože přísnější je teď celý workspace. Navíc má v kořeni jen `forbid(unsafe_code)` a `deny(missing_docs)`.

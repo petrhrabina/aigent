@@ -72,6 +72,10 @@ pub struct Dispatcher {
 }
 
 impl ProxyHandler for Dispatcher {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each message, and all it does is to pass it on"
+    )]
     fn handle_notification(&mut self, rpc: ProxyNotification) {
         use ProxyNotification::{
             CloseBuffer, DapContinue, DapDisconnect, DapPause, DapProcessId,
@@ -387,11 +391,15 @@ impl ProxyHandler for Dispatcher {
             }
             LspCancel { id } => self.catalog_rpc.cancel(id),
             EditApplied { id, failure } => {
-                self.catalog_rpc.edit_applied(id, failure);
+                self.catalog_rpc.edit_applied(id, failure.as_deref());
             }
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each message, and all it does is to pass it on"
+    )]
     fn handle_request(&mut self, id: RequestId, rpc: ProxyRequest) {
         use ProxyRequest::{
             CallHierarchyIncoming, CheckSave, CodeActionResolve, CompletionResolve,
@@ -586,8 +594,8 @@ impl ProxyHandler for Dispatcher {
                 let path = path.map(|path| plain(&path));
                 let open = self.open_texts();
                 self.ask_git(id, move |workspace, known| {
-                    let patch = patch(workspace, known, path.as_deref(), &open)?;
-                    Ok(ProxyResponse::GitPatchResponse { patch })
+                    patch(workspace, known, path.as_deref(), &open)
+                        .map(|patch| ProxyResponse::GitPatchResponse { patch })
                 });
             }
             GitLineChanges { path } => {
@@ -902,7 +910,7 @@ impl ProxyHandler for Dispatcher {
                             // One without a full path was told to no server when it was opened.
                             uri: Url::from_file_path(path).ok()?,
                             language_id: buffer.language_id.to_string(),
-                            version: buffer.rev as i32,
+                            version: buffer::version(buffer.rev),
                             text: buffer.get_document(),
                         })
                     })
@@ -960,7 +968,8 @@ impl ProxyHandler for Dispatcher {
                         .map_err(|e| RpcError {
                             code: 0,
                             message: format!(
-                                "Error reading directory {path:?}: {e}"
+                                "Error reading directory \"{}\": {e}",
+                                path.display()
                             ),
                         });
                     proxy_rpc.handle_response(id, result);
@@ -1206,7 +1215,7 @@ impl Dispatcher {
             awaited_in: HashMap::new(),
             terminals: HashMap::new(),
             file_watcher,
-            last_diff: Default::default(),
+            last_diff: Arc::default(),
             git_changes: None,
             searches: Searches::default(),
             window_id: 1,
@@ -1274,10 +1283,10 @@ impl Dispatcher {
             sender
         });
         let sent = changes.send(Box::new(move || {
-            let changed = change(&workspace);
+            let done = change(&workspace);
             report_git_changes(&workspace, &core_rpc, &last_diff);
             core_rpc.patches_changed();
-            let answer = changed.map(|()| ProxyResponse::Success {});
+            let answer = done.map(|()| ProxyResponse::Success {});
             proxy_rpc.handle_response(id, answer.map_err(|error| git_error(&error)));
         }));
         if sent.is_err() {
@@ -1348,7 +1357,7 @@ impl Dispatcher {
         self.catalog_rpc.did_open_document(
             &buffer.path,
             buffer.language_id.to_string(),
-            buffer.rev as i32,
+            buffer::version(buffer.rev),
             buffer.rope.to_string(),
         );
     }
@@ -1526,7 +1535,7 @@ impl FileWatchNotifier {
                 proxy_rpc.notification(ProxyNotification::OpenFileChanged { path });
             }),
             workspace_fs_change_handler: Arc::new(Mutex::new(None)),
-            copies_that_stay: Default::default(),
+            copies_that_stay: Arc::default(),
             last_diff,
         }
     }
@@ -1842,10 +1851,11 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "it is a table of cases and one loop over them"
+    )]
     fn a_request_of_a_file_that_is_not_open_leaves_the_proxy_running() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("not/there.txt");
-        let position = Position::new(3, 3);
         use ProxyRequest::{
             ExecuteCommand, GetAbilities, GetCodeActions, GetCodeLens,
             GetCompletions, GetDefinition, GetDocumentFormatting,
@@ -1856,6 +1866,10 @@ mod tests {
             GitThrowAway, GotoImplementation, LspFoldingRange, PrepareRename,
             ReadDir, Rename, Save, ShowCallHierarchy,
         };
+
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("not/there.txt");
+        let position = Position::new(3, 3);
         let p = || path.clone();
         let requests = vec![
             GetHover {
@@ -2094,7 +2108,7 @@ mod tests {
                 Some(folder.path().to_path_buf()),
                 core_rpc.clone(),
                 ProxyRpcHandler::new(),
-                Default::default(),
+                Arc::default(),
             );
             for event in events {
                 notifier.handle_workspace_fs_event(event.add_path(copy.clone()));
@@ -2158,12 +2172,13 @@ mod tests {
 
     #[test]
     fn a_notification_of_a_file_that_is_not_open_leaves_the_proxy_running() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("not/there.txt");
         use ProxyNotification::{
             CloseBuffer, EditApplied, LspCancel, OpenFileChanged, OpenPaths,
             SetText, Update,
         };
+
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("not/there.txt");
         for notification in [
             OpenFileChanged { path: path.clone() },
             OpenPaths {
@@ -2287,7 +2302,7 @@ mod tests {
                     Some(folder.clone()),
                     CoreRpcHandler::new(),
                     ProxyRpcHandler::new(),
-                    Default::default(),
+                    Arc::default(),
                 );
                 let kind = notify::EventKind::Modify(notify::event::ModifyKind::Any);
                 let mut event = notify::Event::new(kind);
@@ -2396,7 +2411,7 @@ mod tests {
                     Some(folder.clone()),
                     CoreRpcHandler::new(),
                     ProxyRpcHandler::new(),
-                    Default::default(),
+                    Arc::default(),
                 );
                 let event = Event::new(kind).add_path(path.to_path_buf());
                 notifier.notify(vec![(token, event)]);
@@ -2459,7 +2474,7 @@ mod tests {
             Some(folder.path().to_path_buf()),
             core_rpc.clone(),
             ProxyRpcHandler::new(),
-            Default::default(),
+            Arc::default(),
         );
         let kind = notify::EventKind::Create(notify::event::CreateKind::Any);
         let path = folder.path().join(".git/objects/ab");

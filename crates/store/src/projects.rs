@@ -34,6 +34,10 @@ pub struct WorktreeRow {
 
 impl Store {
     /// The projects of the workspace over the folder `main`, the archived ones too, the oldest first.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database cannot be read.
     pub fn projects(&self, main: &Path) -> Result<Vec<ProjectRow>> {
         self.read("The projects could not be read", |it| {
             it.prepare(
@@ -45,6 +49,11 @@ impl Store {
         })
     }
 
+    /// One project by its id, also an archived one.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::NotFound`] when there is no such project.
     pub fn project(&self, id: &ProjectId) -> Result<ProjectRow> {
         let found = self.read("The project could not be read", |it| {
             it.query_row(
@@ -59,6 +68,10 @@ impl Store {
     }
 
     /// Two projects of one workspace cannot have the same name.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::Refused`] when the workspace has a project of this name.
     pub fn add_project(
         &self,
         main: &Path,
@@ -77,10 +90,16 @@ impl Store {
             )
             .map_err(|error| name_taken(error, &name))
         })?;
-        self.tell(ViewsChanged::everywhere([PROJECTS.to_string()]));
+        self.tell(&ViewsChanged::everywhere([PROJECTS.to_string()]));
         Ok(row)
     }
 
+    /// Gives the project another name.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::Refused`] when the workspace has a project of this name,
+    /// [`domain::ErrorKind::NotFound`] when there is no such project.
     pub fn rename_project(&self, id: &ProjectId, name: &str) -> Result<()> {
         let name = name.to_string();
         self.change_project(id, "The project could not be renamed", move |it, id| {
@@ -89,6 +108,11 @@ impl Store {
         })
     }
 
+    /// Gives the project another description.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::NotFound`] when there is no such project.
     pub fn describe_project(&self, id: &ProjectId, description: &str) -> Result<()> {
         let text = description.to_string();
         let what_failed = "The description could not be saved";
@@ -98,6 +122,11 @@ impl Store {
         })
     }
 
+    /// Puts the project away, or takes it back.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::NotFound`] when there is no such project.
     pub fn set_project_archived(
         &self,
         id: &ProjectId,
@@ -125,11 +154,15 @@ impl Store {
             }
             _ => Ok(()),
         })?;
-        self.tell(ViewsChanged::everywhere([PROJECTS.to_string()]));
+        self.tell(&ViewsChanged::everywhere([PROJECTS.to_string()]));
         Ok(())
     }
 
     /// The folders of the worktrees of the workspace over `main`, also of those that are gone.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database cannot be read.
     pub fn worktree_folders(&self, main: &Path) -> Result<Vec<WorktreeRow>> {
         self.read("The folders of worktrees could not be read", |it| {
             it.prepare(
@@ -148,6 +181,10 @@ impl Store {
     }
 
     /// Keeps the folder of a worktree, in place of what was known of it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database cannot be written, or when there is no such project.
     pub fn set_worktree_folder(&self, row: &WorktreeRow) -> Result<()> {
         let row = row.clone();
         self.write("The worktree could not be saved", move |it| {
@@ -167,6 +204,10 @@ impl Store {
 
     /// Remembers the folder of a worktree that nobody has put in a project. One that is known stays as it
     /// is.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database cannot be written.
     pub fn keep_worktree_folder(&self, cwd: &Path, main: &Path) -> Result<()> {
         let folders = [cwd, main].map(|it| it.to_string_lossy().into_owned());
         self.write("The worktree could not be saved", move |it| {
@@ -180,6 +221,10 @@ impl Store {
     }
 
     /// One that is not known is no error.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database cannot be written.
     pub fn forget_worktree_folder(&self, cwd: &Path) -> Result<()> {
         let cwd = cwd.to_string_lossy().into_owned();
         self.write("The worktree could not be forgotten", move |it| {

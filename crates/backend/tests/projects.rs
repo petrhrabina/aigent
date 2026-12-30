@@ -80,7 +80,7 @@ impl World {
         }
         let folder = tempfile::tempdir().unwrap();
         let root = folder.path().canonicalize().unwrap();
-        paths::Directory::set_home(root.join("home")).unwrap();
+        paths::Directory::set_home(&root.join("home")).unwrap();
         for name in ["app", "other"] {
             let main = root.join(name);
             fs::create_dir(&main).unwrap();
@@ -314,7 +314,7 @@ fn work_in_a_worktree_is_not_removed_without_an_agreement() {
     let refused = remove(&clean).unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Refused);
     assert_eq!(fs::read_to_string(&new).unwrap(), "new");
-    assert_eq!(test.worktrees(), [worktree.clone()]);
+    assert_eq!(test.worktrees(), std::slice::from_ref(&worktree));
 
     let loss = test.backend.worktree_loss(&worktree.id).unwrap();
     assert_eq!(loss.files[0].path, "new.txt");

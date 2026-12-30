@@ -47,12 +47,10 @@ impl Said {
 }
 
 fn append(path: &Path, file: &mut Option<File>, line: &Value) -> io::Result<()> {
-    let file = match file {
-        Some(file) => file,
-        None => {
-            let opened = OpenOptions::new().create(true).append(true).open(path)?;
-            file.insert(opened)
-        }
+    let file = if let Some(file) = file {
+        file
+    } else {
+        file.insert(OpenOptions::new().create(true).append(true).open(path)?)
     };
     file.write_all(format!("{line}\n").as_bytes())
 }

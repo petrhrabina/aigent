@@ -20,12 +20,12 @@ fn install(answers: &Value) -> Server {
 }
 
 impl Test {
-    fn abilities(&self, open: &Open, cx: &TestAppContext) -> Abilities {
+    fn abilities(open: &Open, cx: &TestAppContext) -> Abilities {
         cx.read(|cx| open.document.read(cx).state().servers.clone())
     }
 
     fn wait_for_hovers(&self, open: &Open, cx: &mut TestAppContext) {
-        self.wait_for(open, cx, "abilities", |cx| self.abilities(open, cx).hovers);
+        self.wait_for(open, cx, "abilities", |cx| Self::abilities(open, cx).hovers);
     }
 
     /// Closes the file as a tab does it.
@@ -49,7 +49,7 @@ fn wait_until(what: &str, mut is_there: impl FnMut() -> bool) {
 }
 
 #[gpui_kit::test]
-async fn a_server_runs_from_the_first_file_until_a_while_after_the_last(
+fn a_server_runs_from_the_first_file_until_a_while_after_the_last(
     cx: &mut TestAppContext,
 ) {
     end_servers_after(REST);
@@ -109,7 +109,7 @@ async fn a_server_that_has_died_is_told_and_starts_only_when_it_is_asked_for(
     // The question ends with the server.
     assert!(!matches!(asked.await, Ok(Some(_))));
     test.wait_for(&open, cx, "end of the abilities", |cx| {
-        test.abilities(&open, cx) == Abilities::default()
+        Test::abilities(&open, cx) == Abilities::default()
     });
     // Another file does not start it, or it could die with each of them.
     test.close(open, cx);
@@ -127,7 +127,7 @@ async fn a_server_that_has_died_is_told_and_starts_only_when_it_is_asked_for(
 }
 
 #[gpui_kit::test]
-async fn the_end_of_the_application_ends_a_server_that_does_not_listen_too(
+fn the_end_of_the_application_ends_a_server_that_does_not_listen_too(
     cx: &mut TestAppContext,
 ) {
     let test = Test::plain("life-end", cx);
@@ -160,7 +160,7 @@ fn proxy_servers_left() -> bool {
 }
 
 #[gpui_kit::test]
-async fn a_server_says_how_far_it_is(cx: &mut TestAppContext) {
+fn a_server_says_how_far_it_is(cx: &mut TestAppContext) {
     let test = Test::plain("life-work", cx);
     let _server = install(&json!({ "$progress": [
         { "kind": "begin", "title": "Indexing", "percentage": 0 },

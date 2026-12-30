@@ -108,6 +108,10 @@ impl std::error::Error for QueryError {}
 
 impl Store {
     /// Opens the database for the queries of a page of `owner`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database cannot be opened.
     pub fn queries(&self, owner: Owner) -> Result<Queries> {
         self.connect_to_read()
             .and_then(|connection| Queries::over(connection, owner))
@@ -136,7 +140,10 @@ impl Queries {
 
         // One instruction can work with a whole text and is not stopped in the middle of it.
         for (limit, value) in [
-            (Limit::SQLITE_LIMIT_LENGTH, SIZE_LIMIT as i32),
+            (
+                Limit::SQLITE_LIMIT_LENGTH,
+                i32::try_from(SIZE_LIMIT).unwrap_or(i32::MAX),
+            ),
             (Limit::SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 1000),
             (Limit::SQLITE_LIMIT_ATTACHED, 0),
         ] {
@@ -167,6 +174,10 @@ impl Queries {
     }
 
     /// Runs the query and reads at most `limit` of its rows.
+    ///
+    /// # Errors
+    ///
+    /// [`QueryError`] when the query is wrong, reads what it must not, or takes too long.
     pub fn rows(
         &mut self,
         sql: &str,
@@ -179,6 +190,10 @@ impl Queries {
 
     /// Whether the query gives something to show: a row, and when `is_value`, its first column has to
     /// be something. A sum of nothing is a row with a NULL.
+    ///
+    /// # Errors
+    ///
+    /// [`QueryError`] when the query is wrong, reads what it must not, or takes too long.
     pub fn has_rows(
         &mut self,
         sql: &str,
@@ -314,14 +329,14 @@ impl Queries {
         };
         if message.starts_with("no such table") {
             let views: Vec<_> = self.views().collect();
-            message += &format!(". There are: {}", views.join(", "));
+            message = format!("{message}. There are: {}", views.join(", "));
         }
         let before = usize::try_from(offset).ok().and_then(|it| sql.get(..it));
         if let Some(before) = before
             && sql.trim_end().contains('\n')
         {
             let line = before.matches('\n').count() + 1;
-            message += &format!(" (line {line} of the query)");
+            message = format!("{message} (line {line} of the query)");
         }
         QueryError(message)
     }

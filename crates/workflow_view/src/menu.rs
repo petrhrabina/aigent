@@ -9,10 +9,12 @@ use gpui_kit::component::{
 };
 use gpui_kit::{App, ElementId, IntoElement, SharedString, Window};
 
+type Act = Rc<dyn Fn(&mut Window, &mut App)>;
+
 pub(crate) struct Choice {
     pub(crate) label: String,
     pub(crate) is_chosen: bool,
-    act: Rc<dyn Fn(&mut Window, &mut App)>,
+    act: Act,
 }
 
 impl Choice {

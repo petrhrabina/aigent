@@ -155,16 +155,11 @@ impl AppState {
 
     // The life of the servers
 
-    pub(crate) fn on_server_failed(
-        &mut self,
-        name: &str,
-        why: &str,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn on_server_failed(name: &str, why: &str, cx: &mut Context<Self>) {
         let title = format!("{name}: a language server does not run");
         let message =
             format!("{why}. The command Restart Language Servers starts it again.");
-        self.show(NoticeLevel::Warning, &title, message, cx);
+        Self::show(NoticeLevel::Warning, &title, message, cx);
     }
 
     /// Starts the language servers of the open file, or of the folder that is worked over, again.
@@ -179,10 +174,10 @@ impl AppState {
             "restart_servers",
             cwd.display().to_string(),
             move |backend| backend.restart_servers(&cwd),
-            |this, (), cx| {
+            |_, (), cx| {
                 let title = "The language servers start again";
                 let message = "Until they have read the project, they know less.";
-                this.show(NoticeLevel::Success, title, message.into(), cx);
+                Self::show(NoticeLevel::Success, title, message.into(), cx);
             },
             cx,
         )

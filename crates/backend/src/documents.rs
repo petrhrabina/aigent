@@ -304,9 +304,9 @@ impl Handle {
         &self,
         path: &Path,
     ) -> Result<Option<DocumentText>, NoAnswer> {
-        let items = match self.request(ProxyRequest::GetOpenFilesContent {})? {
-            ProxyResponse::GetOpenFilesContentResponse { items } => items,
-            _ => return Err(NoAnswer::Unexpected),
+        let answer = self.request(ProxyRequest::GetOpenFilesContent {})?;
+        let ProxyResponse::GetOpenFilesContentResponse { items } = answer else {
+            return Err(NoAnswer::Unexpected);
         };
         let mut items = items.into_iter();
         let found =

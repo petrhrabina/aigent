@@ -243,6 +243,10 @@ pub enum MermaidError {
 /// Never panics: invalid input yields a descriptive [`MermaidError`], and a
 /// panic inside the renderer is caught, logged and returned as
 /// [`MermaidError::Panic`].
+///
+/// # Errors
+///
+/// [`MermaidError`] that says what is wrong with the source.
 pub fn render(
     source: &str,
     options: &RenderOptions,

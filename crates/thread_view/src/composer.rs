@@ -62,7 +62,7 @@ impl ThreadView {
             .children(self.request.clone())
             .children(
                 (!chat.queue.messages.is_empty())
-                    .then(|| self.queue(&chat.queue, is_busy, cx)),
+                    .then(|| Self::queue(&chat.queue, is_busy, cx)),
             )
             .child(
                 v_flex()
@@ -133,7 +133,7 @@ impl ThreadView {
                         this.child(
                             Button::new("send-message")
                                 .small()
-                                .when(has_text, |this| this.primary())
+                                .when(has_text, ButtonVariants::primary)
                                 .icon(assets::IconName::SendHorizontal)
                                 .tooltip(if is_busy {
                                     "Send after this answer (Enter)"

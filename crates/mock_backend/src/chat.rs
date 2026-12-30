@@ -58,7 +58,10 @@ impl Step {
     fn length(&self) -> Duration {
         match self {
             Self::Think(length) => *length,
-            Self::Text(text) => CHARACTER * text.chars().count() as u32,
+            Self::Text(text) => {
+                let count = text.chars().count();
+                CHARACTER * u32::try_from(count).unwrap_or(u32::MAX)
+            }
             Self::Tool(tool) => tool.elapsed.unwrap_or_default(),
             Self::Fail(_) => Duration::ZERO,
         }
@@ -106,10 +109,10 @@ impl Chat {
         now: Duration,
     ) -> Self {
         let (contents, rest) = conversation::seeded(title, status);
-        let count = contents.len();
+        let ages = (0..contents.len() as u64).rev();
         let mut chat = Self::empty();
-        for (ix, content) in contents.into_iter().enumerate() {
-            let before = Duration::from_secs(20) * (count - 1 - ix) as u32;
+        for (age, content) in ages.zip(contents) {
+            let before = Duration::from_secs(20 * age);
             chat.add(content, modified - before);
         }
         if status == ThreadStatus::Waiting {
@@ -385,7 +388,8 @@ impl Chat {
         let elapsed = clock.now.saturating_sub(turn.step_started);
         match turn.steps.front()? {
             Step::Text(text) => {
-                let count = elapsed.div_duration_f64(CHARACTER) as usize;
+                let count = elapsed.as_nanos() / CHARACTER.as_nanos();
+                let count = usize::try_from(count).unwrap_or(usize::MAX);
                 let shown: String = text.chars().take(count).collect();
                 (!shown.is_empty()).then_some(ItemContent::Assistant(shown))
             }

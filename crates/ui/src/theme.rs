@@ -191,6 +191,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    #[expect(clippy::unreadable_literal, reason = "a colour is read as RRGGBB")]
     fn the_window_wears_what_is_set(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -221,13 +222,14 @@ mod tests {
             let mistakes = theme_mistakes(cx);
             assert_eq!(mistakes, ["there is no dark theme \"Default Light\""]);
             set(&[], cx);
-            assert!(theme_mistakes(cx).is_empty());
+            assert_eq!(theme_mistakes(cx), [] as [std::string::String; 0]);
             assert_eq!(cx.theme().font_size, px(16.));
         });
     }
 
     #[gpui_kit::test]
-    async fn a_theme_in_the_folder_is_used_and_followed(cx: &mut TestAppContext) {
+    #[expect(clippy::unreadable_literal, reason = "a colour is read as RRGGBB")]
+    fn a_theme_in_the_folder_is_used_and_followed(cx: &mut TestAppContext) {
         // The kit watches the folder on a thread of the system.
         cx.executor().allow_parking();
         let folder = std::env::temp_dir()

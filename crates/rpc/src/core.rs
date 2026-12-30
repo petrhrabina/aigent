@@ -247,6 +247,11 @@ impl CoreRpcHandler {
         }
     }
 
+    /// Asks the other side and waits for the answer.
+    ///
+    /// # Errors
+    ///
+    /// What the other side has refused it with, or that it has ended without an answer.
     pub fn request(&self, request: CoreRequest) -> Result<CoreResponse, RpcError> {
         let (tx, rx) = crossbeam_channel::bounded(1);
         let id = self.id.fetch_add(1, Ordering::Relaxed);

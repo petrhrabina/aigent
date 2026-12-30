@@ -81,6 +81,77 @@ impl ChangesPanel {
         cx.notify();
     }
 
+    /// Whether the file goes into the next commit.
+    fn stage_box(&self, ix: usize, change: &Change, cx: &Context<Self>) -> Checkbox {
+        let is_committing = self.state.read(cx).committing;
+        let stage_tip = match change.staged {
+            Staged::No => "Put the file into the next commit",
+            Staged::Partly => {
+                "The commit takes only a part of the changes. Put in all of them"
+            }
+            Staged::Yes => "Take the file out of the next commit",
+        };
+        let (staging, staged) = (self.state.clone(), change.clone());
+        Checkbox::new(("stage", ix))
+            .checked(change.staged == Staged::Yes)
+            .indeterminate(change.staged == Staged::Partly)
+            .disabled(is_committing)
+            .tooltip(stage_tip)
+            .on_click(move |_, _, cx| {
+                // A click would open the diff as well.
+                cx.stop_propagation();
+                let is_staged = staged.staged != Staged::Yes;
+                staging.update(cx, |state, cx| {
+                    let changes = std::slice::from_ref(&staged);
+                    state.set_staged(changes, is_staged, cx);
+                });
+            })
+    }
+
+    fn throw_away_button(
+        &self,
+        ix: usize,
+        change: &Change,
+        cx: &Context<Self>,
+    ) -> Button {
+        let is_committing = self.state.read(cx).committing;
+        let (throwing, thrown) = (self.state.clone(), change.clone());
+        Button::new(("throw-away", ix))
+            .ghost()
+            .xsmall()
+            .icon(IconName::Undo2)
+            .disabled(is_committing)
+            .tooltip("Bring the file back to the last commit")
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let changes = vec![thrown.clone()];
+                throwing.update(cx, |state, cx| {
+                    state.ask_to_throw_away(changes, cx);
+                });
+            })
+    }
+
+    fn commit_button(
+        label: String,
+        is_busy: bool,
+        can_commit: bool,
+        cx: &Context<Self>,
+    ) -> Button {
+        Button::new("commit")
+            .small()
+            .primary()
+            .w_full()
+            .label(if is_busy {
+                "Committing, the hooks run".to_string()
+            } else {
+                label
+            })
+            .loading(is_busy)
+            .disabled(!can_commit || is_busy)
+            .tooltip("Commit what is checked, with the hooks of git")
+            .on_click(cx.listener(|this, _, window, cx| this.commit(window, cx)))
+    }
+
     /// One changed file. Its height is that of all the others, the list counts with that.
     fn change(
         &self,
@@ -90,7 +161,6 @@ impl ChangesPanel {
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
-        let is_committing = self.state.read(cx).committing;
         let (name, folder) = match change.path.rsplit_once('/') {
             Some((folder, name)) => (name.to_string(), folder.to_string()),
             None => (change.path.clone(), String::new()),
@@ -107,16 +177,7 @@ impl ChangesPanel {
             ChangeKind::Conflicted => ("C", theme.danger, "In conflict"),
         };
         let group = SharedString::from(format!("change-{ix}"));
-        let stage_tip = match change.staged {
-            Staged::No => "Put the file into the next commit",
-            Staged::Partly => {
-                "The commit takes only a part of the changes. Put in all of them"
-            }
-            Staged::Yes => "Take the file out of the next commit",
-        };
-        let (staging, staged) = (self.state.clone(), change.clone());
         let (opening, path) = (self.state.clone(), change.path.clone());
-        let (throwing, thrown) = (self.state.clone(), change.clone());
         let tip = SharedString::from(format!("{meaning}: {}", change.path));
 
         h_flex()
@@ -132,22 +193,7 @@ impl ChangesPanel {
             .rounded(theme.radius)
             .cursor_pointer()
             .hover(|this| this.bg(theme.sidebar_accent))
-            .child(
-                Checkbox::new(("stage", ix))
-                    .checked(change.staged == Staged::Yes)
-                    .indeterminate(change.staged == Staged::Partly)
-                    .disabled(is_committing)
-                    .tooltip(stage_tip)
-                    .on_click(move |_, _, cx| {
-                        // A click would open the diff as well.
-                        cx.stop_propagation();
-                        let is_staged = staged.staged != Staged::Yes;
-                        staging.update(cx, |state, cx| {
-                            let changes = std::slice::from_ref(&staged);
-                            state.set_staged(changes, is_staged, cx);
-                        });
-                    }),
-            )
+            .child(self.stage_box(ix, change, cx))
             .child(ui::file_icon(&change.path, cx).size_4())
             .child(
                 div()
@@ -179,22 +225,8 @@ impl ChangesPanel {
                     .right_6()
                     .bg(theme.sidebar_accent)
                     .invisible()
-                    .group_hover(group, |this| this.visible())
-                    .child(
-                        Button::new(("throw-away", ix))
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::Undo2)
-                            .disabled(is_committing)
-                            .tooltip("Bring the file back to the last commit")
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                let changes = vec![thrown.clone()];
-                                throwing.update(cx, |state, cx| {
-                                    state.ask_to_throw_away(changes, cx);
-                                });
-                            }),
-                    ),
+                    .group_hover(group, Styled::visible)
+                    .child(self.throw_away_button(ix, change, cx)),
             )
             .children(change.lines.map(|lines| line_counts(lines, cx)))
             .child(
@@ -217,16 +249,19 @@ impl ChangesPanel {
         let is_committing = self.state.read(cx).committing;
         let is_all = changes.iter().all(|it| it.staged == Staged::Yes);
         let is_any = changes.iter().any(Change::is_staged);
-        type Act = fn(&mut AppState, &mut Context<AppState>);
-        let button = |id, icon, does: &'static str, act: Act| {
-            let state = self.state.clone();
-            Button::new(id)
-                .ghost()
-                .xsmall()
-                .icon(icon)
-                .tooltip(does)
-                .on_click(move |_, _, cx| state.update(cx, act))
-        };
+        let button =
+            |id,
+             icon,
+             does: &'static str,
+             act: fn(&mut AppState, &mut Context<AppState>)| {
+                let state = self.state.clone();
+                Button::new(id)
+                    .ghost()
+                    .xsmall()
+                    .icon(icon)
+                    .tooltip(does)
+                    .on_click(move |_, _, cx| state.update(cx, act))
+            };
         let staging = self.state.clone();
         h_flex()
             .gap_2()
@@ -324,7 +359,7 @@ impl ChangesPanel {
 
 fn all_changes(state: &AppState) -> Vec<Change> {
     let git = state.git.ready();
-    git.map(|git| git.changes.clone()).unwrap_or_default()
+    git.map_or_default(|git| git.changes.clone())
 }
 
 /// The end of a text that a hook can have made of thousands of lines.
@@ -449,23 +484,12 @@ impl Render for ChangesPanel {
                             .bordered(false),
                     ),
             )
-            .child(
-                Button::new("commit")
-                    .small()
-                    .primary()
-                    .w_full()
-                    .label(if is_busy {
-                        "Committing, the hooks run".to_string()
-                    } else {
-                        label
-                    })
-                    .loading(is_busy)
-                    .disabled(!can_commit || !has_message || is_busy)
-                    .tooltip("Commit what is checked, with the hooks of git")
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.commit(window, cx)),
-                    ),
-            )
+            .child(Self::commit_button(
+                label,
+                is_busy,
+                can_commit && has_message,
+                cx,
+            ))
             .children(self.refusal(cx))
             .when(count > 0, |this| this.child(self.header(&git.changes, cx)))
             .child(div().flex_1().min_h_0().child(changes))

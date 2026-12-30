@@ -138,7 +138,7 @@ impl Diagnostics {
                 .payload_as_str()
                 .unwrap_or("panic without a text message");
             let location = info.location().map(ToString::to_string);
-            journal.panic(message, location, &Backtrace::force_capture());
+            journal.panic(message, location.as_deref(), &Backtrace::force_capture());
             original(info);
         }));
     }
@@ -146,6 +146,10 @@ impl Diagnostics {
 
 /// Turns the record on for the whole application. `environment` describes the run on its first
 /// line.
+///
+/// # Errors
+///
+/// Fails when the files of the log cannot be made, or when the record is on already.
 pub fn init(folder: &Path, environment: Value) -> io::Result<Diagnostics> {
     let diagnostics = Diagnostics::create(folder)?;
     diagnostics
@@ -162,7 +166,8 @@ pub struct Capture {
     pub diagnostics: Diagnostics,
     folder: PathBuf,
     /// `None` when it captures all threads, that has no end.
-    _guard: Option<tracing::subscriber::DefaultGuard>,
+    /// Held for its drop, which ends the capture.
+    guard: Option<tracing::subscriber::DefaultGuard>,
 }
 
 /// Captures only what the thread of the test writes.
@@ -170,12 +175,16 @@ pub struct Capture {
 pub fn capture(name: &str) -> Capture {
     let mut capture = Capture::create(name);
     let subscriber = capture.diagnostics.subscriber();
-    capture._guard = Some(tracing::subscriber::set_default(subscriber));
+    capture.guard = Some(tracing::subscriber::set_default(subscriber));
     capture
 }
 
 /// Captures what all threads of the process write, those of a real backend too. It can be called
 /// once in a process, and nextest gives each test a process of its own.
+///
+/// # Panics
+///
+/// Panics when the process captures already.
 #[must_use]
 pub fn capture_all_threads(name: &str) -> Capture {
     let capture = Capture::create(name);
@@ -192,7 +201,7 @@ impl Capture {
             Diagnostics::create(&folder).expect("the test folder can be written");
         diagnostics.journal.start(json!({ "test": name }));
         Self {
-            _guard: None,
+            guard: None,
             diagnostics,
             folder,
         }
@@ -200,6 +209,10 @@ impl Capture {
 
     /// The test fails when an error was written that it did not expect. A part of the message is
     /// compared.
+    ///
+    /// # Panics
+    ///
+    /// Panics when there was another error than the expected ones, or when one of those is missing.
     pub fn expect_errors(&self, expected: &[&str]) {
         let errors: Vec<_> = self
             .diagnostics

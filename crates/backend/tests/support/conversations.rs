@@ -49,7 +49,7 @@ impl Conversations {
     /// Stores a conversation that was last changed `age` ago.
     pub fn store(&self, cwd: &Path, id: &str, said: &[Said], age: Duration) {
         let lines = lines(cwd, id, said, None);
-        self.write(&self.file(cwd, id), &lines, age);
+        Self::write(&self.file(cwd, id), &lines, age);
     }
 
     /// Stores what a subagent of the conversation said.
@@ -58,10 +58,10 @@ impl Conversations {
         let folder = self.file(cwd, id).with_extension("").join("subagents");
         let lines = lines(cwd, id, said, Some(agent));
         let file = folder.join(format!("agent-{agent}.jsonl"));
-        self.write(&file, &lines, Duration::ZERO);
+        Self::write(&file, &lines, Duration::ZERO);
     }
 
-    fn write(&self, file: &Path, lines: &[String], age: Duration) {
+    fn write(file: &Path, lines: &[String], age: Duration) {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, lines.join("\n") + "\n").unwrap();
         let file = fs::File::options().append(true).open(file).unwrap();

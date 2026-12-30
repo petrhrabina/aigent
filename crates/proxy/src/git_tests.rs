@@ -456,7 +456,7 @@ fn refusal(result: anyhow::Result<()>) -> String {
 /// Gives the test its own home folder and with it a trash.
 pub(crate) fn own_trash() -> (tempfile::TempDir, PathBuf) {
     let home = tempfile::tempdir().unwrap();
-    paths::Directory::set_home(home.path().to_path_buf()).unwrap();
+    paths::Directory::set_home(home.path()).unwrap();
     let trash = home.path().join("trash");
     (home, trash)
 }

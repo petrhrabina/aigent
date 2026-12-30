@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 #[test]
 fn logs_of_the_backend_of_libraries_and_of_the_window_meet_in_one_file() {
     let home = tempfile::tempdir().unwrap();
-    Directory::set_home(home.path().to_path_buf()).unwrap();
+    Directory::set_home(home.path()).unwrap();
     let logs = Directory::logs_directory().unwrap();
     let diagnostics = diagnostics::init(&logs, json!({})).unwrap();
 

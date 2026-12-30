@@ -55,7 +55,7 @@ fn the_output_of_a_step_is_the_input_of_the_next() {
     let found = r#"json {"title":"Crash","findings":["one"]}"#;
     let row = world.run(
         &engine,
-        json!([
+        &json!([
             after(agent("analysis", found, "findings"), "ticket", "ticket"),
             agent("ticket", r#"json {"title":"Crash"}"#, "ticket"),
         ]),
@@ -108,7 +108,7 @@ fn a_step_that_fails_says_why_and_what_it_cost() {
         let next = r#"json {"title":"a","findings":[]}"#;
         let row = world.run(
             &engine,
-            json!([
+            &json!([
                 agent("ticket", says, "ticket"),
                 after(agent("next", next, "findings"), "ticket", "ticket"),
             ]),
@@ -213,7 +213,7 @@ fn an_agent_has_only_what_its_step_says() {
         for (key, value) in settings.as_object().unwrap() {
             step["settings"][key] = value.clone();
         }
-        let row = world.run(&engine, json!([step]));
+        let row = world.run(&engine, &json!([step]));
         conversation(&engine, &row.id, "a").1.concat()
     };
     for (name, expected) in [
@@ -250,7 +250,7 @@ fn an_agent_reads_pages_as_they_are_now() {
     let run = |context: Value| {
         let mut step = agent("a", "echo", "ticket");
         step["settings"]["context"] = context;
-        world.run(&engine, json!([step]))
+        world.run(&engine, &json!([step]))
     };
 
     let row = run(json!([
@@ -293,12 +293,12 @@ fn an_output_is_a_record_that_a_page_shows() {
     };
     let mut step = agent("ticket", r#"json {"title":"Crash"}"#, "ticket");
     step["record"] = json!({ "key": "title" });
-    let row = world.run(&engine, json!([step]));
+    let row = world.run(&engine, &json!([step]));
     assert_eq!(row.state, State::Done, "{row:?}");
     let expected = "# tickets\n\n| title | run |\n| --- | --- |\n| Crash | Test |\n";
     assert_eq!(markdown(), expected);
     // The same key is the same record, there are only more runs of it.
-    world.run(&engine, json!([step]));
+    world.run(&engine, &json!([step]));
     let mut queries = world.store.queries(world.owner.clone()).unwrap();
     let count = queries.rows("select count(*) from ticket", 1).unwrap();
     assert_eq!(count.rows[0][0].to_string(), "1");
@@ -308,7 +308,7 @@ fn an_output_is_a_record_that_a_page_shows() {
 fn a_line_that_broke_off_does_not_hide_the_others() {
     let world = world();
     let engine = world.open();
-    let row = world.run(&engine, json!([agent("a", "echo hello", "ticket")]));
+    let row = world.run(&engine, &json!([agent("a", "echo hello", "ticket")]));
     let path = world.root().join(format!("runs/{}/a.jsonl", row.id));
     let whole = fs::read_to_string(&path).unwrap();
     assert!(whole.lines().all(|it| it.contains("\"timestamp\":")));

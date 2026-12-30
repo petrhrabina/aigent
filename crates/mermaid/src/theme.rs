@@ -75,6 +75,11 @@ impl Color {
     /// The result is opaque.
     pub(crate) fn mix(self, other: Color, amount: f32) -> Color {
         let amount = amount.clamp(0.0, 1.0);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a blend of two bytes is between them"
+        )]
         let channel = |from: u8, to: u8| {
             (f32::from(from) + (f32::from(to) - f32::from(from)) * amount).round()
                 as u8

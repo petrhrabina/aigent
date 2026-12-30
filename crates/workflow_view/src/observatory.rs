@@ -158,7 +158,7 @@ impl WorkflowView {
         let range = self.range(run);
         let run_cost = run.cost_usd();
 
-        let mut rows = vec![self.cost_row(run, range, cx)];
+        let mut rows = vec![Self::cost_row(run, range, cx)];
         let mut total = Numbers::default();
         for (ix, (step, step_run)) in
             run.workflow.steps.iter().zip(&run.steps).enumerate()
@@ -179,7 +179,7 @@ impl WorkflowView {
             );
             if !self.collapsed_steps.contains(&ix) {
                 rows.extend((0..step.agents.len()).map(|agent| {
-                    self.agent_row(
+                    Self::agent_row(
                         ix,
                         agent,
                         &step.agents,
@@ -214,7 +214,7 @@ impl WorkflowView {
     }
 
     /// How the price grew in time.
-    fn cost_row(&self, run: &Run, range: Range, cx: &Context<Self>) -> TableRow {
+    fn cost_row(run: &Run, range: Range, cx: &Context<Self>) -> TableRow {
         let points: Vec<_> = (0..=COST_POINTS)
             .map(|ix| range.start + range.length * ix / COST_POINTS)
             .take_while(|time| *time <= run.elapsed)
@@ -336,12 +336,7 @@ impl WorkflowView {
     }
 
     /// The row of an agent, a click opens its detail.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "each argument is another thing, a struct for them would be made only to be taken apart"
-    )]
     fn agent_row(
-        &self,
         step_ix: usize,
         agent_ix: usize,
         agents: &[Agent],

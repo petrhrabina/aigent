@@ -210,7 +210,7 @@ impl Document {
             self.refresh(cx);
         }
         // Another server can have come in place of one that could do the same.
-        editor.update(cx, |editor, cx| editor.refresh(cx));
+        editor.update(cx, EditorState::refresh);
         self.look_at_colours(Duration::ZERO, cx);
     }
 
@@ -224,7 +224,7 @@ impl Document {
             let asked = this.update(cx, |this, cx| {
                 this.servers.asking_again = None;
                 if let Some((editor, _)) = &this.editor {
-                    editor.update(cx, |editor, cx| editor.refresh(cx));
+                    editor.update(cx, EditorState::refresh);
                 }
                 this.look_at_colours(Duration::ZERO, cx);
             });
@@ -394,7 +394,7 @@ impl Document {
     /// The names that have a colour by their meaning now, and which one.
     pub fn coloured(&self, cx: &App) -> Vec<(Range<usize>, &'static str)> {
         let marks = self.servers.colours.marks.as_ref();
-        let ranges = marks.map(|it| it.get_ranges(cx)).unwrap_or_default();
+        let ranges = marks.map_or_default(|it| it.get_ranges(cx));
         let names = self.servers.colours.names.iter().copied();
         ranges.into_iter().zip(names).collect()
     }
@@ -404,6 +404,10 @@ impl Document {
     /// What the edit does with the text of now, or why it cannot be done. It changes nothing yet, so
     /// that an edit of more files can be given up as a whole. The ranges of an edit that does not say
     /// its revision are of the text with the number `asked`, or of the text of now.
+    ///
+    /// # Errors
+    ///
+    /// Why the edit cannot be done, in words for the user.
     pub fn plan(
         &self,
         edit: &EditOfFile,
@@ -483,6 +487,7 @@ impl Document {
     }
 
     /// The byte at a place of a server.
+    #[must_use]
     pub fn offset_of(&self, at: Utf16Position) -> usize {
         offset_at(self.history.text(), at)
     }
@@ -499,6 +504,7 @@ impl Document {
 
     /// The part of the line `number`, from zero, that is at a place of a server, in its bytes. With
     /// the line itself.
+    #[must_use]
     pub fn line_with(&self, place: &Range<Utf16Position>) -> (String, Range<usize>) {
         let text = self.history.text();
         let row = place.start.line as usize;
@@ -521,6 +527,7 @@ impl Document {
 }
 
 /// Where a place of a server is in its first line, in bytes.
+#[must_use]
 pub fn in_line(line: &str, place: &Range<Utf16Position>) -> Range<usize> {
     let line = Rope::from(line);
     let first = |at: Utf16Position| Utf16Position { line: 0, ..at };

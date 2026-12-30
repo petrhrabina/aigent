@@ -534,8 +534,8 @@ fn a_file_is_open_in_the_backend_as_long_as_its_tab(cx: &mut TestAppContext) {
     let test = start("state-document", cx);
     let cwd = test.read(cx, |state| state.cwd().unwrap());
     let revision = |path: &str| {
-        let text = test.backend.document_text(&cwd, path);
-        text.ok().map(|text| text.revision)
+        let content = test.backend.document_text(&cwd, path);
+        content.ok().map(|content| content.revision)
     };
     let (readme, tasks) = ("README.md", "Taskfile.yml");
     test.act(cx, |state, cx| state.open_file(readme.into(), cx));
@@ -818,7 +818,7 @@ fn the_files_of_a_removed_worktree_are_asked_about(cx: &mut TestAppContext) {
     assert_eq!(test.tabs(cx), ["README.md*", "README.md"]);
     let remove = |cx: &mut TestAppContext| {
         let id = worktree.id.clone();
-        test.act(cx, |state, cx| state.remove_worktree(id, cx));
+        test.act(cx, |state, cx| state.remove_worktree(&id, cx));
     };
     test.backend.write_file(&worktree.cwd, README, None);
     cx.run_until_parked();
@@ -877,7 +877,7 @@ fn a_clean_worktree_is_asked_about_too_and_a_locked_one_stays(
     let clean = find(cx).unwrap();
     let remove = |cx: &mut TestAppContext| {
         let id = clean.id.clone();
-        test.act(cx, |state, cx| state.remove_worktree(id, cx));
+        test.act(cx, |state, cx| state.remove_worktree(&id, cx));
     };
     test.backend
         .lock_worktree(&clean.cwd, "an agent works there");
@@ -941,8 +941,8 @@ fn all_unsaved_files_are_saved_and_a_refusal_is_told(cx: &mut TestAppContext) {
     cx.run_until_parked();
     test.act(cx, app_state::AppState::load_file_from_disk);
     let document = test.document(TASKS, cx);
-    let text = cx.read(|cx| document.read(cx).text());
-    assert_eq!(text, "theirs again");
+    let content = cx.read(|cx| document.read(cx).text());
+    assert_eq!(content, "theirs again");
     assert_eq!(notices.take(), []);
     test.capture.expect_errors(&[]);
 }
@@ -1377,10 +1377,10 @@ fn a_command_that_begins_anew_opens_a_new_thread(cx: &mut TestAppContext) {
     let test = start("state-clear", cx);
     test.act(cx, app_state::AppState::create_thread);
     let old = test.read(cx, |state| state.shown_thread().cloned().unwrap());
-    let send = |thread: &ThreadId, text: &str, cx: &mut TestAppContext| {
-        let (thread, text) = (thread.clone(), text.to_string());
+    let send = |thread: &ThreadId, content: &str, cx: &mut TestAppContext| {
+        let (thread, content) = (thread.clone(), content.to_string());
         test.act(cx, |state, cx| {
-            state.send_message(thread, text, cx).detach();
+            state.send_message(thread, content, cx).detach();
         });
     };
     send(&old, "Fix it", cx);

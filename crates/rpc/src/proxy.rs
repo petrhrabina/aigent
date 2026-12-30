@@ -614,6 +614,10 @@ pub struct ReadDirResponse {
 
 /// What the servers of a file can be asked for, all of them together. All is `false` without one.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a server can do any of them without the others"
+)]
 pub struct Abilities {
     pub completes: bool,
     /// Whether an item of a completion can have more to it than what came with the list.
@@ -656,8 +660,11 @@ pub struct ProxyRpcHandler {
     rx: Receiver<ProxyRpc>,
     id: Arc<AtomicU64>,
     /// The requests with no answer yet, `None` once the proxy has shut down: none comes after that.
-    pending: Arc<Mutex<Option<HashMap<u64, Box<dyn ProxyCallback>>>>>,
+    pending: Arc<Mutex<Option<Pending>>>,
 }
+
+/// Who waits for the answers, by the numbers of the requests.
+type Pending = HashMap<u64, Box<dyn ProxyCallback>>;
 
 impl ProxyRpcHandler {
     #[must_use]

@@ -48,6 +48,11 @@ pub struct Setting {
 }
 
 /// Typesets the TeX `source`, given without its `$`.
+///
+/// # Errors
+///
+/// [`MathError::Invalid`] when the source is not known TeX, [`MathError::Empty`] when there is
+/// nothing to show.
 pub fn render(source: &str, setting: Setting) -> Result<Formula, MathError> {
     // The library is for input of any kind, but a panic in it must not end the application.
     catch_unwind(AssertUnwindSafe(|| typeset(source, setting))).unwrap_or_else(
@@ -104,13 +109,18 @@ fn typeset(source: &str, setting: Setting) -> Result<Formula, MathError> {
     let (_, content) = svg
         .split_once('>')
         .ok_or_else(|| MathError::Invalid("the formula has no picture".into()))?;
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a picture of a formula has no more than thousands of pixels"
+    )]
+    let pixels = |length: f64| length as f32;
     Ok(Formula {
         svg: format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{total}" viewBox="0 0 {width} {total}">{content}"#
         ),
-        width: width as f32,
-        height: height as f32,
-        depth: (total - height) as f32,
+        width: pixels(width),
+        height: pixels(height),
+        depth: pixels(total - height),
     })
 }
 

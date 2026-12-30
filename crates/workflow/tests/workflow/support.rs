@@ -155,7 +155,7 @@ impl World {
     }
 
     /// Saves the steps as a workflow, runs it and waits for its end.
-    pub fn run(&self, engine: &Engine, steps: Value) -> RunRow {
+    pub fn run(&self, engine: &Engine, steps: &Value) -> RunRow {
         let definition = json!({ "name": "Test", "steps": steps });
         let workflow = self.save(engine, &definition);
         self.end_of(&self.start(engine, &workflow))

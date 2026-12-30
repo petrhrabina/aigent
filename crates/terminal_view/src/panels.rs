@@ -208,7 +208,7 @@ impl TerminalPanels {
             return;
         };
         if !self.docks.contains_key(&workspace) {
-            let dock = self.dock(&workspace, window, cx);
+            let dock = Self::dock(&workspace, window, cx);
             self.docks.insert(workspace.clone(), dock);
             self.restore(&workspace, window, cx);
         }
@@ -220,7 +220,6 @@ impl TerminalPanels {
     }
 
     fn dock(
-        &self,
         workspace: &WorkspaceId,
         window: &mut Window,
         cx: &mut Context<Self>,

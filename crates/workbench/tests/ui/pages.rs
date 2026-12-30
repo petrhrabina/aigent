@@ -41,13 +41,16 @@ trait World: Backend + Sized + 'static {
     fn start(name: &str, cx: &mut TestAppContext) -> Start<Self>;
 }
 
+type AddPrice<B> = Box<dyn Fn(&B, &PageScope, &str)>;
+type WriteTemplate<B> = Box<dyn Fn(&B, &PageScope, &str, Option<&str>)>;
+
 struct Start<B> {
     test: Test<B>,
     scope: PageScope,
     /// Adds a price for the owner of the scope.
-    add_price: Box<dyn Fn(&B, &PageScope, &str)>,
+    add_price: AddPrice<B>,
     /// Writes a template of the scope, `None` removes it.
-    write: Box<dyn Fn(&B, &PageScope, &str, Option<&str>)>,
+    write: WriteTemplate<B>,
     _disk: Option<Disk>,
 }
 

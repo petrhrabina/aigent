@@ -171,8 +171,8 @@ fn nothing_can_be_changed() {
         let mut queries = world.store.queries(shop.clone()).unwrap();
         assert!(queries.has_rows(sql, false).is_err(), "{sql}");
         // The connection is as it was.
-        let fine = queries.rows("select name from price_list", 9).unwrap();
-        assert_eq!(texts(&fine), [["Apple"]], "{sql}");
+        let rows = queries.rows("select name from price_list", 9).unwrap();
+        assert_eq!(texts(&rows), [["Apple"]], "{sql}");
     }
     assert_eq!(state(), before);
     assert_eq!(files(), 1);

@@ -50,6 +50,10 @@ impl ThreadMeta {
 
 impl Store {
     /// All that is known, of every workspace. There is little of it, so it is read at once.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database cannot be read.
     pub fn thread_metas(&self) -> Result<Vec<ThreadMeta>> {
         self.read("What is known of the threads could not be read", |it| {
             it.prepare(
@@ -63,6 +67,10 @@ impl Store {
     }
 
     /// Keeps it in place of what was known. When it says nothing, there is no record of it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database cannot be written.
     pub fn set_thread_meta(&self, meta: &ThreadMeta) -> Result<()> {
         let meta = meta.clone();
         let what_failed = "The state of the thread could not be saved";
@@ -102,19 +110,23 @@ impl Store {
         })?;
         // A draft is saved while it is being written, and no page can see it.
         if has_changed {
-            self.tell(ViewsChanged::everywhere([THREADS.to_string()]));
+            self.tell(&ViewsChanged::everywhere([THREADS.to_string()]));
         }
         Ok(())
     }
 
     /// Forgets a thread that is gone. One that is not known is no error.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database cannot be written.
     pub fn remove_thread_meta(&self, thread: &ThreadId) -> Result<()> {
         let id = thread.to_string();
         self.write("The thread could not be forgotten", move |it| {
             it.execute("DELETE FROM thread_meta WHERE conversation = ?1", [id])?;
             Ok(())
         })?;
-        self.tell(ViewsChanged::everywhere([THREADS.to_string()]));
+        self.tell(&ViewsChanged::everywhere([THREADS.to_string()]));
         Ok(())
     }
 }

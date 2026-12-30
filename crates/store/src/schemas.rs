@@ -168,6 +168,11 @@ impl Store {
     /// - Records that no longer fit after their schema has changed. They stay and are read as they are.
     /// - Records of a kind that has no schema any more. They stay, but no query reaches them until it
     ///   comes back.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the folder or the database cannot be read. One schema that cannot be is only a
+    /// problem of the listing.
     pub fn load_schemas(&self, folder: &Path) -> Result<Listing<Kind>> {
         let what_failed =
             format!("The schemas in {} could not be loaded", folder.display());
@@ -219,7 +224,7 @@ impl Store {
         let kinds = schemas.values().map(|it| it.kind.clone()).collect();
         *current = schemas;
         drop(current);
-        self.tell(ViewsChanged::everywhere(changed.into_iter().chain(gone)));
+        self.tell(&ViewsChanged::everywhere(changed.into_iter().chain(gone)));
         Ok(Listing {
             items: kinds,
             problems,

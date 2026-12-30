@@ -124,6 +124,10 @@ fn formatted(text: &str) -> String {
     lines.collect()
 }
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "it is what all the questions return"
+)]
 fn ready<T: Send + 'static>(answer: T) -> Result<Asked<T>, CopyEnded> {
     Ok(Box::pin(async move { Ok(answer) }))
 }

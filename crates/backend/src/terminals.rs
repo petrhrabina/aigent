@@ -70,21 +70,20 @@ impl ShellSettings {
         terminal: &NewTerminal,
         chosen: &TerminalSettings,
     ) -> TerminalProfile {
-        let (program, arguments, folder) = match &terminal.task {
-            Some(task) => (&self.task, vec![task.clone()], terminal.cwd.as_path()),
-            None => {
-                let folder = if terminal.folder.is_dir() {
-                    &terminal.folder
-                } else {
-                    tracing::debug!("the folder of a terminal is gone");
-                    &terminal.cwd
-                };
-                let (program, arguments) = match chosen.shell.trim() {
-                    "" => (&self.program, &self.arguments),
-                    _ => (&chosen.shell, &chosen.shell_arguments),
-                };
-                (program, arguments.clone(), folder.as_path())
-            }
+        let (program, arguments, folder) = if let Some(task) = &terminal.task {
+            (&self.task, vec![task.clone()], terminal.cwd.as_path())
+        } else {
+            let folder = if terminal.folder.is_dir() {
+                &terminal.folder
+            } else {
+                tracing::debug!("the folder of a terminal is gone");
+                &terminal.cwd
+            };
+            let (program, arguments) = match chosen.shell.trim() {
+                "" => (&self.program, &self.arguments),
+                _ => (&chosen.shell, &chosen.shell_arguments),
+            };
+            (program, arguments.clone(), folder.as_path())
         };
         TerminalProfile {
             name: String::new(),

@@ -373,7 +373,7 @@ pub(crate) fn signatures(it: lsp_types::SignatureHelp) -> Option<Signatures> {
     })
 }
 
-pub(crate) fn highlight(it: lsp_types::DocumentHighlight) -> Highlight {
+pub(crate) fn highlight(it: &lsp_types::DocumentHighlight) -> Highlight {
     Highlight {
         range: range(it.range),
         is_write: it.kind == Some(lsp_types::DocumentHighlightKind::WRITE),
@@ -611,8 +611,8 @@ mod tests {
     fn a_work_keeps_what_the_server_does_not_say_again() {
         let told =
             |value| serde_json::from_value::<WorkDoneProgress>(value).unwrap();
-        let begin = json!({ "kind": "begin", "title": "Indexing", "percentage": 0 });
-        let begun = work(None, told(begin)).unwrap();
+        let first = json!({ "kind": "begin", "title": "Indexing", "percentage": 0 });
+        let begun = work(None, told(first)).unwrap();
         let report = json!({ "kind": "report", "message": "1/2 (core)" });
         let at = work(Some(&begun), told(report.clone())).unwrap();
         assert_eq!(at.title, "Indexing");

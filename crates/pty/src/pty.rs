@@ -94,6 +94,10 @@ pub struct Terminal {
 
 impl Terminal {
     /// Starts the program of the profile, or the shell of the user without one.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the system has no terminal to give or the program does not start.
     pub fn new(
         term_id: TermId,
         profile: TerminalProfile,
@@ -155,6 +159,30 @@ impl Terminal {
         // One that a signal has ended has no code.
         let code = status.and_then(|status| status.code());
         core_rpc.terminal_process_stopped(term_id, code);
+    }
+
+    /// Reads what is there now and passes it on. How much it was and whether nobody can print any
+    /// more, `None` when it cannot be read.
+    fn read_some(
+        &mut self,
+        core_rpc: &CoreRpcHandler,
+        buffer: &mut [u8],
+    ) -> Option<(usize, bool)> {
+        match read(self.pty.reader(), buffer) {
+            Ok((0, is_end)) => Some((0, is_end)),
+            Ok((length, _)) => {
+                core_rpc.update_terminal(self.term_id, buffer[..length].to_vec());
+                Some((length, false))
+            }
+            Err(err) => {
+                // The end of the shell comes as an event of its own.
+                tracing::debug!(
+                    "reading the terminal {:?} failed: {err:?}",
+                    self.term_id
+                );
+                None
+            }
+        }
     }
 
     /// Returns how the shell ended, `None` when it still runs and is to be ended.
@@ -222,23 +250,12 @@ impl Terminal {
                     }
                     PTY_READ_WRITE_TOKEN => {
                         if event.readable && ahead < LIMIT {
-                            match read(self.pty.reader(), &mut buffer) {
-                                Ok((0, is_end)) => has_hung_up |= is_end,
-                                Ok((length, _)) => {
+                            match self.read_some(core_rpc, &mut buffer) {
+                                Some((length, is_end)) => {
                                     ahead += length;
-                                    core_rpc.update_terminal(
-                                        self.term_id,
-                                        buffer[..length].to_vec(),
-                                    );
+                                    has_hung_up |= is_end;
                                 }
-                                Err(err) => {
-                                    // The end of the shell comes as an event of its own.
-                                    tracing::debug!(
-                                        "reading the terminal {:?} failed: {err:?}",
-                                        self.term_id
-                                    );
-                                    has_hung_up = true;
-                                }
+                                None => has_hung_up = true,
                             }
                         }
                         if event.writable

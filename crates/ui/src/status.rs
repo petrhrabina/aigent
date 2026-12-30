@@ -50,6 +50,7 @@ pub fn thread_icon(status: ThreadStatus, cx: &App) -> Icon {
 }
 
 /// The state, the time and the price of a run on one line.
+#[must_use]
 pub fn run_status(run: &Run) -> Div {
     h_flex()
         .gap_3()

@@ -237,6 +237,9 @@ pub(crate) fn check(plan: &Plan) -> Vec<Wrong> {
     wrong
 }
 
+/// The headers as they are sent, and the secrets in them.
+type Sent = (Vec<(String, String)>, Vec<String>);
+
 impl Brick for Fetch {
     fn info(&self) -> BrickInfo {
         info()
@@ -322,10 +325,7 @@ fn read(settings: &Value) -> Result<Settings, String> {
 
 impl Fetch {
     /// The headers as they are sent, and the secrets in them.
-    fn headers(
-        &self,
-        headers: &BTreeMap<String, Header>,
-    ) -> Result<(Vec<(String, String)>, Vec<String>), String> {
+    fn headers(&self, headers: &BTreeMap<String, Header>) -> Result<Sent, String> {
         let (mut sent, mut secrets) = (Vec::new(), Vec::new());
         for (name, header) in headers {
             let value = match header {

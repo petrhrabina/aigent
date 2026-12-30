@@ -1,5 +1,6 @@
 //! The conversation in the panel of a thread: a streamed answer, following its end, tools, diagrams.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -96,11 +97,11 @@ fn a_stream_is_gathered_and_only_the_transcript_hears_of_it(
         ]
     });
     cx.run_until_parked();
-    let (before, mut text) = (test.draws.get(), "Word".to_string());
+    let (before, mut content) = (test.draws.get(), "Word".to_string());
     // A word each millisecond for 0.3 s.
     for ix in 0..300 {
-        text.push_str(&format!(" word{ix}"));
-        let items = with_answer(&base, &text);
+        write!(content, " word{ix}").unwrap();
+        let items = with_answer(&base, &content);
         test.backend
             .give_items(&thread, items, ThreadStatus::Waiting)
             .unwrap();
@@ -119,7 +120,7 @@ fn a_stream_is_gathered_and_only_the_transcript_hears_of_it(
     // All of it is there, and then there is nothing to draw.
     test.read(cx, |state| {
         let last = state.thread.ready().unwrap().items.last().unwrap().clone();
-        assert_eq!(last.content, ItemContent::Assistant(text.clone()));
+        assert_eq!(last.content, ItemContent::Assistant(content.clone()));
     });
     test.expect_rest(cx);
     test.capture.expect_errors(&[]);
@@ -219,19 +220,20 @@ fn a_tool_opens_and_shows_all_only_when_asked(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_diagram_that_cannot_be_drawn_shows_its_source(cx: &mut TestAppContext) {
     let items = every_item();
-    let ItemContent::Assistant(text) = items[10].content.clone() else {
+    let ItemContent::Assistant(content) = items[10].content.clone() else {
         panic!("{:?}", items[10]);
     };
-    let places: Vec<_> = text.match_indices("```mermaid").map(|it| it.0).collect();
+    let places: Vec<_> =
+        content.match_indices("```mermaid").map(|it| it.0).collect();
     let (test, thread) = open_items("ui-diagram", items[9..11].to_vec(), cx);
     assert_eq!(test.count(("diagram", places[0]), cx), 1);
     assert_eq!(test.count(("diagram-failed", places[1]), cx), 1);
 
     // While it is written, it is code and nobody tries to draw it.
-    let half = &text[..places[0] + 30];
+    let half = &content[..places[0] + 30];
     test.give(&thread, with_answer(&items[9..10], half), cx);
     assert_eq!(test.count(("diagram", places[0]), cx), 0);
-    test.give(&thread, with_answer(&items[9..10], &text), cx);
+    test.give(&thread, with_answer(&items[9..10], &content), cx);
     assert_eq!(test.count(("diagram", places[0]), cx), 1);
 
     // Formulas, a table and alerts are there too.

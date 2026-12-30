@@ -41,12 +41,12 @@ fn target_of(link: &str, from: &str) -> Option<Target> {
     // A place in a page or in a file is not looked for, they open at the top.
     let path = link.split('#').next().unwrap_or_default();
     if !path.ends_with(PAGE) {
-        let (path, line) = match path.rsplit_once(':') {
-            Some((path, line)) => (path, Some(line.parse().ok()?)),
+        let (place, number) = match path.rsplit_once(':') {
+            Some((place, number)) => (place, Some(number.parse().ok()?)),
             None => (path, None),
         };
-        let path = path.trim_start_matches("./");
-        return (!path.is_empty()).then(|| Target::File(path.to_string(), line));
+        let place = place.trim_start_matches("./");
+        return (!place.is_empty()).then(|| Target::File(place.to_string(), number));
     }
     let mut parts: Vec<_> = from.split('/').collect();
     parts.pop();
@@ -94,9 +94,9 @@ impl AppState {
         });
         match target {
             Some(Target::Web) => cx.open_url(link),
-            Some(Target::File(path, None)) => self.open_file(path, cx),
-            Some(Target::File(path, Some(line))) => {
-                self.open_file_at(path, line, cx);
+            Some(Target::File(file, None)) => self.open_file(file, cx),
+            Some(Target::File(file, Some(number))) => {
+                self.open_file_at(file, number, cx);
             }
             Some(Target::Page(path)) => {
                 let inner = path
@@ -111,7 +111,7 @@ impl AppState {
                         (PageScope::Workspace(workspace), path)
                     }
                     // A page of a workspace does not know of which project it would be.
-                    _ => return self.leads_nowhere(link, cx),
+                    _ => return Self::leads_nowhere(link, cx),
                 };
                 let name = id.rsplit('/').next().unwrap_or(&id);
                 let page = Page {
@@ -122,13 +122,13 @@ impl AppState {
                 };
                 self.open_page(scope, page, cx);
             }
-            None => self.leads_nowhere(link, cx),
+            None => Self::leads_nowhere(link, cx),
         }
     }
 
-    fn leads_nowhere(&mut self, link: &str, cx: &mut Context<Self>) {
+    fn leads_nowhere(link: &str, cx: &mut Context<Self>) {
         let message = format!("{link} is no page, file or address");
-        self.show(NoticeLevel::Warning, "The link leads nowhere", message, cx);
+        Self::show(NoticeLevel::Warning, "The link leads nowhere", message, cx);
     }
 
     /// Reads the open page. What is in sight stays there until it is done.
@@ -199,7 +199,6 @@ impl AppState {
 
     /// The backend tells each of them once.
     pub(crate) fn on_page_problems(
-        &mut self,
         problems: &[BackendError],
         cx: &mut Context<Self>,
     ) {
@@ -207,7 +206,7 @@ impl AppState {
             let cause = problem as &(dyn Error + 'static);
             tracing::warn!(target: BACKEND, error = cause, "the files of pages have a problem");
             let title = "The pages are not complete";
-            self.show(NoticeLevel::Warning, title, problem.message.clone(), cx);
+            Self::show(NoticeLevel::Warning, title, problem.message.clone(), cx);
         }
     }
 }

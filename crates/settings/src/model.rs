@@ -45,6 +45,10 @@ pub enum ThemeChoice {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a switch of the user, any of them goes with any other"
+)]
 pub struct EditorSettings {
     font_family: String,
     font_size: f64,
@@ -101,6 +105,10 @@ impl Default for Settings {
 
 impl Settings {
     /// All of them by their sections, as they are in the file.
+    ///
+    /// # Panics
+    ///
+    /// Never, all of them can be written as JSON.
     #[must_use]
     pub fn values(&self) -> Value {
         serde_json::to_value(self).expect("the settings are plain data")
@@ -108,6 +116,10 @@ impl Settings {
 
     /// The same settings with one of them changed, `None` is its default. An error says what the value
     /// has to be.
+    ///
+    /// # Errors
+    ///
+    /// What the value has to be, or that there is no such setting.
     pub fn with(&self, key: &str, value: Option<&Value>) -> Result<Self, String> {
         let setting = crate::Setting::find(key)
             .ok_or_else(|| format!("there is no setting {key}"))?;
@@ -157,9 +169,30 @@ impl Settings {
         (or(&self.terminal.font_family, family), self.zoomed(size))
     }
 
-    fn zoomed(&self, size: f64) -> f32 {
-        (size * self.window.zoom) as f32
+    /// The height of a line in the editor, by that of its letters.
+    #[must_use]
+    pub fn line_height(&self) -> f32 {
+        narrow(self.editor.line_height)
     }
+
+    /// The same in the terminal.
+    #[must_use]
+    pub fn terminal_line_height(&self) -> f32 {
+        narrow(self.terminal.line_height)
+    }
+
+    fn zoomed(&self, size: f64) -> f32 {
+        narrow(size * self.window.zoom)
+    }
+}
+
+/// A size for drawing.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a size has a few digits, and the check of the settings gives it a limit"
+)]
+fn narrow(size: f64) -> f32 {
+    size as f32
 }
 
 fn or<'a>(own: &'a str, other: &'a str) -> &'a str {

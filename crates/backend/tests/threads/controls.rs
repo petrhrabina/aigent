@@ -31,8 +31,8 @@ fn settings(world: &World, models: &[(&str, &[&str])]) -> ClaudeSettings {
 const LEVELS: &[&str] = &["low", "high"];
 
 impl Test {
-    fn choose(&self, id: &ThreadId, option: ChatOption) {
-        self.backend.set_chat_option(id, &option).unwrap();
+    fn choose(&self, id: &ThreadId, option: &ChatOption) {
+        self.backend.set_chat_option(id, option).unwrap();
     }
 
     fn options(&self, id: &ThreadId) -> ChatOptions {
@@ -53,7 +53,7 @@ impl Test {
     }
 
     /// The stand-in asks for all of these at once.
-    fn ask_for(&self, id: &ThreadId, requests: Value) -> Vec<Request> {
+    fn ask_for(&self, id: &ThreadId, requests: &Value) -> Vec<Request> {
         let count = requests.as_array().unwrap().len();
         self.send(id, &format!("ask {requests}"));
         self.wait(id, |it| it.chat.as_ref().unwrap().requests.len() == count);
@@ -65,7 +65,7 @@ impl Test {
         &self,
         id: &ThreadId,
         request: &Request,
-        decision: Decision,
+        decision: &Decision,
     ) -> Value {
         self.decide(id, request, decision);
         let decisions: Value = serde_json::from_str(&self.last_answer(id)).unwrap();
@@ -108,7 +108,7 @@ fn a_model_and_an_effort_are_told_to_claude_and_kept() {
     assert_eq!(test.options(&id), ChatOptions::default());
     assert!(test.chat(&id).models.is_empty(), "nobody has told yet");
     // Chosen before Claude runs, it is told at the start.
-    test.choose(&id, effort("high"));
+    test.choose(&id, &effort("high"));
     assert_eq!(world.claude.starts(), [] as [u32; 0]);
     assert_eq!(test.told(&id, "flag effort"), "high");
     let known = test.chat(&id).models;
@@ -135,17 +135,17 @@ fn a_model_and_an_effort_are_told_to_claude_and_kept() {
     // Also in the middle of a turn, the stand-in tells the last thing it was told.
     test.send(&id, "write one");
     test.wait(&id, |it| it.thread.status == ThreadStatus::Working);
-    test.choose(&id, model("opus"));
+    test.choose(&id, &model("opus"));
     test.backend.stop_thread(&id).unwrap();
     test.wait(&id, |it| it.thread.status == ThreadStatus::Idle);
     assert_eq!(test.options(&id).effort.as_deref(), Some("high"));
-    test.choose(&id, effort("low"));
+    test.choose(&id, &effort("low"));
     assert!(test.told(&id, "control").contains(r#""effortLevel":"low""#));
-    test.choose(&id, ChatOption::Effort(None));
+    test.choose(&id, &ChatOption::Effort(None));
     assert!(test.told(&id, "control").contains(r#""effortLevel":null"#));
-    test.choose(&id, effort("low"));
+    test.choose(&id, &effort("low"));
     // This one has no efforts, so the effort goes back to its own.
-    test.choose(&id, model("haiku"));
+    test.choose(&id, &model("haiku"));
     let expected = ChatOptions {
         model: Some("haiku".into()),
         ..ChatOptions::default()
@@ -158,12 +158,12 @@ fn a_model_and_an_effort_are_told_to_claude_and_kept() {
     assert_eq!(world.claude.starts().len(), 1);
 
     // A new thread begins with it, the older one keeps its own.
-    test.choose(&id, model("opus"));
-    test.choose(&id, effort("low"));
+    test.choose(&id, &model("opus"));
+    test.choose(&id, &effort("low"));
     let other = test.create();
     assert_ne!(other, id);
     assert_eq!(test.options(&other), test.options(&id));
-    test.choose(&other, model("haiku"));
+    test.choose(&other, &model("haiku"));
     test.ask(&other, "echo hi");
     test.backend.set_draft(&other, "more").unwrap();
     test.backend.set_draft(&id, "more").unwrap();
@@ -177,7 +177,7 @@ fn a_model_and_an_effort_are_told_to_claude_and_kept() {
     assert_eq!(test.told(&id, "flag model"), "opus");
     assert_eq!(test.told(&id, "flag effort"), "low");
     // The default one is no name to Claude.
-    test.choose(&other, model("default"));
+    test.choose(&other, &model("default"));
     assert_eq!(test.options(&other).model, None);
     assert_eq!(test.told(&other, "flag model"), "undefined");
 }
@@ -189,7 +189,7 @@ fn a_model_that_is_no_longer_there_gives_way_to_the_default_one() {
     let test = world.open_with(settings(&world, old));
     let id = test.create();
     test.backend.start_thread(&id).unwrap();
-    test.choose(&id, model("opus"));
+    test.choose(&id, &model("opus"));
     test.backend.set_draft(&id, "kept").unwrap();
     drop(test);
 
@@ -212,7 +212,7 @@ fn the_user_is_told_that_the_model_has_gone() {
     let test = world.open_with(settings(&world, &[("opus", LEVELS)]));
     let id = test.create();
     test.backend.start_thread(&id).unwrap();
-    test.choose(&id, model("opus"));
+    test.choose(&id, &model("opus"));
     test.backend.set_draft(&id, "kept").unwrap();
     drop(test);
     let test = world.open_with(settings(&world, &[("fable", LEVELS)]));
@@ -228,21 +228,21 @@ fn a_mode_is_kept_for_its_thread_and_follows_claude() {
     let world = World::new();
     let test = world.open();
     let id = test.create();
-    test.choose(&id, ChatOption::Mode(Mode::Plan));
+    test.choose(&id, &ChatOption::Mode(Mode::Plan));
     assert_eq!(test.told(&id, "flag permission-mode"), "plan");
     // The user has said yes to the plan, so Claude ends the mode by itself.
     let plan = json!([{ "tool_name": "ExitPlanMode", "input": { "plan": "1. **Do** it\n" } }]);
-    let request = test.ask_for(&id, plan.clone()).remove(0);
+    let request = test.ask_for(&id, &plan).remove(0);
     assert_eq!(request.kind, RequestKind::Plan("1. **Do** it".into()));
-    let decision = test.decided(&id, &request, Decision::Deny("Shorter".into()));
+    let decision = test.decided(&id, &request, &Decision::Deny("Shorter".into()));
     assert_eq!(decision["message"], "Shorter");
     assert_eq!(test.options(&id).mode, Mode::Plan);
-    let request = test.ask_for(&id, plan).remove(0);
-    let decision = test.decided(&id, &request, Decision::Allow);
+    let request = test.ask_for(&id, &plan).remove(0);
+    let decision = test.decided(&id, &request, &Decision::Allow);
     assert_eq!(decision["behavior"], "allow");
     assert_eq!(test.options(&id).mode, Mode::Ask);
 
-    test.choose(&id, ChatOption::Mode(Mode::AcceptEdits));
+    test.choose(&id, &ChatOption::Mode(Mode::AcceptEdits));
     assert!(test.told(&id, "control").contains("acceptEdits"));
     let never = ChatOption::Mode(Mode::Bypass);
     refusal(test.backend.set_chat_option(&id, &never));
@@ -272,7 +272,7 @@ fn a_yes_for_good_says_what_it_allows_and_holds_as_long() {
         "input": { "command": "touch /tmp/b", "description": "Make b", "run_in_background": true },
         "description": "touch /tmp/b", "blocked_path": "/tmp/b", "permission_suggestions": suggestions,
     }]);
-    let request = test.ask_for(&id, asked).remove(0);
+    let request = test.ask_for(&id, &asked).remove(0);
     let permission = permission(&request);
     assert_eq!(permission.input, "touch /tmp/b");
     assert_eq!(permission.purpose.as_deref(), Some("Make b"));
@@ -302,7 +302,7 @@ fn a_yes_for_good_says_what_it_allows_and_holds_as_long() {
     assert!(grants[3].0.starts_with("Accept edits: Changes files"));
     assert!(grants[4].0.contains("castSpell"), "{grants:?}");
 
-    let decision = test.decided(&id, &request, Decision::AllowAlways);
+    let decision = test.decided(&id, &request, &Decision::AllowAlways);
     assert_eq!(decision["updatedPermissions"], suggestions);
     // The mode came with it and ends with it.
     assert_eq!(test.options(&id).mode, Mode::AcceptEdits);
@@ -323,13 +323,13 @@ fn a_no_carries_the_reason_and_care_is_asked_for() {
         "tool_name": "Edit", "decision_reason": "It is a secret", "default_to_no": true,
         "input": { "file_path": "src/../../x", "old_string": "a", "new_string": "b" },
     }]);
-    let request = test.ask_for(&id, asked).remove(0);
+    let request = test.ask_for(&id, &asked).remove(0);
     let outside = test.cwd.parent().unwrap().join("x");
     let warning = format!("It is outside of the workspace: {}", outside.display());
     let expected = [warning.as_str(), "It is a secret"];
     assert_eq!(permission(&request).warnings, expected);
     assert!(permission(&request).needs_care);
-    let decision = test.decided(&id, &request, Decision::Deny(" Use y ".into()));
+    let decision = test.decided(&id, &request, &Decision::Deny(" Use y ".into()));
     assert_eq!(decision["behavior"], "deny");
     assert_eq!(decision["message"], "Use y");
 }
@@ -349,16 +349,16 @@ fn more_can_ask_at_once_and_each_gets_its_answer() {
         { "tool_name": "Bash", "input": { "command": "two" } },
         bash("three", "agent-2"),
     ]);
-    let requests = test.ask_for(&id, asked);
+    let requests = test.ask_for(&id, &asked);
     let askers: Vec<_> = requests.iter().map(|it| it.asker.as_deref()).collect();
     assert_eq!(askers, [Some("Find it"), None, Some("a subagent")]);
     // Not in the order they came.
-    test.answer(&id, &requests[1], Decision::Allow);
-    test.answer(&id, &requests[2], Decision::Deny("three".into()));
+    test.answer(&id, &requests[1], &Decision::Allow);
+    test.answer(&id, &requests[2], &Decision::Deny("three".into()));
     let left = test.chat(&id).requests;
     assert_eq!(left, requests[..1]);
     assert_eq!(test.status(&id), ThreadStatus::Waiting);
-    test.decide(&id, &left[0], Decision::Deny("one".into()));
+    test.decide(&id, &left[0], &Decision::Deny("one".into()));
     let decisions: Value = serde_json::from_str(&test.last_answer(&id)).unwrap();
     assert_eq!(decisions[0]["message"], "one");
     assert_eq!(decisions[1]["behavior"], "allow");
@@ -383,7 +383,7 @@ fn questions_are_answered_by_choices_and_own_words() {
         question("Which?", false), question("Which ones?", true), question("Why?", false),
     ] });
     let asked = json!([{ "tool_name": "AskUserQuestion", "input": input }]);
-    let request = test.ask_for(&id, asked.clone()).remove(0);
+    let request = test.ask_for(&id, &asked).remove(0);
     let RequestKind::Questions(questions) = &request.kind else {
         panic!("{request:?}")
     };
@@ -410,15 +410,15 @@ fn questions_are_answered_by_choices_and_own_words() {
     }
     let answers = [vec!["Red"], vec!["Blue", "green too"], vec![]];
     let answers = answers.map(|it| it.into_iter().map(String::from).collect());
-    let decision = test.decided(&id, &request, Decision::Answers(answers.into()));
+    let decision = test.decided(&id, &request, &Decision::Answers(answers.into()));
     let mut expected = input;
     expected["answers"] = json!({
         "Which?": "Red", "Which ones?": "Blue, green too", "Why?": "[No preference]",
     });
     assert_eq!(decision["updatedInput"], expected);
 
-    let request = test.ask_for(&id, asked).remove(0);
-    let decision = test.decided(&id, &request, no());
+    let request = test.ask_for(&id, &asked).remove(0);
+    let decision = test.decided(&id, &request, &no());
     let message = decision["message"].as_str().unwrap();
     assert!(message.contains("does not want to answer"), "{message}");
     // One that cannot be read does not hold Claude for ever.
@@ -500,7 +500,7 @@ fn the_queue_is_sent_one_by_one_and_can_be_changed() {
     refusal(gone);
 
     while test.events.try_recv().is_ok() {}
-    test.answer(&id, &request, Decision::Allow);
+    test.answer(&id, &request, &Decision::Allow);
     test.wait(&id, |it| it.thread.status == ThreadStatus::Idle);
     assert_eq!(test.queue(&id), [] as [&str; 0]);
     assert_eq!(test.users(&id)[1..], ["echo one", "echo three", "echo two"]);
@@ -576,7 +576,7 @@ fn after_a_stop_an_error_and_a_restart_the_queue_waits() {
     });
     test.send(&id, &format!("raw {failure}"));
     test.send(&id, "echo four");
-    test.answer(&id, &request, Decision::Allow);
+    test.answer(&id, &request, &Decision::Allow);
     test.wait(&id, |it| it.chat.as_ref().unwrap().queue.held.is_some());
     assert_eq!(held(&test), "The last answer has failed");
     assert_eq!(test.queue(&id), ["echo four"]);

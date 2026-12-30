@@ -52,7 +52,7 @@ fn language(name: &str) -> &'static Language {
 /// The kit makes the comments of the languages in a table of its own, and we those of the others.
 /// Both do it by ours.
 #[gpui_kit::test]
-async fn lines_of_each_language_become_comments(cx: &mut TestAppContext) {
+fn lines_of_each_language_become_comments(cx: &mut TestAppContext) {
     let disk = Disk::new();
     let cwd = disk.folder("app", &["a.txt"]);
     let test = open_real("languages-comments", &[&cwd], cx);
@@ -83,7 +83,7 @@ async fn lines_of_each_language_become_comments(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn brackets_and_indents_follow_the_language(cx: &mut TestAppContext) {
+fn brackets_and_indents_follow_the_language(cx: &mut TestAppContext) {
     let disk = Disk::new();
     let names = [
         "a.rs", "a.ts", "a.py", "a.go", "a.lua", "a.clj", "a.md", "a.yml",
@@ -124,7 +124,7 @@ async fn brackets_and_indents_follow_the_language(cx: &mut TestAppContext) {
 /// Who writes in one file and opens another goes on in that one. It is loaded for a while, and the
 /// editor of the first one is gone by then.
 #[gpui_kit::test]
-async fn the_next_file_takes_the_focus_over(cx: &mut TestAppContext) {
+fn the_next_file_takes_the_focus_over(cx: &mut TestAppContext) {
     let disk = Disk::new();
     let cwd = disk.folder("app", &["a.txt", "b.txt", "c.txt"]);
     fs::write(cwd.join("c.txt"), [0xff, 0xfe, 0x00]).unwrap();
@@ -154,8 +154,8 @@ async fn the_next_file_takes_the_focus_over(cx: &mut TestAppContext) {
 async fn a_file_gets_the_colours_that_had_to_be_downloaded(cx: &mut TestAppContext) {
     let disk = Disk::new();
     let cwd = disk.folder("app", &["main.rs", "a.ron", "b.ron", "c.txt"]);
-    let text = "(\n  a \"b\"\n  1\n)\n";
-    write(&cwd, "a.ron", text);
+    let content = "(\n  a \"b\"\n  1\n)\n";
+    write(&cwd, "a.ron", content);
     let server = Server::new(Answer::Whole);
     let grammars = Grammars::new(
         paths::Directory::grammars_directory().unwrap(),
@@ -179,9 +179,9 @@ async fn a_file_gets_the_colours_that_had_to_be_downloaded(cx: &mut TestAppConte
     };
     assert_eq!(folds(cx), 1);
     let mut drawn = SyntaxHighlighter::new("ron");
-    drawn.update(None, &Rope::from(text), None);
+    drawn.update(None, &Rope::from(content), None);
     let theme = HighlightTheme::default_dark();
-    let styles = drawn.styles(&(0..text.len()), &*theme);
+    let styles = drawn.styles(&(0..content.len()), &*theme);
     let colour_at = |at: usize| {
         let mut styles = styles.iter();
         let (_, style) = styles.find(|(range, _)| range.contains(&at)).unwrap();
@@ -191,12 +191,12 @@ async fn a_file_gets_the_colours_that_had_to_be_downloaded(cx: &mut TestAppConte
     for (at, name) in [("a", "property"), ("\"b", "string"), ("1", "number")] {
         let colour = syntax.style(name).unwrap().color;
         assert!(colour.is_some());
-        assert_eq!(colour_at(text.find(at).unwrap()), colour, "{at}");
+        assert_eq!(colour_at(content.find(at).unwrap()), colour, "{at}");
     }
 
     // The next files have it already, one whose language the user has chosen too.
     test.act(cx, |state, cx| state.open_file("b.ron".into(), cx));
-    test.open_with("c.txt", text, cx);
+    test.open_with("c.txt", content, cx);
     assert_eq!(folds(cx), 0);
     test.act(cx, |state, cx| state.set_language(language("ron"), cx));
     test.draw(cx);
@@ -239,9 +239,7 @@ async fn without_a_network_files_open_without_colours_and_it_is_told_once(
 }
 
 #[gpui_kit::test]
-async fn a_text_is_found_and_replaced_and_an_undo_takes_it_back(
-    cx: &mut TestAppContext,
-) {
+fn a_text_is_found_and_replaced_and_an_undo_takes_it_back(cx: &mut TestAppContext) {
     let disk = Disk::new();
     let cwd = disk.folder("app", &["a.txt"]);
     write(&cwd, "a.txt", "one two\none\nthree one\n");
@@ -279,7 +277,7 @@ async fn a_text_is_found_and_replaced_and_an_undo_takes_it_back(
 }
 
 #[gpui_kit::test]
-async fn the_commands_of_the_editor_have_keys_and_are_in_the_palette(
+fn the_commands_of_the_editor_have_keys_and_are_in_the_palette(
     cx: &mut TestAppContext,
 ) {
     let disk = Disk::new();
@@ -341,7 +339,7 @@ async fn the_commands_of_the_editor_have_keys_and_are_in_the_palette(
 }
 
 #[gpui_kit::test]
-async fn the_status_bar_tells_of_the_file_and_changes_it(cx: &mut TestAppContext) {
+fn the_status_bar_tells_of_the_file_and_changes_it(cx: &mut TestAppContext) {
     let disk = Disk::new();
     let cwd = disk.folder("app", &["a.go", "b.txt"]);
     write(&cwd, "a.go", "func a() {\r\n\tb()\r\n}\r\n");
@@ -367,11 +365,11 @@ async fn the_status_bar_tells_of_the_file_and_changes_it(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-async fn a_large_file_has_no_colours_and_says_so(cx: &mut TestAppContext) {
+fn a_large_file_has_no_colours_and_says_so(cx: &mut TestAppContext) {
     let disk = Disk::new();
     let cwd = disk.folder("app", &["a.rs"]);
-    let text = "fn a() {\n    b();\n}\n".repeat(300_000);
-    write(&cwd, "a.rs", &text);
+    let content = "fn a() {\n    b();\n}\n".repeat(300_000);
+    write(&cwd, "a.rs", &content);
     let test = open_real("languages-large", &[&cwd], cx);
     test.act(cx, |state, cx| state.open_file("a.rs".into(), cx));
     let limit = test.read(cx, |state| {

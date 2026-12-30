@@ -243,8 +243,12 @@ impl RequestView {
         let id = SharedString::from(format!("request-{}", self.request.id));
         let input = match (diff, &asked.patch) {
             (Some((diff, rows)), Some(patch)) => {
-                let path = patch.files.first().map(|it| it.path.clone());
+                let file = patch.files.first().map(|it| it.path.clone());
                 // The library draws only the rows in sight, so it has to know its height.
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "an edit that is asked about has no more than hundreds of rows"
+                )]
                 let height = theme.mono_font_size * 1.6 * (*rows as f32);
                 let diff = Diff::new(diff)
                     .line_number(true)
@@ -259,7 +263,7 @@ impl RequestView {
                     .gap_1()
                     .text_sm()
                     .font_family(theme.mono_font_family.clone())
-                    .children(path)
+                    .children(file)
                     .child(
                         div()
                             .id("request-diff")
@@ -402,7 +406,6 @@ impl RequestView {
     }
 
     fn question_buttons(
-        &self,
         form: &Entity<QuestionnaireState>,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -464,10 +467,14 @@ impl RequestView {
                     .disabled(!navigation.is_confirmable()),
                 )
             })
-            .child(self.no("Don't answer", "Claude goes on without an answer", cx))
+            .child(Self::no(
+                "Don't answer",
+                "Claude goes on without an answer",
+                cx,
+            ))
     }
 
-    fn no(&self, label: &'static str, does: &str, cx: &Context<Self>) -> Button {
+    fn no(label: &'static str, does: &str, cx: &Context<Self>) -> Button {
         Button::new("reject")
             .small()
             .outline()
@@ -528,7 +535,7 @@ impl RequestView {
                                 })),
                         )
                     })
-                    .child(self.no("No", no, cx))
+                    .child(Self::no("No", no, cx))
                     .child(
                         Button::new("cancel-turn")
                             .small()
@@ -555,7 +562,7 @@ impl Render for RequestView {
         let (content, buttons) = match (&self.request.kind, &self.body) {
             (RequestKind::Questions(questions), Body::Questions(form)) => (
                 self.questions(questions, form, cx).into_any_element(),
-                self.question_buttons(form, cx).into_any_element(),
+                Self::question_buttons(form, cx).into_any_element(),
             ),
             (RequestKind::Permission(asked), Body::Permission(diff)) => (
                 self.permission(asked, diff.as_ref(), cx).into_any_element(),

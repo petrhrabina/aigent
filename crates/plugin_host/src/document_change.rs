@@ -148,9 +148,9 @@ mod tests {
             .collect()
     }
 
-    fn at(start: (u32, u32), end: (u32, u32)) -> Option<Range> {
+    fn at(start: (u32, u32), end: (u32, u32)) -> Range {
         let position = |(line, character)| Position::new(line, character);
-        Some(Range::new(position(start), position(end)))
+        Range::new(position(start), position(end))
     }
 
     #[test]
@@ -160,19 +160,19 @@ mod tests {
         let len = text.len();
         assert_eq!(
             told(text, &[edit(5..9, "xy", len)]),
-            [(at((1, 1), (1, 3)), "xy".to_string())]
+            [(Some(at((1, 1), (1, 3))), "xy".to_string())]
         );
         // The second edit speaks of the text after the first.
         assert_eq!(
             told("ab", &[edit(1..1, "\n", 2), edit(2..3, "", 3)]),
             [
-                (at((0, 1), (0, 1)), "\n".to_string()),
-                (at((1, 0), (1, 1)), String::new()),
+                (Some(at((0, 1), (0, 1))), "\n".to_string()),
+                (Some(at((1, 0), (1, 1))), String::new()),
             ]
         );
         assert_eq!(
             told("", &[edit(0..0, "a", 0)]),
-            [(at((0, 0), (0, 0)), "a".to_string())]
+            [(Some(at((0, 0), (0, 0))), "a".to_string())]
         );
     }
 
@@ -211,7 +211,7 @@ mod properties {
             if (line, column) == (position.line, position.character) {
                 return at;
             }
-            column += character.len_utf16() as u32;
+            column += u32::try_from(character.len_utf16()).unwrap();
             last = character;
         }
         if last == '\n' || returns && last == '\r' {

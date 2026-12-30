@@ -38,7 +38,7 @@ impl Test {
         self.read(cx, |it| it.mistakes.get(of).cloned().unwrap_or_default())
     }
 
-    fn theme(&self, cx: &TestAppContext) -> String {
+    fn theme(cx: &TestAppContext) -> String {
         cx.read(|cx| cx.theme().theme_name().to_string())
     }
 }
@@ -62,7 +62,7 @@ fn a_change_of_the_file_is_seen_in_the_open_window(cx: &mut TestAppContext) {
         cx,
     );
     test.expect_rest(cx);
-    assert_eq!(test.theme(cx), "Default Light");
+    assert_eq!(Test::theme(cx), "Default Light");
     cx.read(|cx| {
         assert_eq!(cx.theme().font_size, px(18.));
         assert_eq!(cx.theme().mono_font_size, px(26.));
@@ -107,7 +107,7 @@ fn a_change_of_the_file_is_seen_in_the_open_window(cx: &mut TestAppContext) {
         test.mistakes("settings.toml", cx),
         [] as [std::string::String; 0]
     );
-    assert_eq!(test.theme(cx), "One Dark");
+    assert_eq!(Test::theme(cx), "One Dark");
     test.expect_rest(cx);
     test.capture.expect_errors(&[]);
 }
@@ -130,13 +130,13 @@ fn the_window_writes_only_what_is_changed(cx: &mut TestAppContext) {
     assert!(test.read(cx, |it| it.settings.editor.wrap));
     assert!(!test.backend.settings_file().contains("wrap"));
     test.wait_for_write(cx);
-    let text = test.backend.settings_file();
-    assert!(text.contains("# mine\n[editor]\n"), "{text}");
+    let content = test.backend.settings_file();
+    assert!(content.contains("# mine\n[editor]\n"), "{content}");
     assert!(
-        text.contains("tab-width = 2 # wide\nfuture = 1\n"),
-        "{text}"
+        content.contains("tab-width = 2 # wide\nfuture = 1\n"),
+        "{content}"
     );
-    assert!(text.contains("wrap = true"), "{text}");
+    assert!(content.contains("wrap = true"), "{content}");
     test.act(cx, |it, cx| {
         it.set_setting("editor.wrap", Some(json!(false)), cx);
     });
@@ -208,24 +208,24 @@ fn a_theme_is_seen_in_the_palette_before_it_is_chosen(cx: &mut TestAppContext) {
     // Nothing runs in this workspace, so the window can rest.
     let test = open("settings-themes", 4, cx);
     test.run(OpenThemes, cx);
-    assert_eq!(test.theme(cx), "One Dark");
+    assert_eq!(Test::theme(cx), "One Dark");
     test.write("light", cx);
-    assert_eq!(test.theme(cx), "Default Light");
+    assert_eq!(Test::theme(cx), "Default Light");
     test.press("escape", cx);
     test.press("escape", cx);
     assert_eq!(test.count("palette", cx), 0);
-    assert_eq!(test.theme(cx), "One Dark");
+    assert_eq!(Test::theme(cx), "One Dark");
 
     test.run(OpenThemes, cx);
     test.write("light", cx);
     test.press("enter", cx);
-    assert_eq!(test.theme(cx), "Default Light");
+    assert_eq!(Test::theme(cx), "Default Light");
     test.wait_for_write(cx);
-    let text = test.backend.settings_file();
-    assert!(text.contains("theme = \"light\""), "{text}");
+    let content = test.backend.settings_file();
+    assert!(content.contains("theme = \"light\""), "{content}");
     assert!(
-        !text.contains("light-theme"),
-        "it is the default one: {text}"
+        !content.contains("light-theme"),
+        "it is the default one: {content}"
     );
 
     test.write_settings("[window]\ndark-theme = \"Gone\"\n", cx);

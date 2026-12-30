@@ -50,9 +50,9 @@ impl World for MockBackend {
         let test = open(name, 4, cx);
         test.act(cx, |state, cx| state.open_panel(Panel::Changes, cx));
         let cwd = test.read(cx, |state| state.cwd().unwrap());
-        let text = test.backend.open_document(&cwd, CHANGED).unwrap().text;
+        let content = test.backend.open_document(&cwd, CHANGED).unwrap().text;
         test.backend
-            .write_file(&cwd, CHANGED, Some(&format!("{text}changed\n")));
+            .write_file(&cwd, CHANGED, Some(&format!("{content}changed\n")));
         test.draw(cx);
         Start {
             test,
@@ -78,7 +78,10 @@ impl World for MockBackend {
 
 /// The text of the changed file in the last commit.
 fn committed() -> String {
-    (1..=300).map(|line| format!("line {line}\n")).collect()
+    (1..=300)
+        .map(|line| format!("line {line}\n"))
+        .collect::<Vec<_>>()
+        .concat()
 }
 
 impl World for LocalBackend {
@@ -275,8 +278,8 @@ fn a_change_is_read_and_committed<B: World>(name: &str, cx: &mut TestAppContext)
     test.expect_rest(cx);
 
     // Another program writes the file, and the diff is of the new text.
-    let text = start.on_disk(CHANGED).unwrap() + "from outside\n";
-    start.put(CHANGED, Some(&text));
+    let content = start.on_disk(CHANGED).unwrap() + "from outside\n";
+    start.put(CHANGED, Some(&content));
     start.until("the new text in the diff", cx, |test, cx| {
         test.patch(cx).contains("\n+from outside\n")
     });
@@ -313,7 +316,7 @@ fn a_change_is_read_and_committed<B: World>(name: &str, cx: &mut TestAppContext)
     // There is nothing to compare any more.
     assert!(test.read(cx, |state| state.tabs.is_empty()));
     assert_eq!(test.count("stage-all", cx), 0);
-    assert_eq!(start.on_disk(CHANGED), Some(text));
+    assert_eq!(start.on_disk(CHANGED), Some(content));
     test.capture.expect_errors(&[]);
 }
 
@@ -521,11 +524,11 @@ fn a_diff_stays_in_its_place<B: World>(name: &str, cx: &mut TestAppContext) {
     // Not open any more, or the text of the open one would count.
     let opened = test.backend.open_document(&start.cwd, CLEAN);
     let committed = opened.unwrap().text;
-    let text = |above: &str| {
+    let content = |above: &str| {
         let lines = (1..=400).map(|line| format!("row {line}\n"));
         above.to_string() + &lines.collect::<String>() + &committed
     };
-    start.put(CLEAN, Some(&text("")));
+    start.put(CLEAN, Some(&content("")));
     start.until("the file is changed", cx, |test, cx| test.has(CLEAN, cx));
     test.click(("change", start.row(CLEAN, cx)), cx);
     test.click("diff-unified", cx);
@@ -542,7 +545,7 @@ fn a_diff_stays_in_its_place<B: World>(name: &str, cx: &mut TestAppContext) {
     });
 
     // At the top the user sees what comes there.
-    start.put(CLEAN, Some(&text("one\n")));
+    start.put(CLEAN, Some(&content("one\n")));
     start.until("the new line at the top", cx, |_, cx| {
         first(cx).contains(&"one".to_string())
     });
@@ -562,7 +565,7 @@ fn a_diff_stays_in_its_place<B: World>(name: &str, cx: &mut TestAppContext) {
     test.draw(&mut visual);
     let before = first(cx);
     assert!(!before.contains(&"row 1".to_string()), "{before:?}");
-    start.put(CLEAN, Some(&text("one\ntwo\nthree\n")));
+    start.put(CLEAN, Some(&content("one\ntwo\nthree\n")));
     start.until("the next text", cx, |test, cx| {
         test.patch(cx).contains("\n+three\n")
     });
@@ -600,8 +603,8 @@ fn a_file_changed_after_staging_is_staged_partly<B: World>(
     };
     test.click(("stage", 0usize), cx);
     start.until("it is staged", cx, is(Staged::Yes));
-    let text = start.on_disk(CHANGED).unwrap() + "later\n";
-    start.put(CHANGED, Some(&text));
+    let content = start.on_disk(CHANGED).unwrap() + "later\n";
+    start.put(CHANGED, Some(&content));
     start.until("only a part is", cx, is(Staged::Partly));
     // The first click takes the rest too, the second one takes all out.
     test.click(("stage", 0usize), cx);

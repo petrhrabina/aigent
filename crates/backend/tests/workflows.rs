@@ -37,7 +37,7 @@ struct Test {
 fn open() -> Test {
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().canonicalize().unwrap();
-    Directory::set_home(root.join("home")).unwrap();
+    Directory::set_home(&root.join("home")).unwrap();
     let schema = json!({ "type": "object", "properties": { "title": { "type": "string" } },
         "required": ["title"] });
     let schemas = Directory::schema_directory().unwrap();

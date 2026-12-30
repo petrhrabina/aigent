@@ -187,7 +187,7 @@ impl Threads {
             title: NEW_THREAD.to_string(),
             created: now,
             modified: now,
-            ..self.shared.blank(id, cwd)
+            ..Shared::blank(id, cwd)
         };
         let talk = self.shared.add(workspace, thread.clone(), true);
         talk.state.lock().options = self.shared.choices.lock().for_new();
@@ -592,7 +592,7 @@ impl Shared {
         talk
     }
 
-    fn blank(&self, id: ThreadId, cwd: &Path) -> Thread {
+    fn blank(id: ThreadId, cwd: &Path) -> Thread {
         Thread {
             id,
             profile: domain::ProfileId::new(crate::claude::PROFILE),
@@ -678,7 +678,7 @@ impl Shared {
             let known = self.talks.lock().get(&id).cloned();
             let talk = known.unwrap_or_else(|| {
                 let cwd = conversation.cwd.as_deref().unwrap_or(cwd);
-                let mut thread = self.blank(id.clone(), cwd);
+                let mut thread = Self::blank(id.clone(), cwd);
                 thread.title = NEW_THREAD.to_string();
                 let meta = metas.remove(&id);
                 thread.unread = meta.as_ref().is_some_and(|it| it.unread);
@@ -713,7 +713,7 @@ impl Shared {
                 continue;
             }
             let time = meta.created.unwrap_or_else(SystemTime::now);
-            let mut thread = self.blank(id, &meta.cwd);
+            let mut thread = Self::blank(id, &meta.cwd);
             thread.title = NEW_THREAD.to_string();
             (thread.created, thread.modified) = (time, time);
             let talk = self.add(workspace, thread, true);
@@ -798,7 +798,9 @@ impl Shared {
             state.reader = Some(reader);
             // Claude knows it better, as long as it has said something here.
             if state.context.is_none() {
-                messages.iter().for_each(|it| state.learn_use(it));
+                for message in &messages {
+                    state.learn_use(message);
+                }
             }
         }
         // Nobody may be looking at it any more.

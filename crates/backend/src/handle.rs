@@ -164,7 +164,7 @@ impl Handle {
             Some(cwd.to_path_buf()),
             Vec::new(),
             Vec::new(),
-            Default::default(),
+            std::collections::HashMap::new(),
             1,
             1,
         );

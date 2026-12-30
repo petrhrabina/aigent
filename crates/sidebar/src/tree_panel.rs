@@ -32,13 +32,21 @@ fn parent(path: &str) -> &str {
     path.rsplit_once('/').map_or(ROOT, |(folder, _)| folder)
 }
 
+/// What is before the title.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NodeIcon {
+    /// The one of the kind of the file, a folder has the arrow there.
+    OfFile,
+    /// The one with this name, `None` is the usual one of a page.
+    OfPage(Option<String>),
+}
+
 /// A row of the tree.
 pub struct Node {
     /// The path from the root, it is unique.
     pub id: String,
     pub title: String,
-    /// The name of an icon, `Some(None)` is the usual one of a page. A file has the one of its kind.
-    pub icon: Option<Option<String>>,
+    pub icon: NodeIcon,
     pub is_folder: bool,
 }
 
@@ -123,12 +131,12 @@ impl TreePanel {
 
         cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| match event {
             TreeEvent::Expanded(folder) => {
-                this.used("expand folder", folder, cx);
+                Self::used("expand folder", folder, cx);
                 this.expanded.insert(folder.to_string());
                 this.load(folder.to_string(), cx);
             }
             TreeEvent::Collapsed(folder) => {
-                this.used("collapse folder", folder, cx);
+                Self::used("collapse folder", folder, cx);
                 this.expanded.remove(folder.as_ref());
             }
         })
@@ -299,12 +307,12 @@ impl TreePanel {
                     this.old.remove(&folder);
                     match nodes {
                         Ok(nodes) => {
-                            this.report(nodes.problems, cx);
+                            Self::report(nodes.problems, cx);
                             this.folders.insert(folder.clone(), nodes.items);
                             this.load_inner(&folder, cx);
                         }
                         Err(error) => {
-                            this.report([error], cx);
+                            Self::report([error], cx);
                             this.folders.remove(&folder);
                             this.failed.insert(folder);
                         }
@@ -339,14 +347,14 @@ impl TreePanel {
             update(&this, cx, |this, cx| {
                 this.searching = None;
                 // What the user searches for is not written down.
-                this.used("search", "", cx);
+                Self::used("search", "", cx);
                 this.search_error =
                     results.as_ref().err().map(|error| error.message.clone());
                 let results = results.unwrap_or_else(|error| Listing {
                     items: Vec::new(),
                     problems: vec![error],
                 });
-                this.report(results.problems, cx);
+                Self::report(results.problems, cx);
                 this.results = Some(results.items);
                 this.update_tree(cx);
             });
@@ -366,7 +374,10 @@ impl TreePanel {
         let nodes = self.folders.values().flatten();
         let nodes = nodes.chain(self.results.iter().flatten());
         let icons = nodes.filter_map(|node| {
-            let name = node.icon.as_ref()?.as_deref();
+            let name = match &node.icon {
+                NodeIcon::OfFile => return None,
+                NodeIcon::OfPage(name) => name.as_deref(),
+            };
             let icon = ui::icon_named(name, IconName::File, cx);
             Some((SharedString::from(node.id.clone()), icon))
         });
@@ -382,7 +393,7 @@ impl TreePanel {
         cx.notify();
     }
 
-    fn used(&self, action: &'static str, detail: &str, cx: &mut Context<Self>) {
+    fn used(action: &'static str, detail: &str, cx: &mut Context<Self>) {
         cx.emit(TreePanelEvent::Used {
             action,
             detail: detail.to_string(),
@@ -390,7 +401,6 @@ impl TreePanel {
     }
 
     fn report(
-        &self,
         errors: impl IntoIterator<Item = BackendError>,
         cx: &mut Context<Self>,
     ) {
@@ -437,7 +447,7 @@ impl TreePanel {
         cx: &mut Context<Self>,
     ) {
         if let Some(folder) = id.strip_suffix(FAILED) {
-            self.used("retry folder", folder, cx);
+            Self::used("retry folder", folder, cx);
             return self.load(folder.to_string(), cx);
         }
         self.selected = Some(id.to_string());
@@ -524,7 +534,7 @@ impl Render for TreePanel {
                                     div()
                                         .size_4()
                                         .flex_shrink_0()
-                                        .children(icon.map(|icon| icon.size_4())),
+                                        .children(icon.map(Styled::size_4)),
                                 )
                                 .child(
                                     div()
@@ -540,7 +550,7 @@ impl Render for TreePanel {
                             let title = item.label.clone();
                             this.on_click(move |_, _, cx| {
                                 view.update(cx, |this, cx| {
-                                    this.select(&id, &title, cx)
+                                    this.select(&id, &title, cx);
                                 });
                             })
                         })

@@ -6,7 +6,7 @@ use std::os::unix::fs::PermissionsExt;
 
 use backend::{LocalBackend, ShellSettings};
 use diagnostics::capture_all_threads;
-use gpui_kit::{ClipboardItem, ScrollDelta, point};
+use gpui_kit::{ClipboardItem, Pixels, ScrollDelta, point};
 use mock_backend::MockTerminal;
 
 use super::real::{Disk, open_again, open_store};
@@ -52,12 +52,12 @@ impl<B> Test<B> {
     }
 
     /// Where the screens are drawn, from the left and from the top.
-    fn places(&self, cx: &mut TestAppContext) -> Vec<[i32; 2]> {
+    fn places(&self, cx: &mut TestAppContext) -> Vec<[Pixels; 2]> {
         cx.update_window(self.window, |_, window, _| {
             let screens = window.find_all(SCREEN).into_iter();
             let places = screens.map(|it| {
                 let origin = it.bounds().origin;
-                [f32::from(origin.x) as i32, f32::from(origin.y) as i32]
+                [origin.x, origin.y]
             });
             let mut places: Vec<_> = places.collect();
             places.sort_unstable();
@@ -144,11 +144,11 @@ fn terminals_have_tabs_and_splits(cx: &mut TestAppContext) {
     let [[left, top], [right, same]] = test.places(cx)[..] else {
         panic!("{:?}", test.places(cx));
     };
-    assert!(left + 100 < right && top == same);
+    assert!(left + px(100.) < right && top == same);
     test.press("cmd-shift-d", cx);
     let places = test.places(cx);
     assert_eq!(places.len(), 3);
-    assert!(places[1][0] == places[2][0] && places[1][1] + 20 < places[2][1]);
+    assert!(places[1][0] == places[2][0] && places[1][1] + px(20.) < places[2][1]);
     // The narrower shells know of it.
     assert!(test.shell(2).size().columns < test.shell(0).size().columns);
 
@@ -188,7 +188,7 @@ fn the_buttons_of_a_group_are_about_its_terminal(cx: &mut TestAppContext) {
     let mut visual = VisualTestContext::from_window(test.window, cx);
     let place = visual.update(|window, _| {
         let mut buttons = window.find_all("split-terminal-down");
-        buttons.sort_by_key(|it| f32::from(it.bounds().origin.x) as i32);
+        buttons.sort_by_key(|it| it.bounds().origin.x);
         buttons[0].bounds().center()
     });
     visual.simulate_click(place, Modifiers::default());
@@ -576,17 +576,17 @@ async fn a_real_shell_runs_and_comes_back_in_its_folder(cx: &mut TestAppContext)
 
 pub(super) async fn wait_for_text(
     test: &Test<LocalBackend>,
-    text: &str,
+    content: &str,
     cx: &mut TestAppContext,
 ) {
     let started = std::time::Instant::now();
     while started.elapsed() < Duration::from_secs(20) {
-        if test.screen(cx).contains(text) {
+        if test.screen(cx).contains(content) {
             return;
         }
         // The shell runs in real time.
         std::thread::sleep(Duration::from_millis(10));
         test.draw(cx);
     }
-    panic!("{text:?} is not in {:?}", test.screen(cx));
+    panic!("{content:?} is not in {:?}", test.screen(cx));
 }

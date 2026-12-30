@@ -24,11 +24,11 @@ pub(crate) fn when_quiet(
     thread::spawn(move || {
         let mut reports = Reports::default();
         loop {
-            let received = match reports.next_due() {
+            let report = match reports.next_due() {
                 Some(due) => receiver.recv_deadline(due),
                 None => receiver.recv().map_err(RecvTimeoutError::from),
             };
-            match received {
+            match report {
                 Ok(path) => reports.add(path, Instant::now()),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,

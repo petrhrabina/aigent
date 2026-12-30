@@ -451,11 +451,15 @@ mod tests {
     }
 
     /// A schema with the only property `a`, which is required.
-    fn with(property: Value) -> Value {
+    fn with(property: &Value) -> Value {
         json!({ "type": "object", "properties": { "a": property }, "required": ["a"] })
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "it is a table of cases and one loop over them"
+    )]
     fn a_property_is_compared_by_its_type() {
         let list = |items: Value| json!({ "type": "array", "items": items });
         let object = |properties: Value, required: Value| json!({ "type": "object", "properties": properties, "required": required });
@@ -561,10 +565,10 @@ mod tests {
         ];
         for (given, wanted, problem) in cases {
             let found = join(
-                &[&shape("given", with(given.clone()))],
+                &[&shape("given", with(&given))],
                 // The root is another one, so equal parts are really compared.
                 &shape("wanted", {
-                    let mut wanted = with(wanted.clone());
+                    let mut wanted = with(&wanted);
                     wanted["title"] = json!("Wanted");
                     wanted
                 }),
@@ -587,7 +591,7 @@ mod tests {
                 "$defs": { "it": target } })
         };
         let text = shape("text", referring(json!({ "type": "string" })));
-        let plain = shape("plain", with(json!({ "type": "string" })));
+        let plain = shape("plain", with(&json!({ "type": "string" })));
         let number = shape("number", referring(json!({ "type": "number" })));
         assert_eq!(join(&[&text], &plain), [] as [std::string::String; 0]);
         assert_eq!(join(&[&plain], &text), [] as [std::string::String; 0]);
@@ -637,7 +641,7 @@ mod tests {
     #[test]
     fn a_problem_of_a_value_does_not_tell_the_value() {
         let shape =
-            shape("day", with(json!({ "type": "string", "format": "date" })));
+            shape("day", with(&json!({ "type": "string", "format": "date" })));
         assert_eq!(shape.problem(&json!({ "a": "2026-12-29" })), None);
         let problem = shape.problem(&json!({ "a": "secret" })).unwrap();
         assert!(problem.starts_with("/a: "), "{problem}");

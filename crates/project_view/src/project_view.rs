@@ -237,36 +237,35 @@ impl ProjectView {
                 let threads = state.other_threads_of(&project.id);
                 if threads.is_empty() {
                     return None;
-                } else {
-                    let rows = threads.into_iter().map(|(thread, place)| {
-                        let (entity, id) = (self.state.clone(), thread.id.clone());
-                        let folder = match &place {
-                            Place::Worktree(_, worktree) => state
-                                .find_worktree(worktree)
-                                .map_or_else(String::new, |it| it.name.clone()),
-                            _ => "Main folder".to_string(),
-                        };
-                        row(SharedString::from(thread.id.to_string()), cx)
-                            .cursor_pointer()
-                            .hover(|this| this.bg(cx.theme().muted))
-                            .child(thread_icon(thread.status, cx).small())
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(thread.title.clone()),
-                            )
-                            .child(message(folder, cx))
-                            .child(message(ago(thread.modified), cx))
-                            .on_click(move |_, _, cx| {
-                                entity.update(cx, |state, cx| {
-                                    state.open_thread(id.clone(), cx);
-                                });
-                            })
-                    });
-                    v_flex().gap_1().children(rows).into_any_element()
                 }
+                let rows = threads.into_iter().map(|(thread, place)| {
+                    let (entity, id) = (self.state.clone(), thread.id.clone());
+                    let folder = match &place {
+                        Place::Worktree(_, worktree) => state
+                            .find_worktree(worktree)
+                            .map_or_else(String::new, |it| it.name.clone()),
+                        _ => "Main folder".to_string(),
+                    };
+                    row(SharedString::from(thread.id.to_string()), cx)
+                        .cursor_pointer()
+                        .hover(|this| this.bg(cx.theme().muted))
+                        .child(thread_icon(thread.status, cx).small())
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(thread.title.clone()),
+                        )
+                        .child(message(folder, cx))
+                        .child(message(ago(thread.modified), cx))
+                        .on_click(move |_, _, cx| {
+                            entity.update(cx, |state, cx| {
+                                state.open_thread(id.clone(), cx);
+                            });
+                        })
+                });
+                v_flex().gap_1().children(rows).into_any_element()
             }
         };
 
@@ -579,7 +578,7 @@ pub fn worktree_row(
                         // A click would open the worktree as well.
                         cx.stop_propagation();
                         removing.update(cx, |state, cx| {
-                            state.remove_worktree(removed.clone(), cx);
+                            state.remove_worktree(&removed, cx);
                         });
                     }),
             )

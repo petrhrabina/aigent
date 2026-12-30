@@ -53,7 +53,9 @@ fn main() {
             raw.advance(sample.as_bytes());
             bytes += sample.len();
         }
-        let speed = bytes as f64 / 1e6 / started.elapsed().as_secs_f64();
+        let speed = f64::from(u32::try_from(bytes).expect("some megabytes"))
+            / 1e6
+            / started.elapsed().as_secs_f64();
         println!("  {name:<20} {speed:6.0} MB/s");
     }
 

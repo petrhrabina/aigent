@@ -7,6 +7,7 @@
 )]
 
 use std::cell::RefCell;
+use std::fmt::Write as _;
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
@@ -54,7 +55,7 @@ const PAGES: &[(&str, usize, Prepare)] = &[
     ("worktree-question", 0, |state, cx| {
         open_project(state, 0, cx);
         let worktree = state.worktrees.items()[0].id.clone();
-        state.remove_worktree(worktree, cx);
+        state.remove_worktree(&worktree, cx);
     }),
     ("project-long", 1, |state, cx| open_project(state, 0, cx)),
     ("project-pages", 1, |state, cx| {
@@ -819,12 +820,12 @@ fn sample() -> String {
     let mut text = String::from("\x1b[2J\x1b[H");
     for row in ["", "1;", "2;", "7;"] {
         for color in (30..38).chain(90..98) {
-            text += &format!("\x1b[{row}{color}m {color} \x1b[0m");
+            write!(text, "\x1b[{row}{color}m {color} \x1b[0m").expect("a String");
         }
         text += "\r\n";
     }
     for index in 16..=255 {
-        text += &format!("\x1b[48;5;{index}m \x1b[0m");
+        write!(text, "\x1b[48;5;{index}m \x1b[0m").expect("a String");
         if index % 60 == 15 {
             text += "\r\n";
         }
@@ -1005,6 +1006,10 @@ fn save(
 }
 
 /// Draws only the pages whose name contains the first argument, without it all of them.
+#[expect(
+    clippy::too_many_lines,
+    reason = "it is a table of the pictures that the preview makes"
+)]
 fn main() {
     let folder =
         Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/preview"));
@@ -1104,7 +1109,7 @@ fn main() {
     }
 
     let disk = tempfile::tempdir().expect("a temporary folder can be made");
-    paths::Directory::set_home(disk.path().join("home"))
+    paths::Directory::set_home(&disk.path().join("home"))
         .expect("nothing has asked for the home folder yet");
     // The proxy tells of its folder from its own threads.
     cx.allow_parking();

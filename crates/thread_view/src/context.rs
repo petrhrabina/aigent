@@ -14,6 +14,10 @@ use ui::{message, short_number};
 /// Claude Code makes the conversation shorter by itself when it is nearly full.
 const NEARLY_FULL: f32 = 80.;
 
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a percent need not be exact to seven digits"
+)]
 fn percent(context: &ContextUse) -> Option<f32> {
     let max = context.max?;
     Some(context.used as f32 / max.max(1) as f32 * 100.)

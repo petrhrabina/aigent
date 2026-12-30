@@ -101,7 +101,7 @@ pub(crate) fn text_width(text: &str, family: Option<&str>, font_size: f64) -> f6
         Some(face) => shaped_advance_em(face, text),
         // Only reachable if the embedded font is corrupt (logged on load):
         // fall back to an average glyph width so layout still completes.
-        None => text.chars().count() as f64 * 0.6,
+        None => average_advance_em(text),
     };
     let mut memo = memo.lock();
     if memo.len() >= WIDTH_MEMO_LIMIT {
@@ -111,20 +111,29 @@ pub(crate) fn text_width(text: &str, family: Option<&str>, font_size: f64) -> f6
     advance_em * font_size
 }
 
+/// The width of a text by an average glyph.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a label is much shorter than 2^52 characters"
+)]
+fn average_advance_em(text: &str) -> f64 {
+    text.chars().count() as f64 * 0.6
+}
+
 fn shaped_advance_em(face: &rustybuzz::Face<'static>, text: &str) -> f64 {
     let units_per_em = f64::from(face.units_per_em());
     if units_per_em <= 0.0 {
-        return text.chars().count() as f64 * 0.6;
+        return average_advance_em(text);
     }
     let mut buffer = rustybuzz::UnicodeBuffer::new();
     buffer.push_str(text);
     let glyphs = rustybuzz::shape(face, &[], buffer);
-    let advance: i64 = glyphs
+    let advance: f64 = glyphs
         .glyph_positions()
         .iter()
-        .map(|position| i64::from(position.x_advance))
+        .map(|position| f64::from(position.x_advance))
         .sum();
-    advance as f64 / units_per_em
+    advance / units_per_em
 }
 
 /// Characters of `text` that the embedded fonts cannot draw (for example CJK

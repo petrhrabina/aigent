@@ -2,7 +2,7 @@
 //! user writes by hand. The keys and the themes are up to the window, it only tells their mistakes here.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -93,7 +93,7 @@ impl AppState {
                 lines.push(format!("and {} more", mistakes.len() - TOLD));
             }
             let title = format!("There is a mistake in {of}");
-            self.show(NoticeLevel::Warning, &title, lines.join("\n"), cx);
+            Self::show(NoticeLevel::Warning, &title, lines.join("\n"), cx);
         }
         self.data.mistakes.insert(of, mistakes);
         self.data.mistakes.retain(|_, it| !it.is_empty());
@@ -130,7 +130,7 @@ impl AppState {
             Ok(settings) => settings,
             Err(message) => {
                 let title = "The setting was not changed";
-                return self.show(NoticeLevel::Warning, title, message, cx);
+                return Self::show(NoticeLevel::Warning, title, message, cx);
             }
         };
         if settings == *self.data.settings {
@@ -206,7 +206,7 @@ impl AppState {
         } else {
             ("Files are saved as they are", "Nothing formats them.")
         };
-        self.show(NoticeLevel::Success, title, message.into(), cx);
+        Self::show(NoticeLevel::Success, title, message.into(), cx);
     }
 
     /// Makes all letters larger by a tenth, or smaller. `None` gives them back their size.
@@ -225,7 +225,7 @@ impl AppState {
     /// Has the theme on from now on. One of the other mode changes the mode as well.
     pub fn choose_theme(
         &mut self,
-        name: String,
+        name: &str,
         is_dark: bool,
         is_dark_now: bool,
         cx: &mut Context<Self>,
@@ -270,17 +270,17 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let path = looking.await;
             update(&this, cx, |this, cx| match path {
-                Ok(path) => this.open_personal_file(path, cx),
+                Ok(path) => this.open_personal_file(&path, cx),
                 Err(error) => this.report("The file cannot be opened", &error, cx),
             });
         })
         .detach();
     }
 
-    fn open_personal_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    fn open_personal_file(&mut self, path: &Path, cx: &mut Context<Self>) {
         match (path.to_str(), self.data.cwd()) {
             (Some(path), Some(_)) => self.open_file(path.to_string(), cx),
-            _ => cx.open_with_system(&path),
+            _ => cx.open_with_system(path),
         }
     }
 }

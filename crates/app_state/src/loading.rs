@@ -76,6 +76,10 @@ impl Slot {
 
 /// Calls the backend and writes down what was called, how long it took and how it ended. `is_quiet`
 /// leaves the success out, for repeated reads that would flood the log.
+///
+/// # Errors
+///
+/// Whatever `call` has failed with.
 pub fn observe<T>(
     backend: &dyn Backend,
     operation: &'static str,
@@ -195,7 +199,7 @@ impl AppState {
                 self.on_server_work(cwd, id, work, cx);
             }
             BackendEvent::ServerFailed { name, why, .. } => {
-                self.on_server_failed(&name, &why, cx);
+                Self::on_server_failed(&name, &why, cx);
             }
             BackendEvent::TextFound { search, files, end } => {
                 self.on_text_found(search, files, end, cx);
@@ -226,7 +230,7 @@ impl AppState {
                 self.on_page_changed(&scope, &id, cx);
             }
             BackendEvent::PageProblems(problems) => {
-                self.on_page_problems(&problems, cx);
+                Self::on_page_problems(&problems, cx);
             }
             BackendEvent::DocumentFileChanged { cwd, path } => {
                 if let Some(document) = self.document(cwd, path) {
@@ -237,6 +241,10 @@ impl AppState {
     }
 
     /// Loads the data again by what is selected now.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each kind of data, and all it does is to name its call"
+    )]
     pub fn reload(&mut self, slot: Slot, cx: &mut Context<Self>) {
         let workspace = self.data.workspace.as_ref().map(|it| it.id.clone());
         match slot {
@@ -496,7 +504,12 @@ impl AppState {
                 let cause = problem as &(dyn Error + 'static);
                 tracing::warn!(target: BACKEND, error = cause, "{operation} are not complete");
                 let title = format!("Not complete: {operation}");
-                self.show(NoticeLevel::Warning, &title, problem.message.clone(), cx);
+                Self::show(
+                    NoticeLevel::Warning,
+                    &title,
+                    problem.message.clone(),
+                    cx,
+                );
             }
         }
     }

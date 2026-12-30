@@ -59,6 +59,10 @@ impl Checker {
 
     /// The workflow with its steps in the order of the engine, or all that is wrong with it. `schema`
     /// gives the JSON Schema of a name.
+    ///
+    /// # Errors
+    ///
+    /// All that is wrong with the definition, so that the user can repair it at once.
     pub fn check(
         &self,
         definition: &Value,

@@ -54,7 +54,7 @@ fn a_fresh_database_is_empty() {
 fn the_database_of_the_application_opens_in_its_home_folder() {
     let (folder, _path) = place();
     let home = folder.path().join("home");
-    Directory::set_home(home.clone()).unwrap();
+    Directory::set_home(&home).unwrap();
     Store::open(&Directory::database_path().unwrap()).unwrap();
     assert!(home.join("aigent.db").is_file());
 }

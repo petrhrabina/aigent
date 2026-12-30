@@ -19,6 +19,10 @@ pub struct Range {
 
 impl Range {
     /// Where on the axis a time lies, 0 is the start and 1 the end.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "it is a place on the screen, from zero to one"
+    )]
     pub fn position(&self, time: Duration) -> f32 {
         if self.length.is_zero() {
             return 0.;
@@ -29,18 +33,20 @@ impl Range {
 
     /// Round times for the labels of the axis, at most six.
     pub(crate) fn ticks(&self) -> Vec<Duration> {
-        const NICE: [u64; 11] = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800];
+        const NICE: [u32; 11] = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800];
         let length = self.length.as_secs_f64();
         let every = NICE
             .into_iter()
-            .find(|every| length / *every as f64 <= 6.)
+            .find(|every| length / f64::from(*every) <= 6.)
             .unwrap_or(3600);
+        let every = u64::from(every);
         let end = self.start + self.length;
 
-        (self.start.as_secs().div_ceil(every)..)
+        let first = self.start.as_secs().div_ceil(every);
+        (first..=end.as_secs() / every)
             .map(|ix| Duration::from_secs(ix * every))
             // A label at the right edge would overflow.
-            .take_while(|tick| *tick < end)
+            .filter(|tick| *tick < end)
             .collect()
     }
 

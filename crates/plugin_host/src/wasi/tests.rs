@@ -42,6 +42,10 @@ fn test_unflatten_map() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "it is a table of cases and one loop over them"
+)]
 fn test_load_volt() {
     let proxy_crate_dir = std::env::current_dir()
         .expect("Can't get the \"plugin_host\" crate's directory")
@@ -285,7 +289,7 @@ impl Started {
         let core_rpc = CoreRpcHandler::new();
         let catalog =
             PluginCatalogRpcHandler::new(core_rpc.clone(), ProxyRpcHandler::new());
-        start_volt(None, None, catalog.clone(), meta).unwrap();
+        start_volt(None, None, &catalog, &meta).unwrap();
         let to_catalog = catalog.plugin_rx.lock().take().unwrap();
         let Ok(PluginCatalogRpc::Handler(
             PluginCatalogNotification::PluginServerLoaded(plugin),
@@ -385,14 +389,14 @@ fn a_volt_is_given_and_gives_a_message_of_a_megabyte() {
     let folder = tempfile::tempdir().unwrap();
     let len = 1 << 20;
     let letters: String = (0..len)
-        .map(|i: u32| char::from(b'a' + (i.wrapping_mul(2654435761) >> 28) as u8))
+        .map(|i: u32| char::from(b'a' + (i.wrapping_mul(2_654_435_761) >> 28) as u8))
         .collect();
     // It gives back the letters, which end before the last two signs and the end of the line.
     let then = format!(
         "(if (i32.gt_u (global.get $len) (i32.const {len}))
           (then (call $tell (i32.sub (i32.add (i32.const {READ}) (global.get $len))
           (i32.const {})) (i32.const {len}))))",
-        len + r#""]}"#.len() as u32 + 1
+        len + u32::try_from(r#""]}"#.len()).unwrap() + 1
     );
     let started = Started::new(folder.path(), &volt_that(WASI, 0, &[], &then));
     started.plugin.server_notification(
@@ -437,7 +441,7 @@ fn a_volt_reads_the_answer_to_its_request_in_the_same_call() {
 fn a_volt_can_ask_a_server_over_http() {
     let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/file", server.local_addr().unwrap());
-    let served = std::thread::spawn(move || {
+    let answering = std::thread::spawn(move || {
         let (mut client, _) = server.accept().unwrap();
         let (mut request, mut byte) = (Vec::new(), [0]);
         while !request.ends_with(b"\r\n\r\n") {
@@ -463,7 +467,7 @@ fn a_volt_can_ask_a_server_over_http() {
     let folder = tempfile::tempdir().unwrap();
     let started = Started::new(folder.path(), &volt_that(WASI, 1, &texts, &then));
     assert_eq!(started.told(), "back");
-    let request = served.join().unwrap();
+    let request = answering.join().unwrap();
     assert!(request.starts_with("GET /file HTTP/1.1\r\n"), "{request}");
     assert!(request.contains("x-volt: 1\r\n"), "{request}");
 }
@@ -657,7 +661,7 @@ fn a_plugin_without_its_wasm_file_is_told() {
     let core_rpc = CoreRpcHandler::new();
     let catalog =
         PluginCatalogRpcHandler::new(core_rpc.clone(), ProxyRpcHandler::new());
-    start_or_tell(None, None, catalog, volt);
+    start_or_tell(None, None, &catalog, &volt);
     let Ok(CoreRpc::Notification(rpc)) = core_rpc.rx().try_recv() else {
         panic!("nothing is told");
     };
@@ -677,7 +681,7 @@ fn a_theme_is_not_told_as_one_that_did_not_start() {
     let core_rpc = CoreRpcHandler::new();
     let catalog =
         PluginCatalogRpcHandler::new(core_rpc.clone(), ProxyRpcHandler::new());
-    start_or_tell(None, None, catalog, theme);
+    start_or_tell(None, None, &catalog, &theme);
     assert!(core_rpc.rx().try_recv().is_err());
 }
 

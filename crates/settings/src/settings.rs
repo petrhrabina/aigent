@@ -70,6 +70,7 @@ pub struct Configuration {
 impl Configuration {
     /// The next state after this one. A file that cannot be read has an error in place of its text, one
     /// that is not there has an empty text.
+    #[must_use]
     pub fn next(
         &self,
         settings: Result<&str, String>,

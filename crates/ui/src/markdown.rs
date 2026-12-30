@@ -143,7 +143,7 @@ const TAGS: [&str; 68] = [
 ];
 
 impl MarkdownPlugin for UnknownTags {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "unknown-tag"
     }
 

@@ -276,7 +276,7 @@ fn git_status(branch: &str, changes: &[Change]) -> String {
             ChangeKind::Conflicted => "both modified:   ",
         };
         let path = &change.path;
-        text += &format!("        \x1b[{color}m{word}{path}\x1b[0m\r\n");
+        text = format!("{text}        \x1b[{color}m{word}{path}\x1b[0m\r\n");
     }
     text
 }

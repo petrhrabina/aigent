@@ -41,7 +41,7 @@ impl Formula {
         let source = Source::Formula {
             text: self.text.clone(),
             is_display: self.is_display,
-            font_size: (f32::from(font_size) * 1000.).round() as u32,
+            font_size,
             color: bytes(color),
         };
         picture(source, window, cx)
@@ -49,7 +49,7 @@ impl Formula {
 }
 
 impl MarkdownPlugin for InlineFormulas {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "inline-formula"
     }
 
@@ -94,7 +94,7 @@ impl MarkdownPlugin for Formulas {
         true
     }
 
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "formula"
     }
 

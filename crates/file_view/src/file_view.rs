@@ -167,7 +167,7 @@ impl FileView {
             && shown.is_focused(window, cx)
             && editor.read(cx).search_session().is_active()
         {
-            editor.update(cx, |editor, cx| editor.close_search(cx));
+            editor.update(cx, EditorState::close_search);
         }
     }
 
@@ -523,9 +523,7 @@ impl Render for FileView {
             .h(relative(1.))
             .font_family(cx.theme().mono_font_family.clone())
             .text_size(cx.theme().mono_font_size)
-            .line_height(relative(
-                self.state.read(cx).settings.editor.line_height as f32,
-            ));
+            .line_height(relative(self.state.read(cx).settings.line_height()));
         let bar = Bar::of(&file.state).map(|bar| bar.render(&self.state, cx));
         v_flex()
             .size_full()

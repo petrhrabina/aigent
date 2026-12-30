@@ -30,6 +30,12 @@ pub enum CannotOpen {
     Unreadable(#[from] io::Error),
 }
 
+/// The number of a change as the protocol of language servers has it. No one makes more of them.
+#[must_use]
+pub fn version(rev: u64) -> i32 {
+    i32::try_from(rev).unwrap_or(i32::MAX)
+}
+
 /// How a save ended that got as far as the disk.
 #[derive(Debug, PartialEq)]
 pub enum Saved {
@@ -63,6 +69,11 @@ pub struct Buffer {
 
 impl Buffer {
     /// Reads the file. One that is not there is a new one, without a text.
+    ///
+    /// # Errors
+    ///
+    /// [`CannotOpen::NotText`] when the file is not in UTF-8, [`CannotOpen::Unreadable`] when it
+    /// cannot be read.
     pub fn open(id: BufferId, path: PathBuf) -> Result<Buffer, CannotOpen> {
         let (bytes, text_from, mod_time) = match disk::read(&path) {
             Ok(read) => (read.bytes, read.stamp, read.mod_time),
@@ -141,6 +152,10 @@ impl Buffer {
     }
 
     /// What is on disk, if a save would be refused for it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file cannot be read.
     pub fn check_save(&mut self, over: &Overwrite) -> io::Result<Option<DiskStamp>> {
         let on_disk = disk::stamp(&self.path)?;
         if self.can_write_over(&on_disk, over) {
@@ -155,6 +170,12 @@ impl Buffer {
 
     /// Writes the text to the file, unless something else is there than what the text comes from
     /// and `over` allows.
+    ///
+    /// # Errors
+    ///
+    /// [`OutOfStep`] when the buffer has another change than `rev` by now. Fails when the file, its
+    /// copy or its folder cannot be written. That something else is on the disk is
+    /// [`Saved::Refused`].
     pub fn save(
         &mut self,
         rev: u64,
@@ -234,7 +255,8 @@ impl Buffer {
             let copy = copy.or(self.kept.take().map(|(copy, _)| copy));
             if let Some(copy) = &copy {
                 let copy = copy.path.display();
-                message += &format!(". What was on disk before is kept in {copy}");
+                message =
+                    format!("{message}. What was on disk before is kept in {copy}");
             }
             match disk::stamp(&path) {
                 Ok(left) => {
@@ -274,6 +296,11 @@ impl Buffer {
 
     /// Makes the edits of one change, each in the text after the one before it. `rev` is the number
     /// of the change, by one greater than that of the last one.
+    ///
+    /// # Errors
+    ///
+    /// [`OutOfStep`] when it is not the next change or an edit does not fit the text. The buffer
+    /// stays as it was.
     pub fn update(
         &mut self,
         deltas: &[RopeDelta],

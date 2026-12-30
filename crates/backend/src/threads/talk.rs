@@ -51,6 +51,10 @@ pub(super) struct Talk {
     pub saving: Mutex<()>,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the user, the store and the session change them apart from each other"
+)]
 pub(super) struct State {
     pub workspace: WorkspaceId,
     pub thread: Thread,
@@ -420,8 +424,8 @@ impl State {
                     let task = self.agents.get(id).cloned();
                     task.unwrap_or_else(|| "a subagent".to_string())
                 });
-                let asked = Asked::new(permission, asker, &self.thread.cwd);
-                self.asked.extend(asked);
+                self.asked
+                    .extend(Asked::new(permission, asker, &self.thread.cwd));
             }
             Event::Withdrawn(id) => {
                 let id = id.to_string();

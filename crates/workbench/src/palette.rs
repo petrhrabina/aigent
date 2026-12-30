@@ -662,7 +662,7 @@ impl Palette {
                     Run::State(run) => state.update(cx, |state, cx| run(state, cx)),
                     Run::Theme(row) => state.update(cx, |state, cx| {
                         state.choose_theme(
-                            row.name.to_string(),
+                            row.name.as_ref(),
                             row.is_dark,
                             ui::is_dark(&state.settings, cx),
                             cx,

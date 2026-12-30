@@ -142,6 +142,12 @@ impl Session {
     /// conversation begins. When it is from before a compaction, the conversation goes on in a copy.
     ///
     /// After an error the conversation is as it was. Dropping the future ends the session.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when the conversation has no such message or the
+    /// session is over. [`Error::Ended`](crate::Error::Ended) when the program with the SDK has
+    /// ended.
     pub async fn edit(
         &self,
         message: &str,
@@ -297,12 +303,22 @@ impl Session {
     /// Sends a message: text, or an array of content blocks of the Messages API. The answer comes
     /// as events, [`Message::Result`] is the end of a turn. Returns the id of the message, which
     /// [`rewind_files`](Self::rewind_files) takes.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when the session is over.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn send(&self, content: impl Into<Value>) -> Result<String> {
         self.post(json!({ "session": self.id(), "content": content.into() }))
             .await
     }
 
     /// Sends a message and says when Claude takes it, if it works on another one now.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when the session is over.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn send_with(
         &self,
         content: impl Into<Value>,
@@ -313,11 +329,21 @@ impl Session {
     }
 
     /// Stops what Claude does now. The session goes on.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when the session is over.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn interrupt(&self) -> Result<()> {
         self.order("interrupt", json!([])).await
     }
 
     /// Takes another model, or the default one, for the next answers.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when Claude Code does not take the model.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn set_model(&self, model: Option<&str>) -> Result<()> {
         // A missing argument is the default model, `null` would be a name.
         let args = model.map_or_else(|| json!([]), |model| json!([model]));
@@ -326,22 +352,42 @@ impl Session {
     }
 
     /// Changes when Claude has to ask.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when Claude Code does not allow the mode.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()> {
         self.change("setPermissionMode", json!([mode])).await
     }
 
     /// Changes how much Claude thinks.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when Claude Code does not take it.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn set_effort(&self, effort: Effort) -> Result<()> {
         self.apply_settings(json!({ "effortLevel": effort })).await
     }
 
     /// Changes settings of Claude Code for this session, in the shape of `settings.json`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when Claude Code does not take them.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn apply_settings(&self, settings: Value) -> Result<()> {
         self.change("applyFlagSettings", json!([settings])).await
     }
 
     /// How much of the limits of the account is used, or `None` when it has none, for example with a
     /// key of the API. Changes come as [`Message::RateLimit`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when Claude Code cannot tell.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn limits(&self) -> Result<Option<Limits>> {
         #[derive(Deserialize)]
         struct Usage {
@@ -357,28 +403,53 @@ impl Session {
     }
 
     /// Takes back a message that Claude has not begun to work on. Says whether it was in time.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when the session is over.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn cancel(&self, message: &str) -> Result<bool> {
         self.call("cancelAsyncMessage", json!([message])).await
     }
 
     /// How full the context is, from the last answer and an estimate of its parts. An exact count of
     /// each part would ask the API.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when Claude Code cannot tell.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn context_usage(&self) -> Result<ContextUsage> {
         self.call("getContextUsage", json!([{ "detail": "summary" }]))
             .await
     }
 
     /// The MCP servers of the session.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when the session is over.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn mcp_servers(&self) -> Result<Vec<McpServer>> {
         self.call("mcpServerStatus", json!([])).await
     }
 
     /// Connects an MCP server again.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when there is no such server or it does not
+    /// connect. [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn reconnect_mcp_server(&self, name: &str) -> Result<()> {
         self.order("reconnectMcpServer", json!([name])).await
     }
 
     /// Turns an MCP server on or off.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when there is no such server.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn toggle_mcp_server(
         &self,
         name: &str,
@@ -391,6 +462,11 @@ impl Session {
     /// Returns files to the state before a message, with
     /// [`enable_file_checkpointing`](crate::Options::enable_file_checkpointing). A dry run only says what
     /// would change.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when the files were not kept or there is no such
+    /// message. [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn rewind_files(
         &self,
         message: &str,
@@ -401,12 +477,22 @@ impl Session {
     }
 
     /// Stops a task in the background, its id is in the news with the subtype `task_started`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when there is no such task.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn stop_task(&self, task: &str) -> Result<()> {
         self.order("stopTask", json!([task])).await
     }
 
     /// The end of what a command has written, also of one that has ended. The id of the task is in the
     /// news with the subtype `task_started`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when there is no such task.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn task_output(&self, task: &str) -> Result<TaskOutput> {
         self.call("getTaskOutput", json!([task])).await
     }
@@ -449,6 +535,11 @@ impl Session {
 
     /// Moves running commands to the background: the one with this id of the call, or all of them.
     /// The result is `false` when there is no command with the id.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Refused`](crate::Error::Refused) when the session is over.
+    /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn move_to_background(&self, tool_use: Option<&str>) -> Result<bool> {
         let args = tool_use.map_or_else(|| json!([]), |id| json!([id]));
 

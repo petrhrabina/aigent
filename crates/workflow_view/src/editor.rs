@@ -18,9 +18,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Task,
-    TestSupportExt, Window, assets, div, px,
+    AnyElement, App, AppContext, Context, Div, Entity, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement,
+    Styled, Task, TestSupportExt, Window, assets, div, px,
 };
 use serde_json::{Map, Value, json};
 use ui::{code, dollars, failed, loading, message, section};
@@ -96,6 +96,11 @@ fn limit_of(step: &Value, brick: &BrickInfo) -> f64 {
     limit.or(default.as_f64()).unwrap_or(0.0)
 }
 
+fn brick_of<'a>(bricks: &'a [BrickInfo], step: &Value) -> Option<&'a BrickInfo> {
+    let name = text(step, "brick");
+    bricks.iter().find(|it| it.name == name)
+}
+
 impl WorkflowEditor {
     pub fn new(
         state: Entity<AppState>,
@@ -113,6 +118,43 @@ impl WorkflowEditor {
         }
     }
 
+    /// The fields of a draft that has just come in sight. A new one begins with its name.
+    fn fields_of(
+        number: u32,
+        definition: &Value,
+        count: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Fields {
+        let name = Self::field(
+            text(definition, "name"),
+            "Name",
+            move |text| WorkflowChange::Set("name", Some(text.into())),
+            number,
+            window,
+            cx,
+        );
+        let description = Self::field(
+            text(definition, "description"),
+            "What it is for",
+            move |text| WorkflowChange::Set("description", said(text)),
+            number,
+            window,
+            cx,
+        );
+        // A new one begins with its name.
+        if text(definition, "name").is_empty() {
+            name.update(cx, |name, cx| name.focus(window, cx));
+        }
+        Fields {
+            name,
+            description,
+            step: None,
+            steps: HashMap::new(),
+            count,
+        }
+    }
+
     /// Makes the fields of what is in sight and forgets those of closed drafts.
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.state.clone();
@@ -126,39 +168,11 @@ impl WorkflowEditor {
         }) else {
             return;
         };
-        if !self.open.contains_key(&number) {
-            let name = self.field(
-                text(&definition, "name"),
-                "Name",
-                move |text| WorkflowChange::Set("name", Some(text.into())),
-                number,
-                window,
-                cx,
-            );
-            let description = self.field(
-                text(&definition, "description"),
-                "What it is for",
-                move |text| WorkflowChange::Set("description", said(text)),
-                number,
-                window,
-                cx,
-            );
-            // A new one begins with its name.
-            if text(&definition, "name").is_empty() {
-                name.update(cx, |name, cx| name.focus(window, cx));
-            }
-            let fields = Fields {
-                name,
-                description,
-                step: None,
-                steps: HashMap::new(),
-                count: state
-                    .read(cx)
-                    .draft(number)
-                    .map_or(0, |it| it.steps().count()),
-            };
-            self.open.insert(number, fields);
-        }
+        self.open.entry(number).or_insert_with(|| {
+            let count = state.read(cx).draft(number);
+            let count = count.map_or(0, |it| it.steps().count());
+            Self::fields_of(number, &definition, count, window, cx)
+        });
 
         let Some(draft) = state.read(cx).draft(number) else {
             return;
@@ -222,7 +236,7 @@ impl WorkflowEditor {
                 .is_some_and(|it| it.steps.contains_key(&key))
         };
         if !is_known(self) {
-            let made = self.step_fields(number, key, &step, &brick, window, cx);
+            let made = Self::step_fields(number, key, &step, &brick, window, cx);
             if let Some(fields) = self.open.get_mut(&number) {
                 fields.steps.insert(key, made);
             }
@@ -254,7 +268,7 @@ impl WorkflowEditor {
             fields.parts = answer.map(|answer| {
                 // One that is no JSON has no parts, only a regex finds something in it.
                 let parts = serde_json::from_str(&answer);
-                let parts = parts.map(|it| parts_of(&it)).unwrap_or_else(|_| vec![]);
+                let parts = parts.map_or_else(|_| vec![], |it| parts_of(&it));
                 (answer, parts)
             });
         }
@@ -262,7 +276,6 @@ impl WorkflowEditor {
 
     /// A field whose text goes to the draft with each letter.
     fn field(
-        &self,
         text: &str,
         hint: &'static str,
         change: impl Fn(&str) -> WorkflowChange + 'static,
@@ -286,7 +299,6 @@ impl WorkflowEditor {
     }
 
     fn step_fields(
-        &self,
         number: u32,
         key: StepKey,
         step: &Value,
@@ -294,7 +306,7 @@ impl WorkflowEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> StepFields {
-        let id = self.field(
+        let id = Self::field(
             text(step, "id"),
             "Small letters, digits, _ and -",
             move |text| WorkflowChange::SetStep(key, "id", Some(text.into())),
@@ -302,7 +314,7 @@ impl WorkflowEditor {
             window,
             cx,
         );
-        let description = self.field(
+        let description = Self::field(
             text(step, "description"),
             "What it does",
             move |text| WorkflowChange::SetStep(key, "description", said(text)),
@@ -318,7 +330,7 @@ impl WorkflowEditor {
             let form = form.read(cx);
             let (value, why) = (form.value(cx), form.unusable(cx));
             this.state.update(cx, |state, cx| {
-                state.set_unusable(number, key, "settings", why, cx);
+                state.set_unusable(number, key, "settings", why.as_deref(), cx);
             });
             let change = WorkflowChange::SetStep(key, "settings", value);
             this.change(number, change, cx);
@@ -418,7 +430,7 @@ impl WorkflowEditor {
                             .disabled(!is_unsaved || draft.is_saving)
                             .tooltip("Save the workflow, when it can run")
                             .on_click(move |_, _, cx| {
-                                saving.update(cx, |state, cx| state.save_file(cx));
+                                saving.update(cx, AppState::save_file);
                             }),
                     ),
             )
@@ -709,7 +721,7 @@ impl WorkflowEditor {
             .child(about)
             .child(section("Settings", div(), fields.settings.clone()))
             .child(result)
-            .child(self.trial(shown, fields, cx))
+            .child(Self::trial(shown, fields, cx))
             .into_any_element()
     }
 
@@ -835,13 +847,71 @@ impl WorkflowEditor {
             })
     }
 
-    /// The step alone, when it costs nothing.
-    fn trial(
+    /// The rows of the steps, under the open one is all of it.
+    fn step_rows(
         &self,
-        shown: &Shown,
-        fields: &StepFields,
+        number: u32,
+        draft: &WorkflowDraft,
+        fields: &Fields,
+        bricks: &[BrickInfo],
+        schemas: &[SchemaInfo],
         cx: &Context<Self>,
-    ) -> AnyElement {
+    ) -> Vec<Div> {
+        let rows = draft.steps().enumerate().map(|(index, (key, step))| {
+            let brick = brick_of(bricks, step);
+            let is_open = fields.step == Some(key);
+            let row =
+                self.step_row(number, draft, index, key, step, brick, is_open, cx);
+            let open = brick.filter(|_| is_open).and_then(|brick| {
+                let shown = Shown {
+                    number,
+                    draft,
+                    key,
+                    step,
+                    brick,
+                    schemas,
+                };
+                Some(self.step(&shown, fields.steps.get(&key)?, cx))
+            });
+            v_flex().w_full().gap_1().child(row).children(open)
+        });
+        rows.collect()
+    }
+
+    /// The graph of the steps, a click opens one of them.
+    fn outline(
+        number: u32,
+        draft: &WorkflowDraft,
+        fields: &Fields,
+        cx: &Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let steps: Vec<_> = draft.steps().map(|(key, _)| key).collect();
+        let selected = fields
+            .step
+            .and_then(|step| steps.iter().position(|it| *it == step));
+        let editor = cx.entity();
+        (steps.len() > 1).then(|| {
+            graph(
+                Graph {
+                    workflow: &outline(draft),
+                    run: None,
+                    selected,
+                },
+                move |index, window, cx| {
+                    let Some(key) = steps.get(index).copied() else {
+                        return;
+                    };
+                    editor.update(cx, |this, cx| {
+                        this.toggle_step(number, key, window, cx);
+                    });
+                },
+                cx,
+            )
+        })
+    }
+
+    /// The step alone, when it costs nothing.
+    fn trial(shown: &Shown, fields: &StepFields, cx: &Context<Self>) -> AnyElement {
         let Shown {
             number,
             draft,
@@ -905,7 +975,7 @@ impl WorkflowEditor {
                 .text_color(cx.theme().danger)
                 .child(error.message.clone())
                 .into_any_element(),
-            Loadable::Ready(trial) => self.answer(shown, fields, trial, cx),
+            Loadable::Ready(trial) => Self::answer(shown, fields, trial, cx),
         });
         let not_filled = fields.not_filled.clone();
         let content = v_flex()
@@ -974,7 +1044,6 @@ impl WorkflowEditor {
 
     /// What the server has said, its parts and what the step would give.
     fn answer(
-        &self,
         shown: &Shown,
         fields: &StepFields,
         trial: &Trial,
@@ -987,7 +1056,7 @@ impl WorkflowEditor {
         let parts = fields.parts.as_ref().map(|(_, parts)| parts);
         let parts = parts.filter(|it| !it.is_empty()).map(|parts| {
             let rows = parts.iter().enumerate();
-            let rows = rows.map(|(index, part)| self.part(shown, index, part, cx));
+            let rows = rows.map(|(index, part)| Self::part(shown, index, part, cx));
             let rows = v_flex().w_full().gap_1().children(rows);
             section("Parts of the answer", div(), rows)
         });
@@ -1026,7 +1095,6 @@ impl WorkflowEditor {
 
     /// A part of the answer, which can be made one of the properties of the output.
     fn part(
-        &self,
         shown: &Shown,
         index: usize,
         part: &Part,
@@ -1224,34 +1292,12 @@ impl Render for WorkflowEditor {
         }
         let bricks = state.bricks.items();
         let schemas = state.schemas.items();
-        let brick_of = |step: &Value| {
-            let name = text(step, "brick").to_string();
-            bricks.iter().find(move |it| it.name == name)
-        };
         let limits = draft
             .steps()
-            .filter_map(|(_, step)| Some(limit_of(step, brick_of(step)?)));
+            .filter_map(|(_, step)| Some(limit_of(step, brick_of(bricks, step)?)));
         let most: f64 = limits.sum();
 
-        let rows = draft.steps().enumerate().map(|(index, (key, step))| {
-            let brick = brick_of(step);
-            let is_open = fields.step == Some(key);
-            let row =
-                self.step_row(number, draft, index, key, step, brick, is_open, cx);
-            let open = brick.filter(|_| is_open).and_then(|brick| {
-                let shown = Shown {
-                    number,
-                    draft,
-                    key,
-                    step,
-                    brick,
-                    schemas,
-                };
-                Some(self.step(&shown, fields.steps.get(&key)?, cx))
-            });
-            v_flex().w_full().gap_1().child(row).children(open)
-        });
-        let rows: Vec<_> = rows.collect();
+        let rows = self.step_rows(number, draft, fields, bricks, schemas, cx);
         let choices = bricks.iter().map(|brick| {
             let act = self.act(number, WorkflowChange::AddStep(brick.name.clone()));
             Choice::new(format!("{}: {}", brick.name, brick.description), false, act)
@@ -1262,29 +1308,7 @@ impl Render for WorkflowEditor {
             "Add a step to the end",
             choices.collect(),
         );
-        let steps: Vec<_> = draft.steps().map(|(key, _)| key).collect();
-        let selected = fields
-            .step
-            .and_then(|step| steps.iter().position(|it| *it == step));
-        let editor = cx.entity();
-        let outline = (steps.len() > 1).then(|| {
-            graph(
-                Graph {
-                    workflow: &outline(draft),
-                    run: None,
-                    selected,
-                },
-                move |index, window, cx| {
-                    let Some(key) = steps.get(index).copied() else {
-                        return;
-                    };
-                    editor.update(cx, |this, cx| {
-                        this.toggle_step(number, key, window, cx);
-                    });
-                },
-                cx,
-            )
-        });
+        let outline = Self::outline(number, draft, fields, cx);
         // Of the whole workflow, but not of one of its fields.
         let whole = draft
             .problems_of(None)

@@ -35,6 +35,11 @@ struct Shared {
 impl Store {
     /// Opens the database in the file `path`, makes it when there is none, and moves an older one to
     /// the tables of today. The folder has to be there.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file cannot be opened or written, or when a newer version of the application
+    /// has made it.
     pub fn open(path: &Path) -> Result<Self> {
         Self::open_with(path, STEPS)
     }
@@ -103,9 +108,9 @@ impl Store {
         self.shared.listeners.add(Arc::new(listener));
     }
 
-    pub(crate) fn tell(&self, change: ViewsChanged) {
+    pub(crate) fn tell(&self, change: &ViewsChanged) {
         if !change.views.is_empty() {
-            self.shared.listeners.tell(&change);
+            self.shared.listeners.tell(change);
         }
     }
 }

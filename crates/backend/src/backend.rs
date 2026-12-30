@@ -123,6 +123,7 @@ impl LocalBackend {
     }
 
     /// Ends the proxy of a folder this long after nobody has needed it.
+    #[must_use]
     pub fn with_idle_folders(self, idle: Duration) -> Self {
         Self {
             proxies: Roots::new(idle),
@@ -132,6 +133,7 @@ impl LocalBackend {
 
     /// With the settings and the keys of the user. It comes before [`Self::with_claude`], which looks
     /// there for its program.
+    #[must_use]
     pub fn with_configuration(self, files: ConfigurationFiles) -> Self {
         let configured = Configured::start(files, self.events.clone());
         Self {
@@ -141,6 +143,7 @@ impl LocalBackend {
     }
 
     /// The program git waits until this is set: its hooks need the environment of the login shell.
+    #[must_use]
     pub fn with_environment(self, environment: Arc<OnceLock<()>>) -> Self {
         Self {
             environment,
@@ -149,6 +152,7 @@ impl LocalBackend {
     }
 
     /// With the grammars that are not compiled in the kit, which come from the network.
+    #[must_use]
     pub fn with_grammars(self, grammars: Grammars) -> Self {
         Self {
             grammars: Some(grammars),
@@ -158,6 +162,7 @@ impl LocalBackend {
 
     /// Offers terminals and the tasks of the Taskfile too. A shell reads and writes the files of its user,
     /// such as the history, so only this adds them.
+    #[must_use]
     pub fn with_shell(self, shell: ShellSettings) -> Self {
         Self {
             shell: Some(shell),
@@ -166,6 +171,10 @@ impl LocalBackend {
     }
 
     /// Offers the pages too. When there are none, those that Aigent brings are written to the folder, once.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the thread of the pages does not start.
     pub fn with_pages(self, folders: PageFolders) -> Result<Self> {
         let pages = Pages::start(&self.store, folders, self.events.clone())?;
         if self.pages.set(pages).is_err() {
@@ -175,6 +184,10 @@ impl LocalBackend {
     }
 
     /// Offers the threads of Claude Code too. It starts with the first use, and ends with the backend.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the thread that looks after idle sessions does not start.
     pub fn with_claude(mut self, settings: ClaudeSettings) -> Result<Self> {
         let (store, events) = (self.store.clone(), self.events.clone());
         let (pages, configured) = (self.pages.clone(), self.configured.clone());
@@ -186,6 +199,10 @@ impl LocalBackend {
     /// Offers workflows too, over the schemas, the pages and the runs in the home folder. Their agents
     /// are the Claude of [`Self::with_claude`], which comes before this. Runs that did not end with an
     /// earlier Aigent are told so.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the home folder cannot be used or the runs cannot be read.
     pub fn with_workflows(mut self) -> Result<Self> {
         let claude = self.threads.as_ref().map(Threads::claude);
         let (store, events) = (self.store.clone(), self.events.clone());
@@ -356,10 +373,13 @@ impl Backend for LocalBackend {
 
     fn offers(&self, feature: Feature) -> bool {
         match feature {
-            Feature::Files | Feature::Git | Feature::Changes => true,
-            Feature::Projects => true,
-            Feature::FileSearch | Feature::TextSearch => true,
-            Feature::LanguageServers => true,
+            Feature::Files
+            | Feature::Git
+            | Feature::Changes
+            | Feature::Projects
+            | Feature::FileSearch
+            | Feature::TextSearch
+            | Feature::LanguageServers => true,
             Feature::Threads | Feature::Profiles => self.threads.is_some(),
             Feature::Terminals | Feature::Tasks => self.shell.is_some(),
             Feature::Workflows => self.workflows.is_some(),
@@ -998,7 +1018,7 @@ mod tests {
     #[test]
     fn a_proxy_runs_from_the_first_use_of_its_folder_until_it_is_closed() {
         let folder = tempfile::tempdir().unwrap();
-        paths::Directory::set_home(folder.path().join("home")).unwrap();
+        paths::Directory::set_home(&folder.path().join("home")).unwrap();
         let [a, b] = ["a", "b"].map(|name| folder.path().join(name));
         fs::create_dir(&a).unwrap();
         fs::create_dir(&b).unwrap();
@@ -1034,7 +1054,7 @@ mod tests {
     #[test]
     fn after_a_proxy_has_ended_one_call_fails_and_the_next_starts_another() {
         let folder = tempfile::tempdir().unwrap();
-        paths::Directory::set_home(folder.path().join("home")).unwrap();
+        paths::Directory::set_home(&folder.path().join("home")).unwrap();
         let cwd = folder.path().join("a");
         fs::create_dir(&cwd).unwrap();
         let backend = LocalBackend::new(store(folder.path()));

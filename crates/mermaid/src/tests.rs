@@ -1,5 +1,6 @@
 //! Tests for rendering, outlining, theming, size capping and the cache.
 
+use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use crate::{
@@ -276,15 +277,15 @@ fn labels_fit_inside_their_boxes() {
     let raw = render_with_text(&source, &options).expect("raw render");
     let diagram = render(&source, &options).expect("render");
     let text_width =
-        crate::fonts::text_width(label, None, f64::from(options.font_size)) as f32;
+        crate::fonts::text_width(label, None, f64::from(options.font_size));
     assert!(raw.contains(label), "label is a single text run");
     assert!(
-        diagram.width > text_width,
+        f64::from(diagram.width) > text_width,
         "diagram ({}) narrower than its label ({text_width})",
         diagram.width
     );
     assert!(
-        diagram.width < text_width + 80.0,
+        f64::from(diagram.width) < text_width + 80.0,
         "box ({}) is far wider than its label ({text_width}): measurement mismatch",
         diagram.width
     );
@@ -369,7 +370,7 @@ impl Rng {
     }
 
     fn below(&mut self, bound: usize) -> usize {
-        (self.next() % bound as u64) as usize
+        usize::try_from(self.next() % bound as u64).unwrap()
     }
 }
 
@@ -455,7 +456,9 @@ fn arbitrary_sources_never_panic() {
             }
             Err(_) => {}
         }
-        let bytes: Vec<u8> = (0..rng.below(64)).map(|_| rng.next() as u8).collect();
+        let bytes: Vec<u8> = (0..rng.below(64))
+            .map(|_| rng.next().to_le_bytes()[0])
+            .collect();
         if let Err(MermaidError::Panic(message)) =
             render(&String::from_utf8_lossy(&bytes), &options)
         {
@@ -582,14 +585,14 @@ fn size_cap_scales_the_output_down() {
 fn huge_diagram_completes_or_is_rejected_cleanly() {
     let mut source = String::from("flowchart TD\n");
     for index in 0..400 {
-        source.push_str(&format!(
-            "  N{index}[Node number {index}] --> N{}[Node number {}]\n",
-            index + 1,
-            index + 1
-        ));
+        let next = index + 1;
+        writeln!(
+            source,
+            "  N{index}[Node number {index}] --> N{next}[Node number {next}]"
+        )
+        .unwrap();
         if index % 7 == 0 {
-            source
-                .push_str(&format!("  N{index} --> N{}\n", (index * 3 + 11) % 400));
+            writeln!(source, "  N{index} --> N{}", (index * 3 + 11) % 400).unwrap();
         }
     }
     let options = RenderOptions {

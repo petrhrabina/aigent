@@ -178,13 +178,13 @@ fn server_work(
 ) -> impl IntoElement + use<> {
     let mut text = work.title.clone();
     if let Some(percent) = work.percent {
-        text.push_str(&format!(" {percent} %"));
+        text = format!("{text} {percent} %");
     }
     if let Some(message) = &work.message {
-        text.push_str(&format!(" {message}"));
+        text = format!("{text} {message}");
     }
     if count > 1 {
-        text.push_str(&format!(" (+{})", count - 1));
+        text = format!("{text} (+{})", count - 1);
     }
     let whole = SharedString::from(text);
     let tip = format!("A language server is at work: {whole}");

@@ -23,12 +23,21 @@ pub struct WorkspaceRow {
 
 impl Store {
     /// All workspaces in their order.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database cannot be read.
     pub fn workspaces(&self) -> Result<Vec<WorkspaceRow>> {
         self.read("The workspaces could not be read", list)
     }
 
     /// Adds a workspace to the end. Two paths to one folder, such as by a link, are two folders
     /// here: the caller finds the real one.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::Refused`] when the folder is a workspace already, or its path is not a
+    /// full one in UTF-8.
     pub fn add_workspace(&self, name: &str, cwd: &Path) -> Result<WorkspaceRow> {
         let (name, cwd) = (name.to_string(), cwd.to_path_buf());
         let what_failed = "The workspace could not be added";
@@ -39,21 +48,30 @@ impl Store {
         })?;
         // Its projects can wait for it since an earlier one.
         views.extend([WORKSPACES.to_string(), PROJECTS.to_string()]);
-        self.tell(ViewsChanged::everywhere(views));
+        self.tell(&ViewsChanged::everywhere(views));
         Ok(row)
     }
 
+    /// Gives the workspace another name.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::NotFound`] when there is no such workspace.
     pub fn rename_workspace(&self, id: &WorkspaceId, name: &str) -> Result<()> {
         let (id, name) = (id.clone(), name.to_string());
         self.write("The workspace could not be renamed", move |transaction| {
             rename(transaction, &id, &name)
         })?;
-        self.tell(ViewsChanged::everywhere([WORKSPACES.to_string()]));
+        self.tell(&ViewsChanged::everywhere([WORKSPACES.to_string()]));
         Ok(())
     }
 
     /// Forgets the workspace. Its folder stays as it is, and its records, projects, workflows and runs
     /// wait for a new workspace over the folder.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::NotFound`] when there is no such workspace.
     pub fn remove_workspace(&self, id: &WorkspaceId) -> Result<()> {
         let id = id.clone();
         let what_failed = "The workspace could not be removed";
@@ -63,17 +81,21 @@ impl Store {
             Ok(views)
         })?;
         views.extend([WORKSPACES, THREADS, PROJECTS].map(str::to_string));
-        self.tell(ViewsChanged::everywhere(views));
+        self.tell(&ViewsChanged::everywhere(views));
         Ok(())
     }
 
     /// Moves the workspace so that it is at the index `to` of the list. The others keep their order.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::NotFound`] when there is no such workspace.
     pub fn move_workspace(&self, id: &WorkspaceId, to: usize) -> Result<()> {
         let id = id.clone();
         self.write("The workspace could not be moved", move |transaction| {
             move_to(transaction, &id, to)
         })?;
-        self.tell(ViewsChanged::everywhere([WORKSPACES.to_string()]));
+        self.tell(&ViewsChanged::everywhere([WORKSPACES.to_string()]));
         Ok(())
     }
 }

@@ -280,11 +280,10 @@ impl AppState {
                 NoticeLevel::Error
             }
         };
-        self.show(level, title, error.message.clone(), cx);
+        Self::show(level, title, error.message.clone(), cx);
     }
 
     pub(crate) fn show(
-        &mut self,
         level: NoticeLevel,
         title: &str,
         message: String,

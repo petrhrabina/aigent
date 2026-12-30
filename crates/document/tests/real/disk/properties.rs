@@ -91,7 +91,11 @@ fn is_same_but_breaks(a: &str, b: &str) -> bool {
 /// Whatever happens, in any order: a text of the user is in the editor, on the disk, or the user has
 /// given it up, and a text of another program is not written over without an answer.
 #[gpui_kit::test]
-async fn no_text_is_lost_in_silence(cx: &mut TestAppContext) {
+#[expect(
+    clippy::too_many_lines,
+    reason = "it is one story from its start to its end"
+)]
+fn no_text_is_lost_in_silence(cx: &mut TestAppContext) {
     let test = Test::plain("disk-nothing-lost", cx);
     let input = (text(25), prop::collection::vec(step(), 1..14));
     for_all(input, cx, |(start, steps), cx| {
@@ -102,27 +106,27 @@ async fn no_text_is_lost_in_silence(cx: &mut TestAppContext) {
             seen: Some(start),
         };
         for step in steps {
-            let mine = test.text(&open, cx);
+            let mine = Test::text(&open, cx);
             let disk = test.on_disk();
-            let before = test.state(&open, cx);
+            let before = Test::state(&open, cx);
             match step {
                 Step::Edit(acts) => {
-                    test.act(&open, acts, cx);
+                    test.act(&open, &acts, cx);
                     assert_eq!(test.on_disk(), disk, "an edit writes nothing");
                 }
                 Step::Save(acts) => {
-                    let mut end = test.begin_save(&open, cx);
-                    let sent = test.text(&open, cx);
+                    let mut end = Test::begin_save(&open, cx);
+                    let sent = Test::text(&open, cx);
                     if known.had_one_break {
                         assert!(is_same_but_breaks(&sent, &mine));
                     } else {
                         assert_eq!(sent, mine);
                     }
                     test.act_at_once(&open, &acts, cx);
-                    let typed = test.text(&open, cx);
+                    let typed = Test::text(&open, cx);
                     cx.run_until_parked();
-                    let text = test.text(&open, cx);
-                    known.assert_kept(&typed, &text, disk.as_deref());
+                    let content = Test::text(&open, cx);
+                    known.assert_kept(&typed, &content, disk.as_deref());
                     let end = end().expect("the save has ended");
                     let now = test.on_disk();
                     let may_write = disk.is_none()
@@ -153,33 +157,35 @@ async fn no_text_is_lost_in_silence(cx: &mut TestAppContext) {
                 Step::Outside(outside) => {
                     let file = test.file();
                     match outside {
-                        Outside::Writes(text) => fs::write(file, text).unwrap(),
+                        Outside::Writes(content) => {
+                            fs::write(file, content).unwrap();
+                        }
                         Outside::PutsBack => {
-                            if let Some(text) = &known.accepted {
-                                fs::write(file, text).unwrap();
+                            if let Some(content) = &known.accepted {
+                                fs::write(file, content).unwrap();
                             }
                         }
                         Outside::Removes if disk.is_some() => {
                             fs::remove_file(file).unwrap();
                         }
                         Outside::Removes => {}
-                        Outside::Replaces(text) => {
+                        Outside::Replaces(content) => {
                             let beside = test.cwd.join("beside");
-                            fs::write(&beside, text).unwrap();
+                            fs::write(&beside, content).unwrap();
                             fs::rename(&beside, file).unwrap();
                         }
                     }
-                    assert_eq!(test.text(&open, cx), mine);
+                    assert_eq!(Test::text(&open, cx), mine);
                     continue;
                 }
                 Step::Look | Step::End => {
                     if matches!(step, Step::End) {
                         test.backend.close_root(&test.cwd);
                     }
-                    test.look(&open, cx);
+                    Test::look(&open, cx);
                     known.seen = disk.clone();
                     assert_eq!(test.on_disk(), disk);
-                    let now = test.text(&open, cx);
+                    let now = Test::text(&open, cx);
                     if before.is_unsaved {
                         assert_eq!(now, mine, "it was not saved");
                     }
@@ -190,10 +196,10 @@ async fn no_text_is_lost_in_silence(cx: &mut TestAppContext) {
                     }
                     open.document.update(cx, Document::take_disk);
                     test.act_at_once(&open, &acts, cx);
-                    let typed = test.text(&open, cx);
+                    let typed = Test::text(&open, cx);
                     cx.run_until_parked();
                     known.seen = disk.clone();
-                    let now = test.text(&open, cx);
+                    let now = Test::text(&open, cx);
                     match &disk {
                         Some(disk) if acts.is_empty() => assert_eq!(now, *disk),
                         // What was written after the answer was not given up.
@@ -211,13 +217,13 @@ async fn no_text_is_lost_in_silence(cx: &mut TestAppContext) {
                     }
                     open.document.update(cx, Document::keep_mine);
                     cx.run_until_parked();
-                    assert_eq!(test.text(&open, cx), mine);
+                    assert_eq!(Test::text(&open, cx), mine);
                     assert_eq!(test.on_disk(), disk);
                 }
             }
 
-            let state = test.state(&open, cx);
-            let now = test.text(&open, cx);
+            let state = Test::state(&open, cx);
+            let now = Test::text(&open, cx);
             // The document has taken over what it has seen, or what is wrong is told.
             if state.trouble.is_none() && known.seen.is_some() && !state.is_unsaved {
                 assert_eq!(known.seen.as_ref(), Some(&now));

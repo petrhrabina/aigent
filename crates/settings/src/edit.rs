@@ -4,10 +4,15 @@
 use serde_json::Value;
 use toml_edit::{Array, DocumentMut, Item, Table};
 
+use crate::table::whole;
 use crate::{Problem, Setting, syntax};
 
 /// The text with the setting changed. `None` and the default value take it out, so that only what is
 /// different is written. A text that is not TOML is refused: writing it anew would lose what is in it.
+///
+/// # Errors
+///
+/// [`Problem`] when there is no such setting, it cannot have the value, or the text is not TOML.
 pub fn changed(
     text: &str,
     key: &str,
@@ -116,17 +121,15 @@ fn put_after(document: &mut DocumentMut, section: &str, comments: &str) {
         .collect();
     later.sort();
     let next = later.first().map(|(_, name)| name.as_str());
-    match next.and_then(|name| document.get_mut(name)?.as_table_mut()) {
-        Some(table) => {
-            let own = table.decor().prefix().and_then(|it| it.as_str());
-            let both = format!("{comments}{}", own.unwrap_or_default());
-            table.decor_mut().set_prefix(both);
-        }
-        None => {
-            let own = document.trailing().as_str().unwrap_or_default();
-            let both = format!("{comments}{own}");
-            document.set_trailing(both);
-        }
+    if let Some(table) = next.and_then(|name| document.get_mut(name)?.as_table_mut())
+    {
+        let own = table.decor().prefix().and_then(|it| it.as_str());
+        let both = format!("{comments}{}", own.unwrap_or_default());
+        table.decor_mut().set_prefix(both);
+    } else {
+        let own = document.trailing().as_str().unwrap_or_default();
+        let both = format!("{comments}{own}");
+        document.set_trailing(both);
     }
 }
 
@@ -136,8 +139,10 @@ fn toml(value: &Value) -> toml_edit::Value {
         Value::Number(number) => match (number.as_i64(), number.as_f64()) {
             (Some(whole), _) => whole.into(),
             // The window has all numbers with a fraction.
-            (_, Some(number)) if number.fract() == 0. => (number as i64).into(),
-            (_, number) => number.unwrap_or_default().into(),
+            (_, Some(number)) => {
+                whole(number).map_or_else(|| number.into(), Into::into)
+            }
+            (_, None) => 0.0.into(),
         },
         Value::String(text) => text.as_str().into(),
         Value::Array(items) => {

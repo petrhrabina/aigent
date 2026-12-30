@@ -32,7 +32,7 @@ pub struct Disk {
 impl Disk {
     pub fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
-        paths::Directory::set_home(folder.path().join("home")).unwrap();
+        paths::Directory::set_home(&folder.path().join("home")).unwrap();
         Self { folder }
     }
 
@@ -190,7 +190,7 @@ async fn files_of_the_disk_are_shown_and_a_new_one_appears(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
-async fn a_folder_that_cannot_be_read_is_told_once_and_found_by_retry(
+fn a_folder_that_cannot_be_read_is_told_once_and_found_by_retry(
     cx: &mut TestAppContext,
 ) {
     let disk = Disk::new();
@@ -228,7 +228,7 @@ async fn a_folder_that_cannot_be_read_is_told_once_and_found_by_retry(
 }
 
 #[gpui_kit::test]
-async fn a_file_that_cannot_be_shown_and_what_is_not_offered_are_no_fault(
+fn a_file_that_cannot_be_shown_and_what_is_not_offered_are_no_fault(
     cx: &mut TestAppContext,
 ) {
     let disk = Disk::new();
@@ -289,7 +289,7 @@ impl Test<LocalBackend> {
 }
 
 #[gpui_kit::test]
-async fn a_file_is_written_and_saved_by_the_keys(cx: &mut TestAppContext) {
+fn a_file_is_written_and_saved_by_the_keys(cx: &mut TestAppContext) {
     let disk = Disk::new();
     let cwd = disk.folder("app", &["a.md", "b.md"]);
     let read = |name: &str| fs::read_to_string(cwd.join(name)).unwrap();
@@ -406,7 +406,7 @@ async fn a_change_on_the_disk_waits_for_the_answer_when_a_text_is_unsaved(
 }
 
 #[gpui_kit::test]
-async fn a_switch_of_the_branch_changes_all_open_files(cx: &mut TestAppContext) {
+fn a_switch_of_the_branch_changes_all_open_files(cx: &mut TestAppContext) {
     let disk = Disk::new();
     let names: Vec<_> = (0..12).map(|number| format!("f{number}.md")).collect();
     let names: Vec<_> = names.iter().map(String::as_str).collect();
@@ -457,9 +457,7 @@ async fn a_switch_of_the_branch_changes_all_open_files(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-async fn an_unsaved_tab_and_the_window_ask_before_they_close(
-    cx: &mut TestAppContext,
-) {
+fn an_unsaved_tab_and_the_window_ask_before_they_close(cx: &mut TestAppContext) {
     let disk = Disk::new();
     let cwd = disk.folder("app", &["a.md", "b.md"]);
     let read = |name: &str| fs::read_to_string(cwd.join(name)).unwrap();
@@ -521,7 +519,7 @@ async fn an_unsaved_tab_and_the_window_ask_before_they_close(
 }
 
 #[gpui_kit::test]
-async fn a_read_only_file_says_so_and_takes_no_letters(cx: &mut TestAppContext) {
+fn a_read_only_file_says_so_and_takes_no_letters(cx: &mut TestAppContext) {
     let disk = Disk::new();
     let cwd = disk.folder("app", &["a.md"]);
     let allow = |mode| {
@@ -548,9 +546,7 @@ async fn a_read_only_file_says_so_and_takes_no_letters(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-async fn unsaved_files_outlive_the_folder_of_their_workspace(
-    cx: &mut TestAppContext,
-) {
+fn unsaved_files_outlive_the_folder_of_their_workspace(cx: &mut TestAppContext) {
     let disk = Disk::new();
     let cwd = disk.folder("app", &["a.md"]);
     let test = open_real("real-folder-gone", &[&cwd], cx);
@@ -651,9 +647,7 @@ async fn workspaces_and_the_last_one_are_there_after_a_restart(
 }
 
 #[gpui_kit::test]
-async fn only_what_is_offered_is_shown_and_other_keys_do_nothing(
-    cx: &mut TestAppContext,
-) {
+fn only_what_is_offered_is_shown_and_other_keys_do_nothing(cx: &mut TestAppContext) {
     let disk = Disk::new();
     let cwd = disk.folder("app", &["a.txt"]);
     commit_all(&cwd);
@@ -736,9 +730,7 @@ async fn only_what_is_offered_is_shown_and_other_keys_do_nothing(
 }
 
 #[gpui_kit::test]
-async fn a_workspace_whose_folder_is_gone_says_so_and_comes_back(
-    cx: &mut TestAppContext,
-) {
+fn a_workspace_whose_folder_is_gone_says_so_and_comes_back(cx: &mut TestAppContext) {
     let disk = Disk::new();
     let [cwd, other] = ["app", "other"].map(|name| disk.folder(name, &["a.txt"]));
     let store = LocalBackend::new(open_store());
@@ -769,9 +761,7 @@ async fn a_workspace_whose_folder_is_gone_says_so_and_comes_back(
 }
 
 #[gpui_kit::test]
-async fn a_folder_that_is_a_workspace_is_refused_with_a_word(
-    cx: &mut TestAppContext,
-) {
+fn a_folder_that_is_a_workspace_is_refused_with_a_word(cx: &mut TestAppContext) {
     let disk = Disk::new();
     let cwd = disk.folder("app", &["a.txt"]);
     let test = open_real("real-twice", &[&cwd], cx);
@@ -789,7 +779,7 @@ async fn a_folder_that_is_a_workspace_is_refused_with_a_word(
 
 /// A repository can have a hundred thousand files in `target`.
 #[gpui_kit::test]
-async fn only_an_expanded_folder_is_read(cx: &mut TestAppContext) {
+fn only_an_expanded_folder_is_read(cx: &mut TestAppContext) {
     let disk = Disk::new();
     let cwd = disk.folder("app", &["src/deep/a.rs", "target/deep/b.o", "c.md"]);
     let test = open_real("real-lazy", &[&cwd], cx);
@@ -847,8 +837,8 @@ async fn text_is_found_in_the_files_of_the_disk_and_in_unsaved_ones(
     test.press("cmd-shift-p", cx);
     test.press("escape", cx);
     test.act(cx, |state, cx| {
-        let text = "modrý kůň".to_string();
-        state.search_plain(text, cx);
+        let content = "modrý kůň".to_string();
+        state.search_plain(content, cx);
     });
     assert_eq!(test.found(cx).await, (vec!["src/b.rs".to_string()], 1));
     test.act(cx, |state, cx| state.search_plain("žlutý".into(), cx));
@@ -887,7 +877,7 @@ async fn a_new_file_is_found_by_its_name(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn a_window_over_a_real_folder_is_not_drawn_at_rest(cx: &mut TestAppContext) {
+fn a_window_over_a_real_folder_is_not_drawn_at_rest(cx: &mut TestAppContext) {
     let disk = Disk::new();
     let cwd = disk.folder("app", &["src/a.rs", "b.md"]);
     commit_all(&cwd);

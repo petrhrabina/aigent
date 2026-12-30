@@ -10,7 +10,7 @@ const SAMPLE: usize = 80;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Part {
-    /// JSONPath.
+    /// `JSONPath`.
     pub(crate) path: String,
     /// What is there, or the first of more.
     pub(crate) sample: String,
@@ -21,11 +21,11 @@ pub(crate) struct Part {
 /// In the order of the answer. Of a list, its first item stands for all.
 pub(crate) fn parts_of(answer: &Value) -> Vec<Part> {
     let mut parts = Vec::new();
-    add(answer, "$".to_string(), false, &mut parts);
+    add(answer, "$", false, &mut parts);
     parts
 }
 
-fn add(value: &Value, path: String, is_many: bool, parts: &mut Vec<Part>) {
+fn add(value: &Value, path: &str, is_many: bool, parts: &mut Vec<Part>) {
     if parts.len() >= MOST {
         return;
     }
@@ -38,7 +38,7 @@ fn add(value: &Value, path: String, is_many: bool, parts: &mut Vec<Part>) {
             sample = sample.chars().take(SAMPLE).chain(['…']).collect();
         }
         parts.push(Part {
-            path: path.clone(),
+            path: path.to_string(),
             sample,
             is_many,
         });
@@ -46,12 +46,12 @@ fn add(value: &Value, path: String, is_many: bool, parts: &mut Vec<Part>) {
     match value {
         Value::Object(fields) => {
             for (name, value) in fields {
-                add(value, format!("{path}{}", step_to(name)), is_many, parts);
+                add(value, &format!("{path}{}", step_to(name)), is_many, parts);
             }
         }
         Value::Array(items) => {
             if let Some(first) = items.first() {
-                add(first, format!("{path}[*]"), true, parts);
+                add(first, &format!("{path}[*]"), true, parts);
             }
         }
         _ => {}

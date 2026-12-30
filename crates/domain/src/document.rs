@@ -77,6 +77,10 @@ pub trait DocumentCopy: Send {
     /// The edits of one change, each in the text after the one before it. `revision` is greater by
     /// one than the last one. When the copy cannot follow, the backend says
     /// [`crate::BackendEvent::DocumentOutOfStep`] and waits for [`Self::replace`].
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy has ended, the change is lost then.
     fn change(
         &self,
         edits: Vec<DocumentEdit>,
@@ -84,25 +88,49 @@ pub trait DocumentCopy: Send {
     ) -> Result<(), CopyEnded>;
 
     /// The whole text, in place of what the copy has.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy has ended.
     fn replace(&self, text: String, revision: u64) -> Result<(), CopyEnded>;
 
     /// The text comes from another state of the disk than the copy was made from. A save writes over
     /// that one and over no other.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy has ended.
     fn comes_from(&self, origin: &DocumentOrigin) -> Result<(), CopyEnded>;
 
     /// The text is that of the disk, which another program has written. Servers that check the files
     /// on the disk do it then.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy has ended.
     fn took_disk_text(&self) -> Result<(), CopyEnded>;
 
     /// Writes the text with this number to the file. It asks at once, so that the save stands in the
     /// order of the changes, and the answer is waited for elsewhere.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy has ended. How the save itself went is in the answer.
     fn save(&self, revision: u64) -> Result<Answer<Saved>, CopyEnded>;
 
     /// Reads the file again, in the order of the changes and the saves too.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy has ended. How the read itself went is in the answer.
     fn read_disk(&self) -> Result<Answer<OnDisk>, CopyEnded>;
 
     /// The lines that the last commit does not have so, in the text as it is when this is called.
     /// `None` when git does not know of the file.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy has ended.
     fn changes(&self) -> Result<Answer<Option<Vec<LineChange>>>, CopyEnded>;
 
     /// The language servers that see the copy.

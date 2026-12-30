@@ -106,7 +106,7 @@ fn problem_text(problem: &PageProblem) -> String {
     if let Some(query) = query {
         let longest = query.split(|it| it != '`').map(str::len).max();
         let fence = "`".repeat(longest.unwrap_or(0).max(2) + 1);
-        text += &format!("\n\n{fence}sql\n{query}\n{fence}");
+        text = format!("{text}\n\n{fence}sql\n{query}\n{fence}");
     }
     text
 }

@@ -65,6 +65,11 @@ const RUN: &str =
 
 impl Store {
     /// Keeps the workflow, in place of the one with its id.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::NotFound`] when there is no such workspace, or the workflow is of
+    /// another one.
     pub fn save_workflow(&self, workflow: &WorkflowRow) -> Result<()> {
         let row = workflow.clone();
         self.write("The workflow could not be saved", move |it| {
@@ -91,6 +96,10 @@ impl Store {
     }
 
     /// Those of the workspace and of its projects, by their names.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database cannot be read.
     pub fn workflows(&self, workspace: &WorkspaceId) -> Result<Vec<WorkflowRow>> {
         self.read("The workflows could not be read", |it| {
             it.prepare(&format!(
@@ -101,6 +110,11 @@ impl Store {
         })
     }
 
+    /// One workflow by its id.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::NotFound`] when there is no such workflow, or its workspace is gone.
     pub fn workflow(&self, id: &WorkflowId) -> Result<WorkflowRow> {
         let found = self.read("The workflow could not be read", |it| {
             let sql = format!("{WORKFLOW} WHERE id = ?1 AND workspace IS NOT NULL");
@@ -110,6 +124,10 @@ impl Store {
     }
 
     /// Forgets the workflow. Its runs stay.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::NotFound`] when there is no such workflow.
     pub fn remove_workflow(&self, id: &WorkflowId) -> Result<()> {
         let id = id.clone();
         self.write("The workflow could not be removed", move |it| {
@@ -123,6 +141,10 @@ impl Store {
     }
 
     /// Adds a run that begins, with all its steps.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::NotFound`] when there is no such workspace.
     pub fn add_run(&self, run: &RunRow) -> Result<()> {
         let row = run.clone();
         self.write("The run could not be saved", move |it| {
@@ -164,6 +186,10 @@ impl Store {
     }
 
     /// Writes what is new of a step.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::NotFound`] when there is no such run.
     pub fn set_run_step(&self, run: &RunId, step: &StepRow) -> Result<()> {
         let (id, step) = (run.clone(), step.clone());
         let what_failed = "The state of the run could not be saved";
@@ -175,6 +201,11 @@ impl Store {
         Ok(())
     }
 
+    /// Writes how and when the run has ended.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::NotFound`] when there is no such run.
     pub fn end_run(&self, run: &RunId, state: State, at: SystemTime) -> Result<()> {
         let id = run.clone();
         let what_failed = "The end of the run could not be saved";
@@ -191,6 +222,10 @@ impl Store {
 
     /// Ends a run that nobody carries out any more: the steps that ran have failed because of `why`,
     /// or the first one that has not begun. `at` is the last time it is known to have run.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::NotFound`] when there is no such run.
     pub fn interrupt_run(
         &self,
         run: &RunId,
@@ -229,11 +264,19 @@ impl Store {
     }
 
     /// The runs that have not ended by what is written here.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database cannot be read.
     pub fn running_runs(&self) -> Result<Vec<RunId>> {
         self.run_ids("SELECT id FROM run WHERE state = 'running'", None)
     }
 
     /// The runs that have ended before `time`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database cannot be read.
     pub fn runs_ended_before(&self, time: SystemTime) -> Result<Vec<RunId>> {
         self.run_ids("SELECT id FROM run WHERE ended < ?1", Some(time))
     }
@@ -251,6 +294,10 @@ impl Store {
 
     /// The runs of all projects, the newest first, the archived ones too. Their steps have no outputs,
     /// those can be large and only [`Store::run`] reads them.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database cannot be read.
     pub fn runs(&self, workspace: &WorkspaceId) -> Result<Vec<RunRow>> {
         self.read("The runs could not be read", |it| {
             let sql = format!(
@@ -270,6 +317,11 @@ impl Store {
         })
     }
 
+    /// One run with the outputs of its steps.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::NotFound`] when there is no such run, or its workspace is gone.
     pub fn run(&self, id: &RunId) -> Result<RunRow> {
         let found = self.read("The run could not be read", |it| {
             let sql = format!("{RUN} WHERE id = ?1 AND workspace IS NOT NULL");
@@ -287,6 +339,11 @@ impl Store {
     }
 
     /// Puts away a run that has ended.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::Refused`] when it has not ended yet, [`domain::ErrorKind::NotFound`]
+    /// when there is no such run.
     pub fn archive_run(&self, id: &RunId) -> Result<()> {
         let id = id.clone();
         self.write("The run could not be archived", move |it| {
@@ -310,7 +367,7 @@ impl Store {
     /// A run of a workspace that is removed has nobody to be told to.
     fn tell_of_run(&self, workspace: Option<WorkspaceId>) {
         if workspace.is_some() {
-            self.tell(ViewsChanged {
+            self.tell(&ViewsChanged {
                 views: [RUNS.to_string()].into(),
                 workspace,
             });

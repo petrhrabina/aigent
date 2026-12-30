@@ -43,7 +43,7 @@
 - **Nový příkaz editoru** patří do `workbench/src/editor.rs`: jméno v paletě a kdy má co dělat.
 - **Nové nastavení** je pole v `settings/src/model.rs`, řádek v `SETTINGS` (`table.rs`), výchozí hodnota v `defaults/settings.toml` a řádek ve schématu `extra/schemas/settings.json`. Okno nastavení se z tabulky kreslí samo. Views čtou `AppState::settings`, mění je jen `AppState::set_setting`.
 - **Písmo a barvy** dává `ui::wear` podle nastavení. Barvu ber z `cx.theme()`, ikonu souboru z `ui::file_icon`.
-- **Kit:** GPUI jen přes `gpui_kit::*`, žádný jiný crate nad GPUI. Dokumentace kitu není přesná, platí zdrojáky v `~/.cargo/registry/src/*/gpui-component-1.2.0`. Z kódu Zedu nic nekopíruj, je pod GPL.
+- **Kit:** GPUI jen přes `gpui_kit`, žádný jiný crate nad GPUI. Jména se importují výslovně, `use …::*` smí být jen `super::*` v testech a `prelude::*`. Dokumentace kitu není přesná, platí zdrojáky v `~/.cargo/registry/src/*/gpui-component-1.2.0`. Z kódu Zedu nic nekopíruj, je pod GPL.
 - **Co má přežít restart** (místo okna, panely, poslední workspace), patří do `Layout` (`app_state/src/layout.rs`), uloží se samo.
 - **V klidu se okno nekreslí.** Hlídá to `expect_rest` v testech okna.
 - Jak psát test okna: [docs/testing.md](docs/testing.md#okno). Jak okno vypadá, ukáže `task preview`.

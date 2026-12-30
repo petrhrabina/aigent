@@ -22,6 +22,10 @@ pub struct OnDisk {
 
 /// Reads the file at `path`. Its time and length are those from before the read, so a write in
 /// between is not taken for known.
+///
+/// # Errors
+///
+/// Fails when there is no such file or it cannot be read.
 pub fn read(path: &Path) -> io::Result<OnDisk> {
     let mut file = File::open(path)?;
     let metadata = file.metadata()?;
@@ -40,6 +44,10 @@ pub fn read(path: &Path) -> io::Result<OnDisk> {
 }
 
 /// What is at `path` now.
+///
+/// # Errors
+///
+/// Fails when the file is there and cannot be read. One that is not there is [`DiskStamp::NoFile`].
 pub fn stamp(path: &Path) -> io::Result<DiskStamp> {
     let mut file = match File::open(path) {
         Ok(file) => file,
@@ -102,6 +110,11 @@ pub struct KeptCopy {
 }
 
 impl KeptCopy {
+    /// Copies the file to a new one beside it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file cannot be read or its folder cannot be written to. No copy is left then.
     pub fn of(path: &Path) -> io::Result<KeptCopy> {
         let mut from = File::open(path)?;
         let (path, mut to) = create_beside(path)?;

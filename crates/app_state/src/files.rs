@@ -28,12 +28,11 @@ impl AppState {
         if file.is_some_and(|it| it.document.ready().is_some()) {
             return self.changed(cx);
         }
-        const OPERATION: &str = "open_document";
         let mut file = OpenFile {
             document: Loadable::Loading,
             state: DocumentState::default(),
-            _opening: None,
-            _watch: None,
+            opening: None,
+            watch: None,
             waiting: Vec::new(),
         };
         if self.offers(domain::Feature::Files) {
@@ -41,11 +40,15 @@ impl AppState {
             let (cwd, path) = (tab.cwd.clone(), tab.path.clone());
             let params = format!("{} {path}", cwd.display());
             let tab = tab.clone();
-            file._opening = Some(cx.spawn(async move |this, cx| {
+            file.opening = Some(cx.spawn(async move |this, cx| {
                 let opened = cx.background_spawn(async move {
-                    observe(backend.as_ref(), OPERATION, &params, false, |it| {
-                        it.open_document(&cwd, &path)
-                    })
+                    observe(
+                        backend.as_ref(),
+                        "open_document",
+                        &params,
+                        false,
+                        |it| it.open_document(&cwd, &path),
+                    )
                 });
                 let opened = opened.await;
                 update(&this, cx, |this, cx| {
@@ -60,12 +63,13 @@ impl AppState {
                             document
                         })
                     });
-                    this.document_opened(tab, document, cx);
+                    this.document_opened(&tab, document, cx);
                     this.changed(cx);
                 });
             }));
         } else {
-            file.document = Loadable::Failed(BackendError::not_offered(OPERATION));
+            file.document =
+                Loadable::Failed(BackendError::not_offered("open_document"));
         }
         self.data.files.insert(tab, file);
         self.changed(cx);
@@ -73,7 +77,7 @@ impl AppState {
 
     fn document_opened(
         &mut self,
-        tab: EditorTab,
+        tab: &EditorTab,
         document: Result<Entity<Document>>,
         cx: &mut Context<Self>,
     ) {
@@ -109,12 +113,12 @@ impl AppState {
             }
         }
         // Its tab can only be there: closing it ends the load.
-        if let Some(file) = self.data.files.get_mut(&tab) {
+        if let Some(file) = self.data.files.get_mut(tab) {
             if let Some(document) = document.ready() {
                 file.state = document.read(cx).state().clone();
             }
             file.document = document;
-            file._watch = watch;
+            file.watch = watch;
             for waiting in file.waiting.drain(..) {
                 if waiting.send(()).is_err() {
                     tracing::trace!("nobody waits for the file any more");
@@ -233,7 +237,7 @@ impl AppState {
                         continue;
                     }
                 };
-                update(&this, cx, |this, cx| this.tell_not_saved(&tab, error, cx));
+                update(&this, cx, |_, cx| Self::tell_not_saved(&tab, error, cx));
                 first.get_or_insert(tab);
             }
             for (tab, end) in drafts {
@@ -247,12 +251,7 @@ impl AppState {
     }
 
     /// The document has written it to the log. What the user can do is above its text.
-    fn tell_not_saved(
-        &mut self,
-        tab: &EditorTab,
-        error: NotSaved,
-        cx: &mut Context<Self>,
-    ) {
+    fn tell_not_saved(tab: &EditorTab, error: NotSaved, cx: &mut Context<Self>) {
         let (level, message) = match error {
             NotSaved::Refused => (
                 NoticeLevel::Warning,
@@ -265,7 +264,7 @@ impl AppState {
             ),
             NotSaved::Failed(error) => (NoticeLevel::Error, error.message),
         };
-        self.show(level, &format!("{} was not saved", tab.name()), message, cx);
+        Self::show(level, &format!("{} was not saved", tab.name()), message, cx);
     }
 
     // The formatting
@@ -281,9 +280,9 @@ impl AppState {
             document.update(cx, |document, cx| document.format(only_selected, cx));
         cx.spawn(async move |this, cx| {
             if let Err(why) = formatted.await {
-                update(&this, cx, |this, cx| {
+                update(&this, cx, |_, cx| {
                     let title = format!("{} was not formatted", tab.name());
-                    this.show(NoticeLevel::Warning, &title, why, cx);
+                    Self::show(NoticeLevel::Warning, &title, why, cx);
                 });
             }
         })

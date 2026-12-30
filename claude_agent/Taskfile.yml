@@ -73,7 +73,7 @@ tasks:
     cmd: sh .githooks/scripts/claude-agent-version.sh
 
   checks:clippy:
-    desc: 'ZADARMO: přísnější lint, který má jen tahle crate, varování jsou chyby (clippy)'
+    desc: 'ZADARMO: lint crate, i varování jsou chyby (clippy)'
     deps: [build]
     sources: [../crates/claude_agent/**/*]
     cmd: cargo clippy --quiet --profile checks --package claude_agent --all-targets -- -D warnings

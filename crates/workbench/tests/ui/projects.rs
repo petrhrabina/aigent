@@ -55,6 +55,10 @@ fn has_file(folder: &Path, name: &str) -> bool {
 }
 
 #[gpui_kit::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "it is one story from its start to its end"
+)]
 async fn a_project_is_worked_on_in_a_worktree_from_its_start_to_its_end(
     cx: &mut TestAppContext,
 ) {

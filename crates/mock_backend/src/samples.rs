@@ -282,19 +282,22 @@ pub fn long_answer(seed: usize) -> String {
     for part in 0..4 {
         let sentence = "The reader takes one message after another and says which *items* are \
                         new, so the window draws only `those` again. ";
-        text.push_str(&format!("## Part {part}\n\n{}\n\n", sentence.repeat(4)));
+        let told = sentence.repeat(4);
+        write!(text, "## Part {part}\n\n{told}\n\n")
+            .expect("a String takes everything");
         text.push_str("```rust\n");
         for line in 0..14 {
-            text.push_str(&format!(
-                "    let value_{line} = compute(&items[{line}], {seed})?; // step {part}\n"
-            ));
+            writeln!(
+                text,
+                "    let value_{line} = compute(&items[{line}], {seed})?; // step {part}"
+            )
+            .expect("a String takes everything");
         }
         text.push_str("```\n\n| Name | Count | Note |\n| --- | ---: | --- |\n");
         for row in 0..6 {
-            text.push_str(&format!(
-                "| row {row} | {} | **note** {seed} |\n",
-                row * part
-            ));
+            let count = row * part;
+            writeln!(text, "| row {row} | {count} | **note** {seed} |")
+                .expect("a String takes everything");
         }
         text.push_str("\n- first\n- second with `code`\n\n");
     }

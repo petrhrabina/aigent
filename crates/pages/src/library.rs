@@ -200,6 +200,11 @@ impl Library {
 
     /// The pages and the folders in one folder, the root has an empty id. A folder has the place of the
     /// first page in it.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::NotFound`] when no template is in the folder. Fails when the data
+    /// cannot be opened.
     pub fn folder(&self, scope: &PageScope, folder: &str) -> Result<Listing<Page>> {
         let prefix = match folder {
             "" => String::new(),
@@ -230,6 +235,10 @@ impl Library {
     }
 
     /// The pages of all folders that have something to show and all words of `query` in their titles.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the data cannot be opened.
     pub fn search(&self, scope: &PageScope, query: &str) -> Result<Listing<Page>> {
         let query = query.to_lowercase();
         let words: Vec<_> = query.split_whitespace().collect();
@@ -253,12 +262,22 @@ impl Library {
     }
 
     /// The page with the data of now.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::NotFound`] when there is no such page. Fails when its template or the
+    /// data cannot be read.
     pub fn page(&self, scope: &PageScope, id: &str) -> Result<PageContent> {
         Ok(self.evaluate(scope, id)?.0)
     }
 
     /// The same, and from now on a change that can make it another page has it in [`Changed::pages`],
     /// once.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::page`]. A page that has failed is not followed: only another template helps
+    /// it.
     pub fn follow(&self, scope: &PageScope, id: &str) -> Result<PageContent> {
         let key = (scope.clone(), id.to_string());
         let changes = {

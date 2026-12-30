@@ -366,13 +366,12 @@ impl TranscriptReader {
             return;
         }
         let writer = self.writers.entry(parent.clone()).or_default();
-        let id = match writer.pieces.get(&index) {
-            Some(id) => id.clone(),
-            None => {
-                let id = writer.streamed.next(&writer.message, voice);
-                writer.pieces.insert(index, id.clone());
-                id
-            }
+        let id = if let Some(id) = writer.pieces.get(&index) {
+            id.clone()
+        } else {
+            let id = writer.streamed.next(&writer.message, voice);
+            writer.pieces.insert(index, id.clone());
+            id
         };
         let is_known = self.items.edit(&id, |item| match &mut item.content {
             ItemContent::Assistant(all) | ItemContent::Thinking(all) => {
@@ -549,13 +548,13 @@ impl TranscriptReader {
             item.time = item.time.or(time);
             match (&mut item.content, &fresh) {
                 (ItemContent::Tool(tool), ItemContent::Tool(fresh)) => {
-                    tool.subject = fresh.subject.clone();
-                    tool.input = fresh.input.clone();
+                    tool.subject.clone_from(&fresh.subject);
+                    tool.input.clone_from(&fresh.input);
                 }
                 (ItemContent::Subagent(agent), ItemContent::Subagent(fresh)) => {
-                    agent.name = fresh.name.clone();
-                    agent.task = fresh.task.clone();
-                    agent.prompt = fresh.prompt.clone();
+                    agent.name.clone_from(&fresh.name);
+                    agent.task.clone_from(&fresh.task);
+                    agent.prompt.clone_from(&fresh.prompt);
                 }
                 _ => {}
             }

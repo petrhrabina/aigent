@@ -35,6 +35,11 @@ pub(crate) struct Place {
 }
 
 impl Place {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a place out of the window is taken for the cell nearest to it"
+    )]
     pub(crate) fn spot(&self, position: Point<Pixels>) -> Spot {
         let x = ((position.x - self.origin.x) / self.cell.width).max(0.);
         let y = (position.y - self.origin.y) / self.cell.height;
@@ -54,6 +59,10 @@ impl Place {
         lines: std::ops::Range<usize>,
         columns: std::ops::Range<usize>,
     ) -> Bounds<Pixels> {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a screen has no more than thousands of cells"
+        )]
         let at = |line: usize, column: usize| {
             point(
                 self.origin.x + self.cell.width * column as f32,
@@ -110,7 +119,7 @@ fn prepaint(
     // The height of the font and by default no more, or the lines of a frame would not join.
     let height =
         text_system.ascent(font_id, size) + text_system.descent(font_id, size).abs();
-    let height = height * settings.terminal.line_height as f32;
+    let height = height * settings.terminal_line_height();
     let width = text_system.ch_advance(font_id, size);
     let place = Place {
         origin: bounds.origin,
@@ -123,11 +132,15 @@ fn prepaint(
         ),
     };
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "it is meant: only whole cells fit, and of a size under zero none"
+    )]
+    let whole = |cells: f32| cells as usize;
     let fits = TerminalSize {
-        columns: ((bounds.size.width / place.cell.width) as usize)
-            .max(SMALLEST.columns),
-        lines: ((bounds.size.height / place.cell.height) as usize)
-            .max(SMALLEST.lines),
+        columns: whole(bounds.size.width / place.cell.width).max(SMALLEST.columns),
+        lines: whole(bounds.size.height / place.cell.height).max(SMALLEST.lines),
     };
     let terminal = view.update(cx, |view, cx| {
         view.placed(place, fits, cx);

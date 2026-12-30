@@ -55,10 +55,10 @@ impl DapClient {
         config: RunDebugConfig,
         breakpoints: HashMap<PathBuf, Vec<SourceBreakpoint>>,
         plugin_rpc: PluginCatalogRpcHandler,
-    ) -> Result<Self> {
+    ) -> Self {
         let dap_rpc = DapRpcHandler::new(config.dap_id);
 
-        Ok(Self {
+        Self {
             plugin_rpc,
             dap_server,
             config,
@@ -69,7 +69,7 @@ impl DapClient {
             terminated: false,
             disconnected: false,
             restarted: false,
-        })
+        }
     }
 
     pub fn start(
@@ -78,7 +78,7 @@ impl DapClient {
         breakpoints: HashMap<PathBuf, Vec<SourceBreakpoint>>,
         plugin_rpc: PluginCatalogRpcHandler,
     ) -> Result<DapRpcHandler> {
-        let mut dap = Self::new(dap_server, config, breakpoints, plugin_rpc)?;
+        let mut dap = Self::new(dap_server, config, breakpoints, plugin_rpc);
         dap.start_process()?;
 
         let dap_rpc = dap.dap_rpc.clone();
@@ -223,120 +223,122 @@ impl DapClient {
         }
     }
 
-    fn handle_host_event(&mut self, event: &DapEvent) -> Result<()> {
+    fn on_initialized(&self) {
+        for (path, breakpoints) in self.breakpoints.clone() {
+            match self.dap_rpc.set_breakpoints(path.clone(), breakpoints) {
+                Ok(breakpoints) => {
+                    self.plugin_rpc.core_rpc.dap_breakpoints_resp(
+                        self.config.dap_id,
+                        path,
+                        breakpoints.breakpoints.unwrap_or_default(),
+                    );
+                }
+                Err(err) => {
+                    tracing::error!("{:?}", err);
+                }
+            }
+        }
+        // send dap configurations here
+        self.dap_rpc.request_async::<ConfigurationDone>((), |rs| {
+            if let Err(e) = rs {
+                tracing::error!("request ConfigurationDone: {:?}", e);
+            }
+        });
+    }
+
+    fn on_stopped(&self, stopped: &dap_types::Stopped) {
+        let all_threads_stopped = stopped.all_threads_stopped.unwrap_or_default();
+        let mut stack_frames = HashMap::new();
+        if all_threads_stopped {
+            match self.dap_rpc.threads() {
+                Ok(response) => {
+                    for thread in response.threads {
+                        match self.dap_rpc.stack_trace(thread.id) {
+                            Ok(frames) => {
+                                stack_frames.insert(thread.id, frames.stack_frames);
+                            }
+                            Err(err) => tracing::warn!(
+                                "the dap server {} gave no stack trace of \
+                                 the thread {:?}: {err:#}",
+                                self.dap_server.program,
+                                thread.id
+                            ),
+                        }
+                    }
+                }
+                Err(err) => tracing::warn!(
+                    "the dap server {} gave no threads after it stopped: \
+                     {err:#}",
+                    self.dap_server.program
+                ),
+            }
+        }
+
+        let current_thread = if all_threads_stopped {
+            Some(stopped.thread_id.unwrap_or_default())
+        } else {
+            stopped.thread_id
+        };
+
+        let active_frame = current_thread
+            .and_then(|thread_id| stack_frames.get(&thread_id))
+            .and_then(|stack_frames| stack_frames.first());
+
+        let mut vars = Vec::new();
+        if let Some(frame) = active_frame {
+            match self.dap_rpc.scopes(frame.id) {
+                Ok(scopes) => {
+                    for scope in scopes {
+                        let result = self
+                            .dap_rpc
+                            .variables(scope.variables_reference)
+                            .unwrap_or_else(|err| {
+                                tracing::warn!(
+                                    "the dap server {} gave no variables \
+                                     of the scope {:?}: {err:#}",
+                                    self.dap_server.program,
+                                    scope.name
+                                );
+                                Vec::new()
+                            });
+                        vars.push((scope, result));
+                    }
+                }
+                Err(err) => tracing::warn!(
+                    "the dap server {} gave no scopes of the frame {}: \
+                     {err:#}",
+                    self.dap_server.program,
+                    frame.id
+                ),
+            }
+        }
+
+        self.plugin_rpc.core_rpc.dap_stopped(
+            self.config.dap_id,
+            stopped.clone(),
+            stack_frames,
+            vars,
+        );
+
+        // if all_threads_stopped {
+        //     if let Ok(response) = self.dap_rpc.threads() {
+        //         for thread in response.threads {
+        //             self.fetch_stack_trace(thread.id);
+        //         }
+        //         self.select_thread_id(
+        //             stopped.thread_id.unwrap_or_default(),
+        //             false,
+        //         );
+        //     }
+        // } else if let Some(thread_id) = stopped.thread_id {
+        //     self.select_thread_id(thread_id, false);
+        // }
+    }
+
+    fn handle_host_event(&mut self, event: &DapEvent) {
         match event {
-            DapEvent::Initialized(_) => {
-                for (path, breakpoints) in self.breakpoints.clone() {
-                    match self.dap_rpc.set_breakpoints(path.clone(), breakpoints) {
-                        Ok(breakpoints) => {
-                            self.plugin_rpc.core_rpc.dap_breakpoints_resp(
-                                self.config.dap_id,
-                                path,
-                                breakpoints.breakpoints.unwrap_or_default(),
-                            );
-                        }
-                        Err(err) => {
-                            tracing::error!("{:?}", err);
-                        }
-                    }
-                }
-                // send dap configurations here
-                self.dap_rpc.request_async::<ConfigurationDone>((), |rs| {
-                    if let Err(e) = rs {
-                        tracing::error!("request ConfigurationDone: {:?}", e);
-                    }
-                });
-            }
-            DapEvent::Stopped(stopped) => {
-                let all_threads_stopped =
-                    stopped.all_threads_stopped.unwrap_or_default();
-                let mut stack_frames = HashMap::new();
-                if all_threads_stopped {
-                    match self.dap_rpc.threads() {
-                        Ok(response) => {
-                            for thread in response.threads {
-                                match self.dap_rpc.stack_trace(thread.id) {
-                                    Ok(frames) => {
-                                        stack_frames
-                                            .insert(thread.id, frames.stack_frames);
-                                    }
-                                    Err(err) => tracing::warn!(
-                                        "the dap server {} gave no stack trace of \
-                                         the thread {:?}: {err:#}",
-                                        self.dap_server.program,
-                                        thread.id
-                                    ),
-                                }
-                            }
-                        }
-                        Err(err) => tracing::warn!(
-                            "the dap server {} gave no threads after it stopped: \
-                             {err:#}",
-                            self.dap_server.program
-                        ),
-                    }
-                }
-
-                let current_thread = if all_threads_stopped {
-                    Some(stopped.thread_id.unwrap_or_default())
-                } else {
-                    stopped.thread_id
-                };
-
-                let active_frame = current_thread
-                    .and_then(|thread_id| stack_frames.get(&thread_id))
-                    .and_then(|stack_frames| stack_frames.first());
-
-                let mut vars = Vec::new();
-                if let Some(frame) = active_frame {
-                    match self.dap_rpc.scopes(frame.id) {
-                        Ok(scopes) => {
-                            for scope in scopes {
-                                let result = self
-                                    .dap_rpc
-                                    .variables(scope.variables_reference)
-                                    .unwrap_or_else(|err| {
-                                        tracing::warn!(
-                                            "the dap server {} gave no variables \
-                                             of the scope {:?}: {err:#}",
-                                            self.dap_server.program,
-                                            scope.name
-                                        );
-                                        Vec::new()
-                                    });
-                                vars.push((scope, result));
-                            }
-                        }
-                        Err(err) => tracing::warn!(
-                            "the dap server {} gave no scopes of the frame {}: \
-                             {err:#}",
-                            self.dap_server.program,
-                            frame.id
-                        ),
-                    }
-                }
-
-                self.plugin_rpc.core_rpc.dap_stopped(
-                    self.config.dap_id,
-                    stopped.clone(),
-                    stack_frames,
-                    vars,
-                );
-
-                // if all_threads_stopped {
-                //     if let Ok(response) = self.dap_rpc.threads() {
-                //         for thread in response.threads {
-                //             self.fetch_stack_trace(thread.id);
-                //         }
-                //         self.select_thread_id(
-                //             stopped.thread_id.unwrap_or_default(),
-                //             false,
-                //         );
-                //     }
-                // } else if let Some(thread_id) = stopped.thread_id {
-                //     self.select_thread_id(thread_id, false);
-                // }
-            }
+            DapEvent::Initialized(_) => self.on_initialized(),
+            DapEvent::Stopped(stopped) => self.on_stopped(stopped),
             DapEvent::Continued(_) => {
                 self.plugin_rpc.core_rpc.dap_continued(self.dap_rpc.dap_id);
             }
@@ -351,16 +353,15 @@ impl DapClient {
                     tracing::error!("{:?}", err);
                 }
             }
-            DapEvent::Thread { .. } => {}
-            DapEvent::Output(_) => {}
-            DapEvent::Breakpoint { .. } => {}
-            DapEvent::Module { .. } => {}
-            DapEvent::LoadedSource { .. } => {}
-            DapEvent::Process(_) => {}
-            DapEvent::Capabilities(_) => {}
-            DapEvent::Memory(_) => {}
+            DapEvent::Thread { .. }
+            | DapEvent::Output(_)
+            | DapEvent::Breakpoint { .. }
+            | DapEvent::Module { .. }
+            | DapEvent::LoadedSource { .. }
+            | DapEvent::Process(_)
+            | DapEvent::Capabilities(_)
+            | DapEvent::Memory(_) => {}
         }
-        Ok(())
     }
 
     pub(crate) fn initialize(&mut self) -> Result<()> {
@@ -532,9 +533,7 @@ impl DapRpcHandler {
                     }
                 }
                 DapRpc::HostEvent(event) => {
-                    if let Err(err) = dap_client.handle_host_event(&event) {
-                        tracing::error!("{:?}", err);
-                    }
+                    dap_client.handle_host_event(&event);
                 }
                 DapRpc::Stop => {
                     dap_client.stop();

@@ -31,6 +31,7 @@ impl<T> Loadable<T> {
 
 impl<T: Clone> Loadable<Vec<T>> {
     /// Only the items that meet the condition.
+    #[must_use]
     pub fn filtered(&self, is_kept: impl Fn(&T) -> bool) -> Self {
         match self {
             Self::Loading => Self::Loading,

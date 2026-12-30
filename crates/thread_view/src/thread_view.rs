@@ -34,6 +34,10 @@ use ui::{Field, failed, loading, message, open_form};
 use request::{AllowRequest, AllowRequestAlways, CONTEXT, DenyRequest, RequestView};
 use transcript::Transcript;
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the panel, the field and Claude change them apart from each other"
+)]
 pub struct ThreadView {
     state: Entity<AppState>,
     input: Entity<TextareaState>,
@@ -207,7 +211,7 @@ impl ThreadView {
         }
         self.input
             .update(cx, |input, cx| input.set_value(draft, window, cx));
-        self.transcript.update(cx, |it, cx| it.clear(cx));
+        self.transcript.update(cx, Transcript::clear);
     }
 
     /// The backend keeps what is in the field, so that it is there after a restart.
@@ -228,7 +232,7 @@ impl ThreadView {
         };
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
-        self.transcript.update(cx, |it, cx| it.scroll_to_end(cx));
+        self.transcript.update(cx, Transcript::scroll_to_end);
         let sent = self.state.update(cx, |state, cx| {
             state.send_message(thread.clone(), text.clone(), cx)
         });

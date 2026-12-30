@@ -45,6 +45,7 @@ fn is_registered(name: &str) -> bool {
 }
 
 /// Whether the kit has the grammar of the language.
+#[must_use]
 pub fn has_grammar(language: &Language) -> bool {
     let known = LanguageRegistry::singleton().language(language.kit_name());
     known.is_some_and(|it| it.has_grammar())

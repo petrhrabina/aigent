@@ -28,8 +28,7 @@ pub(crate) enum Source {
         text: SharedString,
         /// It is on a line of its own.
         is_display: bool,
-        /// In thousandths of a pixel, so that it can be compared.
-        font_size: u32,
+        font_size: Pixels,
         color: [u8; 4],
     },
 }
@@ -124,7 +123,7 @@ fn draw(source: &Source) -> Drawn {
         } => {
             let setting = math::Setting {
                 display: *is_display,
-                font_size: *font_size as f32 / 1000.,
+                font_size: f32::from(*font_size),
                 color: *color,
             };
             let formula = math::render(text, setting).map_err(|error| {

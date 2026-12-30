@@ -7,12 +7,15 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    process, thread,
+    process,
+    sync::mpsc::{self, Sender},
+    thread,
 };
 
 use anyhow::{Result, anyhow};
+use crossbeam_channel::Receiver;
 use floem_rope::Rope;
-use jsonrpc_lite::{Id, Params};
+use jsonrpc_lite::{Id, JsonRpc, Params};
 use lsp_types::{
     DocumentFilter, InitializeParams, InitializedParams, MessageType,
     ShowMessageParams, TextDocumentIdentifier, Url, WorkDoneProgressParams,
@@ -29,7 +32,10 @@ use rpc::{
     style::LineStyle,
 };
 use wasi_experimental_http_wasmtime::{HttpCtx, HttpState};
-use wasmtime_wasi::{FsPerms, I32Exit, WasiCtxBuilder, p0, p1};
+use wasmtime_wasi::{
+    FsPerms, I32Exit, WasiCtxBuilder, p0,
+    p1::{self, WasiP1Ctx},
+};
 
 use self::pipe::WasiPipe;
 use super::{
@@ -76,9 +82,8 @@ impl PluginServerHandler for Plugin {
             InitializeResult(result) => {
                 self.host.server_capabilities = result.capabilities;
             }
-            Shutdown => {
-                self.shutdown();
-            }
+            // It ends with its loop.
+            Shutdown => {}
             SpawnedPluginLoaded { plugin_id } => {
                 self.host.handle_spawned_plugin_loaded(plugin_id);
             }
@@ -94,7 +99,7 @@ impl PluginServerHandler for Plugin {
         params: Params,
         from: String,
     ) {
-        if let Err(err) = self.host.handle_notification(method, params, from) {
+        if let Err(err) = self.host.handle_notification(&method, params, from) {
             tracing::error!("{:?}", err);
         }
     }
@@ -106,7 +111,7 @@ impl PluginServerHandler for Plugin {
         params: Params,
         resp: ResponseSender,
     ) {
-        self.host.handle_request(id, method, params, resp);
+        self.host.handle_request(id, &method, params, &resp);
     }
 
     fn handle_did_save_text_document(
@@ -120,7 +125,7 @@ impl PluginServerHandler for Plugin {
             language_id,
             path,
             text_document,
-            text,
+            &text,
         );
     }
 
@@ -134,7 +139,7 @@ impl PluginServerHandler for Plugin {
         text: Rope,
         f: Box<dyn RpcCallback<Vec<LineStyle>, RpcError>>,
     ) {
-        self.host.format_semantic_tokens(tokens, text, f);
+        self.host.format_semantic_tokens(&tokens, &text, f);
     }
 }
 
@@ -196,14 +201,12 @@ impl Plugin {
             },
         );
     }
-
-    fn shutdown(&self) {}
 }
 
 pub(crate) fn load_all_volts(
-    plugin_rpc: PluginCatalogRpcHandler,
+    plugin_rpc: &PluginCatalogRpcHandler,
     extra_plugin_paths: &[PathBuf],
-    disabled_volts: Vec<VoltID>,
+    disabled_volts: &[VoltID],
 ) {
     let all_volts = find_all_volts(extra_plugin_paths);
     let volts = all_volts
@@ -338,6 +341,10 @@ fn find_volts(
 /// the contents of the file cannot be read into a string, or the content read cannot
 /// be converted to an instance of "`VoltMetadata`".
 ///
+/// # Errors
+///
+/// Fails when there is no `volt.toml` in the folder, or it is not one of a plugin.
+///
 /// # Examples
 ///
 /// ```
@@ -414,15 +421,15 @@ pub fn load_volt(path: &Path) -> Result<VoltMetadata> {
 fn theme_file(plugin: &Path, theme: &str) -> Option<String> {
     let file = plugin.join(theme);
     match file.canonicalize() {
-        Ok(file) => match file.to_str() {
-            Some(file) => Some(file.to_string()),
-            None => {
+        Ok(file) => {
+            let path = file.to_str().map(str::to_string);
+            if path.is_none() {
                 tracing::warn!(
                     "the theme {file:?} is left out, its path is not Unicode"
                 );
-                None
             }
-        },
+            path
+        }
         Err(err) => {
             tracing::warn!(
                 "the theme {file:?} that its plugin names is left out: {err:#}"
@@ -432,10 +439,15 @@ fn theme_file(plugin: &Path, theme: &str) -> Option<String> {
     }
 }
 
-pub fn enable_volt(
-    plugin_rpc: PluginCatalogRpcHandler,
+/// Finds the plugin on the disk and hands it over to the catalog.
+///
+/// # Errors
+///
+/// Fails when the plugin is not installed or the loop of the plugins has ended.
+pub(crate) fn enable_volt(
+    plugin_rpc: &PluginCatalogRpcHandler,
     extra_plugin_paths: &[PathBuf],
-    volt: VoltInfo,
+    volt: &VoltInfo,
 ) -> Result<()> {
     let id = volt.id();
     let meta = find_all_volts(extra_plugin_paths)
@@ -450,8 +462,8 @@ pub fn enable_volt(
 pub(crate) fn start_or_tell(
     workspace: Option<PathBuf>,
     configurations: Option<HashMap<String, serde_json::Value>>,
-    plugin_rpc: PluginCatalogRpcHandler,
-    meta: VoltMetadata,
+    plugin_rpc: &PluginCatalogRpcHandler,
+    meta: &VoltMetadata,
 ) {
     // A theme, which has nothing to start.
     if meta.wasm.is_none() {
@@ -524,11 +536,193 @@ impl Drop for EndsIo {
     }
 }
 
-pub fn start_volt(
+/// What the program of the plugin sees of the computer: its own folder and the three pipes.
+fn system_of(
+    meta: &VoltMetadata,
+    [stdin, stdout, stderr]: [&WasiPipe; 3],
+) -> Result<WasiP1Ctx> {
+    let volt_path = meta
+        .dir
+        .as_ref()
+        .ok_or_else(|| anyhow!("plugin meta doesn't have dir"))?;
+
+    let volt_uri = Url::from_directory_path(volt_path)
+        .map_err(|()| anyhow!("can't convert folder path to uri"))?;
+    Ok(WasiCtxBuilder::new()
+        .inherit_env()
+        .env("VOLT_OS", std::env::consts::OS)
+        .env("VOLT_ARCH", std::env::consts::ARCH)
+        .env("VOLT_LIBC", "")
+        .env("VOLT_URI", volt_uri)
+        .stdin(stdin.clone())
+        .stdout(stdout.clone())
+        .stderr(stderr.clone())
+        // The volt's thread is its own. Without this each call on a file goes to another and back.
+        .allow_blocking_current_thread(true)
+        .preopened_dir(volt_path, "/", FsPerms::ReadWrite)?
+        .build_p1())
+}
+
+/// What answers the plugin, for the files that it says it is for.
+fn host_of(
+    workspace: Option<PathBuf>,
+    meta: &VoltMetadata,
+    plugin_rpc: &PluginCatalogRpcHandler,
+    rpc: &PluginServerRpcHandler,
+) -> PluginHostHandler {
+    PluginHostHandler::new(
+        workspace,
+        meta.dir.clone(),
+        meta.id(),
+        meta.display_name.clone(),
+        &meta
+            .activation
+            .iter()
+            .flat_map(|m| m.language.iter().flatten())
+            .cloned()
+            .map(|s| DocumentFilter {
+                language: Some(s),
+                pattern: None,
+                scheme: None,
+            })
+            .chain(
+                meta.activation
+                    .iter()
+                    .flat_map(|m| m.workspace_contains.iter().flatten())
+                    .cloned()
+                    .map(|s| DocumentFilter {
+                        language: None,
+                        pattern: Some(s),
+                        scheme: None,
+                    }),
+            )
+            .collect::<Vec<_>>(),
+        plugin_rpc.core_rpc.clone(),
+        rpc.clone(),
+        plugin_rpc.clone(),
+    )
+}
+
+/// Gives the messages to the volt one after another, until it is asked to end or stops by itself.
+fn give_messages(
+    messages: Receiver<JsonRpc>,
+    mut give: impl FnMut(&str) -> Result<()>,
+    log_stderr: &impl Fn() -> String,
+    ends: &EndsIo,
+    name: &str,
+) {
+    let volt_id = &ends.volt.volt_id;
+    for msg in messages {
+        if msg.get_method() == Some(lsp_types::request::Shutdown::METHOD) {
+            return;
+        }
+        let message = match serde_json::to_string(&msg) {
+            Ok(message) => message,
+            // Lapce built the message itself, so this is a bug of Lapce.
+            Err(err) => {
+                tracing::error!(
+                    "a message for the plugin {volt_id} could not be serialized \
+                     and is dropped: {err:#}"
+                );
+                continue;
+            }
+        };
+        // After an exit or a panic its memory is in no state to go on with.
+        if let Err(err) = give(&message) {
+            tracing::error!("the plugin {volt_id} has stopped: {err:?}");
+            let why = panic_text(&log_stderr()).unwrap_or_else(|| reason(&err));
+            let message = ShowMessageParams {
+                typ: MessageType::ERROR,
+                message: format!(
+                    "{name} has stopped: {why}. Reload Plugin starts it again."
+                ),
+            };
+            // After what it has still sent itself.
+            ends.volt.handle_rpc(PluginServerRpc::HostNotification {
+                method: ShowMessage::METHOD.to_string(),
+                params: Params::from(
+                    serde_json::to_value(message).expect("a message is plain data"),
+                ),
+                from: String::new(),
+            });
+            return;
+        }
+        // So that what it writes later is told from this.
+        log_stderr();
+    }
+}
+
+/// Handles the message that the volt has just written, and gives it the answer if it wants one.
+fn answer_volt(
+    rpc: &PluginServerRpcHandler,
+    message: Vec<u8>,
+    stdin: &WasiPipe,
+    volt_name: &str,
+) {
+    match String::from_utf8(message) {
+        Ok(msg) => {
+            if let Some(resp) = handle_plugin_server_message(rpc, &msg, volt_name) {
+                match serde_json::to_string(&resp) {
+                    Ok(msg) => {
+                        stdin.write(format!("{msg}\n").as_bytes());
+                    }
+                    // Lapce built the answer itself, so this is a bug of Lapce.
+                    Err(err) => tracing::error!(
+                        "an answer to {volt_name} could not be serialized \
+                         and is dropped: {err:#}"
+                    ),
+                }
+            }
+        }
+        Err(err) => {
+            tracing::warn!(
+                "a message of {volt_name} is not UTF-8 and is dropped: {err:#}"
+            );
+        }
+    }
+}
+
+/// Says to who waits for the start whether the volt can be called.
+fn tell_start<T>(
+    started: wasmtime::Result<T>,
+    waits: &Sender<wasmtime::Result<()>>,
+    volt_id: &VoltID,
+) -> Option<T> {
+    match started {
+        Ok(handle_rpc) => {
+            // `start_volt` waits for this answer before it returns, so the
+            // receiver is there.
+            if waits.send(Ok(())).is_err() {
+                tracing::error!(
+                    "nobody waits for the start of the plugin {volt_id}"
+                );
+            }
+            Some(handle_rpc)
+        }
+        Err(err) => {
+            if let Err(unsent) = waits.send(Err(err))
+                && let Err(err) = unsent.0
+            {
+                tracing::error!(
+                    "the plugin {volt_id} does not start, and nobody \
+                         waits to be told: {err:?}"
+                );
+            }
+            None
+        }
+    }
+}
+
+/// Starts the program of the plugin.
+///
+/// # Errors
+///
+/// Fails when the plugin has no program, or it is not one that can run here.
+pub(crate) fn start_volt(
     workspace: Option<PathBuf>,
     configurations: Option<HashMap<String, serde_json::Value>>,
-    plugin_rpc: PluginCatalogRpcHandler,
-    meta: VoltMetadata,
+    plugin_rpc: &PluginCatalogRpcHandler,
+    meta: &VoltMetadata,
 ) -> Result<()> {
     let engine = wasmtime::Engine::default();
     let module = wasmtime::Module::from_file(
@@ -545,31 +739,12 @@ pub fn start_volt(
         max_concurrent_requests: Some(100),
     })?;
 
-    let volt_path = meta
-        .dir
-        .as_ref()
-        .ok_or_else(|| anyhow!("plugin meta doesn't have dir"))?;
-
-    let volt_uri = Url::from_directory_path(volt_path)
-        .map_err(|()| anyhow!("can't convert folder path to uri"))?;
     let (stdin, stdout, stderr) = (
         WasiPipe::default(),
         WasiPipe::default(),
         WasiPipe::default(),
     );
-    let wasi = WasiCtxBuilder::new()
-        .inherit_env()
-        .env("VOLT_OS", std::env::consts::OS)
-        .env("VOLT_ARCH", std::env::consts::ARCH)
-        .env("VOLT_LIBC", "")
-        .env("VOLT_URI", volt_uri)
-        .stdin(stdin.clone())
-        .stdout(stdout.clone())
-        .stderr(stderr.clone())
-        // The volt's thread is its own. Without this each call on a file goes to another and back.
-        .allow_blocking_current_thread(true)
-        .preopened_dir(volt_path, "/", FsPerms::ReadWrite)?
-        .build_p1();
+    let wasi = system_of(meta, [&stdin, &stdout, &stderr])?;
     let mut store = wasmtime::Store::new(&engine, wasi);
     // What a volt can hand over in one call, such as a file it writes at once, has no limit.
     store.set_hostcall_fuel(usize::MAX);
@@ -581,29 +756,7 @@ pub fn start_volt(
     let local_stdin = stdin.clone();
     let volt_name = format!("volt {}", meta.name);
     linker.func_wrap("lapce", "host_handle_rpc", move || {
-        match String::from_utf8(stdout.read_all()) {
-            Ok(msg) => {
-                if let Some(resp) =
-                    handle_plugin_server_message(&local_rpc, &msg, &volt_name)
-                {
-                    match serde_json::to_string(&resp) {
-                        Ok(msg) => {
-                            local_stdin.write(format!("{msg}\n").as_bytes());
-                        }
-                        // Lapce built the answer itself, so this is a bug of Lapce.
-                        Err(err) => tracing::error!(
-                            "an answer to {volt_name} could not be serialized \
-                             and is dropped: {err:#}"
-                        ),
-                    }
-                }
-            }
-            Err(err) => {
-                tracing::warn!(
-                    "a message of {volt_name} is not UTF-8 and is dropped: {err:#}"
-                );
-            }
-        }
+        answer_volt(&local_rpc, stdout.read_all(), &local_stdin, &volt_name);
     })?;
     let log_target = format!("plugin_host::wasi::{}::{}", meta.author, meta.name);
     let log_stderr = move || {
@@ -619,7 +772,7 @@ pub fn start_volt(
     })?;
     linker.module(&mut store, "", &module)?;
     let (local_rpc, catalog) = (rpc.clone(), plugin_rpc.clone());
-    let (fits_tx, fits_rx) = std::sync::mpsc::channel();
+    let (fits_tx, fits_rx) = mpsc::channel();
     let volt_id = meta.id();
     let name = meta.display_name.clone();
     thread::spawn(move || {
@@ -634,99 +787,18 @@ pub fn start_volt(
                 .and_then(|instance| {
                     instance.get_typed_func::<(), ()>(&mut store, "handle_rpc")
                 });
-        let handle_rpc = match handle_rpc {
-            Ok(handle_rpc) => {
-                // `start_volt` waits for this answer before it returns, so the
-                // receiver is there.
-                if fits_tx.send(Ok(())).is_err() {
-                    tracing::error!(
-                        "nobody waits for the start of the plugin {volt_id}"
-                    );
-                }
-                handle_rpc
-            }
-            Err(err) => {
-                if let Err(unsent) = fits_tx.send(Err(err))
-                    && let Err(err) = unsent.0
-                {
-                    tracing::error!(
-                        "the plugin {volt_id} does not start, and nobody \
-                             waits to be told: {err:?}"
-                    );
-                }
-                return;
-            }
+        let Some(handle_rpc) = tell_start(handle_rpc, &fits_tx, &volt_id) else {
+            return;
         };
-        for msg in io_rx {
-            if msg.get_method() == Some(lsp_types::request::Shutdown::METHOD) {
-                return;
-            }
-            match serde_json::to_string(&msg) {
-                Ok(msg) => stdin.write(format!("{msg}\n").as_bytes()),
-                // Lapce built the message itself, so this is a bug of Lapce.
-                Err(err) => tracing::error!(
-                    "a message for the plugin {volt_id} could not be serialized \
-                     and is dropped: {err:#}"
-                ),
-            }
-            // After an exit or a panic its memory is in no state to go on with.
-            if let Err(err) = handle_rpc.call(&mut store, ()) {
-                tracing::error!("the plugin {volt_id} has stopped: {err:?}");
-                let why =
-                    panic_text(&log_stderr()).unwrap_or_else(|| reason(&err.into()));
-                let message = ShowMessageParams {
-                    typ: MessageType::ERROR,
-                    message: format!(
-                        "{name} has stopped: {why}. Reload Plugin starts it again."
-                    ),
-                };
-                // After what it has still sent itself.
-                ends.volt.handle_rpc(PluginServerRpc::HostNotification {
-                    method: ShowMessage::METHOD.to_string(),
-                    params: Params::from(
-                        serde_json::to_value(message)
-                            .expect("a message is plain data"),
-                    ),
-                    from: String::new(),
-                });
-                return;
-            }
-            // So that what it writes later is told from this.
-            log_stderr();
-        }
+        let give = |message: &str| {
+            stdin.write(format!("{message}\n").as_bytes());
+            handle_rpc.call(&mut store, ()).map_err(anyhow::Error::from)
+        };
+        give_messages(io_rx, give, &log_stderr, &ends, &name);
     });
 
     let mut plugin = Plugin {
-        host: PluginHostHandler::new(
-            workspace,
-            meta.dir.clone(),
-            meta.id(),
-            meta.display_name.clone(),
-            meta.activation
-                .iter()
-                .flat_map(|m| m.language.iter().flatten())
-                .cloned()
-                .map(|s| DocumentFilter {
-                    language: Some(s),
-                    pattern: None,
-                    scheme: None,
-                })
-                .chain(
-                    meta.activation
-                        .iter()
-                        .flat_map(|m| m.workspace_contains.iter().flatten())
-                        .cloned()
-                        .map(|s| DocumentFilter {
-                            language: None,
-                            pattern: Some(s),
-                            scheme: None,
-                        }),
-                )
-                .collect(),
-            plugin_rpc.core_rpc.clone(),
-            rpc.clone(),
-            plugin_rpc.clone(),
-        ),
+        host: host_of(workspace, meta, plugin_rpc, &rpc),
         configurations,
     };
     let local_rpc = rpc.clone();

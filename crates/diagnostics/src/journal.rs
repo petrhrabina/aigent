@@ -196,7 +196,7 @@ impl Journal {
     pub fn panic(
         &self,
         message: &str,
-        location: Option<String>,
+        location: Option<&str>,
         backtrace: &Backtrace,
     ) {
         let mut line = self.line("PANIC", "panic", message);
@@ -208,9 +208,9 @@ impl Journal {
         // application.
         for _ in 0..50 {
             match self.inner.try_lock() {
-                Ok(mut inner) => return inner.record(line, true),
+                Ok(mut inner) => return inner.record(&line, true),
                 Err(TryLockError::Poisoned(poisoned)) => {
-                    return poisoned.into_inner().record(line, true);
+                    return poisoned.into_inner().record(&line, true);
                 }
                 Err(TryLockError::WouldBlock) => {
                     thread::sleep(Duration::from_millis(10));
@@ -243,13 +243,13 @@ impl Journal {
         let is_expected = *metadata.level() == Level::WARN
             && EXPECTED_WARNINGS.contains(&metadata.target());
         let is_problem = *metadata.level() <= Level::WARN && !is_expected;
-        self.lock().record(line, is_problem);
+        self.lock().record(&line, is_problem);
     }
 }
 
 impl Inner {
-    fn record(&mut self, line: Value, is_problem: bool) {
-        self.write_run(&line);
+    fn record(&mut self, line: &Value, is_problem: bool) {
+        self.write_run(line);
         if is_problem {
             self.write_problem(line.clone());
         }

@@ -127,6 +127,10 @@ impl Workbench {
     }
 
     /// The commands of the settings and of the window itself.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one line for each command, and all it does is to name its call"
+    )]
     pub(crate) fn with_setup_actions(&self, root: Div, cx: &Context<Self>) -> Div {
         fn on_state<A: Action + Default>(
             this: &Workbench,

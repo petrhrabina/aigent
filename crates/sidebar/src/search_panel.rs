@@ -166,7 +166,6 @@ impl SearchPanel {
     }
 
     fn switch(
-        &self,
         id: &'static str,
         label: &'static str,
         tooltip: &'static str,
@@ -246,7 +245,7 @@ impl Render for SearchPanel {
             div().flex_1().min_h_0().child(list)
         });
 
-        let case = self.switch(
+        let case = Self::switch(
             "search-case",
             "Aa",
             "Match case",
@@ -254,7 +253,7 @@ impl Render for SearchPanel {
             |this| &mut this.is_case_sensitive,
             cx,
         );
-        let word = self.switch(
+        let word = Self::switch(
             "search-word",
             "ab",
             "Match whole word",
@@ -262,7 +261,7 @@ impl Render for SearchPanel {
             |this| &mut this.is_whole_word,
             cx,
         );
-        let regex = self.switch(
+        let regex = Self::switch(
             "search-regex",
             ".*",
             "Use a regular expression",

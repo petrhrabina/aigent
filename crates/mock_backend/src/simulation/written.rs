@@ -100,7 +100,7 @@ pub(crate) fn script_of(id: &str, definition: &Definition) -> &'static Script {
             },
             needs: needs.leak(),
             seconds: SECONDS,
-            cost_usd: 0.02 * agents.len() as f64,
+            cost_usd: agents.iter().map(|_| 0.02).sum(),
             agents,
             output,
         }

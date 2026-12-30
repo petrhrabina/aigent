@@ -40,6 +40,11 @@ pub enum Which<'a> {
 
 impl Store {
     /// Writes all of `records` in one step, or none of them when one cannot be written.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::NotFound`] when a kind has no schema or an owner is gone,
+    /// [`domain::ErrorKind::Refused`] when a record does not fit its schema or two have one key.
     pub fn write_records(&self, records: Vec<Record>) -> Result<()> {
         let mut keys = HashSet::new();
         for (index, record) in records.iter().enumerate() {
@@ -86,12 +91,16 @@ impl Store {
             insert(transaction, &records)
         })?;
         for change in changes {
-            self.tell(change);
+            self.tell(&change);
         }
         Ok(())
     }
 
     /// Removes records and says how many there were. A kind without a schema has them too.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database cannot be written.
     pub fn remove_records(
         &self,
         kind: &str,
@@ -115,7 +124,7 @@ impl Store {
             Ok(count)
         })?;
         if count > 0 {
-            self.tell(ViewsChanged {
+            self.tell(&ViewsChanged {
                 views: [kind.to_string()].into(),
                 workspace: Some(owner.workspace.clone()),
             });

@@ -36,7 +36,7 @@ struct Proxy {
     _folder: tempfile::TempDir,
     file: PathBuf,
     volt: VoltMetadata,
-    proxy: ProxyRpcHandler,
+    rpc: ProxyRpcHandler,
     core: CoreRpcHandler,
 }
 
@@ -76,7 +76,7 @@ impl Proxy {
         wat: impl FnOnce(&Path) -> String,
     ) -> Self {
         let folder = tempfile::tempdir().unwrap();
-        Directory::set_home(folder.path().join("home")).unwrap();
+        Directory::set_home(&folder.path().join("home")).unwrap();
         let file = folder.path().join("workspace/a.rs");
         fs::create_dir(file.parent().unwrap()).unwrap();
         fs::write(&file, "").unwrap();
@@ -115,7 +115,7 @@ impl Proxy {
             _folder: folder,
             file,
             volt,
-            proxy,
+            rpc: proxy,
             core,
         }
     }
@@ -124,7 +124,7 @@ impl Proxy {
     fn open(&self, path: PathBuf) {
         let buffer_id = BufferId::next();
         let request = ProxyRequest::NewBuffer { buffer_id, path };
-        self.proxy.request_async(request, |_| {});
+        self.rpc.request_async(request, |_| {});
     }
 
     /// The next thing the person is told of the volt, if it comes within `seconds`.
@@ -165,7 +165,7 @@ impl Proxy {
         assert_eq!(self.told(), "message 2");
     }
 
-    fn wait_until(&self, what: &str, is_so: impl Fn() -> bool) {
+    fn wait_until(what: &str, is_so: impl Fn() -> bool) {
         for _ in 0..200 {
             if is_so() {
                 return;
@@ -188,7 +188,7 @@ impl Proxy {
             path: self.file.clone(),
             position: lsp_types::Position::new(0, 0),
         };
-        self.proxy.request_async(hover, move |answer| {
+        self.rpc.request_async(hover, move |answer| {
             sender.send(answer).unwrap();
         });
         let answer = answers.recv_timeout(Duration::from_secs(20));
@@ -201,13 +201,13 @@ impl Proxy {
     }
 
     fn turn_off_and_on(&self) {
-        self.proxy.disable_volt(self.volt.info());
-        self.proxy.enable_volt(self.volt.info());
+        self.rpc.disable_volt(self.volt.info());
+        self.rpc.enable_volt(self.volt.info());
         self.wait_started();
     }
 
     fn uninstall(&self) {
-        self.proxy.remove_volt(self.volt.clone());
+        self.rpc.remove_volt(self.volt.clone());
         assert_eq!(self.told(), "removed");
         assert!(!self.volt.dir.as_ref().unwrap().exists());
         assert_eq!(self.told_within(2), None);
@@ -394,13 +394,13 @@ fn a_failed_update_changes_nothing(answer: Vec<u8>) {
     let folder = proxy.volt.dir.clone().unwrap();
     let before = files(&folder);
     serve(answer, || {});
-    proxy.proxy.install_volt(proxy.volt.info());
+    proxy.rpc.install_volt(proxy.volt.info());
     let told = proxy.told();
     assert!(told.starts_with("not installed: "), "{told}");
     assert_eq!(proxy.told_within(1), None, "nothing is started or ended");
     assert_eq!(files(&folder), before);
     // One that does not run would start.
-    proxy.proxy.enable_volt(proxy.volt.info());
+    proxy.rpc.enable_volt(proxy.volt.info());
     assert_eq!(proxy.told_within(2), None, "it has run on");
 }
 
@@ -456,7 +456,7 @@ fn update_and(meanwhile: impl FnOnce(&Proxy)) -> Proxy {
         half.send(()).unwrap();
         goes_on.recv().unwrap();
     });
-    proxy.proxy.install_volt(proxy.volt.info());
+    proxy.rpc.install_volt(proxy.volt.info());
     is_half.recv_timeout(Duration::from_secs(60)).unwrap();
     assert_eq!(proxy.told_within(1), None, "the old one runs");
     let found = plugin_host::wasi::find_all_volts(&[]);
@@ -508,14 +508,14 @@ fn an_update_ends_the_servers_of_the_old_version() {
         b"HTTP/1.1 404 No\r\nConnection: close\r\n\r\n".to_vec(),
         || {},
     );
-    proxy.proxy.install_volt(proxy.volt.info());
+    proxy.rpc.install_volt(proxy.volt.info());
     assert!(proxy.told().starts_with("not installed: "));
     thread::sleep(Duration::from_secs(1));
     assert_eq!(proxy.running(), ["one", "two"], "of one that failed");
 
     serve(next_version(&proxy.volt), || {});
-    proxy.proxy.install_volt(proxy.volt.info());
-    proxy.wait_until("both are ended", || !pids.iter().any(|pid| runs(pid)));
+    proxy.rpc.install_volt(proxy.volt.info());
+    Proxy::wait_until("both are ended", || !pids.iter().any(|pid| runs(pid)));
     only_plugin_is(&proxy, Some("0.2.0"));
 }
 
@@ -524,10 +524,10 @@ fn a_plugin_turned_off_during_its_update_stays_off() {
     if is_alone(
         "plugin_catalog_tests::a_plugin_turned_off_during_its_update_stays_off",
     ) {
-        let proxy = update_and(|proxy| proxy.proxy.disable_volt(proxy.volt.info()));
+        let proxy = update_and(|proxy| proxy.rpc.disable_volt(proxy.volt.info()));
         assert_eq!(proxy.told_within(2), None);
         only_plugin_is(&proxy, Some("0.2.0"));
-        proxy.proxy.enable_volt(proxy.volt.info());
+        proxy.rpc.enable_volt(proxy.volt.info());
         proxy.wait_started();
     }
 }
@@ -557,7 +557,7 @@ fn an_update_that_a_failed_uninstall_has_dropped_is_told() {
     }
     let proxy = update_and(|proxy| {
         keep_from_removal(proxy.volt.dir.as_ref().unwrap());
-        proxy.proxy.remove_volt(proxy.volt.clone());
+        proxy.rpc.remove_volt(proxy.volt.clone());
         let told = proxy.told();
         assert!(told.starts_with("Could not uninstall Volt"), "{told}");
         let told = proxy.told_within(5).expect("the update's end");
@@ -617,15 +617,15 @@ fn an_update_of_a_plugin_that_is_off_leaves_it_off() {
     }
     let proxy = Proxy::start(AT_ONCE, true);
     serve(next_version(&proxy.volt), || {});
-    proxy.proxy.install_volt(proxy.volt.info());
+    proxy.rpc.install_volt(proxy.volt.info());
     assert_eq!(proxy.told_within(3), None);
     only_plugin_is(&proxy, Some("0.2.0"));
-    proxy.proxy.enable_volt(proxy.volt.info());
+    proxy.rpc.enable_volt(proxy.volt.info());
     proxy.wait_started();
     // After an uninstall it is a new one.
-    proxy.proxy.disable_volt(proxy.volt.info());
+    proxy.rpc.disable_volt(proxy.volt.info());
     proxy.uninstall();
-    proxy.proxy.install_volt(proxy.volt.info());
+    proxy.rpc.install_volt(proxy.volt.info());
     proxy.wait_started();
 }
 
@@ -638,14 +638,14 @@ fn all_can_be_done(end: &str, starts: [&str; 2]) {
         assert_eq!(proxy.told_within(1), None, "{what}: once");
     };
     started("the start");
-    proxy.proxy.disable_volt(proxy.volt.info());
+    proxy.rpc.disable_volt(proxy.volt.info());
     assert_eq!(proxy.told_within(1), None, "off");
-    proxy.proxy.enable_volt(proxy.volt.info());
+    proxy.rpc.enable_volt(proxy.volt.info());
     started("on");
-    proxy.proxy.reload_volt(proxy.volt.clone());
+    proxy.rpc.reload_volt(proxy.volt.clone());
     started("reloaded");
     serve(next_version(&proxy.volt), || {});
-    proxy.proxy.install_volt(proxy.volt.info());
+    proxy.rpc.install_volt(proxy.volt.info());
     started("updated");
     proxy.uninstall();
 }
@@ -685,7 +685,7 @@ fn a_plugin_that_does_not_start_is_told() {
         assert_eq!(proxy.told_within(1), None, "once");
     };
     starts();
-    proxy.proxy.reload_volt(proxy.volt.clone());
+    proxy.rpc.reload_volt(proxy.volt.clone());
     starts();
     proxy.uninstall();
 }
@@ -708,11 +708,11 @@ fn a_plugin_turned_off_before_its_language_comes_does_not_start() {
     }
     // It is told as installed right before it is told to the catalog.
     assert_eq!(proxy.told_within(1), None);
-    proxy.proxy.disable_volt(proxy.volt.info());
+    proxy.rpc.disable_volt(proxy.volt.info());
     let file = proxy.file.clone();
     proxy.open(file);
     assert_eq!(proxy.told_within(2), None, "it is off");
-    proxy.proxy.enable_volt(proxy.volt.info());
+    proxy.rpc.enable_volt(proxy.volt.info());
     proxy.wait_started();
 }
 
@@ -737,7 +737,7 @@ fn a_plugin_that_cannot_be_uninstalled_is_told() {
     let dir = proxy.volt.dir.clone().unwrap();
     fs::remove_dir_all(&dir).unwrap();
     fs::write(&dir, "").unwrap();
-    proxy.proxy.remove_volt(proxy.volt.clone());
+    proxy.rpc.remove_volt(proxy.volt.clone());
     let told = proxy.told();
     assert!(told.contains("Volt"), "{told}");
     assert_eq!(proxy.told_within(2), None);
@@ -752,7 +752,7 @@ fn a_plugin_that_was_turned_off_can_be_uninstalled() {
     }
     let proxy = Proxy::start(AT_ONCE, false);
     proxy.wait_started();
-    proxy.proxy.disable_volt(proxy.volt.info());
+    proxy.rpc.disable_volt(proxy.volt.info());
     proxy.uninstall();
 }
 
@@ -808,7 +808,7 @@ done
 fn with_two_servers(by_request: bool, then: &str) -> Proxy {
     let proxy = starting_two_servers(by_request, then, |_| {});
     assert_eq!(proxy.told(), "started");
-    proxy.wait_until("both are initialized", || {
+    Proxy::wait_until("both are initialized", || {
         ["one", "two"].iter().all(|name| {
             let file = format!("{name}.initialized");
             proxy.volt.dir.as_ref().unwrap().join(file).exists()
@@ -879,8 +879,8 @@ fn both_run_until_the_plugin_is_turned_off(by_request: bool) {
     let proxy = with_two_servers(by_request, "");
     thread::sleep(Duration::from_secs(1));
     assert_eq!(proxy.running(), ["one", "two"]);
-    proxy.proxy.disable_volt(proxy.volt.info());
-    proxy.wait_until("both are ended", || proxy.running().is_empty());
+    proxy.rpc.disable_volt(proxy.volt.info());
+    Proxy::wait_until("both are ended", || proxy.running().is_empty());
 }
 
 #[test]
@@ -918,9 +918,9 @@ fn a_language_server_outlives_its_plugin_until_that_is_turned_off() {
         assert_eq!(text, "\"from the server\"");
     }
     assert_eq!(proxy.running(), ["one", "two"]);
-    proxy.proxy.disable_volt(proxy.volt.info());
+    proxy.rpc.disable_volt(proxy.volt.info());
     assert!(hover().is_err(), "nothing is there to answer");
-    proxy.wait_until("both are ended", || proxy.running().is_empty());
+    Proxy::wait_until("both are ended", || proxy.running().is_empty());
 }
 
 #[test]
@@ -934,7 +934,7 @@ fn a_request_is_answered_when_the_servers_die_of_it() {
     let folder = proxy.volt.dir.as_ref().unwrap();
     fs::write(folder.join("dies-at"), "textDocument/hover").unwrap();
     assert!(proxy.hover().is_err());
-    proxy.wait_until("both are ended", || proxy.running().is_empty());
+    Proxy::wait_until("both are ended", || proxy.running().is_empty());
     assert!(proxy.hover().is_err(), "of servers that are gone");
 }
 
@@ -949,7 +949,7 @@ fn a_server_that_dies_before_it_has_started_is_done_with() {
         fs::write(folder.join("dies-at"), "initialize").unwrap();
     });
     // One that nobody has waited for counts as running still.
-    proxy.wait_until("both are done with", || {
+    Proxy::wait_until("both are done with", || {
         let folder = proxy.volt.dir.as_ref().unwrap();
         let has_started = |name| folder.join(name).exists();
         ["one", "two"].into_iter().all(has_started) && proxy.running().is_empty()
@@ -1053,7 +1053,7 @@ fn a_plugin_goes_on_when_its_server_stops_as_soon_as_it_is_ready() {
         fs::write(folder.join("dies-after"), "initialize").unwrap();
     });
     let folder = proxy.volt.dir.as_ref().unwrap();
-    proxy.wait_until("the volt has gone on with two answers", || {
+    Proxy::wait_until("the volt has gone on with two answers", || {
         ["answer-one", "answer-two"].iter().all(|name| {
             fs::read_to_string(folder.join(name)).is_ok_and(|text| !text.is_empty())
         })
@@ -1070,12 +1070,12 @@ fn a_volt_that_waits_ends(end: impl FnOnce(&Proxy)) -> Proxy {
     let has_pid = || {
         fs::read_to_string(folder.join("one")).is_ok_and(|pid| pid.ends_with('\n'))
     };
-    proxy.wait_until("the first is on its way", has_pid);
+    Proxy::wait_until("the first is on its way", has_pid);
     let pid = proxy.pid("one");
     assert_eq!(proxy.told_within(1), None);
     assert!(runs(&pid) && !folder.join("answer-one").exists());
     end(&proxy);
-    proxy.wait_until("the server is ended", || !runs(&pid));
+    Proxy::wait_until("the server is ended", || !runs(&pid));
     proxy
 }
 
@@ -1087,9 +1087,9 @@ fn a_plugin_that_waits_for_its_server_can_be_turned_off() {
         return;
     }
     let proxy =
-        a_volt_that_waits_ends(|proxy| proxy.proxy.disable_volt(proxy.volt.info()));
+        a_volt_that_waits_ends(|proxy| proxy.rpc.disable_volt(proxy.volt.info()));
     let answer = proxy.volt.dir.as_ref().unwrap().join("answer-one");
-    proxy.wait_until("the volt has gone on", || answer.exists());
+    Proxy::wait_until("the volt has gone on", || answer.exists());
     assert_eq!(proxy.told_within(1), None);
 }
 
@@ -1103,7 +1103,7 @@ fn a_plugin_that_waits_for_its_server_can_be_reloaded() {
     let proxy = a_volt_that_waits_ends(|proxy| {
         let folder = proxy.volt.dir.as_ref().unwrap();
         fs::remove_file(folder.join("hangs-at")).unwrap();
-        proxy.proxy.reload_volt(proxy.volt.clone());
+        proxy.rpc.reload_volt(proxy.volt.clone());
     });
     assert_eq!(proxy.told(), "started");
     assert_eq!(proxy.told_within(1), None);
@@ -1119,7 +1119,7 @@ fn a_plugin_that_waits_for_its_server_can_be_updated() {
     }
     let proxy = a_volt_that_waits_ends(|proxy| {
         serve(next_version(&proxy.volt), || {});
-        proxy.proxy.install_volt(proxy.volt.info());
+        proxy.rpc.install_volt(proxy.volt.info());
     });
     // The new version comes without the program.
     for _ in 0..2 {
@@ -1193,12 +1193,12 @@ fn a_plugin_that_lapce_did_not_install_keeps_its_folder() {
     let proxy = Proxy::start_volt(Place::ExtraPath, AT_ONCE, false, |_| volt(""));
     proxy.wait_started();
     proxy.turn_off_and_on();
-    proxy.proxy.remove_volt(proxy.volt.clone());
+    proxy.rpc.remove_volt(proxy.volt.clone());
     let told = proxy.told();
     assert!(told.contains("did not install"), "{told}");
     assert!(proxy.volt.dir.as_ref().unwrap().join("volt.toml").exists());
     // One that does not run would start.
-    proxy.proxy.enable_volt(proxy.volt.info());
+    proxy.rpc.enable_volt(proxy.volt.info());
     assert_eq!(proxy.told_within(2), None, "it has run on");
 }
 
@@ -1214,7 +1214,7 @@ fn of_a_linked_plugin_only_the_link_is_uninstalled() {
     proxy.turn_off_and_on();
     let own = proxy.volt.dir.clone().unwrap();
     let linked = Directory::plugins_directory().unwrap().join("linked");
-    proxy.proxy.remove_volt(proxy.volt.clone());
+    proxy.rpc.remove_volt(proxy.volt.clone());
     assert_eq!(proxy.told(), "removed");
     assert!(linked.symlink_metadata().is_err(), "the link is gone");
     assert!(own.join("volt.toml").exists());
@@ -1284,7 +1284,7 @@ fn one_uninstalled_while_it_takes_its_place_goes_again() {
         return;
     }
     let folder = tempfile::tempdir().unwrap();
-    Directory::set_home(folder.path().join("home")).unwrap();
+    Directory::set_home(&folder.path().join("home")).unwrap();
     let (mut catalog, proxy_rpc) = catalog();
     let volt = installed_volt("0.2.0");
     let place = volt.dir.clone().unwrap();
@@ -1312,7 +1312,7 @@ fn a_dropped_update_is_not_told_once_another_goes_on() {
         return;
     }
     let folder = tempfile::tempdir().unwrap();
-    Directory::set_home(folder.path().join("home")).unwrap();
+    Directory::set_home(&folder.path().join("home")).unwrap();
     let (mut catalog, proxy_rpc) = catalog();
     let info = installed_volt("0.1.0").info();
     let mut told = |installing: Option<u64>| {
@@ -1334,7 +1334,7 @@ fn a_swap_that_fails_half_way_is_undone() {
         return;
     }
     let folder = tempfile::tempdir().unwrap();
-    Directory::set_home(folder.path().join("home")).unwrap();
+    Directory::set_home(&folder.path().join("home")).unwrap();
     let volt = installed_volt("0.1.0");
     let plugins = Directory::plugins_directory().unwrap();
     // There is nothing in it to take the place.
@@ -1352,7 +1352,7 @@ fn swap_and(
     folder: &Path,
     meanwhile: impl FnOnce(&Path, &Path),
 ) -> (PathBuf, anyhow::Result<VoltMetadata>) {
-    Directory::set_home(folder.join("home")).unwrap();
+    Directory::set_home(&folder.join("home")).unwrap();
     let volt = installed_volt("0.1.0");
     let place = volt.dir.clone().unwrap();
     let plugins = Directory::plugins_directory().unwrap();
@@ -1438,7 +1438,7 @@ fn a_theme_uninstalled_during_its_update_stays_away() {
         return;
     }
     let folder = tempfile::tempdir().unwrap();
-    Directory::set_home(folder.path().join("home")).unwrap();
+    Directory::set_home(&folder.path().join("home")).unwrap();
     let volt = installed_volt("0.1.0");
     let (half, is_half) = std::sync::mpsc::channel();
     let (go_on, goes_on) = std::sync::mpsc::channel();

@@ -60,12 +60,15 @@ pub struct Setup {
     pub runs: PathBuf,
     pub claude: ClaudeSource,
     /// Gives the value of a variable of the environment.
-    pub variables: Box<dyn Fn(&str) -> Option<String> + Send + Sync>,
+    pub variables: Variables,
     /// Is told of each change of a run, by the threads of the run. It only passes that on.
     pub changed: Changed,
     /// Is told once of the end of each run.
     pub ended: Changed,
 }
+
+/// Gives the value of a variable of the environment.
+pub type Variables = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 pub struct Start {
     pub workflow: WorkflowId,
@@ -86,6 +89,10 @@ pub struct Engine {
 impl Engine {
     /// Tells the runs that an earlier process left in the middle that they are over. None of them goes
     /// on, that would cost money nobody has agreed to.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the schemas or the runs cannot be read.
     pub fn open(setup: Setup) -> Result<Self> {
         let agent = Agent {
             claude: setup.claude,
@@ -139,6 +146,10 @@ impl Engine {
     }
 
     /// All that is wrong with a workflow, by the schemas and the pages as they are now.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the schemas cannot be read. What is wrong with the definition is no error.
     pub fn check(
         &self,
         definition: &Value,
@@ -148,6 +159,10 @@ impl Engine {
     }
 
     /// The schemas that a step can name, as their files are now.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the folder of the schemas cannot be read.
     pub fn schemas(&self) -> Result<Vec<SchemaInfo>> {
         self.load_schemas()?;
         Ok(self.shared.store.known_schemas())
@@ -175,6 +190,11 @@ impl Engine {
 
     /// Keeps a workflow that can run, a new one or in place of `id`. A run that goes on is not changed
     /// by it.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::Refused`] when the workflow cannot run, [`domain::ErrorKind::NotFound`]
+    /// when there is no workflow `id` or no such workspace.
     pub fn save(
         &self,
         id: Option<&WorkflowId>,
@@ -197,6 +217,12 @@ impl Engine {
 
     /// Starts a run and does not wait for it. A workflow runs only once at a time in a project, so a
     /// second click does not pay for it again.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::Refused`] when the workflow runs in the project already, belongs to
+    /// another one, cannot run, does not take the input, can cost more than was agreed, or when
+    /// Aigent is ending. [`domain::ErrorKind::NotFound`] when the workflow or the folder is gone.
     pub fn start(&self, start: &Start) -> Result<RunId> {
         let shared = &self.shared;
         let row = shared.store.workflow(&start.workflow)?;
@@ -298,6 +324,11 @@ impl Engine {
     }
 
     /// Asks the run to stop and does not wait: what a step has cost is known a while after.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::Refused`] when the run has ended already,
+    /// [`domain::ErrorKind::NotFound`] when there is none.
     pub fn stop(&self, id: &RunId) -> Result<()> {
         if let Some(live) = self.shared.live.lock().get(id) {
             live.stop.stop();
@@ -339,6 +370,10 @@ impl Engine {
 
     /// The messages of a step, in the order in which they came. The first is what Claude was asked.
     /// None when the step was no agent, or when it ended long ago.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file with the messages cannot be read.
     pub fn said(&self, run: &RunId, step: &str) -> Result<Vec<Message>> {
         said::read(&self.shared.folder(run), step).map_err(|error| {
             BackendError::failed("What the step has said cannot be read", error)
@@ -346,6 +381,12 @@ impl Engine {
     }
 
     /// Carries out one step that is not saved, for its editor. Only one that costs nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::Refused`] when the step costs money or its settings or input are not
+    /// right, [`domain::ErrorKind::NotFound`] when there is no such brick or schema. A step that
+    /// fails is a [`Trial`] too.
     pub fn try_step(
         &self,
         step: &Value,

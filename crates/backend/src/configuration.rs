@@ -176,8 +176,9 @@ impl Configured {
         }
         let mut watcher = watcher(names, sender).map_err(io::Error::other)?;
         for folder in &folders {
-            let watched = watcher.watch(folder, RecursiveMode::NonRecursive);
-            watched.map_err(io::Error::other)?;
+            watcher
+                .watch(folder, RecursiveMode::NonRecursive)
+                .map_err(io::Error::other)?;
         }
         let this = Arc::downgrade(self);
         thread::Builder::new()

@@ -118,7 +118,7 @@ impl Form {
                 this.error = error.map(|error| error.message);
                 cx.notify();
             });
-            if is_sent && let Err(error) = cx.update(|window, cx| window.close_dialog(cx)) {
+            if is_sent && let Err(error) = cx.update(WindowExt::close_dialog) {
                 tracing::debug!(%error, "the form was sent after its window was closed");
             }
         }));
@@ -164,7 +164,7 @@ impl Render for Form {
                             .tooltip("Send what is filled in")
                             .loading(is_sending)
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.send(window, cx)
+                                this.send(window, cx);
                             })),
                     ),
             )

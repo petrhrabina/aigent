@@ -47,7 +47,7 @@ fn main() {
             key: Some(format!("item-{number}")),
             data: json!({
                 "name": format!("Item {}", number * 7919 % count),
-                "price": (number % 1000) as f64 / 10.0,
+                "price": f64::from(u16::try_from(number % 1000).expect("under a thousand")) / 10.0,
                 "active": number.is_multiple_of(2),
                 "note": format!("A longer note of the item {number}, as an agent writes it"),
             }),
@@ -86,6 +86,35 @@ fn main() {
         assert_ne!(pages::markdown(&made), "");
     });
 
+    measure_offers(&store, &owner);
+
+    let source = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/pages.md"
+    ))
+    .expect("the document");
+    let source = source.split("```mdx\n").nth(1).unwrap_or_default();
+    let source = source.split("\n```").next().unwrap_or_default();
+    measure("reading of a template", || {
+        assert_eq!(Template::parse("page", source).title, "Ceník");
+    });
+}
+
+/// The best and the middle of five runs.
+fn measure(what: &str, run: impl Fn()) {
+    let mut times: Vec<Duration> = (0..5)
+        .map(|_| {
+            let start = Instant::now();
+            run();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    println!("{what}: {:?}, middle {:?}", times[0], times[2]);
+}
+
+/// How long it takes to know which pages have something to show.
+fn measure_offers(store: &Store, owner: &Owner) {
     let templates = |query: &str| -> Vec<_> {
         let section = format!(
             "<Section title=\"A\">\n<Table query=\"{query}\"/>\n</Section>\n\n"
@@ -116,28 +145,4 @@ fn main() {
             assert_eq!(offered.count(), if name == "with rows" { 50 } else { 0 });
         });
     }
-
-    let source = fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/pages.md"
-    ))
-    .expect("the document");
-    let source = source.split("```mdx\n").nth(1).unwrap_or_default();
-    let source = source.split("\n```").next().unwrap_or_default();
-    measure("reading of a template", || {
-        assert_eq!(Template::parse("page", source).title, "Ceník");
-    });
-}
-
-/// The best and the middle of five runs.
-fn measure(what: &str, run: impl Fn()) {
-    let mut times: Vec<Duration> = (0..5)
-        .map(|_| {
-            let start = Instant::now();
-            run();
-            start.elapsed()
-        })
-        .collect();
-    times.sort();
-    println!("{what}: {:?}, middle {:?}", times[0], times[2]);
 }

@@ -71,6 +71,10 @@ pub struct New<'a> {
 
 /// The worktrees of the repository of `folder`, but for the main one and the one that `folder` is in. A
 /// folder in no repository has none.
+///
+/// # Errors
+///
+/// Fails when git cannot read the repository.
 pub fn list(folder: &Path) -> Result<Vec<Found>, RpcError> {
     list_of(folder).map_err(|error| git_error(&error))
 }
@@ -133,6 +137,11 @@ fn worktree(repo: &Repository, name: &str) -> Result<Found> {
 
 /// Makes a worktree with its folder: over the branch when it exists, here or in a remote repository, and
 /// else over a new one.
+///
+/// # Errors
+///
+/// [`RpcError::REFUSED_BY_GIT`] with what git or a hook has against it, and when the place or the
+/// branch is taken.
 pub fn add(folder: &Path, new: New) -> Result<(), RpcError> {
     add_to(folder, new).map_err(|error| git_error(&error))
 }
@@ -232,6 +241,10 @@ fn is_in_remote(repo: &Repository, branch: &str) -> Result<bool> {
 
 /// Keeps git from taking the files in `path` for new ones of the repository of `folder`. It writes to
 /// `info/exclude`, which is only of this computer, and only when nothing else ignores them.
+///
+/// # Errors
+///
+/// Fails when the folder is in no repository or `info/exclude` cannot be written.
 pub fn ignore(folder: &Path, path: &Path) -> Result<(), RpcError> {
     ignore_in(folder, path).map_err(|error| git_error(&error))
 }
@@ -257,11 +270,16 @@ fn ignore_in(folder: &Path, path: &Path) -> Result<()> {
     if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
     }
-    text.push_str(&format!("/{pattern}\n"));
-    fs::write(&file, text).context("info/exclude cannot be written")
+    fs::write(&file, format!("{text}/{pattern}\n"))
+        .context("info/exclude cannot be written")
 }
 
 /// What would be lost with the worktree over `path`. One that must not be removed is refused.
+///
+/// # Errors
+///
+/// [`RpcError::REFUSED_BY_GIT`] when the worktree is unknown, locked or has another one in its
+/// folder.
 pub fn loss(folder: &Path, path: &Path) -> Result<Loss, RpcError> {
     loss_of(folder, path)
         .map(|(_, loss)| loss)
@@ -386,6 +404,11 @@ fn files_of(path: &Path, loss: &mut Loss) -> Result<()> {
 
 /// Removes the worktree over `path` with its folder, and its branch when `with_branch`. When it would
 /// lose something else than `agreed`, nothing is removed. What was in the files goes to the trash first.
+///
+/// # Errors
+///
+/// Those of [`loss`], and [`RpcError::REFUSED_BY_GIT`] when something else than `agreed` would be
+/// lost or git refuses it.
 pub fn remove(
     folder: &Path,
     path: &Path,

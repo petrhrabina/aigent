@@ -21,10 +21,18 @@ pub type Asked<T> = BoxFuture<'static, Result<T, CopyError>>;
 /// [`CopyError::OutOfStep`].
 pub trait LanguageServers {
     /// What the others below are good for with this file.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy of the document has ended.
     fn abilities(&self) -> Result<Asked<Abilities>, CopyEnded>;
 
     /// `typed` is the character after which the server wants to be asked, `None` when it was
     /// another one or the user asked.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy of the document has ended.
     fn complete(
         &self,
         at: Utf16Position,
@@ -33,20 +41,37 @@ pub trait LanguageServers {
 
     /// The edits besides its own that a completion needs, such as an import. For the text as it is
     /// now.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy of the document has ended.
     fn resolve_completion(
         &self,
         item: &ServerItem,
     ) -> Result<Asked<Vec<TextChange>>, CopyEnded>;
 
+    /// What the servers know of the name at the place.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy of the document has ended.
     fn hover(&self, at: Utf16Position) -> Result<Asked<Option<Hover>>, CopyEnded>;
 
     /// The best one is the first.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy of the document has ended.
     fn definitions(
         &self,
         at: Utf16Position,
     ) -> Result<Asked<Vec<Definition>>, CopyEnded>;
 
     /// The call that the place is in.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy of the document has ended.
     fn signatures(
         &self,
         at: Utf16Position,
@@ -54,12 +79,20 @@ pub trait LanguageServers {
     ) -> Result<Asked<Option<Signatures>>, CopyEnded>;
 
     /// Where the document uses the name at the place.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy of the document has ended.
     fn highlights(
         &self,
         at: Utf16Position,
     ) -> Result<Asked<Vec<Highlight>>, CopyEnded>;
 
     /// What can be done with the range. `diagnostics` are those in it, with their places of now.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy of the document has ended.
     fn actions(
         &self,
         range: Range<Utf16Position>,
@@ -67,6 +100,10 @@ pub trait LanguageServers {
     ) -> Result<Asked<Vec<CodeAction>>, CopyEnded>;
 
     /// What the action does, for the text as it is now.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy of the document has ended.
     fn resolve_action(
         &self,
         action: &ServerItem,
@@ -74,14 +111,27 @@ pub trait LanguageServers {
 
     /// Has the server carry out a command of its own. The edits it wants meanwhile come as
     /// [`crate::BackendEvent::EditAsked`]. A command that no server has does nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy of the document has ended.
     fn run_command(&self, command: &ServerItem) -> Result<Asked<()>, CopyEnded>;
 
     /// What is renamed at the place, `None` when nothing can be.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy of the document has ended.
     fn prepare_rename(
         &self,
         at: Utf16Position,
     ) -> Result<Asked<Option<RenameTarget>>, CopyEnded>;
 
+    /// The edits that give the name at the place another one, in all files.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy of the document has ended.
     fn rename(
         &self,
         at: Utf16Position,
@@ -89,6 +139,10 @@ pub trait LanguageServers {
     ) -> Result<Asked<FilesEdit>, CopyEnded>;
 
     /// The places that have to do with the name at the place.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy of the document has ended.
     fn related(
         &self,
         relation: Relation,
@@ -96,26 +150,51 @@ pub trait LanguageServers {
     ) -> Result<Asked<Vec<Definition>>, CopyEnded>;
 
     /// The symbols of the document, in the order of its text.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy of the document has ended.
     fn symbols(&self) -> Result<Asked<Vec<Symbol>>, CopyEnded>;
 
     /// The symbols of the whole project that fit the query, by the servers of this document.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy of the document has ended.
     fn find_symbols(&self, query: &str) -> Result<Asked<Vec<Symbol>>, CopyEnded>;
 
     /// What makes the text well formatted, or only a range of it.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy of the document has ended.
     fn format(
         &self,
         range: Option<Range<Utf16Position>>,
         indent: Indent,
     ) -> Result<Asked<Vec<TextChange>>, CopyEnded>;
 
+    /// The hints of the whole document.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy of the document has ended.
     fn hints(&self) -> Result<Asked<Vec<Hint>>, CopyEnded>;
 
     /// The meaning of the names in the text, for their colours.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyEnded`] when the copy of the document has ended.
     fn colours(&self) -> Result<Asked<Vec<Coloured>>, CopyEnded>;
 }
 
 /// What the servers of a document can be asked for. All is `false` while it has none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a server can do any of them without the others"
+)]
 pub struct Abilities {
     pub completes: bool,
     /// Whether [`LanguageServers::resolve_completion`] can say more than what came with the list.
@@ -208,6 +287,10 @@ pub struct Completions {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a server says each of them of an item apart from the others"
+)]
 pub struct Completion {
     pub label: String,
     /// What is shown beside it, such as its type or where it is imported from.

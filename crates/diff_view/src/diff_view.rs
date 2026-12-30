@@ -143,17 +143,14 @@ impl DiffView {
             Read::Files(files) => {
                 let (files, without_colours) = with_languages(files);
                 let before = self.shown.remove(&tab).map(|it| it.content);
-                match before {
-                    Some(Content::Diff(diff, _)) => {
-                        diff.update(cx, |diff, cx| renew(diff, files, cx));
-                        Content::Diff(diff, without_colours)
-                    }
-                    _ => {
-                        let mode = self.mode;
-                        let diff =
-                            cx.new(|cx| DiffState::new(files, cx).with_mode(mode));
-                        Content::Diff(diff, without_colours)
-                    }
+                if let Some(Content::Diff(diff, _)) = before {
+                    diff.update(cx, |diff, cx| renew(diff, files, cx));
+                    Content::Diff(diff, without_colours)
+                } else {
+                    let mode = self.mode;
+                    let diff =
+                        cx.new(|cx| DiffState::new(files, cx).with_mode(mode));
+                    Content::Diff(diff, without_colours)
                 }
             }
         };
@@ -249,7 +246,7 @@ impl DiffView {
         let files = patch.left_out.iter().enumerate();
         files
             .map(|(ix, file)| {
-                let (state, path) = (self.state.clone(), file.path.clone());
+                let (state, opened) = (self.state.clone(), file.path.clone());
                 h_flex()
                     .id(("left-out", ix))
                     .test_support()
@@ -270,9 +267,9 @@ impl DiffView {
                             .label("Open File")
                             .tooltip("Open the file as it is now")
                             .on_click(move |_, _, cx| {
-                                let path = path.clone();
+                                let opened = opened.clone();
                                 state.update(cx, |state, cx| {
-                                    state.open_file_of_diff(path, None, cx);
+                                    state.open_file_of_diff(opened, None, cx);
                                 });
                             }),
                     )

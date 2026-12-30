@@ -144,11 +144,11 @@ pub(crate) fn line_changes(
     let diff = comparison.diff(&before, &after, 0, true)?;
     let mut changes = Vec::new();
     for index in 0..diff.deltas().len() {
-        let Some(patch) = git2::Patch::from_diff(&diff, index)? else {
+        let Some(compared) = git2::Patch::from_diff(&diff, index)? else {
             continue;
         };
-        for hunk in 0..patch.num_hunks() {
-            let (hunk, _) = patch.hunk(hunk)?;
+        for hunk in 0..compared.num_hunks() {
+            let (hunk, _) = compared.hunk(hunk)?;
             let (start, count) = (hunk.new_start(), hunk.new_lines());
             changes.push(LineChange {
                 // git counts from one, and of a hunk without lines it says the one before it.
@@ -252,6 +252,10 @@ impl<'a> Comparison<'a> {
         };
         match head.get_path(path) {
             Ok(entry) => {
+                #[expect(
+                    clippy::unreadable_literal,
+                    reason = "git writes a mode as six digits"
+                )]
                 let mode = match entry.filemode() {
                     0o120000 => FileMode::Link,
                     0o160000 => FileMode::Commit,
@@ -362,7 +366,7 @@ impl<'a> Comparison<'a> {
         options
             .context_lines(context)
             .interhunk_lines(0)
-            .max_size(LARGEST as i64)
+            .max_size(i64::try_from(LARGEST).unwrap_or(i64::MAX))
             // The settings of the user can have others, which no reader of patches knows.
             .old_prefix("a")
             .new_prefix("b");

@@ -74,7 +74,7 @@ impl AppState {
             Wish::NoActions => {
                 let message =
                     "The language server has nothing to offer at the caret.";
-                self.show(
+                Self::show(
                     NoticeLevel::Warning,
                     "No code actions",
                     message.into(),
@@ -152,8 +152,8 @@ impl AppState {
             };
             let edited = edit_files(&this, &cwd, ask, None, cx).await;
             if let Ok(edited) = &edited {
-                update(&this, cx, |this, cx| {
-                    this.tell_edited("Renamed", edited, cx);
+                update(&this, cx, |_, cx| {
+                    Self::tell_edited("Renamed", edited, cx);
                 });
             }
             end.tell(edited.map(|_| ()));
@@ -174,11 +174,11 @@ impl AppState {
         let document = document.downgrade();
         cx.spawn(async move |this, cx| {
             let end = act(&this, &document, &cwd, &action, revision, cx).await;
-            update(&this, cx, |this, cx| match end {
-                Ok(edited) => this.tell_edited("Edited", &edited, cx),
+            update(&this, cx, |_, cx| match end {
+                Ok(edited) => Self::tell_edited("Edited", &edited, cx),
                 Err(why) => {
                     let title = "The action was not done";
-                    this.show(NoticeLevel::Warning, title, why, cx);
+                    Self::show(NoticeLevel::Warning, title, why, cx);
                 }
             });
         })
@@ -204,8 +204,8 @@ impl AppState {
                 }
                 None => Err("the user has not asked for it".to_string()),
             };
-            update(&this, cx, |this, cx| match &end {
-                Ok(edited) => this.tell_edited("Edited", edited, cx),
+            update(&this, cx, |_, cx| match &end {
+                Ok(edited) => Self::tell_edited("Edited", edited, cx),
                 Err(why) => {
                     tracing::warn!(why, "an edit of a language server is refused");
                 }
@@ -221,7 +221,7 @@ impl AppState {
     }
 
     /// Of an edit that is all in sight nothing is told.
-    fn tell_edited(&mut self, what: &str, edited: &Edited, cx: &mut Context<Self>) {
+    fn tell_edited(what: &str, edited: &Edited, cx: &mut Context<Self>) {
         let Edited { files, opened } = edited;
         if *files < 2 && *opened == 0 {
             return;
@@ -236,7 +236,7 @@ impl AppState {
             files => format!("{what} in {files} files"),
         };
         let message = format!("Nothing is saved yet.{opened}");
-        self.show(NoticeLevel::Success, &title, message, cx);
+        Self::show(NoticeLevel::Success, &title, message, cx);
     }
 
     fn texts(&self, cwd: &Path, cx: &Context<Self>) -> Texts {

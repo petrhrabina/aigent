@@ -181,7 +181,7 @@ impl Test {
     }
 
     /// Does all of it before the window is drawn again and the document hears of it.
-    pub fn act(&self, open: &Open, acts: Vec<Act>, cx: &mut TestAppContext) {
+    pub fn act(&self, open: &Open, acts: &[Act], cx: &mut TestAppContext) {
         // The kit falls over a move with a caret inside of a `\r\n`, and over an edit after it. The
         // document takes the caret away from there once it hears of it, which is before the next key.
         let alone = |a: &Act, b: &Act| !a.moves_lines() && !b.moves_lines();
@@ -245,14 +245,14 @@ pub fn for_all<S: Strategy>(
 }
 
 #[gpui_kit::test]
-async fn the_copy_has_the_text_of_the_editor(cx: &mut TestAppContext) {
+fn the_copy_has_the_text_of_the_editor(cx: &mut TestAppContext) {
     let test = Test::plain("document-same", cx);
     let acts = prop::collection::vec(act(), 1..12);
     let input = (text(40), prop::collection::vec(acts, 1..6));
     for_all(input, cx, |(text, acts), cx| {
         let open = test.open(&text, cx);
         for act in acts {
-            test.act(&open, act, cx);
+            test.act(&open, &act, cx);
         }
         test.assert_same(&open, cx);
         assert_eq!(test.hear(&open, cx), 0, "it had to be sent again");
@@ -321,7 +321,7 @@ impl DocumentCopy for BadWay {
 }
 
 #[gpui_kit::test]
-async fn a_lost_or_repeated_change_is_found_and_healed(cx: &mut TestAppContext) {
+fn a_lost_or_repeated_change_is_found_and_healed(cx: &mut TestAppContext) {
     let test = Test::plain("document-healed", cx);
     let fate = prop_oneof![
         3 => Just(Fate::Comes),
@@ -338,7 +338,7 @@ async fn a_lost_or_repeated_change_is_found_and_healed(cx: &mut TestAppContext) 
         let open =
             test.open_through(&text, |copy| Box::new(BadWay { copy, fates }), cx);
         for act in acts {
-            test.act(&open, act, cx);
+            test.act(&open, &act, cx);
             test.hear(&open, cx);
         }
         // The loss of the last change is found by the next one, and the word of it needs a while.
@@ -377,8 +377,8 @@ fn told(text: &str, place: Range<usize>, revision: u64) -> FileDiagnostics {
         let before = &text[..offset];
         let line = before.rsplit('\n').next().unwrap();
         Utf16Position {
-            line: before.matches('\n').count() as u32,
-            column: line.encode_utf16().count() as u32,
+            line: u32::try_from(before.matches('\n').count()).unwrap(),
+            column: u32::try_from(line.encode_utf16().count()).unwrap(),
         }
     };
     let diagnostic = CodeDiagnostic {
@@ -400,7 +400,7 @@ fn told(text: &str, place: Range<usize>, revision: u64) -> FileDiagnostics {
 
 /// A server speaks of a text that the user has changed since, and he goes on changing it.
 #[gpui_kit::test]
-async fn a_diagnostic_stays_at_its_text(cx: &mut TestAppContext) {
+fn a_diagnostic_stays_at_its_text(cx: &mut TestAppContext) {
     let test = Test::plain("document-marked", cx);
     let input = (
         (text(10), text(10)),
@@ -413,16 +413,16 @@ async fn a_diagnostic_stays_at_its_text(cx: &mut TestAppContext) {
         let seen = seen.index(comes + 1);
         let mut diagnostics = None;
         for (step, act) in acts.into_iter().enumerate() {
-            let (text, revision) = cx.update(|cx| {
+            let (content, revision) = cx.update(|cx| {
                 let document = open.document.read(cx);
                 (document.text(), document.revision())
             });
             // From here on the text is another one.
-            let Some(place) = marked(&text) else {
+            let Some(place) = marked(&content) else {
                 return;
             };
             if step == seen {
-                diagnostics = Some(told(&text, place, revision));
+                diagnostics = Some(told(&content, place, revision));
             }
             if step == comes {
                 let diagnostics = diagnostics.take().unwrap();
@@ -432,17 +432,17 @@ async fn a_diagnostic_stays_at_its_text(cx: &mut TestAppContext) {
             }
             // A line that is moved is written anew.
             if !act.moves_lines() {
-                test.act(&open, vec![act], cx);
+                test.act(&open, &[act], cx);
             }
         }
-        let (text, shown) = cx.update(|cx| {
+        let (content, shown) = cx.update(|cx| {
             let editor = open.editor.read(cx);
             let shown = editor.diagnostics().unwrap().iter();
             let shown = shown.map(|it| it.range.clone()).collect::<Vec<_>>();
             (editor.text().to_string(), shown)
         });
-        if let Some(place) = marked(&text) {
-            assert_eq!(shown, [place], "in {text:?}");
+        if let Some(place) = marked(&content) {
+            assert_eq!(shown, [place], "in {content:?}");
         }
     });
     test.capture.expect_errors(&[]);

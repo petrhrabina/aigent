@@ -117,7 +117,7 @@ impl AgentDetail {
     ) -> impl IntoElement + use<> {
         let key = SharedString::from(format!("tools-{ix}"));
         let tools = call.tools.iter().enumerate().fold(
-            self.accordion(key.clone(), cx),
+            Self::accordion(key.clone(), cx),
             |accordion, (tool_ix, tool)| {
                 let is_open = self.is_open(&key, tool_ix);
                 let id = format!("output-{ix}-{tool_ix}");
@@ -152,7 +152,7 @@ impl AgentDetail {
         let key = SharedString::from("prompt");
         let is_open = self.is_open(&key, 0);
         let title = "Instructions, input and context";
-        Some(self.accordion(key, cx).item(|item| {
+        Some(Self::accordion(key, cx).item(|item| {
             item.open(is_open)
                 .accessibility_label(title)
                 .title(div().text_xs().child(title))
@@ -167,7 +167,7 @@ impl AgentDetail {
     }
 
     /// An accordion that keeps its expanded items under `key`.
-    fn accordion(&self, key: SharedString, cx: &Context<Self>) -> Accordion {
+    fn accordion(key: SharedString, cx: &Context<Self>) -> Accordion {
         let view = cx.entity();
         Accordion::new(key.clone())
             .small()

@@ -35,7 +35,7 @@ fn time(second: u64) -> SystemTime {
 }
 
 /// One block of an answer, whole.
-fn says(second: u64, api_id: &str, parent: Option<&str>, block: Value) -> Message {
+fn says(second: u64, api_id: &str, parent: Option<&str>, block: &Value) -> Message {
     message(json!({
         "type": "assistant", "uuid": format!("{api_id}-{second}"), "session_id": "s",
         "parent_tool_use_id": parent, "timestamp": stamp(second),
@@ -51,11 +51,11 @@ fn thought(text: &str) -> Value {
     json!({ "type": "thinking", "thinking": text, "signature": "x" })
 }
 
-fn call(id: &str, name: &str, input: Value) -> Value {
+fn call(id: &str, name: &str, input: &Value) -> Value {
     json!({ "type": "tool_use", "id": id, "name": name, "input": input })
 }
 
-fn told(second: u64, id: &str, parent: Option<&str>, content: Value) -> Message {
+fn told(second: u64, id: &str, parent: Option<&str>, content: &Value) -> Message {
     message(json!({
         "type": "user", "uuid": id, "session_id": "s", "parent_tool_use_id": parent,
         "timestamp": stamp(second), "message": { "role": "user", "content": content },
@@ -72,10 +72,10 @@ fn result_of(
     let block = json!({
         "type": "tool_result", "tool_use_id": call, "content": output, "is_error": is_error,
     });
-    told(second, &format!("result-{call}"), parent, json!([block]))
+    told(second, &format!("result-{call}"), parent, &json!([block]))
 }
 
-fn piece(event: Value) -> Message {
+fn piece(event: &Value) -> Message {
     message(json!({
         "type": "stream_event", "uuid": "p", "session_id": "s", "parent_tool_use_id": null,
         "event": event,
@@ -83,18 +83,18 @@ fn piece(event: Value) -> Message {
 }
 
 fn begins(api_id: &str) -> Message {
-    piece(json!({ "type": "message_start", "message": { "id": api_id } }))
+    piece(&json!({ "type": "message_start", "message": { "id": api_id } }))
 }
 
-fn delta(index: u64, delta: Value) -> Message {
-    piece(json!({ "type": "content_block_delta", "index": index, "delta": delta }))
+fn delta(index: u64, delta: &Value) -> Message {
+    piece(&json!({ "type": "content_block_delta", "index": index, "delta": delta }))
 }
 
 fn part(index: u64, text: &str) -> Message {
-    delta(index, json!({ "type": "text_delta", "text": text }))
+    delta(index, &json!({ "type": "text_delta", "text": text }))
 }
 
-fn turn_end(fields: Value) -> Message {
+fn turn_end(fields: &Value) -> Message {
     let mut end = json!({
         "type": "result", "subtype": "success", "is_error": false, "session_id": "s", "uuid": "r",
         "duration_ms": 1500.0, "total_cost_usd": 0.25,
@@ -166,13 +166,14 @@ fn a_streamed_answer_grows_and_the_whole_one_takes_its_place() {
     let mut reader = TranscriptReader::default();
     assert_eq!(reader.sent("u", "Hi", time(0)), ids(&["u"]));
     assert_eq!(reader.read(&begins("m")), []);
-    let thinks =
-        |text: &str| delta(0, json!({ "type": "thinking_delta", "thinking": text }));
+    let thinks = |text: &str| {
+        delta(0, &json!({ "type": "thinking_delta", "thinking": text }))
+    };
     assert_eq!(reader.read(&thinks("Let me ")), ids(&["m/thinking-0"]));
     reader.read(&thinks("think"));
     let signature = json!({ "type": "signature_delta", "signature": "x" });
-    assert_eq!(reader.read(&delta(0, signature)), []);
-    reader.read(&says(1, "m", None, thought("Let me think")));
+    assert_eq!(reader.read(&delta(0, &signature)), []);
+    reader.read(&says(1, "m", None, &thought("Let me think")));
 
     // Many parts, and each says which item has grown.
     let words: Vec<String> = (0..200).map(|word| format!("word{word} ")).collect();
@@ -193,16 +194,16 @@ fn a_streamed_answer_grows_and_the_whole_one_takes_its_place() {
     // A tool has its name before its parameters.
     let start =
         json!({ "type": "tool_use", "id": "t", "name": "Bash", "input": {} });
-    reader.read(&says(2, "m", None, text(&answer)));
+    reader.read(&says(2, "m", None, &text(&answer)));
     reader.read(&piece(
-        json!({ "type": "content_block_start", "index": 2, "content_block": start }),
+        &json!({ "type": "content_block_start", "index": 2, "content_block": start }),
     ));
     let json = json!({ "type": "input_json_delta", "partial_json": "{\"comm" });
-    assert_eq!(reader.read(&delta(2, json)), []);
+    assert_eq!(reader.read(&delta(2, &json)), []);
     assert_eq!(tool(&reader, "t").name, "Bash");
     assert_eq!(tool(&reader, "t").subject, "");
-    let bash = call("t", "Bash", json!({ "command": "ls" }));
-    assert_eq!(reader.read(&says(3, "m", None, bash)), ids(&["t"]));
+    let bash = call("t", "Bash", &json!({ "command": "ls" }));
+    assert_eq!(reader.read(&says(3, "m", None, &bash)), ids(&["t"]));
     assert_eq!(tool(&reader, "t").subject, "ls");
 
     // Another message of the API begins to count anew.
@@ -220,12 +221,12 @@ fn tools_side_by_side_get_their_own_results() {
     let mut reader = TranscriptReader::default();
     reader.sent("u", "Look", time(0));
     let read_file =
-        |id: &str, path: &str| call(id, "Read", json!({ "file_path": path }));
+        |id: &str, path: &str| call(id, "Read", &json!({ "file_path": path }));
     read(
         &mut reader,
         &[
-            says(1, "m", None, read_file("a", "/a.rs")),
-            says(1, "m", None, read_file("b", "/b.rs")),
+            says(1, "m", None, &read_file("a", "/a.rs")),
+            says(1, "m", None, &read_file("b", "/b.rs")),
             // The second one is the first to end.
             result_of(2, "b", None, "File does not exist.", true),
             // The rest of the message comes after a result.
@@ -233,7 +234,7 @@ fn tools_side_by_side_get_their_own_results() {
                 3,
                 "m",
                 None,
-                call("c", "Bash", json!({ "command": "make" })),
+                &call("c", "Bash", &json!({ "command": "make" })),
             ),
             result_of(4, "a", None, "1\tfn a() {}", false),
         ],
@@ -257,13 +258,13 @@ fn tools_side_by_side_get_their_own_results() {
 
 /// What a subagent says, the same live and stored.
 fn of_subagent(parent: Option<&str>) -> Vec<Message> {
-    let grep = call("inner", "Grep", json!({ "pattern": "fn" }));
+    let grep = call("inner", "Grep", &json!({ "pattern": "fn" }));
     vec![
-        told(4, "task", parent, json!([text("Look around")])),
-        says(5, "h1", parent, text("I will search.")),
-        says(6, "h1", parent, grep),
+        told(4, "task", parent, &json!([text("Look around")])),
+        says(5, "h1", parent, &text("I will search.")),
+        says(6, "h1", parent, &grep),
         result_of(7, "inner", parent, "a.rs", false),
-        says(8, "h2", parent, text("Found it")),
+        says(8, "h2", parent, &text("Found it")),
     ]
 }
 
@@ -271,7 +272,7 @@ fn with_subagent(is_live: bool) -> Vec<Message> {
     let task = json!({
         "description": "Look", "prompt": "Look around", "subagent_type": "Explore",
     });
-    let mut messages = vec![says(2, "m", None, call("agent", "Task", task))];
+    let mut messages = vec![says(2, "m", None, &call("agent", "Task", &task))];
     if is_live {
         messages.extend(of_subagent(Some("agent")));
     }
@@ -279,8 +280,8 @@ fn with_subagent(is_live: bool) -> Vec<Message> {
         "type": "tool_result", "tool_use_id": "agent",
         "content": [text("Found it"), text("agentId: a1 (use SendMessage)")],
     }]);
-    messages.push(told(9, "report", None, report));
-    messages.push(says(10, "n", None, text("It is in a.rs")));
+    messages.push(told(9, "report", None, &report));
+    messages.push(says(10, "n", None, &text("It is in a.rs")));
     messages
 }
 
@@ -326,15 +327,15 @@ fn an_interrupted_turn_stops_what_ran() {
         &[
             begins("m"),
             part(0, "One two"),
-            says(1, "m", None, text("One two")),
-            says(2, "m", None, call("t", "Bash", sleep)),
+            says(1, "m", None, &text("One two")),
+            says(2, "m", None, &call("t", "Bash", &sleep)),
             told(
                 3,
                 "stop",
                 None,
-                json!([text("[Request interrupted by user]")]),
+                &json!([text("[Request interrupted by user]")]),
             ),
-            turn_end(json!({
+            turn_end(&json!({
                 "subtype": "error_during_execution", "is_error": true, "errors": ["internal"],
             })),
         ],
@@ -355,7 +356,7 @@ fn an_interrupted_turn_stops_what_ran() {
 
     // Stopped before Claude has said anything, then only the end of the turn knows.
     reader.sent("v", "Again", time(9));
-    reader.read(&turn_end(json!({
+    reader.read(&turn_end(&json!({
         "subtype": "error_during_execution", "is_error": true, "uuid": "r2",
         "terminal_reason": "aborted_streaming",
     })));
@@ -373,7 +374,7 @@ fn an_error_is_shown_once_with_its_reason() {
     let mut reader = TranscriptReader::default();
     reader.sent("u", "Hi", time(0));
     reader.read(&from_api);
-    reader.read(&turn_end(json!({
+    reader.read(&turn_end(&json!({
         "is_error": true, "result": refused, "total_cost_usd": 0.0,
     })));
     let error = ItemContent::Error(refused.to_string());
@@ -385,21 +386,21 @@ fn an_error_is_shown_once_with_its_reason() {
     // The stored form does not have the field `error`.
     let mut stored = serde_json::to_value(&from_api).unwrap();
     stored.as_object_mut().unwrap().remove("error");
-    let stored = [told(0, "u", None, json!("Hi")), message(stored)];
+    let stored = [told(0, "u", None, &json!("Hi")), message(stored)];
     let stored = TranscriptReader::stored(&stored);
     assert_eq!(without_numbers(stored.items()), shown);
 
     // What Claude itself did not say is in the end of the turn, and the cost is of this turn only.
     reader.sent("v", "Go on", time(5));
-    reader.read(&says(6, "m", None, text("Working")));
-    reader.read(&turn_end(json!({
+    reader.read(&says(6, "m", None, &text("Working")));
+    reader.read(&turn_end(&json!({
         "subtype": "error_max_turns", "is_error": true, "uuid": "r1", "total_cost_usd": 1.0,
     })));
     let reason = "Claude has reached the limit of turns".to_string();
     assert_eq!(*content(reader.items(), "r1"), ItemContent::Error(reason));
     reader.sent("w", "And on", time(7));
-    reader.read(&says(8, "n", None, text("Done")));
-    reader.read(&turn_end(json!({ "total_cost_usd": 1.5 })));
+    reader.read(&says(8, "n", None, &text("Done")));
+    reader.read(&turn_end(&json!({ "total_cost_usd": 1.5 })));
     let ItemContent::TurnEnd(last) = content(reader.items(), "w/end") else {
         panic!("no end");
     };
@@ -411,32 +412,32 @@ fn a_conversation_is_the_same_live_and_stored() {
     let capture = capture("transcript-same");
     let edit = json!({ "file_path": "/a.rs", "new_string": "2", "old_string": "1" });
     let answered = [
-        says(1, "m1", None, thought("Hm")),
-        says(2, "m1", None, text("I will look.")),
+        says(1, "m1", None, &thought("Hm")),
+        says(2, "m1", None, &text("I will look.")),
         says(
             3,
             "m1",
             None,
-            call("t1", "Bash", json!({ "command": "ls" })),
+            &call("t1", "Bash", &json!({ "command": "ls" })),
         ),
-        says(3, "m1", None, call("t2", "Edit", edit)),
+        says(3, "m1", None, &call("t2", "Edit", &edit)),
         result_of(4, "t2", None, "No permission", true),
         result_of(5, "t1", None, "a.rs", false),
-        says(6, "m2", None, text("First")),
-        says(7, "m2", None, text("Second")),
+        says(6, "m2", None, &text("First")),
+        says(7, "m2", None, &text("Second")),
     ];
     let interrupted = [
         says(
             21,
             "m3",
             None,
-            call("t3", "Bash", json!({ "command": "sleep 9" })),
+            &call("t3", "Bash", &json!({ "command": "sleep 9" })),
         ),
         told(
             22,
             "stop",
             None,
-            json!([text("[Request interrupted by user for tool use]")]),
+            &json!([text("[Request interrupted by user for tool use]")]),
         ),
     ];
 
@@ -449,23 +450,23 @@ fn a_conversation_is_the_same_live_and_stored() {
     read(&mut live, &[begins("m1"), answered[0].clone()]);
     read(&mut live, &[part(1, "I will"), part(1, " look.")]);
     read(&mut live, &answered[1..]);
-    live.read(&turn_end(json!({})));
+    live.read(&turn_end(&json!({})));
     live.sent("u2", "/compact now", time(10));
-    live.read(&turn_end(json!({})));
+    live.read(&turn_end(&json!({})));
     live.sent("u3", "And this", time(20));
     read(&mut live, &interrupted);
-    live.read(&turn_end(json!({ "is_error": true })));
+    live.read(&turn_end(&json!({ "is_error": true })));
 
     let command =
         "<command-name>/compact</command-name>\n<command-args>now</command-args>";
     let summary = json!({
         "type": "user", "uuid": "c", "isCompactSummary": true, "message": { "content": "So far" },
     });
-    let mut stored = vec![told(0, "u1", None, json!("Fix it"))];
+    let mut stored = vec![told(0, "u1", None, &json!("Fix it"))];
     stored.extend(answered);
     stored.push(message(summary));
-    stored.push(told(10, "u2", None, json!(command)));
-    stored.push(told(20, "u3", None, json!([text("And this")])));
+    stored.push(told(10, "u2", None, &json!(command)));
+    stored.push(told(20, "u3", None, &json!([text("And this")])));
     stored.extend(interrupted);
     let mut stored = TranscriptReader::stored(&stored);
 
@@ -477,10 +478,10 @@ fn a_conversation_is_the_same_live_and_stored() {
 
     // A stored conversation goes on as a live one. What was sent and comes back is there once.
     stored.sent("u4", "More", time(30));
-    assert_eq!(stored.read(&told(31, "u4", None, json!("More"))), []);
+    assert_eq!(stored.read(&told(31, "u4", None, &json!("More"))), []);
     read(&mut stored, &[begins("m4"), part(0, "Yes")]);
     assert_eq!(
-        stored.read(&says(32, "m4", None, text("Yes"))),
+        stored.read(&says(32, "m4", None, &text("Yes"))),
         ids(&["m4/text-0"])
     );
     assert_eq!(stored.items().len(), 16);
@@ -491,16 +492,16 @@ fn a_conversation_is_the_same_live_and_stored() {
 fn a_message_sent_before_the_end_leaves_the_numbers_where_they_belong() {
     let mut reader = TranscriptReader::default();
     reader.sent("u", "One", time(0));
-    reader.read(&says(1, "m", None, text("1")));
+    reader.read(&says(1, "m", None, &text("1")));
     reader.sent("v", "Two", time(2));
-    reader.read(&turn_end(json!({ "user_message_uuid": "u" })));
+    reader.read(&turn_end(&json!({ "user_message_uuid": "u" })));
     let ItemContent::TurnEnd(first) = content(reader.items(), "u/end") else {
         panic!("no end");
     };
     assert_eq!(first.cost_usd, Some(0.25));
-    reader.read(&says(3, "n", None, text("2")));
+    reader.read(&says(3, "n", None, &text("2")));
     reader.read(&turn_end(
-        json!({ "user_message_uuid": "v", "total_cost_usd": 0.75 }),
+        &json!({ "user_message_uuid": "v", "total_cost_usd": 0.75 }),
     ));
     let ItemContent::TurnEnd(second) = content(reader.items(), "v/end") else {
         panic!("no end");
@@ -520,7 +521,7 @@ fn a_command_of_claude_code_is_answered_and_does_not_fail() {
     };
     let mut reader = TranscriptReader::default();
     reader.sent("m", "/context", time(1));
-    read(&mut reader, &[own("context"), turn_end(json!({}))]);
+    read(&mut reader, &[own("context"), turn_end(&json!({}))]);
     assert_eq!(
         contents(&reader)[..2],
         [
@@ -562,7 +563,7 @@ fn an_end_without_a_reason_closes_the_turn() {
         1,
         "m",
         None,
-        call("t", "Bash", json!({ "command": "ls" })),
+        &call("t", "Bash", &json!({ "command": "ls" })),
     ));
     reader.close(Some("The process has ended"));
     assert_eq!(tool(&reader, "t").state, ToolState::Stopped);
@@ -610,7 +611,7 @@ fn a_turn_ends_with_the_files_it_has_changed() {
             second,
             id,
             parent,
-            call(id, "Write", json!({ "file_path": path })),
+            &call(id, "Write", &json!({ "file_path": path })),
         )
     };
     let task = json!({ "prompt": "Help", "description": "Help" });
@@ -623,7 +624,7 @@ fn a_turn_ends_with_the_files_it_has_changed() {
             written(2, "a-1", None, None, "1\n"),
             write(3, "b-1", None),
             written(4, "b-1", None, Some("1\n"), "2\n"),
-            says(5, "agent", None, call("agent", "Agent", task)),
+            says(5, "agent", None, &call("agent", "Agent", &task)),
             // Another program has formatted the file in the meantime.
             write(6, "a-2", None),
             written(7, "a-2", None, Some("one\n"), "one\ntwo\n"),
@@ -637,14 +638,14 @@ fn a_turn_ends_with_the_files_it_has_changed() {
                 12,
                 "sh",
                 None,
-                call("sh", "Bash", json!({ "command": "x > d" })),
+                &call("sh", "Bash", &json!({ "command": "x > d" })),
             ),
             result_of(13, "sh", None, "", false),
             result_of(14, "agent", None, "It works in the background", false),
         ],
     );
     let own = r#"/a Some(("", "one\ntwo\n")) Some((2, 0))"#;
-    reader.read(&turn_end(json!({})));
+    reader.read(&turn_end(&json!({})));
     assert_eq!(edits(&reader, "u/end"), [own]);
     assert_eq!(tool(&reader, "c-1").edit, None);
 
@@ -656,7 +657,7 @@ fn a_turn_ends_with_the_files_it_has_changed() {
     assert_eq!(changed, ids(&["agent", "u/end"]));
     let of_agent = r#"/e Some(("1\n", "2\n")) Some((1, 1))"#;
     assert_eq!(edits(&reader, "u/end"), [own, of_agent]);
-    reader.read(&turn_end(json!({ "uuid": "r2" })));
+    reader.read(&turn_end(&json!({ "uuid": "r2" })));
     assert_eq!(edits(&reader, "v/end"), [""; 0]);
 }
 
@@ -664,9 +665,9 @@ fn a_turn_ends_with_the_files_it_has_changed() {
 fn what_replaces_a_message_and_what_begins_anew() {
     let mut reader = TranscriptReader::default();
     reader.sent("u", "Hi", time(0));
-    reader.read(&says(1, "m", None, text("Half of an")));
+    reader.read(&says(1, "m", None, &text("Half of an")));
     let mut second =
-        serde_json::to_value(says(2, "n", None, text("Whole"))).unwrap();
+        serde_json::to_value(says(2, "n", None, &text("Whole"))).unwrap();
     second["supersedes"] = json!(["m-1"]);
     reader.read(&message(second));
     let known: Vec<_> = reader.items().iter().map(|it| it.id.as_str()).collect();
@@ -690,13 +691,13 @@ fn what_is_not_known_is_in_the_log() {
                 message(json!({ "type": "system", "subtype": "weather" })),
                 // A known kind of an unknown shape.
                 message(json!({ "type": "assistant", "message": { "content": 5 } })),
-                piece(json!({ "type": "content_block_shrink" })),
-                says(1, "m", None, hologram.clone()),
+                piece(&json!({ "type": "content_block_shrink" })),
+                says(1, "m", None, &hologram.clone()),
             ],
         );
     }
     reader.read(&result_of(2, "nobody", None, "x", false));
-    reader.read(&says(3, "m", Some("nobody"), text("x")));
+    reader.read(&says(3, "m", Some("nobody"), &text("x")));
     assert_eq!(reader.items(), []);
 
     let problems = capture.diagnostics.problems();
@@ -729,7 +730,7 @@ fn every_sample_of_a_real_message_is_read() {
             let input = json!({ "command": "text" });
             let caller = json!({
                 "type": "assistant", "uuid": "first",
-                "message": { "id": "first", "content": [call("text", "Bash", input)] },
+                "message": { "id": "first", "content": [call("text", "Bash", &input)] },
             });
             reader.read(&message(caller));
             let mut sample: Value = serde_json::from_str(line).unwrap();

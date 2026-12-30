@@ -1,9 +1,19 @@
 //! The table of the settings: what they are called, what they do and what they can be. The window of
 //! settings is drawn from it and the values of a file are checked by it.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::model::DEFAULTS;
+
+/// The number without its fraction, if that is nothing.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a number under 2^53 without a fraction is the same in both types"
+)]
+pub(crate) fn whole(number: f64) -> Option<i64> {
+    const EXACT: f64 = 9_007_199_254_740_992.;
+    (number.fract() == 0. && number.abs() < EXACT).then_some(number as i64)
+}
 
 /// One setting.
 #[derive(Debug, PartialEq)]
@@ -277,11 +287,19 @@ impl Setting {
     /// A whole number is one without a fraction also when it came as `4.0`.
     pub(crate) fn plain(&self, value: Value) -> Value {
         match (&self.kind, value.as_f64()) {
-            (Kind::Whole { .. }, Some(number)) => json!(number as u64),
+            (Kind::Whole { .. }, Some(number)) => {
+                whole(number).map_or(value, Value::from)
+            }
             _ => value,
         }
     }
 
+    /// The value of `defaults/settings.toml`.
+    ///
+    /// # Panics
+    ///
+    /// Never, a test looks that each setting has one.
+    #[must_use]
     pub fn default_value(&self) -> Value {
         let value = self.value(&DEFAULTS.values()).cloned();
         value.expect("each setting has its default")
@@ -289,6 +307,10 @@ impl Setting {
 
     /// Whether the value is the default one. `13` and `13.0` are the same.
     #[must_use]
+    #[expect(
+        clippy::float_cmp,
+        reason = "both are as they were written, nothing was counted with them"
+    )]
     pub fn is_default(&self, value: &Value) -> bool {
         let default = self.default_value();
         match (value.as_f64(), default.as_f64()) {
@@ -343,6 +365,8 @@ impl Setting {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+
+    use serde_json::json;
 
     use super::*;
 

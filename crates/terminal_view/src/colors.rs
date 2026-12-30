@@ -147,7 +147,11 @@ fn hsla(color: Rgb) -> Hsla {
 
 fn plain(color: Hsla) -> Rgb {
     let color = Rgba::from(color);
-    // It is from zero to one.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a part of a colour is from zero to one"
+    )]
     let byte = |part: f32| (part * 255.).round() as u8;
     Rgb {
         r: byte(color.r),

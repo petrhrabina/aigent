@@ -129,8 +129,8 @@ pub struct OpenFile {
     /// That of the document, so that the views need not ask it.
     pub state: DocumentState,
     /// The load, and then the watch of the document. Both end with the tab.
-    pub(crate) _opening: Option<Task<()>>,
-    pub(crate) _watch: Option<[Subscription; 3]>,
+    pub(crate) opening: Option<Task<()>>,
+    pub(crate) watch: Option<[Subscription; 3]>,
     /// Those who wait for the end of the load.
     pub(crate) waiting: Vec<oneshot::Sender<()>>,
 }
@@ -337,6 +337,10 @@ pub struct SymbolSearch {
 }
 
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each belongs to another part of the window"
+)]
 pub struct Data {
     /// What holds now. A change in the window is here before it is in the file.
     pub settings: Arc<Settings>,
@@ -764,7 +768,7 @@ impl Data {
 
     /// The tabs of the status bar: the threads of the whole workspace that are not archived, the
     /// oldest first. The order is that of their creation, a message does not move the tab of its
-    /// thread. A folder can have hundreds of threads, so only [`TABS`] last used are there, the one in
+    /// thread. A folder can have hundreds of threads, so only the last used are there (`TABS`), the one in
     /// the panel, and those that want the user to know of them.
     #[must_use]
     pub fn thread_tabs(&self) -> Vec<&Thread> {

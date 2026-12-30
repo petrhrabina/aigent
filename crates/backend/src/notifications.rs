@@ -11,11 +11,15 @@ use domain::{
     BackendEvent, EventSender, FileDiagnostics, FileMatches, LineMatch, SearchEnd,
     SearchId, ServerWork, TerminalOutput,
 };
-use lsp_types::{MessageType, NumberOrString, ProgressParamsValue};
+use lsp_types::{
+    MessageType, NumberOrString, ProgressParams, ProgressParamsValue,
+    PublishDiagnosticsParams, WorkspaceEdit,
+};
 use parking_lot::Mutex;
 use rpc::{
     RequestId,
     core::{CoreHandler, CoreNotification, CoreRequest, LogLevel},
+    plugin::PluginId,
     proxy::{self, FoundFile, FoundLine, ProxyNotification, ProxyRpcHandler},
     source_control::DiffInfo,
     terminal::TermId,
@@ -103,6 +107,55 @@ impl Reader {
         }
     }
 
+    fn on_diagnostics(
+        &mut self,
+        server: PluginId,
+        diagnostics: PublishDiagnosticsParams,
+    ) {
+        let diagnostics =
+            language_server::diagnostics_of(&self.cwd, server, diagnostics);
+        if let Some(diagnostics) = diagnostics {
+            let file = (diagnostics.server, diagnostics.path.clone());
+            if diagnostics.items.is_empty() {
+                self.marked.remove(&file)
+            } else {
+                self.marked.insert(file)
+            };
+            self.events.send(&BackendEvent::Diagnostics(diagnostics));
+        }
+    }
+
+    fn on_progress(&mut self, server: PluginId, progress: ProgressParams) {
+        let token = match progress.token {
+            NumberOrString::Number(number) => number.to_string(),
+            NumberOrString::String(text) => text,
+        };
+        let ProgressParamsValue::WorkDone(told) = progress.value;
+        let id = (server.0, token);
+        let work = language_server::work(self.works.get(&id), told);
+        match &work {
+            Some(work) => self.works.insert(id.clone(), work.clone()),
+            None => self.works.remove(&id),
+        };
+        self.tell_work(id, work);
+    }
+
+    fn on_edit(&self, id: u64, edit: WorkspaceEdit) {
+        match language_server::files_edit(&self.cwd, edit) {
+            Ok(edit) => self.events.send(&BackendEvent::EditAsked {
+                cwd: self.cwd.clone(),
+                id,
+                edit,
+            }),
+            Err(error) => {
+                tracing::warn!(?error, "an edit of a server is refused");
+                let failure = Some("it is not only in files".to_string());
+                self.proxy
+                    .notification(ProxyNotification::EditApplied { id, failure });
+            }
+        }
+    }
+
     /// The last that a terminal says.
     fn terminal_ended(&self, id: TermId, end: TerminalOutput) {
         if let Some(terminal) = self.terminals.lock().remove(&id) {
@@ -120,6 +173,10 @@ fn worktrees_of(cwd: &Path) -> Vec<Found> {
 }
 
 impl CoreHandler for Reader {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each message, and all it does is to pass it on"
+    )]
     fn handle_notification(&mut self, notification: CoreNotification) {
         let cwd = || self.cwd.clone();
         match notification {
@@ -157,23 +214,13 @@ impl CoreHandler for Reader {
                 level,
                 message,
                 target,
-            } => log(level, target.as_deref(), &message),
+            } => log(&level, target.as_deref(), &message),
 
             CoreNotification::PublishDiagnostics {
                 server,
                 diagnostics,
             } => {
-                let diagnostics =
-                    language_server::diagnostics_of(&self.cwd, server, diagnostics);
-                if let Some(diagnostics) = diagnostics {
-                    let file = (diagnostics.server, diagnostics.path.clone());
-                    if diagnostics.items.is_empty() {
-                        self.marked.remove(&file)
-                    } else {
-                        self.marked.insert(file)
-                    };
-                    self.events.send(&BackendEvent::Diagnostics(diagnostics));
-                }
+                self.on_diagnostics(server, diagnostics);
             }
             CoreNotification::TextNeeded { path } => {
                 self.events.send(&BackendEvent::DocumentOutOfStep {
@@ -216,18 +263,7 @@ impl CoreHandler for Reader {
                     .send(&BackendEvent::ServersChanged { cwd: cwd() });
             }
             CoreNotification::WorkDoneProgress { server, progress } => {
-                let token = match progress.token {
-                    NumberOrString::Number(number) => number.to_string(),
-                    NumberOrString::String(text) => text,
-                };
-                let ProgressParamsValue::WorkDone(told) = progress.value;
-                let id = (server.0, token);
-                let work = language_server::work(self.works.get(&id), told);
-                match &work {
-                    Some(work) => self.works.insert(id.clone(), work.clone()),
-                    None => self.works.remove(&id),
-                };
-                self.tell_work(id, work);
+                self.on_progress(server, progress);
             }
             CoreNotification::ServerFailed { name, why } => {
                 let cwd = cwd();
@@ -238,23 +274,7 @@ impl CoreHandler for Reader {
                 self.events
                     .send(&BackendEvent::ServersKnowMore { cwd: cwd() });
             }
-            CoreNotification::ApplyEdit { id, edit } => {
-                match language_server::files_edit(&self.cwd, edit) {
-                    Ok(edit) => self.events.send(&BackendEvent::EditAsked {
-                        cwd: cwd(),
-                        id,
-                        edit,
-                    }),
-                    Err(error) => {
-                        tracing::warn!(?error, "an edit of a server is refused");
-                        let failure = Some("it is not only in files".to_string());
-                        self.proxy.notification(ProxyNotification::EditApplied {
-                            id,
-                            failure,
-                        });
-                    }
-                }
-            }
+            CoreNotification::ApplyEdit { id, edit } => self.on_edit(id, edit),
 
             // Nothing in the window reads these yet, each comes with its phase of docs/plan.md.
             // They are named so that a new one has to be thought of.
@@ -314,7 +334,7 @@ fn log_message(kind: MessageType, message: &str) {
     }
 }
 
-fn log(level: LogLevel, of: Option<&str>, message: &str) {
+fn log(level: &LogLevel, of: Option<&str>, message: &str) {
     let of = of.unwrap_or("the proxy");
     match level {
         LogLevel::Error => tracing::error!("{of}: {message}"),

@@ -99,7 +99,9 @@ impl Bench {
             })
             .collect();
         times.sort();
-        let draws = (self.draws.get() - before) as f64 / count as f64;
+        let number =
+            |it: usize| f64::from(u32::try_from(it).expect("some thousands"));
+        let draws = number(self.draws.get() - before) / number(count);
         let ms = |time: Duration| time.as_secs_f64() * 1000.;
         println!(
             "{name:<34} best {:6.2} ms   median {:6.2} ms   95 % {:6.2} ms   {draws:.1} draws",

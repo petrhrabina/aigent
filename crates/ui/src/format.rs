@@ -6,6 +6,7 @@ use domain::{GitStatus, Tokens, Tool};
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::{App, Hsla};
 
+#[must_use]
 pub fn seconds(duration: Duration) -> String {
     let seconds = duration.as_secs_f64();
     if seconds < 60.0 {
@@ -16,6 +17,7 @@ pub fn seconds(duration: Duration) -> String {
 }
 
 /// How long ago it was, such as `5 min ago`. A time in the future is "just now".
+#[must_use]
 pub fn ago(time: SystemTime) -> String {
     let minutes = time.elapsed().unwrap_or_default().as_secs() / 60;
     match minutes {
@@ -26,6 +28,7 @@ pub fn ago(time: SystemTime) -> String {
     }
 }
 
+#[must_use]
 pub fn dollars(cost: f64) -> String {
     // The sum of nothing is -0.0 in Rust, adding zero removes the sign.
     format!("${:.2}", cost + 0.0)
@@ -38,6 +41,8 @@ pub fn tokens(tokens: Tokens) -> String {
         .join(" / ")
 }
 
+#[must_use]
+#[expect(clippy::cast_precision_loss, reason = "it is shown with two digits")]
 pub fn short_number(number: u64) -> String {
     match number {
         0..1_000 => number.to_string(),
@@ -72,6 +77,7 @@ pub fn tool_color(tool: Tool, cx: &App) -> Hsla {
 }
 
 /// The branch of a folder, or that it has none.
+#[must_use]
 pub fn branch_name(git: &GitStatus) -> String {
     let branch = git.branch.clone();
     branch.unwrap_or_else(|| "No repository".to_string())

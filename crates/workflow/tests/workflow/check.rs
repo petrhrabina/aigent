@@ -62,6 +62,10 @@ fn problems(engine: &Engine, world: &World, definition: &Value) -> Vec<String> {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "it is a table of cases and one loop over them"
+)]
 fn each_mistake_is_told_with_its_step_and_field() {
     let world = world();
     let engine = world.open();

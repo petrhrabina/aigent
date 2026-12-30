@@ -168,14 +168,14 @@ impl Test {
         self.chat(id).requests.remove(0)
     }
 
-    fn answer(&self, id: &ThreadId, request: &Request, decision: Decision) {
+    fn answer(&self, id: &ThreadId, request: &Request, decision: &Decision) {
         self.backend
-            .answer_request(id, &request.id, &decision)
+            .answer_request(id, &request.id, decision)
             .unwrap();
     }
 
     /// Answers and waits for the end of the turn.
-    fn decide(&self, id: &ThreadId, request: &Request, decision: Decision) {
+    fn decide(&self, id: &ThreadId, request: &Request, decision: &Decision) {
         self.answer(id, request, decision);
         self.wait(id, |it| it.thread.status == ThreadStatus::Idle);
     }
@@ -317,7 +317,7 @@ fn a_permission_is_allowed_or_denied_by_its_id() {
     assert!(archive.message.contains("stop it first"));
     assert_eq!(test.status(&id), ThreadStatus::Waiting);
     assert!(!file.exists());
-    test.decide(&id, &first, Decision::Allow);
+    test.decide(&id, &first, &Decision::Allow);
     assert_eq!(
         test.said(&id)[1..],
         ["Edit: Done", "claude: Edit: used", "Done"]
@@ -329,7 +329,7 @@ fn a_permission_is_allowed_or_denied_by_its_id() {
     assert_eq!(permission(&second).input, "rm -r /");
     assert_ne!(second.id, first.id);
     answer(&id, &first.id, Decision::Allow);
-    test.decide(&id, &second, no());
+    test.decide(&id, &second, &no());
     let said = test.said(&id);
     assert_eq!(said[5], "Bash: Failed");
     assert!(said[6].contains("did not allow"), "{said:?}");
@@ -547,7 +547,7 @@ fn a_thread_nobody_looks_at_finishes_unread_and_its_claude_is_closed() {
     thread::sleep(Duration::from_millis(600));
     let pid = world.claude.starts()[1];
     assert!(is_running(pid));
-    test.answer(&newer, &request, Decision::Allow);
+    test.answer(&newer, &request, &Decision::Allow);
     until(|| test.list()[0].unread, || test.list());
     assert_eq!(test.list()[0].id, newer);
     // After a while it is closed, and its history is read from the disk again.

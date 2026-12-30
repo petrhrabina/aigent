@@ -100,6 +100,79 @@ fn real_pages(files: &Files, pages: &[(&str, &str)]) -> Vec<MockPage> {
 }
 
 /// More projects by topic, each with a worktree of its own.
+fn aigent_threads(
+    backend: &MockBackend,
+    aigent: &WorkspaceId,
+    rewrite: &ProjectId,
+    [main, acp_cwd, mermaid_cwd]: [&str; 3],
+) {
+    for (profile, cwd, link, title, status, age) in [
+        (
+            "main",
+            acp_cwd,
+            None,
+            "Find what still needs the crate acp",
+            ThreadStatus::Waiting,
+            2 * MINUTE,
+        ),
+        (
+            "main",
+            mermaid_cwd,
+            None,
+            "Vykreslování Mermaid diagramů v chatu",
+            ThreadStatus::Working,
+            MINUTE,
+        ),
+        (
+            "main",
+            main,
+            None,
+            "Obnovení session v projektu aigent",
+            ThreadStatus::Failed,
+            5 * HOUR,
+        ),
+        (
+            "main",
+            main,
+            Some(rewrite),
+            "Compare GPUI with Floem",
+            ThreadStatus::Idle,
+            8 * HOUR,
+        ),
+        (
+            "main",
+            main,
+            None,
+            "Dokument mdx-render.md", // spellchecker:disable-line
+            ThreadStatus::Idle,
+            20 * HOUR,
+        ),
+        (
+            "main",
+            main,
+            None,
+            "Thread with a locked archive",
+            ThreadStatus::Idle,
+            26 * HOUR,
+        ),
+        (
+            "ftmo",
+            main,
+            None,
+            "Ověření session na PC",
+            ThreadStatus::Idle,
+            30 * HOUR,
+        ),
+    ] {
+        backend.add_thread(aigent, profile, cwd, link, title, status, age, false);
+    }
+    for (title, number) in ARCHIVED.into_iter().zip(1..) {
+        let age = HOUR * (40 + number);
+        let status = ThreadStatus::Idle;
+        backend.add_thread(aigent, "main", main, None, title, status, age, true);
+    }
+}
+
 fn aigent(backend: &MockBackend) {
     let mut pages = real_pages(
         &AIGENT,
@@ -176,71 +249,7 @@ fn aigent(backend: &MockBackend) {
     backend.add_worktree_of_world(&mermaid, "mermaid-first-try", true);
 
     let main = main.as_str();
-    for (profile, cwd, link, title, status, age) in [
-        (
-            "main",
-            acp_cwd.as_str(),
-            None,
-            "Find what still needs the crate acp",
-            ThreadStatus::Waiting,
-            2 * MINUTE,
-        ),
-        (
-            "main",
-            &mermaid_cwd,
-            None,
-            "Vykreslování Mermaid diagramů v chatu",
-            ThreadStatus::Working,
-            MINUTE,
-        ),
-        (
-            "main",
-            main,
-            None,
-            "Obnovení session v projektu aigent",
-            ThreadStatus::Failed,
-            5 * HOUR,
-        ),
-        (
-            "main",
-            main,
-            Some(&rewrite),
-            "Compare GPUI with Floem",
-            ThreadStatus::Idle,
-            8 * HOUR,
-        ),
-        (
-            "main",
-            main,
-            None,
-            "Dokument mdx-render.md", // spellchecker:disable-line
-            ThreadStatus::Idle,
-            20 * HOUR,
-        ),
-        (
-            "main",
-            main,
-            None,
-            "Thread with a locked archive",
-            ThreadStatus::Idle,
-            26 * HOUR,
-        ),
-        (
-            "ftmo",
-            main,
-            None,
-            "Ověření session na PC",
-            ThreadStatus::Idle,
-            30 * HOUR,
-        ),
-    ] {
-        backend.add_thread(&aigent, profile, cwd, link, title, status, age, false);
-    }
-    for (title, number) in ARCHIVED.into_iter().zip(1..) {
-        let age = HOUR * (40 + number);
-        let status = ThreadStatus::Idle;
-        backend.add_thread(&aigent, "main", main, None, title, status, age, true);
-    }
+    aigent_threads(backend, &aigent, &rewrite, [main, &acp_cwd, &mermaid_cwd]);
 
     aigent_code(backend, [main, &acp_cwd, &mermaid_cwd]);
 

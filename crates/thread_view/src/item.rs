@@ -203,8 +203,7 @@ impl ItemView {
         // What an edit was called with and what it says are both in its diff.
         let edit = tool.edit.as_ref();
         if let Some(edit) = edit.filter(|it| it.texts.is_some()) {
-            let head = self
-                .file_row(self.id("tool"), edit, cx)
+            let head = Self::file_row(self.id("tool"), edit, cx)
                 .tooltip(does("Show what this call has changed"))
                 .child(icon.small().text_color(cx.theme().muted_foreground))
                 .child(
@@ -213,7 +212,7 @@ impl ItemView {
                         .text_sm()
                         .child(tool_name(&tool.name).to_string()),
                 )
-                .child(self.path(subject, cx))
+                .child(Self::path(subject, cx))
                 .children(edit.lines.map(|lines| line_counts(lines, cx)))
                 .test_support();
             return framed(cx).child(head).into_any_element();
@@ -259,14 +258,13 @@ impl ItemView {
                 }
                 None => message("There is no output yet.", cx),
             };
-            self.body(cx).children(input).child(output).test_support()
+            Self::body(cx).children(input).child(output).test_support()
         });
         framed(cx).child(head).children(body).into_any_element()
     }
 
     /// A row that opens the diff of the edit.
     fn file_row(
-        &self,
         id: SharedString,
         edit: &FileEdit,
         cx: &Context<Self>,
@@ -316,8 +314,7 @@ impl ItemView {
             let id = SharedString::from(format!("edit-{}-{ix}", self.item.id));
             let path = edit.path.strip_prefix(&self.cwd).unwrap_or(&edit.path);
             let row = match edit.texts {
-                Some(_) => self
-                    .file_row(id, edit, cx)
+                Some(_) => Self::file_row(id, edit, cx)
                     .tooltip(does("Show what this turn has changed in the file"))
                     .hover(|this| this.bg(cx.theme().accent)),
                 None => h_flex().id(id).w_full().h_8().gap_2().px_3().tooltip(does(
@@ -326,7 +323,7 @@ impl ItemView {
             };
             row.border_t_1()
                 .border_color(cx.theme().border)
-                .child(self.path(&path.to_string_lossy(), cx))
+                .child(Self::path(&path.to_string_lossy(), cx))
                 .when(edit.is_new, |this| this.child(message("new", cx)))
                 .when(edit.texts.is_none(), |this| {
                     this.child(message("no diff", cx))
@@ -376,7 +373,7 @@ impl ItemView {
     }
 
     /// The name of a file or another subject of a tool, over all the space that is left.
-    fn path(&self, text: &str, cx: &App) -> Div {
+    fn path(text: &str, cx: &App) -> Div {
         div()
             .flex_1()
             .min_w_0()
@@ -416,7 +413,7 @@ impl ItemView {
             let report = report.filter(|_| agent.items.is_empty());
             let report =
                 report.map(|report| self.markdown(report, cx).into_any_element());
-            self.body(cx)
+            Self::body(cx)
                 .child(message(agent.prompt.clone(), cx))
                 .children(self.inside.clone())
                 .children(report)
@@ -439,7 +436,7 @@ impl ItemView {
         let long = elapsed.filter(|elapsed| is_running && *elapsed >= LONG);
         head.child(icon.small().text_color(theme.muted_foreground))
             .child(div().flex_shrink_0().text_sm().child(name.to_string()))
-            .child(self.path(subject, cx))
+            .child(Self::path(subject, cx))
             .children(long.map(|elapsed| message(seconds(elapsed), cx)))
             .when(is_running, |this| this.child(Spinner::new().xsmall()))
             .map(|this| match state {
@@ -452,7 +449,7 @@ impl ItemView {
             .test_support()
     }
 
-    fn body(&self, cx: &App) -> Stateful<Div> {
+    fn body(cx: &App) -> Stateful<Div> {
         v_flex()
             .id("body")
             .w_full()

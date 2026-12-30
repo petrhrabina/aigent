@@ -98,6 +98,10 @@ actions!(
 );
 
 /// All that the palette has. Each of them can have a key.
+#[expect(
+    clippy::too_many_lines,
+    reason = "it is a table, one row for each command"
+)]
 pub(crate) fn commands() -> Vec<Command> {
     let own: Vec<Command> = vec![
         ("New Thread", IconName::Plus, Box::new(NewThread)),

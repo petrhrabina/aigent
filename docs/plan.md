@@ -162,7 +162,7 @@ Rozhodnutí A může uživatel kdykoli změnit, ostatní bez něj neměň.
 | # | Rozhodnutí | Kdo | Proč |
 |---|---|---|---|
 | R1 | Přepis na místě ve stejném repozitáři. Starý stav dostane tag `floem-final`, práce jde na nové větvi. Bez zpětné kompatibility | U | projekt se nepoužívá, historie gitu je archiv |
-| R2 | GPUI jen přes `gpui_kit::*`, žádný cizí crate nad GPUI | A | jiná verze GPUI = jiné typy a druhé GPUI v grafu |
+| R2 | GPUI jen přes `gpui_kit`, žádný cizí crate nad GPUI | A | jiná verze GPUI = jiné typy a druhé GPUI v grafu |
 | R3 | Editor z kitu, bez forku kitu | A | 53 tisíc řádků editoru hotových. Fork = vendorovat oba crates kitu |
 | R4 | `proxy`, `rpc`, `plugin_host` beze změny architektury. `floem_rope` v nich zůstane jako datový typ | A | 20 tisíc řádků se 161 testy bez Floemu |
 | R5 | Zvýraznění syntaxe dělá kit. Z `language` zůstane tabulka jazyků a stahování gramatik | A | kit parsuje na pozadí a jen viditelnou část |
@@ -417,7 +417,7 @@ Nástroje pracují nad kořenem (worktree nebo hlavní složka), který následu
 
 **Kód**
 
-8. GPUI jen přes `gpui_kit::*`. O chování kitu rozhodují jeho zdrojáky
+8. GPUI jen přes `gpui_kit`. O chování kitu rozhodují jeho zdrojáky
    (`~/.cargo/registry/src/*/gpui-component-1.2.0`, `gpui-base-1.2.0`), ne dokumentace.
 9. Z kódu Zedu se nekopíruje nic: ani funkce, ani komentáře, ani stavba souboru.
    Z `boltz-terminal` a `gpui-keybinding` také nic (příloha C).
@@ -2352,7 +2352,7 @@ ale opsat chování.
 - Tři crates: `gpui-base` (jádro bez vzhledu, včetně editoru a docku), `gpui-component` (vzhled,
   popovery, panely), `gpui-kit` (fasáda a testovací nástroje).
 - PoC překládá **oficiální `gpui` 0.3.0** od Zedu (Apache-2.0), ne `gpui-fast` od Longbridge.
-  Přepnutí je jeden feature flag kitu. Proto se GPUI importuje jen přes `gpui_kit::*`.
+  Přepnutí je jeden feature flag kitu. Proto se GPUI importuje jen přes `gpui_kit`.
 - Cizí crates nad GPUI (terminály, palety) jsou svázané s jinými verzemi GPUI (0.2.2, `gpui-pre`
   0.3.10, `bezel-gpui` 0.4.5). Jejich view do okna kitu vložit nejde. Dá se z nich jen převzít
   zdrojový kód, pokud to dovolí licence.

@@ -113,7 +113,10 @@ impl SidebarPanel {
         let (pages, project_pages) = (pages(), pages());
 
         for tree in [&file_explorer, &pages, &project_pages] {
-            cx.subscribe(tree, Self::on_tree_event).detach();
+            cx.subscribe(tree, |this, tree, event, cx| {
+                this.on_tree_event(&tree, event, cx);
+            })
+            .detach();
         }
         cx.observe(&state, |this, _, cx| this.update_trees(cx))
             .detach();
@@ -193,16 +196,16 @@ impl SidebarPanel {
             };
             let before = self.loaded.insert(tree.entity_id(), now);
             if before.is_some_and(|before| before != now) {
-                tree.update(cx, |tree, cx| tree.refresh(cx));
+                tree.update(cx, TreePanel::refresh);
             }
-            tree.update(cx, |tree, cx| tree.open(cx));
+            tree.update(cx, TreePanel::open);
         }
         cx.notify();
     }
 
     fn on_tree_event(
         &mut self,
-        tree: Entity<TreePanel>,
+        tree: &Entity<TreePanel>,
         event: &TreePanelEvent,
         cx: &mut Context<Self>,
     ) {
@@ -211,13 +214,13 @@ impl SidebarPanel {
             TreePanelEvent::OpenHome => state.open_home(cx),
             TreePanelEvent::Used { action, detail } => state.note(action, detail),
             TreePanelEvent::Failed(error) => {
-                state.report("Cannot be read", error, cx)
+                state.report("Cannot be read", error, cx);
             }
-            TreePanelEvent::Open { id, .. } if tree == self.file_explorer => {
+            TreePanelEvent::Open { id, .. } if *tree == self.file_explorer => {
                 state.open_file(id.clone(), cx);
             }
             TreePanelEvent::Open { id, title } => {
-                let scope = if tree == self.pages {
+                let scope = if *tree == self.pages {
                     workspace.map(PageScope::Workspace)
                 } else {
                     project.map(PageScope::Project)
@@ -645,7 +648,7 @@ impl SidebarPanel {
                         .label(title)
                         .tooltip("Back")
                         .on_click(move |_, _, cx| {
-                            state.update(cx, |state, cx| state.close_panel(cx));
+                            state.update(cx, AppState::close_panel);
                         }),
                 ),
             )
@@ -727,7 +730,7 @@ impl Render for SidebarPanel {
             } else {
                 self.workspace_sections(cx)
             })
-            .when_some(self.footer(cx), |this, footer| this.footer(footer))
+            .when_some(self.footer(cx), Sidebar::footer)
             .into_any_element()
     }
 }

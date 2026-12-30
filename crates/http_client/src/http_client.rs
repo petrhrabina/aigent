@@ -8,14 +8,19 @@ use reqwest::{
     redirect::Policy,
 };
 
-pub fn get_url<T: reqwest::IntoUrl + Clone>(
-    url: T,
+/// Asks for the address, more times when there is no answer.
+///
+/// # Errors
+///
+/// Fails when the client cannot be made or none of the five tries has an answer.
+pub fn get_url(
+    url: &str,
     user_agent: Option<&str>,
 ) -> Result<reqwest::blocking::Response> {
     let client = client(user_agent, LIMIT)?;
     let mut try_time = 0;
     loop {
-        let rs = client.get(url.clone()).send();
+        let rs = client.get(url).send();
         match rs {
             // The error of the last try is the one the caller is given.
             Err(err) if try_time <= 3 => {
@@ -32,6 +37,10 @@ pub fn get_url<T: reqwest::IntoUrl + Clone>(
 
 /// Writes the body of the answer to `to`. A large file takes its time, so unlike [`get_url`] it may
 /// go on for `limit`. It is asked for once: who calls it knows best when to try again.
+///
+/// # Errors
+///
+/// Fails when there is no answer, when it is not a success, and when `to` cannot be written.
 pub fn download(
     url: &str,
     user_agent: &str,
@@ -67,6 +76,12 @@ pub struct Answer {
 }
 
 /// Sends the request once: it can change something on the server.
+///
+/// # Errors
+///
+/// Fails when a header or the method is not a valid one, when there is no whole answer, and when it
+/// is too large or comes from elsewhere than allowed. A status that is not a success is an
+/// [`Answer`] too.
 pub fn send(request: &Request) -> Result<Answer> {
     let end = Instant::now() + request.limit;
     let mut headers = HeaderMap::new();
@@ -199,7 +214,7 @@ mod tests {
             let _ =
                 stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
         });
-        let result = super::get_url(url.as_str(), None);
+        let result = super::get_url(&url, None);
         server.join().unwrap();
         assert!(result.is_ok(), "online: {result:?}");
     }

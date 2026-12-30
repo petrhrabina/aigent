@@ -364,6 +364,10 @@ impl Workbench {
     }
 
     /// Joins the actions of the window to the state. Each action is handled in one place.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one line for each command, and all it does is to name its call"
+    )]
     fn with_actions(&self, root: Div, cx: &Context<Self>) -> Div {
         // An action that only calls a method of the state.
         macro_rules! state_action {

@@ -30,6 +30,12 @@ impl Claude {
     /// `T`. Nobody is asked for permissions, what is not allowed beforehand is denied.
     ///
     /// Dropping the future stops the work, so `try_join!` stops the other steps when one fails.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Failed`](crate::Error::Failed) when Claude ends without the output,
+    /// [`Error::Data`](crate::Error::Data) when that is no `T`, and those of
+    /// [`Claude::open`](crate::Claude::open).
     pub async fn run<T: DeserializeOwned + JsonSchema>(
         &self,
         prompt: impl Into<Value>,
@@ -53,6 +59,12 @@ impl Claude {
     /// Without `$schema` it is read by draft 2020-12. Another schema is [`Error::Schema`] before
     /// Claude starts. Claude Code itself then refuses keywords it does not know, which are those of
     /// drafts after 7 and any made up.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Schema`](crate::Error::Schema) for a schema that cannot be used,
+    /// [`Error::Failed`](crate::Error::Failed) when Claude ends without the output or it does not
+    /// fit, and those of [`Claude::open`](crate::Claude::open).
     pub async fn run_with_schema(
         &self,
         prompt: impl Into<Value>,
@@ -71,6 +83,10 @@ impl Claude {
     /// Once `stop` is done, Claude is told to stop, and the step ends with its last message, so its
     /// price is known too. How long to wait for that is up to the caller: dropping the future ends the
     /// step at once.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`run_with_schema`](Self::run_with_schema).
     pub async fn run_watched(
         &self,
         prompt: impl Into<Value>,

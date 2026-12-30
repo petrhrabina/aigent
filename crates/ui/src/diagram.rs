@@ -22,7 +22,7 @@ impl MarkdownPlugin for Diagrams {
         true
     }
 
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "diagram"
     }
 
@@ -129,6 +129,11 @@ fn color(color: Hsla) -> Color {
 }
 
 /// Red, green, blue and alpha.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a part of a colour is from zero to one"
+)]
 pub(crate) fn bytes(color: Hsla) -> [u8; 4] {
     let color = Rgba::from(color);
     [color.r, color.g, color.b, color.a].map(|part| (part * 255.).round() as u8)

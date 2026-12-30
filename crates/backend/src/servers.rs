@@ -212,7 +212,7 @@ impl LanguageServers for OpenCopy {
         self.ask_servers(request, |answer| match answer {
             ProxyResponse::GetDocumentHighlights { highlights } => {
                 let all = highlights.unwrap_or_default().into_iter();
-                Some(all.map(told::highlight).collect())
+                Some(all.map(|it| told::highlight(&it)).collect())
             }
             _ => None,
         })

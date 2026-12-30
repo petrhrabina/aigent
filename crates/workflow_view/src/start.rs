@@ -86,9 +86,7 @@ impl StartForm {
                 this.error = error.map(|error| error.message);
                 cx.notify();
             });
-            if has_begun
-                && let Err(error) = cx.update(|window, cx| window.close_dialog(cx))
-            {
+            if has_begun && let Err(error) = cx.update(WindowExt::close_dialog) {
                 tracing::debug!(%error, "the run began after its window was closed");
             }
         }));

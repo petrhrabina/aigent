@@ -149,7 +149,7 @@ impl WorkflowView {
     }
 
     /// The buttons that change the workflow itself.
-    fn manage(&self, workflow: &Workflow) -> [Button; 3] {
+    fn manage(&self, workflow: &Workflow) -> Vec<Button> {
         let button = |id, icon, tooltip: &'static str| {
             Button::new(id).small().ghost().icon(icon).tooltip(tooltip)
         };
@@ -158,7 +158,7 @@ impl WorkflowView {
         let (copying, copied) = id();
         let (removing, removed) = id();
         let name = workflow.name.clone();
-        [
+        vec![
             button(
                 "edit-workflow",
                 assets::IconName::Pencil,
@@ -256,7 +256,7 @@ impl WorkflowView {
 
     /// The state of the whole run, the finished steps, the time, the price, and at the end the
     /// result or the error.
-    fn summary(&self, run: &Run, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn summary(run: &Run, cx: &Context<Self>) -> impl IntoElement + use<> {
         let done = run
             .steps
             .iter()
@@ -439,7 +439,7 @@ impl Render for WorkflowView {
                         .error()
                         .map(|error| failed("retry-runs", error, retry(Slot::Runs))),
                 )
-                .children(run.map(|run| self.summary(run, cx)))
+                .children(run.map(|run| Self::summary(run, cx)))
                 .children(
                     whole_failed
                         .map(|error| failed("retry-run", error, retry(Slot::Run))),

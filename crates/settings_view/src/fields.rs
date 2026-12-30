@@ -158,7 +158,7 @@ impl Fields {
     pub fn item(
         &self,
         setting: &'static Setting,
-        value: Value,
+        value: &Value,
         cx: &App,
     ) -> SettingItem {
         let key = setting.key;
@@ -168,7 +168,7 @@ impl Fields {
             SharedString::from(value.as_str().unwrap_or_default().to_string())
         };
         let choices = |choices: Vec<(SharedString, SharedString)>| {
-            let now = text(&value);
+            let now = text(value);
             let set = self.set.clone();
             let field = SettingField::scrollable_dropdown(
                 choices,
@@ -202,7 +202,7 @@ impl Fields {
                 SettingItem::new(setting.title, field.default_value(default))
             }
             Kind::Text => {
-                let now = text(&value);
+                let now = text(value);
                 let field = SettingField::input(
                     move |_| now.clone(),
                     move |text, cx| set(key, Some(json!(text.as_ref())), cx),
@@ -221,7 +221,7 @@ impl Fields {
                 SettingItem::new(setting.title, choices(names.collect()))
             }
             Kind::List | Kind::Font => {
-                let is_default = setting.is_default(&value);
+                let is_default = setting.is_default(value);
                 let (list, font) = (self.lists.get(key), self.fonts.get(key));
                 let (list, font) = (list.cloned(), font.cloned());
                 let title = setting.title;

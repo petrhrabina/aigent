@@ -965,9 +965,7 @@ async fn an_edit_is_asked_about_and_opened_as_a_diff_which_stays(
 }
 
 #[gpui_kit::test]
-async fn the_edits_of_a_stored_thread_are_there_after_a_restart(
-    cx: &mut TestAppContext,
-) {
+fn the_edits_of_a_stored_thread_are_there_after_a_restart(cx: &mut TestAppContext) {
     let world = World::new();
     let file = world.cwd.join("a.txt");
     let agent = json!({ "subagent_type": "Explore", "prompt": "Help", "description": "Help" });

@@ -89,7 +89,7 @@ impl Test {
     /// A window over an empty folder, with a home folder of its own.
     fn new(name: &str, cx: &mut TestAppContext) -> Self {
         let folder = tempfile::tempdir().unwrap();
-        paths::Directory::set_home(folder.path().join("home")).unwrap();
+        paths::Directory::set_home(&folder.path().join("home")).unwrap();
         let store =
             Store::open(&paths::Directory::database_path().unwrap()).unwrap();
         let cwd = folder.path().join("app");
@@ -232,7 +232,7 @@ impl Test {
         cx.run_until_parked();
     }
 
-    fn text(&self, open: &Open, cx: &TestAppContext) -> String {
+    fn text(open: &Open, cx: &TestAppContext) -> String {
         cx.read(|cx| open.editor.read(cx).text().to_string())
     }
 
@@ -262,7 +262,7 @@ impl Test {
 }
 
 #[gpui_kit::test]
-async fn what_the_user_writes_is_in_the_copy(cx: &mut TestAppContext) {
+fn what_the_user_writes_is_in_the_copy(cx: &mut TestAppContext) {
     let test = Test::new("document-writes", cx);
     let open = test.open("fn a() {}\r\nfn b() {}", cx);
     test.assert_same(&open, cx);
@@ -286,7 +286,7 @@ async fn what_the_user_writes_is_in_the_copy(cx: &mut TestAppContext) {
 /// A dead key composes: the letter is in the editor before it is written, and the kit tells of the
 /// end as if the whole text was another.
 #[gpui_kit::test]
-async fn a_composed_letter_comes_once_it_is_written(cx: &mut TestAppContext) {
+fn a_composed_letter_comes_once_it_is_written(cx: &mut TestAppContext) {
     let test = Test::new("document-composed", cx);
     let open = test.open("ab", cx);
     let compose = |text: &str, cx: &mut TestAppContext| {
@@ -312,11 +312,11 @@ async fn a_composed_letter_comes_once_it_is_written(cx: &mut TestAppContext) {
 
 /// Far faster than the proxy takes them: nothing waits and nothing is lost.
 #[gpui_kit::test]
-async fn a_fast_typist_loses_nothing(cx: &mut TestAppContext) {
+fn a_fast_typist_loses_nothing(cx: &mut TestAppContext) {
     let test = Test::plain("document-fast", cx);
-    let text = "value = 1\n".repeat(5_000);
-    let open = test.open(&text, cx);
-    let middle = text.len() / 2;
+    let content = "value = 1\n".repeat(5_000);
+    let open = test.open(&content, cx);
+    let middle = content.len() / 2;
     test.caret(&open, middle, cx);
     test.edit(&open, cx, |editor, window, cx| {
         for letter in "typed".chars().cycle().take(1_000) {
@@ -330,7 +330,7 @@ async fn a_fast_typist_loses_nothing(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn after_the_proxy_has_ended_the_copy_is_made_again(cx: &mut TestAppContext) {
+fn after_the_proxy_has_ended_the_copy_is_made_again(cx: &mut TestAppContext) {
     let test = Test::new("document-ended", cx);
     let open = test.open("one", cx);
     test.write(&open, "1 ", cx);
@@ -353,7 +353,7 @@ async fn after_the_proxy_has_ended_the_copy_is_made_again(cx: &mut TestAppContex
 
 /// The way of the data only, without the kit's own checks: what is not open has no text.
 #[gpui_kit::test]
-async fn a_dropped_document_is_closed(cx: &mut TestAppContext) {
+fn a_dropped_document_is_closed(cx: &mut TestAppContext) {
     let test = Test::new("document-closed", cx);
     let open = test.open("one", cx);
     assert_eq!(test.copy().revision, 1);

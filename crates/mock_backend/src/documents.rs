@@ -246,7 +246,7 @@ impl Documents {
     /// The texts that are open go before those of the disk.
     pub fn patch(&self, cwd: &Path, path: Option<&str>) -> Patch {
         let state = self.state();
-        let mut patch = Patch::default();
+        let mut all = Patch::default();
         let tracked = state.git.iter().filter(|it| it.key.0 == cwd);
         for file in tracked.filter(|it| path.is_none_or(|path| path == it.key.1)) {
             let now = state.now(&file.key).map(|on_disk| {
@@ -257,13 +257,13 @@ impl Documents {
             if text.is_empty() {
                 continue;
             }
-            patch.text.push_str(&text);
-            patch.files.push(PatchFile {
+            all.text.push_str(&text);
+            all.files.push(PatchFile {
                 name: file.key.1.clone(),
                 path: file.key.1.clone(),
             });
         }
-        patch
+        all
     }
 
     /// Nothing for a file that was not committed, it is all new.

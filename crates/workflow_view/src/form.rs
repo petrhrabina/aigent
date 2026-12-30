@@ -123,7 +123,7 @@ fn text_of(value: Option<&Value>) -> String {
 }
 
 fn json_of(value: Option<&Value>) -> String {
-    value.map(|it| format!("{it:#}")).unwrap_or_default()
+    value.map_or_default(|it| format!("{it:#}"))
 }
 
 fn list<'a>(schema: &'a Value, field: &str) -> &'a [Value] {
@@ -315,6 +315,56 @@ fn written(event: &InputEvent, cx: &mut Context<SchemaForm>) {
     }
 }
 
+/// The fields of an object. What must be there comes first, the rest keeps its order, and at the end is
+/// what the schema does not know.
+fn fields_of(
+    schema: &Value,
+    given: Option<&Value>,
+    mut make: impl FnMut(&Value, Option<&Value>) -> Node,
+) -> Vec<Field> {
+    let required = list(schema, "required");
+    let given = given.and_then(Value::as_object);
+    let known = schema["properties"].as_object();
+    let fields = known.into_iter().flatten().map(|(name, schema)| {
+        let given = given.and_then(|it| it.get(name));
+        Field {
+            name: name.clone(),
+            is_required: required.iter().any(|it| it == name),
+            node: make(schema, given),
+        }
+    });
+    let mut fields: Vec<_> = fields.collect();
+    fields.sort_by_key(|it| !it.is_required);
+    let is_known = |name: &str| known.is_some_and(|it| it.contains_key(name));
+    let unknown = given.into_iter().flatten();
+    let unknown = unknown.filter(|(name, _)| !is_known(name));
+    fields.extend(unknown.map(|(name, value)| Field {
+        name: name.clone(),
+        is_required: false,
+        node: make(&Value::Null, Some(value)),
+    }));
+    fields
+}
+
+/// The field of a number with the limits of its schema.
+fn limited(schema: &Value, mut input: InputState) -> InputState {
+    let limit = |name: &str| schema[name].as_f64();
+    let (least, most) = (limit("minimum"), limit("maximum"));
+    let step = if schema["type"] == "integer" {
+        1.0
+    } else {
+        0.1
+    };
+    input = input.step(step);
+    if let Some(least) = least {
+        input = input.min(least);
+    }
+    match most {
+        Some(most) => input.max(most),
+        None => input,
+    }
+}
+
 impl Node {
     fn new(
         root: &Value,
@@ -335,32 +385,7 @@ impl Node {
             Self::new(root, schema, given, depth + 1, window, cx)
         };
         let kind = match shape {
-            Shape::Fields => {
-                let required = list(schema, "required");
-                let given = given.and_then(Value::as_object);
-                let known = schema["properties"].as_object();
-                let fields = known.into_iter().flatten().map(|(name, schema)| {
-                    let given = given.and_then(|it| it.get(name));
-                    Field {
-                        name: name.clone(),
-                        is_required: required.iter().any(|it| it == name),
-                        node: make(schema, given),
-                    }
-                });
-                let mut fields: Vec<_> = fields.collect();
-                // What must be there comes first, the rest keeps its order.
-                fields.sort_by_key(|it| !it.is_required);
-                let is_known =
-                    |name: &str| known.is_some_and(|it| it.contains_key(name));
-                let unknown = given.into_iter().flatten();
-                let unknown = unknown.filter(|(name, _)| !is_known(name));
-                fields.extend(unknown.map(|(name, value)| Field {
-                    name: name.clone(),
-                    is_required: false,
-                    node: make(&Value::Null, Some(value)),
-                }));
-                Kind::Fields(fields)
-            }
+            Shape::Fields => Kind::Fields(fields_of(schema, given, make)),
             Shape::List => {
                 let items = given.and_then(Value::as_array).into_iter().flatten();
                 let items = items.map(|it| make(&schema["items"], Some(it)));
@@ -402,23 +427,7 @@ impl Node {
                 }
             }
             Shape::Number => {
-                let limit = |name: &str| schema[name].as_f64();
-                let (least, most) = (limit("minimum"), limit("maximum"));
-                let step = if schema["type"] == "integer" {
-                    1.0
-                } else {
-                    0.1
-                };
-                let with = |mut input: InputState| {
-                    input = input.step(step);
-                    if let Some(least) = least {
-                        input = input.min(least);
-                    }
-                    match most {
-                        Some(most) => input.max(most),
-                        None => input,
-                    }
-                };
+                let with = |input| limited(schema, input);
                 Kind::Number(input_with(text_of(given), with, window, cx))
             }
             Shape::Choice => Kind::Choice {
@@ -677,13 +686,11 @@ impl SchemaForm {
             (Kind::Choice { chosen, .. }, Act::Choose(value)) => *chosen = value,
             (Kind::YesNo(is_on), Act::Flip(on)) => *is_on = Some(on),
             (Kind::Several { options, chosen }, Act::Toggle(value)) => {
-                match chosen.iter().position(|it| *it == value) {
-                    Some(index) => drop(chosen.remove(index)),
-                    None => {
-                        chosen.push(value);
-                        chosen
-                            .sort_by_key(|it| options.iter().position(|o| o == it));
-                    }
+                if let Some(index) = chosen.iter().position(|it| *it == value) {
+                    chosen.remove(index);
+                } else {
+                    chosen.push(value);
+                    chosen.sort_by_key(|it| options.iter().position(|o| o == it));
                 }
             }
             (Kind::List(items), Act::Add) => {
@@ -717,7 +724,6 @@ impl SchemaForm {
     }
 
     fn on(
-        &self,
         at: &[usize],
         act: Act,
         cx: &Context<Self>,
@@ -827,11 +833,11 @@ impl SchemaForm {
                     .into_any_element(),
             ),
             Kind::Choice { options, chosen } => {
-                self.choice(id, options, chosen.as_ref(), is_required, at, cx)
+                Self::choice(id, options, chosen.as_ref(), is_required, at, cx)
             }
             Kind::YesNo(is_on) => {
                 let is_on = is_on.unwrap_or(node.schema["default"] == true);
-                let flip = self.on(at, Act::Flip(!is_on), cx);
+                let flip = Self::on(at, Act::Flip(!is_on), cx);
                 Switch::new(id)
                     .small()
                     .checked(is_on)
@@ -842,7 +848,7 @@ impl SchemaForm {
             Kind::Several { options, chosen } => {
                 let boxes = options.iter().map(|option| {
                     let name = text_of(Some(option));
-                    let toggle = self.on(at, Act::Toggle(option.clone()), cx);
+                    let toggle = Self::on(at, Act::Toggle(option.clone()), cx);
                     let is_chosen = chosen.contains(option);
                     Checkbox::new(self.id(place, &format!("/{name}")))
                         .small()
@@ -897,7 +903,6 @@ impl SchemaForm {
     }
 
     fn choice(
-        &self,
         id: SharedString,
         options: &[Value],
         chosen: Option<&Value>,
@@ -913,7 +918,7 @@ impl SchemaForm {
         let none = (!is_required).then_some(None);
         let options = none.into_iter().chain(options.iter().map(Some));
         let choices = options.map(|option| {
-            let act = self.on(at, Act::Choose(option.cloned()), cx);
+            let act = Self::on(at, Act::Choose(option.cloned()), cx);
             Choice::new(name(option), option == chosen, act)
         });
         let tooltip = "Choose another value";
@@ -930,7 +935,7 @@ impl SchemaForm {
     ) -> impl IntoElement + use<> {
         let name = |option: &Value| name_of_option(&self.root, option);
         let choices = options.iter().enumerate().map(|(index, option)| {
-            let act = self.on(at, Act::Variant(index), cx);
+            let act = Self::on(at, Act::Variant(index), cx);
             Choice::new(name(option), index == chosen, act)
         });
         let tooltip = "Choose what kind of value it is";
@@ -958,7 +963,7 @@ impl SchemaForm {
         place: &str,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let remove = self.on(at, Act::Remove(index), cx);
+        let remove = Self::on(at, Act::Remove(index), cx);
         let inner = join(place, child);
         let at = [at, &[index]].concat();
         let row = FieldRow::new().child(self.control(node, true, &at, &inner, cx));
@@ -999,7 +1004,7 @@ impl SchemaForm {
         place: &str,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let add = self.on(at, Act::Add, cx);
+        let add = Self::on(at, Act::Add, cx);
         v_flex()
             .w_full()
             .items_start()
@@ -1032,32 +1037,28 @@ impl Render for SchemaForm {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let node = &self.node;
-        match &node.kind {
-            // The problems of the whole are above its fields.
-            Kind::Fields(fields) => {
-                let problem = self.problem_at("", &node.names(cx));
-                v_flex()
-                    .w_full()
-                    .gap_2()
-                    .children(problem.map(|problem| {
-                        div()
-                            .id(self.id("", "!"))
-                            .test_support()
-                            .text_sm()
-                            .text_color(cx.theme().danger)
-                            .child(problem)
-                    }))
-                    .child(self.fields(fields, &[], "", cx))
-                    .into_any_element()
-            }
-            _ => {
-                let row =
-                    FieldRow::new().child(self.control(node, true, &[], "", cx));
-                v_form()
-                    .small()
-                    .child(self.told(row, node, "", cx))
-                    .into_any_element()
-            }
+        // The problems of the whole are above its fields.
+        if let Kind::Fields(fields) = &node.kind {
+            let problem = self.problem_at("", &node.names(cx));
+            v_flex()
+                .w_full()
+                .gap_2()
+                .children(problem.map(|problem| {
+                    div()
+                        .id(self.id("", "!"))
+                        .test_support()
+                        .text_sm()
+                        .text_color(cx.theme().danger)
+                        .child(problem)
+                }))
+                .child(self.fields(fields, &[], "", cx))
+                .into_any_element()
+        } else {
+            let row = FieldRow::new().child(self.control(node, true, &[], "", cx));
+            v_form()
+                .small()
+                .child(self.told(row, node, "", cx))
+                .into_any_element()
         }
     }
 }

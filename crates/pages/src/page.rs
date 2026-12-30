@@ -22,10 +22,18 @@ const FAILED: &str = "⚠";
 /// What answers the queries of a template, for one owner. The queries of `store` are one.
 pub trait Answers {
     /// At most `limit` rows. The error is for whoever wrote the query.
+    ///
+    /// # Errors
+    ///
+    /// What is wrong with the query, in words for whoever wrote it.
     fn rows(&mut self, sql: &str, limit: usize) -> Result<Rows, String>;
 
     /// Whether the query gives something to show: a row, and when `is_value`, its first column has to
     /// be something.
+    ///
+    /// # Errors
+    ///
+    /// What is wrong with the query, in words for whoever wrote it.
     fn has_rows(&mut self, sql: &str, is_value: bool) -> Result<bool, String>;
 
     /// The views that were read so far.

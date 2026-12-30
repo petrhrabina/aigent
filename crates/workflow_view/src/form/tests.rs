@@ -91,13 +91,13 @@ impl Test {
     }
 }
 
-fn object(properties: Value) -> Value {
+fn object(properties: &Value) -> Value {
     json!({ "type": "object", "properties": properties })
 }
 
 /// One field of each kind, with a value.
 fn all_kinds() -> (Value, Value) {
-    let schema = object(json!({
+    let schema = object(&json!({
         "text": { "type": "string" },
         "long": { "type": "string", "contentMediaType": "text/markdown" },
         "whole": { "type": "integer", "minimum": 1, "maximum": 10 },
@@ -106,7 +106,7 @@ fn all_kinds() -> (Value, Value) {
         "flag": { "type": "boolean", "default": true },
         "tools": { "type": "array", "items": { "enum": ["x", "y"] }, "uniqueItems": true },
         "texts": { "type": "array", "items": { "type": "string" } },
-        "pages": { "type": "array", "items": object(json!({ "page": { "$ref": "#/$defs/t" } })) },
+        "pages": { "type": "array", "items": object(&json!({ "page": { "$ref": "#/$defs/t" } })) },
         "headers": { "type": "object", "additionalProperties": { "anyOf": [
             { "type": "string" },
             { "type": "object", "properties": { "variable": { "type": "string" } },

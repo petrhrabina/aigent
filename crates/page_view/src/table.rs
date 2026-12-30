@@ -21,6 +21,11 @@ const MEASURED_ROWS: usize = 100;
 /// About the width of a letter in the font of a table.
 const LETTER: f32 = 7.5;
 
+/// A count of rows or letters, for drawing. Those over the limit are cut off anyway.
+fn small(count: usize) -> f32 {
+    f32::from(u16::try_from(count).unwrap_or(u16::MAX))
+}
+
 pub(crate) struct TableView(Entity<TableState<Delegate>>);
 
 struct Delegate {
@@ -68,7 +73,7 @@ impl TableView {
         }
         let row = Size::Small.table_row_height();
         // With the header and the border.
-        let height = row * (rows.rows.len().min(SEEN_ROWS) + 1) as f32 + px(2.);
+        let height = row * small(rows.rows.len().min(SEEN_ROWS) + 1) + px(2.);
         v_flex()
             .w_full()
             .gap_1()
@@ -107,7 +112,7 @@ fn column(rows: &Rows, at: usize) -> Column {
         .chain([name.chars().count()])
         .max()
         .unwrap_or_default();
-    let width = (letters as f32 * LETTER + 24.).clamp(56., 420.);
+    let width = (small(letters) * LETTER + 24.).clamp(56., 420.);
     // Two columns can have one name.
     let column = Column::new(at.to_string(), name.clone())
         .width(px(width))

@@ -229,8 +229,8 @@ fn open_local(
     cx: &mut TestAppContext,
 ) -> Test<LocalBackend> {
     let folders = folders();
-    let text = || json!({ "type": "string" });
-    let texts = || json!({ "type": "array", "items": text() });
+    let content = || json!({ "type": "string" });
+    let texts = || json!({ "type": "array", "items": content() });
     for (name, properties, required) in [
         (
             "issue_ref",
@@ -239,12 +239,12 @@ fn open_local(
         ),
         (
             "issue",
-            json!({ "title": text(), "text": text(), "labels": texts() }),
+            json!({ "title": content(), "text": content(), "labels": texts() }),
             json!(["title", "text"]),
         ),
         (
             "findings",
-            json!({ "title": text(), "findings": texts() }),
+            json!({ "title": content(), "findings": texts() }),
             json!(["title", "findings"]),
         ),
     ] {

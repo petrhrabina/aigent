@@ -67,7 +67,7 @@ impl World {
     fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
         let root = folder.path().canonicalize().unwrap();
-        paths::Directory::set_home(root.join("home")).unwrap();
+        paths::Directory::set_home(&root.join("home")).unwrap();
         fs::create_dir(root.join("app")).unwrap();
         Self {
             root,
@@ -283,8 +283,8 @@ fn a_change_of_a_file_is_seen_without_a_restart() {
 
     // A column that the schema did not have.
     let query = "select name as [Name], stock from price";
-    let text = format!("<Table query=\"{query}\"/>");
-    world.write("pages/stock.mdx", &text);
+    let content = format!("<Table query=\"{query}\"/>");
+    world.write("pages/stock.mdx", &content);
     test.wait_for_titles(&test.scope(), &["Broken", "Goods", "stock"]);
     let has_problem = |page: &PageContent| {
         page.blocks

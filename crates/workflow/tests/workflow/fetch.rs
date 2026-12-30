@@ -93,7 +93,7 @@ fn world() -> World {
     ])
 }
 
-fn fetch(settings: Value, output: &str) -> Value {
+fn fetch(settings: &Value, output: &str) -> Value {
     json!({ "id": "fetch", "brick": "fetch", "output": output, "settings": settings })
 }
 
@@ -114,7 +114,7 @@ fn chosen_parts_of_the_answer_are_the_output() {
     let engine = world.open();
     let server = Server::with(TICKET);
     let mut step = fetch(
-        json!({ "url": format!("{}/tickets/{{{{id}}}}?q={{{{ id }}}}", server.url),
+        &json!({ "url": format!("{}/tickets/{{{{id}}}}?q={{{{ id }}}}", server.url),
             "method": "POST", "headers": { "X-Kind": "test" },
             "body": { "id": "{{id}}", "text": "of {{id}}" }, "pick": picks() }),
         "ticket",
@@ -193,7 +193,7 @@ fn an_answer_that_is_of_no_use_says_why() {
     ] {
         let mut settings = settings;
         settings["url"] = json!(format!("{}{path}", server.url));
-        let row = world.run(&engine, json!([fetch(settings, output)]));
+        let row = world.run(&engine, &json!([fetch(&settings, output)]));
         assert_eq!(row.state, State::Failed, "{path}");
         let error = row.steps[0].error.as_deref().unwrap();
         assert!(error.contains(reason), "{path}: {error}");
@@ -203,7 +203,7 @@ fn an_answer_that_is_of_no_use_says_why() {
     let nobody = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", nobody.local_addr().unwrap());
     drop(nobody);
-    let row = world.run(&engine, json!([fetch(json!({ "url": url }), "any")]));
+    let row = world.run(&engine, &json!([fetch(&json!({ "url": url }), "any")]));
     let error = row.steps[0].error.as_deref().unwrap();
     assert!(error.contains("The request has failed"), "{error}");
 }
@@ -236,8 +236,8 @@ fn a_secret_goes_to_its_server_and_to_no_file() {
     });
     let headers =
         json!({ "Authorization": { "variable": "TOKEN", "prefix": "Bearer " } });
-    let step = |url: &str| fetch(json!({ "url": url, "headers": headers }), "any");
-    let row = world.run(&engine, json!([step(&server.url)]));
+    let step = |url: &str| fetch(&json!({ "url": url, "headers": headers }), "any");
+    let row = world.run(&engine, &json!([step(&server.url)]));
     assert_eq!(states(&row), [State::Done], "{row:?}");
     let sent = server.requests().remove(0);
     assert!(sent.contains(&format!("Bearer {SECRET}")), "{sent}");
@@ -254,19 +254,19 @@ fn a_secret_goes_to_its_server_and_to_no_file() {
     let other = Server::with("{}");
     let location = format!("location: {}/\r\n", other.url);
     let server = Server::start(move |_| (302, location.clone(), String::new()));
-    let row = world.run(&engine, json!([step(&server.url)]));
+    let row = world.run(&engine, &json!([step(&server.url)]));
     assert_eq!(row.state, State::Failed);
     assert_eq!(other.requests(), [] as [std::string::String; 0]);
     // Without a secret there is nothing to keep.
-    let plain = fetch(json!({ "url": server.url }), "any");
-    assert_eq!(world.run(&engine, json!([plain])).state, State::Done);
+    let plain = fetch(&json!({ "url": server.url }), "any");
+    assert_eq!(world.run(&engine, &json!([plain])).state, State::Done);
 
-    let row = world.run(&engine, json!([step("http://example.com/")]));
+    let row = world.run(&engine, &json!([step("http://example.com/")]));
     let error = row.steps[0].error.as_deref().unwrap();
     assert!(error.contains("only by https"), "{error}");
     let missing = json!({ "X": { "variable": "NOT_THERE" } });
-    let missing = fetch(json!({ "url": server.url, "headers": missing }), "any");
-    let row = world.run(&engine, json!([missing]));
+    let missing = fetch(&json!({ "url": server.url, "headers": missing }), "any");
+    let row = world.run(&engine, &json!([missing]));
     let error = row.steps[0].error.as_deref().unwrap();
     assert_eq!(error, "The variable NOT_THERE for the header X is not set");
 }
@@ -277,7 +277,7 @@ fn a_step_is_tried_before_it_is_right() {
     let engine = world.open();
     let server = Server::with(TICKET);
     let trial = |settings: Value| {
-        let step = fetch(settings, "ticket");
+        let step = fetch(&settings, "ticket");
         engine.try_step(&step, &world.owner, &world.cwd(), None)
     };
     // At first only the address is known.

@@ -178,6 +178,10 @@ impl MockBackend {
 
     /// Gives a thread any items and a state, and says that it has changed. So a test can stream an
     /// answer in its own steps.
+    ///
+    /// # Errors
+    ///
+    /// [`domain::ErrorKind::NotFound`] when there is no such thread.
     pub fn give_items(
         &self,
         thread: &ThreadId,
@@ -192,6 +196,10 @@ impl MockBackend {
     }
 
     /// Writes the template of a page as another program does, such as `prices.mdx`. `None` removes it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is no such workspace or project.
     pub fn write_template(
         &self,
         scope: &PageScope,
@@ -199,12 +207,18 @@ impl MockBackend {
         source: Option<&str>,
     ) -> Result<()> {
         let events = self.pages.write_template(scope, id, source)?;
-        events.iter().for_each(|event| self.send(event));
+        for event in &events {
+            self.send(event);
+        }
         Ok(())
     }
 
     /// Puts records of one kind there in place of those before. A template reads them by `select <columns>
     /// from <kind>`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is no such workspace or project.
     pub fn write_records(
         &self,
         scope: &PageScope,
@@ -212,7 +226,9 @@ impl MockBackend {
         rows: Rows,
     ) -> Result<()> {
         let events = self.pages.write_rows(scope, kind, rows)?;
-        events.iter().for_each(|event| self.send(event));
+        for event in &events {
+            self.send(event);
+        }
         Ok(())
     }
 
@@ -539,7 +555,7 @@ impl MockBackend {
         stopped_after: Option<Duration>,
         archived: bool,
     ) {
-        let started = self.now() - age;
+        let started = self.now().saturating_sub(age);
         let mut data = self.data();
         let workspace = data
             .project(project)

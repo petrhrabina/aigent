@@ -47,6 +47,11 @@ pub struct Server {
 }
 
 impl Server {
+    /// Starts a server that gives the archive, in the way of `answer`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the computer has no port for it.
     #[must_use]
     pub fn new(answer: Answer) -> Self {
         let archive = archive();

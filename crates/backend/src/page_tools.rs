@@ -91,7 +91,7 @@ pub(crate) fn tools(
 fn answering<Input: 'static, Whose>(
     pages: &Arc<Pages>,
     reader: &Whose,
-    answer: fn(&Pages, &Reader, Input) -> Result<String>,
+    answer: fn(&Pages, &Reader, &Input) -> Result<String>,
 ) -> impl Fn(Input) -> std::result::Result<String, String> + use<Input, Whose>
 where
     Whose: Fn() -> Result<Reader> + Clone + Send + Sync + 'static,
@@ -100,7 +100,7 @@ where
     move |input| {
         let pages = pages.upgrade().ok_or("Aigent is closing")?;
         let reader = reader().map_err(|error| in_words(&error))?;
-        answer(&pages, &reader, input).map_err(|error| in_words(&error))
+        answer(&pages, &reader, &input).map_err(|error| in_words(&error))
     }
 }
 
@@ -109,7 +109,7 @@ fn in_words(error: &BackendError) -> String {
     let mut text = error.to_string();
     let mut source = error.source();
     while let Some(cause) = source {
-        text += &format!(": {cause}");
+        text = format!("{text}: {cause}");
         source = cause.source();
     }
     text
@@ -125,7 +125,7 @@ impl Reader {
     }
 }
 
-fn list(pages: &Pages, reader: &Reader, _: ListInput) -> Result<String> {
+fn list(pages: &Pages, reader: &Reader, _: &ListInput) -> Result<String> {
     let mut written = Vec::new();
     for (scope, prefix) in reader.scopes() {
         let title = match &scope {
@@ -152,7 +152,7 @@ fn list(pages: &Pages, reader: &Reader, _: ListInput) -> Result<String> {
     Ok(written.join("\n").trim_end().to_string())
 }
 
-fn read(pages: &Pages, reader: &Reader, input: ReadInput) -> Result<String> {
+fn read(pages: &Pages, reader: &Reader, input: &ReadInput) -> Result<String> {
     let name = input.page.trim();
     let of_project = reader.project.clone().zip(name.strip_prefix(OF_PROJECT));
     let (scope, id) = match of_project {
@@ -176,7 +176,7 @@ fn read(pages: &Pages, reader: &Reader, input: ReadInput) -> Result<String> {
     Ok(part_of(&text, input.from_line.unwrap_or(1).max(1)))
 }
 
-fn search(pages: &Pages, reader: &Reader, input: SearchInput) -> Result<String> {
+fn search(pages: &Pages, reader: &Reader, input: &SearchInput) -> Result<String> {
     let query = input.query.to_lowercase();
     let words: Vec<_> = query.split_whitespace().collect();
     if words.is_empty() {
@@ -255,12 +255,12 @@ fn part_of(text: &str, from: usize) -> String {
         return format!("_The text has only {} lines._", lines.len());
     }
     if next <= lines.len() {
-        part.push_str(&format!(
-            "\n_This is not all: lines {from} to {} of {}. Go on with from_line {next}, or read one \
+        part = format!(
+            "{part}\n_This is not all: lines {from} to {} of {}. Go on with from_line {next}, or read one \
              section._",
             next - 1,
             lines.len()
-        ));
+        );
     }
     part.trim_end().to_string()
 }
@@ -345,7 +345,8 @@ mod tests {
 
     #[test]
     fn a_long_text_comes_by_parts_that_give_all_of_it() {
-        let text: String = (1..=5000).map(|it| format!("line {it}\n")).collect();
+        let lines = (1..=5000).map(|it| format!("line {it}\n"));
+        let text = lines.collect::<Vec<_>>().concat();
         let (mut from, mut all) = (1, Vec::new());
         loop {
             let part = part_of(&text, from);

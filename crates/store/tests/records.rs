@@ -27,7 +27,7 @@ const ALL: &str = "select key, name, price, active from price_list
 #[test]
 fn schemas_are_in_the_home_folder() {
     let folder = tempfile::tempdir().unwrap();
-    Directory::set_home(folder.path().to_path_buf()).unwrap();
+    Directory::set_home(folder.path()).unwrap();
     let store = Store::open(&Directory::database_path().unwrap()).unwrap();
     let loaded = store.load_schemas(&Directory::schema_directory().unwrap());
     assert_eq!(loaded.unwrap().items, [] as [store::Kind; 0]);

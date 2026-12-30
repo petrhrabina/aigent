@@ -92,14 +92,13 @@ fn strip_filter_references(svg: &str) -> std::borrow::Cow<'_, str> {
     while let Some(start) = rest.find(NEEDLE) {
         out.push_str(&rest[..start]);
         let after = &rest[start + NEEDLE.len()..];
-        match after.find('"') {
-            Some(end) => rest = &after[end + 1..],
-            None => {
-                // Unterminated attribute: keep the remainder untouched and
-                // let the SVG parser report the malformed document.
-                out.push_str(&rest[start..]);
-                rest = "";
-            }
+        if let Some(end) = after.find('"') {
+            rest = &after[end + 1..];
+        } else {
+            // Unterminated attribute: keep the remainder untouched and
+            // let the SVG parser report the malformed document.
+            out.push_str(&rest[start..]);
+            rest = "";
         }
     }
     out.push_str(rest);

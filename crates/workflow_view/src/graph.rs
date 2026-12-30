@@ -57,7 +57,7 @@ fn layout(workflow: &Workflow) -> Vec<(f32, f32)> {
         let wanted: Vec<f32> = members
             .iter()
             .map(|&ix| {
-                let count = needs[ix].len().max(1) as f32;
+                let count = number(needs[ix].len().max(1));
                 needs[ix].iter().map(|&needed| tops[needed]).sum::<f32>() / count
             })
             .collect();
@@ -68,7 +68,7 @@ fn layout(workflow: &Workflow) -> Vec<(f32, f32)> {
         }
         // The shift downwards is evened out, so that the column lies around the wanted height.
         let shift = (placed.iter().sum::<f32>() - wanted.iter().sum::<f32>())
-            / members.len().max(1) as f32;
+            / number(members.len().max(1));
         for (&ix, top) in members.iter().zip(placed) {
             tops[ix] = top - shift;
         }
@@ -78,8 +78,16 @@ fn layout(workflow: &Workflow) -> Vec<(f32, f32)> {
     columns
         .into_iter()
         .zip(tops)
-        .map(|(column, top)| (column as f32 * (NODE_WIDTH + GAP_X), top - highest))
+        .map(|(column, top)| (number(column) * (NODE_WIDTH + GAP_X), top - highest))
         .collect()
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a workflow has some tens of steps"
+)]
+fn number(steps: usize) -> f32 {
+    steps as f32
 }
 
 /// A bent line with rounded corners, it turns right before its target.
@@ -150,7 +158,7 @@ pub(crate) fn graph(
 
     let lines = canvas(
         |_, _, _| {},
-        move |bounds, _, window, _| {
+        move |bounds, (), window, _| {
             let at = |x: f32, y: f32| {
                 bounds.origin + point(px(x), px(y + NODE_HEIGHT / 2.))
             };
@@ -312,7 +320,7 @@ mod tests {
         let places = layout(&workflow);
         for (ix, (x, y)) in places.iter().enumerate() {
             for (other, (other_x, other_y)) in places.iter().enumerate() {
-                if ix != other && x == other_x {
+                if ix != other && (x - other_x).abs() < 0.1 {
                     assert!((y - other_y).abs() >= NODE_HEIGHT + GAP_Y - 0.1);
                 }
                 let step = &workflow.steps[ix];

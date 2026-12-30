@@ -100,14 +100,13 @@ fn texts_of(tool: &str, result: &Value, is_new: bool) -> Option<(String, String)
     // not what has really happened.
     let hunks = result["structuredPatch"].as_array().into_iter().flatten();
     let grown = hunks.map(|hunk| {
-        let lines = |name: &str| hunk[name].as_i64().unwrap_or_default();
-        lines("newLines") - lines("oldLines")
+        let lines = |name: &str| hunk[name].as_u64().unwrap_or_default();
+        [lines("oldLines"), lines("newLines")]
     });
     let grown: Vec<_> = grown.collect();
-    let lines = |text: &str| text.lines().count() as i64;
-    if !grown.is_empty()
-        && grown.iter().sum::<i64>() != lines(&after) - lines(&before)
-    {
+    let lines = |text: &str| text.lines().count() as u64;
+    let [old, new] = [0, 1].map(|side| grown.iter().map(|it| it[side]).sum::<u64>());
+    if !grown.is_empty() && new + lines(&before) != old + lines(&after) {
         tracing::debug!(tool, "an edit is not what its patch says");
         return None;
     }
@@ -257,13 +256,13 @@ pub(crate) fn patch(cwd: &Path, path: &str, edit: &FileEdit) -> Result<Patch> {
     } else {
         u32::MAX / 2
     };
-    let mut patch = patch_of(path, &texts.before, &texts.after, context)
+    let mut shown = patch_of(path, &texts.before, &texts.after, context)
         .map_err(|error| BackendError::failed("The edit cannot be shown", error))?;
     // One outside of the folder has a path from the root of the disk.
     if Path::new(path).is_absolute() || !cwd.join(path).is_file() {
-        patch.files.clear();
+        shown.files.clear();
     }
-    Ok(patch)
+    Ok(shown)
 }
 
 /// What a tool would change, for the question whether it may. `None` when it is no edit, or one that cannot
@@ -295,7 +294,7 @@ pub(crate) fn proposed(tool: &str, input: &Value, cwd: &Path) -> Option<Patch> {
     }
     let shown = path.strip_prefix(cwd).unwrap_or(&path).to_string_lossy();
     match patch_of(&shown, &before, &after, FEW) {
-        Ok(patch) if patch.text.lines().count() <= LONGEST_ASKED => Some(patch),
+        Ok(asked) if asked.text.lines().count() <= LONGEST_ASKED => Some(asked),
         Ok(_) => None,
         Err(error) => {
             tracing::warn!(%error, "an edit that Claude asks about has no patch");
@@ -322,8 +321,7 @@ fn patch_of(
 ) -> std::result::Result<Patch, git2::Error> {
     // The names in a patch never begin at the root.
     let name = path.trim_start_matches('/');
-    let mut patch = compared(name, before, after, context)?;
-    let text = patch.to_buf()?;
+    let text = compared(name, before, after, context)?.to_buf()?;
     Ok(Patch {
         text: String::from_utf8_lossy(&text).into_owned(),
         files: vec![PatchFile {
@@ -373,8 +371,8 @@ mod tests {
         (&texts.before, &texts.after)
     }
 
-    fn counts(added: usize, removed: usize) -> Option<LineCounts> {
-        Some(LineCounts { added, removed })
+    fn counts(added: usize, removed: usize) -> LineCounts {
+        LineCounts { added, removed }
     }
 
     #[test]
@@ -392,13 +390,13 @@ mod tests {
         let edit = done("Edit", "/a.txt", Some(&result)).unwrap();
         let after = "one\n\ttwo\n\t\t3\nfour & $y\n\tnew\nfive\n";
         assert_eq!(texts(&edit).1, after);
-        assert_eq!((edit.is_new, edit.lines), (false, counts(3, 2)));
+        assert_eq!((edit.is_new, edit.lines), (false, Some(counts(3, 2))));
 
         // It was not told whole.
         let mut large = result.clone();
         large["originalFile"] = Value::Null;
         let edit = done("Edit", "/a.txt", Some(&large)).unwrap();
-        assert_eq!((edit.texts, edit.lines), (None, counts(3, 2)));
+        assert_eq!((edit.texts, edit.lines), (None, Some(counts(3, 2))));
         // What its patch says is something else.
         let mut other = result;
         other["structuredPatch"] = hunk(1, 5, &["-a", "+b"]);
@@ -415,10 +413,10 @@ mod tests {
             done("Write", "/a.txt", Some(&result))
         };
         let new = write("create", Value::Null).unwrap();
-        assert_eq!((new.is_new, new.lines), (true, counts(2, 0)));
+        assert_eq!((new.is_new, new.lines), (true, Some(counts(2, 0))));
         assert_eq!(texts(&new), ("", "1\n2\n"));
         let changed = write("update", json!("1\n")).unwrap();
-        assert_eq!((changed.is_new, changed.lines), (false, counts(1, 0)));
+        assert_eq!((changed.is_new, changed.lines), (false, Some(counts(1, 0))));
         assert_eq!(write("update", json!("1\n2\n")), None);
         let large = write("update", Value::Null).unwrap();
         assert_eq!((large.lines, large.texts), (None, None));

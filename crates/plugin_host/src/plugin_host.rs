@@ -328,7 +328,7 @@ impl PluginCatalogRpcHandler {
     }
 
     /// Tells the server how the edit that it has asked for ended.
-    pub fn edit_applied(&self, number: u64, failure: Option<String>) {
+    pub fn edit_applied(&self, number: u64, failure: Option<&str>) {
         let waiting = self.edits.lock().waiting.remove(&number);
         let Some((server, id)) = waiting else {
             tracing::warn!("no server waits for the edit {number}");
@@ -341,6 +341,15 @@ impl PluginCatalogRpcHandler {
         server.answer_later(id, &answer);
     }
 
+    /// Handles what comes for the plugins until nobody can send more.
+    ///
+    /// # Panics
+    ///
+    /// Panics when it is called a second time.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each message, and all it does is to pass it on"
+    )]
     pub fn mainloop(&self, plugin: &mut PluginCatalog) {
         let plugin_rx = self
             .plugin_rx
@@ -419,13 +428,13 @@ impl PluginCatalogRpcHandler {
                     plugin.format_semantic_tokens(plugin_id, tokens, text, f);
                 }
                 PluginCatalogRpc::DidOpenTextDocument { document } => {
-                    plugin.handle_did_open_text_document(document);
+                    plugin.handle_did_open_text_document(&document);
                 }
                 PluginCatalogRpc::DidCloseTextDocument {
                     language_id,
                     document,
                 } => {
-                    plugin.handle_did_close_text_document(language_id, document);
+                    plugin.handle_did_close_text_document(&language_id, &document);
                 }
                 PluginCatalogRpc::DidSaveTextDocument {
                     language_id,
@@ -434,10 +443,10 @@ impl PluginCatalogRpcHandler {
                     text,
                 } => {
                     plugin.handle_did_save_text_document(
-                        language_id,
-                        path,
-                        text_document,
-                        text,
+                        &language_id,
+                        &path,
+                        &text_document,
+                        &text,
                     );
                 }
                 PluginCatalogRpc::DidChangeTextDocument(change) => {
@@ -669,7 +678,8 @@ impl PluginCatalogRpcHandler {
         let Some(uri) = file_uri(path) else {
             return;
         };
-        let document = VersionedTextDocumentIdentifier::new(uri, rev as i32);
+        let document =
+            VersionedTextDocumentIdentifier::new(uri, buffer::version(rev));
         let language_id = language_id_from_path(path).unwrap_or("").to_string();
         let change =
             DocumentChange::new(language_id, document, deltas, text, new_text);
@@ -760,7 +770,7 @@ impl PluginCatalogRpcHandler {
         let params = CallHierarchyIncomingCallsParams {
             item,
             work_done_progress_params: WorkDoneProgressParams::default(),
-            partial_result_params: Default::default(),
+            partial_result_params: PartialResultParams::default(),
         };
 
         let language_id =
@@ -956,8 +966,8 @@ impl PluginCatalogRpcHandler {
         let method = CodeLensRequest::METHOD;
         let params = CodeLensParams {
             text_document: TextDocumentIdentifier { uri },
-            work_done_progress_params: Default::default(),
-            partial_result_params: Default::default(),
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            partial_result_params: PartialResultParams::default(),
         };
 
         let language_id =
@@ -1296,7 +1306,7 @@ impl PluginCatalogRpcHandler {
             text_document: TextDocumentIdentifier { uri },
             positions,
             work_done_progress_params: WorkDoneProgressParams::default(),
-            partial_result_params: Default::default(),
+            partial_result_params: PartialResultParams::default(),
         };
         let language_id =
             Some(language_id_from_path(path).unwrap_or("").to_string());
@@ -1550,6 +1560,11 @@ impl PluginCatalogRpcHandler {
         }
     }
 
+    /// Hands over plugins that wait for what activates them.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the loop of the plugins has ended.
     pub fn unactivated_volts(&self, volts: Vec<VoltMetadata>) -> Result<()> {
         self.catalog_notification(PluginCatalogNotification::UnactivatedVolts(volts))
     }
@@ -1568,10 +1583,19 @@ impl PluginCatalogRpcHandler {
     }
 
     /// Ends the language servers and starts those that an open file needs.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the loop of the plugins has ended.
     pub fn restart_servers(&self) -> Result<()> {
         self.catalog_notification(PluginCatalogNotification::RestartServers)
     }
 
+    /// Gives the plugins their settings, by the names of the plugins.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the loop of the plugins has ended.
     pub fn update_plugin_configs(
         &self,
         configs: HashMap<String, HashMap<String, serde_json::Value>>,
@@ -1581,22 +1605,47 @@ impl PluginCatalogRpcHandler {
         ))
     }
 
+    /// Downloads the plugin and starts it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the loop of the plugins has ended.
     pub fn install_volt(&self, volt: VoltInfo) -> Result<()> {
         self.catalog_notification(PluginCatalogNotification::InstallVolt(volt))
     }
 
+    /// Ends the plugin and its servers.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the loop of the plugins has ended.
     pub fn stop_volt(&self, volt: VoltInfo) -> Result<()> {
         self.catalog_notification(PluginCatalogNotification::StopVolt(volt))
     }
 
+    /// Ends the plugin and deletes its folder.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the loop of the plugins has ended.
     pub fn remove_volt(&self, volt: VoltMetadata) -> Result<()> {
         self.catalog_notification(PluginCatalogNotification::RemoveVolt(volt))
     }
 
+    /// Ends the plugin and starts it again.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the loop of the plugins has ended.
     pub fn reload_volt(&self, volt: VoltMetadata) -> Result<()> {
         self.catalog_notification(PluginCatalogNotification::ReloadVolt(volt))
     }
 
+    /// Starts a plugin that was disabled.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the loop of the plugins has ended.
     pub fn enable_volt(&self, volt: VoltInfo) -> Result<()> {
         self.catalog_notification(PluginCatalogNotification::EnableVolt(volt))
     }
@@ -1605,6 +1654,11 @@ impl PluginCatalogRpcHandler {
         self.catalog_notification(PluginCatalogNotification::DapLoaded(dap_rpc))
     }
 
+    /// Starts a debugger.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the loop of the plugins has ended.
     pub fn dap_start(
         &self,
         config: RunDebugConfig,
@@ -1616,6 +1670,11 @@ impl PluginCatalogRpcHandler {
         })
     }
 
+    /// Tells the debugger which process runs in the terminal it has asked for.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the loop of the plugins has ended.
     pub fn dap_process_id(
         &self,
         dap_id: DapId,
@@ -1629,6 +1688,11 @@ impl PluginCatalogRpcHandler {
         })
     }
 
+    /// Lets the debugged thread go on.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the loop of the plugins has ended.
     pub fn dap_continue(&self, dap_id: DapId, thread_id: ThreadId) -> Result<()> {
         self.catalog_notification(PluginCatalogNotification::DapContinue {
             dap_id,
@@ -1636,6 +1700,11 @@ impl PluginCatalogRpcHandler {
         })
     }
 
+    /// Stops the debugged thread where it is.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the loop of the plugins has ended.
     pub fn dap_pause(&self, dap_id: DapId, thread_id: ThreadId) -> Result<()> {
         self.catalog_notification(PluginCatalogNotification::DapPause {
             dap_id,
@@ -1643,6 +1712,11 @@ impl PluginCatalogRpcHandler {
         })
     }
 
+    /// Goes to the next line of the function.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the loop of the plugins has ended.
     pub fn dap_step_over(&self, dap_id: DapId, thread_id: ThreadId) -> Result<()> {
         self.catalog_notification(PluginCatalogNotification::DapStepOver {
             dap_id,
@@ -1650,6 +1724,11 @@ impl PluginCatalogRpcHandler {
         })
     }
 
+    /// Goes into the call on the line.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the loop of the plugins has ended.
     pub fn dap_step_into(&self, dap_id: DapId, thread_id: ThreadId) -> Result<()> {
         self.catalog_notification(PluginCatalogNotification::DapStepInto {
             dap_id,
@@ -1657,6 +1736,11 @@ impl PluginCatalogRpcHandler {
         })
     }
 
+    /// Goes on to the end of the function.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the loop of the plugins has ended.
     pub fn dap_step_out(&self, dap_id: DapId, thread_id: ThreadId) -> Result<()> {
         self.catalog_notification(PluginCatalogNotification::DapStepOut {
             dap_id,
@@ -1664,16 +1748,31 @@ impl PluginCatalogRpcHandler {
         })
     }
 
+    /// Ends the debugged program.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the loop of the plugins has ended.
     pub fn dap_stop(&self, dap_id: DapId) -> Result<()> {
         self.catalog_notification(PluginCatalogNotification::DapStop { dap_id })
     }
 
+    /// Ends the debugger.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the loop of the plugins has ended.
     pub fn dap_disconnect(&self, dap_id: DapId) -> Result<()> {
         self.catalog_notification(PluginCatalogNotification::DapDisconnect {
             dap_id,
         })
     }
 
+    /// Starts the debugged program anew.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the loop of the plugins has ended.
     pub fn dap_restart(
         &self,
         dap_id: DapId,
@@ -1685,6 +1784,11 @@ impl PluginCatalogRpcHandler {
         })
     }
 
+    /// Gives the file these breakpoints in place of those before.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the loop of the plugins has ended.
     pub fn dap_set_breakpoints(
         &self,
         dap_id: DapId,
@@ -1752,33 +1856,29 @@ impl PluginCatalogRpcHandler {
 /// The URI of the file at `path` for a plugin or server, or `None`, which is logged, for a path
 /// that is not absolute: the proxy only has files with a full path, so that is a bug of Lapce.
 fn file_uri(path: &Path) -> Option<Url> {
-    match Url::from_file_path(path) {
-        Ok(uri) => Some(uri),
-        // The error carries nothing.
-        Err(()) => {
-            tracing::error!(
-                "no plugin or server is asked about {path:?}, which is not an \
-                 absolute path and has no URI"
-            );
-            None
-        }
+    // The error carries nothing.
+    let uri = Url::from_file_path(path).ok();
+    if uri.is_none() {
+        tracing::error!(
+            "no plugin or server is asked about {path:?}, which is not an \
+             absolute path and has no URI"
+        );
     }
+    uri
 }
 
 /// The URI of the workspace for a plugin or server to work in, or `None`, which is logged, for
 /// a workspace whose path is not absolute: the plugin or server then starts without one.
 pub(crate) fn workspace_uri(workspace: &Path) -> Option<Url> {
-    match Url::from_directory_path(workspace) {
-        Ok(uri) => Some(uri),
-        // The error carries nothing.
-        Err(()) => {
-            tracing::error!(
-                "plugins and servers are told of no workspace: {workspace:?} is \
-                 not an absolute path and has no URI"
-            );
-            None
-        }
+    // The error carries nothing.
+    let uri = Url::from_directory_path(workspace).ok();
+    if uri.is_none() {
+        tracing::error!(
+            "plugins and servers are told of no workspace: {workspace:?} is \
+             not an absolute path and has no URI"
+        );
     }
+    uri
 }
 
 /// The answer to a request about a `path` that [`file_uri`] gave no URI for.
@@ -1871,7 +1971,7 @@ impl FetchedVolt {
             volt.version
         );
 
-        let resp = http_client::get_url(url, None)?;
+        let resp = http_client::get_url(&url, None)?;
         if !resp.status().is_success() {
             return Err(anyhow!("can't download plugin"));
         }
@@ -1879,7 +1979,7 @@ impl FetchedVolt {
         // this is the s3 url
         let url = resp.text()?;
 
-        let mut resp = http_client::get_url(url, None)?;
+        let mut resp = http_client::get_url(&url, None)?;
         if !resp.status().is_success() {
             return Err(anyhow!("can't download plugin"));
         }
@@ -1916,6 +2016,11 @@ impl FetchedVolt {
 
     /// Takes the place of the version that is there, which has been stopped. If it cannot, that
     /// one stays as it is. The caller holds `CHANGES_PLUGINS`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the version that is there cannot be moved away or the new one cannot be moved in,
+    /// and when its `volt.toml` cannot be read.
     pub fn put_in_place(self) -> Result<VoltMetadata> {
         let place = Directory::plugins_directory()?.join(self.id.to_string());
         let old = self.folder.path().join("old");
@@ -2120,6 +2225,10 @@ const TOKEN_TYPES: [SemanticTokenType; 23] = [
     SemanticTokenType::DECORATOR,
 ];
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "it is a table of what Aigent can do, as the protocol wants it"
+)]
 fn client_capabilities() -> ClientCapabilities {
     // https://github.com/rust-lang/rust-analyzer/blob/master/docs/dev/lsp-extensions.md#server-status
     let mut experimental = Map::new();

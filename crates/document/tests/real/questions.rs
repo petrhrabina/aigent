@@ -53,7 +53,7 @@ impl Test {
     fn open_served(
         &self,
         text: &str,
-        answers: Value,
+        answers: &Value,
         cx: &mut TestAppContext,
     ) -> (Server, Open, Entity<Wishes>) {
         self.open_served_by(text, &capabilities(), answers, cx)
@@ -63,11 +63,11 @@ impl Test {
         &self,
         text: &str,
         capabilities: &Value,
-        answers: Value,
+        answers: &Value,
         cx: &mut TestAppContext,
     ) -> (Server, Open, Entity<Wishes>) {
         let server = Server::install();
-        server.script(capabilities, &answers);
+        server.script(capabilities, answers);
         let open = self.open(text, cx);
         // Only an active window marks the other uses of a name.
         cx.update_window(self.window.get(), |_, window, _| window.activate_window())
@@ -106,7 +106,11 @@ fn is_menu_open(open: &Open, cx: &TestAppContext) -> bool {
 }
 
 #[gpui_kit::test]
-async fn each_question_of_the_editor_gets_its_answer(cx: &mut TestAppContext) {
+#[expect(
+    clippy::too_many_lines,
+    reason = "each question of the editor is asked once, one after another"
+)]
+fn each_question_of_the_editor_gets_its_answer(cx: &mut TestAppContext) {
     let test = Test::plain("questions-all", cx);
     let elsewhere = test.cwd.join("src/[b].rs");
     let elsewhere = format!("file://{}", elsewhere.display());
@@ -144,7 +148,7 @@ async fn each_question_of_the_editor_gets_its_answer(cx: &mut TestAppContext) {
         ],
         "textDocument/semanticTokens/full": { "data": [0, 0, 2, 0, 0, 0, 3, 3, 1, 0] },
     });
-    let (server, open, wishes) = test.open_served("fn one() {}\n", answers, cx);
+    let (server, open, wishes) = test.open_served("fn one() {}\n", &answers, cx);
     let asked = |method: &str| server.asked(method).len();
 
     // What the whole text is asked about comes by itself, once.
@@ -261,9 +265,7 @@ impl Test {
 
 /// `rust-analyzer` says that it cannot resolve an item, and does it for each that has data.
 #[gpui_kit::test]
-async fn an_import_comes_from_a_server_that_does_not_offer_it(
-    cx: &mut TestAppContext,
-) {
+fn an_import_comes_from_a_server_that_does_not_offer_it(cx: &mut TestAppContext) {
     let test = Test::plain("questions-import", cx);
     let answers = json!({
         "textDocument/completion": [{ "label": "HashMap", "data": 1 }],
@@ -277,7 +279,7 @@ async fn an_import_comes_from_a_server_that_does_not_offer_it(
     let mut capabilities = capabilities();
     capabilities["completionProvider"]["resolveProvider"] = false.into();
     let (_server, open, _) =
-        test.open_served_by("fn one() {}\n", &capabilities, answers, cx);
+        test.open_served_by("fn one() {}\n", &capabilities, &answers, cx);
     test.caret(&open, 11, cx);
     test.write(&open, "H", cx);
     test.pass_until(&open, cx, "completions", |cx| is_menu_open(&open, cx));
@@ -289,7 +291,7 @@ async fn an_import_comes_from_a_server_that_does_not_offer_it(
         cx,
     );
     test.pass_until(&open, cx, "import", |cx| {
-        test.text(&open, cx) == "use HashMap;\nfn one() {}HashMap\n"
+        Test::text(&open, cx) == "use HashMap;\nfn one() {}HashMap\n"
     });
     test.assert_same(&open, cx);
     test.capture.expect_errors(&[]);
@@ -297,14 +299,14 @@ async fn an_import_comes_from_a_server_that_does_not_offer_it(
 
 /// Of the questions about one text and the next one only the last is left to the server.
 #[gpui_kit::test]
-async fn a_question_about_an_older_text_is_given_up(cx: &mut TestAppContext) {
+fn a_question_about_an_older_text_is_given_up(cx: &mut TestAppContext) {
     let test = Test::plain("questions-old", cx);
     // It answers the hover only after it was told that nobody waits for it.
     let answers = json!({
         "textDocument/hover": { "$late": { "contents": "old" } },
         "textDocument/completion": { "$never": true },
     });
-    let (server, open, _) = test.open_served("fn one() {}\n", answers, cx);
+    let (server, open, _) = test.open_served("fn one() {}\n", &answers, cx);
     test.caret(&open, 4, cx);
     test.run(ShowHover, cx);
     test.pass_until(&open, cx, "question", |_| {
@@ -335,13 +337,12 @@ async fn a_question_about_an_older_text_is_given_up(cx: &mut TestAppContext) {
 
 /// The whole text is asked about only once the user rests, however many letters come.
 #[gpui_kit::test]
-async fn a_word_that_is_typed_asks_once_about_the_whole_text(
-    cx: &mut TestAppContext,
-) {
-    let test = Test::plain("questions-rest", cx);
-    let (server, open, _) = test.open_served("fn one() {}\n", json!({}), cx);
+fn a_word_that_is_typed_asks_once_about_the_whole_text(cx: &mut TestAppContext) {
     const WHOLE: [&str; 2] =
         ["textDocument/semanticTokens/full", "textDocument/inlayHint"];
+
+    let test = Test::plain("questions-rest", cx);
+    let (server, open, _) = test.open_served("fn one() {}\n", &json!({}), cx);
     let asked = || WHOLE.map(|method| server.asked(method).len());
     test.pass_until(&open, cx, "first look", |_| asked() == [1, 1]);
     test.caret(&open, 10, cx);
@@ -365,7 +366,7 @@ async fn a_word_that_is_typed_asks_once_about_the_whole_text(
 async fn a_server_that_never_answers_ends_with_a_limit(cx: &mut TestAppContext) {
     let test = Test::plain("questions-never", cx);
     let answers = json!({ "textDocument/rename": { "$never": true } });
-    let (server, open, _) = test.open_served("fn one() {}\n", answers, cx);
+    let (server, open, _) = test.open_served("fn one() {}\n", &answers, cx);
     let at = Utf16Position { line: 0, column: 3 };
     let asked = open
         .document
@@ -385,12 +386,10 @@ async fn a_server_that_never_answers_ends_with_a_limit(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-async fn after_a_server_has_died_the_editor_goes_on_without_it(
-    cx: &mut TestAppContext,
-) {
+fn after_a_server_has_died_the_editor_goes_on_without_it(cx: &mut TestAppContext) {
     let test = Test::plain("questions-died", cx);
     let answers = json!({ "textDocument/hover": { "$die": true } });
-    let (_server, open, _) = test.open_served("fn one() {}\n", answers, cx);
+    let (_server, open, _) = test.open_served("fn one() {}\n", &answers, cx);
     test.caret(&open, 4, cx);
     test.run(ShowHover, cx);
     let servers = |cx: &TestAppContext| {
@@ -417,7 +416,7 @@ async fn a_command_asks_for_its_edit(cx: &mut TestAppContext) {
         "workspace/executeCommand": { "$edit": edit },
         "textDocument/completion": [{ "label": "one" }],
     });
-    let (server, open, _) = test.open_served("fn one() {}\n", answers, cx);
+    let (server, open, _) = test.open_served("fn one() {}\n", &answers, cx);
     let command = domain::ServerItem {
         server: test.server_id(&open, cx),
         item: json!({ "title": "", "command": "fix" }),
@@ -445,9 +444,9 @@ async fn a_command_asks_for_its_edit(cx: &mut TestAppContext) {
     test.wait_for(&open, cx, "end", |_| !server.asked("$applied").is_empty());
     assert_eq!(server.asked("$applied")[0]["result"]["applied"], true);
     assert_eq!(ran.await, Ok(()));
-    assert_eq!(test.text(&open, cx), "async fn one() {}\n");
+    assert_eq!(Test::text(&open, cx), "async fn one() {}\n");
     test.run(Undo, cx);
-    assert_eq!(test.text(&open, cx), "fn one() {}\n");
+    assert_eq!(Test::text(&open, cx), "fn one() {}\n");
     test.capture.expect_errors(&[]);
 }
 
@@ -464,9 +463,7 @@ impl Test {
 
 /// An edit is for the text that the server knew. It is made in the text of now, or not at all.
 #[gpui_kit::test]
-async fn an_edit_for_an_older_text_finds_its_place_or_is_refused(
-    cx: &mut TestAppContext,
-) {
+fn an_edit_for_an_older_text_finds_its_place_or_is_refused(cx: &mut TestAppContext) {
     let test = Test::plain("questions-edit", cx);
     let open = test.open("one two one\n", cx);
     let change = |columns: Range<u32>, text: &str| domain::TextChange {
@@ -501,20 +498,20 @@ async fn an_edit_for_an_older_text_finds_its_place_or_is_refused(
     open.document
         .update(cx, |document, cx| document.change(&made, cx));
     cx.run_until_parked();
-    assert_eq!(test.text(&open, cx), "😀 ten two ten\n");
+    assert_eq!(Test::text(&open, cx), "😀 ten two ten\n");
     // The words were written over since.
     plan(&both, None, cx).unwrap_err();
     let over = edit(None, &[change(0..5, "a"), change(3..7, "b")]);
     plan(&over, None, cx).unwrap_err();
     plan(&edit(Some(99), &[]), None, cx).unwrap_err();
     test.run(Undo, cx);
-    assert_eq!(test.text(&open, cx), "😀 one two one\n");
+    assert_eq!(Test::text(&open, cx), "😀 one two one\n");
     test.assert_same(&open, cx);
     test.capture.expect_errors(&[]);
 }
 
 #[gpui_kit::test]
-async fn places_and_symbols_come_as_lists(cx: &mut TestAppContext) {
+fn places_and_symbols_come_as_lists(cx: &mut TestAppContext) {
     let test = Test::plain("questions-lists", cx);
     let uri = |path: &str| format!("file://{}", test.cwd.join(path).display());
     let place = |path: &str, line: u32| json!({ "uri": uri(path), "range": range(line, 3..6) });
@@ -528,7 +525,7 @@ async fn places_and_symbols_come_as_lists(cx: &mut TestAppContext) {
         "textDocument/documentSymbol": [symbol("one", FILE)],
         "workspace/symbol": [symbol("one", "src/d.rs")],
     });
-    let (server, open, wishes) = test.open_served("fn one() {}\n", answers, cx);
+    let (server, open, wishes) = test.open_served("fn one() {}\n", &answers, cx);
     let at = Utf16Position { line: 0, column: 4 };
     let mut related = |relation| {
         let found = test.answer(&open, cx, |document, cx| {
@@ -593,7 +590,7 @@ impl Test {
 }
 
 #[gpui_kit::test]
-async fn formatting_is_one_step_and_goes_before_the_save(cx: &mut TestAppContext) {
+fn formatting_is_one_step_and_goes_before_the_save(cx: &mut TestAppContext) {
     let test = Test::plain("questions-format", cx);
     let whole = json!({
         "start": { "line": 0, "character": 0 },
@@ -604,35 +601,35 @@ async fn formatting_is_one_step_and_goes_before_the_save(cx: &mut TestAppContext
             [{ "range": whole, "newText": "fn one() { two() }\n" }],
         "textDocument/rangeFormatting": [{ "range": range(0, 2..4), "newText": " " }],
     });
-    let text = "fn  one( ) {two()}\n";
-    let (server, open, _) = test.open_served(text, answers, cx);
+    let content = "fn  one( ) {two()}\n";
+    let (server, open, _) = test.open_served(content, &answers, cx);
     // Only the selection. The server says itself what of it is to change.
     test.select(&open, vec![0..7], cx);
     let formatted = test.answer(&open, cx, |document, cx| document.format(true, cx));
     assert_eq!(formatted, Ok(()));
-    assert_eq!(test.text(&open, cx), "fn one( ) {two()}\n");
+    assert_eq!(Test::text(&open, cx), "fn one( ) {two()}\n");
     let params = &server.asked("textDocument/rangeFormatting")[0]["params"];
     assert_eq!(params["range"], range(0, 0..7));
     assert_eq!(params["options"]["insertSpaces"], true);
     test.run(Undo, cx);
-    assert_eq!(test.text(&open, cx), text);
+    assert_eq!(Test::text(&open, cx), content);
 
     // A save of a file without a change formats nothing.
     test.save_formatted(&open, cx);
-    assert_eq!(test.on_disk().unwrap(), text);
+    assert_eq!(test.on_disk().unwrap(), content);
     // The caret stays at its letter, though the server writes the whole text anew.
-    test.caret(&open, text.find("wo()").unwrap(), cx);
+    test.caret(&open, content.find("wo()").unwrap(), cx);
     let formatted =
         test.answer(&open, cx, |document, cx| document.format(false, cx));
     assert_eq!(formatted, Ok(()));
     let done = "fn one() { two() }\n";
-    assert_eq!(test.text(&open, cx), done);
+    assert_eq!(Test::text(&open, cx), done);
     let caret = cx.read(|cx| open.editor.read(cx).cursor());
     assert_eq!(caret, done.find("wo()").unwrap());
     test.save_formatted(&open, cx);
     assert_eq!(test.on_disk().unwrap(), done);
     test.run(Undo, cx);
-    assert_eq!(test.text(&open, cx), text);
+    assert_eq!(Test::text(&open, cx), content);
     // What is saved is what the server has made of it.
     test.save_formatted(&open, cx);
     assert_eq!(test.on_disk().unwrap(), done);
@@ -641,10 +638,10 @@ async fn formatting_is_one_step_and_goes_before_the_save(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-async fn a_server_that_does_not_format_holds_up_no_save(cx: &mut TestAppContext) {
+fn a_server_that_does_not_format_holds_up_no_save(cx: &mut TestAppContext) {
     let test = Test::plain("questions-format-late", cx);
     let answers = json!({ "textDocument/formatting": { "$never": true } });
-    let (server, open, _) = test.open_served("fn one() {}\n", answers, cx);
+    let (server, open, _) = test.open_served("fn one() {}\n", &answers, cx);
     test.caret(&open, 0, cx);
     test.write(&open, "// a\n", cx);
     let mut end = open.document.update(cx, |document, cx| {
@@ -663,13 +660,13 @@ async fn a_server_that_does_not_format_holds_up_no_save(cx: &mut TestAppContext)
     test.wait_for(&open, cx, "end of the save", |_| {
         end.try_recv().unwrap().is_some_and(|end| end.is_ok())
     });
-    let text = "// a\n// b\nfn one() {}\n";
+    let content = "// a\n// b\nfn one() {}\n";
     assert_eq!(
         (
             test.on_disk().unwrap().as_str(),
-            test.text(&open, cx).as_str()
+            Test::text(&open, cx).as_str()
         ),
-        (text, text)
+        (content, content)
     );
     test.assert_same(&open, cx);
     test.capture.expect_errors(&[]);

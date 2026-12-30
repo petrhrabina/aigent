@@ -53,14 +53,14 @@ impl Asked {
         cwd: &Path,
     ) -> Option<Self> {
         let kind = match permission.tool_name.as_str() {
-            QUESTIONS => match questions(&permission.input) {
-                Some(questions) => RequestKind::Questions(questions),
-                None => {
+            QUESTIONS => {
+                let Some(questions) = questions(&permission.input) else {
                     tracing::warn!("a question of Claude cannot be read");
                     permission.deny(UNREADABLE);
                     return None;
-                }
-            },
+                };
+                RequestKind::Questions(questions)
+            }
             PLAN => {
                 let plan = permission.input["plan"].as_str().unwrap_or_default();
                 RequestKind::Plan(plan.trim().to_string())
@@ -88,14 +88,14 @@ impl Asked {
     /// Whether the answer is one to this kind of a question.
     pub(crate) fn takes(&self, decision: &Decision) -> bool {
         match (&self.request.kind, decision) {
-            (_, Decision::Deny(_)) => true,
             (RequestKind::Questions(questions), Decision::Answers(answers)) => {
                 questions.len() == answers.len()
             }
             (RequestKind::Permission(permission), Decision::AllowAlways) => {
                 !permission.grants.is_empty()
             }
-            (RequestKind::Permission(_) | RequestKind::Plan(_), Decision::Allow) => {
+            (_, Decision::Deny(_))
+            | (RequestKind::Permission(_) | RequestKind::Plan(_), Decision::Allow) => {
                 true
             }
             _ => false,

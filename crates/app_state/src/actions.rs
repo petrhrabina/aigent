@@ -262,10 +262,14 @@ impl AppState {
     }
 
     /// Asks the user with what would be lost, and then removes it.
-    pub fn remove_worktree(&mut self, worktree: WorktreeId, cx: &mut Context<Self>) {
-        self.note("remove worktree", &worktree);
-        let is_on_its_way = self.data.removed_worktrees.contains(&worktree);
-        let worktree = self.data.find_worktree(&worktree).cloned();
+    pub fn remove_worktree(
+        &mut self,
+        worktree: &WorktreeId,
+        cx: &mut Context<Self>,
+    ) {
+        self.note("remove worktree", worktree);
+        let is_on_its_way = self.data.removed_worktrees.contains(worktree);
+        let worktree = self.data.find_worktree(worktree).cloned();
         if let Some(worktree) = worktree.filter(|_| !is_on_its_way) {
             let agreed = None;
             let removed = RemovedWorktree { worktree, agreed };
@@ -303,14 +307,14 @@ impl AppState {
                 let id = id.clone();
                 move |backend| backend.remove_worktree(&id, &loss, with_branch)
             },
-            move |this, (), cx| {
+            move |_, (), cx| {
                 let message = if has_files {
                     "What was in its changed files is in the trash."
                 } else {
                     "Its threads stay."
                 };
                 let title = "The worktree was removed";
-                this.show(NoticeLevel::Success, title, message.into(), cx);
+                Self::show(NoticeLevel::Success, title, message.into(), cx);
             },
             cx,
         );

@@ -197,7 +197,12 @@ impl StepScript {
         } else {
             1 + seed % 2
         };
-        let slot = length.div_f64((used + 1) as f64);
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "there are fewer than ten tools"
+        )]
+        let number = |count: usize| count as f64;
+        let slot = length.div_f64(number(used + 1));
         let mut tools: Vec<_> = (0..used)
             .map(|ix| {
                 let (tool, input, language, output) =
@@ -208,9 +213,9 @@ impl StepScript {
                     output: Some(output.to_string()),
                     is_error: false,
                     language: language.to_string(),
-                    start: start + slot.mul_f64(ix as f64),
+                    start: start + slot.mul_f64(number(ix)),
                     // For the rest of the part the agent is thinking.
-                    elapsed: slot.mul_f64(0.4 + (seed + ix * 3) as f64 % 5.0 / 10.0),
+                    elapsed: slot.mul_f64(0.4 + number((seed + ix * 3) % 5) / 10.0),
                 }
             })
             .collect();
@@ -220,20 +225,26 @@ impl StepScript {
             output: Some(to_json(answer)),
             is_error: false,
             language: "json".to_string(),
-            start: start + slot.mul_f64(used as f64),
+            start: start + slot.mul_f64(number(used)),
             elapsed: slot.mul_f64(0.9),
         });
 
         let cost_usd = self.cost_usd * share;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a price is some dollars and never less than nothing"
+        )]
+        let tokens = |for_dollar: f64| (cost_usd * for_dollar) as u64;
         Call {
             agent,
             start,
             elapsed: length,
             cost_usd,
             tokens: Tokens {
-                input: (cost_usd * 60_000.0) as u64,
-                output: (cost_usd * 14_000.0) as u64,
-                cached: (cost_usd * 700_000.0) as u64,
+                input: tokens(60_000.0),
+                output: tokens(14_000.0),
+                cached: tokens(700_000.0),
             },
             prompt: Some(self.description.to_string()),
             tools,
@@ -258,8 +269,9 @@ pub(crate) fn call_after(
         call.tokens = Tokens::default();
         call.tools.retain(|tool| tool.start < ran);
         for tool in &mut call.tools {
-            if tool.start + tool.elapsed > ran {
-                tool.elapsed = ran - tool.start;
+            let elapsed = ran.saturating_sub(tool.start);
+            if tool.elapsed > elapsed {
+                tool.elapsed = elapsed;
                 tool.output = None;
             }
         }

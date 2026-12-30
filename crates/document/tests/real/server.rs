@@ -38,8 +38,10 @@ impl Server {
         fs::write(
             &script,
             format!(
-                "#!/bin/sh\nexport {FOLDER}={folder:?}\n\
-                 exec {program:?} --exact server::the_server 3>&1 >/dev/null\n"
+                "#!/bin/sh\nexport {FOLDER}=\"{}\"\n\
+                 exec \"{}\" --exact server::the_server 3>&1 >/dev/null\n",
+                folder.display(),
+                program.display()
             ),
         )
         .unwrap();
@@ -338,7 +340,8 @@ fn lines(text: &str) -> Vec<Range<usize>> {
 /// A column past the end of the line is its end, as the protocol says. A line that is not there or
 /// a place inside of a character is a mistake of the client.
 fn offset(text: &str, position: &Value) -> usize {
-    let number = |name: &str| position[name].as_u64().unwrap() as usize;
+    let number =
+        |name: &str| usize::try_from(position[name].as_u64().unwrap()).unwrap();
     let line = lines(text)[number("line")].clone();
     let mut left = number("character");
     for (at, character) in text[line.clone()].char_indices() {
@@ -393,7 +396,7 @@ impl Open {
 
 /// The server starts while the user already writes, so its first text is one of the later ones.
 #[gpui_kit::test]
-async fn a_server_sees_the_text_of_the_editor(cx: &mut TestAppContext) {
+fn a_server_sees_the_text_of_the_editor(cx: &mut TestAppContext) {
     let test = Test::plain("document-server", cx);
     let server = Server::install();
     let busy = server.0.join("busy");
@@ -404,7 +407,7 @@ async fn a_server_sees_the_text_of_the_editor(cx: &mut TestAppContext) {
         let acts = prop::collection::vec(properties::act(), 1..8);
         for _ in 0..50 {
             let acts = acts.new_tree(&mut runner).unwrap().current();
-            test.act(&open, acts, cx);
+            test.act(&open, &acts, cx);
         }
     };
     write_some(cx);
@@ -424,7 +427,7 @@ async fn a_server_sees_the_text_of_the_editor(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn a_diagnostic_comes_and_moves_with_its_text(cx: &mut TestAppContext) {
+fn a_diagnostic_comes_and_moves_with_its_text(cx: &mut TestAppContext) {
     let test = Test::new("document-diagnostic", cx);
     let server = Server::install();
     let open = test.open("// é😀\r\nlet a😀 = BAD; BAD\n", cx);
@@ -496,7 +499,7 @@ async fn a_diagnostic_comes_and_moves_with_its_text(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn what_a_tool_has_read_from_the_disk_moves_too(cx: &mut TestAppContext) {
+fn what_a_tool_has_read_from_the_disk_moves_too(cx: &mut TestAppContext) {
     let test = Test::new("document-disk", cx);
     let server = Server::install();
     let open = test.open("let a = 1;\nOLD; OLD\n", cx);

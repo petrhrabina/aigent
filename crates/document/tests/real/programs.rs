@@ -94,7 +94,7 @@ impl Project {
         let plugins = std::env::var_os("AIGENT_TEST_PLUGINS")
             .expect("AIGENT_TEST_PLUGINS says where the plugins are");
         let folder = tempfile::tempdir().unwrap();
-        paths::Directory::set_home(folder.path().join("home")).unwrap();
+        paths::Directory::set_home(&folder.path().join("home")).unwrap();
         let to = paths::Directory::plugins_directory().unwrap();
         copy(&Path::new(&plugins).join(plugin), &to);
         let cwd = folder.path().join("app");
@@ -113,7 +113,7 @@ impl Project {
         }
     }
 
-    fn ask_all(&self, path: &str, place: Places) {
+    fn ask_all(&self, path: &str, place: &Places) {
         let opened = self.backend.open_document(&self.cwd, path).unwrap();
         let copy = opened.copy.servers();
         let can: Abilities = ask(
@@ -250,7 +250,7 @@ fn rust_analyzer() {
     );
     project.ask_all(
         "src/main.rs",
-        Places {
+        &Places {
             call: at(3, 23),
             arguments: at(3, 28),
             defined_in: "src/lib_b.rs",
@@ -285,7 +285,7 @@ fn typescript_language_server() {
     );
     project.ask_all(
         "a.ts",
-        Places {
+        &Places {
             call: at(2, 14),
             arguments: at(2, 19),
             defined_in: "b.ts",

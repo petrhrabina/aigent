@@ -7,7 +7,7 @@ use app_state::observe;
 use domain::{Backend, BackendError, Listing, Page, PageScope};
 use text_util::fuzzy;
 
-use crate::tree_panel::{Node, TreeSource};
+use crate::tree_panel::{Node, NodeIcon, TreeSource};
 
 pub struct PageSource {
     pub backend: Arc<dyn Backend>,
@@ -77,7 +77,7 @@ impl TreeSource for FileExplorerSource {
             nodes(files, |file| Node {
                 id: file.path,
                 title: file.name,
-                icon: None,
+                icon: NodeIcon::OfFile,
                 is_folder: file.is_folder,
             })
         })
@@ -90,21 +90,20 @@ impl TreeSource for FileExplorerSource {
         // A search does not wait for another one that reads them.
         let known = || self.paths.lock().unwrap_or_else(PoisonError::into_inner);
         let paths = known().clone();
-        let (paths, problems) = match paths {
-            Some(paths) => (paths, Vec::new()),
-            None => {
-                let params = cwd.display().to_string();
-                let listing = observe(
-                    self.backend.as_ref(),
-                    "file_paths",
-                    &params,
-                    false,
-                    |it| it.file_paths(cwd),
-                )?;
-                let paths = Arc::new(listing.items);
-                *known() = Some(paths.clone());
-                (paths, listing.problems)
-            }
+        let (paths, problems) = if let Some(paths) = paths {
+            (paths, Vec::new())
+        } else {
+            let params = cwd.display().to_string();
+            let listing = observe(
+                self.backend.as_ref(),
+                "file_paths",
+                &params,
+                false,
+                |it| it.file_paths(cwd),
+            )?;
+            let paths = Arc::new(listing.items);
+            *known() = Some(paths.clone());
+            (paths, listing.problems)
         };
         let texts = paths.iter().map(String::as_str);
         let best = fuzzy::best(query.trim(), texts, MOST_FILES);
@@ -130,7 +129,11 @@ fn page_node(page: Page) -> Node {
     Node {
         id: page.id,
         // A folder has the arrow there.
-        icon: (!page.is_folder).then_some(page.icon),
+        icon: if page.is_folder {
+            NodeIcon::OfFile
+        } else {
+            NodeIcon::OfPage(page.icon)
+        },
         title: page.title,
         is_folder: page.is_folder,
     }
@@ -145,7 +148,7 @@ fn found_file(path: &str) -> Node {
     Node {
         id: path.to_string(),
         title,
-        icon: None,
+        icon: NodeIcon::OfFile,
         is_folder: false,
     }
 }

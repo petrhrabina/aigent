@@ -242,7 +242,6 @@ fn an_action_is_chosen_from_the_menu(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn only_a_file_with_a_server_has_its_commands(cx: &mut TestAppContext) {
-    let (test, _) = open_files("servers-commands", &[("a.rs", "fn a() {}\n")], cx);
     const NAMES: [&str; 14] = [
         "Go to Definition",
         "Find All References",
@@ -259,6 +258,8 @@ fn only_a_file_with_a_server_has_its_commands(cx: &mut TestAppContext) {
         "Rename Symbol",
         "Code Actions",
     ];
+
+    let (test, _) = open_files("servers-commands", &[("a.rs", "fn a() {}\n")], cx);
     let offered = |cx: &mut TestAppContext| {
         // The list draws only what fits in it, so each is looked for.
         let is_there = |name: &&&str| {
@@ -281,8 +282,8 @@ fn only_a_file_with_a_server_has_its_commands(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn an_open_file_with_a_server_rests(cx: &mut TestAppContext) {
-    let text = "fn main() {\n    let a = 1;\n    main();\n}\n";
-    let (test, _) = open_files("servers-rest", &[("a.rs", text)], cx);
+    let content = "fn main() {\n    let a = 1;\n    main();\n}\n";
+    let (test, _) = open_files("servers-rest", &[("a.rs", content)], cx);
     test.go_to(3, 6, cx);
     test.pass_a_while(cx);
     test.expect_rest(cx);
@@ -357,9 +358,12 @@ fn the_problems_are_listed_by_files_and_lead_to_their_places(
     cx: &mut TestAppContext,
 ) {
     use Severity::{Error, Hint, Warning};
-    let text = "fn a() {}\nfn b() {}\nfn c() {}\n";
-    let (test, cwd) =
-        open_files("servers-problems", &[("a.rs", text), ("b.rs", text)], cx);
+    let content = "fn a() {}\nfn b() {}\nfn c() {}\n";
+    let (test, cwd) = open_files(
+        "servers-problems",
+        &[("a.rs", content), ("b.rs", content)],
+        cx,
+    );
     let send = |path: &str, items: &[(u32, Severity, &str)]| {
         test.backend.send(&told(&cwd, path, items));
     };
@@ -550,8 +554,8 @@ fn the_palette_goes_to_symbols(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_file_is_formatted_by_a_key_and_when_it_is_saved(cx: &mut TestAppContext) {
-    let text = "fn  a() {}\nfn  b() {}\n";
-    let (test, cwd) = open_files("servers-format", &[("a.rs", text)], cx);
+    let content = "fn  a() {}\nfn  b() {}\n";
+    let (test, cwd) = open_files("servers-format", &[("a.rs", content)], cx);
     let on_disk = || test.backend.file_on_disk(&cwd, "a.rs").unwrap();
     test.go_to(2, 6, cx);
     test.press("alt-shift-f", cx);
@@ -559,7 +563,7 @@ fn a_file_is_formatted_by_a_key_and_when_it_is_saved(cx: &mut TestAppContext) {
     assert_eq!(test.text(cx), "fn a() {}\nfn b() {}\n");
     assert_eq!(test.place(cx), ("a.rs".into(), 2, 5));
     test.press("cmd-z", cx);
-    assert_eq!(test.text(cx), text);
+    assert_eq!(test.text(cx), content);
     // Only the line with the selection.
     test.go_to(2, 6, cx);
     test.press("cmd-k", cx);

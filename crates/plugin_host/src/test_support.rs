@@ -20,6 +20,10 @@ pub fn end_servers_after(rest: Duration) {
 
 /// A volt that answers `initialize`, so that Lapce sends it a second message, and tells of each
 /// message once it has read its stdin until nothing is left. Then it does what `end` says.
+///
+/// # Panics
+///
+/// Never, the texts are its own.
 #[must_use]
 pub fn volt(end: &str) -> String {
     let answer =
@@ -76,6 +80,10 @@ pub fn volt(end: &str) -> String {
 
 /// Whether this is the process that runs `test` alone. If not, runs it in one and fails with it:
 /// for a test that has folders of its own for all of Lapce, or can end the process.
+///
+/// # Panics
+///
+/// Panics when the test fails in its own process, or when there is none of this name.
 #[must_use]
 pub fn is_alone(test: &str) -> bool {
     const ALONE: &str = "LAPCE_TEST_ALONE";
@@ -87,8 +95,8 @@ pub fn is_alone(test: &str) -> bool {
         .env(ALONE, "1")
         .output()
         .unwrap();
-    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
-    let (told, errors) = (text(&output.stdout), text(&output.stderr));
+    let words = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    let (told, errors) = (words(&output.stdout), words(&output.stderr));
     let status = output.status;
     assert!(status.success(), "{status}\n{told}\n{errors}");
     assert!(told.contains("1 passed"), "no such test: {told}");
@@ -104,12 +112,10 @@ pub fn is_alone(test: &str) -> bool {
 #[must_use]
 pub fn volt_that(wasi: &str, at: u32, texts: &[(u32, &str)], then: &str) -> String {
     let quoted = |text: &str| text.replace('"', "\\\"");
-    let texts: String = texts
-        .iter()
-        .map(|(place, text)| {
-            format!("  (data (i32.const {place}) \"{}\")\n", quoted(text))
-        })
-        .collect();
+    let texts = texts.iter().map(|(place, text)| {
+        format!("  (data (i32.const {place}) \"{}\")\n", quoted(text))
+    });
+    let texts = texts.collect::<Vec<_>>().concat();
     let answer =
         json!({ "jsonrpc": "2.0", "id": 0, "result": { "capabilities": {} } })
             .to_string();

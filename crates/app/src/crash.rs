@@ -61,7 +61,7 @@ fn text(message: &str, log: Option<&Path>) -> String {
         text.push('…');
     }
     if let Some(log) = log {
-        text.push_str(&format!("\n\nDetails: {}", log.display()));
+        text = format!("{text}\n\nDetails: {}", log.display());
     }
     text
 }

@@ -95,19 +95,20 @@ impl Parts {
         for (block, same) in blocks.iter().zip(same) {
             let part = match same {
                 Some(part) => part,
-                None => match take(&mut old, &|kind| kind.can_become(block)) {
-                    Some(mut part) => {
+                None => {
+                    if let Some(mut part) =
+                        take(&mut old, &|kind| kind.can_become(block))
+                    {
                         part.kind.become_block(block, window, cx);
                         part
-                    }
-                    None => {
+                    } else {
                         self.next += 1;
                         Part {
                             id: self.next,
                             kind: Kind::new(block, window, cx),
                         }
                     }
-                },
+                }
             };
             self.parts.push(part);
         }
@@ -130,7 +131,7 @@ impl Parts {
                     .id(("page-part", part.id))
                     .test_support()
                     .w_full()
-                    .child(part.kind.draw(path, cx))
+                    .child(part.kind.draw(&path, cx))
                     .into_any_element()
             })
             .collect()
@@ -234,7 +235,7 @@ impl Kind {
     ) {
         match (self, block) {
             (Self::Text { text, state }, PageBlock::Text(new)) => {
-                *text = new.clone();
+                text.clone_from(new);
                 state.update(cx, |state, cx| state.set_text(new, cx));
             }
             (Self::Table(table), PageBlock::Table(rows)) => table.set_rows(rows, cx),
@@ -246,7 +247,7 @@ impl Kind {
         }
     }
 
-    fn draw(&self, path: Vec<usize>, cx: &Context<PageView>) -> AnyElement {
+    fn draw(&self, path: &[usize], cx: &Context<PageView>) -> AnyElement {
         let id = path.last().copied().unwrap_or_default();
         match self {
             // Data are escaped, and a template has no HTML either.
@@ -268,15 +269,15 @@ impl Kind {
                 .w_full()
                 .gap_3()
                 .child(div().text_lg().font_semibold().child(title.clone()))
-                .children(parts.draw_in(&path, cx))
+                .children(parts.draw_in(path, cx))
                 .into_any_element(),
             Self::Details {
                 title,
                 is_open,
                 parts,
-            } => details(id, title, *is_open, path.clone(), cx)
+            } => details(id, title, *is_open, path.to_owned(), cx)
                 .when(*is_open, |this| {
-                    let inside = parts.draw_in(&path, cx);
+                    let inside = parts.draw_in(path, cx);
                     this.child(v_flex().w_full().gap_3().pl_6().children(inside))
                 })
                 .into_any_element(),

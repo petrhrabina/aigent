@@ -59,14 +59,14 @@ impl AppState {
                 (_, Ok(found)) => match &found[..] {
                     [] => {
                         let message = "The language server knows of none.";
-                        this.show(NoticeLevel::Warning, &title, message.into(), cx);
+                        Self::show(NoticeLevel::Warning, &title, message.into(), cx);
                     }
                     [one] => this.jump_from(&tab, one, cx),
                     _ => this.show_places(&tab, title, found, cx),
                 },
                 (_, Err(error)) => {
                     let message = message_of(error);
-                    this.show(NoticeLevel::Warning, &title, message, cx);
+                    Self::show(NoticeLevel::Warning, &title, message, cx);
                 }
             });
         }));

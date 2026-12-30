@@ -61,7 +61,7 @@ impl OpenPage {
             view
         });
         let state = state.clone();
-        let _links = cx.subscribe(&view, move |_, link: &LinkClicked, cx| {
+        let links = cx.subscribe(&view, move |_, link: &LinkClicked, cx| {
             state.update(cx, |state, cx| state.open_link(&link.0, cx));
         });
         self.shown = Some(Shown {
@@ -69,7 +69,7 @@ impl OpenPage {
             id,
             content,
             view,
-            _links,
+            _links: links,
         });
     }
 

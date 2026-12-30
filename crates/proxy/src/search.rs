@@ -240,7 +240,9 @@ impl Search {
             has_more = ranges.len() > left;
             ranges.truncate(left);
             left -= ranges.len();
-            lines.extend(parts(number as usize, line, &ranges));
+            // The searcher counts in 64 bits, as the application does.
+            let number = usize::try_from(number).unwrap_or(usize::MAX);
+            lines.extend(parts(number, line, &ranges));
             Ok(!has_more)
         });
         let searched = match open {

@@ -28,6 +28,9 @@
 //! # }
 //! ```
 
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+
 mod claude;
 mod conversations;
 mod dropped;

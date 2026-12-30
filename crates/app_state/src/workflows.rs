@@ -124,7 +124,7 @@ impl AppState {
         self.note("open run", &id);
         let Some(run) = self.data.find_run(&id).cloned() else {
             tracing::error!(run = id.as_str(), "the opened run is not loaded");
-            self.show(
+            Self::show(
                 NoticeLevel::Error,
                 "The run cannot be opened",
                 format!("The run {id} is not loaded"),
@@ -395,7 +395,7 @@ impl AppState {
             None => return,
         };
         if !is_in_sight {
-            self.show(level, &title, message, cx);
+            Self::show(level, &title, message, cx);
         }
     }
 
@@ -590,17 +590,17 @@ impl AppState {
         number: u32,
         step: StepKey,
         field: &'static str,
-        why: Option<String>,
+        why: Option<&str>,
         cx: &mut Context<Self>,
     ) {
         let Some(draft) = self.data.workflow_drafts.get_mut(&number) else {
             return;
         };
-        let before = match why.clone() {
+        let before = match why.map(str::to_string) {
             Some(why) => draft.unusable.insert((step, field), why),
             None => draft.unusable.remove(&(step, field)),
         };
-        if before != why {
+        if before.as_deref() != why {
             draft.revision += 1;
             self.changed(cx);
         }
@@ -680,7 +680,7 @@ impl AppState {
         }
         if let Some(why) = draft.unusable.values().next().cloned() {
             let title = format!("{} was not saved", draft.name());
-            self.show(NoticeLevel::Warning, &title, why, cx);
+            Self::show(NoticeLevel::Warning, &title, why, cx);
             return Some(Task::ready(false));
         }
         draft.is_saving = true;
