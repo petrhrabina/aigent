@@ -1,8 +1,9 @@
-//! The worktrees of a repository. libgit2 reads them, the program `git` makes and removes them, as only
-//! it runs the hooks and the filters of the user.
+//! The worktrees of a repository as git has them. libgit2 reads them, the program `git` makes and removes
+//! them, as only it runs the hooks and the filters of the user.
 //!
 //! No thread of a proxy does this: a hook of a checkout can run for minutes, and nothing else is to wait
-//! for it. The calls run where they are called.
+//! for it. The calls run where they are called. How git is opened and run is still in `proxy`, until git
+//! leaves it.
 
 use std::ffi::OsStr;
 use std::io;
@@ -15,11 +16,10 @@ use git2::{
     WorktreeLockStatus,
 };
 use process::Environment;
+use proxy::{
+    WorkspaceRepository, git, git_error, keep_in_trash, refused, without_links,
+};
 use rpc::RpcError;
-
-use crate::dispatch::{git_error, without_links};
-use crate::git::WorkspaceRepository;
-use crate::git_write::{git, keep_in_trash, refused};
 
 /// More commits are not looked for, so many are not read one by one anyway.
 const COMMITS: usize = 1000;
@@ -33,6 +33,7 @@ const OF_SYSTEMS: [&str; 6] =
 pub struct Found {
     /// Without links, as far as it is there.
     pub path: PathBuf,
+    /// What it is on.
     pub head: Head,
     /// The folder is not on the disk.
     pub is_missing: bool,
@@ -40,8 +41,10 @@ pub struct Found {
     pub locked: Option<String>,
 }
 
+/// What a worktree is on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Head {
+    /// The name of the branch.
     Branch(String),
     /// The id of the commit, it is on no branch.
     Commit(String),
@@ -49,7 +52,7 @@ pub enum Head {
 
 /// What goes away with a worktree.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Loss {
+pub(crate) struct Loss {
     /// The branch it is on.
     pub branch: Option<String>,
     /// The changed files and those git does not know, from the folder, with the time of the last change.
@@ -62,7 +65,7 @@ pub struct Loss {
 
 /// A worktree to be made.
 #[derive(Clone, Copy, Debug)]
-pub struct New<'a> {
+pub(crate) struct New<'a> {
     pub branch: &'a str,
     /// Where a new branch begins, `None` is the last commit of the folder that is asked.
     pub from: Option<&'a str>,
@@ -143,7 +146,7 @@ fn worktree(repo: &Repository, name: &str) -> Result<Found> {
 ///
 /// [`RpcError::REFUSED_BY_GIT`] with what git or a hook has against it, and when the place or the
 /// branch is taken.
-pub fn add(
+pub(crate) fn add(
     folder: &Path,
     new: New,
     environment: &Environment,
@@ -251,7 +254,7 @@ fn is_in_remote(repo: &Repository, branch: &str) -> Result<bool> {
 /// # Errors
 ///
 /// Fails when the folder is in no repository or `info/exclude` cannot be written.
-pub fn ignore(folder: &Path, path: &Path) -> Result<(), RpcError> {
+pub(crate) fn ignore(folder: &Path, path: &Path) -> Result<(), RpcError> {
     ignore_in(folder, path).map_err(|error| git_error(&error))
 }
 
@@ -286,7 +289,7 @@ fn ignore_in(folder: &Path, path: &Path) -> Result<()> {
 ///
 /// [`RpcError::REFUSED_BY_GIT`] when the worktree is unknown, locked or has another one in its
 /// folder.
-pub fn loss(folder: &Path, path: &Path) -> Result<Loss, RpcError> {
+pub(crate) fn loss(folder: &Path, path: &Path) -> Result<Loss, RpcError> {
     loss_of(folder, path)
         .map(|(_, loss)| loss)
         .map_err(|error| git_error(&error))
@@ -415,7 +418,7 @@ fn files_of(path: &Path, loss: &mut Loss) -> Result<()> {
 ///
 /// Those of [`loss`], and [`RpcError::REFUSED_BY_GIT`] when something else than `agreed` would be
 /// lost or git refuses it.
-pub fn remove(
+pub(crate) fn remove(
     folder: &Path,
     path: &Path,
     agreed: &Loss,
@@ -478,3 +481,6 @@ fn remove_from(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

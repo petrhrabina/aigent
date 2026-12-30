@@ -13,12 +13,14 @@ name = "worktree"
 path = "src/worktree.rs"
 
 [dependencies]
+anyhow      = { workspace = true }
 db          = { workspace = true }
 diagnostics = { workspace = true }
 events      = { workspace = true }
 fs          = { workspace = true }
 futures     = { workspace = true }
 git         = { workspace = true }
+git2        = { workspace = true }
 gpui-kit    = { workspace = true }
 loadable    = { workspace = true }
 process     = { workspace = true }
@@ -30,6 +32,11 @@ rusqlite    = { workspace = true }
 thiserror   = { workspace = true }
 tracing     = { workspace = true }
 workspace   = { workspace = true }
+
+[dev-dependencies]
+# The tests of a removal look into a trash of their own.
+paths    = { workspace = true, features = ["test-support"] }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

@@ -13,9 +13,11 @@ name = "fs"
 path = "src/fs.rs"
 
 [dependencies]
-fs-err  = { workspace = true }
-notify  = { workspace = true }
-tracing = { workspace = true }
+crossbeam-channel = { workspace = true }
+fs-err            = { workspace = true }
+notify            = { workspace = true }
+parking_lot       = { workspace = true }
+tracing           = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

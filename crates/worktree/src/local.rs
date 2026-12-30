@@ -10,11 +10,11 @@ use events::Sender;
 use futures::channel::mpsc::UnboundedReceiver;
 use process::Environment;
 use project::ProjectId;
-use proxy::worktrees::{self, Found, Head};
 use root::Roots;
 use rpc::RpcError;
 use workspace::Store as _;
 
+use crate::repository::{self, Found, Head};
 use crate::watch::Watch;
 use crate::{
     Error, Folder, Loss, LostFile, New, Store, Worktree, WorktreeId, table,
@@ -145,7 +145,7 @@ impl LocalStore {
         if let Some(inner) = workspaces.find(|it| it.cwd.starts_with(cwd)) {
             return Err(Error::Workspace(inner.name));
         }
-        let known = worktrees::loss(main, cwd);
+        let known = repository::loss(main, cwd);
         Ok(known
             .map(loss)
             .map_err(told("The worktree cannot be read"))?)
@@ -162,7 +162,7 @@ impl Store for LocalStore {
         if !main.is_dir() {
             return Ok(Vec::new());
         }
-        let found = worktrees::list(main);
+        let found = repository::list(main);
         let found = found.map_err(told("The worktrees cannot be read"))?;
         let folders = self.folders(main)?.into_iter();
         let mut projects: HashMap<_, _> =
@@ -185,7 +185,7 @@ impl Store for LocalStore {
         let what = "The worktree was not added";
         if new.folder.is_none() {
             // Else each file of it would be a new one of the main folder.
-            worktrees::ignore(&main, &main.join(PLACE)).map_err(told(what))?;
+            repository::ignore(&main, &main.join(PLACE)).map_err(told(what))?;
         }
         // Before git makes it: the watch of the repository shows it while the hooks still run.
         let known = self.folders(&main)?.into_iter();
@@ -196,9 +196,9 @@ impl Store for LocalStore {
             project: Some(new.project.clone()),
         })?;
         let from = new.from.as_deref().map(str::trim);
-        let made = worktrees::add(
+        let made = repository::add(
             &main,
-            worktrees::New {
+            repository::New {
                 branch,
                 from: from.filter(|from| !from.is_empty()),
                 path: &path,
@@ -266,7 +266,7 @@ impl Store for LocalStore {
         }
         self.roots.close(&cwd);
         let agreed = agreed(wanted);
-        worktrees::remove(main, &cwd, &agreed, with_branch, &self.environment)
+        repository::remove(main, &cwd, &agreed, with_branch, &self.environment)
             .map_err(told("The worktree was not removed"))?;
         // The row is for the threads that ran there.
         if !is_remembered {
@@ -303,7 +303,7 @@ fn told(what: &str) -> impl Fn(RpcError) -> git::Error + '_ {
     move |error| git::Error::of_answer(what, root::Error::Refused(error))
 }
 
-fn loss(known: worktrees::Loss) -> Loss {
+fn loss(known: repository::Loss) -> Loss {
     let files = known.files.into_iter();
     Loss {
         branch: known.branch,
@@ -315,9 +315,9 @@ fn loss(known: worktrees::Loss) -> Loss {
     }
 }
 
-fn agreed(loss: &Loss) -> worktrees::Loss {
+fn agreed(loss: &Loss) -> repository::Loss {
     let files = loss.files.iter();
-    worktrees::Loss {
+    repository::Loss {
         branch: loss.branch.clone(),
         files: files.map(|it| (it.path.clone(), it.modified)).collect(),
         ignored: loss.ignored.clone(),

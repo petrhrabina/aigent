@@ -6,11 +6,11 @@ mod git_tests;
 mod git_write;
 #[cfg(test)]
 mod plugin_catalog_tests;
-mod quiet_paths;
 pub mod search;
-pub mod watcher;
-pub mod worktrees;
-#[cfg(test)]
-mod worktrees_tests;
 
 pub use plugin_host::lsp::wait_for_servers;
+
+// What `worktree` needs of git, until git leaves the proxy.
+pub use dispatch::{git_error, without_links};
+pub use git::WorkspaceRepository;
+pub use git_write::{git, keep_in_trash, refused};

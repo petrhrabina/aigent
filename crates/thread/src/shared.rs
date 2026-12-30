@@ -16,10 +16,9 @@ use crossbeam_channel::Sender;
 use futures::executor::block_on_stream;
 use page::LocalPages;
 use parking_lot::Mutex;
-use proxy::worktrees;
 use serde_json::json;
 use workspace::{LocalStore, WorkspaceId};
-use worktree::{Folder, Tenant};
+use worktree::{Folder, Tenant, repository};
 
 use crate::choices::{self, Choices};
 use crate::claude::{Account, Fault, PROFILE, within};
@@ -541,7 +540,7 @@ impl Shared {
         let project = match placed {
             // Only a worktree that is still there goes before the word of the user.
             Some(placed) => {
-                let now = worktrees::list(&main.cwd).map_err(|error| {
+                let now = repository::list(&main.cwd).map_err(|error| {
                     let cause = io::Error::other(error.message);
                     Error::NoWorktrees(Arc::new(cause))
                 })?;

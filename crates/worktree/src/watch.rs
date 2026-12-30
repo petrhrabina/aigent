@@ -3,9 +3,10 @@
 use std::path::{Path, PathBuf};
 
 use events::Sender;
-use proxy::worktrees::{self, Found};
 use root::Listener;
 use rpc::core::CoreNotification;
+
+use crate::repository::{self, Found};
 
 /// Looks at the worktrees whenever the proxy of a folder says that something in it has changed.
 pub(crate) struct Watch {
@@ -44,7 +45,7 @@ impl Listener for Watch {
 }
 
 fn worktrees_of(cwd: &Path) -> Vec<Found> {
-    worktrees::list(cwd).unwrap_or_else(|error| {
+    repository::list(cwd).unwrap_or_else(|error| {
         // Who asks for the list gets the error, here it is only not told that it has changed.
         tracing::debug!("the worktrees are not known: {}", error.message);
         Vec::new()

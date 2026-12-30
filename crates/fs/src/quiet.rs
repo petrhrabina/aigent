@@ -15,31 +15,44 @@ const QUIET: Duration = Duration::from_millis(50);
 /// report.
 const LATEST: Duration = Duration::from_millis(500);
 
-/// Starts a thread that passes each path sent to it to `pass_on`, once its reports have ended.
-/// The thread ends when every sender is dropped.
-pub(crate) fn when_quiet(
-    pass_on: impl Fn(PathBuf) + Send + 'static,
-) -> Sender<PathBuf> {
-    let (sender, receiver) = unbounded();
-    thread::spawn(move || {
-        let mut reports = Reports::default();
-        loop {
-            let report = match reports.next_due() {
-                Some(due) => receiver.recv_deadline(due),
-                None => receiver.recv().map_err(RecvTimeoutError::from),
-            };
-            match report {
-                Ok(path) => reports.add(path, Instant::now()),
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
+/// Passes each path that is reported to it on once its reports have ended: after 50 ms of quiet, and
+/// half a second after the first one at the latest. Its thread ends when this is dropped.
+#[derive(Debug)]
+#[must_use = "its drop ends the thread"]
+pub struct QuietPaths(Sender<PathBuf>);
+
+impl QuietPaths {
+    /// Starts the thread that calls `pass_on`.
+    pub fn new(pass_on: impl Fn(PathBuf) + Send + 'static) -> Self {
+        let (sender, receiver) = unbounded();
+        thread::spawn(move || {
+            let mut reports = Reports::default();
+            loop {
+                let report = match reports.next_due() {
+                    Some(due) => receiver.recv_deadline(due),
+                    None => receiver.recv().map_err(RecvTimeoutError::from),
+                };
+                match report {
+                    Ok(path) => reports.add(path, Instant::now()),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+                reports
+                    .take_due(Instant::now())
+                    .into_iter()
+                    .for_each(&pass_on);
             }
-            reports
-                .take_due(Instant::now())
-                .into_iter()
-                .for_each(&pass_on);
+        });
+        Self(sender)
+    }
+
+    /// Takes a report of a change of `path`.
+    pub fn report(&self, path: PathBuf) {
+        // The thread holds the other end until this is dropped, unless `pass_on` has panicked.
+        if self.0.send(path).is_err() {
+            tracing::error!("a changed path is not passed on, its thread has ended");
         }
-    });
-    sender
+    }
 }
 
 #[derive(Default)]

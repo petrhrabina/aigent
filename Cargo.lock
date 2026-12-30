@@ -2828,8 +2828,10 @@ dependencies = [
 name = "fs"
 version = "0.4.6"
 dependencies = [
+ "crossbeam-channel",
  "fs-err",
  "notify 5.2.0",
+ "parking_lot",
  "tempfile",
  "tracing",
 ]
@@ -10307,7 +10309,6 @@ dependencies = [
  "paths",
  "process",
  "project",
- "proxy",
  "record",
  "root",
  "rusqlite",
@@ -13143,20 +13144,24 @@ dependencies = [
 name = "worktree"
 version = "0.4.6"
 dependencies = [
+ "anyhow",
  "db",
  "diagnostics",
  "events",
  "fs",
  "futures",
  "git",
+ "git2",
  "gpui-kit",
  "loadable",
+ "paths",
  "process",
  "project",
  "proxy",
  "root",
  "rpc",
  "rusqlite",
+ "tempfile",
  "thiserror 1.0.69",
  "tracing",
  "workspace",

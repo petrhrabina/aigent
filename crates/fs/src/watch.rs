@@ -1,25 +1,393 @@
+//! What other programs change in files and folders.
+//!
+//! [`Watches`] is the only mechanism: who subscribes for a path shares the watch of the system with all
+//! who have asked for it, or for a folder above it. [`watch`] is a set of its own for who needs nothing
+//! but the paths.
+
+use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::thread::{self, ThreadId};
 
-use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use crossbeam_channel::{Receiver, unbounded};
+use notify::event::{ModifyKind, RenameMode};
+use notify::{
+    EventKind, RecommendedWatcher, RecursiveMode, Watcher, recommended_watcher,
+};
+use parking_lot::Mutex;
+
+pub use notify::Event;
 
 /// How much of a folder is watched.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Depth {
-    /// What is right in it.
+    /// What is right in it. For a file it is the file.
     Files,
     /// The folders in it too, however deep.
     All,
 }
 
+/// What a subscriber is told.
+#[derive(Clone, Debug)]
+pub enum Report {
+    /// Something under its path was made, removed, renamed or written. The paths of the event are named
+    /// as the subscriber has asked, so through the links of its path.
+    Changed(Event),
+    /// The system has not told of some changes, so anything can be another.
+    Missed,
+}
+
+type Heard = Box<dyn Fn(Report) + Send>;
+
+/// One who has asked for a path.
+struct Subscriber {
+    /// The path as it was given, which can go through a link.
+    asked: PathBuf,
+    /// The canonical path, under which the reports come.
+    path: PathBuf,
+    depth: Depth,
+    /// `None` once it has unsubscribed. It is locked while a report is told.
+    heard: Mutex<Option<Heard>>,
+}
+
+impl Subscriber {
+    fn wants(&self, event: &Event) -> bool {
+        match &event.kind {
+            // The first path is where it was, the second where it is.
+            EventKind::Modify(ModifyKind::Name(RenameMode::Both)) => {
+                event.paths.len() == 2
+                    && event.paths.iter().any(|path| self.applies_to(path))
+            }
+            EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(_) => {
+                matches!(&event.paths[..], [path] if self.applies_to(path))
+            }
+            _ => false,
+        }
+    }
+
+    fn applies_to(&self, path: &Path) -> bool {
+        path.starts_with(&self.path)
+            && (self.depth == Depth::All
+                || self.path == path
+                || path.parent() == Some(self.path.as_path()))
+    }
+
+    /// The event with every path under this one named as it was asked for.
+    fn as_asked(&self, event: &Event) -> Event {
+        let mut event = event.clone();
+        for path in &mut event.paths {
+            match path.strip_prefix(&self.path) {
+                // A join with nothing would end the path in a separator.
+                Ok(rest) if rest.as_os_str().is_empty() => {
+                    path.clone_from(&self.asked);
+                }
+                Ok(rest) => *path = self.asked.join(rest),
+                // A path outside this one, as the other end of a rename, stays as it is.
+                Err(_) => {}
+            }
+        }
+        event
+    }
+}
+
+/// What the system was asked for.
+struct System {
+    watcher: RecommendedWatcher,
+    /// The paths that the system watches, and how deep. On macOS each change of them stops the reports of
+    /// all the others for a tenth of a second, so what lies in a watched folder has no own one.
+    asked: Vec<(PathBuf, Depth)>,
+}
+
+impl System {
+    /// Whether the reports of `path` come by the watch of a folder above it.
+    fn is_covered(&self, path: &Path) -> bool {
+        self.asked
+            .iter()
+            .any(|(asked, depth)| *depth == Depth::All && path.starts_with(asked))
+    }
+
+    /// Takes back the watches that no subscriber needs and asks for those that are missing: of a path
+    /// that no watch covers any more, and a deeper one where a subscriber needs more than the path has.
+    /// Returns what the system has refused.
+    fn settle(
+        &mut self,
+        wanted: &[(PathBuf, Depth)],
+    ) -> Vec<(PathBuf, notify::Error)> {
+        let (kept, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.asked)
+            .into_iter()
+            .partition(|(asked, _)| wanted.iter().any(|(path, _)| path == asked));
+        self.asked = kept;
+        for (path, _) in gone {
+            self.take_back(&path);
+        }
+
+        let mut refused = Vec::new();
+        for (path, depth) in wanted {
+            let known = self.asked.iter().position(|(asked, _)| asked == path);
+            if let Some(known) = known {
+                if *depth == Depth::Files || self.asked[known].1 == Depth::All {
+                    continue;
+                }
+                // The system would keep both, and take back only one of them later.
+                self.asked.remove(known);
+                self.take_back(path);
+            } else if self.is_covered(path) {
+                continue;
+            }
+            let mode = match depth {
+                Depth::Files => RecursiveMode::NonRecursive,
+                Depth::All => RecursiveMode::Recursive,
+            };
+            match self.watcher.watch(path, mode) {
+                Ok(()) => self.asked.push((path.clone(), *depth)),
+                Err(error) => refused.push((path.clone(), error)),
+            }
+        }
+        refused
+    }
+
+    fn take_back(&mut self, path: &Path) {
+        let Err(error) = self.watcher.unwatch(path) else {
+            return;
+        };
+        // A path that was deleted is no longer watched: there is nothing to take back.
+        let is_gone = match &error.kind {
+            notify::ErrorKind::WatchNotFound => true,
+            notify::ErrorKind::Io(io) => io.kind() == io::ErrorKind::InvalidInput,
+            _ => false,
+        };
+        if is_gone {
+            tracing::debug!("{path:?} is gone and no longer watched: {error:?}");
+        } else {
+            tracing::error!(
+                "the watch of {path:?} could not be taken back: {error:?}"
+            );
+        }
+    }
+}
+
+struct Shared {
+    /// Locked for the whole of a change of the subscribers, and before them.
+    system: Mutex<System>,
+    /// The thread that tells the reports has them too, and nothing else, so it ends with the watcher.
+    subscribers: Arc<Mutex<Vec<Arc<Subscriber>>>>,
+    /// The thread that tells the reports.
+    teller: ThreadId,
+}
+
+impl Shared {
+    /// Asks the system for what the subscribers need now.
+    fn settle(&self, system: &mut System) -> Vec<(PathBuf, notify::Error)> {
+        let wanted: Vec<_> = self
+            .subscribers
+            .lock()
+            .iter()
+            .map(|it| (it.path.clone(), it.depth))
+            .collect();
+        system.settle(&wanted)
+    }
+
+    fn remove(&self, subscriber: &Arc<Subscriber>) {
+        self.subscribers
+            .lock()
+            .retain(|it| !Arc::ptr_eq(it, subscriber));
+    }
+}
+
+/// The watches of files and folders that are shared: two subscribers of one folder have one watch of the
+/// system, a file in a folder that is watched with all below it has none of its own, and the watch of
+/// the system ends with the last subscriber that needs it.
+///
+/// A clone is the same set. The reports are told on one thread of the set, in the order they came.
+#[derive(Clone)]
+pub struct Watches(Arc<Shared>);
+
+impl Watches {
+    /// A set that watches nothing yet.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the system does not let files be watched.
+    pub fn new() -> io::Result<Self> {
+        let (sender, reports) = unbounded();
+        let watcher = recommended_watcher(move |report| {
+            if sender.send(report).is_err() {
+                tracing::debug!("a report of files came at the end of their watch");
+            }
+        });
+        Ok(Self::over(watcher.map_err(io::Error::other)?, reports))
+    }
+
+    /// The set over `watcher`, which hears what comes by `reports`.
+    fn over(
+        watcher: RecommendedWatcher,
+        reports: Receiver<notify::Result<Event>>,
+    ) -> Self {
+        let subscribers = Arc::new(Mutex::new(Vec::new()));
+        let told = subscribers.clone();
+        // It ends when the watcher, which holds the sender, is dropped.
+        let teller = thread::spawn(move || {
+            for report in reports {
+                tell(report, &told);
+            }
+        });
+        Self(Arc::new(Shared {
+            system: Mutex::new(System {
+                watcher,
+                asked: Vec::new(),
+            }),
+            subscribers,
+            teller: teller.thread().id(),
+        }))
+    }
+
+    /// Calls `heard` with each change of `path`, a file or a folder, and of what is in it as deep as
+    /// `depth` says, until the subscription is dropped. `heard` runs on the thread of the set and holds
+    /// up the reports of all the others, so it only passes the report on.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the path is not there, as [`io::ErrorKind::NotFound`], or the system watches no more
+    /// of them.
+    pub fn subscribe(
+        &self,
+        path: &Path,
+        depth: Depth,
+        heard: impl Fn(Report) + Send + 'static,
+    ) -> io::Result<Subscription> {
+        let subscriber = Arc::new(Subscriber {
+            asked: path.to_path_buf(),
+            path: crate::canonicalize(path)?,
+            depth,
+            heard: Mutex::new(Some(Box::new(heard))),
+        });
+        let shared = &self.0;
+        let mut system = shared.system.lock();
+        shared.subscribers.lock().push(subscriber.clone());
+        let refused = shared.settle(&mut system);
+        let own = refused
+            .into_iter()
+            .find_map(|(path, error)| (path == subscriber.path).then_some(error));
+        if let Some(error) = own {
+            shared.remove(&subscriber);
+            // A deeper watch that was refused has taken the one of the others with it.
+            for (path, error) in shared.settle(&mut system) {
+                tracing::warn!(
+                    "{path:?} could not be watched again, its changes are not seen: {error:#}"
+                );
+            }
+            return Err(io::Error::other(error));
+        }
+        drop(system);
+        Ok(Subscription {
+            shared: shared.clone(),
+            subscriber,
+        })
+    }
+
+    /// The paths that the system was asked for, in the order it was.
+    #[cfg(test)]
+    fn asked(&self) -> Vec<PathBuf> {
+        let system = self.0.system.lock();
+        system.asked.iter().map(|(path, _)| path.clone()).collect()
+    }
+}
+
+impl fmt::Debug for Watches {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Watches").finish_non_exhaustive()
+    }
+}
+
+/// Tells one report of the system to the subscribers it is for.
+fn tell(report: notify::Result<Event>, subscribers: &Mutex<Vec<Arc<Subscriber>>>) {
+    let event = match report {
+        Ok(event) if event.need_rescan() => None,
+        Ok(event) => Some(event),
+        Err(error) => {
+            // What the system could not report of one change says nothing of the next: the watch
+            // goes on.
+            tracing::warn!(
+                "the watch of files reported an error for {:?}: {error:#}",
+                error.paths
+            );
+            None
+        }
+    };
+    // Not told under the lock: who hears can subscribe or unsubscribe.
+    let told: Vec<_> = subscribers
+        .lock()
+        .iter()
+        .filter_map(|subscriber| {
+            let report = match &event {
+                Some(event) if subscriber.wants(event) => {
+                    Report::Changed(subscriber.as_asked(event))
+                }
+                Some(_) => return None,
+                None => Report::Missed,
+            };
+            Some((subscriber.clone(), report))
+        })
+        .collect();
+    for (subscriber, report) in told {
+        if let Some(heard) = subscriber.heard.lock().as_ref() {
+            heard(report);
+        }
+    }
+}
+
+/// One subscriber of [`Watches`], until it is dropped. After the drop it is told nothing more, and what
+/// it was to be called with is dropped too. The drop waits for a report that is just being told.
+#[must_use = "its drop ends the subscription"]
+pub struct Subscription {
+    shared: Arc<Shared>,
+    subscriber: Arc<Subscriber>,
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        let shared = &self.shared;
+        let mut system = shared.system.lock();
+        shared.remove(&self.subscriber);
+        // What the watch of a folder has covered needs its own now.
+        for (path, error) in shared.settle(&mut system) {
+            tracing::warn!(
+                "{path:?} could not be watched again, its changes are not seen: {error:#}"
+            );
+        }
+        drop(system);
+        let heard = if thread::current().id() == shared.teller {
+            // It can be dropped by what it is just telling, which then goes with the subscriber.
+            self.subscriber
+                .heard
+                .try_lock()
+                .and_then(|mut heard| heard.take())
+        } else {
+            self.subscriber.heard.lock().take()
+        };
+        drop(heard);
+    }
+}
+
+impl fmt::Debug for Subscription {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Subscription")
+            .field("path", &self.subscriber.asked)
+            .field("depth", &self.subscriber.depth)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Folders that are watched until this is dropped.
 #[derive(Debug)]
 pub struct Watch(
-    #[expect(dead_code, reason = "its drop ends the watch")] RecommendedWatcher,
+    #[expect(dead_code, reason = "their drop ends the watch")] Vec<Subscription>,
 );
 
-/// Calls `changed` with the paths that have changed in the folders, on a thread of the system. No path means
-/// that some changes were missed, so anything can be another. The paths have no links in them.
+/// Calls `changed` with the paths that have changed in the folders, on a thread of the watch. No path
+/// means that some changes were missed, so anything can be another. The paths have no links in them.
 ///
 /// # Errors
 ///
@@ -29,28 +397,27 @@ pub fn watch<'a>(
     depth: Depth,
     changed: impl Fn(Vec<PathBuf>) + Send + 'static,
 ) -> io::Result<Watch> {
-    let mode = match depth {
-        Depth::Files => RecursiveMode::NonRecursive,
-        Depth::All => RecursiveMode::Recursive,
+    let watches = Watches::new()?;
+    // One thread calls it, the lock only lets the subscriptions share it.
+    let changed = Arc::new(Mutex::new(changed));
+    let subscribe = |folder: &Path| {
+        let changed = changed.clone();
+        let folder = crate::canonicalize(folder)?;
+        watches.subscribe(&folder, depth, move |report| {
+            let paths = match report {
+                Report::Changed(event) => event.paths,
+                Report::Missed => Vec::new(),
+            };
+            (*changed.lock())(paths);
+        })
     };
-    let heard = move |event: notify::Result<Event>| match event {
-        Ok(event) if matches!(event.kind, EventKind::Access(_)) => {}
-        Ok(event) => changed(event.paths),
-        Err(error) => {
-            tracing::warn!(%error, "a change of files may be missed");
-            changed(Vec::new());
-        }
-    };
-    let mut watcher =
-        notify::recommended_watcher(heard).map_err(io::Error::other)?;
-    for folder in folders {
-        watcher.watch(folder, mode).map_err(io::Error::other)?;
-    }
-    Ok(Watch(watcher))
+    let subscriptions = folders.into_iter().map(subscribe);
+    Ok(Watch(subscriptions.collect::<io::Result<_>>()?))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
@@ -90,5 +457,247 @@ mod tests {
         waits(&of_files, &near);
 
         watch([folder.join("gone").as_path()], Depth::Files, |_| {}).unwrap_err();
+    }
+
+    /// What a subscriber of the number is told of, as (number, path).
+    type Told = mpsc::Receiver<(usize, PathBuf)>;
+
+    /// Subscribes as the subscriber `number`, whose paths go to `sender`.
+    fn subscribe(
+        watches: &Watches,
+        path: &Path,
+        depth: Depth,
+        number: usize,
+        sender: &mpsc::Sender<(usize, PathBuf)>,
+    ) -> Subscription {
+        let sender = sender.clone();
+        let heard = move |report| {
+            let Report::Changed(event) = report else {
+                return;
+            };
+            for path in event.paths {
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "the watch goes on for a moment after the test has ended"
+                )]
+                let _ = sender.send((number, path));
+            }
+        };
+        watches.subscribe(path, depth, heard).unwrap()
+    }
+
+    /// Whether the subscriber `number` is told of a write to `file`, which is waited for.
+    fn is_told(told: &Told, number: usize, file: &Path) -> bool {
+        crate::write(file, "another").unwrap();
+        let end = Instant::now() + LIMIT;
+        while let Ok(heard) = told.recv_timeout(end - Instant::now()) {
+            if heard == (number, file.to_path_buf()) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// A folder for a test, without links in its path, and the folder `in` with `a.txt` in it.
+    fn folder_with_file() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let held = tempfile::tempdir().unwrap();
+        let inner = held.path().canonicalize().unwrap().join("in");
+        crate::create_dir(&inner).unwrap();
+        let file = inner.join("a.txt");
+        crate::write(&file, "").unwrap();
+        (held, inner, file)
+    }
+
+    #[test]
+    fn a_report_names_the_path_each_watch_asked_for() {
+        let folder = tempfile::tempdir().unwrap();
+        let real = folder.path().join("real");
+        let linked = folder.path().join("linked");
+        crate::create_dir(&real).unwrap();
+        crate::write(real.join("a.txt"), "alpha").unwrap();
+        crate::symlink(&real, &linked).unwrap();
+
+        let (sender, told) = mpsc::channel();
+        let watches = Watches::new().unwrap();
+        let _held = [
+            subscribe(&watches, &linked, Depth::All, 1, &sender),
+            subscribe(&watches, &real.join("a.txt"), Depth::Files, 2, &sender),
+            subscribe(&watches, &linked.join("a.txt"), Depth::Files, 3, &sender),
+        ];
+        crate::write(real.join("a.txt"), "beta").unwrap();
+
+        let mut waited_for = vec![
+            (1, linked.join("a.txt")),
+            (2, real.join("a.txt")),
+            (3, linked.join("a.txt")),
+        ];
+        while !waited_for.is_empty() {
+            let heard = told
+                .recv_timeout(LIMIT)
+                .unwrap_or_else(|_| panic!("no report of {waited_for:?}"));
+            waited_for.retain(|waited| *waited != heard);
+        }
+    }
+
+    #[test]
+    fn a_file_in_a_watched_folder_needs_no_watch_of_its_own() {
+        let (held, folder_in, inside) = folder_with_file();
+        let outside = held.path().canonicalize().unwrap().join("b.txt");
+        crate::write(&outside, "").unwrap();
+        let (sender, told) = mpsc::channel();
+        let watches = Watches::new().unwrap();
+
+        let of_folder = subscribe(&watches, &folder_in, Depth::All, 1, &sender);
+        let of_inside = subscribe(&watches, &inside, Depth::Files, 2, &sender);
+        assert_eq!(watches.asked(), std::slice::from_ref(&folder_in));
+        assert!(is_told(&told, 2, &inside));
+        let of_outside = subscribe(&watches, &outside, Depth::Files, 2, &sender);
+        assert_eq!(watches.asked(), [folder_in.clone(), outside.clone()]);
+        assert!(is_told(&told, 2, &outside));
+
+        // Without the folder the file is watched on its own.
+        drop(of_folder);
+        assert_eq!(watches.asked(), [outside.clone(), inside.clone()]);
+        assert!(is_told(&told, 2, &inside));
+        drop(of_inside);
+        drop(of_outside);
+        assert_eq!(watches.asked(), [] as [PathBuf; 0]);
+    }
+
+    /// What the system could not report of one change does not end the reports of the next.
+    #[test]
+    fn a_report_of_an_error_does_not_end_the_watch() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("a.txt");
+        crate::write(&file, "alpha").unwrap();
+        let real = file.canonicalize().unwrap();
+
+        // In place of the system's own reports.
+        let (reports, taken) = unbounded();
+        let watches = Watches::over(recommended_watcher(|_| {}).unwrap(), taken);
+        let (sender, told) = mpsc::channel();
+        let (missed, is_missed) = mpsc::channel();
+        let _held = subscribe(&watches, &file, Depth::Files, 7, &sender);
+        let _other = watches
+            .subscribe(folder.path(), Depth::Files, move |report| {
+                if matches!(report, Report::Missed) {
+                    missed.send(()).unwrap();
+                }
+            })
+            .unwrap();
+
+        let error = notify::Error::generic("the queue ran over");
+        reports.send(Err(error)).unwrap();
+        let kind = EventKind::Modify(ModifyKind::Any);
+        reports.send(Ok(Event::new(kind).add_path(real))).unwrap();
+        assert_eq!(told.recv_timeout(LIMIT).ok(), Some((7, file)));
+        // Who cannot do without a change hears that some were missed.
+        assert_eq!(is_missed.recv_timeout(LIMIT), Ok(()));
+    }
+
+    #[test]
+    fn two_subscribers_of_a_folder_share_one_watch_that_ends_with_the_last() {
+        let (_held, folder, file) = folder_with_file();
+        let (sender, told) = mpsc::channel();
+        let watches = Watches::new().unwrap();
+        // A clone is the same set.
+        let first = subscribe(&watches, &folder, Depth::All, 1, &sender);
+        let second = subscribe(&watches.clone(), &folder, Depth::All, 2, &sender);
+        assert_eq!(watches.asked(), std::slice::from_ref(&folder));
+
+        // Each of them is told of the change.
+        crate::write(&file, "another").unwrap();
+        let mut waited_for = vec![(1, file.clone()), (2, file.clone())];
+        while !waited_for.is_empty() {
+            let heard = told
+                .recv_timeout(LIMIT)
+                .unwrap_or_else(|_| panic!("no report of {waited_for:?}"));
+            waited_for.retain(|waited| *waited != heard);
+        }
+
+        drop(first);
+        assert_eq!(watches.asked(), std::slice::from_ref(&folder));
+        assert!(is_told(&told, 2, &file));
+        drop(second);
+        assert_eq!(watches.asked(), [] as [PathBuf; 0]);
+    }
+
+    #[test]
+    fn a_dropped_subscriber_is_told_nothing_and_holds_nothing() {
+        let (_held, folder, file) = folder_with_file();
+        let (sender, told) = mpsc::channel();
+        let watches = Watches::new().unwrap();
+        let stays = subscribe(&watches, &folder, Depth::All, 1, &sender);
+
+        // How many times the other one was called. Only what it is called with holds it too.
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counts = calls.clone();
+        let gone = watches
+            .subscribe(&folder, Depth::All, move |_| {
+                counts.fetch_add(1, Ordering::SeqCst);
+            })
+            .unwrap();
+        assert!(is_told(&told, 1, &file));
+        // The reports of one change come to it too, before or after the other one.
+        let end = Instant::now() + LIMIT;
+        while calls.load(Ordering::SeqCst) == 0 {
+            assert!(
+                Instant::now() < end,
+                "the second subscriber is told nothing"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        drop(gone);
+        assert_eq!(Arc::strong_count(&calls), 1);
+        let before = calls.load(Ordering::SeqCst);
+        // The one that stays hears of the next change after the dropped one would have.
+        assert!(is_told(&told, 1, &file));
+        assert_eq!(calls.load(Ordering::SeqCst), before);
+        assert_eq!(watches.asked(), std::slice::from_ref(&folder));
+        drop(stays);
+    }
+
+    #[test]
+    fn a_subscriber_can_unsubscribe_by_what_it_hears() {
+        let (_held, folder, file) = folder_with_file();
+        let watches = Watches::new().unwrap();
+        let own = Arc::new(Mutex::new(None::<Subscription>));
+        let (done, is_done) = mpsc::channel();
+        let dropped = own.clone();
+        let subscription = watches.subscribe(&folder, Depth::All, move |_| {
+            drop(dropped.lock().take());
+            done.send(()).unwrap();
+        });
+        *own.lock() = Some(subscription.unwrap());
+        crate::write(&file, "another").unwrap();
+        assert_eq!(is_done.recv_timeout(LIMIT), Ok(()));
+        assert_eq!(watches.asked(), [] as [PathBuf; 0]);
+    }
+
+    /// The system tells a watch of a folder alone nothing of what is deeper.
+    #[test]
+    fn a_deeper_subscriber_of_a_watched_folder_is_told_of_what_is_deep() {
+        let (held, _inner, deep) = folder_with_file();
+        let folder = held.path().canonicalize().unwrap();
+        let (sender, told) = mpsc::channel();
+        let watches = Watches::new().unwrap();
+        let _near = subscribe(&watches, &folder, Depth::Files, 1, &sender);
+        let all = subscribe(&watches, &folder, Depth::All, 2, &sender);
+        assert_eq!(watches.asked(), std::slice::from_ref(&folder));
+        assert!(is_told(&told, 2, &deep));
+
+        // The one that is left is told only of what is right in the folder.
+        drop(all);
+        let near = folder.join("b.txt");
+        crate::write(&deep, "once more").unwrap();
+        crate::write(&near, "").unwrap();
+        loop {
+            let heard = told.recv_timeout(LIMIT).unwrap();
+            assert_ne!(heard, (1, deep.clone()));
+            if heard == (1, near.clone()) {
+                break;
+            }
+        }
     }
 }

@@ -8,6 +8,7 @@
 
 mod error;
 mod local;
+pub mod repository;
 mod state;
 mod table;
 mod watch;
