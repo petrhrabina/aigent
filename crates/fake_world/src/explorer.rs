@@ -13,6 +13,8 @@ impl Files for FakeWorld {
         self.files_changed.subscribe()
     }
 
+    fn watch(&self, _: Option<&Path>) {}
+
     fn entries(
         &self,
         cwd: &Path,

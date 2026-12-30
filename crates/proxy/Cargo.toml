@@ -17,7 +17,6 @@ crossbeam-channel = { workspace = true }
 git2              = { workspace = true }
 notify            = { workspace = true }
 parking_lot       = { workspace = true }
-regex             = { workspace = true }
 serde_json        = { workspace = true }
 tempfile          = { workspace = true }
 tracing           = { workspace = true }
@@ -35,13 +34,8 @@ rpc               = { workspace = true }
 # deleting files
 trash = "3.0.6"
 
-# search
-fs            = { workspace = true }
-grep-matcher  = "0.1"
-grep-regex    = "0.1"
-grep-searcher = "0.1"
-ignore        = "0.4"
-process       = { workspace = true }
+fs      = { workspace = true }
+process = { workspace = true }
 
 [dev-dependencies]
 # The tests of the catalog run on the dispatcher, so they are here.

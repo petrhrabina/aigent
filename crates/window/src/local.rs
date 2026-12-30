@@ -5,9 +5,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use buffer::OpenFiles;
 use db::Database;
 use document::LocalCopies;
 use explorer::LocalFiles;
+use fs::Watches;
 use git::LocalRepositories;
 use grammars::Grammars;
 use lsp::LocalHost;
@@ -33,6 +35,8 @@ pub struct LocalParts {
     worktrees: worktree::LocalStore,
     /// The proxy of each folder that is used, a main folder or a worktree.
     roots: Roots,
+    /// The texts of the files that are open in the proxies.
+    open_files: OpenFiles,
     /// `None` offers no threads.
     conversations: Option<Arc<LocalConversations>>,
     /// `None` offers no workflows.
@@ -73,7 +77,9 @@ impl LocalParts {
         let workspaces = workspace::LocalStore::new(database.clone());
         let projects = project::LocalStore::new(database.clone());
         let records = Records::new(database.clone());
-        let roots = Roots::new(idle, environment.clone());
+        let open_files = OpenFiles::default();
+        let roots =
+            Roots::with_open_files(idle, environment.clone(), open_files.clone());
         let worktrees = worktree::LocalStore::new(
             database.clone(),
             projects.clone(),
@@ -88,6 +94,7 @@ impl LocalParts {
             projects,
             worktrees,
             roots,
+            open_files,
             conversations: None,
             workflows: None,
             pages: None,
@@ -258,8 +265,14 @@ impl LocalParts {
 
     /// All of them for a window. Each call would make others of those that nobody has asked for before, so it
     /// is made once.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the system does not let files be watched.
     #[must_use]
     pub fn parts(&self) -> Parts {
+        let watches = Watches::new()
+            .expect("the system lets the files of a folder be watched");
         let roots = || self.roots.clone();
         let documents = LocalCopies::new(roots());
         let documents = match self.grammars.clone() {
@@ -277,9 +290,9 @@ impl LocalParts {
             worktrees: Arc::new(self.worktrees.clone()),
             shells: shells.map(|it| Arc::new(it) as _),
             repositories: Some(Arc::new(LocalRepositories::new(roots()))),
-            searcher: Some(Arc::new(LocalSearcher::new(roots()))),
+            searcher: Some(Arc::new(LocalSearcher::new(self.open_files.clone()))),
             tasks: self.tasks.clone().map(|it| it as _),
-            files: Some(Arc::new(LocalFiles::new(roots()))),
+            files: Some(Arc::new(LocalFiles::new(watches))),
             pages: self.pages.clone().map(|it| it as _),
             workflows: self.workflows.clone().map(|it| it as _),
             threads: self.conversations.clone().map(|it| it as _),

@@ -13,22 +13,24 @@ name = "explorer"
 path = "src/explorer.rs"
 
 [dependencies]
+buffer      = { workspace = true }
 diagnostics = { workspace = true }
 events      = { workspace = true }
 fs          = { workspace = true }
 futures     = { workspace = true }
 gpui-kit    = { workspace = true }
 loadable    = { workspace = true }
-proxy       = { workspace = true }
-root        = { workspace = true }
-rpc         = { workspace = true }
+notify      = { workspace = true }
+parking_lot = { workspace = true }
 thiserror   = { workspace = true }
+tracing     = { workspace = true }
+
+[dependencies.human-sort]
+git = "https://github.com/dragazo/human-sort"
+rev = "1e74db1e09e8194ba88ad983723cf6f8b0c365da"
 
 [dev-dependencies]
-process  = { workspace = true }
 tempfile = { workspace = true }
-
-paths = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

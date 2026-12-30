@@ -1,4 +1,5 @@
 pub mod disk;
+mod open_files;
 
 use std::{
     io::{self, ErrorKind, Write},
@@ -13,6 +14,8 @@ use rpc::{
     buffer::BufferId,
     disk::{DiskStamp, Overwrite},
 };
+
+pub use open_files::{OpenFile, OpenFiles};
 
 /// An edit that does not follow the text of the buffer: one before it was lost, or it came twice.
 /// The buffer stays as it was and has to be given the whole text.

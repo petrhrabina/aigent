@@ -11,8 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use explorer::{Error, Files, LocalFiles};
-use process::Environment;
-use root::Roots;
+use fs::Watches;
 
 /// Far more than it takes on a busy computer.
 const LIMIT: Duration = Duration::from_secs(20);
@@ -22,14 +21,10 @@ struct Test {
     files: LocalFiles,
 }
 
-/// With a home folder of its own, which there can be once in a process: nextest gives each test one.
 fn start() -> Test {
-    let folder = tempfile::tempdir().unwrap();
-    paths::Directory::set_home(&folder.path().join("home")).unwrap();
-    let roots = Roots::new(root::IDLE, Environment::inherited());
     Test {
-        folder,
-        files: LocalFiles::new(roots),
+        folder: tempfile::tempdir().unwrap(),
+        files: LocalFiles::new(Watches::new().unwrap()),
     }
 }
 
@@ -59,6 +54,13 @@ impl Test {
 #[test]
 fn a_folder_is_listed_one_level_at_a_time() {
     let test = start();
+    let numbers = test.folder(&["f10.md", "f9.md", "F1.md"]);
+    let in_order = ["F1.md", "f9.md", "f10.md"];
+    assert_eq!(test.entries(&numbers, "", &[]), in_order);
+    for name in in_order {
+        fs::remove_file(numbers.join(name)).unwrap();
+    }
+
     let cwd = test.folder(&["src/bin/a.rs", "src/b.rs", "B.md", "a.md"]);
     assert_eq!(test.entries(&cwd, "", &[]), ["src/", "a.md", "B.md"]);
     assert_eq!(test.entries(&cwd, "src", &[]), ["src/bin/", "src/b.rs"]);
@@ -81,12 +83,10 @@ fn a_folder_is_listed_one_level_at_a_time() {
     assert!(matches!(error(&cwd.join("gone"), ""), Error::NotFound(_)));
 }
 
-#[test]
-fn changes_on_the_disk_are_told_and_then_known() {
-    let test = start();
-    let cwd = test.folder(&["a.md", "b.md"]);
+/// The folders that are told as changed.
+fn told(files: &LocalFiles) -> mpsc::Receiver<PathBuf> {
     let (sender, told) = mpsc::channel();
-    let heard = test.files.changed();
+    let heard = files.changed();
     // The stream has no wait with a limit, the channel has.
     thread::spawn(move || {
         for cwd in futures::executor::block_on_stream(heard) {
@@ -95,11 +95,44 @@ fn changes_on_the_disk_are_told_and_then_known() {
             }
         }
     });
-    // The folder is watched once something of it was read.
-    test.entries(&cwd, "", &[]);
+    told
+}
+
+#[test]
+fn changes_on_the_disk_are_told_and_then_known() {
+    let test = start();
+    let cwd = test.folder(&["a.md", "b.md"]);
+    let told = told(&test.files);
+    test.files.watch(Some(&cwd));
+    // Who has read it before the watch has begun has to read it again.
+    assert_eq!(told.recv_timeout(LIMIT).unwrap(), cwd);
     fs::remove_file(cwd.join("b.md")).unwrap();
     assert_eq!(told.recv_timeout(LIMIT).unwrap(), cwd);
     assert_eq!(test.entries(&cwd, "", &[]), ["a.md"]);
+}
+
+#[test]
+fn only_the_last_folder_is_watched_once_it_is_there() {
+    let test = start();
+    let first = test.folder(&["a.md"]);
+    let later = test.folder.path().join("later");
+    let told = told(&test.files);
+    test.files.watch(Some(&first));
+    assert_eq!(told.recv_timeout(LIMIT).unwrap(), first);
+    test.files.watch(Some(&later));
+    // It waits for the watch, which there is none of.
+    assert!(test.files.entries(&later, "", &[]).is_err());
+    // The system can tell late of how the first was made.
+    thread::sleep(Duration::from_secs(1));
+    assert!(told.try_iter().all(|cwd| cwd == first));
+
+    fs::create_dir(&later).unwrap();
+    fs::write(first.join("b.md"), "").unwrap();
+    test.entries(&later, "", &[]);
+    // With the read of the folder its watch begins, and that of the first is over.
+    assert_eq!(told.recv_timeout(LIMIT).unwrap(), later);
+    fs::write(later.join("c.md"), "").unwrap();
+    assert_eq!(told.recv_timeout(LIMIT).unwrap(), later);
 }
 
 #[test]

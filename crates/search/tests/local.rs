@@ -10,8 +10,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use process::Environment;
-use root::Roots;
+use buffer::OpenFiles;
 use search::{End, Error, FileMatches, Found, Id, LocalSearcher, Query, Searcher};
 
 /// Far more than it takes on a busy computer.
@@ -19,16 +18,15 @@ const LIMIT: Duration = Duration::from_secs(20);
 
 struct Test {
     folder: tempfile::TempDir,
+    open: OpenFiles,
     searcher: LocalSearcher,
     found: mpsc::Receiver<Found>,
 }
 
-/// With a home folder of its own, which there can be once in a process: nextest gives each test one.
 fn start() -> Test {
     let folder = tempfile::tempdir().unwrap();
-    paths::Directory::set_home(&folder.path().join("home")).unwrap();
-    let searcher =
-        LocalSearcher::new(Roots::new(root::IDLE, Environment::inherited()));
+    let open = OpenFiles::default();
+    let searcher = LocalSearcher::new(open.clone());
     let (sender, found) = mpsc::channel();
     let heard = searcher.found();
     // The stream has no wait with a limit, the channel has.
@@ -41,6 +39,7 @@ fn start() -> Test {
     });
     Test {
         folder,
+        open,
         searcher,
         found,
     }
@@ -152,4 +151,49 @@ fn a_folder_that_is_gone_is_told_by_its_name() {
         .start(&gone, &plain("a"), &[], Id::next())
         .unwrap_err();
     assert!(matches!(error, Error::NoFolder(_)), "{error:?}");
+}
+
+#[test]
+fn what_is_written_and_not_saved_is_searched() {
+    let test = start();
+    let cwd = test.folder(&[("a.md", "on the disk")]);
+    let file = test.open.open(&cwd.join("a.md"), "in the editor".into());
+    assert_eq!(paths(&test.search(&cwd, &plain("editor"), &[]).0), ["a.md"]);
+    assert_eq!(paths(&test.search(&cwd, &plain("disk"), &[]).0), [""; 0]);
+    file.set("written on".into());
+    assert_eq!(
+        paths(&test.search(&cwd, &plain("written"), &[]).0),
+        ["a.md"]
+    );
+}
+
+#[test]
+fn a_search_ends_only_the_older_ones_in_its_folder() {
+    let test = start();
+    let cwd = test.folder(&[("a.md", "one"), ("inside/b.md", "one")]);
+    let ids: Vec<_> = (0..4).map(|_| Id::next()).collect();
+    let start = |cwd: &Path, id| {
+        test.searcher.start(cwd, &plain("one"), &[], id).unwrap();
+    };
+    let ended = || loop {
+        let part = test.found.recv_timeout(LIMIT).unwrap();
+        if part.end.is_some() {
+            return part.search;
+        }
+    };
+    start(&cwd, ids[1]);
+    assert_eq!(ended(), ids[1]);
+    // The start of an older one can come late, and so can its stop. The other folder does not know of
+    // the newer one.
+    start(&cwd, ids[0]);
+    start(&cwd.join("inside"), ids[0]);
+    assert_eq!(ended(), ids[0]);
+    test.searcher.stop(&cwd, ids[0]);
+    // A stop can come before its start.
+    test.searcher.stop(&cwd, ids[2]);
+    start(&cwd, ids[2]);
+    start(&cwd, ids[3]);
+    assert_eq!(ended(), ids[3]);
+    let more = test.found.recv_timeout(Duration::from_millis(300));
+    assert!(more.is_err(), "{more:?}");
 }

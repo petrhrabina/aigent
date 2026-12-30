@@ -76,6 +76,7 @@ impl Explorer {
     /// The tools work over another folder now.
     pub fn show(&mut self, cwd: Option<PathBuf>, cx: &mut Context<Self>) {
         if self.cwd != cwd {
+            self.files.watch(cwd.as_deref());
             self.cwd = cwd;
             cx.notify();
         }

@@ -12,6 +12,8 @@ mod local;
 mod matches;
 mod names;
 mod searcher;
+mod text;
+mod walk;
 
 use std::sync::Arc;
 

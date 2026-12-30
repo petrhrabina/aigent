@@ -6,7 +6,6 @@ mod git_tests;
 mod git_write;
 #[cfg(test)]
 mod plugin_catalog_tests;
-pub mod search;
 
 pub use plugin_host::lsp::wait_for_servers;
 
