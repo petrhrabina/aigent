@@ -37,6 +37,7 @@ Jediná brána. Co je commitnuté, to prošlo, proto se před commitem nic nepou
 | `claude_agent:checks:commit` | typy a testy TypeScriptu v `claude_agent/` s pokrytím aspoň 90 % každého souboru, lint crate `claude_agent`, kde je chyba i varování |
 | `test:unit` | všechny testy: logiku funkcí a crates, celé okno nad vymyšlenými daty, i testy `properties` s méně vstupy a testy `claude_agent` |
 | `test:doc` | příklady kódu v komentářích |
+| `checks:doc` | odkazy v komentářích, které nikam nevedou. Web z komentářů vyrobí a otevře `task doc` |
 | `test:property` | co má platit vždy, na 100 tisících náhodných vstupů, drahé testy na 5 tisících |
 | `claude_agent:checks:merge` | testy protokolu proti sestavenému sidecaru, pokrytí crate `claude_agent` aspoň 97 % řádků |
 

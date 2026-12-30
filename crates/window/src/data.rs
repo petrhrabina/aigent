@@ -122,7 +122,7 @@ impl EditorTab {
         })
     }
 
-    /// The name of the file. A workflow has its own, see [`Data::tab_name`].
+    /// The name of the file. A workflow has its own, see [`crate::WindowState::tab_name`].
     #[must_use]
     pub fn name(&self) -> &str {
         match (self.kind, self.path.as_str()) {

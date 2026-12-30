@@ -41,6 +41,7 @@ tasks:
       - task: :claude_agent:checks:commit
       - task: :test:unit
       - task: :test:doc
+      - task: doc
       - task: :test:property
         vars: { CASES: 100000 }
       - task: :claude_agent:checks:merge
@@ -144,6 +145,14 @@ tasks:
         msg: '{{.MISSING_TOOL}}'
     sources: *structure-sources
     cmd: cargo shear {{.CLI_ARGS}}
+
+  doc:
+    desc: 'Najde v komentářích odkazy, které nikam nevedou, web k prohlížení: task doc (rustdoc)'
+    deps: [':claude_agent:build']
+    sources: *rust-sources
+    env:
+      RUSTDOCFLAGS: -D warnings
+    cmd: cargo doc {{.DOC_BUILD}}
 
   orphans:
     desc: 'Najde soubory .rs, které žádný mod nepřipojuje, trvá desítky minut (cargo-modules)'

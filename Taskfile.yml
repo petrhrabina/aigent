@@ -13,9 +13,11 @@ includes:
     dir: ./claude_agent
 
 vars:
-  # Překlad pro kontroly a testy: profil ci, všechny cíle včetně testů.
+  # Překlad pro kontroly a testy: profil checks, všechny cíle včetně testů.
   CHECKS_BUILD: --profile checks --workspace --all-targets
   APP_BUILD: --profile fastdev --package app --bin aigent
+  # Dokumentace všech našich crates, bez závislostí.
+  DOC_BUILD: --profile checks --workspace --no-deps
   # Nightly překladač, ve kterém je Miri. Pevný, aby výsledek nezávisel na dni.
   MIRI_TOOLCHAIN: nightly-2026-11-17
   MISSING_TOOL: 'Chybí nástroj pro tuhle úlohu: task repo:setup:tools'
@@ -37,14 +39,17 @@ tasks:
     summary: |
       Workspaces, stav okna, log a deník chyb jsou v ~/.aigent. Jinou složku, třeba na zkoušku, určí
       AIGENT_HOME: AIGENT_HOME=/tmp/aigent task run
+    deps: [claude_agent:build]
     cmd: cargo run {{.APP_BUILD}}
 
   run:debug:
     desc: Spustí Aigent s ladicími informacemi pro debugger, má vlastní sestavení
+    deps: [claude_agent:build]
     cmd: cargo run {{.APP_BUILD | replace "fastdev" "debugging"}}
 
   build:
     desc: Přeloží Aigent pro task run do target/fastdev, bez spuštění a bez kontrol
+    deps: [claude_agent:build]
     cmd: cargo build {{.APP_BUILD}}
 
   errors:
@@ -52,6 +57,14 @@ tasks:
     silent: true
     cmd: cargo run --quiet --package diagnostics --bin errors -- {{.CLI_ARGS}}
 
+  doc:
+    desc: Vyrobí web dokumentace všech crates z komentářů v kódu a otevře ho (rustdoc)
+    deps: [claude_agent:build]
+    cmds:
+      - cargo doc {{.DOC_BUILD}}
+      - open target/doc/window/index.html
+
   preview:
     desc: 'Nakreslí stránky okna do target/preview, bez otevření okna: task preview [-- část názvu]'
+    deps: [claude_agent:build]
     cmd: cargo run --quiet --profile checks --package workbench --example preview -- {{.CLI_ARGS}}

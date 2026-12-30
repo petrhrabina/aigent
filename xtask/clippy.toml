@@ -1,0 +1,4 @@
+# The rules of the root `clippy.toml` are about what the application may do with files and programs.
+# This tool is not a part of it and cannot use its crates `fs` and `process`.
+
+allow-unwrap-in-tests = true
