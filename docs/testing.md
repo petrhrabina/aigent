@@ -17,6 +17,7 @@ Jediná brána. Co je commitnuté, to prošlo, proto se před commitem nic nepou
 | Úloha | Co kontroluje |
 | --- | --- |
 | `checks:fmt`, `claude_agent:fmt` | formát, rovnou ho opraví |
+| `checks:lint:structure` | pravidla stavby, trvají pár sekund: nečtené exporty, kruhy mezi moduly, závislosti proti směru a kolik crates se znovu přeloží po změně každého crate (`xtask/rebuilds.txt`, číslo smí jen klesat) |
 | `claude_agent:checks:version` | změna programu v `claude_agent/` zvýšila verzi v `package.json` |
 | `claude_agent:checks:ts` | typy a testy TypeScriptu, jen když se `claude_agent/` změnil |
 | `test:changed` | testy crates, které se změnily, a všech, co na nich stojí. Přeloží i ostatní testy a příklady. Commit bez kódu netestuje nic |

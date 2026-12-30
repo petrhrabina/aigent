@@ -14,8 +14,10 @@ tasks:
     summary: |
       Pouští ji git hook před každým commitem, i před tím, který dokončuje sloučení. Mění soubory: formát.
       Testuje crates, které se změnily, a všechno, co na nich stojí. Commit bez kódu netestuje nic.
+      Pravidla stavby (lint:structure) běží celá, trvají pár sekund: nová závislost, po které se překládá víc, neprojde.
     cmds:
       - task: fmt
+      - task: lint:structure
       - task: :claude_agent:fmt
       - task: :claude_agent:checks:version
       - task: :claude_agent:checks:ts
