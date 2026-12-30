@@ -16,6 +16,7 @@
 - Každé tlačítko má tooltip, který řekne, co udělá. Hlídá to `task checks:lint:structure`.
 - `pub` má v knihovně jen to, co čte jiný crate, jinak `pub(crate)`. Moduly netvoří kruhy. Hlídá to `task checks:lint:structure`, starší nálezy v `xtask/baseline.txt` se smí jen ubírat.
 - Kód hlídá jediný hook, před commitem: `task checks:commit` opraví formát a otestuje, co mohla změna rozbít. `task checks:full`, tedy všechny kontroly zdarma i dlouhé náhodné testy, se pouští jen po velkém celku práce. `task checks:build` před vydáním pouští uživatel, agent jen na jeho výslovný pokyn. Druhy testů a kam který patří: [docs/testing.md](docs/testing.md).
+- Změna crate nesmí znovu překládat víc crates než dřív: počty jsou v `xtask/rebuilds.txt` a smí jen klesat. Hlídá to `task checks:lint:structure`, řádek nového crate přidá `task checks:lint:structure:fix`.
 - Než rozdělíš crate, podívej se na `task crates:analyze` (co ušetří překlad) a `task crates:exports` (co patří jinam).
 
 ## Okno

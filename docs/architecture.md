@@ -47,6 +47,9 @@ flowchart TB
     app --> window
 ```
 
+Šipka `část_view` → `window` je dnešní stav. Cíl je v [Události a příkazy](#události-a-příkazy),
+šipku odebere další úkol.
+
 - `<část>` nezávisí na žádném `*_view`, na `ui`, `workbench` ani `app`.
 - `<část>_view` nezávisí na jiném `*_view`, stav jiné části čte z její entity. Výjimka jsou přehledy
   (`sidebar`, `overview`, `project_view`), které skládají panely, řádky a ikony více částí.
@@ -55,6 +58,41 @@ flowchart TB
 - `workbench` kreslí okno: záložky, panely, stavový řádek, paletu, menu a klávesy.
 - `app` je binárka: otevře databázi, prostředí shellu a log, vyrobí `LocalParts` a dá je oknu.
 - Kruh mezi crates nejde přeložit, kruh mezi moduly odmítne `cargo xtask lint`.
+- Změna crate přeloží znovu všechny, které na něm stojí, i nepřímo. Kolik jich je, hlídá pravidlo
+  `rebuild-count`: číslo v `xtask/rebuilds.txt` smí jen klesat.
+
+## Události a příkazy
+
+- **Událost** je fakt, který se stal. Má jméno v minulém čase (`Committed`, `FileClicked`), patří
+  odesílateli a ten neví, kdo poslouchá ani co s ní udělá.
+- **Příkaz** má jednoho příjemce a čeká splnění. Je to volání metody (`documents.open(path)`), ne
+  událost. „Otevři soubor“ je příkaz.
+- **Společný výčet událostí není**, každá část má vlastní.
+- **Reakce jedné části na událost druhé** se zapisují jen ve `window` a `workbench`. Části o sobě
+  nevědí.
+- **Cíl, dnes ještě neplatí:** panel (`*_view`) nezávisí na `window`. Dostane entitu své části
+  a hodnoty, které potřebuje, a co uživatel udělal, oznámí jako fakt. Rozhodne `workbench`. Dnes
+  panely na `window` závisí a volají jeho akce, změní to a pohlídá další úkol.
+
+```mermaid
+flowchart LR
+    panel[panel: část_view]
+    workbench[workbench: rozhodne]
+    part[část: stav]
+    panel -- událost: co uživatel udělal --> workbench
+    workbench -- příkaz: volání metody --> part
+    part -- událost: co se změnilo --> panel
+```
+
+| Co nese | Čím | Kde |
+|---|---|---|
+| událost | `cx.emit` a `cx.subscribe` | ve vlákně okna, mezi entitami |
+| událost | `events::Sender` z našeho crate `events` | mezi vlákny |
+| příkaz | volání metody | ve vlákně okna |
+| příkaz | kanál (`crossbeam-channel`) jako fronta příkazů | pro vlákno, které je plní |
+
+Jména, která pravidlo porušují a přejmenují se později: `document::Event::Show` a `Choose` a
+`sidebar::TreePanelEvent::Open` a `OpenHome`. Jsou to příkazy zapsané jako události.
 
 ## Přístup ven má jedno místo
 
