@@ -2,8 +2,8 @@
 
 use std::path::PathBuf;
 
-use app_state::{AppState, Slot};
-use domain::{Feature, Place, Project, ProjectId, Worktree};
+use app_state::AppState;
+use domain::{Project, ProjectId, Worktree};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, Sizable, StyledExt,
     button::{Button, ButtonVariants},
@@ -20,6 +20,7 @@ use gpui_kit::{
 };
 use loadable::Loadable;
 use page::Scope;
+use thread::Place;
 use ui::{
     Field, ago, confirm, failed, loading, message, open_form, row, run_status,
     section, thread_icon,
@@ -226,7 +227,7 @@ impl ProjectView {
     /// shown.
     fn threads(&self, project: &Project, cx: &Context<Self>) -> Option<AnyElement> {
         let state = self.state.read(cx);
-        if !state.offers(Feature::Threads) {
+        if !state.offers_threads() {
             return None;
         }
         let content = match state.placed_threads(cx) {
@@ -234,7 +235,7 @@ impl ProjectView {
             Loadable::Failed(error) => failed(
                 "retry-project-threads",
                 &error,
-                self.retry(|state, cx| state.retry(Slot::Threads, cx)),
+                self.retry(AppState::retry_threads),
             ),
             Loadable::Ready(_) => {
                 let threads = state.other_threads_of(&project.id, cx);
@@ -526,7 +527,7 @@ pub fn worktree_row(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let data = state.read(cx);
-    let thread = data.main_thread_of(worktree);
+    let thread = data.main_thread_of(worktree, cx);
     let is_removed = data.is_removed(&worktree.id, cx);
     let id = |action: &str| SharedString::from(format!("{action}-{}", worktree.id));
     let tag = |text: &'static str| Tag::warning().outline().small().child(text);

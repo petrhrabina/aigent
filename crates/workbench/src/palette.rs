@@ -6,10 +6,10 @@
 //! `Command` of the library draws the field and the list. It can filter only by the whole query
 //! with its prefix, so the filter is here and the library gets a finished list.
 
+use loadable::Loadable;
 use std::rc::Rc;
 
-use app_state::{AppState, EditorTab, Loadable, SymbolsOf, TabKind};
-use domain::Feature;
+use app_state::{AppState, EditorTab, SymbolsOf, TabKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::{
@@ -98,17 +98,16 @@ impl Mode {
     }
 
     fn is_offered(self, state: &AppState, cx: &App) -> bool {
-        let feature = match self {
-            Mode::Files | Mode::Text => return state.offers_search(),
-            Mode::Threads => Feature::Threads,
-            Mode::Tasks => return state.offers_tasks(),
-            Mode::Themes => return state.offers_settings(cx),
-            Mode::Line => return is_offered(&GoToLine, state, cx),
-            Mode::Symbols => return is_offered(&GoToSymbol, state, cx),
-            Mode::AllSymbols => return is_offered(&GoToProjectSymbol, state, cx),
-            Mode::Commands | Mode::Places | Mode::Help => return true,
-        };
-        state.offers(feature)
+        match self {
+            Mode::Files | Mode::Text => state.offers_search(),
+            Mode::Threads => state.offers_threads(),
+            Mode::Tasks => state.offers_tasks(),
+            Mode::Themes => state.offers_settings(cx),
+            Mode::Line => is_offered(&GoToLine, state, cx),
+            Mode::Symbols => is_offered(&GoToSymbol, state, cx),
+            Mode::AllSymbols => is_offered(&GoToProjectSymbol, state, cx),
+            Mode::Commands | Mode::Places | Mode::Help => true,
+        }
     }
 
     /// What it is in one word for the empty field, and in a sentence for `?`.
@@ -361,13 +360,13 @@ impl Palette {
     /// Those of the workspace, first the open ones, then the archived ones, and after them those of the
     /// other workspaces. In each group the last used is the first.
     fn threads(&mut self, state: &AppState, words: &Words, cx: &App) {
-        self.empty = match &state.threads {
-            Loadable::Loading => "Loading…",
-            Loadable::Failed(_) => "The threads cannot be loaded",
-            Loadable::Ready(_) => "No thread matches",
+        self.empty = match state.thread_list(cx) {
+            None | Some(Loadable::Loading) => "Loading…",
+            Some(Loadable::Failed(_)) => "The threads cannot be loaded",
+            Some(Loadable::Ready(_)) => "No thread matches",
         };
         for (label, is_archived) in [("Threads", false), ("Archived", true)] {
-            let threads = state.threads.items().iter();
+            let threads = state.all_threads(cx).iter();
             let mut threads: Vec<_> =
                 threads.filter(|it| it.archived == is_archived).collect();
             threads.sort_by_key(|it| std::cmp::Reverse(it.modified));
@@ -392,7 +391,8 @@ impl Palette {
             });
             self.group(label, threads.collect::<Vec<_>>());
         }
-        for (workspace, threads) in &state.threads_elsewhere {
+        let elsewhere = state.threads().map(|it| it.read(cx).elsewhere());
+        for (workspace, threads) in elsewhere.unwrap_or_default() {
             let threads = threads.iter().filter(|it| words.are_in(&it.title));
             let threads = threads.map(|thread| {
                 let label = if thread.archived {

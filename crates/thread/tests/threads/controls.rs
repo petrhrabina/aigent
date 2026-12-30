@@ -1,7 +1,7 @@
 //! What one steers Claude by: the model, the effort and the mode, the answers to what it asks, the context
 //! and the queue. The stand-in tells what it got.
 
-use domain::{
+use ::thread::{
     ChatOption, ChatOptions, Choice, ContextUse, Grant, Mode, Question, begins_anew,
 };
 use serde_json::Value;
@@ -32,7 +32,7 @@ const LEVELS: &[&str] = &["low", "high"];
 
 impl Test {
     fn choose(&self, id: &ThreadId, option: &ChatOption) {
-        self.backend.set_chat_option(id, option).unwrap();
+        self.home.talks.choose(id, option).unwrap();
     }
 
     fn options(&self, id: &ThreadId) -> ChatOptions {
@@ -136,7 +136,7 @@ fn a_model_and_an_effort_are_told_to_claude_and_kept() {
     test.send(&id, "write one");
     test.wait(&id, |it| it.thread.status == ThreadStatus::Working);
     test.choose(&id, &model("opus"));
-    test.backend.stop_thread(&id).unwrap();
+    test.home.talks.stop(&id).unwrap();
     test.wait(&id, |it| it.thread.status == ThreadStatus::Idle);
     assert_eq!(test.options(&id).effort.as_deref(), Some("high"));
     test.choose(&id, &effort("low"));
@@ -152,8 +152,11 @@ fn a_model_and_an_effort_are_told_to_claude_and_kept() {
     };
     assert_eq!(test.options(&id), expected);
     // What Claude refuses is not chosen.
-    let error = refusal(test.backend.set_chat_option(&id, &model("refused")));
-    assert!(error.message.contains("The model is not known"), "{error}");
+    let error = refusal(test.home.talks.choose(&id, &model("refused")));
+    assert!(
+        error.to_string().contains("The model is not known"),
+        "{error}"
+    );
     assert_eq!(test.options(&id), expected);
     assert_eq!(world.claude.starts().len(), 1);
 
@@ -165,8 +168,8 @@ fn a_model_and_an_effort_are_told_to_claude_and_kept() {
     assert_eq!(test.options(&other), test.options(&id));
     test.choose(&other, &model("haiku"));
     test.ask(&other, "echo hi");
-    test.backend.set_draft(&other, "more").unwrap();
-    test.backend.set_draft(&id, "more").unwrap();
+    test.home.talks.keep_draft(&other, "more").unwrap();
+    test.home.talks.keep_draft(&id, "more").unwrap();
     drop(test);
 
     let test = open();
@@ -188,9 +191,9 @@ fn a_model_that_is_no_longer_there_gives_way_to_the_default_one() {
     let old: &[(&str, &[&str])] = &[("default", LEVELS), ("opus", LEVELS)];
     let test = world.open_with(settings(&world, old));
     let id = test.create();
-    test.backend.start_thread(&id).unwrap();
+    test.home.talks.start(&id).unwrap();
     test.choose(&id, &model("opus"));
-    test.backend.set_draft(&id, "kept").unwrap();
+    test.home.talks.keep_draft(&id, "kept").unwrap();
     drop(test);
 
     let new: &[(&str, &[&str])] = &[("default", LEVELS), ("fable", LEVELS)];
@@ -211,14 +214,14 @@ fn the_user_is_told_that_the_model_has_gone() {
     let world = World::new();
     let test = world.open_with(settings(&world, &[("opus", LEVELS)]));
     let id = test.create();
-    test.backend.start_thread(&id).unwrap();
+    test.home.talks.start(&id).unwrap();
     test.choose(&id, &model("opus"));
-    test.backend.set_draft(&id, "kept").unwrap();
+    test.home.talks.keep_draft(&id, "kept").unwrap();
     drop(test);
     let test = world.open_with(settings(&world, &[("fable", LEVELS)]));
     test.list();
-    test.backend.watch_thread(Some(&id));
-    test.backend.start_thread(&id).unwrap();
+    test.home.talks.watch(Some(&id));
+    test.home.talks.start(&id).unwrap();
     let note = test.chat(&id).note.unwrap();
     assert!(note.contains("OPUS is no longer offered"), "{note}");
 }
@@ -245,10 +248,10 @@ fn a_mode_is_kept_for_its_thread_and_follows_claude() {
     test.choose(&id, &ChatOption::Mode(Mode::AcceptEdits));
     assert!(test.told(&id, "control").contains("acceptEdits"));
     let never = ChatOption::Mode(Mode::Bypass);
-    refusal(test.backend.set_chat_option(&id, &never));
+    refusal(test.home.talks.choose(&id, &never));
     // What was allowed here was not allowed in another thread.
     assert_eq!(test.options(&test.create()).mode, Mode::Ask);
-    test.backend.set_draft(&id, "kept").unwrap();
+    test.home.talks.keep_draft(&id, "kept").unwrap();
     drop(test);
     let test = world.open();
     test.list();
@@ -306,7 +309,7 @@ fn a_yes_for_good_says_what_it_allows_and_holds_as_long() {
     assert_eq!(decision["updatedPermissions"], suggestions);
     // The mode came with it and ends with it.
     assert_eq!(test.options(&id).mode, Mode::AcceptEdits);
-    test.backend.set_draft(&id, "kept").unwrap();
+    test.home.talks.keep_draft(&id, "kept").unwrap();
     drop(test);
     let test = world.open();
     test.list();
@@ -405,7 +408,7 @@ fn questions_are_answered_by_choices_and_own_words() {
     assert_eq!(questions[1], expected);
     // Neither a plain yes nor half of the answers is an answer.
     for wrong in [Decision::Allow, Decision::Answers(vec![Vec::new()])] {
-        let wrong = test.backend.answer_request(&id, &request.id, &wrong);
+        let wrong = test.home.talks.answer(&id, &request.id, &wrong);
         refusal(wrong);
     }
     let answers = [vec!["Red"], vec!["Blue", "green too"], vec![]];
@@ -490,13 +493,13 @@ fn the_queue_is_sent_one_by_one_and_can_be_changed() {
         test.send(&id, text);
     }
     let of = |text: &str| test.queued(&id, text);
-    test.backend.raise_queued(&id, of("echo three")).unwrap();
-    test.backend.raise_queued(&id, of("echo one")).unwrap();
-    let taken = test.backend.take_queued(&id, of("echo four")).unwrap();
+    test.home.talks.raise_queued(&id, of("echo three")).unwrap();
+    test.home.talks.raise_queued(&id, of("echo one")).unwrap();
+    let taken = test.home.talks.take_queued(&id, of("echo four")).unwrap();
     assert_eq!(taken, "echo four");
     assert_eq!(test.queue(&id), ["echo one", "echo three", "echo two"]);
     assert_eq!(test.chat(&id).queue.held, None);
-    let gone = test.backend.take_queued(&id, 1000).map(drop);
+    let gone = test.home.talks.take_queued(&id, 1000).map(drop);
     refusal(gone);
 
     while test.events.try_recv().is_ok() {}
@@ -520,7 +523,7 @@ fn a_queued_message_sent_at_once_ends_the_answer() {
     test.send(&id, "echo two");
     test.send(&id, "echo three");
     let three = test.queued(&id, "echo three");
-    test.backend.send_queued(&id, three).unwrap();
+    test.home.talks.send_queued(&id, three).unwrap();
     // The rest of the queue goes on after it.
     test.wait(&id, |it| it.thread.status == ThreadStatus::Idle);
     let said = test.said(&id);
@@ -546,7 +549,7 @@ fn a_queued_message_sent_at_once_ends_the_answer() {
     test.wait_for_request(&id);
     test.send(&id, "echo now");
     let now = test.queued(&id, "echo now");
-    test.backend.send_queued(&id, now).unwrap();
+    test.home.talks.send_queued(&id, now).unwrap();
     test.wait(&id, |it| it.thread.status == ThreadStatus::Idle);
     assert_eq!(test.chat(&id).requests, []);
     assert_eq!(test.last_answer(&id), "now");
@@ -561,7 +564,7 @@ fn after_a_stop_an_error_and_a_restart_the_queue_waits() {
     test.send(&id, "write one");
     test.wait(&id, |it| it.items.len() == 2);
     test.send(&id, "echo two");
-    test.backend.stop_thread(&id).unwrap();
+    test.home.talks.stop(&id).unwrap();
     test.wait(&id, |it| it.thread.status == ThreadStatus::Idle);
     assert_eq!(held(&test), "Claude was stopped");
     // A message of the user goes on with it.
@@ -592,11 +595,11 @@ fn after_a_stop_an_error_and_a_restart_the_queue_waits() {
     // The Claude that falls leaves the rest waiting too.
     let starts = world.claude.starts().len();
     let crash = test.queued(&id, "crash");
-    test.backend.send_queued(&id, crash).unwrap();
+    test.home.talks.send_queued(&id, crash).unwrap();
     test.wait(&id, |it| it.thread.status == ThreadStatus::Failed);
     assert_eq!(held(&test), "Claude has ended");
     let four = test.queued(&id, "echo four");
-    test.backend.send_queued(&id, four).unwrap();
+    test.home.talks.send_queued(&id, four).unwrap();
     test.wait(&id, |it| it.thread.status == ThreadStatus::Idle);
     assert_eq!(test.last_answer(&id), "four");
     assert_eq!(world.claude.starts().len(), starts + 2);
@@ -608,7 +611,7 @@ fn a_command_that_begins_anew_is_not_sent() {
     let test = world.open();
     let id = test.create();
     assert!(begins_anew("/clear"));
-    let error = refusal(test.backend.send_message(&id, "/clear"));
-    assert!(error.message.contains("new thread"), "{error}");
+    let error = refusal(test.home.talks.send(&id, "/clear"));
+    assert!(error.to_string().contains("new thread"), "{error}");
     assert_eq!(test.said(&id), [] as [&str; 0]);
 }

@@ -1,7 +1,6 @@
 //! How full the context of Claude is: a thin bar, a number, and what takes the space when one points at
 //! them.
 
-use domain::ContextUse;
 use gpui_kit::component::{
     ActiveTheme, Sizable, h_flex, progress::Progress, tooltip::Tooltip, v_flex,
 };
@@ -9,6 +8,7 @@ use gpui_kit::{
     AnyElement, AnyView, App, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, TestSupportExt, Window, div,
 };
+use thread::ContextUse;
 use ui::{message, short_number};
 
 /// Claude Code makes the conversation shorter by itself when it is nearly full.

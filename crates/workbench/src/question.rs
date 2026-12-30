@@ -3,7 +3,7 @@
 //! test could click in it.
 
 use app_state::{Answer, AppState, Question};
-use domain::{Thread, ThreadStatus, Worktree};
+use domain::Worktree;
 use gpui_kit::component::{
     WindowExt,
     button::{Button, ButtonVariants},
@@ -13,6 +13,7 @@ use gpui_kit::component::{
 use gpui_kit::{
     App, ClickEvent, Context, Entity, ParentElement, Styled, Window, component, div,
 };
+use thread::{Thread, ThreadStatus};
 use worktree::Loss;
 
 use crate::Workbench;

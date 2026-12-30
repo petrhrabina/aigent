@@ -1,6 +1,5 @@
 //! The messages that wait until Claude finishes, above the field they were written in.
 
-use domain::{Queue, Queued};
 use gpui_kit::component::{
     Icon, Sizable,
     button::{Button, ButtonVariants},
@@ -11,6 +10,7 @@ use gpui_kit::{
     Context, Div, InteractiveElement, IntoElement, ParentElement, Pixels,
     StatefulInteractiveElement, Styled, TestSupportExt, assets, div, px,
 };
+use thread::{Queue, Queued};
 use ui::message;
 
 use crate::ThreadView;
@@ -55,8 +55,8 @@ impl ThreadView {
                     )
                     .on_click(cx.listener(
                         move |this, _, _, cx| {
-                            this.change_queue(cx, |state, thread, cx| {
-                                state.raise_queued(thread, id, cx);
+                            this.change_queue(cx, |it, thread, cx| {
+                                it.raise_queued(thread, id, cx);
                             });
                         },
                     )),
@@ -81,8 +81,8 @@ impl ThreadView {
                     "Remove it, it will not be sent",
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.change_queue(cx, |state, thread, cx| {
-                        state.take_queued(thread, id, cx).detach();
+                    this.change_queue(cx, |it, thread, cx| {
+                        it.take_queued(thread, id, cx).detach();
                     });
                 })),
             )
@@ -97,8 +97,8 @@ impl ThreadView {
                     },
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.change_queue(cx, |state, thread, cx| {
-                        state.send_queued(thread, id, cx);
+                    this.change_queue(cx, |it, thread, cx| {
+                        it.send_queued(thread, id, cx);
                     });
                 })),
             )

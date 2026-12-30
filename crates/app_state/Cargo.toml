@@ -33,6 +33,8 @@ search      = { workspace = true }
 settings    = { workspace = true }
 taskfile    = { workspace = true }
 terminal    = { workspace = true }
+thread      = { workspace = true }
+transcript  = { workspace = true }
 workflow    = { workspace = true }
 workspace   = { workspace = true }
 worktree    = { workspace = true }

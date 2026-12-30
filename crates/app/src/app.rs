@@ -12,7 +12,8 @@ use std::sync::Arc;
 use std::{env, io};
 
 use app_state::{AppState, Layout, Parts};
-use backend::{ClaudeSettings, LocalBackend};
+use backend::LocalBackend;
+use db::Database;
 use diagnostics::Diagnostics;
 use explorer::LocalFiles;
 use git::LocalRepositories;
@@ -22,9 +23,9 @@ use paths::Directory;
 use process::Environment;
 use search::LocalSearcher;
 use serde_json::json;
-use store::Store;
 use taskfile::LocalTasks;
 use terminal::{LocalShells, Programs};
+use thread::ClaudeSettings;
 use workbench::Workbench;
 
 use crate::error::Error;
@@ -115,7 +116,7 @@ fn open_parts(environment: Environment) -> Result<(Parts, Layout), Error> {
     let programs = Programs::of_user();
     let tasks = LocalTasks::new(&programs.task, environment.clone());
     let settings = Arc::new(settings::LocalFiles::new(settings));
-    let backend = LocalBackend::in_environment(Store::open(&path)?, environment)
+    let backend = LocalBackend::in_environment(Database::open(&path)?, environment)
         .with_grammars(grammars)
         .with_pages(pages)?
         .with_settings(settings.clone());
@@ -130,6 +131,8 @@ fn open_parts(environment: Environment) -> Result<(Parts, Layout), Error> {
     let pages = backend.pages().map(|it| it as Arc<dyn page::Source>);
     let workflows = backend.workflows();
     let workflows = workflows.map(|it| it as Arc<dyn workflow::Engine>);
+    let threads = backend.conversations();
+    let threads = threads.map(|it| it as Arc<dyn thread::Conversations>);
     let workspaces = backend.workspaces().clone();
     let projects = backend.projects().clone();
     let worktrees = backend.worktrees().clone();
@@ -144,6 +147,7 @@ fn open_parts(environment: Environment) -> Result<(Parts, Layout), Error> {
         files: Some(Arc::new(files)),
         pages,
         workflows,
+        threads,
         settings: Some(settings),
         tasks: Some(Arc::new(tasks)),
     };

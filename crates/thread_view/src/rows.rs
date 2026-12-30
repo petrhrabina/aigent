@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use domain::{Item, ItemContent, ItemId};
+use transcript::{Item, ItemContent, ItemId};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Row {
@@ -82,7 +82,7 @@ fn says_something(item: &Item) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use domain::{Outcome, TurnEnd};
+    use transcript::{Outcome, TurnEnd};
 
     use super::*;
 

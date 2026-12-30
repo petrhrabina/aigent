@@ -5,25 +5,13 @@
 //! worktree is a place where the project is worked on, it comes and goes.
 
 mod backend;
-mod chat;
 mod code;
 mod document;
 mod error;
 mod event;
 mod server;
-mod thread;
-mod workspace;
 
-pub use ::transcript::{
-    EditTexts, FileEdit, Item, ItemContent, ItemId, Outcome, Subagent, ToolState,
-    ToolUse, TurnEnd,
-};
-pub use backend::{Backend, Feature, Listing, NewThread};
-pub use chat::{
-    Chat, ChatOption, ChatOptions, Choice, ClaudeState, ContextUse, Decision, Grant,
-    Mode, Model, Permission, Question, Queue, Queued, Request, RequestKind,
-    begins_anew,
-};
+pub use backend::{Backend, Feature};
 pub use code::Severity;
 pub use document::{
     Answer, CodeDiagnostic, CopyEnded, CopyError, DocumentCopy, DocumentEdit,
@@ -38,36 +26,7 @@ pub use server::{
     LanguageServers, Parameter, ParameterLabel, Relation, RenameTarget, ServerItem,
     Signature, Signatures, Symbol, TextChange,
 };
-pub use thread::{Place, Thread, ThreadDetail, ThreadStatus, main_thread, place};
-pub use workspace::{Profile, checked_name};
 
 pub use ::project::{Project, ProjectId};
 pub use ::workspace::{Workspace, WorkspaceId};
 pub use ::worktree::{Worktree, WorktreeId};
-
-/// An id is a text in a type of its own, so that the id of a project cannot be mistaken for that of
-/// a thread. TS: `type ProjectId = string & { __brand: "ProjectId" }`.
-macro_rules! ids {
-    ($($name:ident),*) => {$(
-        #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-        pub struct $name(String);
-
-        impl $name {
-            pub fn new(id: impl Into<String>) -> Self {
-                Self(id.into())
-            }
-
-            pub fn as_str(&self) -> &str {
-                &self.0
-            }
-        }
-
-        impl std::fmt::Display for $name {
-            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str(&self.0)
-            }
-        }
-    )*};
-}
-
-ids!(ProfileId, ThreadId);

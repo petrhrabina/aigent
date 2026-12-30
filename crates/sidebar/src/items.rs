@@ -1,11 +1,12 @@
 //! The single items of the menu: projects, worktrees, runs and rows in place of them.
 
 use app_state::{AppState, View};
-use domain::{Project, ThreadStatus, Worktree};
+use domain::{Project, Worktree};
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, h_flex, sidebar::SidebarMenuItem,
 };
 use std::error::Error;
+use thread::ThreadStatus;
 use ui::thread_icon;
 use workflow::{Run, State};
 
@@ -65,7 +66,7 @@ pub(crate) fn worktree_item(
     cx: &App,
 ) -> SidebarMenuItem {
     let data = state.read(cx);
-    let thread = data.main_thread_of(worktree);
+    let thread = data.main_thread_of(worktree, cx);
     let is_active = thread.is_some_and(|it| data.shown_thread() == Some(&it.id));
     let status = thread.map(|it| it.status);
     let is_missing = worktree.missing;

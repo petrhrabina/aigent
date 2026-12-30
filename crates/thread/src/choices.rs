@@ -1,18 +1,19 @@
-//! What one can choose for the Claude of a thread, and what was chosen: how it is written in the store and
+//! What one can choose for the Claude of a thread, and what was chosen: how it is written in the database and
 //! how Claude Code names it.
 //!
 //! The models are those that Claude Code has told of the last time it started, so that they can be chosen
-//! before it runs. They and the last chosen model and effort are in the store under [`KEY`].
+//! before it runs. They and the last chosen model and effort are in the database under [`KEY`].
 
 use std::sync::Arc;
 
 use claude_agent::{About, PermissionMode};
-use domain::{BackendError, ChatOptions, Mode, Model, Result};
+use db::Database;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use store::Store;
 
-/// Of `ui_state` in the store.
+use crate::{ChatOptions, Error, Mode, Model};
+
+/// Of the state in the database.
 const KEY: &str = "claude";
 
 /// The modes with their names in Claude Code.
@@ -33,7 +34,7 @@ const MODES: [(Mode, PermissionMode, &str); 6] = [
     ),
 ];
 
-pub(super) fn mode_named(name: &str) -> Option<Mode> {
+pub(crate) fn mode_named(name: &str) -> Option<Mode> {
     let mode = MODES.iter().find(|(_, _, it)| *it == name);
     if mode.is_none() {
         tracing::warn!(name, "Claude has a mode that this version does not know");
@@ -41,13 +42,13 @@ pub(super) fn mode_named(name: &str) -> Option<Mode> {
     mode.map(|(mode, ..)| *mode)
 }
 
-pub(super) fn sdk_mode(mode: Mode) -> PermissionMode {
+pub(crate) fn sdk_mode(mode: Mode) -> PermissionMode {
     let found = MODES.iter().find(|(it, ..)| *it == mode);
     found.map_or(PermissionMode::Default, |(_, it, _)| *it)
 }
 
 /// As it is written with a thread. `None` when nothing was chosen.
-pub(super) fn written(options: &ChatOptions) -> Option<Value> {
+pub(crate) fn written(options: &ChatOptions) -> Option<Value> {
     let ChatOptions {
         mode,
         model,
@@ -58,7 +59,7 @@ pub(super) fn written(options: &ChatOptions) -> Option<Value> {
         .then(|| json!({ "mode": mode, "model": model, "effort": effort }))
 }
 
-pub(super) fn read(written: &Value) -> ChatOptions {
+pub(crate) fn read(written: &Value) -> ChatOptions {
     let text = |name: &str| written[name].as_str().map(str::to_string);
     ChatOptions {
         mode: text("mode")
@@ -71,7 +72,7 @@ pub(super) fn read(written: &Value) -> ChatOptions {
 
 /// What is known without a running Claude.
 #[derive(Clone, Default)]
-pub(super) struct Choices {
+pub(crate) struct Choices {
     pub models: Arc<Vec<Model>>,
     /// Those that a new thread begins with. It never begins with a mode of another one: what Claude was
     /// allowed there was not allowed here.
@@ -99,8 +100,8 @@ struct StoredModel {
 
 impl Choices {
     /// Without the last ones Claude tells of them again, so what cannot be read is only written down.
-    pub fn load(store: &Store) -> Self {
-        let stored = match store.database().state(KEY) {
+    pub fn load(database: &Database) -> Self {
+        let stored = match database.state(KEY) {
             Ok(Some(value)) => {
                 serde_json::from_value(value).unwrap_or_else(|error| {
                     tracing::error!(%error, "the known models cannot be read");
@@ -130,7 +131,7 @@ impl Choices {
         }
     }
 
-    pub fn save(&self, store: &Store) -> Result<()> {
+    pub fn save(&self, database: &Database) -> Result<(), Error> {
         let models = self.models.iter().map(|it| StoredModel {
             value: it.value.clone(),
             name: it.name.clone(),
@@ -143,10 +144,7 @@ impl Choices {
             model: self.model.clone(),
             effort: self.effort.clone(),
         };
-        let database = store.database();
-        database.set_state(KEY, &json!(stored)).map_err(|error| {
-            BackendError::failed("The known models could not be saved", error)
-        })
+        Ok(database.set_state(KEY, &json!(stored))?)
     }
 
     /// The options of a new thread.
@@ -161,7 +159,7 @@ impl Choices {
 
 /// The models that Claude Code tells of, and whether `chosen` is still one of them. Claude Code itself
 /// takes any name and adds it to its list, the first message would fail then.
-pub(super) fn models_of(
+pub(crate) fn models_of(
     about: &About,
     known: &[Model],
     chosen: Option<&str>,

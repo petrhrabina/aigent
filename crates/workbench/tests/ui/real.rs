@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use ::settings::{File, LocalFiles as SettingsFiles, Places};
 use backend::LocalBackend;
+use db::Database;
 use diagnostics::capture_all_threads;
 use document::Trouble;
 use domain::ErrorKind;
@@ -21,7 +22,6 @@ use git::LocalRepositories;
 use gpui_kit::test::TestAppContextExt as _;
 use process::Environment;
 use search::{LocalSearcher, State};
-use store::Store;
 use taskfile::LocalTasks;
 use terminal::{LocalShells, Programs};
 use workspace::Store as _;
@@ -141,6 +141,9 @@ fn parts_of(
         workflows: backend
             .workflows()
             .map(|it| it as Arc<dyn workflow::Engine>),
+        threads: backend
+            .conversations()
+            .map(|it| it as Arc<dyn Conversations>),
         settings: None,
         tasks,
     }
@@ -161,8 +164,8 @@ pub fn open_with_shells(
     open_over(capture, backend, parts, cx)
 }
 
-pub fn open_store() -> Store {
-    Store::open(&paths::Directory::database_path().unwrap()).unwrap()
+pub fn open_store() -> Database {
+    Database::open(&paths::Directory::database_path().unwrap()).unwrap()
 }
 
 impl Test<LocalBackend> {

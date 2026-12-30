@@ -513,8 +513,8 @@ fn steps_are_moved_copied_and_removed(cx: &mut TestAppContext) {
 fn a_run_that_goes_on_is_asked_about_before_the_end(cx: &mut TestAppContext) {
     let test = open("workflow-quit", 0, cx);
     test.enlarge(cx);
-    for (_, thread) in test.backend.busy_threads() {
-        test.backend.stop_thread(&thread.id).unwrap();
+    for (_, thread) in Conversations::busy(test.backend.as_ref()) {
+        Conversations::stop(test.backend.as_ref(), &thread.id).unwrap();
     }
     let statics = WorkflowId::new("statics");
     test.act(cx, |state, cx| state.open_workflow(statics, cx));

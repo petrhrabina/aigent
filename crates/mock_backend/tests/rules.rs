@@ -9,16 +9,17 @@ mod project_rules;
 use std::time::Duration;
 
 use diagnostics::Failure as _;
-use domain::{
-    Backend, Chat, ChatOption, Decision, ErrorKind, ItemContent, Mode, NewThread,
-    Outcome, Place, ProfileId, ProjectId, RequestKind, ThreadDetail, ThreadId,
-    ThreadStatus, ToolState, WorkspaceId, place,
-};
+use domain::{ProjectId, WorkspaceId};
 use explorer::Files;
 use mock_backend::MockBackend;
 use page::{Block, Scope};
 use project_rules::World;
 use record::Owner;
+use thread::{
+    Chat, ChatOption, Conversations, Decision, Mode, Place, ProfileId, RequestKind,
+    ThreadDetail, ThreadId, ThreadStatus, place,
+};
+use transcript::{ItemContent, Outcome, ToolState};
 use workflow::{Engine, NewRun, News, State, WorkflowId};
 use workspace::Workspace;
 use worktree::{Loss, Store as _, Worktree};
@@ -39,6 +40,10 @@ fn workspace(id: &str) -> Workspace {
     all.find(|it| it.id.as_str() == id).unwrap()
 }
 
+fn talks(backend: &MockBackend) -> &dyn Conversations {
+    backend
+}
+
 /// What is for all projects of the workspace.
 fn of(workspace: &WorkspaceId) -> Owner {
     Owner {
@@ -49,7 +54,7 @@ fn of(workspace: &WorkspaceId) -> Owner {
 
 fn world<'a>(backend: &'a MockBackend, workspace: &'a Workspace) -> World<'a> {
     World {
-        backend,
+        talks: backend,
         projects: backend,
         worktrees: backend,
         workspace,
@@ -70,7 +75,7 @@ fn worktrees_of_aigent(backend: &MockBackend) -> Vec<Worktree> {
 fn threads_are_in_all_places_and_survive_their_worktree() {
     let backend = backend();
     let main = ProfileId::new("main");
-    let threads = backend.threads(&aigent(), &main).unwrap().items;
+    let threads = talks(&backend).threads(&aigent(), &main).unwrap().items;
     let worktrees = worktrees_of_aigent(&backend);
     let places: Vec<_> = threads.iter().map(|it| place(it, &worktrees)).collect();
     assert!(places.iter().any(|it| matches!(it, Place::Workspace)));
@@ -83,14 +88,14 @@ fn threads_are_in_all_places_and_survive_their_worktree() {
         .filter(|it| it.cwd == worktree.cwd)
         .map(|it| it.id.clone())
         .collect();
-    assert_ne!(inside, [] as [domain::ThreadId; 0]);
+    assert_ne!(inside, [] as [thread::ThreadId; 0]);
     let main_folder = workspace(AIGENT).cwd;
     let loss = backend.loss(&main_folder, &worktree.id).unwrap();
     let removed =
         worktree::Store::remove(&backend, &main_folder, &worktree.id, &loss, false);
     removed.unwrap();
     let worktrees = worktrees_of_aigent(&backend);
-    for thread in backend.threads(&aigent(), &main).unwrap().items {
+    for thread in talks(&backend).threads(&aigent(), &main).unwrap().items {
         if inside.contains(&thread.id) {
             assert_eq!(
                 place(&thread, &worktrees),
@@ -101,11 +106,10 @@ fn threads_are_in_all_places_and_survive_their_worktree() {
 }
 
 fn new_thread(backend: &MockBackend) -> ThreadId {
-    let new = NewThread {
-        workspace: aigent(),
-        profile: ProfileId::new("main"),
-    };
-    backend.create_thread(&new).unwrap().id
+    talks(backend)
+        .add(&aigent(), &ProfileId::new("main"))
+        .unwrap()
+        .id
 }
 
 /// The id of what Claude asks about, the tool and all that it would do.
@@ -126,7 +130,7 @@ fn queue(chat: &Chat) -> Vec<&str> {
 }
 
 fn chat(backend: &MockBackend, id: &ThreadId) -> (ThreadDetail, Chat) {
-    let detail = backend.thread(id).unwrap();
+    let detail = talks(backend).read(id).unwrap();
     let chat = detail.chat.clone().unwrap();
     (detail, chat)
 }
@@ -176,37 +180,37 @@ fn each_worktree_of_the_world_has_one_main_thread() {
     let backend = backend();
     let main = ProfileId::new("main");
     let worktrees = worktrees_of_aigent(&backend);
-    let threads = backend.threads(&aigent(), &main).unwrap().items;
+    let threads = talks(&backend).threads(&aigent(), &main).unwrap().items;
     for worktree in &worktrees {
         let count = threads.iter().filter(|it| it.cwd == worktree.cwd).count();
         assert_eq!(count, usize::from(!worktree.missing), "{}", worktree.name);
     }
     let missing = worktrees.iter().find(|it| it.missing).unwrap();
-    let error = backend
-        .worktree_thread(&aigent(), &missing.id, &main)
+    let error = talks(&backend)
+        .of_worktree(&aigent(), &missing.id, &main)
         .unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Refused);
+    assert!(error.is_refusal(), "{error}");
 }
 
 #[test]
 fn answer_grows_and_the_queue_follows_it() {
     let backend = backend();
     let id = new_thread(&backend);
-    assert!(backend.send_message(&id, "  ").is_err());
-    backend.send_message(&id, "Fix the total\nplease").unwrap();
-    backend.send_message(&id, "And the invoices").unwrap();
-    backend.send_message(&id, "Not this one").unwrap();
+    assert!(talks(&backend).send(&id, "  ").is_err());
+    talks(&backend).send(&id, "Fix the total\nplease").unwrap();
+    talks(&backend).send(&id, "And the invoices").unwrap();
+    talks(&backend).send(&id, "Not this one").unwrap();
     let queued = chat(&backend, &id).1.queue.messages;
-    backend.raise_queued(&id, queued[1].id).unwrap();
+    talks(&backend).raise_queued(&id, queued[1].id).unwrap();
     assert_eq!(
         queue(&chat(&backend, &id).1),
         ["Not this one", "And the invoices"]
     );
     assert_eq!(
-        backend.take_queued(&id, queued[1].id).unwrap(),
+        talks(&backend).take_queued(&id, queued[1].id).unwrap(),
         "Not this one"
     );
-    assert!(backend.take_queued(&id, queued[1].id).is_err());
+    assert!(talks(&backend).take_queued(&id, queued[1].id).is_err());
 
     let (detail, state) = chat(&backend, &id);
     assert_eq!(detail.thread.title, "Fix the total");
@@ -236,10 +240,10 @@ fn the_mode_that_asks_waits_for_each_answer() {
     let backend = backend();
     let ask = || {
         let id = new_thread(&backend);
-        backend
-            .set_chat_option(&id, &ChatOption::Mode(Mode::Ask))
+        talks(&backend)
+            .choose(&id, &ChatOption::Mode(Mode::Ask))
             .unwrap();
-        backend.send_message(&id, "Fix it").unwrap();
+        talks(&backend).send(&id, "Fix it").unwrap();
         backend.skip(Duration::from_secs(60));
         let (detail, chat) = chat(&backend, &id);
         assert_eq!(detail.thread.status, ThreadStatus::Waiting);
@@ -251,8 +255,8 @@ fn the_mode_that_asks_waits_for_each_answer() {
     // The permission holds for one step only, the command asks again.
     let allowed = ask();
     let (asked, ..) = request_of(&backend, &allowed);
-    backend
-        .answer_request(&allowed, &asked, &Decision::Allow)
+    talks(&backend)
+        .answer(&allowed, &asked, &Decision::Allow)
         .unwrap();
     backend.skip(Duration::from_secs(60));
     assert!(request_of(&backend, &allowed).2.contains("cargo test"));
@@ -260,19 +264,19 @@ fn the_mode_that_asks_waits_for_each_answer() {
     let rejected = ask();
     let (asked, ..) = request_of(&backend, &rejected);
     let no = Decision::Deny(String::new());
-    backend.answer_request(&rejected, &asked, &no).unwrap();
+    talks(&backend).answer(&rejected, &asked, &no).unwrap();
     backend.skip(Duration::from_secs(60));
     let (detail, _) = chat(&backend, &rejected);
     assert_eq!(detail.thread.status, ThreadStatus::Idle);
     assert!(detail.items.iter().any(
         |it| matches!(&it.content, ItemContent::Tool(tool) if tool.state == ToolState::Failed)
     ));
-    assert!(backend.answer_request(&rejected, &asked, &no).is_err());
+    assert!(talks(&backend).answer(&rejected, &asked, &no).is_err());
 
     // Switching to Auto answers for the user.
     let switched = ask();
-    backend
-        .set_chat_option(&switched, &ChatOption::Mode(Mode::Auto))
+    talks(&backend)
+        .choose(&switched, &ChatOption::Mode(Mode::Auto))
         .unwrap();
     backend.skip(Duration::from_secs(60));
     let (detail, _) = chat(&backend, &switched);
@@ -283,10 +287,10 @@ fn the_mode_that_asks_waits_for_each_answer() {
 fn stopped_and_failed_answers_keep_the_queue() {
     let backend = backend();
     let id = new_thread(&backend);
-    backend.send_message(&id, "Fix it").unwrap();
-    backend.send_message(&id, "Next").unwrap();
-    backend.stop_thread(&id).unwrap();
-    assert!(backend.stop_thread(&id).is_err());
+    talks(&backend).send(&id, "Fix it").unwrap();
+    talks(&backend).send(&id, "Next").unwrap();
+    talks(&backend).stop(&id).unwrap();
+    assert!(talks(&backend).stop(&id).is_err());
     backend.skip(Duration::from_secs(60));
     let (detail, state) = chat(&backend, &id);
     assert_eq!(detail.thread.status, ThreadStatus::Idle);
@@ -301,7 +305,7 @@ fn stopped_and_failed_answers_keep_the_queue() {
         ItemContent::TurnEnd(end) if end.outcome == Outcome::Stopped
     ));
 
-    backend.send_message(&id, "Now fail").unwrap();
+    talks(&backend).send(&id, "Now fail").unwrap();
     backend.skip(Duration::from_secs(60));
     let (detail, state) = chat(&backend, &id);
     assert_eq!(detail.thread.status, ThreadStatus::Failed);
@@ -356,6 +360,7 @@ fn every_page_can_be_read_but_the_one_that_is_broken() {
 #[test]
 fn a_workflow_runs_once_at_a_time_and_its_end_is_told_once() {
     let backend = backend();
+    let engine: &dyn Engine = &backend;
     let research = project(&backend, AIGENT, "Rewrite to GPUI");
     let new = |workflow: &str| NewRun {
         workflow: WorkflowId::new(workflow),
@@ -364,41 +369,41 @@ fn a_workflow_runs_once_at_a_time_and_its_end_is_told_once() {
         input: None,
         max_cost_usd: 100.0,
     };
-    let refused = |new: &NewRun| backend.start(new).unwrap_err().is_refusal();
+    let refused = |new: &NewRun| engine.start(new).unwrap_err().is_refusal();
     assert!(refused(&NewRun {
         max_cost_usd: 1.0,
         ..new("context")
     }));
-    let mut news = Engine::changed(&backend);
-    let run = backend.start(&new("context")).unwrap();
+    let mut news = engine.changed();
+    let run = engine.start(&new("context")).unwrap();
     assert!(refused(&new("context")));
-    assert_eq!(backend.busy()[0].run, run);
+    assert_eq!(engine.busy()[0].run, run);
     let mut ends = || {
         let told = std::iter::from_fn(|| news.try_recv().ok());
         let ends = told.filter(|it| matches!(it, News::Ended { .. }));
         ends.count()
     };
     assert_eq!(ends(), 0);
-    assert!(backend.archive(&run).is_err());
+    assert!(engine.archive(&run).is_err());
 
     backend.skip(Duration::from_mins(15));
-    let runs = backend.runs(&aigent()).unwrap().items;
+    let runs = engine.runs(&aigent()).unwrap().items;
     assert_eq!((&runs[0].id, runs[0].state), (&run, State::Done));
-    let alone = backend.run(&run).unwrap();
+    let alone = engine.run(&run).unwrap();
     assert_eq!(
         (alone.id, alone.steps),
         (runs[0].id.clone(), runs[0].steps.clone())
     );
-    assert_eq!((ends(), backend.busy().len()), (1, 0));
+    assert_eq!((ends(), engine.busy().len()), (1, 0));
     backend.skip(Duration::from_secs(1));
     assert_eq!(ends(), 0);
-    assert!(backend.stop(&run).is_err());
-    backend.archive(&run).unwrap();
-    backend.start(&new("context")).unwrap();
+    assert!(engine.stop(&run).is_err());
+    engine.archive(&run).unwrap();
+    engine.start(&new("context")).unwrap();
 
     // An archived run stays in the history.
     assert!(
-        backend
+        engine
             .runs(&aigent())
             .unwrap()
             .items
@@ -406,19 +411,20 @@ fn a_workflow_runs_once_at_a_time_and_its_end_is_told_once() {
             .any(|it| it.id == run && it.archived)
     );
     // A workflow of another workspace cannot be run.
-    assert!(backend.start(&new("release")).is_err());
+    assert!(engine.start(&new("release")).is_err());
 }
 
 #[test]
 fn what_is_written_down_is_what_runs() {
     let backend = backend();
+    let engine: &dyn Engine = &backend;
     let research = project(&backend, AIGENT, "Rewrite to GPUI");
     // Those of the world can be written down too.
     let workspaces = workspace::Store::list(&backend).unwrap();
     for workspace in &workspaces {
-        for workflow in backend.workflows(&workspace.id).unwrap().items {
-            let known = backend.definition(&workflow.id).unwrap();
-            let problems = backend.check(&of(&workspace.id), &known);
+        for workflow in engine.workflows(&workspace.id).unwrap().items {
+            let known = engine.definition(&workflow.id).unwrap();
+            let problems = engine.check(&of(&workspace.id), &known);
             assert_eq!(problems.unwrap(), [], "{}", workflow.name);
         }
     }
@@ -431,7 +437,7 @@ fn what_is_written_down_is_what_runs() {
             step("one", &[], "https://a.example"), step("two", &["one"], url) ] })
     };
     let save = |id: Option<&WorkflowId>, url: &str| {
-        backend.save(&of(&aigent()), id, &definition(url))
+        engine.save(&of(&aigent()), id, &definition(url))
     };
     assert!(save(None, "file:///a").unwrap_err().is_refusal());
     let id = save(None, "https://b.example").unwrap();
@@ -442,23 +448,23 @@ fn what_is_written_down_is_what_runs() {
         input: None,
         max_cost_usd: 0.0,
     };
-    assert!(backend.start(&new).is_err());
+    assert!(engine.start(&new).is_err());
     new.input = Some(serde_json::json!({ "number": 5 }));
-    let run = backend.start(&new).unwrap();
+    let run = engine.start(&new).unwrap();
     backend.skip(Duration::from_secs(60));
-    let ended = backend.run(&run).unwrap();
+    let ended = engine.run(&run).unwrap();
     assert_eq!((ended.state, &ended.input), (State::Done, &new.input));
     let sample = serde_json::json!({ "text": "A sample" });
     assert_eq!(ended.steps[1].output, Some(sample));
 
     save(Some(&id), "https://b.example/fail").unwrap();
-    let run = backend.start(&new).unwrap();
+    let run = engine.start(&new).unwrap();
     backend.skip(Duration::from_secs(60));
-    let failed = backend.run(&run).unwrap();
+    let failed = engine.run(&run).unwrap();
     assert_eq!(failed.failure().unwrap().0.name, "two");
-    Engine::remove(&backend, &id).unwrap();
-    assert!(backend.definition(&id).is_err());
-    assert_eq!(backend.run(&run).unwrap().workflow.name, "Two");
+    engine.remove(&id).unwrap();
+    assert!(engine.definition(&id).is_err());
+    assert_eq!(engine.run(&run).unwrap().workflow.name, "Two");
 }
 
 #[test]
@@ -467,36 +473,36 @@ fn broken_things_say_why() {
     let empty = WorkspaceId::new("phpilot");
     let main = ProfileId::new("main");
     assert_eq!(
-        backend.threads(&empty, &main).unwrap_err().causes().len(),
+        loadable::causes(&talks(&backend).threads(&empty, &main).unwrap_err()).len(),
         2
     );
-    assert!(backend.threads(&empty, &main).is_ok());
+    assert!(talks(&backend).threads(&empty, &main).is_ok());
     assert_eq!(
-        backend.workflows(&empty).unwrap().items,
+        Engine::workflows(&backend, &empty).unwrap().items,
         [] as [std::sync::Arc<workflow::Workflow>; 0]
     );
 
-    let builders = backend
+    let builders = talks(&backend)
         .threads(&WorkspaceId::new("builders"), &main)
         .unwrap();
     assert_eq!(builders.problems.len(), 1);
-    assert_ne!(builders.items, [] as [domain::Thread; 0]);
+    assert_ne!(builders.items, [] as [thread::Thread; 0]);
 
     let scope = Scope::Workspace(aigent());
     assert!(page::Source::follow(&backend, &scope, "release/rollback.mdx").is_err());
 
-    let threads = backend.threads(&aigent(), &main).unwrap().items;
+    let threads = talks(&backend).threads(&aigent(), &main).unwrap().items;
     let locked = threads
         .iter()
         .find(|it| it.title.contains("locked"))
         .unwrap();
-    assert!(backend.set_thread_archived(&locked.id, true).is_err());
+    assert!(talks(&backend).put_away(&locked.id, true).is_err());
 
     let worktrees = worktrees_of_aigent(&backend);
     let missing = worktrees.iter().find(|it| it.missing).unwrap();
     assert!(backend.entries(&missing.cwd, "", &[]).is_err());
 
     let builders = WorkspaceId::new("builders");
-    let failed = backend.runs(&builders).unwrap().items.remove(0);
+    let failed = Engine::runs(&backend, &builders).unwrap().items.remove(0);
     assert_eq!(failed.failure().unwrap().0.name, "Publish");
 }

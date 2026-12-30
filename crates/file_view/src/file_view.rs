@@ -1,7 +1,7 @@
 //! The editor of the file of the selected tab, and above it what is wrong between the text and the
 //! disk, with what the user can do about it.
 
-use app_state::{AppState, EditorTab, Loadable, Reveal, Slot, TabKind};
+use app_state::{AppState, EditorTab, Loadable, Reveal, TabKind};
 use document::{Document, DocumentState, LineEnding, Trouble};
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, RopeExt, Sizable,
@@ -502,7 +502,7 @@ impl Render for FileView {
         if let Some(Loadable::Failed(error)) = file.map(|it| &it.document) {
             let state = self.state.clone();
             let failed = failed("retry-file", error, move |_, _, cx| {
-                state.update(cx, |state, cx| state.retry(Slot::File, cx));
+                state.update(cx, AppState::retry_tab);
             });
             return self.waiting(failed);
         }

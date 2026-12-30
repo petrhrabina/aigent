@@ -5,12 +5,12 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use domain::{
-    BackendError, ChatOption, ChatOptions, ClaudeState, ContextUse, Decision,
-    FileEdit, Grant, Item, ItemContent, ItemId, Mode, Model, Outcome, Permission,
-    Queue, Queued, Request, RequestKind, Result, ThreadStatus, ToolState, ToolUse,
+use thread::{
+    ChatOption, ChatOptions, ClaudeState, ContextUse, Decision, Error, Grant, Mode,
+    Model, Permission, Queue, Queued, Request, RequestKind, ThreadStatus,
     begins_anew,
 };
+use transcript::{FileEdit, Item, ItemContent, ItemId, Outcome, ToolState, ToolUse};
 
 use crate::conversation::{self, Step};
 
@@ -258,13 +258,13 @@ impl Chat {
         self.add(ItemContent::User(text), clock.time(at));
     }
 
-    pub fn send(&mut self, text: &str, clock: Clock) -> Result<()> {
+    pub fn send(&mut self, text: &str, clock: Clock) -> Result<(), Error> {
         let text = text.trim();
         if text.is_empty() {
-            return Err(BackendError::refused("The message is empty"));
+            return Err(Error::Empty);
         }
         if begins_anew(text) {
-            return Err(BackendError::refused("Start a new thread instead"));
+            return Err(Error::BeginsAnew);
         }
         if self.turn.is_some() {
             self.last_queued += 1;
@@ -278,10 +278,10 @@ impl Chat {
         Ok(())
     }
 
-    pub fn stop(&mut self, clock: Clock) -> Result<()> {
+    pub fn stop(&mut self, clock: Clock) -> Result<(), Error> {
         let partial = self.partial(clock);
         if self.turn.is_none() {
-            return Err(BackendError::refused("The thread has already finished"));
+            return Err(Error::Finished);
         }
         let time = clock.time(clock.now);
         if let Some(mut content) = partial {
@@ -301,7 +301,7 @@ impl Chat {
         request: &str,
         decision: &Decision,
         clock: Clock,
-    ) -> Result<()> {
+    ) -> Result<(), Error> {
         let mode = self.options.mode;
         let is_asked = request == self.request_id();
         let Some((turn, mut tool)) = self
@@ -310,9 +310,7 @@ impl Chat {
             .filter(|_| is_asked)
             .and_then(|turn| turn.asks(mode).cloned().map(|tool| (turn, tool)))
         else {
-            return Err(BackendError::refused(
-                "The thread does not ask for anything",
-            ));
+            return Err(Error::NotAsked);
         };
         turn.step_started = clock.now;
         if let Decision::Allow | Decision::AllowAlways = decision {
@@ -352,14 +350,12 @@ impl Chat {
         }
     }
 
-    fn place(&self, id: u64) -> Result<usize> {
+    fn place(&self, id: u64) -> Result<usize, Error> {
         let place = self.queue.messages.iter().position(|it| it.id == id);
-        place.ok_or_else(|| {
-            BackendError::refused("The message is not in the queue any more")
-        })
+        place.ok_or(Error::NotQueued)
     }
 
-    pub fn take_queued(&mut self, id: u64) -> Result<String> {
+    pub fn take_queued(&mut self, id: u64) -> Result<String, Error> {
         let taken = self.queue.messages.remove(self.place(id)?);
         if self.queue.messages.is_empty() {
             self.queue.held = None;
@@ -367,13 +363,17 @@ impl Chat {
         Ok(taken.text)
     }
 
-    pub(crate) fn raise_queued(&mut self, id: u64) -> Result<()> {
+    pub(crate) fn raise_queued(&mut self, id: u64) -> Result<(), Error> {
         let place = self.place(id)?;
         self.queue.messages.swap(place, place.saturating_sub(1));
         Ok(())
     }
 
-    pub(crate) fn send_queued(&mut self, id: u64, clock: Clock) -> Result<()> {
+    pub(crate) fn send_queued(
+        &mut self,
+        id: u64,
+        clock: Clock,
+    ) -> Result<(), Error> {
         let text = self.take_queued(id)?;
         if self.turn.is_some() {
             self.stop(clock)?;
@@ -416,11 +416,11 @@ impl Chat {
         items
     }
 
-    pub fn detail(&self, cwd: &std::path::Path) -> domain::Chat {
+    pub fn detail(&self, cwd: &std::path::Path) -> thread::Chat {
         let mode = self.options.mode;
         let asked = self.turn.as_ref().and_then(|turn| turn.asks(mode));
         let used = 18_000 + 3_500 * self.done.len() as u64;
-        domain::Chat {
+        thread::Chat {
             options: self.options.clone(),
             models: Arc::new(models()),
             context: Some(ContextUse {

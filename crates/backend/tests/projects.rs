@@ -6,30 +6,32 @@
     reason = "a test fails by a panic, in its helpers too"
 )]
 
-#[path = "support/conversations.rs"]
+#[path = "../../thread/tests/support/conversations.rs"]
 mod conversations;
 #[path = "support/project_rules.rs"]
 mod project_rules;
-#[path = "support/stand_in.rs"]
+#[path = "../../thread/tests/support/stand_in.rs"]
 mod stand_in;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use backend::LocalBackend;
-use conversations::{Conversations, Said, uuid};
-use diagnostics::Failure as _;
-use domain::{
-    Backend, Place, ProfileId, ProjectId, Thread, ThreadId, ThreadStatus, Worktree,
-    place,
+use ::thread::{
+    Conversations as _, LocalConversations, Place, ProfileId, Thread, ThreadId,
+    ThreadStatus, place,
 };
+use backend::LocalBackend;
+use conversations::{Said, Stored, uuid};
+use db::Database;
+use diagnostics::Failure as _;
+use domain::{Backend, ProjectId, Worktree};
 use process::Environment;
 use project::Store as _;
 use project_rules::add;
 use record::Owner;
 use stand_in::StandIn;
-use store::Store;
 use workflow::{Engine as _, NewRun, RunId, State};
 use workspace::{Store as _, Workspace};
 use worktree::Loss;
@@ -42,11 +44,13 @@ const LIMIT: Duration = Duration::from_secs(30);
 struct World {
     root: PathBuf,
     claude: StandIn,
-    stored: Conversations,
+    stored: Stored,
     _folder: tempfile::TempDir,
 }
 
 struct Test {
+    /// `None` when the backend has no Claude.
+    talks: Option<Arc<LocalConversations>>,
     backend: LocalBackend,
     workspace: Workspace,
     main: PathBuf,
@@ -96,7 +100,7 @@ impl World {
         }
         Self {
             claude: StandIn::new(root.join("bin")),
-            stored: Conversations::new(root.join("claude")),
+            stored: Stored::new(root.join("claude")),
             root,
             _folder: folder,
         }
@@ -104,7 +108,7 @@ impl World {
 
     fn open(&self) -> Test {
         let path = paths::Directory::database_path().unwrap();
-        let backend = LocalBackend::new(Store::open(&path).unwrap())
+        let backend = LocalBackend::new(Database::open(&path).unwrap())
             .with_claude(self.claude.settings(self.stored.folder()))
             .unwrap();
         self.over(backend)
@@ -117,6 +121,7 @@ impl World {
         let workspace =
             workspace.unwrap_or_else(|| backend.workspaces().add(&main).unwrap());
         Test {
+            talks: backend.conversations(),
             backend,
             workspace,
             main,
@@ -125,13 +130,17 @@ impl World {
 }
 
 impl Test {
+    fn talks(&self) -> &LocalConversations {
+        self.talks.as_ref().unwrap()
+    }
+
     fn worktrees(&self) -> Vec<Worktree> {
         self.backend.worktrees().list(&self.main).unwrap()
     }
 
     fn threads(&self) -> Vec<Thread> {
         let profile = ProfileId::new("main");
-        let listing = self.backend.threads(&self.workspace.id, &profile).unwrap();
+        let listing = self.talks().threads(&self.workspace.id, &profile).unwrap();
         listing.items
     }
 
@@ -151,7 +160,7 @@ impl Test {
 
     fn world(&self) -> project_rules::World<'_> {
         project_rules::World {
-            backend: &self.backend,
+            talks: self.talks(),
             projects: self.backend.projects(),
             worktrees: self.backend.worktrees(),
             workspace: &self.workspace,
@@ -173,7 +182,7 @@ impl Test {
     }
 
     fn status(&self, thread: &ThreadId) -> ThreadStatus {
-        self.backend.thread(thread).unwrap().thread.status
+        self.talks().read(thread).unwrap().thread.status
     }
 }
 
@@ -279,12 +288,12 @@ fn a_worktree_of_a_terminal_comes_and_goes_by_itself() {
     assert_eq!(test.place(&id), Place::Project(project.clone()));
 
     // The user can say otherwise, and that holds after a restart.
-    test.backend.assign_thread(&id, None).unwrap();
+    test.talks().move_to(&id, None).unwrap();
     assert_eq!(test.place(&id), Place::Workspace);
     drop(test);
     let test = world.open();
     assert_eq!(test.place(&id), Place::Workspace);
-    test.backend.assign_thread(&id, Some(&project)).unwrap();
+    test.talks().move_to(&id, Some(&project)).unwrap();
     drop(test);
     assert_eq!(world.open().place(&id), Place::Project(project));
 }
@@ -361,12 +370,12 @@ fn claude_runs_in_the_worktree_and_ends_with_it() {
     let worktree = add(test.backend.worktrees(), &project, "invoices").unwrap();
     let main = ProfileId::new("main");
     let thread = test
-        .backend
-        .worktree_thread(&test.workspace.id, &worktree.id, &main)
+        .talks()
+        .of_worktree(&test.workspace.id, &worktree.id, &main)
         .unwrap()
         .id;
-    test.backend.watch_thread(Some(&thread));
-    test.backend.send_message(&thread, "write Working").unwrap();
+    test.talks().watch(Some(&thread));
+    test.talks().send(&thread, "write Working").unwrap();
     until(|| test.status(&thread) == ThreadStatus::Working);
     let process = *world.claude.starts().last().unwrap();
     let folder = Environment::inherited()
@@ -396,7 +405,7 @@ fn claude_runs_in_the_worktree_and_ends_with_it() {
         !asked.unwrap().status.success()
     });
     // There is nowhere to work any more.
-    let error = test.backend.send_message(&thread, "Go on").unwrap_err();
+    let error = test.talks().send(&thread, "Go on").unwrap_err();
     assert!(error.is_refusal());
 }
 
@@ -442,7 +451,7 @@ fn a_folder_that_nobody_needs_is_left_after_a_while() {
     let world = World::new();
     let path = paths::Directory::database_path().unwrap();
     let idle = Duration::from_millis(200);
-    let store = Store::open(&path).unwrap();
+    let store = Database::open(&path).unwrap();
     let test = world.over(LocalBackend::with_idle_folders(store, idle));
     let other = world.root.join("other");
     // Whether the call has to start a proxy.

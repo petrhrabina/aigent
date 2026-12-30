@@ -3,11 +3,12 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use claude_agent::Permission;
-use domain::{Choice, Decision, Grant, Mode, Question, Request, RequestKind};
 use serde_json::{Map, Value};
 
-use super::choices::mode_named;
+use crate::choices::mode_named;
+use crate::{
+    Choice, Decision, Grant, Mode, Permission, Question, Request, RequestKind,
+};
 
 /// The tool by which Claude lets the user choose.
 const QUESTIONS: &str = "AskUserQuestion";
@@ -16,7 +17,7 @@ const QUESTIONS: &str = "AskUserQuestion";
 const PLAN: &str = "ExitPlanMode";
 
 /// Claude reads it when the user says no without a reason.
-pub(super) const NOT_ALLOWED: &str = "The user did not allow this. Do not try it another way, ask what to do instead.";
+pub(crate) const NOT_ALLOWED: &str = "The user did not allow this. Do not try it another way, ask what to do instead.";
 
 /// The same for a plan.
 const NOT_APPROVED: &str =
@@ -37,16 +38,16 @@ const NO_ANSWER: &str = "[No preference]";
 const LOCAL_SETTINGS: &str = ".claude/settings.local.json";
 
 /// A question that waits, with the way to answer it.
-pub(super) struct Asked {
+pub(crate) struct Asked {
     pub request: Request,
-    permission: Permission,
+    permission: claude_agent::Permission,
 }
 
 impl Asked {
     /// `asker` is the task of the subagent that asks. A form that cannot be read is answered by itself, or
     /// Claude would wait for ever.
     pub fn new(
-        permission: Permission,
+        permission: claude_agent::Permission,
         asker: Option<String>,
         cwd: &Path,
     ) -> Option<Self> {
@@ -158,7 +159,7 @@ fn questions(input: &Value) -> Option<Vec<Question>> {
     (!questions.is_empty()).then_some(questions)
 }
 
-fn asked_permission(asked: &Permission, cwd: &Path) -> domain::Permission {
+fn asked_permission(asked: &claude_agent::Permission, cwd: &Path) -> Permission {
     let is = |name: &str| asked.other.get(name) == Some(&Value::Bool(true));
     let input = transcript::proposed_text(&asked.tool_name, &asked.input);
     // Claude Code describes some of the tools only by what is in the input already.
@@ -174,7 +175,7 @@ fn asked_permission(asked: &Permission, cwd: &Path) -> domain::Permission {
     } else {
         asked.suggestions.iter().flat_map(grants_of).collect()
     };
-    domain::Permission {
+    Permission {
         tool: asked.tool_name.clone(),
         purpose: purpose.map(str::to_string),
         input,
@@ -186,7 +187,7 @@ fn asked_permission(asked: &Permission, cwd: &Path) -> domain::Permission {
     }
 }
 
-fn warnings(asked: &Permission, cwd: &Path) -> Vec<String> {
+fn warnings(asked: &claude_agent::Permission, cwd: &Path) -> Vec<String> {
     let is = |name: &str| asked.input[name] == Value::Bool(true);
     let mut warnings = Vec::new();
     let known = ["file_path", "notebook_path", "path"]

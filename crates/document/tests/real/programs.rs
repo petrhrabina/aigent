@@ -106,7 +106,7 @@ impl Project {
             fs::write(path, text).unwrap();
         }
         let store =
-            Store::open(&paths::Directory::database_path().unwrap()).unwrap();
+            Database::open(&paths::Directory::database_path().unwrap()).unwrap();
         Self {
             capture: capture_all_threads(name),
             backend: LocalBackend::new(store),

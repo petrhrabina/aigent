@@ -16,6 +16,7 @@ mod servers;
 mod simulation;
 mod source;
 mod tasks;
+mod threads;
 mod tracked;
 mod workflows;
 mod workspaces;
@@ -30,11 +31,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use app_state::Parts;
 use domain::{
-    Backend, BackendError, BackendEvent, ChatOption, CopyError, Decision,
-    DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature, FileEdit,
-    Item, Listing, NewThread, OpenedDocument, Profile, ProfileId, Project,
-    ProjectId, Result, Saved, Thread, ThreadDetail, ThreadId, ThreadStatus,
-    Workspace, WorkspaceId, Worktree, WorktreeId, checked_name, main_thread,
+    Backend, BackendError, BackendEvent, CopyError, DocumentCopy, DocumentOrigin,
+    DocumentText, EventSender, Feature, OpenedDocument, Project, ProjectId, Result,
+    Saved, Workspace, WorkspaceId, Worktree, WorktreeId,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use git::{Change, ChangeKind, Changed, Patch, Repositories, Status};
@@ -45,6 +44,7 @@ use search::{Found, Id, Query, Searcher};
 use serde_json::Value;
 use simulation::Simulation;
 use terminal::{FakeShell, Opened, Shells, Start};
+use thread::{Profile, ProfileId, Thread, ThreadId, ThreadStatus};
 use workflow::{Checker, News, Run, RunId, State};
 
 use crate::pages::{MockPage, Pages};
@@ -111,6 +111,7 @@ pub struct MockBackend {
     /// How far tests and previews have moved the time forward.
     skipped: Mutex<Duration>,
     events: EventSender,
+    threads_changed: events::Sender<thread::News>,
     found: events::Sender<Found>,
     files_changed: events::Sender<PathBuf>,
     documents: Documents,
@@ -140,6 +141,7 @@ impl MockBackend {
             files: Some(self.clone()),
             pages: Some(self.clone()),
             workflows: Some(self.clone()),
+            threads: Some(self.clone()),
             settings: Some(self.clone()),
         }
     }
@@ -154,6 +156,7 @@ impl MockBackend {
             origin: SystemTime::now() - HISTORY,
             skipped: Mutex::default(),
             events: EventSender::default(),
+            threads_changed: events::Sender::default(),
             found: events::Sender::default(),
             files_changed: events::Sender::default(),
             documents: Documents::default(),
@@ -204,25 +207,6 @@ impl MockBackend {
     /// itself.
     pub fn send(&self, event: &BackendEvent) {
         self.events.send(event);
-    }
-
-    /// Gives a thread any items and a state, and says that it has changed. So a test can stream an
-    /// answer in its own steps.
-    ///
-    /// # Errors
-    ///
-    /// [`domain::ErrorKind::NotFound`] when there is no such thread.
-    pub fn give_items(
-        &self,
-        thread: &ThreadId,
-        items: Vec<Arc<Item>>,
-        status: ThreadStatus,
-    ) -> Result<()> {
-        self.data().chat_mut(thread)?.give(items, status);
-        self.send(&BackendEvent::ThreadChanged {
-            thread: thread.clone(),
-        });
-        Ok(())
     }
 
     /// Writes the template of a page as another program does, such as `prices.mdx`. `None` removes it.
@@ -357,53 +341,6 @@ impl MockBackend {
             now: self.now(),
             origin: self.origin,
         }
-    }
-
-    /// Changes the threads, lets them go on and tells of those that are another now.
-    fn change_threads<T>(&self, change: impl FnOnce(&mut Data, Clock) -> T) -> T {
-        let mut data = self.answer();
-        let before = data.threads.clone();
-        let clock = self.clock();
-        let result = change(&mut data, clock);
-        data.advance_chats(clock);
-        let after = data.threads.clone();
-        drop(data);
-        for (workspace, thread) in after {
-            let known = before.iter().find(|(_, it)| it.id == thread.id);
-            let Some((_, known)) = known else { continue };
-            if known.status == ThreadStatus::Working || *known != thread {
-                let thread = thread.id.clone();
-                self.send(&BackendEvent::ThreadChanged { thread });
-            }
-            if *known != thread {
-                self.send(&BackendEvent::ThreadListed {
-                    workspace,
-                    thread,
-                    was: known.status,
-                });
-            }
-        }
-        result
-    }
-
-    /// The data in which the conversations got as far as they should have.
-    fn threads_now(&self) -> (MutexGuard<'_, Data>, Clock) {
-        let mut data = self.answer();
-        let clock = self.clock();
-        data.advance_chats(clock);
-        (data, clock)
-    }
-
-    /// Changes a conversation and by it the thread in the list too.
-    fn change_chat<T>(
-        &self,
-        id: &ThreadId,
-        change: impl FnOnce(&mut Chat, Clock) -> Result<T>,
-    ) -> Result<T> {
-        self.change_threads(|data, clock| {
-            data.advance_chats(clock);
-            change(data.chat_mut(id)?, clock)
-        })
     }
 
     pub(crate) fn add_workspace_of_world(
@@ -696,85 +633,6 @@ impl Data {
             .ok_or_else(|| BackendError::not_found(format!("The project {id}")))
     }
 
-    fn worktree_mut(&mut self, id: &WorktreeId) -> Result<&mut Worktree> {
-        self.worktrees
-            .iter_mut()
-            .find(|worktree| worktree.id == *id)
-            .ok_or_else(|| BackendError::not_found(format!("The worktree {id}")))
-    }
-
-    /// By the folder, as it need not be in a project.
-    fn workspace_of_worktree(&mut self, id: &WorktreeId) -> Result<&Workspace> {
-        let cwd = self.worktree_mut(id)?.cwd.clone();
-        let mut workspaces = self.workspaces.iter().map(|(workspace, _)| workspace);
-        workspaces
-            .find(|workspace| cwd.starts_with(&workspace.cwd))
-            .ok_or_else(|| BackendError::not_found(format!("The workspace of {id}")))
-    }
-
-    fn thread_mut(&mut self, id: &ThreadId) -> Result<&mut (WorkspaceId, Thread)> {
-        self.threads
-            .iter_mut()
-            .find(|(_, thread)| thread.id == *id)
-            .ok_or_else(|| BackendError::not_found(format!("The thread {id}")))
-    }
-
-    fn chat_mut(&mut self, id: &ThreadId) -> Result<&mut Chat> {
-        self.chats
-            .get_mut(id)
-            .ok_or_else(|| BackendError::not_found(format!("The thread {id}")))
-    }
-
-    fn advance_chats(&mut self, clock: Clock) {
-        for (_, thread) in &mut self.threads {
-            let Some(chat) = self.chats.get_mut(&thread.id) else {
-                continue;
-            };
-            chat.advance(clock);
-            let was_busy = matches!(
-                thread.status,
-                ThreadStatus::Working | ThreadStatus::Waiting
-            );
-            thread.status = chat.status();
-            if was_busy
-                && matches!(thread.status, ThreadStatus::Idle | ThreadStatus::Failed)
-                && self.watched.as_ref() != Some(&thread.id)
-            {
-                thread.unread = true;
-            }
-            thread.modified = chat.modified().unwrap_or(thread.modified);
-            // A new thread is named by its first message.
-            if thread.title == NEW_THREAD
-                && let Some(title) = chat.title()
-            {
-                thread.title = title;
-            }
-        }
-    }
-
-    fn new_thread(
-        &mut self,
-        workspace: &WorkspaceId,
-        profile: &ProfileId,
-        cwd: &Path,
-    ) -> Thread {
-        let thread = Thread {
-            id: ThreadId::new(self.new_id("thread")),
-            profile: profile.clone(),
-            title: NEW_THREAD.to_string(),
-            cwd: cwd.to_path_buf(),
-            project: None,
-            status: ThreadStatus::Idle,
-            created: SystemTime::now(),
-            modified: SystemTime::now(),
-            archived: false,
-            unread: false,
-        };
-        self.chats.insert(thread.id.clone(), Chat::empty());
-        self.threads.push((workspace.clone(), thread.clone()));
-        thread
-    }
-
     fn files_in(&self, cwd: &Path) -> Result<&'static Files> {
         self.check_folder(cwd)?;
         code::main_folder(&self.files, cwd)
@@ -981,216 +839,7 @@ impl Backend for MockBackend {
         Ok(())
     }
 
-    fn profiles(&self) -> Result<Listing<Profile>> {
-        Ok(self.answer().profiles.clone().into())
-    }
-
     fn watch_folders(&self, _: &[PathBuf]) {}
-
-    fn threads(
-        &self,
-        workspace: &WorkspaceId,
-        profile: &ProfileId,
-    ) -> Result<Listing<Thread>> {
-        let (mut data, _) = self.threads_now();
-        data.workspace(workspace)?;
-        if data.failing_threads.remove(workspace) {
-            return Err(BackendError::failed(
-                "The threads cannot be loaded",
-                BackendError::failed(
-                    "cannot read ~/.claude/projects",
-                    io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        "permission denied (os error 13)",
-                    ),
-                ),
-            ));
-        }
-
-        let mut threads: Vec<_> = data
-            .threads
-            .iter()
-            .filter(|(owner, thread)| {
-                owner == workspace && thread.profile == *profile
-            })
-            .map(|(_, thread)| thread.clone())
-            .collect();
-        threads.sort_by_key(|thread| std::cmp::Reverse(thread.modified));
-        let problems = data.damaged_threads.get(workspace).map(|file| {
-            BackendError::failed(
-                format!("The thread {file} cannot be read"),
-                io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "EOF while parsing a string at line 1 column 87",
-                ),
-            )
-        });
-        Ok(Listing {
-            items: threads,
-            problems: problems.into_iter().collect(),
-        })
-    }
-
-    fn thread(&self, id: &ThreadId) -> Result<ThreadDetail> {
-        let (mut data, clock) = self.threads_now();
-        let thread = data.thread_mut(id)?.1.clone();
-        let chat = data.chat_mut(id)?;
-        Ok(ThreadDetail {
-            items: chat.items(clock),
-            chat: Some(chat.detail(&thread.cwd)),
-            draft: data.drafts.get(id).cloned().unwrap_or_default(),
-            thread,
-        })
-    }
-
-    fn create_thread(&self, new: &NewThread) -> Result<Thread> {
-        let mut data = self.answer();
-        let cwd = data.workspace(&new.workspace)?.0.cwd.clone();
-        Ok(data.new_thread(&new.workspace, &new.profile, &cwd))
-    }
-
-    fn worktree_thread(
-        &self,
-        _: &WorkspaceId,
-        id: &WorktreeId,
-        profile: &ProfileId,
-    ) -> Result<Thread> {
-        let (mut data, _) = self.threads_now();
-        let worktree = data
-            .worktrees
-            .iter()
-            .find(|worktree| worktree.id == *id)
-            .cloned()
-            .ok_or_else(|| BackendError::not_found(format!("The worktree {id}")))?;
-        let threads = data.threads.iter().map(|(_, thread)| thread);
-        let of_profile = threads.filter(|thread| thread.profile == *profile);
-        if let Some(thread) = main_thread(&worktree, of_profile) {
-            return Ok(thread.clone());
-        }
-        if worktree.missing {
-            return Err(BackendError::refused(
-                "The folder of the worktree is missing and it has no thread",
-            ));
-        }
-        let workspace = data.workspace_of_worktree(id)?.id.clone();
-        Ok(data.new_thread(&workspace, profile, &worktree.cwd))
-    }
-
-    fn send_message(&self, id: &ThreadId, text: &str) -> Result<()> {
-        self.change_chat(id, |chat, clock| chat.send(text, clock))?;
-        self.data().drafts.remove(id);
-        Ok(())
-    }
-
-    fn stop_thread(&self, id: &ThreadId) -> Result<()> {
-        self.change_chat(id, Chat::stop)
-    }
-
-    fn answer_request(
-        &self,
-        id: &ThreadId,
-        request: &str,
-        decision: &Decision,
-    ) -> Result<()> {
-        self.change_chat(id, |chat, clock| chat.answer(request, decision, clock))
-    }
-
-    fn watch_thread(&self, id: Option<&ThreadId>) {
-        self.change_threads(|data, _| {
-            data.watched = id.cloned();
-            for (_, thread) in &mut data.threads {
-                thread.unread &= Some(&thread.id) != id;
-            }
-        });
-    }
-
-    /// Nothing starts here, the simulation always runs.
-    fn start_thread(&self, id: &ThreadId) -> Result<()> {
-        self.answer().chat_mut(id).map(|_| ())
-    }
-
-    fn set_draft(&self, id: &ThreadId, text: &str) -> Result<()> {
-        let mut data = self.answer();
-        data.chat_mut(id)?;
-        data.drafts.insert(id.clone(), text.to_string());
-        Ok(())
-    }
-
-    fn busy_threads(&self) -> Vec<(WorkspaceId, Thread)> {
-        let mut threads = self.data().threads.clone();
-        threads.retain(|(_, it)| {
-            matches!(it.status, ThreadStatus::Working | ThreadStatus::Waiting)
-        });
-        threads
-    }
-
-    fn set_chat_option(&self, id: &ThreadId, option: &ChatOption) -> Result<()> {
-        self.change_chat(id, |chat, clock| {
-            chat.set_option(option.clone(), clock);
-            Ok(())
-        })
-    }
-
-    fn take_queued(&self, id: &ThreadId, message: u64) -> Result<String> {
-        self.change_chat(id, |chat, _| chat.take_queued(message))
-    }
-
-    fn raise_queued(&self, id: &ThreadId, message: u64) -> Result<()> {
-        self.change_chat(id, |chat, _| chat.raise_queued(message))
-    }
-
-    fn send_queued(&self, id: &ThreadId, message: u64) -> Result<()> {
-        self.change_chat(id, |chat, clock| chat.send_queued(message, clock))
-    }
-
-    fn rename_thread(&self, id: &ThreadId, title: &str) -> Result<()> {
-        let title = checked_name(title, "A thread")?;
-        self.change_threads(|data, _| {
-            data.thread_mut(id)?.1.title = title.to_string();
-            Ok(())
-        })
-    }
-
-    fn set_thread_archived(&self, id: &ThreadId, is_archived: bool) -> Result<()> {
-        let mut data = self.answer();
-        let (_, thread) = data.thread_mut(id)?;
-        if thread.title.contains(world::LOCKED) {
-            return Err(BackendError::failed(
-                format!("The thread “{}” cannot be archived", thread.title),
-                BackendError::failed(
-                    "cannot write ~/.claude/archived.json",
-                    io::Error::new(
-                        io::ErrorKind::ReadOnlyFilesystem,
-                        "read-only file system (os error 30)",
-                    ),
-                ),
-            ));
-        }
-        thread.archived = is_archived;
-        Ok(())
-    }
-
-    fn assign_thread(
-        &self,
-        id: &ThreadId,
-        project: Option<&ProjectId>,
-    ) -> Result<()> {
-        let mut data = self.answer();
-        if let Some(project) = project {
-            let workspace = data
-                .workspace_over(&data.project(project)?.main)?
-                .0
-                .id
-                .clone();
-            if data.thread_mut(id)?.0 != workspace {
-                return Err(BackendError::refused(
-                    "The project is in another workspace than the thread",
-                ));
-            }
-        }
-        data.thread_mut(id)?.1.project = project.cloned();
-        Ok(())
-    }
 
     /// It runs no commands, so it asks for no edits either.
     fn answer_edit(&self, _: &Path, _: u64, _: Option<String>) -> Result<()> {
@@ -1239,21 +888,8 @@ impl Backend for MockBackend {
         text.ok_or_else(|| BackendError::not_found(format!("The document {path}")))
     }
 
-    fn diff_of_edit(
-        &self,
-        cwd: &Path,
-        path: &str,
-        edit: &FileEdit,
-    ) -> Result<Patch> {
-        let is_there = self.answer().files_in(cwd)?.text(path).is_ok();
-        documents::patch_of_edit(path, edit, is_there)
-    }
-
     fn restart_servers(&self, cwd: &Path) -> Result<()> {
         self.answer().restarts.push(cwd.to_path_buf());
         Ok(())
     }
 }
-
-/// The name of a thread nobody has written anything to yet.
-const NEW_THREAD: &str = "New thread";

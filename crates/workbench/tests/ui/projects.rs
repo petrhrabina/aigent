@@ -118,7 +118,9 @@ async fn a_project_is_worked_on_in_a_worktree_from_its_start_to_its_end(
 
     // The stand-in stores no conversation, the draft is what keeps the thread.
     test.act(cx, |state, cx| {
-        state.keep_draft(thread.id.clone(), "kept".into(), cx);
+        talk(state, cx, |it, cx| {
+            it.keep_draft(thread.id.clone(), "kept".into(), cx);
+        });
         state.save_waiting(cx).detach();
     });
     let Test {
@@ -138,7 +140,7 @@ async fn a_project_is_worked_on_in_a_worktree_from_its_start_to_its_end(
     test.read_with(cx, |state, cx| {
         assert_eq!(state.root.as_ref(), Some(&worktree.id));
         assert_eq!(state.selected_thread.as_ref(), Some(&thread.id));
-        let shown = state.find_thread(&thread.id).unwrap();
+        let shown = state.find_thread(&thread.id, cx).unwrap();
         assert_eq!(state.project_of(shown, cx).unwrap().id, project);
     });
     assert_eq!(test.terminals(cx).len(), 1);

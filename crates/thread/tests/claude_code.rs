@@ -9,25 +9,29 @@
 
 #[path = "../../claude_agent/tests/support/fake_api.rs"]
 mod fake_api;
+#[path = "support/home.rs"]
+mod home;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use std::{env, thread};
 
-use backend::{ClaudeSettings, LocalBackend};
-use domain::{
-    Backend, ChatOption, Decision, ItemContent, Mode, NewThread, ProfileId, Request,
-    RequestKind, Thread, ThreadDetail, ThreadId, ThreadStatus, ToolState,
-    WorkspaceId,
+use ::thread::{
+    ChatOption, Decision, Mode, ProfileId, Request, RequestKind, Thread,
+    ThreadDetail, ThreadId, ThreadStatus,
 };
+use ::thread::{ClaudeSettings, Conversations as _};
 use fake_api::{FakeApi, Reply, text};
+use home::Home;
+use process::Environment;
 use project::Store as _;
 use record::Owner;
 use serde_json::json;
-use store::Store;
-use workflow::{Engine as _, NewRun, State};
-use workspace::Store as _;
+use transcript::{ItemContent, ToolState};
+use workflow::{Engine as _, LocalEngine, NewRun, State};
+use workspace::{Store as _, WorkspaceId};
 
 const LIMIT: Duration = Duration::from_secs(60);
 
@@ -74,24 +78,27 @@ fn program(root: &Path, api: &FakeApi) -> PathBuf {
 }
 
 struct Test {
-    backend: LocalBackend,
+    home: Home,
     workspace: WorkspaceId,
 }
 
 fn open(root: &Path, api: &FakeApi) -> Test {
-    let backend = LocalBackend::new(Store::open(&root.join("aigent.db")).unwrap());
-    let backend = backend
-        .with_claude(ClaudeSettings {
-            program: Some(program(root, api)),
-            env: vec![("CLAUDE_CONFIG_DIR".into(), root.join("claude").into())],
-            ..ClaudeSettings::default()
-        })
-        .unwrap();
-    let known = backend.workspaces().list().unwrap().pop();
-    let workspace = known
-        .unwrap_or_else(|| backend.workspaces().add(&root.join("app")).unwrap());
+    open_with(root, api, None)
+}
+
+fn open_with(root: &Path, api: &FakeApi, pages: Option<page::Folders>) -> Test {
+    let settings = ClaudeSettings {
+        program: Some(program(root, api)),
+        env: vec![("CLAUDE_CONFIG_DIR".into(), root.join("claude").into())],
+        ..ClaudeSettings::default()
+    };
+    let path = root.join("aigent.db");
+    let home = Home::open(&path, Environment::inherited(), settings, pages);
+    let known = home.workspaces.list().unwrap().pop();
+    let workspace =
+        known.unwrap_or_else(|| home.workspaces.add(&root.join("app")).unwrap());
     Test {
-        backend,
+        home,
         workspace: workspace.id,
     }
 }
@@ -99,14 +106,15 @@ fn open(root: &Path, api: &FakeApi) -> Test {
 impl Test {
     fn threads(&self) -> Vec<Thread> {
         let profile = ProfileId::new("main");
-        self.backend
+        self.home
+            .talks
             .threads(&self.workspace, &profile)
             .unwrap()
             .items
     }
 
     fn detail(&self, id: &ThreadId) -> ThreadDetail {
-        self.backend.thread(id).unwrap()
+        self.home.talks.read(id).unwrap()
     }
 
     fn wait(&self, id: &ThreadId, status: ThreadStatus) -> ThreadDetail {
@@ -151,14 +159,15 @@ fn a_file_is_written_only_after_yes_and_the_thread_goes_on_after_a_restart() {
     let api = FakeApi::start([write(&file, "toolu_1"), text("I did not write it")]);
 
     let test = open(&root, &api);
-    let new = NewThread {
-        workspace: test.workspace.clone(),
-        profile: ProfileId::new("main"),
-    };
-    let id = test.backend.create_thread(&new).unwrap().id;
-    test.backend.watch_thread(Some(&id));
-    test.backend.start_thread(&id).unwrap();
-    test.backend.send_message(&id, "Write the total").unwrap();
+    let id = test
+        .home
+        .talks
+        .add(&test.workspace, &ProfileId::new("main"))
+        .unwrap()
+        .id;
+    test.home.talks.watch(Some(&id));
+    test.home.talks.start(&id).unwrap();
+    test.home.talks.send(&id, "Write the total").unwrap();
     let asked = test.wait(&id, ThreadStatus::Waiting);
     let request = asked.chat.unwrap().requests.remove(0);
     let RequestKind::Permission(permission) = &request.kind else {
@@ -167,8 +176,9 @@ fn a_file_is_written_only_after_yes_and_the_thread_goes_on_after_a_restart() {
     assert_eq!(permission.tool, "Write");
     assert!(permission.input.contains("total.txt"), "{request:?}");
     assert_eq!(permission.warnings, [] as [String; 0]);
-    test.backend
-        .answer_request(&id, &request.id, &Decision::Deny(String::new()))
+    test.home
+        .talks
+        .answer(&id, &request.id, &Decision::Deny(String::new()))
         .unwrap();
     let detail = test.wait(&id, ThreadStatus::Idle);
     assert!(!file.exists());
@@ -176,11 +186,12 @@ fn a_file_is_written_only_after_yes_and_the_thread_goes_on_after_a_restart() {
 
     api.plan(write(&file, "toolu_2"));
     api.plan(text("It is written"));
-    test.backend.send_message(&id, "Do write it").unwrap();
+    test.home.talks.send(&id, "Do write it").unwrap();
     let asked = test.wait(&id, ThreadStatus::Waiting);
     let request = asked.chat.unwrap().requests.remove(0);
-    test.backend
-        .answer_request(&id, &request.id, &Decision::Allow)
+    test.home
+        .talks
+        .answer(&id, &request.id, &Decision::Allow)
         .unwrap();
     let live = test.wait(&id, ThreadStatus::Idle);
     assert_eq!(fs::read_to_string(&file).unwrap(), "42");
@@ -190,7 +201,7 @@ fn a_file_is_written_only_after_yes_and_the_thread_goes_on_after_a_restart() {
     });
     let expected = [ToolState::Failed, ToolState::Done];
     assert_eq!(tools.collect::<Vec<_>>(), expected);
-    test.backend.rename_thread(&id, "The total").unwrap();
+    test.home.talks.retitle(&id, "The total").unwrap();
     drop(test);
 
     // Another start reads the same items from the disk, by the same ids.
@@ -210,10 +221,10 @@ fn a_file_is_written_only_after_yes_and_the_thread_goes_on_after_a_restart() {
     assert_eq!(ids(&stored), ids(&live));
 
     // Claude remembers, and a message takes the thread back from the archive.
-    test.backend.set_thread_archived(&id, true).unwrap();
+    test.home.talks.put_away(&id, true).unwrap();
     assert!(test.threads()[0].archived);
     api.plan(text("You wanted the total"));
-    test.backend.send_message(&id, "What did I want?").unwrap();
+    test.home.talks.send(&id, "What did I want?").unwrap();
     let detail = test.wait(&id, ThreadStatus::Idle);
     assert_eq!(answers(&detail).last().unwrap(), "You wanted the total");
     let told = api.requests().last().unwrap()["messages"].to_string();
@@ -221,7 +232,7 @@ fn a_file_is_written_only_after_yes_and_the_thread_goes_on_after_a_restart() {
     assert!(!test.threads()[0].archived);
 
     // What the API refuses is a failure of the turn, and the thread goes on after it.
-    test.backend.send_message(&id, "And now?").unwrap();
+    test.home.talks.send(&id, "And now?").unwrap();
     let detail = test.wait(&id, ThreadStatus::Failed);
     let has_reason = detail.items.iter().any(|item| {
         matches!(&item.content, ItemContent::Error(content) if content.contains("Refused by the test"))
@@ -229,13 +240,13 @@ fn a_file_is_written_only_after_yes_and_the_thread_goes_on_after_a_restart() {
     assert!(has_reason, "{:?}", detail.items);
     // An answer without an end is stopped.
     api.plan(Reply::Endless("Let me think"));
-    test.backend.send_message(&id, "Go on").unwrap();
+    test.home.talks.send(&id, "Go on").unwrap();
     let started = Instant::now();
     while answers(&test.detail(&id)).last().unwrap() != "Let me think" {
         assert!(started.elapsed() < LIMIT);
         thread::sleep(Duration::from_millis(10));
     }
-    test.backend.stop_thread(&id).unwrap();
+    test.home.talks.stop(&id).unwrap();
     let detail = test.wait(&id, ThreadStatus::Idle);
     assert_eq!(
         detail.items.iter().rev().nth(1).unwrap().content,
@@ -256,13 +267,14 @@ fn lines(detail: &ThreadDetail) -> Vec<String> {
 
 /// A new thread that Claude is ready for.
 fn begin(test: &Test) -> ThreadId {
-    let new = NewThread {
-        workspace: test.workspace.clone(),
-        profile: ProfileId::new("main"),
-    };
-    let id = test.backend.create_thread(&new).unwrap().id;
-    test.backend.watch_thread(Some(&id));
-    test.backend.start_thread(&id).unwrap();
+    let id = test
+        .home
+        .talks
+        .add(&test.workspace, &ProfileId::new("main"))
+        .unwrap()
+        .id;
+    test.home.talks.watch(Some(&id));
+    test.home.talks.start(&id).unwrap();
     id
 }
 
@@ -294,12 +306,12 @@ fn a_plan_is_approved_and_the_choices_hold() {
     let sonnet = models.iter().find(|it| it.value == "sonnet").unwrap();
     assert!(sonnet.efforts.iter().any(|it| it == "low"), "{sonnet:?}");
     let choose = |option: ChatOption| {
-        test.backend.set_chat_option(&id, &option).unwrap();
+        test.home.talks.choose(&id, &option).unwrap();
     };
     choose(ChatOption::Mode(Mode::Plan));
     choose(ChatOption::Model(Some("sonnet".into())));
     choose(ChatOption::Effort(Some("low".into())));
-    test.backend.send_message(&id, "Plan it").unwrap();
+    test.home.talks.send(&id, "Plan it").unwrap();
     test.wait(&id, ThreadStatus::Idle);
     let request = api.requests()[0].clone();
     assert!(request["model"].as_str().unwrap().contains("sonnet"));
@@ -315,12 +327,13 @@ fn a_plan_is_approved_and_the_choices_hold() {
     api.plan(call("t1", "Write", &content));
     api.plan(call("t2", "ExitPlanMode", &json!({})));
     api.plan(text("I do it"));
-    test.backend.send_message(&id, "Go on").unwrap();
+    test.home.talks.send(&id, "Go on").unwrap();
     let request = asked(test.wait(&id, ThreadStatus::Waiting));
     assert_eq!(request.kind, RequestKind::Plan("1. **Do** it".into()));
     assert_eq!(chat(&test).options.mode, Mode::Plan);
-    test.backend
-        .answer_request(&id, &request.id, &Decision::Allow)
+    test.home
+        .talks
+        .answer(&id, &request.id, &Decision::Allow)
         .unwrap();
     test.wait(&id, ThreadStatus::Idle);
     // It has ended the mode by itself, and tells how full its context is.
@@ -341,7 +354,7 @@ fn a_plan_is_approved_and_the_choices_hold() {
     assert_eq!(options.model.as_deref(), Some("sonnet"));
     assert_eq!(options.effort.as_deref(), Some("low"));
     api.plan(text("Yes"));
-    test.backend.send_message(&id, "Still?").unwrap();
+    test.home.talks.send(&id, "Still?").unwrap();
     test.wait(&id, ThreadStatus::Idle);
     let request = api.requests().last().unwrap().clone();
     assert!(request["model"].as_str().unwrap().contains("sonnet"));
@@ -358,7 +371,7 @@ fn commands_of_claude_code_stay_in_one_thread() {
         if message == "Second" {
             api.plan(text("Two"));
         }
-        test.backend.send_message(&id, message).unwrap();
+        test.home.talks.send(&id, message).unwrap();
         test.wait(&id, ThreadStatus::Idle);
     }
     let lines = lines(&test.detail(&id));
@@ -375,8 +388,8 @@ fn commands_of_claude_code_stay_in_one_thread() {
     assert_eq!(lines[6], "user: /context");
     assert!(lines[7].contains("Context Usage"), "{lines:#?}");
     assert_eq!(lines[8..], ["Done", "user: Second", "claude: Two", "Done"]);
-    let refused = test.backend.send_message(&id, "/clear").unwrap_err();
-    assert!(refused.message.contains("new thread"));
+    let refused = test.home.talks.send(&id, "/clear").unwrap_err();
+    assert!(refused.to_string().contains("new thread"));
     drop(test);
     let threads = open(&root, &api).threads();
     assert_eq!(threads.len(), 1, "{threads:#?}");
@@ -389,16 +402,16 @@ fn a_message_at_once_ends_the_answer_and_the_queue_goes_on() {
         FakeApi::start([Reply::Endless("Let me think"), text("Two"), text("Three")]);
     let test = open(&root, &api);
     let id = begin(&test);
-    test.backend.send_message(&id, "First").unwrap();
+    test.home.talks.send(&id, "First").unwrap();
     let started = Instant::now();
     while answers(&test.detail(&id)) != ["Let me think"] {
         assert!(started.elapsed() < LIMIT);
         thread::sleep(Duration::from_millis(10));
     }
-    test.backend.send_message(&id, "Later").unwrap();
-    test.backend.send_message(&id, "Now").unwrap();
+    test.home.talks.send(&id, "Later").unwrap();
+    test.home.talks.send(&id, "Now").unwrap();
     let queue = test.detail(&id).chat.unwrap().queue.messages;
-    test.backend.send_queued(&id, queue[1].id).unwrap();
+    test.home.talks.send_queued(&id, queue[1].id).unwrap();
     let detail = test.wait(&id, ThreadStatus::Idle);
     assert_eq!(
         lines(&detail),
@@ -420,10 +433,10 @@ fn a_message_at_once_ends_the_answer_and_the_queue_goes_on() {
 #[test]
 fn an_agent_of_a_workflow_stays_in_its_folder() {
     let (_folder, root) = folder();
-    paths::Directory::set_home(&root.join("aigent")).unwrap();
     let schema = json!({ "type": "object", "properties": { "title": { "type": "string" } },
         "required": ["title"] });
-    let schemas = paths::Directory::schema_directory().unwrap();
+    let schemas = root.join("schema");
+    fs::create_dir(&schemas).unwrap();
     fs::write(schemas.join("ticket.json"), schema.to_string()).unwrap();
     let (inside, outside) = (root.join("app/in.txt"), root.join("out.txt"));
     fs::write(&inside, "known").unwrap();
@@ -448,20 +461,33 @@ fn an_agent_of_a_workflow_stays_in_its_folder() {
         text("Done"),
     ]);
     let test = open(&root, &api);
-    let backend = test.backend.with_workflows().unwrap();
+    let home = &test.home;
+    let claude = home.talks.claude();
+    let engine = LocalEngine::open(workflow::Setup {
+        database: home.database.clone(),
+        records: home.records.clone(),
+        worktrees: home.worktrees.clone(),
+        folders: workflow::Folders {
+            schemas,
+            pages: root.join("pages"),
+            runs: root.join("runs"),
+        },
+        claude: Arc::new(move || claude().map_err(|error| error.to_string())),
+        variables: Box::new(|_| None),
+    });
+    let engine = engine.unwrap();
     let definition = json!({ "name": "Test", "steps": [{
         "id": "a", "brick": "agent", "output": "ticket",
         "settings": { "instructions": "Look around", "model": "haiku", "folder": true,
             "tools": ["Read", "Write"] }
     }] });
-    let engine = backend.workflows().unwrap();
     let owner = Owner {
         workspace: test.workspace.clone(),
         project: None,
     };
     let workflow = engine.save(&owner, None, &definition).unwrap();
-    let main = backend.workspaces().find(&test.workspace).unwrap().cwd;
-    let project = backend.projects().add(&main, "Returns", "").unwrap().id;
+    let main = home.workspaces.find(&test.workspace).unwrap().cwd;
+    let project = home.projects.add(&main, "Returns", "").unwrap().id;
     let run = engine
         .start(&NewRun {
             workflow,
@@ -521,18 +547,15 @@ fn claude_reads_a_page_without_asking_and_still_asks_before_a_file() {
         write(&file, "toolu_1"),
         text("Done"),
     ]);
-    let test = open(&root, &api);
-    let test = Test {
-        backend: test.backend.with_pages(folders).unwrap(),
-        ..test
-    };
-    let new = NewThread {
-        workspace: test.workspace.clone(),
-        profile: ProfileId::new("main"),
-    };
-    let id = test.backend.create_thread(&new).unwrap().id;
-    test.backend.watch_thread(Some(&id));
-    test.backend.send_message(&id, "Write the total").unwrap();
+    let test = open_with(&root, &api, Some(folders));
+    let id = test
+        .home
+        .talks
+        .add(&test.workspace, &ProfileId::new("main"))
+        .unwrap()
+        .id;
+    test.home.talks.watch(Some(&id));
+    test.home.talks.send(&id, "Write the total").unwrap();
     // The first question is that before the file, so the page was read without one.
     let asked = test.wait(&id, ThreadStatus::Waiting);
     let request = asked.chat.unwrap().requests.remove(0);
@@ -542,8 +565,9 @@ fn claude_reads_a_page_without_asking_and_still_asks_before_a_file() {
     assert_eq!(permission.tool, "Write");
     let told = api.requests().last().unwrap()["messages"].to_string();
     assert!(told.contains("Totals are in cents."), "{told}");
-    test.backend
-        .answer_request(&id, &request.id, &Decision::Deny(String::new()))
+    test.home
+        .talks
+        .answer(&id, &request.id, &Decision::Deny(String::new()))
         .unwrap();
     test.wait(&id, ThreadStatus::Idle);
     assert!(!file.exists());

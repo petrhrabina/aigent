@@ -38,12 +38,12 @@ serde_json = { workspace = true }
 tempfile   = { workspace = true }
 
 backend     = { workspace = true }
+db          = { workspace = true }
 diagnostics = { workspace = true }
 fs          = { workspace = true }
 paths       = { workspace = true, features = ["test-support"] }
 plugin_host = { workspace = true, features = ["test-support"] }
 process     = { workspace = true }
-store       = { workspace = true }
 
 [lints]
 workspace = true

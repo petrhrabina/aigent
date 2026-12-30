@@ -18,23 +18,25 @@ regex      = { workspace = true }
 serde_json = { workspace = true }
 similar    = { workspace = true }
 
-app_state = { workspace = true }
-domain    = { workspace = true }
-events    = { workspace = true }
-explorer  = { workspace = true }
-git       = { workspace = true }
-language  = { workspace = true }
-loadable  = { workspace = true }
-page      = { workspace = true }
-project   = { workspace = true }
-record    = { workspace = true }
-search    = { workspace = true }
-settings  = { workspace = true }
-taskfile  = { workspace = true }
-terminal  = { workspace = true, features = ["test-support"] }
-workflow  = { workspace = true }
-workspace = { workspace = true }
-worktree  = { workspace = true }
+app_state  = { workspace = true }
+domain     = { workspace = true }
+events     = { workspace = true }
+explorer   = { workspace = true }
+git        = { workspace = true }
+language   = { workspace = true }
+loadable   = { workspace = true }
+page       = { workspace = true }
+project    = { workspace = true }
+record     = { workspace = true }
+search     = { workspace = true }
+settings   = { workspace = true }
+taskfile   = { workspace = true }
+terminal   = { workspace = true, features = ["test-support"] }
+thread     = { workspace = true }
+transcript = { workspace = true }
+workflow   = { workspace = true }
+workspace  = { workspace = true }
+worktree   = { workspace = true }
 
 [dev-dependencies]
 diagnostics = { workspace = true }

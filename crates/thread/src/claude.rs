@@ -9,12 +9,13 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use claude_agent::{Claude, Error, Settings};
+use claude_agent::{Claude, Settings};
 use crossbeam_channel::{RecvTimeoutError, bounded};
-use domain::{BackendError, Profile, ProfileId};
 use futures::executor::block_on;
 use parking_lot::Mutex;
 use process::Environment;
+
+use crate::{Profile, ProfileId};
 
 /// The variable of Claude Code with the folder of its settings and conversations.
 const CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
@@ -49,7 +50,7 @@ impl Default for ClaudeSettings {
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Fault {
     #[error(transparent)]
-    Claude(#[from] Error),
+    Claude(#[from] claude_agent::Error),
     #[error("there was no answer in {} s", .0.as_secs())]
     Late(Duration),
 }
@@ -57,28 +58,25 @@ pub(crate) enum Fault {
 impl Fault {
     /// Whether the other side is gone, so that a new one could answer.
     pub fn is_end(&self) -> bool {
-        matches!(self, Self::Claude(Error::Ended))
+        matches!(self, Self::Claude(claude_agent::Error::Ended))
     }
 
     /// The error for the user, with what to do when that is known. `what` failed.
-    pub fn told(self, what: &str) -> BackendError {
+    pub fn told(self, what: &str) -> crate::Error {
         let message = match &self {
-            Self::Claude(Error::NotInstalled) => {
-                return BackendError::refused(
-                    "Claude Code is not installed. Install it from https://claude.com/claude-code \
-                     and try again",
-                );
+            Self::Claude(claude_agent::Error::NotInstalled) => {
+                return crate::Error::NotInstalled;
             }
-            Self::Claude(Error::Refused(reason)) if is_too_old(reason) => {
+            Self::Claude(claude_agent::Error::Refused(reason)) if is_too_old(reason) => {
                 "Claude Code is too old for Aigent. Run `claude update` in a terminal and try again"
                     .to_string()
             }
-            Self::Claude(Error::Ended) => format!("{what}. Claude has ended, try again"),
+            Self::Claude(claude_agent::Error::Ended) => format!("{what}. Claude has ended, try again"),
             Self::Late(_) => format!("{what}. Claude does not answer, try again"),
             Self::Claude(_) => what.to_string(),
         };
         // The cause is told only by its own words, `Fault` adds nothing to them.
-        BackendError::failed(message, self)
+        crate::Error::claude(message, self)
     }
 }
 
@@ -151,7 +149,7 @@ impl Account {
     ) -> Result<T, Fault>
     where
         T: Send + 'static,
-        F: Future<Output = Result<T, Error>> + Send + 'static,
+        F: Future<Output = Result<T, claude_agent::Error>> + Send + 'static,
     {
         let (number, claude) = self.running()?;
         let answer = within(limit, call(claude));
@@ -220,7 +218,7 @@ const START: Duration = Duration::from_secs(30);
 /// Waits for the answer, not longer than `limit`.
 pub(crate) fn within<T: Send + 'static>(
     limit: Duration,
-    answer: impl Future<Output = Result<T, Error>> + Send + 'static,
+    answer: impl Future<Output = Result<T, claude_agent::Error>> + Send + 'static,
 ) -> Result<T, Fault> {
     let (sender, received) = bounded(1);
     thread::Builder::new()
@@ -230,12 +228,14 @@ pub(crate) fn within<T: Send + 'static>(
                 tracing::warn!("Claude has answered after the time limit");
             }
         })
-        .map_err(Error::Start)?;
+        .map_err(claude_agent::Error::Start)?;
     match received.recv_timeout(limit) {
         Ok(answer) => Ok(answer?),
         Err(RecvTimeoutError::Timeout) => Err(Fault::Late(limit)),
         // The thread has panicked, which is in the journal.
-        Err(RecvTimeoutError::Disconnected) => Err(Error::Ended.into()),
+        Err(RecvTimeoutError::Disconnected) => {
+            Err(claude_agent::Error::Ended.into())
+        }
     }
 }
 
@@ -247,10 +247,11 @@ mod tests {
 
     #[test]
     fn an_error_says_what_to_do() {
-        let refused = |text: &str| Fault::Claude(Error::Refused(text.into()));
+        let refused =
+            |text: &str| Fault::Claude(claude_agent::Error::Refused(text.into()));
         for (fault, expected) in [
             (
-                Fault::Claude(Error::NotInstalled),
+                Fault::Claude(claude_agent::Error::NotInstalled),
                 "https://claude.com/claude-code",
             ),
             (
@@ -264,14 +265,14 @@ mod tests {
                 "claude update",
             ),
             (refused("the disk is full"), "It failed"),
-            (Fault::Claude(Error::Ended), "try again"),
+            (Fault::Claude(claude_agent::Error::Ended), "try again"),
             (Fault::Late(Duration::from_secs(3)), "does not answer"),
         ] {
             let error = fault.told("It failed");
-            assert!(error.message.contains(expected), "{error}");
+            assert!(error.to_string().contains(expected), "{error}");
         }
         let error = refused("the disk is full").told("It failed");
-        assert_eq!(error.causes(), ["the disk is full"]);
+        assert_eq!(loadable::causes(&error), ["the disk is full"]);
     }
 
     #[test]

@@ -8,8 +8,8 @@
 use std::path::PathBuf;
 
 use backend::LocalBackend;
+use db::Database;
 use domain::{Backend, ErrorKind, Feature};
-use store::Store;
 
 struct Test {
     folder: tempfile::TempDir,
@@ -25,8 +25,8 @@ fn start() -> Test {
     Test { folder, backend }
 }
 
-fn open_store() -> Store {
-    Store::open(&paths::Directory::database_path().unwrap()).unwrap()
+fn open_store() -> Database {
+    Database::open(&paths::Directory::database_path().unwrap()).unwrap()
 }
 
 impl Test {
@@ -73,12 +73,9 @@ fn a_file_that_cannot_be_shown_says_why() {
 }
 
 #[test]
-fn what_is_not_offered_is_an_error_of_its_own() {
-    let test = start();
-    assert!(test.backend.offers(Feature::Files));
-    assert!(test.backend.workflows().is_none());
-    assert!(!test.backend.offers(Feature::Threads));
-    let error = test.backend.profiles().unwrap_err();
-    assert_eq!(error.kind, ErrorKind::NotOffered);
-    assert_eq!(error.message, "Not available yet: profiles");
+fn what_nobody_has_asked_for_is_not_offered() {
+    let backend = start().backend;
+    assert!(backend.offers(Feature::Files));
+    assert!(backend.workflows().is_none());
+    assert!(backend.conversations().is_none());
 }

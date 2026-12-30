@@ -1,44 +1,50 @@
 //! What Aigent knows about the conversations of Claude Code. Their names, their archive and what was
 //! said in them are kept by Claude Code itself.
 
+#[cfg(test)]
+mod tests;
+
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use db::Changed;
-use domain::{ProjectId, Result, ThreadId, WorkspaceId};
+use db::{Changed, Database};
+use project::ProjectId;
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use workspace::WorkspaceId;
 
-use crate::database::Store;
-use crate::views::THREADS;
+use crate::{Error, ThreadId};
+
+/// The view of the threads that pages read.
+const THREADS: &str = "threads";
 
 /// What is known of one conversation.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ThreadMeta {
+pub(crate) struct Meta {
     /// The id of the conversation.
-    pub thread: ThreadId,
+    pub(crate) thread: ThreadId,
     /// `None` after the workspace was removed.
-    pub workspace: Option<WorkspaceId>,
+    pub(crate) workspace: Option<WorkspaceId>,
     /// The folder of the thread. A new workspace over it finds by it what was written there.
-    pub cwd: PathBuf,
+    pub(crate) cwd: PathBuf,
     /// The project the user has put it in.
-    pub project: Option<ProjectId>,
+    pub(crate) project: Option<ProjectId>,
     /// The user has said where it belongs, so `project` holds also when it is `None`.
-    pub is_placed: bool,
-    pub unread: bool,
+    pub(crate) is_placed: bool,
+    pub(crate) unread: bool,
     /// The message that is being written.
-    pub draft: String,
+    pub(crate) draft: String,
     /// When a thread was made that Claude Code has no conversation of yet.
-    pub created: Option<SystemTime>,
+    pub(crate) created: Option<SystemTime>,
     /// How Claude works in it, when that was chosen. The shape is up to whoever writes it.
-    pub options: Option<Value>,
+    pub(crate) options: Option<Value>,
     /// The messages that wait until Claude finishes.
-    pub queue: Vec<String>,
+    pub(crate) queue: Vec<String>,
 }
 
-impl ThreadMeta {
+impl Meta {
     /// Nothing is worth a record.
     fn is_empty(&self) -> bool {
         !self.is_placed
@@ -49,33 +55,28 @@ impl ThreadMeta {
     }
 }
 
-impl Store {
+/// The table. Copies are the same one.
+#[derive(Clone)]
+pub(crate) struct Table(pub(crate) Database);
+
+impl Table {
     /// All that is known, of every workspace. There is little of it, so it is read at once.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the database cannot be read.
-    pub fn thread_metas(&self) -> Result<Vec<ThreadMeta>> {
-        self.read("What is known of the threads could not be read", |it| {
+    pub(crate) fn metas(&self) -> Result<Vec<Meta>, Error> {
+        Ok(self.0.read(|it| {
             it.prepare(
                 "SELECT conversation, workspace, cwd, unread, draft, created, options, queue,
                      project, placed
                  FROM thread_meta ORDER BY conversation",
             )?
-            .query_map([], thread_meta)?
+            .query_map([], meta)?
             .collect()
-        })
+        })?)
     }
 
     /// Keeps it in place of what was known. When it says nothing, there is no record of it.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the database cannot be written.
-    pub fn set_thread_meta(&self, meta: &ThreadMeta) -> Result<()> {
+    pub(crate) fn set(&self, meta: &Meta) -> Result<(), Error> {
         let meta = meta.clone();
-        let what_failed = "The state of the thread could not be saved";
-        let has_changed = self.write(what_failed, move |it| {
+        let has_changed = self.0.write(move |it| {
             let id = meta.thread.as_str();
             let before = in_view(it, id)?;
             if meta.is_empty() {
@@ -107,27 +108,23 @@ impl Store {
                     meta.is_placed,
                 ],
             )?;
-            Ok(before != in_view(it, id)?)
+            Ok::<_, Error>(before != in_view(it, id)?)
         })?;
         // A draft is saved while it is being written, and no page can see it.
         if has_changed {
-            self.tell(&Changed::everywhere([THREADS.to_string()]));
+            self.0.tell(&Changed::everywhere([THREADS.to_string()]));
         }
         Ok(())
     }
 
     /// Forgets a thread that is gone. One that is not known is no error.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the database cannot be written.
-    pub fn remove_thread_meta(&self, thread: &ThreadId) -> Result<()> {
+    pub(crate) fn remove(&self, thread: &ThreadId) -> Result<(), Error> {
         let id = thread.to_string();
-        self.write("The thread could not be forgotten", move |it| {
+        self.0.write(move |it| {
             it.execute("DELETE FROM thread_meta WHERE conversation = ?1", [id])?;
-            Ok(())
+            Ok::<_, Error>(())
         })?;
-        self.tell(&Changed::everywhere([THREADS.to_string()]));
+        self.0.tell(&Changed::everywhere([THREADS.to_string()]));
         Ok(())
     }
 }
@@ -143,11 +140,11 @@ fn in_view(connection: &Connection, id: &str) -> rusqlite::Result<Option<String>
         .optional()
 }
 
-fn thread_meta(row: &Row) -> rusqlite::Result<ThreadMeta> {
+fn meta(row: &Row) -> rusqlite::Result<Meta> {
     let created: Option<u64> = row.get(5)?;
     let options: Option<String> = row.get(6)?;
     let queue: String = row.get(7)?;
-    Ok(ThreadMeta {
+    Ok(Meta {
         thread: ThreadId::new(row.get::<_, String>(0)?),
         workspace: row.get::<_, Option<String>>(1)?.map(WorkspaceId::new),
         cwd: PathBuf::from(row.get::<_, String>(2)?),

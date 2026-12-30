@@ -1,18 +1,17 @@
 //! What holds of projects, worktrees and the threads in them over any backend: `mock_backend` and the real
 //! one run the same. The workspace has a repository with a commit and no project of the names below.
 
-use domain::{
-    Backend, ErrorKind, NewThread, Place, ProfileId, Thread, ThreadId, main_thread,
-    place,
-};
 use project::{Project, ProjectId};
+use thread::{
+    Conversations, Error, Place, ProfileId, Thread, ThreadId, main_thread, place,
+};
 use workspace::Workspace;
 use worktree::{New, Worktree};
 
 /// The parts over one world.
 #[derive(Clone, Copy)]
 pub struct World<'a> {
-    pub backend: &'a dyn Backend,
+    pub talks: &'a dyn Conversations,
     pub projects: &'a dyn project::Store,
     pub worktrees: &'a dyn worktree::Store,
     pub workspace: &'a Workspace,
@@ -43,7 +42,7 @@ impl World<'_> {
 
     fn threads(&self) -> Vec<Thread> {
         let id = &self.workspace.id;
-        let listing = self.backend.threads(id, &main_profile()).unwrap();
+        let listing = self.talks.threads(id, &main_profile()).unwrap();
         assert_eq!(listing.problems, []);
         listing.items
     }
@@ -59,10 +58,9 @@ impl World<'_> {
         place(thread, &self.worktrees())
     }
 
-    fn thread_of(&self, worktree: &Worktree) -> domain::Result<Thread> {
+    fn thread_of(&self, worktree: &Worktree) -> Result<Thread, Error> {
         let id = &self.workspace.id;
-        self.backend
-            .worktree_thread(id, &worktree.id, &main_profile())
+        self.talks.of_worktree(id, &worktree.id, &main_profile())
     }
 }
 
@@ -118,7 +116,7 @@ pub fn a_worktree_has_one_main_thread_which_survives_it(world: World) {
     let thread = world.thread_of(&worktree).unwrap();
     assert_eq!(thread.cwd, worktree.cwd);
     // Something is written there, so that it is more than a click.
-    world.backend.set_draft(&thread.id, "Later").unwrap();
+    world.talks.keep_draft(&thread.id, "Later").unwrap();
     assert_eq!(world.thread_of(&worktree).unwrap().id, thread.id);
     let all = world.threads();
     let known = main_thread(&worktree, &all).unwrap();
@@ -138,23 +136,20 @@ pub fn a_worktree_has_one_main_thread_which_survives_it(world: World) {
     assert!(!world.worktrees().contains(&worktree));
     assert_eq!(world.place_of(&thread.id), Place::Project(project));
     let gone = world.thread_of(&worktree).unwrap_err();
-    assert_eq!(gone.kind, ErrorKind::NotFound);
+    let is_unknown = matches!(gone, Error::Worktree(worktree::Error::Unknown(_)));
+    assert!(is_unknown, "{gone}");
 }
 
 pub fn a_new_thread_moves_only_inside_its_workspace(
     world: World,
     other: &Workspace,
 ) {
-    let new = NewThread {
-        workspace: world.workspace.id.clone(),
-        profile: main_profile(),
-    };
-    let thread = world.backend.create_thread(&new).unwrap().id;
+    let new = world.talks.add(&world.workspace.id, &main_profile());
+    let thread = new.unwrap().id;
     let place = || world.place_of(&thread);
     assert_eq!(place(), Place::Workspace);
     let project = world.create("Returns").unwrap().id;
-    let assign =
-        |to: Option<ProjectId>| world.backend.assign_thread(&thread, to.as_ref());
+    let assign = |to: Option<ProjectId>| world.talks.move_to(&thread, to.as_ref());
     assign(Some(project.clone())).unwrap();
     assert_eq!(place(), Place::Project(project));
     let elsewhere = World {

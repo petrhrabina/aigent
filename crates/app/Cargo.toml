@@ -37,10 +37,10 @@ paths       = { workspace = true }
 process     = { workspace = true }
 search      = { workspace = true }
 settings    = { workspace = true }
-store       = { workspace = true }
 taskfile    = { workspace = true }
 terminal    = { workspace = true }
 thiserror   = { workspace = true }
+thread      = { workspace = true }
 ui          = { workspace = true }
 workbench   = { workspace = true }
 workflow    = { workspace = true }

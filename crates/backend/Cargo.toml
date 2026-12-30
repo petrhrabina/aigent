@@ -13,49 +13,41 @@ name = "backend"
 path = "src/backend.rs"
 
 [dependencies]
-crossbeam-channel = { workspace = true }
-futures           = { workspace = true }
-parking_lot       = { workspace = true }
-schemars          = { workspace = true }
-serde             = { workspace = true, features = ["derive"] }
-serde_json        = { workspace = true }
-thiserror         = { workspace = true }
-tracing           = { workspace = true }
-uuid              = { workspace = true }
+futures    = { workspace = true }
+serde      = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tracing    = { workspace = true }
 
 lsp-types = { workspace = true }
 
 floem_rope = { workspace = true }
 
-app_types    = { workspace = true }
-claude_agent = { workspace = true }
-domain       = { workspace = true }
-fs           = { workspace = true }
-git          = { workspace = true }
-grammars     = { workspace = true }
-keeper       = { workspace = true }
-language     = { workspace = true }
-loadable     = { workspace = true }
-page         = { workspace = true }
-paths        = { workspace = true }
-process      = { workspace = true }
-project      = { workspace = true }
-proxy        = { workspace = true }
-record       = { workspace = true }
-root         = { workspace = true }
-rpc          = { workspace = true }
-settings     = { workspace = true }
-store        = { workspace = true }
-transcript   = { workspace = true }
-workflow     = { workspace = true }
-workspace    = { workspace = true }
-worktree     = { workspace = true }
+app_types = { workspace = true }
+db        = { workspace = true }
+domain    = { workspace = true }
+fs        = { workspace = true }
+git       = { workspace = true }
+grammars  = { workspace = true }
+language  = { workspace = true }
+loadable  = { workspace = true }
+page      = { workspace = true }
+paths     = { workspace = true }
+process   = { workspace = true }
+project   = { workspace = true }
+record    = { workspace = true }
+root      = { workspace = true }
+rpc       = { workspace = true }
+settings  = { workspace = true }
+thread    = { workspace = true }
+workflow  = { workspace = true }
+workspace = { workspace = true }
+worktree  = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
 
+db          = { workspace = true }
 diagnostics = { workspace = true }
-git2        = { workspace = true }
 jiff        = { workspace = true }
 paths       = { workspace = true, features = ["test-support"] }
 process     = { workspace = true, features = ["test-support"] }

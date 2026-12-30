@@ -1,8 +1,6 @@
 //! The bottom of a conversation: what Claude asks, the queue, the message and the options of Claude.
 
-use domain::{
-    BackendError, Chat, ChatOption, ChatOptions, ClaudeState, Mode, Model, ThreadId,
-};
+use crate::state::change;
 use gpui_kit::component::{
     ActiveTheme, Icon, Sizable,
     button::{Button, ButtonVariants},
@@ -15,6 +13,9 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     Anchor, AnyElement, App, Context, Div, InteractiveElement, IntoElement,
     ParentElement, Styled, TestSupportExt, assets, div,
+};
+use thread::{
+    Chat, ChatOption, ChatOptions, ClaudeState, Error, Mode, Model, ThreadId,
 };
 use ui::{failed, message};
 
@@ -271,12 +272,8 @@ impl ThreadView {
                         item.accessibility_label(choice.name.clone())
                             .checked(choice.is_chosen)
                             .on_click(move |_, _, cx| {
-                                state.update(cx, |state, cx| {
-                                    state.set_chat_option(
-                                        thread.clone(),
-                                        option.clone(),
-                                        cx,
-                                    );
+                                change(&state, cx, |it, cx| {
+                                    it.choose(thread.clone(), option.clone(), cx);
                                 });
                             }),
                     )
@@ -299,10 +296,10 @@ impl ThreadView {
         }
     }
 
-    fn not_started(&self, thread: &ThreadId, error: &BackendError) -> AnyElement {
+    fn not_started(&self, thread: &ThreadId, error: &Error) -> AnyElement {
         let (state, thread) = (self.state.clone(), thread.clone());
         failed("retry-claude", error, move |_, _, cx| {
-            state.update(cx, |state, cx| state.start_thread(thread.clone(), cx));
+            change(&state, cx, |it, cx| it.start(thread.clone(), cx));
         })
     }
 }

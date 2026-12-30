@@ -2,6 +2,7 @@
 
 use std::io;
 use std::path::PathBuf;
+use thread::Threads;
 
 use domain::BackendError;
 use gpui_kit::{App, AppContext, Context, Entity, PathPromptOptions, Task};
@@ -10,7 +11,6 @@ use workspace::{Error, Event, Workspace, WorkspaceId, Workspaces};
 use loadable::Loadable;
 
 use crate::data::{Leaving, Panel, View};
-use crate::loading::Slot;
 use crate::{AppState, NoticeLevel, update};
 
 impl AppState {
@@ -76,11 +76,11 @@ impl AppState {
         let shown = self.data.workspace.as_ref();
         if shown.is_some_and(|it| it.id == workspace.id) {
             let (tab, root) = (self.data.tab, self.data.root_folder());
-            self.leave_workspace();
+            self.leave_workspace(cx);
             self.data.tab = tab;
             self.data.wanted_root = root;
         } else {
-            self.leave_workspace();
+            self.leave_workspace(cx);
             self.forget_tabs(cx);
         }
         self.data.last_workspace = Some(workspace.id.to_string());
@@ -91,14 +91,13 @@ impl AppState {
         self.forget_search(cx);
         self.show_tasks(cx);
         self.show_files(cx);
-        self.reload(Slot::Threads, cx);
+        self.show_threads(cx);
         self.look_at_servers();
     }
 
     /// Nothing of the previous workspace may stay in sight, but for its tabs.
-    fn leave_workspace(&mut self) {
+    fn leave_workspace(&mut self, cx: &mut Context<Self>) {
         self.data.workspace = None;
-        self.data.threads = Loadable::Loading;
         self.data.project = None;
         self.data.run_project = None;
         self.data.run_worktree = None;
@@ -106,7 +105,7 @@ impl AppState {
         if matches!(self.data.panel, Panel::Project | Panel::ProjectPages) {
             self.data.panel = Panel::Main;
         }
-        self.forget_thread();
+        self.forget_thread(cx);
         self.forget_code();
     }
 
@@ -144,7 +143,7 @@ impl AppState {
             }
             Some(next) => self.show_workspace(next, cx),
             None => {
-                self.leave_workspace();
+                self.leave_workspace(cx);
                 self.forget_tabs(cx);
                 self.show_projects(cx);
                 self.show_workflows(cx);
@@ -152,6 +151,7 @@ impl AppState {
                 self.forget_search(cx);
                 self.show_tasks(cx);
                 self.show_files(cx);
+                self.show_threads(cx);
                 self.data.last_workspace = None;
             }
         }
@@ -238,8 +238,14 @@ impl AppState {
             workflows.read(cx).forget(&workspace.id);
         }
         let backend = self.backend.clone();
-        cx.background_spawn(async move { backend.forget_workspace(&workspace) })
-            .detach();
+        let threads = self.read_threads(cx).map(Threads::conversations);
+        cx.background_spawn(async move {
+            if let Some(threads) = threads {
+                threads.forget(&workspace.id);
+            }
+            backend.forget_workspace(&workspace);
+        })
+        .detach();
         Self::show(
             NoticeLevel::Success,
             "The workspace was removed",

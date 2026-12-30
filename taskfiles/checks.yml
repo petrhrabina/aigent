@@ -135,7 +135,7 @@ tasks:
       - sh: command -v cargo-coupling
         msg: '{{.MISSING_TOOL}}'
     sources: *structure-sources
-    cmd: cargo coupling --check --no-git --min-grade C --max-circular 13 .
+    cmd: cargo coupling --check --no-git --min-grade C --max-circular 12 .
 
   lint:deps:
     desc: 'Najde závislosti, které crate nepoužívá, oprava: task checks:lint:deps -- --fix (cargo-shear)'

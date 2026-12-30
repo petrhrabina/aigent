@@ -2,8 +2,8 @@
 //! view belongs to one request, another one gets a view of its own, so an answer that is being written
 //! cannot end at something else.
 
+use crate::state::change;
 use app_state::AppState;
-use domain::{Decision, Permission, Question, Request, RequestKind, ThreadId};
 use git::Patch;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, Sizable, StyledExt,
@@ -29,6 +29,7 @@ use gpui_kit::{
     ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled,
     TestSupportExt, Window, actions, assets, div, px,
 };
+use thread::{Decision, Permission, Question, Request, RequestKind, ThreadId};
 use ui::{markdown, message};
 
 /// How high the text of a request can be, a longer one scrolls.
@@ -150,8 +151,8 @@ impl RequestView {
 
     fn answer(&self, decision: Decision, cx: &mut App) {
         let (thread, request) = (self.thread.clone(), self.request.id.clone());
-        self.state.update(cx, |state, cx| {
-            state.answer_request(thread, request, decision, cx);
+        change(&self.state, cx, |it, cx| {
+            it.answer(thread, request, decision, cx);
         });
     }
 
@@ -543,8 +544,8 @@ impl RequestView {
                             .tooltip("Do not allow it and stop Claude (Escape)")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let thread = this.thread.clone();
-                                this.state.update(cx, |state, cx| {
-                                    state.stop_thread(thread, cx);
+                                change(&this.state, cx, |it, cx| {
+                                    it.stop(thread, cx);
                                 });
                             })),
                     ),

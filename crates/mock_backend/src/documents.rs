@@ -7,10 +7,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use domain::{
     Answer, BackendError, BackendEvent, CopyEnded, CopyError, DocumentCopy,
-    DocumentEdit, DocumentOrigin, DocumentText, EventSender, FileEdit,
-    LanguageServers, OnDisk, OpenedDocument, Result as BackendResult, Saved,
+    DocumentEdit, DocumentOrigin, DocumentText, EventSender, LanguageServers,
+    OnDisk, OpenedDocument, Result as BackendResult, Saved,
 };
 use git::{Change, Changed, LineChange, Patch, PatchFile};
+use transcript::FileEdit;
 
 use crate::tracked::{Key, Text, Tracked, line_changes};
 
@@ -196,9 +197,9 @@ pub(crate) fn patch_of_edit(
     path: &str,
     edit: &FileEdit,
     is_there: bool,
-) -> BackendResult<Patch> {
+) -> Result<Patch, transcript::Error> {
     let Some(texts) = &edit.texts else {
-        return Err(BackendError::refused("The texts of the edit are not known"));
+        return Err(transcript::Error::NoTexts);
     };
     let name = path.trim_start_matches('/');
     let file = Tracked {

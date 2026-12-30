@@ -1,15 +1,14 @@
 //! What the window decides about projects and worktrees, and where the threads are among them.
 
 use std::path::{Path, PathBuf};
+use thread::Threads;
 
-use domain::{BackendError, Place, Thread, ThreadId, ThreadStatus, place};
 use gpui_kit::{App, Context, Entity, Task};
 use loadable::Loadable;
 use project::{Project, ProjectId, Projects};
 use worktree::{New, Worktree, WorktreeId, Worktrees};
 
 use crate::data::{Leaving, RemovedWorktree, View};
-use crate::loading::Slot;
 use crate::{AppState, NoticeLevel};
 
 impl AppState {
@@ -45,7 +44,9 @@ impl AppState {
             // The threads of one that is gone belong elsewhere now.
             worktree::Event::Changed => {
                 this.forget_given_up();
-                this.reload(Slot::Threads, cx);
+                if let Some(threads) = &this.threads {
+                    threads.update(cx, Threads::read_list);
+                }
             }
             worktree::Event::Removed { had_files } => {
                 let message = if *had_files {
@@ -182,92 +183,6 @@ impl AppState {
     pub fn loose_worktrees<'a>(&self, cx: &'a App) -> Vec<&'a Worktree> {
         let worktrees = self.worktrees(cx).items().iter();
         worktrees.filter(|it| it.project.is_none()).collect()
-    }
-
-    /// The threads and their places. Without the worktrees a place would be wrong, so it waits for
-    /// both.
-    #[must_use]
-    pub fn placed_threads<'a>(
-        &'a self,
-        cx: &'a App,
-    ) -> Loadable<Vec<(&'a Thread, Place)>, BackendError> {
-        match (&self.data.threads, self.worktrees(cx)) {
-            (Loadable::Failed(error), _) => Loadable::Failed(error.clone()),
-            (_, Loadable::Failed(error)) => Loadable::Failed(error.clone().into()),
-            (Loadable::Ready(threads), Loadable::Ready(worktrees)) => {
-                Loadable::Ready(
-                    threads
-                        .iter()
-                        .map(|thread| (thread, place(thread, worktrees)))
-                        .collect(),
-                )
-            }
-            _ => Loadable::Loading,
-        }
-    }
-
-    /// The threads of a project that are not archived, those outside of its worktrees too.
-    #[must_use]
-    pub fn threads_of<'a>(
-        &'a self,
-        project: &ProjectId,
-        cx: &'a App,
-    ) -> Vec<(&'a Thread, Place)> {
-        let Loadable::Ready(threads) = self.placed_threads(cx) else {
-            return Vec::new();
-        };
-        threads
-            .into_iter()
-            .filter(|(thread, place)| {
-                !thread.archived && place.project() == Some(project)
-            })
-            .collect()
-    }
-
-    /// The project a thread belongs to: by the folder, or else by the link.
-    #[must_use]
-    pub fn project_of<'a>(
-        &self,
-        thread: &Thread,
-        cx: &'a App,
-    ) -> Option<&'a Project> {
-        let place = place(thread, self.worktrees(cx).items());
-        self.find_project(place.project()?, cx)
-    }
-
-    /// The worktree whose main thread this is.
-    #[must_use]
-    pub fn worktree_of<'a>(
-        &self,
-        thread: &ThreadId,
-        cx: &'a App,
-    ) -> Option<&'a Worktree> {
-        self.worktrees(cx).items().iter().find(|worktree| {
-            self.main_thread_of(worktree)
-                .is_some_and(|main| main.id == *thread)
-        })
-    }
-
-    /// The threads of a project that are not archived and are the main one of no worktree: moved to
-    /// the project, from removed worktrees, and older ones from the disk.
-    #[must_use]
-    pub fn other_threads_of<'a>(
-        &'a self,
-        project: &ProjectId,
-        cx: &'a App,
-    ) -> Vec<(&'a Thread, Place)> {
-        let mut threads = self.threads_of(project, cx);
-        threads.retain(|(thread, _)| self.worktree_of(&thread.id, cx).is_none());
-        threads
-    }
-
-    /// How many threads of a project wait for the user.
-    #[must_use]
-    pub fn waiting_in(&self, project: &ProjectId, cx: &App) -> usize {
-        self.threads_of(project, cx)
-            .iter()
-            .filter(|(thread, _)| thread.status == ThreadStatus::Waiting)
-            .count()
     }
 
     // Projects

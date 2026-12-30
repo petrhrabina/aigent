@@ -5,9 +5,8 @@ use std::path::PathBuf;
 
 use document::{Document, DocumentState};
 use domain::{
-    BackendError, Feature, FileEdit, Profile, ProjectId, ServerWork, Symbol, Thread,
-    ThreadDetail, ThreadId, ThreadStatus, Utf16Position, Workspace, WorkspaceId,
-    Worktree, WorktreeId, main_thread,
+    BackendError, Feature, ProjectId, ServerWork, Symbol, Utf16Position, Workspace,
+    WorkspaceId, Worktree, WorktreeId,
 };
 use futures::channel::oneshot;
 use git::Change;
@@ -15,6 +14,8 @@ use gpui_kit::{Entity, Subscription, Task};
 use page::Scope;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use thread::{Thread, ThreadId};
+use transcript::FileEdit;
 use workflow::{BusyRun, WorkflowId};
 use worktree::Loss;
 
@@ -22,9 +23,6 @@ use crate::code_data::{CodeProblems, Places, SymbolsOf};
 
 /// What the backend has loaded, with its error.
 pub type Loadable<T> = loadable::Loadable<T, BackendError>;
-
-/// How many last used threads have a tab. Each one costs time in every frame.
-const TABS: usize = 20;
 
 /// What the tab of the page in the center shows. Files and diffs have tabs next to it, a thread is
 /// in the panel on the right.
@@ -259,14 +257,10 @@ pub struct SymbolSearch {
 
 #[derive(Default)]
 pub struct Data {
-    pub profiles: Loadable<Vec<Profile>>,
-    pub threads: Loadable<Vec<Thread>>,
-
     /// The selected workspace. `None` until they are loaded or when there is none.
     pub workspace: Option<Workspace>,
     /// The id of the workspace that was selected last, in the last run too.
     pub(crate) last_workspace: Option<String>,
-    pub profile: Option<Profile>,
     /// The project the user has entered.
     pub project: Option<ProjectId>,
     pub view: View,
@@ -284,12 +278,8 @@ pub struct Data {
     /// The thread selected for the panel on the right. It stays selected when the panel is closed.
     pub selected_thread: Option<ThreadId>,
     pub is_thread_open: bool,
-    /// The contents of the selected thread.
-    pub thread: Loadable<ThreadDetail>,
     /// The id of the thread that was in the panel last, in the last run too. `None` when it was closed.
     pub(crate) last_thread: Option<String>,
-    /// The threads of the other workspaces, as they were when the palette was opened.
-    pub threads_elsewhere: Vec<(Workspace, Vec<Thread>)>,
 
     /// The worktree that the Explorer, search, git, tasks and new terminals work over. `None` is
     /// the main folder of the workspace.
@@ -370,18 +360,6 @@ impl Data {
         Some(tab.cwd.join(&tab.path))
     }
 
-    /// The open thread, when Claude works in it.
-    #[must_use]
-    pub fn working_thread(&self) -> Option<&ThreadId> {
-        let thread = self.find_thread(self.shown_thread()?)?;
-        (thread.status == ThreadStatus::Working).then_some(&thread.id)
-    }
-
-    #[must_use]
-    pub fn find_thread(&self, id: &ThreadId) -> Option<&Thread> {
-        self.threads.items().iter().find(|it| it.id == *id)
-    }
-
     /// The folder of the worktree that is the root, for the next start.
     pub(crate) fn root_folder(&self) -> Option<PathBuf> {
         self.root_cwd.clone().or_else(|| self.wanted_root.clone())
@@ -393,41 +371,6 @@ impl Data {
         self.selected_thread
             .as_ref()
             .filter(|_| self.is_thread_open)
-    }
-
-    /// The tabs of the status bar: the threads of the whole workspace that are not archived, the
-    /// oldest first. The order is that of their creation, a message does not move the tab of its
-    /// thread. A folder can have hundreds of threads, so only the last used are there (`TABS`), the one in
-    /// the panel, and those that want the user to know of them.
-    #[must_use]
-    pub fn thread_tabs(&self) -> Vec<&Thread> {
-        let threads = self.threads.items().iter();
-        let mut tabs: Vec<_> = threads.filter(|it| !it.archived).collect();
-        tabs.sort_by_key(|it| std::cmp::Reverse(it.modified));
-        let mut index = 0;
-        tabs.retain(|it| {
-            index += 1;
-            index <= TABS
-                || it.unread
-                || it.status != ThreadStatus::Idle
-                || self.shown_thread() == Some(&it.id)
-        });
-        tabs.sort_by(|a, b| (a.created, &a.id).cmp(&(b.created, &b.id)));
-        tabs
-    }
-
-    /// How many threads that are not archived have no tab.
-    #[must_use]
-    pub fn threads_without_tab(&self) -> usize {
-        let threads = self.threads.items().iter();
-        let open = threads.filter(|it| !it.archived).count();
-        open - self.thread_tabs().len()
-    }
-
-    /// The main thread of a worktree under the selected profile.
-    #[must_use]
-    pub fn main_thread_of(&self, worktree: &Worktree) -> Option<&Thread> {
-        main_thread(worktree, self.threads.items())
     }
 
     /// The files whose text is not simply that of the disk.
@@ -449,7 +392,6 @@ impl Data {
     pub fn snapshot(&self) -> Value {
         json!({
             "workspace": self.workspace.as_ref().map(|it| it.id.as_str()),
-            "profile": self.profile.as_ref().map(|it| it.id.as_str()),
             "project": self.project.as_ref().map(ProjectId::as_str),
             "view": format!("{:?}", self.view),
             "panel": format!("{:?}", self.panel),
@@ -457,7 +399,6 @@ impl Data {
             "bottom_open": self.is_bottom_open,
             "thread": self.selected_thread.as_ref().map(ThreadId::as_str),
             "thread_open": self.is_thread_open,
-            "unread": self.threads.items().iter().filter(|it| it.unread).count(),
             "root": self.root.as_ref().map(WorktreeId::as_str),
             "tabs": self.tabs.iter().map(|it| format!("{:?} {}", it.kind, it.path)).collect::<Vec<_>>(),
             "tab": self.tab,
@@ -467,14 +408,7 @@ impl Data {
             "history": [self.back.len(), self.forward.len()],
             "run_project": self.run_project.as_ref().map(ProjectId::as_str),
             "run_worktree": self.run_worktree.as_ref().map(WorktreeId::as_str),
-            "loaded": {
-                "profiles": self.profiles.summary(),
-                "threads": self.threads.summary(),
-            },
-            "opened": {
-                "thread": self.thread.status(),
-                "file": self.active_file().map(|it| it.document.status()),
-            },
+            "file": self.active_file().map(|it| it.document.status()),
         })
     }
 }

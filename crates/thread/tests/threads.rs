@@ -10,6 +10,8 @@
 mod controls;
 #[path = "support/conversations.rs"]
 mod conversations;
+#[path = "support/home.rs"]
+mod home;
 #[path = "support/stand_in.rs"]
 mod stand_in;
 
@@ -18,18 +20,19 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use backend::{ClaudeSettings, LocalBackend};
-use conversations::{Conversations, Said, uuid};
-use domain::{
-    Backend, BackendError, BackendEvent, Chat, ClaudeState, Decision, ErrorKind,
-    Feature, ItemContent, NewThread, Permission, ProfileId, Request, RequestKind,
-    Thread, ThreadDetail, ThreadId, ThreadStatus, WorkspaceId,
+use ::thread::{
+    Chat, ClaudeSettings, ClaudeState, Conversations as _, Decision, Error, News,
+    Permission, ProfileId, Request, RequestKind, Thread, ThreadDetail, ThreadId,
+    ThreadStatus,
 };
+use conversations::{Said, Stored, uuid};
+use diagnostics::Failure as _;
+use home::Home;
 use process::Environment;
 use serde_json::json;
 use stand_in::StandIn;
-use store::Store;
-use workspace::Store as _;
+use transcript::ItemContent;
+use workspace::{Store as _, WorkspaceId};
 
 /// Far more than it takes on a busy computer.
 const LIMIT: Duration = Duration::from_secs(30);
@@ -38,15 +41,15 @@ const LIMIT: Duration = Duration::from_secs(30);
 struct World {
     folder: tempfile::TempDir,
     claude: StandIn,
-    stored: Conversations,
+    stored: Stored,
 }
 
 /// One run of the application over a world.
 struct Test {
-    backend: LocalBackend,
+    home: Home,
     workspace: WorkspaceId,
     cwd: PathBuf,
-    events: mpsc::Receiver<BackendEvent>,
+    events: mpsc::Receiver<News>,
 }
 
 impl World {
@@ -56,7 +59,7 @@ impl World {
         fs::create_dir(root.join("app")).unwrap();
         Self {
             claude: StandIn::new(root.join("bin")),
-            stored: Conversations::new(root.join("claude")),
+            stored: Stored::new(root.join("claude")),
             folder,
         }
     }
@@ -78,16 +81,13 @@ impl World {
     }
 
     fn open_in(&self, environment: Environment, settings: ClaudeSettings) -> Test {
-        let store = Store::open(&self.folder.path().join("aigent.db")).unwrap();
-        let backend = LocalBackend::in_environment(store, environment)
-            .with_claude(settings)
-            .unwrap();
+        let path = self.folder.path().join("aigent.db");
+        let home = Home::open(&path, environment, settings, None);
         let cwd = self.cwd();
-        let known = backend.workspaces().list().unwrap().pop();
-        let workspace =
-            known.unwrap_or_else(|| backend.workspaces().add(&cwd).unwrap());
+        let known = home.workspaces.list().unwrap().pop();
+        let workspace = known.unwrap_or_else(|| home.workspaces.add(&cwd).unwrap());
         let (sender, events) = mpsc::channel();
-        let heard = backend.events();
+        let heard = home.talks.changed();
         thread::spawn(move || {
             for event in futures::executor::block_on_stream(heard) {
                 if sender.send(event).is_err() {
@@ -96,7 +96,7 @@ impl World {
             }
         });
         Test {
-            backend,
+            home,
             workspace: workspace.id,
             cwd,
             events,
@@ -107,7 +107,7 @@ impl World {
 impl Test {
     fn list(&self) -> Vec<Thread> {
         let profile = ProfileId::new("main");
-        let listing = self.backend.threads(&self.workspace, &profile).unwrap();
+        let listing = self.home.talks.threads(&self.workspace, &profile).unwrap();
         assert_eq!(listing.problems, []);
         listing.items
     }
@@ -118,17 +118,14 @@ impl Test {
 
     /// A new thread in sight, as the button makes it.
     fn create(&self) -> ThreadId {
-        let new = NewThread {
-            workspace: self.workspace.clone(),
-            profile: ProfileId::new("main"),
-        };
-        let thread = self.backend.create_thread(&new).unwrap();
-        self.backend.watch_thread(Some(&thread.id));
+        let profile = ProfileId::new("main");
+        let thread = self.home.talks.add(&self.workspace, &profile).unwrap();
+        self.home.talks.watch(Some(&thread.id));
         thread.id
     }
 
     fn detail(&self, id: &ThreadId) -> ThreadDetail {
-        self.backend.thread(id).unwrap()
+        self.home.talks.read(id).unwrap()
     }
 
     fn chat(&self, id: &ThreadId) -> Chat {
@@ -157,7 +154,7 @@ impl Test {
     }
 
     fn send(&self, id: &ThreadId, text: &str) {
-        self.backend.send_message(id, text).unwrap();
+        self.home.talks.send(id, text).unwrap();
     }
 
     /// Sends a message and waits for the end of its turn.
@@ -176,9 +173,7 @@ impl Test {
     }
 
     fn answer(&self, id: &ThreadId, request: &Request, decision: &Decision) {
-        self.backend
-            .answer_request(id, &request.id, decision)
-            .unwrap();
+        self.home.talks.answer(id, &request.id, decision).unwrap();
     }
 
     /// Answers and waits for the end of the turn.
@@ -191,7 +186,7 @@ impl Test {
     fn next_state(&self) -> Thread {
         loop {
             let event = self.events.recv_timeout(LIMIT).unwrap();
-            if let BackendEvent::ThreadListed { thread, was, .. } = event
+            if let News::Listed { thread, was, .. } = event
                 && was != thread.status
             {
                 return thread;
@@ -202,7 +197,7 @@ impl Test {
     fn returned(&self) -> String {
         loop {
             let event = self.events.recv_timeout(LIMIT).unwrap();
-            if let BackendEvent::MessageReturned { text, .. } = event {
+            if let News::Returned { text, .. } = event {
                 return text;
             }
         }
@@ -262,9 +257,9 @@ fn no() -> Decision {
     Decision::Deny(String::new())
 }
 
-fn refusal(result: domain::Result<()>) -> BackendError {
+fn refusal(result: Result<(), Error>) -> Error {
     let error = result.unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Refused, "{error}");
+    assert!(error.is_refusal(), "{error}");
     error
 }
 
@@ -272,14 +267,13 @@ fn refusal(result: domain::Result<()>) -> BackendError {
 fn a_message_is_answered_and_its_thread_is_listed() {
     let world = World::new();
     let test = world.open();
-    assert!(test.backend.offers(Feature::Threads));
     assert_eq!(test.list(), []);
 
     let id = test.create();
     assert_eq!(test.chat(&id).claude, ClaudeState::Off);
     assert!(world.claude.starts().is_empty(), "nobody has asked for it");
-    test.backend.start_thread(&id).unwrap();
-    test.backend.start_thread(&id).unwrap();
+    test.home.talks.start(&id).unwrap();
+    test.home.talks.start(&id).unwrap();
     assert_eq!(test.chat(&id).claude, ClaudeState::Ready);
     // Nobody has written anything to it, so there is no need of another one.
     assert_eq!(test.create(), id);
@@ -301,8 +295,8 @@ fn a_message_is_answered_and_its_thread_is_listed() {
     }
     let other = test.create();
     assert_ne!(other, id);
-    refusal(test.backend.send_message(&other, " \n"));
-    refusal(test.backend.stop_thread(&other));
+    refusal(test.home.talks.send(&other, " \n"));
+    refusal(test.home.talks.stop(&other));
 }
 
 #[test]
@@ -323,13 +317,13 @@ fn a_permission_is_allowed_or_denied_by_its_id() {
     assert_eq!(permission(&first).cwd, test.cwd);
     // An answer to something else cannot say yes to it, nor can one of another kind.
     let answer = |id: &ThreadId, request: &str, decision: Decision| {
-        refusal(test.backend.answer_request(id, request, &decision))
+        refusal(test.home.talks.answer(id, request, &decision))
     };
     answer(&id, "another", Decision::Allow);
     answer(&id, &first.id, Decision::AllowAlways);
     answer(&id, &first.id, Decision::Answers(Vec::new()));
-    let archive = refusal(test.backend.set_thread_archived(&id, true));
-    assert!(archive.message.contains("stop it first"));
+    let archive = refusal(test.home.talks.put_away(&id, true));
+    assert!(archive.to_string().contains("stop it first"));
     assert_eq!(test.status(&id), ThreadStatus::Waiting);
     assert!(!file.exists());
     test.decide(&id, &first, &Decision::Allow);
@@ -365,23 +359,21 @@ fn an_answer_is_seen_while_it_is_written_and_stops() {
         || test.said(&id),
     );
     assert_eq!(test.status(&id), ThreadStatus::Working);
-    let busy = test.backend.busy_threads();
+    let busy = test.home.talks.busy();
     assert_eq!(busy.len(), 1);
     assert_eq!((&busy[0].0, &busy[0].1.id), (&test.workspace, &id));
 
-    test.backend.stop_thread(&id).unwrap();
+    test.home.talks.stop(&id).unwrap();
     test.wait(&id, |it| it.thread.status == ThreadStatus::Idle);
     let said = test.said(&id);
     assert_eq!(said[1..], ["claude: one two three", "Stopped", "Stopped"]);
-    assert_eq!(test.backend.busy_threads(), []);
+    assert_eq!(test.home.talks.busy(), []);
     // Asking stops too, and what was asked is no longer valid.
     test.send(&id, "use Bash {\"command\":\"ls\"}");
     let request = test.wait_for_request(&id);
-    test.backend.stop_thread(&id).unwrap();
+    test.home.talks.stop(&id).unwrap();
     test.wait(&id, |it| it.thread.status == ThreadStatus::Idle);
-    let late = test
-        .backend
-        .answer_request(&id, &request.id, &Decision::Allow);
+    let late = test.home.talks.answer(&id, &request.id, &Decision::Allow);
     refusal(late);
     test.ask(&id, "echo again");
     assert_eq!(world.claude.starts().len(), 1);
@@ -411,7 +403,7 @@ fn a_message_that_claude_has_not_taken_comes_back() {
     let test = world.open();
     assert_eq!(test.list()[0].id, id);
     assert_eq!(test.detail(&id).draft, "crash");
-    test.backend.set_draft(&id, "").unwrap();
+    test.home.talks.keep_draft(&id, "").unwrap();
     test.ask(&id, "echo second");
     assert_eq!(world.claude.starts().len(), 2);
     assert_eq!(test.detail(&id).draft, "");
@@ -486,13 +478,13 @@ fn threads_and_their_history_are_read_without_claude_code() {
             "Done"
         ]
     );
-    test.backend.set_draft(&newer, "And then").unwrap();
+    test.home.talks.keep_draft(&newer, "And then").unwrap();
     let fresh = test.create();
-    test.backend.set_draft(&fresh, "A new thing").unwrap();
+    test.home.talks.keep_draft(&fresh, "A new thing").unwrap();
 
     // Claude Code is asked for only now, and what was written is not lost by it.
-    let error = test.backend.send_message(&old, "Go on").unwrap_err();
-    assert_eq!(error.message, "Claude cannot start");
+    let error = test.home.talks.send(&old, "Go on").unwrap_err();
+    assert_eq!(error.to_string(), "Claude cannot start");
     let detail = test.detail(&old);
     assert_eq!((detail.items.len(), detail.draft.as_str()), (4, "Go on"));
     let ClaudeState::Failed(shown) = detail.chat.unwrap().claude else {
@@ -518,21 +510,19 @@ fn a_workspace_that_comes_back_has_its_drafts() {
     let [_, newer] = store_history(&world);
     let test = world.open();
     test.list();
-    test.backend.set_draft(&newer, "And then").unwrap();
+    test.home.talks.keep_draft(&newer, "And then").unwrap();
     let fresh = test.create();
-    test.backend.set_draft(&fresh, "A new thing").unwrap();
+    test.home.talks.keep_draft(&fresh, "A new thing").unwrap();
     test.send(&fresh, "write it");
     test.wait(&fresh, |it| it.items.len() == 2);
     let pid = world.claude.starts()[0];
 
-    let removed = test.backend.workspaces().remove(&test.workspace).unwrap();
-    test.backend.forget_workspace(&removed);
+    let removed = test.home.workspaces.remove(&test.workspace).unwrap();
+    test.home.talks.forget(&removed.id);
     wait_for_end(pid);
-    assert_eq!(test.backend.busy_threads(), []);
-    assert_eq!(
-        test.backend.thread(&newer).unwrap_err().kind,
-        ErrorKind::NotFound
-    );
+    assert_eq!(test.home.talks.busy(), []);
+    let error = test.home.talks.read(&newer).unwrap_err();
+    assert!(matches!(error, Error::Unknown(_)), "{error}");
     drop(test);
     let test = world.open();
     // The conversation of the stand-in is not on the disk, the draft of its thread is.
@@ -551,15 +541,15 @@ fn a_thread_nobody_looks_at_finishes_unread_and_its_claude_is_closed() {
     });
     test.list();
     // One that was only looked at is closed as soon as nobody does.
-    test.backend.watch_thread(Some(&old));
-    test.backend.start_thread(&old).unwrap();
-    test.backend.watch_thread(Some(&newer));
+    test.home.talks.watch(Some(&old));
+    test.home.talks.start(&old).unwrap();
+    test.home.talks.watch(Some(&newer));
     wait_for_end(world.claude.starts()[0]);
 
     // One that works goes on, also when nobody looks at it.
     test.send(&newer, "use Bash {\"command\":\"ls\"}");
     let request = test.wait_for_request(&newer);
-    test.backend.watch_thread(None);
+    test.home.talks.watch(None);
     thread::sleep(Duration::from_millis(600));
     let pid = world.claude.starts()[1];
     assert!(is_running(pid));
@@ -573,10 +563,10 @@ fn a_thread_nobody_looks_at_finishes_unread_and_its_claude_is_closed() {
 
     let test = world.open();
     assert!(test.list()[0].unread, "a restart does not read it");
-    test.backend.watch_thread(Some(&newer));
+    test.home.talks.watch(Some(&newer));
     until(|| !test.list()[0].unread, || test.list());
     // In sight, it stays.
-    test.backend.start_thread(&newer).unwrap();
+    test.home.talks.start(&newer).unwrap();
     test.ask(&newer, "echo hi");
     thread::sleep(Duration::from_millis(600));
     assert!(is_running(world.claude.starts()[2]));
@@ -589,9 +579,9 @@ fn a_thread_is_renamed_archived_and_found_deleted() {
     let [old, newer] = store_history(&world);
     let test = world.open();
     test.list();
-    test.backend.rename_thread(&old, "  The search ").unwrap();
-    refusal(test.backend.rename_thread(&old, " "));
-    test.backend.set_thread_archived(&newer, true).unwrap();
+    test.home.talks.retitle(&old, "  The search ").unwrap();
+    refusal(test.home.talks.retitle(&old, " "));
+    test.home.talks.put_away(&newer, true).unwrap();
     drop(test);
 
     let test = world.open();
@@ -602,28 +592,26 @@ fn a_thread_is_renamed_archived_and_found_deleted() {
         ("The search", false)
     );
     assert!(of(&newer).archived);
-    test.backend.set_thread_archived(&newer, false).unwrap();
+    test.home.talks.put_away(&newer, false).unwrap();
     assert!(!test.detail(&newer).thread.archived);
 
     // One that nobody has written to has no archive to be in.
     let fresh = test.create();
-    test.backend.rename_thread(&fresh, "Later").unwrap();
+    test.home.talks.retitle(&fresh, "Later").unwrap();
     assert_eq!(test.detail(&fresh).thread.title, "Later");
-    test.backend.set_thread_archived(&fresh, true).unwrap();
-    assert_eq!(
-        test.backend.thread(&fresh).unwrap_err().kind,
-        ErrorKind::NotFound
-    );
+    test.home.talks.put_away(&fresh, true).unwrap();
+    let error = test.home.talks.read(&fresh).unwrap_err();
+    assert!(matches!(error, Error::Unknown(_)), "{error}");
 
     // Somebody else deletes it, such as Claude Code after a month.
     fs::remove_file(world.stored.file(&world.cwd(), old.as_str())).unwrap();
     for error in [
-        test.backend.thread(&old).unwrap_err(),
-        test.backend.send_message(&old, "Go on").unwrap_err(),
-        test.backend.rename_thread(&old, "Gone").unwrap_err(),
+        test.home.talks.read(&old).unwrap_err(),
+        test.home.talks.send(&old, "Go on").unwrap_err(),
+        test.home.talks.retitle(&old, "Gone").unwrap_err(),
     ] {
-        assert_eq!(error.kind, ErrorKind::NotFound);
-        assert!(error.message.contains("Start a new thread"), "{error}");
+        assert!(matches!(error, Error::Gone), "{error}");
+        assert!(error.to_string().contains("Start a new thread"), "{error}");
     }
     // Its text is kept, so the thread is too.
     let ids: Vec<_> = test.list().into_iter().map(|it| it.id).collect();
@@ -649,12 +637,15 @@ fn what_keeps_claude_from_starting_is_said() {
     settings.env.push(("STAND_IN_REFUSES".into(), "1".into()));
     let test = world.open_with(settings);
     let id = test.create();
-    let error = test.backend.start_thread(&id).unwrap_err();
-    assert_eq!(error.message, "Claude cannot start");
-    assert!(error.causes()[0].contains("Refused to start"), "{error:?}");
+    let error = test.home.talks.start(&id).unwrap_err();
+    assert_eq!(error.to_string(), "Claude cannot start");
+    assert!(
+        loadable::causes(&error)[0].contains("Refused to start"),
+        "{error:?}"
+    );
     fs::remove_dir(&test.cwd).unwrap();
-    let error = refusal(test.backend.start_thread(&id));
-    assert!(error.message.contains("is not on the disk"), "{error}");
+    let error = refusal(test.home.talks.start(&id));
+    assert!(error.to_string().contains("is not on the disk"), "{error}");
 }
 
 #[test]
@@ -676,9 +667,13 @@ fn claude_code_that_is_not_installed_is_no_fault() {
     ];
     let test = world.open_in(Environment::with(variables), settings);
     let profile = ProfileId::new("main");
-    let error = test.backend.threads(&test.workspace, &profile).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Refused);
-    assert!(error.message.contains("https://claude.com"), "{error}");
+    let error = test
+        .home
+        .talks
+        .threads(&test.workspace, &profile)
+        .unwrap_err();
+    assert!(matches!(error, Error::NotInstalled), "{error}");
+    assert!(error.to_string().contains("https://claude.com"), "{error}");
 }
 
 #[test]
@@ -693,9 +688,9 @@ fn a_command_in_the_background_is_work_too() {
     test.ask(&id, &format!("raw {}", tasks(1)));
     // The turn is over, but a command runs, and the end of Claude would end it.
     assert_eq!(test.status(&id), ThreadStatus::Idle);
-    assert_eq!(test.backend.busy_threads().len(), 1);
+    assert_eq!(test.home.talks.busy().len(), 1);
     test.ask(&id, &format!("raw {}", tasks(0)));
-    assert_eq!(test.backend.busy_threads(), []);
+    assert_eq!(test.home.talks.busy(), []);
 }
 
 #[test]

@@ -10,33 +10,34 @@ use claude_agent::{
     Assistant, ContextUsage, Conversation, Elicitation, Event, Message, Session,
     StreamEvent, System, TurnResult, Usage,
 };
-use domain::{
-    Chat, ChatOptions, ClaudeState, ContextUse, Decision, Item, ItemContent, ItemId,
-    Mode, Model, Outcome, Queue, Queued, Thread, ThreadDetail, ThreadId,
-    ThreadStatus, WorkspaceId,
-};
 use parking_lot::Mutex;
 use serde_json::Value;
-use store::ThreadMeta;
+use transcript::{Item, ItemContent, ItemId, Outcome};
+use workspace::WorkspaceId;
 
-use super::choices::{mode_named, written};
-use super::request::Asked;
+use crate::choices::{mode_named, written};
+use crate::request::Asked;
+use crate::table::Meta;
+use crate::{
+    Chat, ChatOptions, ClaudeState, ContextUse, Decision, Error, Mode, Model, Queue,
+    Queued, Thread, ThreadDetail, ThreadId, ThreadStatus,
+};
 
 /// The name of a thread nobody has written anything to yet.
-pub(super) const NEW_THREAD: &str = "New thread";
+pub(crate) const NEW_THREAD: &str = "New thread";
 
 /// A longer name is cut, Claude Code takes for it the whole first message.
 const TITLE_LENGTH: usize = 120;
 
 /// Why the queue waits for the user.
-pub(super) const STOPPED: &str = "Claude was stopped";
-pub(super) const NOT_SENT: &str = "The message could not be sent";
+pub(crate) const STOPPED: &str = "Claude was stopped";
+pub(crate) const NOT_SENT: &str = "The message could not be sent";
 const FAILED: &str = "The last answer has failed";
 const ENDED: &str = "Claude has ended";
 const RESTARTED: &str = "Aigent was closed meanwhile";
 
 /// A thread that the window was told about. It lives until its workspace is removed.
-pub(super) struct Talk {
+pub(crate) struct Talk {
     pub id: ThreadId,
     pub state: Mutex<State>,
     /// Held while the stored conversation is read, so that it is read once.
@@ -46,15 +47,15 @@ pub(super) struct Talk {
     /// Held while a message is sent, and by who hands over what Claude says: the answer must not come
     /// before the message.
     pub order: Mutex<()>,
-    /// Held while what is known of it is written to the store, so that the last write is the last state.
+    /// Held while what is known of it is written to the database, so that the last write is the last state.
     pub saving: Mutex<()>,
 }
 
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "the user, the store and the session change them apart from each other"
+    reason = "the user, the database and the session change them apart from each other"
 )]
-pub(super) struct State {
+pub(crate) struct State {
     pub workspace: WorkspaceId,
     pub thread: Thread,
     /// The user has said in which project it is, or that it is in none.
@@ -105,7 +106,7 @@ pub(super) struct State {
     background: usize,
     /// Since when nobody looks at it and it does nothing.
     pub quiet_since: Option<Instant>,
-    /// Another thing is known of it than what the store has.
+    /// Another thing is known of it than what the database has.
     pub is_unsaved: bool,
 }
 
@@ -198,8 +199,8 @@ impl State {
         joined(self.sending.as_ref().or(sent), &self.draft)
     }
 
-    pub fn meta(&self) -> ThreadMeta {
-        ThreadMeta {
+    pub fn meta(&self) -> Meta {
+        Meta {
             thread: self.thread.id.clone(),
             workspace: Some(self.workspace.clone()),
             cwd: self.thread.cwd.clone(),
@@ -392,17 +393,17 @@ impl State {
         }
     }
 
-    /// Returns why the answer cannot be given.
+    /// Hands the answer of the user over to Claude.
     pub fn answer(
         &mut self,
         request: &str,
         decision: &Decision,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), Error> {
         let mut asked = self.asked.iter();
         let index = asked.position(|it| it.request.id == request);
-        let index = index.ok_or("Claude does not ask for it any more")?;
+        let index = index.ok_or(Error::NotAsked)?;
         if !self.asked[index].takes(decision) {
-            return Err("This is no answer to what Claude asks");
+            return Err(Error::WrongAnswer);
         }
         if let Some(asked) = self.asked.remove(index) {
             if *decision == Decision::AllowAlways {
@@ -635,7 +636,7 @@ fn tokens(usage: &Usage) -> Option<u64> {
 }
 
 /// What Claude Code says about its context, without the parts that are not in it.
-pub(super) fn context_use(usage: &ContextUsage) -> ContextUse {
+pub(crate) fn context_use(usage: &ContextUsage) -> ContextUse {
     let parts = usage.other.get("categories").and_then(Value::as_array);
     let parts = parts.into_iter().flatten();
     let parts = parts.filter(|it| it["kind"] == "used").filter_map(|part| {
@@ -689,10 +690,10 @@ fn joined(first: Option<&String>, second: &str) -> String {
 mod tests {
     use std::path::PathBuf;
 
-    use domain::ProfileId;
     use serde_json::json;
 
     use super::*;
+    use crate::ProfileId;
 
     /// A thread whose session has said these messages after `Fix it` was sent.
     fn after(messages: &[Value]) -> State {

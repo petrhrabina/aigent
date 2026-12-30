@@ -10,7 +10,6 @@ use crate::AppState;
 use crate::data::{
     EditorTab, FilePlace, Leaving, Location, Panel, Reveal, TabKind, View,
 };
-use crate::loading::Slot;
 
 /// How many places the history keeps.
 const HISTORY_LIMIT: usize = 50;
@@ -206,7 +205,7 @@ impl AppState {
         self.data.reveal = reveal;
         self.data.reveal_length = 0;
         self.changed(cx);
-        self.reload(Slot::File, cx);
+        self.load_tab(cx);
     }
 
     /// Jumps to a place in the file of the selected tab.

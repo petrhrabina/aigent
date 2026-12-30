@@ -17,7 +17,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use app_state::{AppState, Panel, View};
-use domain::{Feature, Profile, ProjectId, WorkspaceId};
+use domain::{ProjectId, WorkspaceId};
 use explorer::Explorer;
 use git_view::ChangesPanel;
 use gpui_kit::component::{
@@ -41,6 +41,7 @@ use gpui_kit::{
 use loadable::Loadable;
 use page::{Page, Scope};
 use search_view::SearchPanel;
+use thread::Profile;
 
 use items::{action, active, placeholder, project_item, run_item, worktree_item};
 use places_panel::PlacesPanel;
@@ -328,13 +329,11 @@ impl SidebarPanel {
     /// The profile of Claude, a click opens the list of all.
     fn footer(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let state = self.state.read(cx);
-        if !state.offers(Feature::Profiles) {
-            return None;
-        }
+        let threads = state.threads()?.read(cx);
         let is_collapsed = state.is_sidebar_collapsed;
-        let name = match (&state.profile, &state.profiles) {
+        let name = match (threads.profile(), threads.profiles()) {
             (Some(profile), _) => profile_label(profile),
-            (None, Loadable::Failed(error)) => error.message.clone(),
+            (None, Loadable::Failed(error)) => error.to_string(),
             (None, Loadable::Loading) => "Loading…".to_string(),
             (None, Loadable::Ready(_)) => "No profile".to_string(),
         };
@@ -357,8 +356,8 @@ impl SidebarPanel {
             });
 
         let entity = self.state.clone();
-        let profiles = state.profiles.items().to_vec();
-        let selected = state.profile.clone();
+        let profiles = threads.profiles().items().to_vec();
+        let selected = threads.profile().cloned();
         // The footer is at the bottom of the window, so the menu opens upwards.
         let switcher = footer.dropdown_menu_with_anchor(
             Anchor::BottomLeft,
@@ -771,7 +770,7 @@ impl Render for SidebarPanel {
 
 #[cfg(test)]
 mod tests {
-    use domain::{Profile, ProfileId};
+    use thread::{Profile, ProfileId};
 
     use super::profile_label;
 

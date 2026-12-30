@@ -5,10 +5,11 @@ use std::error::Error;
 use std::sync::Arc;
 
 use claude_agent::Tool;
-use domain::{ProjectId, WorkspaceId};
 use page::{LocalPages, Page, Scope, Source as _};
+use project::ProjectId;
 use schemars::JsonSchema;
 use serde::Deserialize;
+use workspace::WorkspaceId;
 
 /// The pages of a project have this before their names, as on the disk.
 const OF_PROJECT: &str = "projects/";
@@ -62,13 +63,13 @@ pub(crate) fn names() -> Vec<String> {
 
 pub(crate) fn tools(
     pages: &Arc<LocalPages>,
-    reader: impl Fn() -> domain::Result<Reader> + Clone + Send + Sync + 'static,
+    reader: impl Fn() -> Result<Reader, crate::Error> + Clone + Send + Sync + 'static,
 ) -> Vec<Tool> {
     vec![
         Tool::new(
             LIST,
             "Lists the pages of documentation about this workspace, and about the project of this \
-             conversation if it has one. LocalPages are made of current data, so they are always up to date.",
+             conversation if it has one. Pages are made of current data, so they are always up to date.",
             answering(pages, &reader, list),
         ),
         Tool::new(
@@ -93,7 +94,7 @@ fn answering<Input: 'static, Whose>(
     answer: fn(&LocalPages, &Reader, &Input) -> Result<String, String>,
 ) -> impl Fn(Input) -> Result<String, String> + use<Input, Whose>
 where
-    Whose: Fn() -> domain::Result<Reader> + Clone + Send + Sync + 'static,
+    Whose: Fn() -> Result<Reader, crate::Error> + Clone + Send + Sync + 'static,
 {
     let (pages, reader) = (Arc::downgrade(pages), reader.clone());
     move |input| {

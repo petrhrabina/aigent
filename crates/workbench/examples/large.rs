@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use app_state::{AppState, Layout, Parts};
 use backend::LocalBackend;
+use db::Database;
 use explorer::LocalFiles;
 use git::LocalRepositories;
 use gpui_kit::component::RopeExt as _;
@@ -30,7 +31,6 @@ use gpui_kit::{
     platform, px, size,
 };
 use search::LocalSearcher;
-use store::Store;
 use workbench::Workbench;
 use workspace::Store as _;
 
@@ -162,7 +162,7 @@ fn open(folder: &Path) -> Bench {
         workbench::init(cx);
         cx.set_reduce_motion(true);
     });
-    let store = Store::open(&folder.join("aigent.db")).expect("a new database");
+    let store = Database::open(&folder.join("aigent.db")).expect("a new database");
     let backend = LocalBackend::new(store);
     let cwd = folder.join("files");
     backend.workspaces().add(&cwd).expect("the folder is new");
@@ -198,6 +198,7 @@ fn open(folder: &Path) -> Bench {
                 files: Some(Arc::new(files)),
                 pages,
                 workflows,
+                threads: None,
                 settings: None,
                 backend: Arc::new(backend),
                 shells: None,

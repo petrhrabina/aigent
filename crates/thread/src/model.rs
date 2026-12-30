@@ -1,40 +1,76 @@
-//! Threads and the rule that says where each is shown.
+//! A thread, and the rule that says where each is shown.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use crate::{Chat, Item, ProfileId, ProjectId, ThreadId, Worktree, WorktreeId};
+use project::ProjectId;
+use transcript::Item;
+use worktree::{Worktree, WorktreeId};
 
+use crate::{Chat, Error};
+
+db::id! {
+    /// Of a thread, the same as of its conversation in Claude Code.
+    ThreadId
+}
+
+db::id! {
+    /// Of a profile.
+    ProfileId
+}
+
+/// A profile of Claude Code: an account, settings and threads of its own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Profile {
+    /// Its id.
+    pub id: ProfileId,
+    /// The folder of its settings, as short as it can be told.
+    pub name: String,
+}
+
+/// A conversation with Claude Code, as the list knows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Thread {
+    /// Its id.
     pub id: ThreadId,
+    /// The account it is of.
     pub profile: ProfileId,
+    /// Mostly the first message in it.
     pub title: String,
     /// The folder the thread runs in.
     pub cwd: PathBuf,
     /// The link the application keeps, for threads of a project outside of its worktrees.
     pub project: Option<ProjectId>,
+    /// What its Claude does.
     pub status: ThreadStatus,
     /// When it was made. The tabs are in this order, the last message does not change it.
     pub created: SystemTime,
+    /// When something was last said in it.
     pub modified: SystemTime,
+    /// It is put away.
     pub archived: bool,
     /// It finished or failed while the user was not looking at it.
     pub unread: bool,
 }
 
+/// What the Claude of a thread does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThreadStatus {
+    /// Nothing, it waits for a message.
     Idle,
+    /// It answers.
     Working,
     /// Waits for an answer of the user.
     Waiting,
+    /// The last answer has ended with an error.
     Failed,
 }
 
+/// A thread with its conversation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThreadDetail {
+    /// As the list knows it.
     pub thread: Thread,
     /// What was said and done, the oldest first.
     pub items: Vec<Arc<Item>>,
@@ -56,6 +92,7 @@ pub enum Place {
 }
 
 impl Place {
+    /// That of the thread, by whichever way.
     #[must_use]
     pub fn project(&self) -> Option<&ProjectId> {
         match self {
@@ -64,6 +101,19 @@ impl Place {
             Self::Worktree(project, _) => project.as_ref(),
         }
     }
+}
+
+/// A title from the user without the spaces around it.
+///
+/// # Errors
+///
+/// [`Error::NoName`] when nothing is left of it.
+pub fn checked_title(title: &str) -> Result<&str, Error> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(Error::NoName);
+    }
+    Ok(title)
 }
 
 /// `cwd` decides. The link to a project is used only when the folder belongs to no worktree.

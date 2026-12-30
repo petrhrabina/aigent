@@ -91,9 +91,9 @@ Nic z toho nestojí peníze a nic nečte ani nemění rozhovory uživatele: `CLA
 
 - **Clauda hraje `StandInClaude`** (`claude_agent/src/testing.ts`), sidecar i SDK jsou skutečné. První slovo zprávy říká, co udělá: `echo`, `write` (píše, dokud ho nikdo nezastaví), `use NÁSTROJ JSON` (ptá se na povolení), `ask [JSON…]` (zeptá se na všechno naráz, s čímkoli, co dotaz může mít, a odpoví rozhodnutími), `form` (formulář MCP serveru), `crash`. Co nabízí za modely, říká proměnná `STAND_IN_ABOUT`, model `refused` odmítne. Program a záznam jeho startů dělá `StandIn`, takže test pozná i to, že se Claude nespustil.
 - **Uložené rozhovory** zapíše `Conversations` ve formátu Claude Code. Náhrada sama nic neukládá, takže thread přežije restart jen s konceptem nebo frontou.
-- **Kam test patří:** pravidla threadů do `crates/backend/tests/threads.rs`, ovládání Clauda (volby, dotazy, fronta) do `threads/controls.rs`, cesta do okna do `crates/workbench/tests/ui/claude.rs`. `LocalBackend::new` bez `with_claude` threads nenabízí, ostatní testy se tak Clauda netýkají.
-- **Skutečný Claude Code proti vymyšlenému API** je v `crates/backend/tests/claude_code.rs`: soubory rozhovorů, jména, archiv, povolení, pokračování, plán, volby, příkazy a zpráva poslaná hned. Claude Code musí být nainstalovaný, přihlášený ne.
-- **Rychlost** seznamu stovek rozhovorů a rozhovoru o desítkách MB změří `cargo run --profile fastdev -p backend --example threads`.
+- **Kam test patří:** pravidla threadů do `crates/thread/tests/threads.rs`, ovládání Clauda (volby, dotazy, fronta) do `threads/controls.rs`, co je v databázi do `crates/thread/src/table/tests.rs`, cesta do okna do `crates/workbench/tests/ui/claude.rs`. `LocalBackend::new` bez `with_claude` threads nenabízí, ostatní testy se tak Clauda netýkají.
+- **Skutečný Claude Code proti vymyšlenému API** je v `crates/thread/tests/claude_code.rs`: soubory rozhovorů, jména, archiv, povolení, pokračování, plán, volby, příkazy a zpráva poslaná hned. Claude Code musí být nainstalovaný, přihlášený ne.
+- **Rychlost** seznamu stovek rozhovorů a rozhovoru o desítkách MB změří `cargo run --profile fastdev -p thread --example thread_speed`.
 - **Rychlost** hledání (seznam souborů, první výsledek, konec, sto tisíc jmen) změří `cargo run --profile fastdev -p search --example speed [-- složka]`.
 
 ### Stránky
@@ -101,7 +101,7 @@ Nic z toho nestojí peníze a nic nečte ani nemění rozhovory uživatele: `CLA
 - **Dotazy šablon** jsou v `crates/record/tests/queries.rs`. Nový způsob, jak přes ně něco změnit nebo přečíst něco soukromého, patří do seznamů v `nothing_can_be_changed` a `what_is_private_cannot_be_read`.
 - **Šablony** zkouší `crates/page/tests/pages.rs` nad skutečnou databází: stránka jako data, Markdown pro agenta, skrývání a řádek chyby. Příklad z [pages.md](pages.md) je jeden z testů, takže změna dokumentu mění i jeho.
 - **Co se pamatuje a co se po změně řekne**, zkouší `crates/page/tests/library.rs` nad odpověďmi, které počítají dotazy.
-- **Soubory, události, výchozí stránky a nástroje Clauda** zkouší `crates/backend/tests/pages.rs` se `StandInClaude`: `tool read_page {"page":"prices.mdx"}` zavolá nástroj a odpoví jeho výsledkem.
+- **Soubory, události a výchozí stránky** zkouší `crates/page/tests/local.rs`, nástroje Clauda `crates/thread/tests/pages.rs` se `StandInClaude`: `tool read_page {"page":"prices.mdx"}` zavolá nástroj a odpoví jeho výsledkem.
 - **Okno** zkouší `crates/workbench/tests/ui/pages.rs`, sdílené testy nad oběma backendy. V `mock_backend` je zápis šablony `write_template` a záznamů `write_records`. Druh, do kterého nikdo nic nezapsal, je pro dotaz chyba.
 - **View** zkouší `crates/page_view/tests/page_view.rs` nad vymyšlenými daty, bez databáze. Obrázek stránky nakreslí `cargo run --profile checks -p page_view --example page_preview`.
 - **Rychlost** nad sto tisíci záznamy změří `cargo run --release -p page --example speed [-- počet záznamů]`.

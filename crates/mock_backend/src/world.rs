@@ -5,10 +5,9 @@
 use std::path::Path;
 use std::time::Duration;
 
-use domain::{
-    Profile, ProfileId, ProjectId, Severity, ThreadStatus, Workspace, WorkspaceId,
-};
+use domain::{ProjectId, Severity, Workspace, WorkspaceId};
 use page::Scope;
+use thread::{Profile, ProfileId, ThreadStatus};
 
 use crate::MockBackend;
 use crate::code::{Edit, before, mark};

@@ -2,9 +2,9 @@
 //! middle the tabs of threads and the button of a new one, on the right the cursor, the indent,
 //! the line ending and the language of the open file.
 
-use app_state::{AppState, Slot, TabKind};
+use app_state::{AppState, TabKind};
 use document::LineEnding;
-use domain::{Feature, ServerWork, Thread, ThreadStatus};
+use domain::{Feature, ServerWork};
 use file_view::FileStatus;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -24,6 +24,8 @@ use gpui_kit::{
     TestSupportExt, div, px,
 };
 use language::{LANGUAGES, Language};
+use loadable::Loadable;
+use thread::{Thread, ThreadStatus};
 
 use crate::Workbench;
 use crate::actions::{NewThread, OpenThreads, ShowProblems, ToggleBottom};
@@ -68,9 +70,7 @@ impl Workbench {
             .when_some(data.server_works.first(), |bar, work| {
                 bar.left(server_work(work, data.server_works.len(), cx))
             })
-            .when(data.offers(Feature::Threads), |bar| {
-                bar.child(self.thread_tabs(cx))
-            })
+            .when(data.offers_threads(), |bar| bar.child(self.thread_tabs(cx)))
             .map(|bar| match (file, data.active_tab().map(|tab| tab.kind)) {
                 (Some(file), Some(TabKind::File)) => bar
                     .right(words(
@@ -92,12 +92,12 @@ impl Workbench {
     fn thread_tabs(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let data = self.state.read(cx);
         let theme = cx.theme();
-        let tabs = data.thread_tabs().into_iter().map(|thread| {
+        let tabs = data.thread_tabs(cx).into_iter().map(|thread| {
             let project = data.project_of(thread, cx).map(|it| it.name.clone());
             let is_shown = data.shown_thread() == Some(&thread.id);
             thread_tab(thread, project, is_shown, &self.state, cx)
         });
-        let hidden = data.threads_without_tab();
+        let hidden = data.threads().map_or(0, |it| it.read(cx).without_tab());
         let others = (hidden > 0).then(|| {
             Button::new("other-threads")
                 .ghost()
@@ -111,7 +111,7 @@ impl Workbench {
                 })
         });
         let retrying = self.state.clone();
-        let failed = data.threads.error().map(|error| {
+        let failed = data.thread_list(cx).and_then(Loadable::error).map(|error| {
             h_flex()
                 .id("retry-threads")
                 .test_support()
@@ -121,9 +121,9 @@ impl Workbench {
                 .cursor_pointer()
                 .text_color(theme.danger)
                 .child(Icon::new(IconName::TriangleAlert).xsmall())
-                .child(format!("{}, click to retry", error.message))
+                .child(format!("{error}, click to retry"))
                 .on_click(move |_, _, cx| {
-                    retrying.update(cx, |state, cx| state.retry(Slot::Threads, cx));
+                    retrying.update(cx, AppState::retry_threads);
                 })
         });
 
@@ -313,9 +313,12 @@ fn thread_tab(
                     .on_click(move |_, _, cx| {
                         // A click would open the thread as well.
                         cx.stop_propagation();
-                        archiving.update(cx, |state, cx| {
-                            state.set_thread_archived(archived.clone(), true, cx);
-                        });
+                        let threads = archiving.read(cx).threads().cloned();
+                        if let Some(threads) = threads {
+                            threads.update(cx, |it, cx| {
+                                it.put_away(archived.clone(), true, cx);
+                            });
+                        }
                     }),
                 )
             } else {

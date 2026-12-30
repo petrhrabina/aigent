@@ -330,7 +330,7 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState, cx: &App) -> boo
         return state.active_path().is_some();
     }
     if is(&StopThread) {
-        return state.working_thread().is_some();
+        return state.working_thread(cx).is_some();
     }
     let needed: [(bool, &[&dyn Action]); 10] = [
         (state.offers_changes(), &[&ShowChanges]),
@@ -339,7 +339,7 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState, cx: &App) -> boo
         (state.offers_tasks(), &[&OpenTasks]),
         (state.offers_terminals(), &[&NewTerminal, &ToggleBottom]),
         (
-            state.offers(Feature::Threads),
+            state.offers_threads(),
             &[&NewThread, &OpenThreads, &ToggleThreadPanel],
         ),
         (state.workspace.is_some(), &[&NewProject]),

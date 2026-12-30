@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use app_state::AppState;
-use domain::{FileEdit, Item, ItemContent, Subagent, ToolState, ToolUse, TurnEnd};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable,
@@ -22,6 +21,9 @@ use gpui_kit::{
     IntoElement, ParentElement, Render, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
     assets, div,
+};
+use transcript::{
+    FileEdit, Item, ItemContent, Subagent, ToolState, ToolUse, TurnEnd,
 };
 use ui::{dollars, line_counts, markdown, message, seconds};
 

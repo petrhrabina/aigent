@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 use workflow::Draft;
 
 use document::{Document, DocumentState, NotSaved, SaveDue, Wish};
-use domain::{BackendError, Result, Thread, Worktree};
+use domain::{BackendError, Result, Worktree};
 use futures::future::join_all;
 use gpui_kit::{App, AppContext, Context, Entity, Task};
+use thread::Thread;
 use worktree::Loss;
 
 use crate::data::{
@@ -339,7 +340,7 @@ impl AppState {
         self.note("close window", "");
         let is_safe = self.at_risk(&Leaving::Window, cx).is_empty()
             && self.saving(&Leaving::Window, cx).is_empty()
-            && self.ended_by(&Leaving::Window).is_empty()
+            && self.ended_by(&Leaving::Window, cx).is_empty()
             && self.programs_ended_by(&Leaving::Window, cx).is_empty()
             && self.runs_ended_by(&Leaving::Window, cx).is_empty();
         if !is_safe {
@@ -419,7 +420,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let asked = self.at_risk(&leaving, cx);
-        let threads = self.ended_by(&leaving);
+        let threads = self.ended_by(&leaving, cx);
         let programs = self.programs_ended_by(&leaving, cx);
         let runs = self.runs_ended_by(&leaving, cx);
         if worktree.is_none()
@@ -479,7 +480,7 @@ impl AppState {
                 // What has become unsaved since was not on the list.
                 let now = self.at_risk(&leaving, cx);
                 let is_same = now.iter().all(|it| asked.contains(it))
-                    && self.ended_by(&leaving).is_empty()
+                    && self.ended_by(&leaving, cx).is_empty()
                     && self.programs_ended_by(&leaving, cx).is_empty()
                     && self.runs_ended_by(&leaving, cx).is_empty();
                 if is_same
@@ -562,12 +563,12 @@ impl AppState {
     }
 
     /// The threads whose Claude it ends in the middle of something, but for those the user has given up.
-    fn ended_by(&self, leaving: &Leaving) -> Vec<Thread> {
+    fn ended_by(&self, leaving: &Leaving, cx: &App) -> Vec<Thread> {
         let mut threads = match leaving {
-            Leaving::Window => self.busy_threads(None),
-            Leaving::RemovedWorkspace(id) => self.busy_threads(Some(id)),
+            Leaving::Window => self.busy_threads(None, cx),
+            Leaving::RemovedWorkspace(id) => self.busy_threads(Some(id), cx),
             Leaving::RemovedWorktree(it) => {
-                let mut threads = self.busy_threads(None);
+                let mut threads = self.busy_threads(None, cx);
                 threads.retain(|thread| thread.cwd.starts_with(&it.worktree.cwd));
                 threads
             }

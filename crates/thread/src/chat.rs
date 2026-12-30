@@ -4,12 +4,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::BackendError;
 use git::Patch;
+
+use crate::Error;
 
 /// What Claude knows about the conversation besides its items.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chat {
+    /// How Claude works.
     pub options: ChatOptions,
     /// The models one can choose, as Claude has said the last time it started. Empty before the first time.
     pub models: Arc<Vec<Model>>,
@@ -18,7 +20,9 @@ pub struct Chat {
     /// What Claude asks about, it does not go on until it gets an answer. The first one is to be answered,
     /// subagents can ask meanwhile, so the others wait for it.
     pub requests: Vec<Request>,
+    /// What waits until it finishes.
     pub queue: Queue,
+    /// How it is with the Claude itself.
     pub claude: ClaudeState,
     /// What was decided without the user, who should know of it. The next message takes it away.
     pub note: Option<String>,
@@ -30,17 +34,20 @@ pub enum ClaudeState {
     /// It does not run, a message starts it.
     #[default]
     Off,
+    /// A message can be written meanwhile.
     Starting,
+    /// It runs.
     Ready,
     /// It runs and is kept by something that can pass, such as no network. In words for the user.
     Held(String),
     /// It did not start.
-    Failed(BackendError),
+    Failed(Error),
 }
 
 /// How Claude works in a thread. Without a choice it does as its own settings say.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChatOptions {
+    /// When it asks.
     pub mode: Mode,
     /// [`Model::value`].
     pub model: Option<String>,
@@ -52,19 +59,27 @@ pub struct ChatOptions {
 /// it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ChatOption {
+    /// When it asks.
     Mode(Mode),
+    /// [`Model::value`], `None` is that of the settings.
     Model(Option<String>),
+    /// One of [`Model::efforts`], `None` is that of the model.
     Effort(Option<String>),
 }
 
 /// When Claude asks before it changes a file or runs a command.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
+    /// Before edits and commands.
     #[default]
     Ask,
+    /// Only before commands.
     AcceptEdits,
+    /// It only reads and proposes a plan.
     Plan,
+    /// Another model decides in place of the user.
     Auto,
+    /// What the settings do not allow is refused by itself.
     DontAsk,
     /// It never asks. The window does not offer it, only the settings of Claude Code can choose it.
     Bypass,
@@ -80,6 +95,7 @@ impl Mode {
         Self::DontAsk,
     ];
 
+    /// For the user.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -92,6 +108,7 @@ impl Mode {
         }
     }
 
+    /// What it does, for the user.
     #[must_use]
     pub fn description(self) -> &'static str {
         match self {
@@ -122,7 +139,9 @@ impl Mode {
 pub struct Model {
     /// What Claude knows it by. [`Model::DEFAULT`] is the one that Claude chooses by itself.
     pub value: String,
+    /// For the user.
     pub name: String,
+    /// What it is good for, in the words of Claude Code.
     pub description: String,
     /// How much it can think, the least first. Empty when that cannot be chosen.
     pub efforts: Vec<String>,
@@ -131,12 +150,14 @@ pub struct Model {
 }
 
 impl Model {
+    /// [`Self::value`] of the one that Claude chooses by itself.
     pub const DEFAULT: &str = "default";
 }
 
 /// How full the context window is, in tokens.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ContextUse {
+    /// By the last answer.
     pub used: u64,
     /// `None` while only the conversation is read and Claude does not run.
     pub max: Option<u64>,
@@ -151,11 +172,14 @@ pub struct Request {
     pub id: String,
     /// The task of the subagent that asks, `None` is the Claude of the thread itself.
     pub asker: Option<String>,
+    /// What it asks for.
     pub kind: RequestKind,
 }
 
+/// What Claude can wait for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RequestKind {
+    /// It wants to use a tool.
     Permission(Permission),
     /// Claude lets the user choose.
     Questions(Vec<Question>),
@@ -174,6 +198,7 @@ pub struct Permission {
     pub input: String,
     /// The same as a patch with a few lines around, when it is an edit of a file that is not too long.
     pub patch: Option<Patch>,
+    /// Where it would work.
     pub cwd: PathBuf,
     /// What makes it more than it seems, such as a file outside of the workspace.
     pub warnings: Vec<String>,
@@ -187,24 +212,31 @@ pub struct Permission {
 /// Something that Claude may do from now on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grant {
+    /// In words for the user.
     pub what: String,
     /// Where it is written, or how long it holds.
     pub place: String,
 }
 
+/// One question with its choices.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Question {
+    /// The question itself.
     pub text: String,
     /// What it is about, in a word or two.
     pub header: String,
+    /// What can be chosen, the user can write another answer too.
     pub choices: Vec<Choice>,
     /// More of the choices can hold at once.
     pub is_multiple: bool,
 }
 
+/// One answer that Claude offers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choice {
+    /// By this it is answered.
     pub label: String,
+    /// What it means.
     pub description: String,
     /// What it would look like, a plain text such as a piece of code.
     pub preview: Option<String>,
@@ -213,6 +245,7 @@ pub struct Choice {
 /// The answer to a [`Request`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum Decision {
+    /// This once.
     Allow,
     /// With all of [`Permission::grants`].
     AllowAlways,
@@ -226,15 +259,18 @@ pub enum Decision {
 /// The messages written while Claude works, they are sent one by one after its answers.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Queue {
+    /// In the order in which they are sent.
     pub messages: Vec<Queued>,
     /// Why they wait for the user instead, such as after an error.
     pub held: Option<String>,
 }
 
+/// A message that waits.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Queued {
     /// Stays the same while the others are sent.
     pub id: u64,
+    /// As it was written.
     pub text: String,
 }
 

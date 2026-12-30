@@ -5,72 +5,60 @@
 //! The calls wait for the answer of the proxy, of Claude and for the disk, so they belong to a background thread, as those of
 //! every [`Backend`] do.
 
-mod claude;
 mod colours;
 mod documents;
 mod language_server;
 mod notifications;
-mod page_tools;
-mod projects;
 mod servers;
-mod threads;
 
 use paths::Directory;
 use serde_json::Value;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
+use thread::{ClaudeSettings, LocalConversations};
 use workflow::LocalEngine;
 
+use db::Database;
 use domain::{
-    Backend, BackendError, BackendEvent, ChatOption, Decision, DocumentCopy,
-    DocumentOrigin, DocumentText, EventSender, Feature, FileEdit, Listing,
-    NewThread, OpenedDocument, Profile, ProfileId, ProjectId, Result, Thread,
-    ThreadDetail, ThreadId, Workspace, WorkspaceId, WorktreeId,
+    Backend, BackendError, BackendEvent, DocumentCopy, DocumentOrigin, DocumentText,
+    EventSender, Feature, OpenedDocument, Result, Workspace,
 };
 use futures::channel::mpsc::UnboundedReceiver;
-use git::Patch;
 use grammars::Grammars;
 use language::{Grammar, Language};
 use page::LocalPages;
-use parking_lot::Mutex;
 use process::Environment;
 use record::Records;
 use rpc::{RpcError, proxy::ProxyNotification};
-use store::Store;
 use workspace::LocalStore;
 
 use root::{Error as NoAnswer, Root, Roots};
 
 use crate::notifications::Reader;
-use threads::Threads;
-
-pub use claude::ClaudeSettings;
 
 /// How long the end of the application waits for the language servers. One that does not listen is
 /// killed a bit sooner.
 const TO_END: Duration = Duration::from_secs(4);
 
 pub struct LocalBackend {
-    store: Store,
+    database: Database,
     records: Records,
     workspaces: LocalStore,
     projects: project::LocalStore,
     worktrees: worktree::LocalStore,
     /// The proxy of each folder that is used, a main folder or a worktree.
     roots: Roots,
-    /// Held while the main thread of a worktree is looked for and made.
-    making_thread: Mutex<()>,
     events: EventSender,
     /// `None` offers no threads.
-    threads: Option<Threads>,
+    conversations: Option<Arc<LocalConversations>>,
     /// Without it only the languages that are compiled in the kit have colours.
     grammars: Option<Grammars>,
     /// `None` offers no workflows.
     workflows: Option<Arc<LocalEngine>>,
-    /// `None` offers no pages. The threads look here too, once Claude starts.
-    pages: Arc<OnceLock<Arc<LocalPages>>>,
+    /// `None` offers no pages.
+    pages: Option<Arc<LocalPages>>,
     /// `None` starts the Claude that is found.
     settings: Option<Arc<dyn settings::Files>>,
     /// For all programs that work here: git with its hooks and Claude Code.
@@ -81,48 +69,46 @@ impl LocalBackend {
     /// Starts nothing yet, the proxy of a folder starts with the first call for it. It has no threads:
     /// they are those of the person, so only [`Self::with_claude`] adds them.
     #[must_use]
-    pub fn new(store: Store) -> Self {
-        Self::in_environment(store, Environment::inherited())
+    pub fn new(database: Database) -> Self {
+        Self::in_environment(database, Environment::inherited())
     }
 
     /// With the environment for the programs of the user, such as the hooks of git and Claude Code.
     #[must_use]
-    pub fn in_environment(store: Store, environment: Environment) -> Self {
-        Self::build(store, root::IDLE, environment)
+    pub fn in_environment(database: Database, environment: Environment) -> Self {
+        Self::build(database, root::IDLE, environment)
     }
 
     /// Ends the proxy of a folder this long after nobody has needed it.
     #[must_use]
-    pub fn with_idle_folders(store: Store, idle: Duration) -> Self {
-        Self::build(store, idle, Environment::inherited())
+    pub fn with_idle_folders(database: Database, idle: Duration) -> Self {
+        Self::build(database, idle, Environment::inherited())
     }
 
-    fn build(store: Store, idle: Duration, environment: Environment) -> Self {
-        let database = store.database().clone();
+    fn build(database: Database, idle: Duration, environment: Environment) -> Self {
         let workspaces = LocalStore::new(database.clone());
         let projects = project::LocalStore::new(database.clone());
         let records = Records::new(database.clone());
         let roots = Roots::new(idle, environment.clone());
         let worktrees = worktree::LocalStore::new(
-            database,
+            database.clone(),
             projects.clone(),
             workspaces.clone(),
             roots.clone(),
             environment.clone(),
         );
         let backend = Self {
-            store,
+            database,
             records,
             workspaces,
             projects,
             worktrees,
             roots,
-            making_thread: Mutex::default(),
             events: EventSender::default(),
-            threads: None,
+            conversations: None,
             grammars: None,
             workflows: None,
-            pages: Arc::default(),
+            pages: None,
             settings: None,
             environment,
         };
@@ -177,7 +163,7 @@ impl LocalBackend {
     /// The pages of [`Self::with_pages`].
     #[must_use]
     pub fn pages(&self) -> Option<Arc<LocalPages>> {
-        self.pages.get().cloned()
+        self.pages.clone()
     }
 
     /// The worktrees that it knows of.
@@ -192,20 +178,17 @@ impl LocalBackend {
         &self.roots
     }
 
-    /// Offers the pages too. When there are none, those that Aigent brings are written to the folder, once.
+    /// Offers the pages too, before [`Self::with_claude`], which can read them. When there are none, those that Aigent brings are written to the folder, once.
     ///
     /// # Errors
     ///
     /// Fails when the thread of the pages does not start.
     pub fn with_pages(
-        self,
+        mut self,
         folders: page::Folders,
     ) -> std::result::Result<Self, page::Error> {
-        let pages =
-            LocalPages::start(self.store.database(), &self.records, folders)?;
-        if self.pages.set(pages).is_err() {
-            tracing::error!("the folders of pages cannot be set twice");
-        }
+        let pages = LocalPages::start(&self.database, &self.records, folders)?;
+        self.pages = Some(pages);
         Ok(self)
     }
 
@@ -214,20 +197,26 @@ impl LocalBackend {
     /// # Errors
     ///
     /// Fails when the thread that looks after idle sessions does not start.
-    pub fn with_claude(mut self, settings: ClaudeSettings) -> Result<Self> {
-        let (store, events) = (self.store.clone(), self.events.clone());
-        let environment = self.environment.clone();
-        let (pages, chosen) = (self.pages.clone(), self.settings.clone());
-        self.threads = Some(Threads::new(
+    pub fn with_claude(
+        mut self,
+        settings: ClaudeSettings,
+    ) -> std::result::Result<Self, thread::Error> {
+        let conversations = LocalConversations::open(thread::Setup {
             settings,
-            environment,
-            chosen,
-            store,
-            self.worktrees.clone(),
-            events,
-            pages,
-        )?);
+            chosen: self.settings.clone(),
+            environment: self.environment.clone(),
+            database: self.database.clone(),
+            worktrees: self.worktrees.clone(),
+            pages: self.pages.clone(),
+        })?;
+        self.conversations = Some(Arc::new(conversations));
         Ok(self)
+    }
+
+    /// The conversations of [`Self::with_claude`].
+    #[must_use]
+    pub fn conversations(&self) -> Option<Arc<LocalConversations>> {
+        self.conversations.clone()
     }
 
     /// Offers workflows too, over the schemas, the pages and the runs in the home folder. Their agents
@@ -244,18 +233,21 @@ impl LocalBackend {
             })
         };
         let claude: workflow::ClaudeSource =
-            match self.threads.as_ref().map(Threads::claude) {
+            match self.conversations.as_ref().map(|it| it.claude()) {
                 Some(claude) => Arc::new(move || {
                     claude().map_err(|error| {
                         let parts = [error.to_string()].into_iter();
-                        parts.chain(error.causes()).collect::<Vec<_>>().join(": ")
+                        parts
+                            .chain(loadable::causes(&error))
+                            .collect::<Vec<_>>()
+                            .join(": ")
                     })
                 }),
                 None => Arc::new(|| Err("There is no Claude".to_string())),
             };
         let environment = self.environment.clone();
         let engine = LocalEngine::open(workflow::Setup {
-            database: self.store.database().clone(),
+            database: self.database.clone(),
             records: self.records.clone(),
             worktrees: self.worktrees.clone(),
             folders: workflow::Folders {
@@ -280,16 +272,6 @@ impl LocalBackend {
     #[must_use]
     pub fn workflows(&self) -> Option<Arc<LocalEngine>> {
         self.workflows.clone()
-    }
-
-    fn threads(&self, call: &str) -> Result<&Threads> {
-        let threads = self.threads.as_ref();
-        threads.ok_or_else(|| BackendError::not_offered(call))
-    }
-
-    /// The main folder of a workspace.
-    fn main_folder(&self, id: &WorkspaceId) -> Result<PathBuf> {
-        Ok(self.workspaces.find(id)?.cwd)
     }
 
     /// Ends the proxy of a folder that is no longer used, such as that of a removed workspace.
@@ -347,7 +329,6 @@ impl Backend for LocalBackend {
     fn offers(&self, feature: Feature) -> bool {
         match feature {
             Feature::Files | Feature::LanguageServers => true,
-            Feature::Threads | Feature::Profiles => self.threads.is_some(),
         }
     }
 
@@ -357,20 +338,17 @@ impl Backend for LocalBackend {
 
     fn forget_workspace(&self, workspace: &Workspace) {
         self.close_root(&workspace.cwd);
-        if let Some(threads) = &self.threads {
-            threads.forget(&workspace.id);
-        }
     }
 
     fn ui_state(&self, key: &str) -> Result<Option<Value>> {
-        self.store.database().state(key).map_err(|error| {
+        self.database.state(key).map_err(|error| {
             let what = format!("The state of the window {key} could not be read");
             BackendError::failed(what, error)
         })
     }
 
     fn set_ui_state(&self, key: &str, value: &Value) -> Result<()> {
-        let database = self.store.database();
+        let database = &self.database;
         database.set_state(key, value).map_err(|error| {
             let what = format!("The state of the window {key} could not be saved");
             BackendError::failed(what, error)
@@ -427,129 +405,8 @@ impl Backend for LocalBackend {
         colours::load(self.grammars.as_ref(), language)
     }
 
-    fn profiles(&self) -> Result<Listing<Profile>> {
-        Ok(vec![self.threads("profiles")?.profile()].into())
-    }
-
     fn watch_folders(&self, folders: &[PathBuf]) {
         self.roots.show(folders);
-    }
-
-    fn threads(
-        &self,
-        workspace: &WorkspaceId,
-        _: &ProfileId,
-    ) -> Result<Listing<Thread>> {
-        let cwd = self.main_folder(workspace)?;
-        self.threads("threads")?.list(workspace, &cwd)
-    }
-
-    fn thread(&self, id: &ThreadId) -> Result<ThreadDetail> {
-        self.threads("thread")?.detail(id)
-    }
-
-    fn create_thread(&self, new: &NewThread) -> Result<Thread> {
-        let cwd = self.main_folder(&new.workspace)?;
-        Ok(self.threads("create thread")?.create(&new.workspace, &cwd))
-    }
-
-    fn worktree_thread(
-        &self,
-        workspace: &WorkspaceId,
-        worktree: &WorktreeId,
-        _: &ProfileId,
-    ) -> Result<Thread> {
-        self.thread_of_worktree(workspace, worktree)
-    }
-
-    fn rename_thread(&self, id: &ThreadId, title: &str) -> Result<()> {
-        self.threads("rename thread")?.rename(id, title)
-    }
-
-    fn set_thread_archived(&self, id: &ThreadId, is_archived: bool) -> Result<()> {
-        self.threads("archive thread")?
-            .set_archived(id, is_archived)
-    }
-
-    fn assign_thread(
-        &self,
-        id: &ThreadId,
-        project: Option<&ProjectId>,
-    ) -> Result<()> {
-        let threads = self.threads("move thread")?;
-        if let Some(project) = project {
-            let main = self.projects.find(project)?.main;
-            if self.main_folder(&threads.workspace_of(id)?)? != main {
-                return Err(BackendError::refused(
-                    "The project is in another workspace than the thread",
-                ));
-            }
-        }
-        threads.assign(id, project)
-    }
-
-    fn watch_thread(&self, id: Option<&ThreadId>) {
-        if let Some(threads) = &self.threads {
-            threads.watch(id);
-        }
-    }
-
-    fn start_thread(&self, id: &ThreadId) -> Result<()> {
-        self.threads("start thread")?.start(id)
-    }
-
-    fn set_draft(&self, id: &ThreadId, text: &str) -> Result<()> {
-        self.threads("keep a draft")?.set_draft(id, text)
-    }
-
-    fn busy_threads(&self) -> Vec<(WorkspaceId, Thread)> {
-        self.threads.as_ref().map_or_default(Threads::busy)
-    }
-
-    fn send_message(&self, id: &ThreadId, text: &str) -> Result<()> {
-        self.threads("send message")?.send(id, text)
-    }
-
-    fn stop_thread(&self, id: &ThreadId) -> Result<()> {
-        self.threads("stop thread")?.stop(id)
-    }
-
-    fn answer_request(
-        &self,
-        id: &ThreadId,
-        request: &str,
-        decision: &Decision,
-    ) -> Result<()> {
-        self.threads("answer Claude")?.answer(id, request, decision)
-    }
-
-    fn set_chat_option(&self, id: &ThreadId, option: &ChatOption) -> Result<()> {
-        self.threads("change options of a thread")?
-            .set_option(id, option)
-    }
-
-    fn take_queued(&self, id: &ThreadId, message: u64) -> Result<String> {
-        self.threads("take a queued message")?
-            .take_queued(id, message)
-    }
-
-    fn raise_queued(&self, id: &ThreadId, message: u64) -> Result<()> {
-        self.threads("move a queued message")?
-            .raise_queued(id, message)
-    }
-
-    fn send_queued(&self, id: &ThreadId, message: u64) -> Result<()> {
-        self.threads("send a queued message")?
-            .send_queued(id, message)
-    }
-
-    fn diff_of_edit(
-        &self,
-        cwd: &Path,
-        path: &str,
-        edit: &FileEdit,
-    ) -> Result<Patch> {
-        Ok(transcript::patch(cwd, path, edit)?)
     }
 
     fn restart_servers(&self, cwd: &Path) -> Result<()> {

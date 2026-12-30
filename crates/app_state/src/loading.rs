@@ -5,39 +5,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use diagnostics::{BACKEND, Call, Failure, SLOW};
-use domain::{
-    Backend, BackendError, BackendEvent, ErrorKind, Feature, Listing, Result,
-};
+use domain::{Backend, BackendError, BackendEvent, ErrorKind, Result};
 use gpui_kit::{AppContext, Context, Task};
 use loadable::causes;
 
-use crate::data::{Data, Loadable, TabKind};
-use crate::{AppState, MessageReturned, NoticeLevel, update};
-
-/// The data that are loaded on their own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Slot {
-    Profiles,
-    Threads,
-    /// Those of the other workspaces, for the palette.
-    ThreadsElsewhere,
-    Thread,
-    /// The contents of the selected tab. A file that is open already stays as it is.
-    File,
-}
-
-impl Slot {
-    /// What the backend has to offer for the data to be loaded.
-    fn feature(self) -> Feature {
-        match self {
-            Self::Profiles => Feature::Profiles,
-            Self::Threads | Self::ThreadsElsewhere | Self::Thread => {
-                Feature::Threads
-            }
-            Self::File => Feature::Files,
-        }
-    }
-}
+use crate::data::{Loadable, TabKind};
+use crate::{AppState, NoticeLevel, update};
 
 /// Calls the backend and writes down what was called, how long it took and how it ended. `is_quiet`
 /// leaves the success out, for repeated reads that would flood the log.
@@ -77,17 +50,6 @@ impl AppState {
     /// loaded when it is shown.
     pub(crate) fn on_event(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
         match event {
-            BackendEvent::ThreadChanged { thread } => {
-                self.on_thread_changed(&thread, cx);
-            }
-            BackendEvent::ThreadListed {
-                workspace,
-                thread,
-                was,
-            } => self.on_thread_listed(&workspace, &thread, was, cx),
-            BackendEvent::MessageReturned { thread, text } => {
-                cx.emit(MessageReturned { thread, text });
-            }
             // Of a folder that the tools do not work over. When they are switched to it,
             // everything is loaded anew.
             BackendEvent::Diagnostics(told) => self.on_diagnostics(told, cx),
@@ -123,33 +85,8 @@ impl AppState {
         }
     }
 
-    /// Loads the data again by what is selected now.
-    pub fn reload(&mut self, slot: Slot, cx: &mut Context<Self>) {
-        match slot {
-            Slot::Profiles => self.load_list(
-                slot,
-                "profiles",
-                String::new(),
-                |backend| backend.profiles(),
-                |data| &mut data.profiles,
-                |this, cx| {
-                    if this.data.profile.is_none() {
-                        this.data.profile =
-                            this.data.profiles.items().first().cloned();
-                        this.reload(Slot::Threads, cx);
-                    }
-                },
-                cx,
-            ),
-            Slot::Threads => self.load_threads(cx),
-            Slot::ThreadsElsewhere => self.load_threads_elsewhere(cx),
-            Slot::Thread => self.load_thread(cx),
-            Slot::File => self.load_tab(cx),
-        }
-    }
-
     /// Loads the contents of the selected tab of a file or a diff.
-    fn load_tab(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn load_tab(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.data.active_tab().cloned() else {
             return;
         };
@@ -167,73 +104,6 @@ impl AppState {
 
     /// Starts a call in the background and hands its result back to the main thread. What the
     /// backend does not offer is not asked for, `done` gets that error at once.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "each argument is another thing, a struct for them would be made only to be taken apart"
-    )]
-    pub(crate) fn load<T: Send + 'static>(
-        &mut self,
-        slot: Slot,
-        operation: &'static str,
-        params: String,
-        is_quiet: bool,
-        call: impl FnOnce(&dyn Backend) -> Result<T> + Send + 'static,
-        done: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.offers(slot.feature()) {
-            done(self, Err(BackendError::not_offered(operation)), cx);
-            self.changed(cx);
-            return;
-        }
-        let backend = self.backend.clone();
-        let task = cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_spawn(async move {
-                    observe(backend.as_ref(), operation, &params, is_quiet, call)
-                })
-                .await;
-            update(&this, cx, |this, cx| {
-                done(this, result, cx);
-                this.changed(cx);
-            });
-        });
-        self.loads.insert(slot, task);
-        self.changed(cx);
-    }
-
-    /// A loaded list stays in sight while it is renewed. After a failure it no longer counts as
-    /// valid.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "each argument is another thing, a struct for them would be made only to be taken apart"
-    )]
-    fn load_list<T: Send + 'static>(
-        &mut self,
-        slot: Slot,
-        operation: &'static str,
-        params: String,
-        call: impl FnOnce(&dyn Backend) -> Result<Listing<T>> + Send + 'static,
-        target: fn(&mut Data) -> &mut Loadable<Vec<T>>,
-        then: fn(&mut Self, &mut Context<Self>),
-        cx: &mut Context<Self>,
-    ) {
-        if target(&mut self.data).error().is_some() {
-            *target(&mut self.data) = Loadable::Loading;
-        }
-        let done = move |this: &mut Self,
-                         result: Result<Listing<T>>,
-                         cx: &mut Context<Self>| {
-            let items = result.map(|listing| {
-                this.report_partial(operation, &listing.problems, cx);
-                listing.items
-            });
-            *target(&mut this.data) = this.loadable(operation, items, cx);
-            then(this, cx);
-        };
-        self.load(slot, operation, params, false, call, done, cx);
-    }
-
     pub(crate) fn loadable<T>(
         &mut self,
         operation: &str,
@@ -249,18 +119,6 @@ impl AppState {
                 }
                 Loadable::Failed(error)
             }
-        }
-    }
-
-    /// The items that could not be read. The list is renewed often, each of them is told once.
-    pub(crate) fn report_partial(
-        &mut self,
-        operation: &str,
-        problems: &[BackendError],
-        cx: &mut Context<Self>,
-    ) {
-        for problem in problems {
-            self.report_once(operation, problem, cx);
         }
     }
 

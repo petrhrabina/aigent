@@ -4,7 +4,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use backend::ClaudeSettings;
+use thread::ClaudeSettings;
 
 const STAND_IN: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),

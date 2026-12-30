@@ -11,19 +11,19 @@ use std::time::Duration;
 
 use app_state::{
     Answer, AppState, CloseWindow, Layout, Notice, NoticeLevel, Panel, PanelSizes,
-    Slot, TabKind, View, WindowPlace,
+    TabKind, View, WindowPlace,
 };
 use diagnostics::{Capture, capture};
 use document::Document;
 use domain::{
-    Backend, BackendError, BackendEvent, CopyError, DocumentOrigin, ProjectId,
-    Saved, ThreadId, ThreadStatus,
+    Backend, BackendError, BackendEvent, CopyError, DocumentOrigin, ProjectId, Saved,
 };
 use git::Changed;
-use gpui_kit::{App, AppContext as _, Entity, TestAppContext};
+use gpui_kit::{App, AppContext as _, Context, Entity, TestAppContext};
 use mock_backend::{MockBackend, long_conversation};
 use search::{Contents, End, FileMatches, Found, Id, Names, Query};
 use serde_json::{Value, json};
+use thread::{Conversations, ThreadId, ThreadStatus, Threads};
 use workflow::{State, WorkflowId};
 use workspace::Workspace;
 use worktree::{New, Store as _};
@@ -141,8 +141,8 @@ impl Test {
 
     /// Stops the threads of the mock world, so that nobody is asked about them.
     fn stop_threads(&self, cx: &mut TestAppContext) {
-        for (_, thread) in self.backend.busy_threads() {
-            self.backend.stop_thread(&thread.id).unwrap();
+        for (_, thread) in Conversations::busy(self.backend.as_ref()) {
+            Conversations::stop(self.backend.as_ref(), &thread.id).unwrap();
         }
         cx.run_until_parked();
     }
@@ -154,6 +154,16 @@ impl Test {
             project.unwrap().id.clone()
         })
     }
+}
+
+/// Changes the threads as their view does.
+fn talk<R>(
+    state: &AppState,
+    cx: &mut Context<AppState>,
+    change: impl FnOnce(&mut Threads, &mut Context<Threads>) -> R,
+) -> R {
+    let threads = state.threads().expect("there is a Claude").clone();
+    threads.update(cx, change)
 }
 
 #[gpui_kit::test]
@@ -174,9 +184,11 @@ fn failure_is_kept_shown_and_written_with_what_led_to_it(cx: &mut TestAppContext
     let test = start("state-fails", cx);
     test.select_workspace(2, cx);
     let error = test
-        .read(cx, |state| state.threads.error().cloned())
+        .read_with(cx, |state, cx| {
+            state.thread_list(cx).unwrap().error().cloned()
+        })
         .unwrap();
-    assert_eq!(error.message, "The threads cannot be loaded");
+    assert_eq!(error.to_string(), "The threads cannot be loaded");
 
     let problem = test.capture.diagnostics.problems().pop().unwrap();
     let actions = problem.record["actions"].as_array().unwrap();
@@ -187,8 +199,10 @@ fn failure_is_kept_shown_and_written_with_what_led_to_it(cx: &mut TestAppContext
     assert_eq!(problem.record["spans"][0]["fields"]["operation"], "threads");
 
     // The second attempt succeeds and the error goes away.
-    test.act(cx, |state, cx| state.retry(Slot::Threads, cx));
-    assert!(test.read(cx, |state| state.threads.ready().is_some()));
+    test.act(cx, AppState::retry_threads);
+    assert!(test.read_with(cx, |state, cx| {
+        state.thread_list(cx).unwrap().ready().is_some()
+    }));
     test.capture
         .expect_errors(&["The threads cannot be loaded"]);
 }
@@ -199,11 +213,11 @@ fn damaged_thread_is_reported_once_and_the_others_are_shown(
 ) {
     let test = start("state-partial", cx);
     test.select_workspace(1, cx);
-    test.act(cx, |state, cx| state.reload(Slot::Threads, cx));
+    test.act(cx, |state, cx| talk(state, cx, Threads::read_list));
     let problems = test.capture.diagnostics.problems();
     assert_eq!(problems.len(), 1);
     assert_eq!((problems[0].level(), problems[0].repeated), ("WARN", 0));
-    assert!(!test.read(cx, |state| state.threads.items().is_empty()));
+    assert!(!test.read_with(cx, |state, cx| state.all_threads(cx).is_empty()));
 }
 
 #[gpui_kit::test]
@@ -244,19 +258,21 @@ fn thread_moves_between_the_workspace_and_a_project(cx: &mut TestAppContext) {
     let count = |cx: &TestAppContext| {
         test.read_with(cx, |state, cx| state.threads_of(&project, cx).len())
     };
-    let thread = test.read(cx, |state| {
-        let mut threads = state.threads.items().iter();
+    let thread = test.read_with(cx, |state, cx| {
+        let mut threads = state.all_threads(cx).iter();
         let thread = threads.find(|it| it.title.contains("mdx"));
         thread.unwrap().id.clone()
     });
 
     let before = count(cx);
     test.act(cx, |state, cx| {
-        state.assign_thread(thread.clone(), Some(project.clone()), cx);
+        talk(state, cx, |it, cx| {
+            it.move_to(thread.clone(), Some(project.clone()), cx);
+        });
     });
     assert_eq!(count(cx), before + 1);
     test.act(cx, |state, cx| {
-        state.assign_thread(thread.clone(), None, cx);
+        talk(state, cx, |it, cx| it.move_to(thread.clone(), None, cx));
     });
     assert_eq!(count(cx), before);
     test.capture.expect_errors(&[]);
@@ -362,8 +378,9 @@ fn main_thread_of_a_worktree_is_created_once(cx: &mut TestAppContext) {
             .find(|it| it.name == "second-try");
         worktree.unwrap().clone()
     });
-    let count =
-        |cx: &TestAppContext| test.read(cx, |state| state.threads.items().len());
+    let count = |cx: &TestAppContext| {
+        test.read_with(cx, |state, cx| state.all_threads(cx).len())
+    };
     let before = count(cx);
     for _ in 0..2 {
         test.act(cx, |state, cx| state.open_worktree(worktree.id.clone(), cx));
@@ -372,7 +389,7 @@ fn main_thread_of_a_worktree_is_created_once(cx: &mut TestAppContext) {
     assert_eq!(count(cx), before + 1);
     test.act(cx, |state, cx| state.open_worktree(worktree.id.clone(), cx));
     test.read_with(cx, |state, cx| {
-        let main = state.main_thread_of(&worktree).unwrap();
+        let main = state.main_thread_of(&worktree, cx).unwrap();
         assert_eq!(state.shown_thread(), Some(&main.id));
         assert_eq!(state.worktree_of(&main.id, cx), Some(&worktree));
     });
@@ -383,10 +400,13 @@ fn main_thread_of_a_worktree_is_created_once(cx: &mut TestAppContext) {
 fn answer_is_read_until_it_ends_and_a_failure_is_written(cx: &mut TestAppContext) {
     let test = start("state-chat", cx);
     test.act(cx, app_state::AppState::create_thread);
-    let thread =
-        test.read(cx, |state| state.thread.ready().unwrap().thread.id.clone());
+    let thread = test.read_with(cx, |state, cx| {
+        state.conversation(cx).unwrap().thread.id.clone()
+    });
     let status = |cx: &TestAppContext| {
-        test.read(cx, |state| state.find_thread(&thread).unwrap().status)
+        test.read_with(cx, |state, cx| {
+            state.find_thread(&thread, cx).unwrap().status
+        })
     };
     let pass = |cx: &mut TestAppContext| {
         test.backend.skip(Duration::from_secs(60));
@@ -397,7 +417,7 @@ fn answer_is_read_until_it_ends_and_a_failure_is_written(cx: &mut TestAppContext
     let send = |text: &'static str, cx: &mut TestAppContext| {
         let thread = thread.clone();
         test.act(cx, move |state, cx| {
-            state.send_message(thread, text.into(), cx).detach();
+            talk(state, cx, |it, cx| it.send(thread, text.into(), cx)).detach();
         });
     };
     send("Fix the total", cx);
@@ -405,8 +425,8 @@ fn answer_is_read_until_it_ends_and_a_failure_is_written(cx: &mut TestAppContext
     pass(cx);
     assert_eq!(status(cx), ThreadStatus::Idle);
     // It finished before the user's eyes, so it has no mark.
-    assert!(test.read(cx, |state| {
-        state.threads.items().iter().all(|it| !it.unread)
+    assert!(test.read_with(cx, |state, cx| {
+        state.all_threads(cx).iter().all(|it| !it.unread)
     }));
     test.capture.expect_errors(&[]);
 
@@ -541,7 +561,7 @@ fn thread_opens_in_the_panel_and_the_page_stays(cx: &mut TestAppContext) {
     let project = test.project("Remove ACP", cx);
     test.act(cx, |state, cx| state.open_project(project.clone(), cx));
     let history = test.read(cx, |state| state.back.len());
-    let thread = test.read(cx, |state| state.thread_tabs()[0].id.clone());
+    let thread = test.read_with(cx, |state, cx| state.thread_tabs(cx)[0].id.clone());
     let panel = |cx: &TestAppContext| {
         test.read(cx, |state| {
             (state.is_thread_open, state.shown_thread().cloned())
@@ -550,10 +570,10 @@ fn thread_opens_in_the_panel_and_the_page_stays(cx: &mut TestAppContext) {
 
     test.act(cx, |state, cx| state.open_thread(thread.clone(), cx));
     assert_eq!(panel(cx), (true, Some(thread.clone())));
-    test.read(cx, |state| {
+    test.read_with(cx, |state, cx| {
         // A thread is no page: neither the center nor the history changed.
         assert_eq!((&state.view, state.back.len()), (&View::Project, history));
-        assert_eq!(state.thread.ready().unwrap().thread.id, thread);
+        assert_eq!(state.conversation(cx).unwrap().thread.id, thread);
     });
 
     // A second click on the same tab closes the panel, the thread stays selected.
@@ -565,7 +585,7 @@ fn thread_opens_in_the_panel_and_the_page_stays(cx: &mut TestAppContext) {
     );
     test.act(cx, app_state::AppState::toggle_thread_panel);
     assert_eq!(panel(cx), (true, Some(thread.clone())));
-    let other = test.read(cx, |state| state.thread_tabs()[1].id.clone());
+    let other = test.read_with(cx, |state, cx| state.thread_tabs(cx)[1].id.clone());
     test.act(cx, |state, cx| state.toggle_thread(other.clone(), cx));
     assert_eq!(panel(cx), (true, Some(other)));
 
@@ -639,7 +659,7 @@ fn a_file_is_open_in_the_backend_as_long_as_its_tab(cx: &mut TestAppContext) {
         test.read(cx, |state| (state.tabs.len(), state.tab)),
         (2, Some(0))
     );
-    test.act(cx, |state, cx| state.retry(Slot::File, cx));
+    test.act(cx, AppState::retry_tab);
     assert_eq!(revision(readme), Some(2));
     test.act(cx, |state, cx| state.close_tab(0, cx));
     assert_eq!((revision(readme), revision(tasks)), (None, Some(1)));
@@ -932,7 +952,7 @@ fn the_files_of_a_removed_worktree_are_asked_about(cx: &mut TestAppContext) {
         let project = worktree.project.as_ref().unwrap();
         assert_ne!(
             state.other_threads_of(project, cx),
-            [] as [(&domain::Thread, domain::Place); 0]
+            [] as [(&thread::Thread, thread::Place); 0]
         );
     });
     test.capture.expect_errors(&[]);
@@ -1035,30 +1055,31 @@ fn thread_that_finished_unseen_is_marked_until_it_is_opened(
     let test = start("state-unseen", cx);
     test.act(cx, app_state::AppState::create_thread);
     let thread = test.read(cx, |state| state.selected_thread.clone().unwrap());
-    let other = test.read(cx, |state| {
-        let mut threads = state.threads.items().iter();
+    let other = test.read_with(cx, |state, cx| {
+        let mut threads = state.all_threads(cx).iter();
         let idle =
             threads.find(|it| it.status == ThreadStatus::Idle && it.id != thread);
         idle.unwrap().id.clone()
     });
     let is_unseen = |id: &ThreadId, cx: &TestAppContext| {
-        test.read(cx, |state| state.find_thread(id).unwrap().unread)
+        test.read_with(cx, |state, cx| state.find_thread(id, cx).unwrap().unread)
     };
 
     let sent = thread.clone();
     test.act(cx, move |state, cx| {
-        state
-            .send_message(sent, "Fix the total".into(), cx)
-            .detach();
+        talk(state, cx, |it, cx| {
+            it.send(sent, "Fix the total".into(), cx)
+        })
+        .detach();
     });
     // The user leaves for another thread and the first one finishes meanwhile.
     test.act(cx, |state, cx| state.open_thread(other.clone(), cx));
     test.backend.skip(Duration::from_secs(60));
     cx.executor().advance_clock(Duration::from_secs(3));
     cx.run_until_parked();
-    test.read(cx, |state| {
+    test.read_with(cx, |state, cx| {
         assert_eq!(
-            state.find_thread(&thread).unwrap().status,
+            state.find_thread(&thread, cx).unwrap().status,
             ThreadStatus::Idle
         );
     });
@@ -1070,9 +1091,10 @@ fn thread_that_finished_unseen_is_marked_until_it_is_opened(
     // With the panel closed no thread is in sight, so even the selected one gets the mark.
     let sent = thread.clone();
     test.act(cx, move |state, cx| {
-        state
-            .send_message(sent, "And the invoices".into(), cx)
-            .detach();
+        talk(state, cx, |it, cx| {
+            it.send(sent, "And the invoices".into(), cx)
+        })
+        .detach();
     });
     test.act(cx, app_state::AppState::close_thread_panel);
     test.backend.skip(Duration::from_secs(60));
@@ -1088,29 +1110,30 @@ fn thread_that_finished_unseen_is_marked_until_it_is_opened(
 fn thread_tabs_keep_the_order_of_creation(cx: &mut TestAppContext) {
     let test = start("state-thread-tabs", cx);
     let tabs = |cx: &TestAppContext| {
-        test.read(cx, |state| {
-            let tabs = state.thread_tabs().into_iter();
+        test.read_with(cx, |state, cx| {
+            let tabs = state.thread_tabs(cx).into_iter();
             tabs.map(|it| it.id.clone()).collect::<Vec<_>>()
         })
     };
     let before = tabs(cx);
-    test.read(cx, |state| {
-        let active = state.threads.items().iter().filter(|it| !it.archived);
+    test.read_with(cx, |state, cx| {
+        let active = state.all_threads(cx).iter().filter(|it| !it.archived);
         assert_eq!(before.len(), active.count());
         // The list starts with the last used, the tabs with the oldest.
-        assert_eq!(state.threads.items()[0].id, *before.last().unwrap());
+        assert_eq!(state.all_threads(cx)[0].id, *before.last().unwrap());
     });
 
     // A message in the oldest thread moves it up in the list, but not its tab.
     let oldest = before[0].clone();
     test.act(cx, |state, cx| {
-        state
-            .send_message(oldest.clone(), "Fix the total".into(), cx)
-            .detach();
+        talk(state, cx, |it, cx| {
+            it.send(oldest.clone(), "Fix the total".into(), cx)
+        })
+        .detach();
     });
-    test.act(cx, |state, cx| state.reload(Slot::Threads, cx));
+    test.act(cx, |state, cx| talk(state, cx, Threads::read_list));
     assert_eq!(
-        test.read(cx, |state| state.threads.items()[0].id.clone()),
+        test.read_with(cx, |state, cx| state.all_threads(cx)[0].id.clone()),
         oldest
     );
     assert_eq!(tabs(cx), before);
@@ -1123,19 +1146,19 @@ fn thread_tabs_keep_the_order_of_creation(cx: &mut TestAppContext) {
         state.select_root(Some(worktree.id.clone()), cx);
     });
     test.act(cx, app_state::AppState::create_thread);
-    test.read(cx, |state| {
-        let new = *state.thread_tabs().last().unwrap();
+    test.read_with(cx, |state, cx| {
+        let new = *state.thread_tabs(cx).last().unwrap();
         assert_eq!(state.shown_thread(), Some(&new.id));
         assert_eq!(Some(&new.cwd), state.workspace.as_ref().map(|it| &it.cwd));
         assert_eq!(state.root, None);
-        assert_eq!(state.thread_tabs().len(), before.len() + 1);
+        assert_eq!(state.thread_tabs(cx).len(), before.len() + 1);
     });
     assert_eq!(tabs(cx)[..before.len()], before);
 
     // An archived thread has no tab.
     let archived = before[1].clone();
     test.act(cx, |state, cx| {
-        state.set_thread_archived(archived.clone(), true, cx);
+        talk(state, cx, |it, cx| it.put_away(archived.clone(), true, cx));
     });
     assert!(!tabs(cx).contains(&archived));
     test.capture.expect_errors(&[]);
@@ -1410,8 +1433,9 @@ fn a_workspace_where_claude_works_is_removed_only_after_an_answer(
 ) {
     let test = start("state-remove-busy", cx);
     let id = test.read(cx, |state| state.workspace.clone().unwrap().id);
-    let busy =
-        |cx: &TestAppContext| test.read(cx, |state| state.busy_threads(Some(&id)));
+    let busy = |cx: &TestAppContext| {
+        test.read_with(cx, |state, cx| state.busy_threads(Some(&id), cx))
+    };
     let names: Vec<_> = busy(cx).into_iter().map(|it| it.title).collect();
     assert_ne!(names.len(), 0);
     let remove = |cx: &mut TestAppContext| {
@@ -1454,7 +1478,7 @@ fn the_end_of_the_window_asks_about_the_threads_of_all_workspaces(
         cx.run_until_parked();
         is_safe
     };
-    let all = test.read(cx, |state| state.busy_threads(None).len());
+    let all = test.read_with(cx, |state, cx| state.busy_threads(None, cx).len());
     assert!(!close(cx));
     assert_eq!(test.asked_threads(cx).len(), all);
     test.answer(Answer::Cancel, cx);
@@ -1476,23 +1500,26 @@ fn a_command_that_begins_anew_opens_a_new_thread(cx: &mut TestAppContext) {
     let send = |thread: &ThreadId, content: &str, cx: &mut TestAppContext| {
         let (thread, content) = (thread.clone(), content.to_string());
         test.act(cx, |state, cx| {
-            state.send_message(thread, content, cx).detach();
+            talk(state, cx, |it, cx| it.send(thread, content, cx)).detach();
         });
     };
     send(&old, "Fix it", cx);
     test.act(cx, |state, cx| {
-        state.keep_draft(old.clone(), "/clear".into(), cx);
+        talk(state, cx, |it, cx| {
+            it.keep_draft(old.clone(), "/clear".into(), cx);
+        });
     });
-    let count =
-        |cx: &TestAppContext| test.read(cx, |state| state.threads.items().len());
+    let count = |cx: &TestAppContext| {
+        test.read_with(cx, |state, cx| state.all_threads(cx).len())
+    };
     let before = count(cx);
     send(&old, "/clear", cx);
     let new = test.read(cx, |state| state.shown_thread().cloned().unwrap());
     assert_ne!(new, old);
     assert_eq!(count(cx), before + 1);
-    let detail = test.backend.thread(&old).unwrap();
-    let is_command = |it: &std::sync::Arc<domain::Item>| {
-        it.content == domain::ItemContent::User("/clear".into())
+    let detail = Conversations::read(test.backend.as_ref(), &old).unwrap();
+    let is_command = |it: &std::sync::Arc<transcript::Item>| {
+        it.content == transcript::ItemContent::User("/clear".into())
     };
     assert!(!detail.items.iter().any(is_command));
     assert_eq!(detail.draft, "");
@@ -1593,15 +1620,15 @@ fn a_broken_layout_is_written_down_and_the_default_one_is_used(
 #[gpui_kit::test]
 fn changes_of_a_conversation_are_gathered(cx: &mut TestAppContext) {
     let test = start("state-stream", cx);
-    let thread = test.read(cx, |state| {
-        let mut threads = state.threads.items().iter();
+    let thread = test.read_with(cx, |state, cx| {
+        let mut threads = state.all_threads(cx).iter();
         let idle = threads.find(|it| it.status == ThreadStatus::Idle);
         idle.unwrap().id.clone()
     });
-    let other = test.read(cx, |state| state.threads.items()[0].id.clone());
+    let other = test.read_with(cx, |state, cx| state.all_threads(cx)[0].id.clone());
     test.act(cx, |state, cx| state.open_thread(thread.clone(), cx));
     let count = |cx: &TestAppContext| {
-        test.read(cx, |state| state.thread.ready().unwrap().items.len())
+        test.read_with(cx, |state, cx| state.conversation(cx).unwrap().items.len())
     };
     let give = |thread: &ThreadId, count: usize| {
         let items = long_conversation(count);

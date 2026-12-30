@@ -4,11 +4,11 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use domain::{
+use git::LineCounts;
+use transcript::{
     EditTexts, FileEdit, Item, ItemContent, ItemId, Outcome, Subagent, ToolState,
     ToolUse, TurnEnd,
 };
-use git::LineCounts;
 
 use crate::conversation::{end, tool};
 

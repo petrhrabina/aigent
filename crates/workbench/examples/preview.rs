@@ -20,19 +20,17 @@ use process::Environment;
 use project::Store as _;
 use workspace::Store as _;
 
-#[path = "../../backend/tests/support/conversations.rs"]
+#[path = "../../thread/tests/support/conversations.rs"]
 mod conversations;
-#[path = "../../backend/tests/support/stand_in.rs"]
+#[path = "../../thread/tests/support/stand_in.rs"]
 mod stand_in;
 
 use app_state::{AppState, Layout, Panel, Parts};
 use backend::LocalBackend;
-use conversations::{Conversations, Said, uuid};
+use conversations::{Said, Stored, uuid};
+use db::Database;
 use diagnostics::Capture;
-use domain::{
-    Backend, BackendError, ChatOption, Item, Mode, NewThread, ProfileId, Relation,
-    ThreadId, ThreadStatus,
-};
+use domain::{BackendError, Relation};
 use git::LocalRepositories;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
@@ -46,10 +44,13 @@ use record::{Owner, Record};
 use search::{LocalSearcher, Query};
 use serde_json::json;
 use stand_in::StandIn;
-use store::Store;
 use taskfile::{LocalTasks, Tasks};
 use terminal::{LocalShells, Program, Programs, Shells};
 use terminal_view::{SplitTerminalDown, SplitTerminalRight};
+use thread::{
+    ChatOption, Conversations, Mode, ProfileId, ThreadId, ThreadStatus, Threads,
+};
+use transcript::Item;
 use workbench::Workbench;
 use workbench::actions::{OpenCommands, OpenPalette, OpenThemes, OpenThreads};
 use workflow::{Engine as _, WorkflowId};
@@ -83,9 +84,10 @@ const PAGES: &[(&str, usize, Prepare)] = &[
     ("thread-working", 0, |state, cx| {
         let thread = open_thread(state, ThreadStatus::Working, cx);
         // Claude is working, so the message stays in the queue.
-        state
-            .send_message(thread, "And add a header".into(), cx)
-            .detach();
+        talk(state, cx, |it, cx| {
+            it.send(thread, "And add a header".into(), cx)
+        })
+        .detach();
     }),
     ("thread-idle", 0, |state, cx| {
         open_thread(state, ThreadStatus::Idle, cx);
@@ -228,10 +230,10 @@ const PAGES: &[(&str, usize, Prepare)] = &[
     ("status-threads", 0, |state, cx| {
         // Fewer tabs, so that all the states fit next to each other.
         for title in ["mdx", "Compare"] {
-            let mut threads = state.threads.items().iter();
+            let mut threads = state.all_threads(cx).iter();
             let thread = threads.find(|it| it.title.contains(title));
             let thread = thread.expect("the mock world has this thread").id.clone();
-            state.set_thread_archived(thread, true, cx);
+            talk(state, cx, |it, cx| it.put_away(thread, true, cx));
         }
         state.create_thread(cx);
     }),
@@ -270,6 +272,16 @@ const PAGES: &[(&str, usize, Prepare)] = &[
     ("workflow-step", 0, |_, _| {}),
     ("workflow-question", 0, |_, _| {}),
 ];
+
+/// Changes the threads as their view does.
+fn talk<R>(
+    state: &AppState,
+    cx: &mut Context<AppState>,
+    change: impl FnOnce(&mut Threads, &mut Context<Threads>) -> R,
+) -> R {
+    let threads = state.threads().expect("there is a Claude").clone();
+    threads.update(cx, change)
+}
 
 /// Saves a workflow of two steps and shows it as the name says.
 fn show_workflow(
@@ -350,8 +362,8 @@ fn show_workflow(
                 click(cx, ("node", 1usize).into());
             }
             if name == "workflow-question" {
-                for (_, thread) in backend.busy_threads() {
-                    backend.stop_thread(&thread.id).expect("it works");
+                for (_, thread) in Conversations::busy(backend) {
+                    Conversations::stop(backend, &thread.id).expect("it works");
                 }
                 act(cx, &|state, cx| {
                     state.close_window(cx);
@@ -378,7 +390,7 @@ fn open_thread(
     status: ThreadStatus,
     cx: &mut Context<AppState>,
 ) -> ThreadId {
-    let mut threads = state.threads.items().iter();
+    let mut threads = state.all_threads(cx).iter();
     let thread = threads.find(|it| it.status == status);
     let thread = thread.expect("the mock world has each status").id.clone();
     state.open_thread(thread.clone(), cx);
@@ -417,9 +429,10 @@ fn finish_unseen(
                 .selected_thread
                 .clone()
                 .expect("the new thread is open");
-            state
-                .send_message(new, "Write the release notes".into(), cx)
-                .detach();
+            talk(state, cx, |it, cx| {
+                it.send(new, "Write the release notes".into(), cx)
+            })
+            .detach();
         });
     });
     cx.run_until_parked();
@@ -597,11 +610,12 @@ const REAL: &[(&str, Folder, Prepare)] = &[
             open_first_thread(state, cx);
             let thread = state.selected_thread.clone().expect("it is open");
             for text in ["Then write the release notes", "And run all the tests"] {
-                state.send_message(thread.clone(), text.into(), cx).detach();
+                talk(state, cx, |it, cx| it.send(thread.clone(), text.into(), cx))
+                    .detach();
             }
             // It holds in the picture that Claude changes files without a question.
             let mode = ChatOption::Mode(Mode::AcceptEdits);
-            state.set_chat_option(thread, mode, cx);
+            talk(state, cx, |it, cx| it.choose(thread, mode, cx));
         },
     ),
     // The question before the end of the window.
@@ -653,7 +667,7 @@ const PLAN: &str = r##"[
 ]"##;
 
 fn open_first_thread(state: &mut AppState, cx: &mut Context<AppState>) {
-    let thread = state.threads.items().first();
+    let thread = state.all_threads(cx).first();
     let thread = thread.expect("`real_backend` has made it").id.clone();
     state.open_thread(thread, cx);
 }
@@ -675,7 +689,7 @@ enum Folder {
 
 /// The real backend with a home folder and a workspace in `folder`.
 fn real_backend(name: &str, folder: &Path, kind: &Folder) -> LocalBackend {
-    let store = Store::open(&folder.join(format!("{name}.db")));
+    let store = Database::open(&folder.join(format!("{name}.db")));
     let store = store.expect("a new database opens");
     let backend = LocalBackend::new(store);
     if matches!(kind, Folder::None) {
@@ -896,7 +910,7 @@ fn split_terminals(
 
 /// Gives the only workspace of the backend a thread.
 fn with_claude(backend: LocalBackend, folder: &Path, kind: &Folder) -> LocalBackend {
-    let stored = Conversations::new(folder.join("claude"));
+    let stored = Stored::new(folder.join("claude"));
     let mut settings = StandIn::new(folder.join("bin")).settings(stored.folder());
     if matches!(kind, Folder::BrokenClaude) {
         settings.program = Some(folder.join("claude-of-yesterday"));
@@ -911,18 +925,15 @@ fn with_claude(backend: LocalBackend, folder: &Path, kind: &Folder) -> LocalBack
     }
     let backend = backend.with_claude(settings).expect("it has a profile");
     let workspaces = backend.workspaces().list().expect("it was added");
-    let new = NewThread {
-        workspace: workspaces[0].id.clone(),
-        profile: ProfileId::new("main"),
-    };
-    let thread = backend
-        .create_thread(&new)
+    let talks = backend.conversations().expect("it has a profile");
+    let thread = talks
+        .add(&workspaces[0].id, &ProfileId::new("main"))
         .expect("a thread can be made")
         .id;
     let ask = |text: &str, wanted: ThreadStatus| {
-        backend.send_message(&thread, text).expect("Claude starts");
+        talks.send(&thread, text).expect("Claude starts");
         for _ in 0..1000 {
-            let detail = backend.thread(&thread).expect("it was made");
+            let detail = talks.read(&thread).expect("it was made");
             if detail.thread.status == wanted {
                 return;
             }
@@ -1164,6 +1175,8 @@ fn main() {
         let git = LocalRepositories::new(backend.roots().clone());
         let searcher = LocalSearcher::new(backend.roots().clone());
         let pages = backend.pages().map(|it| it as Arc<dyn page::Source>);
+        let threads = backend.conversations();
+        let threads = threads.map(|it| it as Arc<dyn Conversations>);
         let workflows = backend.workflows();
         let workflows = workflows.map(|it| it as Arc<dyn workflow::Engine>);
         let files = LocalFiles::new(backend.roots().clone());
@@ -1178,6 +1191,7 @@ fn main() {
             files: Some(Arc::new(files)),
             pages,
             workflows,
+            threads,
             settings: None,
             tasks,
         };

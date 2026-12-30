@@ -1,85 +1,256 @@
-//! The list of threads and how it follows the backend, the drafts of messages, and the thread that comes
-//! back after a restart. The conversation in the panel is in `conversation.rs`.
+//! What the window decides about threads: which one is in the panel, what the tools and the user learn of the
+//! others, and where they are among the projects and the worktrees.
 //!
 //! The name of a thread is mostly the first message in it, so it is private and in no log.
 
-use std::cmp::Reverse;
-use std::collections::HashMap;
-use std::time::Duration;
-
 use diagnostics::SHOWN;
-use domain::{
-    Backend, ClaudeState, Feature, Listing, Result, Thread, ThreadId, ThreadStatus,
-    Workspace, WorkspaceId,
-};
 use futures::future::join_all;
-use gpui_kit::{AppContext, Context, EventEmitter, Task};
+use gpui_kit::{App, AppContext, Context, Entity, Task};
+use loadable::Loadable;
+use project::{Project, ProjectId};
 use settings::Preferences;
+use thread::{
+    Error, Event, Place, Profile, Thread, ThreadDetail, ThreadId, ThreadStatus,
+    Threads, place,
+};
+use workspace::{Workspace, WorkspaceId};
+use worktree::{Worktree, WorktreeId};
 
-use crate::data::Loadable;
-use crate::loading::Slot;
-use crate::{AppState, Notice, NoticeLevel, observe, update};
-
-/// The pause after a key before the message that is being written is kept.
-const DRAFT_DELAY: Duration = Duration::from_millis(500);
-
-/// Claude has ended before it took the message, so its text goes back to the field.
-pub struct MessageReturned {
-    pub thread: ThreadId,
-    pub text: String,
-}
-
-impl EventEmitter<MessageReturned> for AppState {}
-
-/// The messages that are being written and wait for their pause.
-#[derive(Default)]
-pub(crate) struct Drafts(HashMap<ThreadId, (String, Task<()>)>);
+use crate::{AppState, Notice, NoticeLevel};
 
 impl AppState {
-    // The list
-
-    pub(crate) fn load_threads(&mut self, cx: &mut Context<Self>) {
-        let workspace = self.data.workspace.as_ref().map(|it| it.id.clone());
-        let profile = self.data.profile.as_ref().map(|it| it.id.clone());
-        let (Some(id), Some(profile)) = (workspace, profile) else {
-            return;
-        };
-        if self.data.threads.error().is_some() {
-            self.data.threads = Loadable::Loading;
-        }
-        let done = |this: &mut Self,
-                    result: Result<Listing<Thread>>,
-                    cx: &mut Context<Self>| {
-            let threads = result.map(|listing| {
-                this.report_partial("threads", &listing.problems, cx);
-                listing.items
-            });
-            this.data.threads = this.loadable("threads", threads, cx);
-            this.keep_thread_selected(cx);
-        };
-        self.load(
-            Slot::Threads,
-            "threads",
-            format!("{id}, profile {profile}"),
-            false,
-            move |backend| backend.threads(&id, &profile),
-            done,
-            cx,
-        );
+    /// Draws the threads, opens those that were made, and tells how the others go on.
+    pub(crate) fn follow_threads(threads: &Entity<Threads>, cx: &mut Context<Self>) {
+        cx.observe(threads, |this, _, cx| this.changed(cx)).detach();
+        cx.subscribe(threads, |this, _, event, cx| match event {
+            Event::Listed => this.keep_thread_selected(cx),
+            Event::Changed {
+                workspace,
+                thread,
+                was,
+            } => {
+                // One that the user has stopped is not done.
+                if *was != thread.status && !this.given_up.contains(&thread.id) {
+                    this.report_thread(workspace, thread, cx);
+                }
+            }
+            Event::Made(thread) => {
+                this.follow(&thread.cwd, cx);
+                this.select_thread(thread.id.clone(), cx);
+                this.start_thread(thread.id.clone(), cx);
+                this.changed(cx);
+            }
+            // The panel of the thread takes them.
+            Event::Said | Event::Returned { .. } => {}
+            Event::Incomplete { what, error } => this.report_once(what, error, cx),
+            Event::Failed { what, error } => this.report(what, error, cx),
+        })
+        .detach();
     }
 
-    /// Is called with a new list. At the start it shows the thread that was shown at the end of the last
-    /// run, as it is on the disk. Later it leaves one that is gone.
+    /// The window shows another workspace.
+    pub(crate) fn show_threads(&self, cx: &mut Context<Self>) {
+        let workspace = self.data.workspace.as_ref().map(|it| it.id.clone());
+        if let Some(threads) = &self.threads {
+            threads.update(cx, |it, cx| it.show(workspace, cx));
+        }
+    }
+
+    // What there is
+
+    /// The threads with the open conversation. `None` when the window has no Claude.
+    #[must_use]
+    pub fn threads(&self) -> Option<&Entity<Threads>> {
+        self.threads.as_ref()
+    }
+
+    /// Whether there is a workspace whose threads can be seen.
+    #[must_use]
+    pub fn offers_threads(&self) -> bool {
+        self.threads.is_some() && self.data.workspace.is_some()
+    }
+
+    pub(crate) fn read_threads<'a>(&self, cx: &'a App) -> Option<&'a Threads> {
+        Some(self.threads.as_ref()?.read(cx))
+    }
+
+    /// The threads of the workspace, the archived ones too. `None` when the window has no Claude.
+    #[must_use]
+    pub fn thread_list<'a>(
+        &self,
+        cx: &'a App,
+    ) -> Option<&'a Loadable<Vec<Thread>, Error>> {
+        self.read_threads(cx).map(Threads::list)
+    }
+
+    /// The same, as far as they are loaded.
+    #[must_use]
+    pub fn all_threads<'a>(&self, cx: &'a App) -> &'a [Thread] {
+        let threads = self.read_threads(cx);
+        threads.map_or(&[], |it| it.list().items())
+    }
+
+    #[must_use]
+    pub fn find_thread<'a>(&self, id: &ThreadId, cx: &'a App) -> Option<&'a Thread> {
+        self.read_threads(cx)?.find(id)
+    }
+
+    /// The conversation in the panel, once it is loaded.
+    #[must_use]
+    pub fn conversation<'a>(&self, cx: &'a App) -> Option<&'a ThreadDetail> {
+        self.read_threads(cx)?.detail().ready()
+    }
+
+    /// The tabs of the status bar.
+    #[must_use]
+    pub fn thread_tabs<'a>(&self, cx: &'a App) -> Vec<&'a Thread> {
+        self.read_threads(cx).map_or_default(Threads::tabs)
+    }
+
+    /// The open thread, when Claude works in it.
+    #[must_use]
+    pub fn working_thread<'a>(&self, cx: &'a App) -> Option<&'a ThreadId> {
+        let thread = self.find_thread(self.shown_thread()?, cx)?;
+        (thread.status == ThreadStatus::Working).then_some(&thread.id)
+    }
+
+    /// The main thread of a worktree under the selected profile.
+    #[must_use]
+    pub fn main_thread_of<'a>(
+        &self,
+        worktree: &Worktree,
+        cx: &'a App,
+    ) -> Option<&'a Thread> {
+        self.read_threads(cx)?.main_of(worktree)
+    }
+
+    /// The threads that lose something when their Claude ends now. `None` asks about all workspaces.
+    #[must_use]
+    pub fn busy_threads(
+        &self,
+        workspace: Option<&WorkspaceId>,
+        cx: &App,
+    ) -> Vec<Thread> {
+        self.read_threads(cx)
+            .map_or_default(|it| it.busy(workspace))
+    }
+
+    /// The threads and their places. Without the worktrees a place would be wrong, so it waits for both.
+    #[must_use]
+    pub fn placed_threads<'a>(
+        &self,
+        cx: &'a App,
+    ) -> Loadable<Vec<(&'a Thread, Place)>, Error> {
+        let Some(threads) = self.read_threads(cx) else {
+            return Loadable::Loading;
+        };
+        match (threads.list(), self.worktrees(cx)) {
+            (Loadable::Failed(error), _) => Loadable::Failed(error.clone()),
+            (_, Loadable::Failed(error)) => Loadable::Failed(error.clone().into()),
+            (Loadable::Ready(threads), Loadable::Ready(worktrees)) => {
+                let placed = threads.iter().map(|it| (it, place(it, worktrees)));
+                Loadable::Ready(placed.collect())
+            }
+            _ => Loadable::Loading,
+        }
+    }
+
+    /// The threads of a project that are not archived, those outside of its worktrees too.
+    #[must_use]
+    pub fn threads_of<'a>(
+        &self,
+        project: &ProjectId,
+        cx: &'a App,
+    ) -> Vec<(&'a Thread, Place)> {
+        let Loadable::Ready(threads) = self.placed_threads(cx) else {
+            return Vec::new();
+        };
+        threads
+            .into_iter()
+            .filter(|(thread, place)| {
+                !thread.archived && place.project() == Some(project)
+            })
+            .collect()
+    }
+
+    /// The project a thread belongs to: by the folder, or else by the link.
+    #[must_use]
+    pub fn project_of<'a>(
+        &self,
+        thread: &Thread,
+        cx: &'a App,
+    ) -> Option<&'a Project> {
+        let place = place(thread, self.worktrees(cx).items());
+        self.find_project(place.project()?, cx)
+    }
+
+    /// The worktree whose main thread this is.
+    #[must_use]
+    pub fn worktree_of<'a>(
+        &self,
+        thread: &ThreadId,
+        cx: &'a App,
+    ) -> Option<&'a Worktree> {
+        self.worktrees(cx).items().iter().find(|worktree| {
+            self.main_thread_of(worktree, cx)
+                .is_some_and(|main| main.id == *thread)
+        })
+    }
+
+    /// The threads of a project that are not archived and are the main one of no worktree: moved to the
+    /// project, from removed worktrees, and older ones from the disk.
+    #[must_use]
+    pub fn other_threads_of<'a>(
+        &self,
+        project: &ProjectId,
+        cx: &'a App,
+    ) -> Vec<(&'a Thread, Place)> {
+        let mut threads = self.threads_of(project, cx);
+        threads.retain(|(thread, _)| self.worktree_of(&thread.id, cx).is_none());
+        threads
+    }
+
+    /// How many threads of a project wait for the user.
+    #[must_use]
+    pub fn waiting_in(&self, project: &ProjectId, cx: &App) -> usize {
+        self.threads_of(project, cx)
+            .iter()
+            .filter(|(thread, _)| thread.status == ThreadStatus::Waiting)
+            .count()
+    }
+
+    /// For the journal.
+    pub(crate) fn threads_snapshot(&self, cx: &App) -> serde_json::Value {
+        self.read_threads(cx).map(|it| {
+            serde_json::json!({
+                "profiles": it.profiles().summary(),
+                "profile": it.profile().map(|it| it.id.as_str()),
+                "list": it.list().summary(),
+                "unread": it.list().items().iter().filter(|it| it.unread).count(),
+                "open": it.detail().status(),
+            })
+        })
+        .into()
+    }
+
+    // The list
+
+    /// Is called with a new list. At the start it shows the thread that was shown at the end of the last run,
+    /// as it is on the disk. Later it leaves one that is gone.
     fn keep_thread_selected(&mut self, cx: &mut Context<Self>) {
-        if self.data.threads.ready().is_none() {
+        let is_loaded =
+            (self.read_threads(cx)).is_some_and(|it| it.list().ready().is_some());
+        if !is_loaded {
             return;
         }
         match self.data.selected_thread.clone() {
-            Some(id) if self.data.find_thread(&id).is_none() => self.forget_thread(),
+            Some(id) if self.find_thread(&id, cx).is_none() => {
+                self.forget_thread(cx);
+            }
             Some(_) => {}
             None => {
                 let last = self.data.last_thread.take().map(ThreadId::new);
-                let last = last.filter(|id| self.data.find_thread(id).is_some());
+                let last = last.filter(|id| self.find_thread(id, cx).is_some());
                 if let Some(id) = last {
                     self.select_thread(id, cx);
                 }
@@ -87,46 +258,11 @@ impl AppState {
         }
     }
 
-    /// Puts the thread into the list, in place of what was known of it.
-    pub(crate) fn put_thread(&mut self, thread: &Thread) {
-        let Loadable::Ready(threads) = &mut self.data.threads else {
-            return;
-        };
-        match threads.iter_mut().find(|it| it.id == thread.id) {
-            Some(listed) if listed == thread => return,
-            Some(listed) => *listed = thread.clone(),
-            None => threads.push(thread.clone()),
-        }
-        threads.sort_by_key(|it| Reverse(it.modified));
-    }
-
-    /// The backend says that a thread is another now, of any workspace.
-    pub(crate) fn on_thread_listed(
-        &mut self,
-        workspace: &WorkspaceId,
-        thread: &Thread,
-        was: ThreadStatus,
-        cx: &mut Context<Self>,
-    ) {
-        let shown = self.data.workspace.as_ref().map(|it| &it.id);
-        let profile = self.data.profile.as_ref().map(|it| &it.id);
-        let is_here = shown == Some(workspace) && profile == Some(&thread.profile);
-        if is_here {
-            self.put_thread(thread);
-        }
-        // One that the user has stopped is not done.
-        if was != thread.status && !self.given_up.contains(&thread.id) {
-            self.report_thread(workspace, thread, is_here, cx);
-        }
-        self.changed(cx);
-    }
-
     /// Tells the user about a thread that finished or needs them. The one in the panel is in sight.
     fn report_thread(
         &mut self,
         workspace: &WorkspaceId,
         thread: &Thread,
-        is_here: bool,
         cx: &mut Context<Self>,
     ) {
         let (level, title) = match thread.status {
@@ -146,8 +282,10 @@ impl AppState {
         if self.data.shown_thread() == Some(&thread.id) {
             return;
         }
+        let shown = self.data.workspace.as_ref().map(|it| &it.id);
         let mut workspaces = self.workspaces(cx).items().iter();
-        let other = workspaces.find(|it| !is_here && it.id == *workspace);
+        let other =
+            workspaces.find(|it| shown != Some(workspace) && it.id == *workspace);
         let message = match other {
             Some(workspace) => {
                 format!("{}, in {}", thread.title, workspace.name)
@@ -162,45 +300,37 @@ impl AppState {
         });
     }
 
-    /// The threads of the other workspaces, for the palette. They are read each time it opens.
+    /// The button "Retry" of an error. The place of threads depends on the worktrees too, so the error can be
+    /// of both.
+    pub fn retry_threads(&mut self, cx: &mut Context<Self>) {
+        if self.worktrees(cx).error().is_some() {
+            self.retry_worktrees(cx);
+        }
+        if let Some(threads) = &self.threads {
+            threads.update(cx, Threads::retry);
+        }
+    }
+
+    pub fn select_profile(&mut self, profile: Profile, cx: &mut Context<Self>) {
+        if let Some(threads) = &self.threads {
+            threads.update(cx, |it, cx| it.select(profile, cx));
+        }
+        // The open thread belonged to the previous profile.
+        self.forget_thread(cx);
+        self.changed(cx);
+    }
+
+    /// Reads the threads of the other workspaces, for the palette. It is done each time that it opens.
     pub fn load_threads_elsewhere(&mut self, cx: &mut Context<Self>) {
-        let Some(profile) = self.data.profile.as_ref().map(|it| it.id.clone())
-        else {
-            return;
-        };
         let shown = self.data.workspace.as_ref().map(|it| it.id.clone());
         let mut others = self.workspaces(cx).items().to_vec();
         others.retain(|it| Some(&it.id) != shown.as_ref());
-        if others.is_empty() || !self.offers(Feature::Threads) {
-            self.data.threads_elsewhere.clear();
-            return;
+        if let Some(threads) = &self.threads {
+            threads.update(cx, |it, cx| it.look_elsewhere(others, cx));
         }
-        let call = move |backend: &dyn Backend| {
-            let mut listing = Listing::default();
-            for workspace in others {
-                match backend.threads(&workspace.id, &profile) {
-                    Ok(threads) => {
-                        listing.problems.extend(threads.problems);
-                        listing.items.push((workspace, threads.items));
-                    }
-                    // The threads of the others are of use without them.
-                    Err(error) => listing.problems.push(error),
-                }
-            }
-            Ok(listing)
-        };
-        let done = |this: &mut Self,
-                    result: Result<Listing<(Workspace, Vec<Thread>)>>,
-                    cx: &mut Context<Self>| {
-            if let Ok(listing) = result {
-                this.report_partial("threads", &listing.problems, cx);
-                this.data.threads_elsewhere = listing.items;
-            }
-        };
-        let params = String::new();
-        let slot = Slot::ThreadsElsewhere;
-        self.load(slot, "threads_elsewhere", params, false, call, done, cx);
     }
+
+    // The thread in the panel
 
     /// Switches to the workspace and opens its thread.
     pub fn open_thread_in(
@@ -217,135 +347,100 @@ impl AppState {
         }
     }
 
-    /// The threads that lose something when their Claude ends now: the answer that is being written, a
-    /// command that runs. `None` asks about all workspaces.
-    #[must_use]
-    pub fn busy_threads(&self, workspace: Option<&WorkspaceId>) -> Vec<Thread> {
-        let busy = self.backend.busy_threads().into_iter();
-        busy.filter(|(of, _)| workspace.is_none_or(|it| it == of))
-            .map(|(_, thread)| thread)
-            .collect()
-    }
-
-    // The selected thread
-
-    /// Shows the thread in the panel, as it is. Its Claude does not start by that.
-    pub(crate) fn select_thread(
-        &mut self,
-        thread: ThreadId,
-        cx: &mut Context<Self>,
-    ) {
-        // The backend marks it as read too, this is only sooner.
-        if let Loadable::Ready(threads) = &mut self.data.threads
-            && let Some(listed) = threads.iter_mut().find(|it| it.id == thread)
-        {
-            listed.unread = false;
+    /// Shows a thread in the panel on the right. The page in the center stays as it is.
+    pub fn open_thread(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
+        self.note("open thread", &thread);
+        let listed = self.find_thread(&thread, cx);
+        let is_archived = listed.is_some_and(|it| it.archived);
+        if let Some(cwd) = listed.map(|it| it.cwd.clone()) {
+            self.follow(&cwd, cx);
         }
-        self.backend.watch_thread(Some(&thread));
-        self.data.last_thread = Some(thread.to_string());
-        self.data.selected_thread = Some(thread);
-        self.data.is_thread_open = true;
-        self.reload(Slot::Thread, cx);
-    }
-
-    /// Closes the panel of the thread and forgets what was in it.
-    pub(crate) fn forget_thread(&mut self) {
-        if self.data.selected_thread.take().is_some() {
-            self.data.last_thread = None;
-            self.backend.watch_thread(None);
+        self.select_thread(thread.clone(), cx);
+        // The first message need not wait then. An archived one is opened to be read.
+        if !is_archived {
+            self.start_thread(thread, cx);
         }
-        self.data.is_thread_open = false;
-        self.data.thread = Loadable::Loading;
-        self.loads.remove(&Slot::Thread);
-        self.chat_ticker = None;
+        self.changed(cx);
     }
 
-    /// Hides the panel. The thread stays selected, but nobody looks at it.
-    pub(crate) fn hide_thread(&mut self) {
+    /// A click on the tab of a thread: opens it, and closes the panel when it is already open.
+    pub fn toggle_thread(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
+        if self.data.shown_thread() == Some(&thread) {
+            self.close_thread_panel(cx);
+        } else {
+            self.open_thread(thread, cx);
+        }
+    }
+
+    /// The thread stays selected, next time the panel shows it again.
+    pub fn close_thread_panel(&mut self, cx: &mut Context<Self>) {
+        self.note("close thread panel", "");
         self.data.is_thread_open = false;
         self.data.last_thread = None;
-        self.backend.watch_thread(None);
-        // A conversation that is not seen need not be read. The list still watches its state.
-        self.chat_ticker = None;
+        self.look_at_thread(None, cx);
+        self.changed(cx);
     }
 
-    /// Starts Claude for the thread, so that the first message need not wait for it. When it fails, the
-    /// panel says why.
-    pub fn start_thread(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
-        // Also each letter of a message asks for it.
-        if self.starting.contains_key(&thread) {
-            return;
-        }
-        self.note("start thread", &thread);
-        let backend = self.backend.clone();
-        let started = thread.clone();
-        let task = cx.spawn(async move |this, cx| {
-            let start = cx.background_spawn(async move {
-                let params = started.to_string();
-                let call = |backend: &dyn Backend| backend.start_thread(&started);
-                // `observe` has written a failure down.
-                let result =
-                    observe(backend.as_ref(), "start_thread", &params, false, call);
-                (started, result.is_ok())
-            });
-            let (started, is_ok) = start.await;
-            tracing::debug!(thread = started.as_str(), is_ok, "the start has ended");
-            update(&this, cx, |this, _| {
-                this.starting.remove(&started);
-            });
-        });
-        self.starting.insert(thread, task);
-    }
-
-    // Drafts
-
-    /// Keeps the message that is being written, after a pause. The first letter starts Claude when it
-    /// does not run.
-    pub fn keep_draft(
-        &mut self,
-        thread: ThreadId,
-        text: String,
-        cx: &mut Context<Self>,
-    ) {
-        let detail = self.data.thread.ready().filter(|it| it.thread.id == thread);
-        let chat = detail.and_then(|it| it.chat.as_ref());
-        let is_off = chat.is_some_and(|it| it.claude == ClaudeState::Off);
-        if is_off && !text.trim().is_empty() {
-            self.start_thread(thread.clone(), cx);
-        }
-        let waiting = thread.clone();
-        let pause = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(DRAFT_DELAY).await;
-            update(&this, cx, |this, cx| this.save_draft(&waiting, cx).detach());
-        });
-        self.drafts.0.insert(thread, (text, pause));
-    }
-
-    /// The message was sent, so what was kept of it is no longer a draft.
-    pub(crate) fn drop_draft(&mut self, thread: &ThreadId) {
-        self.drafts.0.remove(thread);
-    }
-
-    fn save_draft(&mut self, thread: &ThreadId, cx: &mut Context<Self>) -> Task<()> {
-        let Some((text, _)) = self.drafts.0.remove(thread) else {
-            return Task::ready(());
-        };
-        let (backend, thread) = (self.backend.clone(), thread.clone());
-        cx.background_spawn(async move {
-            let params = thread.to_string();
-            let call = |backend: &dyn Backend| backend.set_draft(&thread, &text);
-            // `observe` writes a failure down. The text is still in the field.
-            if observe(backend.as_ref(), "set_draft", &params, true, call).is_ok() {
-                tracing::trace!(thread = thread.as_str(), "the draft is saved");
+    /// Hides the panel, or shows the last open thread in it.
+    pub fn toggle_thread_panel(&mut self, cx: &mut Context<Self>) {
+        match (self.data.is_thread_open, self.data.selected_thread.clone()) {
+            (true, _) => self.close_thread_panel(cx),
+            (false, Some(thread)) => self.open_thread(thread, cx),
+            (false, None) => {
+                self.note("toggle thread panel", "no thread was opened yet");
             }
-        })
+        }
+    }
+
+    /// Opens the main thread of a worktree. Makes it when there is none.
+    pub fn open_worktree(&mut self, worktree: WorktreeId, cx: &mut Context<Self>) {
+        if let Some(threads) = &self.threads {
+            threads.update(cx, |it, cx| it.open_worktree(worktree, cx));
+        }
+    }
+
+    /// Makes a thread in the main folder of the workspace and opens it in the panel. It cannot be made
+    /// elsewhere, even when the tools work over a worktree.
+    pub fn create_thread(&mut self, cx: &mut Context<Self>) {
+        if let Some(threads) = &self.threads {
+            threads.update(cx, Threads::add);
+        }
+    }
+
+    /// Shows the thread in the panel, as it is. Its Claude does not start by that.
+    fn select_thread(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
+        self.data.last_thread = Some(thread.to_string());
+        self.data.selected_thread = Some(thread.clone());
+        self.data.is_thread_open = true;
+        self.look_at_thread(Some(thread), cx);
+    }
+
+    /// Closes the panel of the thread and forgets which it was.
+    pub(crate) fn forget_thread(&mut self, cx: &mut Context<Self>) {
+        if self.data.selected_thread.take().is_some() {
+            self.data.last_thread = None;
+        }
+        self.data.is_thread_open = false;
+        self.look_at_thread(None, cx);
+    }
+
+    fn look_at_thread(&self, thread: Option<ThreadId>, cx: &mut Context<Self>) {
+        if let Some(threads) = &self.threads {
+            threads.update(cx, |it, cx| it.open(thread, cx));
+        }
+    }
+
+    fn start_thread(&self, thread: ThreadId, cx: &mut Context<Self>) {
+        if let Some(threads) = &self.threads {
+            threads.update(cx, |it, cx| it.start(thread, cx));
+        }
     }
 
     /// Saves at once all that waits for its pause, for the end of the application.
     pub fn save_waiting(&mut self, cx: &mut Context<Self>) -> Task<()> {
-        let waiting: Vec<_> = self.drafts.0.keys().cloned().collect();
-        let mut saves: Vec<_> =
-            waiting.iter().map(|it| self.save_draft(it, cx)).collect();
+        let threads = self.threads.as_ref();
+        let drafts = threads.map(|it| it.update(cx, |it, cx| it.save_drafts(cx)));
+        let mut saves: Vec<_> = drafts.into_iter().collect();
         // Where the shells are is not known any more after their end.
         self.keep_layout(cx);
         saves.push(self.save_layout(cx));

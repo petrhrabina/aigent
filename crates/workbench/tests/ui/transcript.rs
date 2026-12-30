@@ -4,14 +4,15 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
 
-use app_state::{TabKind, TranscriptChanged};
-use domain::{Item, ItemContent, ItemId, ThreadId, ThreadStatus};
+use app_state::TabKind;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, Bounds, Pixels, ScrollDelta, SharedString, TestAppContext,
     point, px,
 };
 use mock_backend::{edited_turn, every_item, long_conversation};
+use thread::{Event, ThreadId, ThreadStatus};
+use transcript::{Item, ItemContent, ItemId};
 
 use crate::{Test, open};
 
@@ -25,7 +26,7 @@ fn open_items(
     cx: &mut TestAppContext,
 ) -> (Test, ThreadId) {
     let test = open(name, 4, cx);
-    let thread = test.read(cx, |state| state.threads.items()[0].id.clone());
+    let thread = test.read_with(cx, |state, cx| state.all_threads(cx)[0].id.clone());
     test.act(cx, |state, cx| state.open_thread(thread.clone(), cx));
     test.give(&thread, items, cx);
     (test, thread)
@@ -83,6 +84,7 @@ fn a_stream_is_gathered_and_only_the_transcript_hears_of_it(
     test.give(&thread, with_answer(&base, "Word"), cx);
 
     let heard = std::rc::Rc::new(std::cell::Cell::new((0, 0)));
+    let threads = test.read(cx, |state| state.threads().unwrap().clone());
     let subscriptions = cx.update(|cx| {
         let (notified, changed) = (heard.clone(), heard.clone());
         [
@@ -90,9 +92,11 @@ fn a_stream_is_gathered_and_only_the_transcript_hears_of_it(
                 let (all, transcript) = notified.get();
                 notified.set((all + 1, transcript));
             }),
-            cx.subscribe(&test.state, move |_, _: &TranscriptChanged, _| {
-                let (all, transcript) = changed.get();
-                changed.set((all, transcript + 1));
+            cx.subscribe(&threads, move |_, event: &Event, _| {
+                if matches!(event, Event::Said) {
+                    let (all, transcript) = changed.get();
+                    changed.set((all, transcript + 1));
+                }
             }),
         ]
     });
@@ -118,8 +122,14 @@ fn a_stream_is_gathered_and_only_the_transcript_hears_of_it(
     drop(subscriptions);
 
     // All of it is there, and then there is nothing to draw.
-    test.read(cx, |state| {
-        let last = state.thread.ready().unwrap().items.last().unwrap().clone();
+    test.read_with(cx, |state, cx| {
+        let last = state
+            .conversation(cx)
+            .unwrap()
+            .items
+            .last()
+            .unwrap()
+            .clone();
         assert_eq!(last.content, ItemContent::Assistant(content.clone()));
     });
     test.expect_rest(cx);

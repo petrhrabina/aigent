@@ -27,6 +27,7 @@ project_view = { workspace = true }
 search       = { workspace = true }
 search_view  = { workspace = true }
 thiserror    = { workspace = true }
+thread       = { workspace = true }
 ui           = { workspace = true }
 workflow     = { workspace = true }
 

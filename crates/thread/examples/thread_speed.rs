@@ -1,7 +1,7 @@
 //! How long the threads take: a list of hundreds of conversations and a conversation of tens of
 //! megabytes, all made up. Claude Code does not start.
 //!
-//! `cargo run --profile fastdev -p backend --example threads`
+//! `cargo run --profile fastdev -p thread --example thread_speed`
 
 #![expect(
     clippy::unwrap_used,
@@ -10,14 +10,16 @@
 
 #[path = "../tests/support/conversations.rs"]
 mod conversations;
+#[path = "../tests/support/home.rs"]
+mod home;
 
 use std::time::{Duration, Instant};
 
-use backend::{ClaudeSettings, LocalBackend};
-use conversations::{Conversations, Said, uuid};
-use domain::{Backend, ProfileId, ThreadId};
+use conversations::{Said, Stored, uuid};
+use home::Home;
+use process::Environment;
 use serde_json::json;
-use store::Store;
+use thread::{ClaudeSettings, Conversations as _, ProfileId, ThreadId};
 use workspace::Store as _;
 
 const CONVERSATIONS: usize = 500;
@@ -49,7 +51,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cwd = root.join("app");
     fs::create_dir(&cwd)?;
     git2::Repository::init(&cwd)?;
-    let stored = Conversations::new(root.join("claude"));
+    let stored = Stored::new(root.join("claude"));
     let output = "a line of an output, it could be a longer one\n".repeat(20);
     let usual = turns(60, &output);
     for number in 0..CONVERSATIONS {
@@ -69,24 +71,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ThreadId::new(id)
     });
 
-    let backend = LocalBackend::new(Store::open(&root.join("aigent.db"))?);
-    let backend = backend.with_claude(ClaudeSettings {
+    let settings = ClaudeSettings {
         program: Some("/usr/bin/true".into()),
         env: vec![("CLAUDE_CONFIG_DIR".into(), stored.folder().into())],
         ..ClaudeSettings::default()
-    })?;
-    let workspace = backend.workspaces().add(&cwd)?.id;
+    };
+    let path = root.join("aigent.db");
+    let home = Home::open(&path, Environment::inherited(), settings, None);
+    let workspace = home.workspaces.add(&cwd)?.id;
     let profile = ProfileId::new("main");
     for what in ["The first list, with the start", "The second list"] {
-        let list = timed(what, || backend.threads(&workspace, &profile))?;
+        let list = timed(what, || home.talks.threads(&workspace, &profile))?;
         println!("  {} threads", list.items.len());
     }
     for id in &big {
         let size = fs::metadata(stored.file(&cwd, id.as_str()))?.len();
         println!("A conversation of {} MB", size / 1_000_000);
-        let detail = timed("  The first read", || backend.thread(id))?;
+        let detail = timed("  The first read", || home.talks.read(id))?;
         println!("  {} items", detail.items.len());
-        timed("  The second read", || backend.thread(id))?;
+        timed("  The second read", || home.talks.read(id))?;
     }
     Ok(())
 }

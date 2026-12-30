@@ -59,10 +59,10 @@ search_view     = { path = "crates/search_view" }
 settings        = { path = "crates/settings" }
 settings_view   = { path = "crates/settings_view" }
 sidebar         = { path = "crates/sidebar" }
-store           = { path = "crates/store" }
 taskfile        = { path = "crates/taskfile" }
 terminal        = { path = "crates/terminal" }
 terminal_view   = { path = "crates/terminal_view" }
+thread          = { path = "crates/thread" }
 thread_view     = { path = "crates/thread_view" }
 transcript      = { path = "crates/transcript" }
 ui              = { path = "crates/ui" }

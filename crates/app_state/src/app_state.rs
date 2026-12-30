@@ -7,7 +7,6 @@ mod actions;
 mod changes;
 mod code;
 mod code_data;
-mod conversation;
 mod data;
 mod edits;
 mod explorer;
@@ -38,7 +37,7 @@ use ::explorer::{Explorer, Files};
 use ::search::{Search, Searcher};
 use diagnostics::{Diagnostics, Failure, SHOWN};
 use document::KnownDiagnostics;
-use domain::{Backend, Feature, ThreadId};
+use domain::{Backend, Feature};
 use futures::StreamExt;
 use git::{Changes, Repositories};
 use gpui_kit::{
@@ -49,11 +48,11 @@ use project::Projects;
 use settings::Preferences;
 use taskfile::{Taskfile, Tasks};
 use terminal::{Shells, Terminals};
+use thread::{Conversations, ThreadId, Threads};
 use workspace::Workspaces;
 use worktree::Worktrees;
 
 pub use code_data::{CodeProblem, CodeProblems, FileProblems, Places, SymbolsOf};
-pub use conversation::TranscriptChanged;
 pub use data::{
     Answer, Data, EditorTab, FilePlace, Loadable, Location, OpenFile, Panel,
     PanelSizes, Question, Reveal, RunningProgram, SymbolSearch, TabKind, ThrowAway,
@@ -61,8 +60,7 @@ pub use data::{
 };
 pub use files::CloseWindow;
 pub use layout::Layout;
-pub use loading::{Slot, observe};
-pub use threads::MessageReturned;
+pub use loading::observe;
 pub use workflows::StartAsked;
 
 /// What the user is to see as a notification.
@@ -93,6 +91,7 @@ pub struct Parts {
     pub files: Option<Arc<dyn Files>>,
     pub pages: Option<Arc<dyn page::Source>>,
     pub workflows: Option<Arc<dyn workflow::Engine>>,
+    pub threads: Option<Arc<dyn Conversations>>,
     /// Without it the default ones hold.
     pub settings: Option<Arc<dyn settings::Files>>,
 }
@@ -110,18 +109,9 @@ pub struct AppState {
     explorer: Option<Entity<Explorer>>,
     pages: Option<Entity<Pages>>,
     workflows: Option<Entity<Workflows>>,
+    threads: Option<Entity<Threads>>,
     diffs: HashMap<EditorTab, changes::OpenDiff>,
     diagnostics: Diagnostics,
-    /// The loads that run. A new load of the same data takes the place of the old one, which ends
-    /// it.
-    loads: HashMap<Slot, Task<()>>,
-    /// Waiting for the next read of the open conversation.
-    chat_ticker: Option<Task<()>>,
-    /// The open conversation has changed since its last read began.
-    is_thread_stale: bool,
-    /// The threads whose Claude starts.
-    starting: HashMap<ThreadId, Task<()>>,
-    drafts: threads::Drafts,
     /// The partial failures of lists that the user has already seen.
     known_problems: HashSet<String>,
     known_diagnostics: KnownDiagnostics,
@@ -185,6 +175,7 @@ impl AppState {
             files,
             pages,
             workflows,
+            threads,
             settings,
         } = parts;
         // Before the first load, so that no change is missed.
@@ -229,6 +220,10 @@ impl AppState {
         if let Some(workflows) = &workflows {
             Self::follow_workflows(workflows, cx);
         }
+        let threads = threads.map(|it| cx.new(|cx| Threads::new(it, cx)));
+        if let Some(threads) = &threads {
+            Self::follow_threads(threads, cx);
+        }
 
         let mut state = Self {
             data: Data::restored(&layout),
@@ -243,13 +238,9 @@ impl AppState {
             explorer,
             pages,
             workflows,
+            threads,
             diffs: HashMap::new(),
             diagnostics,
-            loads: HashMap::new(),
-            chat_ticker: None,
-            is_thread_stale: false,
-            starting: HashMap::new(),
-            drafts: threads::Drafts::default(),
             known_problems: HashSet::new(),
             known_diagnostics: KnownDiagnostics::default(),
             from_servers: servers::FromServers::default(),
@@ -270,7 +261,6 @@ impl AppState {
         if state.terminals.is_none() {
             state.data.is_bottom_open = false;
         }
-        state.reload(Slot::Profiles, cx);
         state
     }
 
@@ -321,9 +311,6 @@ impl AppState {
     pub fn offers(&self, feature: Feature) -> bool {
         self.backend.offers(feature)
             && match feature {
-                Feature::Profiles => true,
-                Feature::Threads => self.data.workspace.is_some(),
-                // These need the folder of the workspace too.
                 Feature::Files | Feature::LanguageServers => {
                     self.data.workspace.as_ref().is_some_and(|it| !it.missing)
                 }
@@ -410,6 +397,7 @@ impl AppState {
         snapshot["settings"] = self.preferences.read(cx).snapshot();
         let tasks = self.tasks.as_ref();
         snapshot["tasks"] = tasks.map(|it| it.read(cx).tasks().summary()).into();
+        snapshot["threads"] = self.threads_snapshot(cx);
         snapshot["workflows"] = self.workflows_snapshot(cx);
         snapshot["pages"] = self.pages_snapshot(cx);
         snapshot["git"] = self.changes_snapshot(cx);

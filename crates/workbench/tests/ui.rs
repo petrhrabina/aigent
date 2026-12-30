@@ -11,7 +11,7 @@
 mod changes;
 #[path = "ui/claude.rs"]
 mod claude;
-#[path = "../../backend/tests/support/conversations.rs"]
+#[path = "../../thread/tests/support/conversations.rs"]
 mod conversations;
 #[path = "ui/pages.rs"]
 mod pages;
@@ -23,7 +23,7 @@ mod real;
 mod servers;
 #[path = "ui/settings.rs"]
 mod settings;
-#[path = "../../backend/tests/support/stand_in.rs"]
+#[path = "../../thread/tests/support/stand_in.rs"]
 mod stand_in;
 #[path = "ui/terminals.rs"]
 mod terminals;
@@ -39,7 +39,7 @@ use std::time::Duration;
 
 use app_state::{AppState, Layout, Panel, Parts, TabKind, View, WindowPlace};
 use diagnostics::{Capture, capture};
-use domain::{Backend, Mode, Place, ThreadId, ThreadStatus};
+use domain::Backend;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
@@ -49,6 +49,7 @@ use gpui_kit::{
 use mock_backend::MockBackend;
 use page::{Page, Scope};
 use search::{Contents, Names, Query, State};
+use thread::{Conversations, Mode, Place, ThreadId, ThreadStatus, Threads};
 use workbench::Workbench;
 use workbench::actions::{
     AddWorkspace, CloseTab, OpenCommands, OpenPalette, ShowSearch, ToggleBottom,
@@ -347,8 +348,8 @@ impl<B> Test<B> {
     }
 
     fn thread(&self, title: &str, cx: &TestAppContext) -> ThreadId {
-        self.read(cx, |state| {
-            let mut threads = state.threads.items().iter();
+        self.read_with(cx, |state, cx| {
+            let mut threads = state.all_threads(cx).iter();
             let thread = threads.find(|it| it.title.contains(title));
             thread.unwrap().id.clone()
         })
@@ -366,6 +367,16 @@ impl Test {
 
 fn tab_id(prefix: &str, thread: &ThreadId) -> gpui_kit::ElementId {
     gpui_kit::SharedString::from(format!("{prefix}-{thread}")).into()
+}
+
+/// Changes the threads as their view does.
+fn talk<R>(
+    state: &AppState,
+    cx: &mut Context<AppState>,
+    change: impl FnOnce(&mut Threads, &mut Context<Threads>) -> R,
+) -> R {
+    let threads = state.threads().expect("there is a Claude").clone();
+    threads.update(cx, change)
 }
 
 #[gpui_kit::test]
@@ -390,7 +401,7 @@ fn every_page_of_every_workspace_is_drawn(cx: &mut TestAppContext) {
             test.read_with(cx, |state, cx| {
                 (
                     state.projects(cx).items().to_vec(),
-                    state.threads.items().to_vec(),
+                    state.all_threads(cx).to_vec(),
                     state.runs(cx).unwrap().items().to_vec(),
                     state.workflows().unwrap().read(cx).list().items().to_vec(),
                 )
@@ -471,9 +482,13 @@ fn project_is_created_through_the_form(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn failed_threads_are_loaded_by_retry(cx: &mut TestAppContext) {
     let test = open("ui-retry", 2, cx);
-    assert!(test.read(cx, |state| state.threads.error().is_some()));
+    assert!(test.read_with(cx, |state, cx| {
+        state.thread_list(cx).unwrap().error().is_some()
+    }));
     test.click("retry-activity", cx);
-    assert!(test.read(cx, |state| state.threads.ready().is_some()));
+    assert!(test.read_with(cx, |state, cx| {
+        state.thread_list(cx).unwrap().ready().is_some()
+    }));
     test.capture
         .expect_errors(&["The threads cannot be loaded"]);
 }
@@ -516,7 +531,9 @@ fn thread_that_cannot_be_archived_says_so(cx: &mut TestAppContext) {
     });
     test.act(cx, |state, cx| state.open_thread(thread.clone(), cx));
     test.click("archive-thread", cx);
-    assert!(!test.read(cx, |state| state.find_thread(&thread).unwrap().archived));
+    assert!(!test.read_with(cx, |state, cx| {
+        state.find_thread(&thread, cx).unwrap().archived
+    }));
     test.capture.expect_errors(&["cannot be archived"]);
 }
 
@@ -525,10 +542,12 @@ fn plus_creates_a_thread_and_the_message_is_answered(cx: &mut TestAppContext) {
     let test = open("ui-chat", 0, cx);
     test.click("new-thread", cx);
     let status = |cx: &TestAppContext| {
-        test.read(cx, |state| state.thread.ready().unwrap().thread.status)
+        test.read_with(cx, |state, cx| {
+            state.conversation(cx).unwrap().thread.status
+        })
     };
     let texts = |cx: &TestAppContext| {
-        test.read(cx, |state| state.thread.ready().unwrap().items.len())
+        test.read_with(cx, |state, cx| state.conversation(cx).unwrap().items.len())
     };
     assert_eq!(texts(cx), 0);
 
@@ -542,8 +561,8 @@ fn plus_creates_a_thread_and_the_message_is_answered(cx: &mut TestAppContext) {
     test.write("And the invoices", cx);
     test.press("enter", cx);
     let queue = |cx: &TestAppContext| {
-        test.read(cx, |state| {
-            let detail = state.thread.ready().unwrap();
+        test.read_with(cx, |state, cx| {
+            let detail = state.conversation(cx).unwrap();
             detail.chat.as_ref().unwrap().queue.messages.len()
         })
     };
@@ -583,17 +602,21 @@ fn waiting_thread_goes_on_after_yes(cx: &mut TestAppContext) {
         test.read_with(cx, |state, cx| state.worktrees(cx).items()[0].id.clone());
     test.act(cx, |state, cx| state.open_worktree(worktree, cx));
     let chat = |cx: &TestAppContext| {
-        test.read(cx, |state| {
-            state.thread.ready().unwrap().chat.clone().unwrap()
+        test.read_with(cx, |state, cx| {
+            state.conversation(cx).unwrap().chat.clone().unwrap()
         })
     };
     assert_eq!(chat(cx).options.mode, Mode::Ask);
     assert_eq!(chat(cx).requests.len(), 1);
     test.click("allow", cx);
-    assert_eq!(chat(cx).requests, [] as [domain::Request; 0]);
+    assert_eq!(chat(cx).requests, [] as [thread::Request; 0]);
     test.pass(cx);
     assert_eq!(
-        test.read(cx, |state| state.thread.ready().unwrap().thread.status),
+        test.read_with(cx, |state, cx| state
+            .conversation(cx)
+            .unwrap()
+            .thread
+            .status),
         ThreadStatus::Idle
     );
     test.capture.expect_errors(&[]);
@@ -644,7 +667,7 @@ fn thread_tab_opens_the_panel_and_the_second_click_closes_it(
     // The sidebar no longer shows threads, each thread of the workspace that is not archived has a
     // tab.
     assert_eq!(test.count("new-project", cx), 1);
-    let tabs = test.read(cx, |state| state.thread_tabs().len());
+    let tabs = test.read_with(cx, |state, cx| state.thread_tabs(cx).len());
     assert!(tabs > 3);
     for thread in [&mdx, &waiting, &working] {
         assert_eq!(test.count(tab_id("thread-tab", thread), cx), 1);
@@ -677,7 +700,9 @@ fn thread_tab_opens_the_panel_and_the_second_click_closes_it(
     assert_eq!(test.count(tab_id("archive-tab", &waiting), cx), 0);
     assert_eq!(test.count(tab_id("archive-tab", &working), cx), 0);
     test.click(tab_id("archive-tab", &mdx), cx);
-    assert!(test.read(cx, |state| state.find_thread(&mdx).unwrap().archived));
+    assert!(test.read_with(cx, |state, cx| {
+        state.find_thread(&mdx, cx).unwrap().archived
+    }));
     assert_eq!(test.count(tab_id("thread-tab", &mdx), cx), 0);
     // The click on the button did not open the tab.
     assert!(!test.read(cx, |state| state.is_thread_open));
@@ -691,8 +716,8 @@ fn strip_of_thread_tabs_scrolls_to_the_opened_one(cx: &mut TestAppContext) {
     for _ in 0..16 {
         test.click("new-thread", cx);
     }
-    let (oldest, newest) = test.read(cx, |state| {
-        let tabs = state.thread_tabs();
+    let (oldest, newest) = test.read_with(cx, |state, cx| {
+        let tabs = state.thread_tabs(cx);
         assert_eq!(state.shown_thread(), Some(&tabs.last().unwrap().id));
         (tabs[0].id.clone(), tabs.last().unwrap().id.clone())
     });
@@ -810,8 +835,8 @@ fn palette_chooses_its_mode_by_the_first_character(cx: &mut TestAppContext) {
         assert_eq!(state.tab, Some(0));
     });
     // The archived ones are only here, after the open ones.
-    let archived = test.read(cx, |state| {
-        let mut threads = state.threads.items().iter();
+    let archived = test.read_with(cx, |state, cx| {
+        let mut threads = state.all_threads(cx).iter();
         threads.find(|it| it.archived).unwrap().clone()
     });
     test.run(OpenPalette, cx);
@@ -1134,7 +1159,7 @@ fn workspaces_are_managed_from_the_switcher_and_the_palette(
 fn a_dragged_border_is_kept_for_the_next_start(cx: &mut TestAppContext) {
     let test = open("ui-sizes", 4, cx);
     test.act(cx, app_state::AppState::toggle_bottom);
-    let thread = test.read(cx, |state| state.thread_tabs()[0].id.clone());
+    let thread = test.read_with(cx, |state, cx| state.thread_tabs(cx)[0].id.clone());
     test.act(cx, |state, cx| state.open_thread(thread, cx));
     let left = |cx: &mut TestAppContext| {
         cx.update_window(test.window, |_, window, _| {

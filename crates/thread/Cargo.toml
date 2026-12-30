@@ -1,0 +1,57 @@
+[package]
+name         = "thread"
+description  = "Threads: conversations with Claude Code, what is known of them and the Claude of those that are open"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "thread"
+path = "src/thread.rs"
+
+[dependencies]
+crossbeam-channel = { workspace = true }
+futures           = { workspace = true }
+parking_lot       = { workspace = true }
+rusqlite          = { workspace = true }
+schemars          = { workspace = true }
+serde             = { workspace = true, features = ["derive"] }
+serde_json        = { workspace = true }
+thiserror         = { workspace = true }
+tracing           = { workspace = true }
+uuid              = { workspace = true }
+
+claude_agent = { workspace = true }
+db           = { workspace = true }
+diagnostics  = { workspace = true }
+events       = { workspace = true }
+git          = { workspace = true }
+gpui-kit     = { workspace = true }
+keeper       = { workspace = true }
+loadable     = { workspace = true }
+page         = { workspace = true }
+process      = { workspace = true }
+project      = { workspace = true }
+proxy        = { workspace = true }
+settings     = { workspace = true }
+transcript   = { workspace = true }
+workspace    = { workspace = true }
+worktree     = { workspace = true }
+
+[dev-dependencies]
+fs       = { workspace = true }
+git2     = { workspace = true }
+jiff     = { workspace = true }
+page     = { workspace = true }
+paths    = { workspace = true }
+process  = { workspace = true, features = ["test-support"] }
+record   = { workspace = true }
+root     = { workspace = true }
+tempfile = { workspace = true }
+workflow = { workspace = true }
+
+[lints]
+workspace = true

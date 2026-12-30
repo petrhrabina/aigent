@@ -24,7 +24,7 @@ use app_state::{
     StartAsked, SymbolsOf, ThrowAway, update,
 };
 use diff_view::DiffView;
-use domain::{ThreadId, WorkspaceId};
+use domain::WorkspaceId;
 use file_view::FileView;
 use gpui_kit::component::{
     ActiveTheme, Placement, Theme, WindowExt,
@@ -50,6 +50,7 @@ use terminal_view::{
     CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, SplitTerminalDown,
     SplitTerminalRight, TerminalPanels,
 };
+use thread::ThreadId;
 use thread_view::ThreadView;
 use workflow_view::{WorkflowEditor, WorkflowView};
 
@@ -331,7 +332,7 @@ impl Workbench {
     /// a tab was added, or the bar would run away under the user's hand.
     fn reveal_thread_tab(&mut self, cx: &App) {
         let state = self.state.read(cx);
-        let tabs = state.thread_tabs();
+        let tabs = state.thread_tabs(cx);
         let shown = state.shown_thread().cloned();
         let now = (shown, tabs.len());
         if now == self.revealed {

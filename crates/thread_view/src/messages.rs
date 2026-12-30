@@ -7,7 +7,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use app_state::AppState;
-use domain::{Item, ItemId, ThreadDetail, ThreadStatus};
 use gpui_kit::component::{
     ActiveTheme, Icon, Sizable, h_flex,
     marker::{Marker, MarkerContent, MarkerLoadingStyle},
@@ -18,6 +17,8 @@ use gpui_kit::{
     ParentElement, Render, SharedString, StatefulInteractiveElement,
     StyleRefinement, Styled, TestSupportExt, Window, div, px,
 };
+use thread::{ThreadDetail, ThreadStatus};
+use transcript::{Item, ItemId};
 use ui::{forget_old_pictures, message};
 
 use crate::item::{ItemView, chevron};

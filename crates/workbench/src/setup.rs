@@ -172,8 +172,10 @@ impl Workbench {
         let root =
             on_state::<PreviousTab>(self, root, |it, cx| it.step_tab(false, cx), cx);
         let stop = |state: &mut AppState, cx: &mut Context<AppState>| {
-            if let Some(thread) = state.working_thread().cloned() {
-                state.stop_thread(thread, cx);
+            if let Some(thread) = state.working_thread(cx).cloned()
+                && let Some(threads) = state.threads()
+            {
+                threads.update(cx, |it, cx| it.stop(thread, cx));
             }
         };
         let root = on_state::<StopThread>(self, root, stop, cx);

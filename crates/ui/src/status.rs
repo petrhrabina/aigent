@@ -1,6 +1,5 @@
 //! The states of threads and runs, and the rows of lists on pages.
 
-use domain::ThreadStatus;
 use git::LineCounts;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, StyledExt, h_flex, spinner::Spinner,
@@ -11,6 +10,7 @@ use gpui_kit::{
     AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
     Stateful, Styled, assets, div,
 };
+use thread::ThreadStatus;
 use workflow::{Run, State};
 
 use crate::format::{dollars, seconds};

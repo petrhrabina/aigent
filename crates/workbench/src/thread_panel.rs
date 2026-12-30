@@ -24,8 +24,8 @@ impl Workbench {
         let id = state.selected_thread.as_ref();
         // A thread that has just been made need not be in the list yet, the loaded conversation has
         // its name too.
-        let listed = id.and_then(|id| state.find_thread(id));
-        let loaded = state.thread.ready().map(|detail| &detail.thread);
+        let listed = id.and_then(|id| state.find_thread(id, cx));
+        let loaded = state.conversation(cx).map(|detail| &detail.thread);
         let thread = listed.or(loaded.filter(|it| Some(&it.id) == id));
         let title =
             thread.map_or_else(|| "Thread".to_string(), |it| it.title.clone());

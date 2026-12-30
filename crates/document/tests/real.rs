@@ -33,12 +33,12 @@ use domain::{Backend, BackendEvent, DocumentCopy, DocumentText};
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::component::input::{self, Backspace, Editor, EditorState, Redo, Undo};
 // Not `gpui_kit::*`: the star would bring the macro `test` of GPUI in place of the usual one.
+use db::Database;
 use gpui_kit::{
     Action, AnyWindowHandle, AppContext as _, Context, Entity,
     EntityInputHandler as _, IntoElement, ParentElement as _, Render, Styled as _,
     TestAppContext, Window, WindowOptions, div, relative,
 };
-use store::Store;
 
 const FILE: &str = "a.rs";
 
@@ -90,7 +90,7 @@ impl Test {
         let folder = tempfile::tempdir().unwrap();
         paths::Directory::set_home(&folder.path().join("home")).unwrap();
         let store =
-            Store::open(&paths::Directory::database_path().unwrap()).unwrap();
+            Database::open(&paths::Directory::database_path().unwrap()).unwrap();
         let cwd = folder.path().join("app");
         fs::create_dir(&cwd).unwrap();
         // As the workspaces have it, and the servers say it.

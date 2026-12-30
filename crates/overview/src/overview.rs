@@ -5,8 +5,8 @@
 use std::cmp::Reverse;
 use std::time::SystemTime;
 
-use app_state::{AppState, Panel, Slot};
-use domain::{Feature, Project, ThreadStatus, Workspace};
+use app_state::{AppState, Panel};
+use domain::{Feature, Project, Workspace};
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, StyledExt,
     alert::Alert,
@@ -24,6 +24,7 @@ use gpui_kit::{
 };
 use loadable::Loadable;
 use project_view::worktree_row;
+use thread::ThreadStatus;
 use ui::{ago, failed, loading, message, section, thread_icon};
 use workflow::State;
 
@@ -54,11 +55,16 @@ impl Overview {
     fn cards(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let state = self.state.read(cx);
         let projects = count(state.projects(cx), |it: &Project| !it.archived);
-        let waiting = count(&state.threads, |thread| {
-            !thread.archived && thread.status == ThreadStatus::Waiting
+        let threads = state.thread_list(cx);
+        let waiting = threads.map_or_default(|it| {
+            count(it, |thread| {
+                !thread.archived && thread.status == ThreadStatus::Waiting
+            })
         });
-        let working = count(&state.threads, |thread| {
-            !thread.archived && thread.status == ThreadStatus::Working
+        let working = threads.map_or_default(|it| {
+            count(it, |thread| {
+                !thread.archived && thread.status == ThreadStatus::Working
+            })
         });
         let failed_runs = state.runs(cx).map_or_else(
             || NOT_KNOWN.to_string(),
@@ -78,7 +84,7 @@ impl Overview {
             .when(state.workspace.is_some(), |this| {
                 this.child(card("Projects", projects, "active", cx))
             })
-            .when(state.offers(Feature::Threads), |this| {
+            .when(state.offers_threads(), |this| {
                 this.child(card("Waiting for you", waiting, "threads", cx))
                     .child(card("Working", working, "threads", cx))
             })
@@ -210,11 +216,12 @@ impl Overview {
     fn activity(&self, cx: &Context<Self>) -> AnyElement {
         let state = self.state.read(cx);
         let (has_threads, has_runs) =
-            (state.offers(Feature::Threads), state.offers_workflows());
-        if let Some(error) = state.threads.error().filter(|_| has_threads) {
+            (state.offers_threads(), state.offers_workflows());
+        let list = state.thread_list(cx).filter(|_| has_threads);
+        if let Some(error) = list.and_then(Loadable::error) {
             let state = self.state.clone();
             return failed("retry-activity", error, move |_, _, cx| {
-                state.update(cx, |state, cx| state.retry(Slot::Threads, cx));
+                state.update(cx, AppState::retry_threads);
             });
         }
         let runs = state.runs(cx).filter(|_| has_runs);
@@ -224,13 +231,13 @@ impl Overview {
                 state.update(cx, AppState::retry_workflows);
             });
         }
-        let is_loading = (has_threads && state.threads.ready().is_none())
+        let is_loading = list.is_some_and(|it| it.ready().is_none())
             || runs.is_some_and(|it| it.ready().is_none());
         if is_loading {
             return loading(cx);
         }
 
-        let threads = state.threads.items().iter().filter(|it| !it.archived);
+        let threads = state.all_threads(cx).iter().filter(|it| !it.archived);
         let threads = threads.map(|thread| {
             let id = thread.id.clone();
             Activity {
@@ -355,7 +362,7 @@ impl Render for Overview {
             });
         };
         let has = |feature| state.offers(feature);
-        let has_activity = has(Feature::Threads) || state.offers_workflows();
+        let has_activity = state.offers_threads() || state.offers_workflows();
         let has_only_files = has(Feature::Files) && !has_activity;
         let loose = state.loose_worktrees(cx);
         page.child(

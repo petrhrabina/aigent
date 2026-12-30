@@ -14,7 +14,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use app_state::{AppState, Layout};
-use domain::{Item, ItemContent, ItemId, ThreadId, ThreadStatus};
 use gpui_kit::{
     AnyWindowHandle, AppContext, Bounds, Context, Entity, HeadlessAppContext,
     IntoElement, Pixels, PlatformInput, Point, Render, ScrollDelta, ScrollEvent,
@@ -22,6 +21,8 @@ use gpui_kit::{
     point, px, size,
 };
 use mock_backend::{MockBackend, long_answer, long_conversation};
+use thread::{ThreadId, ThreadStatus};
+use transcript::{Item, ItemContent, ItemId};
 use workbench::Workbench;
 
 /// The window with a counter of its draws.
@@ -156,7 +157,7 @@ fn open() -> Bench {
     let (window, state) = opened.borrow().clone().expect("the window is open");
     let thread = cx.update(|cx| {
         state.update(cx, |state, cx| {
-            let mut threads = state.threads.items().iter();
+            let mut threads = state.all_threads(cx).iter();
             let idle = threads.find(|it| it.status == ThreadStatus::Idle);
             let thread = idle.expect("the mock world has an idle thread").id.clone();
             state.open_thread(thread.clone(), cx);

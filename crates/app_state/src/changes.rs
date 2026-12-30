@@ -5,10 +5,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use diagnostics::Failure;
-use domain::{BackendError, FileEdit};
 use git::{Change, Changes, Diff, Event, Patch, Status};
 use gpui_kit::{App, AppContext, Context, Entity, Subscription};
 use language::Language;
+use transcript::FileEdit;
 
 use crate::data::{EditorTab, TabKind, ThrowAway};
 use crate::{AppState, NoticeLevel};
@@ -228,11 +228,19 @@ impl AppState {
         if let TabKind::Edit(number) = tab.kind {
             // An edit of Claude is in the conversation, git is not asked.
             let edit = self.data.edits.get(&number).cloned()?;
-            let (backend, tab) = (self.backend(), tab.clone());
+            let threads = self.read_threads(cx)?.conversations();
+            let tab = tab.clone();
             let of = format!("{} {}, an edit", tab.cwd.display(), tab.path);
             let diff = Diff::from(&of, move || {
-                let patch = backend.diff_of_edit(&tab.cwd, &tab.path, &edit);
-                patch.map_err(BackendError::into)
+                let patch = threads.patch(&tab.cwd, &tab.path, &edit);
+                patch.map_err(|error| match error {
+                    transcript::Error::NoTexts => {
+                        git::Error::refused(error.to_string())
+                    }
+                    transcript::Error::NotCompared(_) => {
+                        git::Error::failed(error.to_string(), error)
+                    }
+                })
             });
             return Some(cx.new(|_| diff));
         }

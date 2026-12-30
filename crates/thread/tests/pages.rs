@@ -6,6 +6,8 @@
     reason = "a test fails by a panic, in its helpers too"
 )]
 
+#[path = "support/home.rs"]
+mod home;
 #[path = "support/stand_in.rs"]
 mod stand_in;
 
@@ -15,18 +17,18 @@ use std::thread;
 use std::time::{Duration, Instant};
 use worktree::{New, Store as _, Worktree};
 
-use backend::LocalBackend;
-use domain::{
-    Backend, ItemContent, NewThread, ProfileId, ProjectId, ThreadId, ThreadStatus,
-    WorkspaceId,
+use ::thread::{
+    ClaudeSettings, Conversations as _, ProfileId, ThreadId, ThreadStatus,
 };
+use home::Home;
 use page::{Folders, LocalPages, News, Scope, Source as _};
-use project::Store as _;
+use process::Environment;
+use project::{ProjectId, Store as _};
 use record::{Owner, Record};
 use serde_json::{Value, json};
 use stand_in::StandIn;
-use store::Store;
-use workspace::Store as _;
+use transcript::ItemContent;
+use workspace::{Store as _, WorkspaceId};
 
 /// Far more than it takes on a busy computer.
 const LIMIT: Duration = Duration::from_secs(30);
@@ -59,7 +61,7 @@ struct World {
 }
 
 struct Test {
-    backend: LocalBackend,
+    home: Home,
     workspace: WorkspaceId,
     pages: Arc<LocalPages>,
     news: mpsc::Receiver<News>,
@@ -101,16 +103,14 @@ impl World {
         }
     }
 
-    fn open_by(&self, with: impl FnOnce(LocalBackend) -> LocalBackend) -> Test {
+    fn open(&self, settings: ClaudeSettings) -> Test {
         let path = paths::Directory::database_path().unwrap();
-        let store = Store::open(&path).unwrap();
-        let backend = LocalBackend::new(store);
-        let backend = with(backend).with_pages(Self::folders()).unwrap();
-        let known = backend.workspaces().list().unwrap().pop();
-        let workspace = known.unwrap_or_else(|| {
-            backend.workspaces().add(&self.root.join("app")).unwrap()
-        });
-        let pages = backend.pages().unwrap();
+        let folders = Some(Self::folders());
+        let home = Home::open(&path, Environment::inherited(), settings, folders);
+        let known = home.workspaces.list().unwrap().pop();
+        let workspace = known
+            .unwrap_or_else(|| home.workspaces.add(&self.root.join("app")).unwrap());
+        let pages = home.pages.clone().unwrap();
         let (sender, news) = mpsc::channel();
         let heard = pages.changed();
         thread::spawn(move || {
@@ -121,7 +121,7 @@ impl World {
             }
         });
         let test = Test {
-            backend,
+            home,
             workspace: workspace.id,
             pages,
             news,
@@ -161,12 +161,12 @@ impl Test {
             data,
             run: None,
         };
-        self.backend.records().write(vec![record]).unwrap();
+        self.home.records.write(vec![record]).unwrap();
     }
 
     fn project(&self, name: &str) -> ProjectId {
-        let main = self.backend.workspaces().find(&self.workspace).unwrap().cwd;
-        self.backend.projects().add(&main, name, "").unwrap().id
+        let main = self.home.workspaces.find(&self.workspace).unwrap().cwd;
+        self.home.projects.add(&main, name, "").unwrap().id
     }
 
     fn worktree(&self, project: ProjectId) -> Worktree {
@@ -176,7 +176,7 @@ impl Test {
             from: None,
             folder: None,
         };
-        self.backend.worktrees().add(&new).unwrap()
+        self.home.worktrees.add(&new).unwrap()
     }
 
     /// Asks again only after it was said that the list is another.
@@ -193,10 +193,10 @@ impl Test {
 impl Test {
     /// What Claude says to a message, which is a command of the stand-in.
     fn ask(&self, thread: &ThreadId, message: &str) -> String {
-        self.backend.send_message(thread, message).unwrap();
+        self.home.talks.send(thread, message).unwrap();
         let started = Instant::now();
         loop {
-            let detail = self.backend.thread(thread).unwrap();
+            let detail = self.home.talks.read(thread).unwrap();
             assert_ne!(detail.thread.status, ThreadStatus::Waiting, "it asks");
             if detail.thread.status == ThreadStatus::Idle {
                 let mut items = detail.items.iter().rev();
@@ -240,17 +240,12 @@ fn claude_reads_pages_by_tools_for_the_workspace_and_the_project_of_its_thread()
 
     let claude = StandIn::new(world.root.join("bin"));
     let settings = claude.settings(&world.root.join("claude"));
-    // The pages come after the threads, which find them all the same.
-    let test = world.open_by(|backend| backend.with_claude(settings).unwrap());
+    let test = world.open(settings);
     test.write_price(None, "Apple");
     test.wait_for_titles(&test.scope(), &["long", "Prices"]);
     let profile = ProfileId::new("main");
-    let new = NewThread {
-        workspace: test.workspace.clone(),
-        profile: profile.clone(),
-    };
-    let thread = test.backend.create_thread(&new).unwrap().id;
-    test.backend.watch_thread(Some(&thread));
+    let thread = test.home.talks.add(&test.workspace, &profile).unwrap().id;
+    test.home.talks.watch(Some(&thread));
 
     // Exactly these need no permission.
     assert_eq!(
@@ -298,7 +293,7 @@ fn claude_reads_pages_by_tools_for_the_workspace_and_the_project_of_its_thread()
     let scope = Scope::Project(project.clone());
     test.write_price(Some(&project), "Cake");
     test.wait_for_titles(&scope, &["Prices"]);
-    test.backend.assign_thread(&thread, Some(&project)).unwrap();
+    test.home.talks.move_to(&thread, Some(&project)).unwrap();
     let list = test.ask(&thread, "tool list_pages {}");
     assert!(
         list.ends_with("# Project Shop\n\n- `projects/prices.mdx` Prices"),
@@ -311,14 +306,15 @@ fn claude_reads_pages_by_tools_for_the_workspace_and_the_project_of_its_thread()
     // In a worktree the project is that of the worktree.
     let worktree = test.worktree(project).id;
     let inner = test
-        .backend
-        .worktree_thread(&test.workspace, &worktree, &profile)
+        .home
+        .talks
+        .of_worktree(&test.workspace, &worktree, &profile)
         .unwrap();
-    test.backend.watch_thread(Some(&inner.id));
+    test.home.talks.watch(Some(&inner.id));
     let list = test.ask(&inner.id, "tool list_pages {}");
     assert!(list.contains("# Project Shop"), "{list}");
-    let main = test.backend.workspaces().find(&test.workspace).unwrap().cwd;
-    let worktrees = test.backend.worktrees();
+    let main = test.home.workspaces.find(&test.workspace).unwrap().cwd;
+    let worktrees = &test.home.worktrees;
     worktrees.assign(&main, &worktree, None).unwrap();
     let list = test.ask(&inner.id, "tool list_pages {}");
     assert!(!list.contains("Project"), "{list}");

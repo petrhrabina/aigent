@@ -34,6 +34,7 @@ settings      = { workspace = true }
 settings_view = { workspace = true }
 sidebar       = { workspace = true }
 terminal_view = { workspace = true }
+thread        = { workspace = true }
 thread_view   = { workspace = true }
 ui            = { workspace = true }
 workflow      = { workspace = true }
@@ -48,6 +49,7 @@ serde_json = { workspace = true }
 tempfile   = { workspace = true }
 
 backend      = { workspace = true }
+db           = { workspace = true }
 diagnostics  = { workspace = true }
 explorer     = { workspace = true }
 fs           = { workspace = true }
@@ -57,9 +59,9 @@ paths        = { workspace = true, features = ["test-support"] }
 process      = { workspace = true }
 project      = { workspace = true }
 record       = { workspace = true }
-store        = { workspace = true }
 taskfile     = { workspace = true }
 terminal     = { workspace = true }
+transcript   = { workspace = true }
 workspace    = { workspace = true }
 
 [lints]

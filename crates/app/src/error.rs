@@ -16,5 +16,7 @@ pub(crate) enum Error {
     #[error(transparent)]
     Page(#[from] page::Error),
     #[error(transparent)]
+    Threads(#[from] thread::Error),
+    #[error(transparent)]
     Backend(#[from] domain::BackendError),
 }

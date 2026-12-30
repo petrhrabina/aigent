@@ -10,7 +10,7 @@ mod lines;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use app_state::{AppState, EditorTab, Slot, update};
+use app_state::{AppState, EditorTab, update};
 use git::Patch;
 use gpui_kit::component::diff::{
     Diff, DiffChangeIndicator, DiffFile, DiffHunkSeparator, DiffLinePosition,
@@ -399,7 +399,7 @@ impl Render for DiffView {
         if let Some(Loadable::Failed(error)) = self.state.read(cx).active_diff(cx) {
             let state = self.state.clone();
             return failed("retry-diff", error, move |_, _, cx| {
-                state.update(cx, |state, cx| state.retry(Slot::File, cx));
+                state.update(cx, AppState::retry_tab);
             });
         }
         let Some(shown) = self.shown.get(&tab) else {

@@ -8,11 +8,13 @@ mod output;
 mod queue;
 mod request;
 mod rows;
+mod state;
 
+use crate::state::change;
+use loadable::Loadable;
 use std::collections::HashMap;
 
-use app_state::{AppState, Loadable, MessageReturned, Slot, TranscriptChanged};
-use domain::{Place, Result, Thread, ThreadDetail, ThreadId, ThreadStatus, place};
+use app_state::AppState;
 use gpui_kit::component::{
     Icon, Sizable,
     button::{Button, ButtonVariants},
@@ -26,6 +28,9 @@ use gpui_kit::{
     Anchor, AnyElement, App, AppContext, AsyncWindowContext, Context, Empty, Entity,
     Focusable, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     Styled, Task, WeakEntity, Window, assets, div,
+};
+use thread::{
+    Event, Place, Thread, ThreadDetail, ThreadId, ThreadStatus, Threads, place,
 };
 use ui::{Field, failed, loading, message, open_form};
 
@@ -82,22 +87,25 @@ impl ThreadView {
             this.update_thread(window, cx);
         })
         .detach();
-        cx.subscribe_in(
-            &state,
-            window,
-            |this, _, returned: &MessageReturned, window, cx| {
-                let MessageReturned { thread, text } = returned;
-                this.put_back(thread.clone(), text.clone(), window, cx);
-            },
-        )
-        .detach();
-        // A streamed answer: only the transcript changes.
-        cx.subscribe(&state, |this, state, _: &TranscriptChanged, cx| {
-            if let Some(detail) = state.read(cx).thread.ready().cloned() {
-                this.transcript.update(cx, |it, cx| it.show(&detail, cx));
-            }
-        })
-        .detach();
+        if let Some(threads) = state.read(cx).threads().cloned() {
+            cx.subscribe_in(&threads, window, |this, threads, event, window, cx| {
+                match event {
+                    Event::Returned { thread, text } => {
+                        this.put_back(thread.clone(), text.clone(), window, cx);
+                    }
+                    // A streamed answer: only the transcript changes.
+                    Event::Said => {
+                        let detail = threads.read(cx).detail().ready().cloned();
+                        if let Some(detail) = detail {
+                            this.transcript
+                                .update(cx, |it, cx| it.show(&detail, cx));
+                        }
+                    }
+                    _ => {}
+                }
+            })
+            .detach();
+        }
 
         Self {
             transcript: cx.new(|cx| Transcript::new(state.clone(), cx)),
@@ -128,7 +136,7 @@ impl ThreadView {
         if !std::mem::replace(&mut self.is_shown, true) {
             self.wants_focus = true;
         }
-        let detail = state.thread.ready().filter(|it| it.thread.id == id);
+        let detail = state.conversation(cx).filter(|it| it.thread.id == id);
         let status = detail.map(|it| it.thread.status);
         let has_chat = detail.is_some_and(|it| it.chat.is_some());
         let detail = detail.cloned();
@@ -218,8 +226,7 @@ impl ThreadView {
             return;
         };
         let text = self.input.read(cx).value().to_string();
-        self.state
-            .update(cx, |state, cx| state.keep_draft(thread, text, cx));
+        change(&self.state, cx, |it, cx| it.keep_draft(thread, text, cx));
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -231,11 +238,12 @@ impl ThreadView {
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.transcript.update(cx, Transcript::scroll_to_end);
-        let sent = self.state.update(cx, |state, cx| {
-            state.send_message(thread.clone(), text.clone(), cx)
+        let sent = change(&self.state, cx, |it, cx| {
+            it.send(thread.clone(), text.clone(), cx)
         });
+        let Some(sent) = sent else { return };
         cx.spawn_in(window, async move |this, cx| {
-            // `AppState` has shown the error, the point here is that the message is not lost.
+            // The window has shown the error, the point here is that the message is not lost.
             if sent.await.is_err() {
                 give_back(&this, thread, text, cx);
             }
@@ -245,8 +253,7 @@ impl ThreadView {
 
     fn stop(&mut self, cx: &mut Context<Self>) {
         if let Some(thread) = self.thread.clone() {
-            self.state
-                .update(cx, |state, cx| state.stop_thread(thread, cx));
+            change(&self.state, cx, |it, cx| it.stop(thread, cx));
         }
     }
 
@@ -254,10 +261,10 @@ impl ThreadView {
     pub(crate) fn change_queue(
         &self,
         cx: &mut Context<Self>,
-        change: impl FnOnce(&mut AppState, ThreadId, &mut Context<AppState>),
+        how: impl FnOnce(&mut Threads, ThreadId, &mut Context<Threads>),
     ) {
         if let Some(thread) = self.thread.clone() {
-            self.state.update(cx, |state, cx| change(state, thread, cx));
+            change(&self.state, cx, |it, cx| how(it, thread, cx));
         }
     }
 
@@ -270,11 +277,12 @@ impl ThreadView {
         let Some(thread) = self.thread.clone() else {
             return;
         };
-        let taken: Task<Result<String>> = self.state.update(cx, |state, cx| {
-            state.take_queued(thread.clone(), message, cx)
+        let taken = change(&self.state, cx, |it, cx| {
+            it.take_queued(thread.clone(), message, cx)
         });
+        let Some(taken) = taken else { return };
         cx.spawn_in(window, async move |this, cx| {
-            // `AppState` has already shown the error, and the message stayed in the queue.
+            // The window has already shown the error, and the message stayed in the queue.
             if let Ok(text) = taken.await {
                 give_back(&this, thread, text, cx);
             }
@@ -314,15 +322,17 @@ impl ThreadView {
             });
         } else {
             self.drafts.insert(thread.clone(), text.clone().into());
-            self.state
-                .update(cx, |state, cx| state.keep_draft(thread, text, cx));
+            change(&self.state, cx, |it, cx| it.keep_draft(thread, text, cx));
         }
     }
 
     /// Where the thread runs and what can be done with it. Is drawn in the header of the panel.
     pub fn actions(&self, cx: &App) -> AnyElement {
         let state = self.state.read(cx);
-        let Some(thread) = self.thread.as_ref().and_then(|id| state.find_thread(id))
+        let Some(thread) = self
+            .thread
+            .as_ref()
+            .and_then(|id| state.find_thread(id, cx))
         else {
             return Empty.into_any_element();
         };
@@ -381,8 +391,8 @@ impl ThreadView {
                                         PopupMenuItem::new(name.clone())
                                             .checked(id == current)
                                             .on_click(move |_, _, cx| {
-                                                state.update(cx, |state, cx| {
-                                                    state.assign_thread(
+                                                change(&state, cx, |it, cx| {
+                                                    it.move_to(
                                                         thread.clone(),
                                                         id.clone(),
                                                         cx,
@@ -410,12 +420,8 @@ impl ThreadView {
                         }
                     })
                     .on_click(move |_, _, cx| {
-                        archive_state.update(cx, |state, cx| {
-                            state.set_thread_archived(
-                                archived.clone(),
-                                !is_archived,
-                                cx,
-                            );
+                        change(&archive_state, cx, |it, cx| {
+                            it.put_away(archived.clone(), !is_archived, cx);
                         });
                     }),
             )
@@ -446,9 +452,10 @@ impl ThreadView {
                     vec![field],
                     move |mut values, cx| {
                         let title = values.pop().unwrap_or_default();
-                        state.update(cx, |state, cx| {
-                            state.rename_thread(id.clone(), title, cx)
-                        })
+                        let renamed = change(&state, cx, |it, cx| {
+                            it.retitle(id.clone(), title, cx)
+                        });
+                        renamed.unwrap_or_else(|| Task::ready(Ok(())))
                     },
                     window,
                     cx,
@@ -479,12 +486,15 @@ impl Render for ThreadView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let state = self.state.read(cx);
-        let detail = match &state.thread {
+        let Some(threads) = state.threads() else {
+            return Empty.into_any_element();
+        };
+        let detail = match threads.read(cx).detail() {
             Loadable::Loading => return loading(cx),
             Loadable::Failed(error) => {
                 let state = self.state.clone();
                 return failed("retry-thread", error, move |_, _, cx| {
-                    state.update(cx, |state, cx| state.retry(Slot::Thread, cx));
+                    state.update(cx, AppState::retry_threads);
                 });
             }
             Loadable::Ready(detail) => detail,

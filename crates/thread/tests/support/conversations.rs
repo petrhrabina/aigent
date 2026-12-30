@@ -1,4 +1,4 @@
-//! Conversations of Claude Code in a folder of its own, made up. No test reads those of the person.
+//! Stored of Claude Code in a folder of its own, made up. No test reads those of the person.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 const BEGINNING: &str = "2026-01-02T03:04:05Z";
 
 /// The folder with the settings and the conversations of Claude Code, `CLAUDE_CONFIG_DIR`.
-pub struct Conversations {
+pub struct Stored {
     folder: PathBuf,
 }
 
@@ -25,7 +25,7 @@ pub enum Said<'a> {
     Wrote(&'a Path, &'a str, &'a str),
 }
 
-impl Conversations {
+impl Stored {
     pub fn new(folder: PathBuf) -> Self {
         fs::create_dir_all(&folder).unwrap();
         Self { folder }

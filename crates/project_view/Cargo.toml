@@ -20,6 +20,7 @@ domain    = { workspace = true }
 loadable  = { workspace = true }
 page      = { workspace = true }
 project   = { workspace = true }
+thread    = { workspace = true }
 ui        = { workspace = true }
 worktree  = { workspace = true }
 

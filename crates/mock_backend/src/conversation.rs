@@ -2,11 +2,11 @@
 
 use std::time::Duration;
 
-use domain::{
-    EditTexts, FileEdit, ItemContent, Mode, Outcome, ThreadStatus, ToolState,
-    ToolUse, TurnEnd,
-};
 use git::LineCounts;
+use thread::{Mode, ThreadStatus};
+use transcript::{
+    EditTexts, FileEdit, ItemContent, Outcome, ToolState, ToolUse, TurnEnd,
+};
 
 /// One step of an answer.
 #[derive(Clone)]

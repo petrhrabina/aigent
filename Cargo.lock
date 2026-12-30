@@ -412,10 +412,10 @@ dependencies = [
  "search",
  "serde_json",
  "settings",
- "store",
  "taskfile",
  "terminal",
  "thiserror 1.0.69",
+ "thread",
  "tracing",
  "ui",
  "workbench",
@@ -446,7 +446,9 @@ dependencies = [
  "settings",
  "taskfile",
  "terminal",
+ "thread",
  "tracing",
+ "transcript",
  "workflow",
  "workspace",
  "worktree",
@@ -818,40 +820,31 @@ name = "backend"
 version = "0.4.6"
 dependencies = [
  "app_types",
- "claude_agent",
- "crossbeam-channel",
+ "db",
  "diagnostics",
  "domain",
  "floem_rope",
  "fs",
  "futures",
  "git",
- "git2",
  "grammars",
  "jiff 1.1.1",
- "keeper",
  "language",
  "loadable",
  "lsp-types 0.95.1",
  "page",
- "parking_lot",
  "paths",
  "process",
  "project",
- "proxy",
  "record",
  "root",
  "rpc",
- "schemars",
  "serde",
  "serde_json",
  "settings",
- "store",
  "tempfile",
- "thiserror 1.0.69",
+ "thread",
  "tracing",
- "transcript",
- "uuid",
  "workflow",
  "workspace",
  "worktree",
@@ -2231,6 +2224,7 @@ version = "0.4.6"
 dependencies = [
  "anyhow",
  "backend",
+ "db",
  "diagnostics",
  "domain",
  "encoding",
@@ -2249,7 +2243,6 @@ dependencies = [
  "regex",
  "serde_json",
  "similar",
- "store",
  "tempfile",
  "tracing",
 ]
@@ -6488,6 +6481,8 @@ dependencies = [
  "similar",
  "taskfile",
  "terminal",
+ "thread",
+ "transcript",
  "workflow",
  "workspace",
  "worktree",
@@ -7364,6 +7359,7 @@ dependencies = [
  "gpui-kit",
  "loadable",
  "project_view",
+ "thread",
  "ui",
  "workflow",
 ]
@@ -8039,6 +8035,7 @@ dependencies = [
  "loadable",
  "page",
  "project",
+ "thread",
  "ui",
  "worktree",
 ]
@@ -9679,6 +9676,7 @@ dependencies = [
  "search",
  "search_view",
  "thiserror 1.0.69",
+ "thread",
  "ui",
  "workflow",
 ]
@@ -9889,19 +9887,6 @@ name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
-
-[[package]]
-name = "store"
-version = "0.4.6"
-dependencies = [
- "db",
- "domain",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "workspace",
-]
 
 [[package]]
 name = "str_indices"
@@ -10353,6 +10338,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "thread"
+version = "0.4.6"
+dependencies = [
+ "claude_agent",
+ "crossbeam-channel",
+ "db",
+ "diagnostics",
+ "events",
+ "fs",
+ "futures",
+ "git",
+ "git2",
+ "gpui-kit",
+ "jiff 1.1.1",
+ "keeper",
+ "loadable",
+ "page",
+ "parking_lot",
+ "paths",
+ "process",
+ "project",
+ "proxy",
+ "record",
+ "root",
+ "rusqlite",
+ "schemars",
+ "serde",
+ "serde_json",
+ "settings",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tracing",
+ "transcript",
+ "uuid",
+ "workflow",
+ "workspace",
+ "worktree",
+]
+
+[[package]]
 name = "thread_local"
 version = "1.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10366,10 +10391,12 @@ name = "thread_view"
 version = "0.4.6"
 dependencies = [
  "app_state",
- "domain",
  "git",
  "gpui-kit",
+ "loadable",
+ "thread",
  "tracing",
+ "transcript",
  "ui",
 ]
 
@@ -11060,7 +11087,6 @@ version = "0.4.6"
 dependencies = [
  "app_state",
  "diagnostics",
- "domain",
  "fs",
  "futures",
  "git",
@@ -11072,6 +11098,7 @@ dependencies = [
  "search",
  "serde_json",
  "settings",
+ "thread",
  "tracing",
  "workflow",
 ]
@@ -13030,6 +13057,7 @@ version = "0.4.6"
 dependencies = [
  "app_state",
  "backend",
+ "db",
  "diagnostics",
  "diff_view",
  "document",
@@ -13059,13 +13087,14 @@ dependencies = [
  "settings",
  "settings_view",
  "sidebar",
- "store",
  "taskfile",
  "tempfile",
  "terminal",
  "terminal_view",
+ "thread",
  "thread_view",
  "tracing",
+ "transcript",
  "ui",
  "workflow",
  "workflow_view",

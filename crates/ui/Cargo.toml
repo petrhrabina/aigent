@@ -19,7 +19,6 @@ tracing  = { workspace = true }
 
 app_state   = { workspace = true }
 diagnostics = { workspace = true }
-domain      = { workspace = true }
 git         = { workspace = true }
 language    = { workspace = true }
 loadable    = { workspace = true }
@@ -27,6 +26,7 @@ math        = { workspace = true }
 mermaid     = { workspace = true }
 search      = { workspace = true }
 settings    = { workspace = true }
+thread      = { workspace = true }
 workflow    = { workspace = true }
 
 [dev-dependencies]

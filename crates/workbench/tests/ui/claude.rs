@@ -5,20 +5,19 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 
+use ::transcript::{Item, ItemContent};
 use app_state::{Notice, NoticeLevel, TabKind};
-use backend::{ClaudeSettings, LocalBackend};
+use backend::LocalBackend;
 use diagnostics::capture_all_threads;
-use domain::{
-    Backend as _, Chat, ClaudeState, Decision, Item, ItemContent, Mode, RequestKind,
-    ThreadDetail,
-};
 use gpui_kit::Window;
 use process::Environment;
 use serde_json::json;
+use thread::ClaudeSettings;
+use thread::{Chat, ClaudeState, Decision, Mode, RequestKind, ThreadDetail};
 use workspace::Store as _;
 
 use super::*;
-use crate::conversations::{Conversations, Said, uuid};
+use crate::conversations::{Said, Stored, uuid};
 use crate::real::{Disk, commit_all, commit_changes, open_again, open_store};
 use crate::stand_in::StandIn;
 
@@ -27,7 +26,7 @@ pub(super) struct World {
     pub(super) disk: Disk,
     pub(super) cwd: PathBuf,
     claude: StandIn,
-    stored: Conversations,
+    stored: Stored,
 }
 
 impl World {
@@ -37,7 +36,7 @@ impl World {
         Self {
             cwd: folder("app").unwrap(),
             claude: StandIn::new(folder("bin").unwrap()),
-            stored: Conversations::new(folder("claude").unwrap()),
+            stored: Stored::new(folder("claude").unwrap()),
             disk,
         }
     }
@@ -83,7 +82,7 @@ impl World {
 
 impl Test<LocalBackend> {
     pub(super) fn detail(&self, cx: &TestAppContext) -> ThreadDetail {
-        self.read(cx, |state| state.thread.ready().unwrap().clone())
+        self.read_with(cx, |state, cx| state.conversation(cx).unwrap().clone())
     }
 
     fn chat(&self, cx: &TestAppContext) -> Chat {
@@ -100,8 +99,8 @@ impl Test<LocalBackend> {
     async fn ask_for(&self, requests: serde_json::Value, cx: &mut TestAppContext) {
         let count = requests.as_array().unwrap().len();
         self.send(&format!("ask {requests}"), cx);
-        self.wait_for(cx, |_, state| {
-            let chat = state.thread.ready().and_then(|it| it.chat.as_ref());
+        self.wait_until(cx, |state, cx| {
+            let chat = state.conversation(cx).and_then(|it| it.chat.as_ref());
             chat.is_some_and(|it| it.requests.len() == count)
         })
         .await;
@@ -116,9 +115,18 @@ impl Test<LocalBackend> {
 
     /// Says yes to the only request of a thread that may not be open.
     fn allow(&self, thread: &ThreadId) {
-        let chat = self.backend.thread(thread).unwrap().chat.unwrap();
+        let chat = self
+            .backend
+            .conversations()
+            .unwrap()
+            .read(thread)
+            .unwrap()
+            .chat
+            .unwrap();
         self.backend
-            .answer_request(thread, &chat.requests[0].id, &Decision::Allow)
+            .conversations()
+            .unwrap()
+            .answer(thread, &chat.requests[0].id, &Decision::Allow)
             .unwrap();
     }
 
@@ -142,8 +150,8 @@ impl Test<LocalBackend> {
 
     /// Waits until the open thread is in the state and drawn.
     async fn wait_for_status(&self, status: ThreadStatus, cx: &mut TestAppContext) {
-        self.wait_for(cx, |_, state| {
-            let detail = state.thread.ready();
+        self.wait_until(cx, |state, cx| {
+            let detail = state.conversation(cx);
             detail.is_some_and(|it| it.thread.status == status)
         })
         .await;
@@ -151,16 +159,17 @@ impl Test<LocalBackend> {
     }
 
     pub(super) async fn ask(&self, text: &str, cx: &mut TestAppContext) {
-        let turns = |state: &AppState| {
-            let items = state.thread.ready().map(|it| it.items.clone());
+        let turns = |state: &AppState, cx: &App| {
+            let items = state.conversation(cx).map(|it| it.items.clone());
             let items = items.unwrap_or_default().into_iter();
             let is_end =
                 |it: &Arc<Item>| matches!(it.content, ItemContent::TurnEnd(_));
             items.filter(is_end).count()
         };
-        let before = self.read(cx, turns);
+        let before = self.read_with(cx, turns);
         self.send(text, cx);
-        self.wait_for(cx, |_, state| turns(state) > before).await;
+        self.wait_until(cx, |state, cx| turns(state, cx) > before)
+            .await;
         self.draw(cx);
     }
 
@@ -223,7 +232,9 @@ async fn claude_answers_and_the_window_rests_with_its_session(
     let id = test.thread("echo hi there", cx);
     assert_eq!(test.count(tab_id("thread-tab", &id), cx), 1);
     // It has finished in sight.
-    assert!(test.read(cx, |state| !state.find_thread(&id).unwrap().unread));
+    assert!(
+        test.read_with(cx, |state, cx| !state.find_thread(&id, cx).unwrap().unread)
+    );
     test.expect_rest(cx);
     let detail = test.detail(cx);
     assert_eq!(detail.chat.unwrap().claude, ClaudeState::Ready);
@@ -269,8 +280,8 @@ async fn an_answer_is_seen_as_it_is_written_and_escape_stops_it(
     let test = world.open("claude-stop", cx);
     test.click("new-thread", cx);
     test.send("write one two three", cx);
-    test.wait_for(cx, |_, state| {
-        let detail = state.thread.ready();
+    test.wait_until(cx, |state, cx| {
+        let detail = state.conversation(cx);
         detail.is_some_and(|it| {
             answers(&it.items).concat().contains("three")
                 && it.thread.status == ThreadStatus::Working
@@ -292,8 +303,8 @@ async fn an_answer_is_seen_as_it_is_written_and_escape_stops_it(
     assert!(test.chat(cx).queue.held.is_some());
     test.expect_rest(cx);
     test.click(("send-queued", 0usize), cx);
-    test.wait_for(cx, |_, state| {
-        let detail = state.thread.ready().unwrap();
+    test.wait_until(cx, |state, cx| {
+        let detail = state.conversation(cx).unwrap();
         answers(&detail.items)
             .last()
             .is_some_and(|it| it == "later")
@@ -313,8 +324,8 @@ async fn a_message_comes_back_when_claude_falls_and_a_new_one_is_answered(
     test.send("crash", cx);
     let id = test.thread("echo hi", cx);
     // The text is in the field again, so it is a draft again.
-    test.wait_for(cx, |_, state| {
-        state.thread.ready().is_some_and(|it| {
+    test.wait_until(cx, |state, cx| {
+        state.conversation(cx).is_some_and(|it| {
             it.thread.status == ThreadStatus::Failed && it.draft == "crash"
         })
     })
@@ -327,7 +338,7 @@ async fn a_message_comes_back_when_claude_falls_and_a_new_one_is_answered(
     assert_eq!(test.answers(cx).last().unwrap(), "better");
     assert_eq!(world.starts(), starts + 1);
     assert_eq!(
-        test.read(cx, |state| state.find_thread(&id).unwrap().status),
+        test.read_with(cx, |state, cx| state.find_thread(&id, cx).unwrap().status),
         ThreadStatus::Idle
     );
     test.capture.expect_errors(&["thread failed"]);
@@ -376,8 +387,8 @@ async fn threads_and_a_draft_are_there_after_a_restart_without_claude(
     // The draft is in the field: a click in it, Enter, and Claude goes on with the conversation.
     test.click_label("Message", cx);
     test.press("enter", cx);
-    test.wait_for(cx, |_, state| {
-        let detail = state.thread.ready().unwrap();
+    test.wait_until(cx, |state, cx| {
+        let detail = state.conversation(cx).unwrap();
         answers(&detail.items) == ["It is found", "go on"]
     })
     .await;
@@ -416,7 +427,7 @@ async fn a_thread_works_on_while_another_is_open(cx: &mut TestAppContext) {
     test.wait_for_status(ThreadStatus::Waiting, cx).await;
     let id = test.read(cx, |state| state.shown_thread().cloned().unwrap());
     let status = |cx: &TestAppContext| {
-        test.read(cx, |state| state.find_thread(&id).unwrap().status)
+        test.read_with(cx, |state, cx| state.find_thread(&id, cx).unwrap().status)
     };
 
     let notices = test.notices(cx);
@@ -424,10 +435,13 @@ async fn a_thread_works_on_while_another_is_open(cx: &mut TestAppContext) {
     test.click(tab_id("thread-tab", &stored), cx);
     test.act(cx, app_state::AppState::close_thread_panel);
     assert_eq!(status(cx), ThreadStatus::Waiting);
-    assert_eq!(test.read(cx, |state| state.busy_threads(None).len()), 1);
+    assert_eq!(
+        test.read_with(cx, |state, cx| state.busy_threads(None, cx).len()),
+        1
+    );
     test.allow(&id);
-    test.wait_for(cx, |_, state| {
-        let thread = state.find_thread(&id).unwrap();
+    test.wait_until(cx, |state, cx| {
+        let thread = state.find_thread(&id, cx).unwrap();
         thread.status == ThreadStatus::Idle && thread.unread
     })
     .await;
@@ -435,13 +449,15 @@ async fn a_thread_works_on_while_another_is_open(cx: &mut TestAppContext) {
     assert_eq!(*notices.borrow(), [done("")]);
     // Opening it is reading it.
     test.click(tab_id("thread-tab", &id), cx);
-    assert!(test.read(cx, |state| !state.find_thread(&id).unwrap().unread));
+    assert!(
+        test.read_with(cx, |state, cx| !state.find_thread(&id, cx).unwrap().unread)
+    );
 
     // Another workspace leaves it at work too, and tells of its end.
     test.send(r#"use Bash {"command":"ls"}"#, cx);
     test.wait_for_status(ThreadStatus::Waiting, cx).await;
     test.act(cx, |state, cx| state.add_workspace(shop, cx));
-    assert!(test.read(cx, |state| state.find_thread(&id).is_none()));
+    assert!(test.read_with(cx, |state, cx| state.find_thread(&id, cx).is_none()));
     test.allow(&id);
     test.wait_for(cx, |_, _| notices.borrow().len() == 2).await;
     assert_eq!(notices.borrow()[1], done(", in app"));
@@ -458,7 +474,9 @@ async fn a_thread_works_on_while_another_is_open(cx: &mut TestAppContext) {
     assert_eq!(test.answers(cx), ["It is fixed"]);
     // The thread that ended meanwhile is not read yet.
     test.select_other_workspace(0, cx);
-    assert!(test.read(cx, |state| state.find_thread(&id).unwrap().unread));
+    assert!(
+        test.read_with(cx, |state, cx| state.find_thread(&id, cx).unwrap().unread)
+    );
     test.capture.expect_errors(&[]);
 }
 
@@ -481,7 +499,13 @@ async fn claude_that_cannot_start_says_so_and_the_message_stays(
     test.send("echo hi", cx);
     // It is back in the field, and so it is kept after the pause.
     test.wait_for(cx, |_, _| {
-        test.backend.thread(&newer).unwrap().draft == "echo hi"
+        test.backend
+            .conversations()
+            .unwrap()
+            .read(&newer)
+            .unwrap()
+            .draft
+            == "echo hi"
     })
     .await;
     assert_eq!(test.answers(cx), ["It is fixed"]);
@@ -510,7 +534,9 @@ fn claude_code_that_is_not_installed_is_said_by_the_tabs(cx: &mut TestAppContext
     let capture = capture_all_threads("claude-missing");
     let test = world.open_in(Environment::with(variables), capture, settings, cx);
     assert_eq!(test.count("retry-threads", cx), 1);
-    let told = test.read(cx, |state| state.threads.error().unwrap().to_string());
+    let told = test.read_with(cx, |state, cx| {
+        state.thread_list(cx).unwrap().error().unwrap().to_string()
+    });
     assert!(told.contains("https://claude.com"), "{told}");
     // It is a word to the user and no fault of the application.
     test.capture.expect_errors(&[]);
@@ -530,7 +556,14 @@ fn of_many_threads_only_the_last_used_have_a_tab(cx: &mut TestAppContext) {
     assert_eq!(test.count(tab(0), cx), 1);
     assert_eq!(test.count(tab(19), cx), 1);
     assert_eq!(test.count(tab(20), cx), 0);
-    assert_eq!(test.read(cx, |state| state.threads_without_tab()), 40);
+    assert_eq!(
+        test.read_with(cx, |state, cx| state
+            .threads()
+            .unwrap()
+            .read(cx)
+            .without_tab()),
+        40
+    );
 
     // The others are found by their name, and the open one has a tab.
     test.click("other-threads", cx);
@@ -538,7 +571,14 @@ fn of_many_threads_only_the_last_used_have_a_tab(cx: &mut TestAppContext) {
     test.press("enter", cx);
     assert_eq!(test.answers(cx), ["It is fixed"]);
     assert_eq!(test.count(tab(50), cx), 1);
-    assert_eq!(test.read(cx, |state| state.threads_without_tab()), 39);
+    assert_eq!(
+        test.read_with(cx, |state, cx| state
+            .threads()
+            .unwrap()
+            .read(cx)
+            .without_tab()),
+        39
+    );
     test.capture.expect_errors(&[]);
 }
 
@@ -591,8 +631,8 @@ async fn permissions_are_answered_by_the_keys_one_after_another(
     assert_eq!(decisions[2]["message"], "Use four");
     // The field of the reason is gone, the cursor is in the message again.
     test.send("echo hi", cx);
-    test.wait_for(cx, |_, state| {
-        let detail = state.thread.ready().unwrap();
+    test.wait_until(cx, |state, cx| {
+        let detail = state.conversation(cx).unwrap();
         answers(&detail.items).last().is_some_and(|it| it == "hi")
     })
     .await;
@@ -610,8 +650,8 @@ async fn a_reason_that_is_written_belongs_to_its_request(cx: &mut TestAppContext
     // Somebody else has answered the first one meanwhile.
     let thread = test.detail(cx).thread.id;
     test.allow(&thread);
-    test.wait_for(cx, |_, state| {
-        let chat = state.thread.ready().unwrap().chat.as_ref().unwrap();
+    test.wait_until(cx, |state, cx| {
+        let chat = state.conversation(cx).unwrap().chat.as_ref().unwrap();
         chat.requests.len() == 1
     })
     .await;
@@ -711,8 +751,8 @@ async fn a_plan_is_returned_with_a_note_and_then_approved(cx: &mut TestAppContex
     let decisions = test.decisions(cx).await;
     assert_eq!(decisions[0]["behavior"], "allow");
     // Claude has ended the mode and the window follows.
-    test.wait_for(cx, |_, state| {
-        let chat = state.thread.ready().unwrap().chat.as_ref().unwrap();
+    test.wait_until(cx, |state, cx| {
+        let chat = state.conversation(cx).unwrap().chat.as_ref().unwrap();
         chat.options.mode == Mode::Ask
     })
     .await;
@@ -741,8 +781,8 @@ async fn the_choices_come_from_claude_and_hold_after_a_restart(
     let test = world.open_with(capture, settings(), cx);
     test.click("new-thread", cx);
     // They are known once Claude has started.
-    test.wait_for(cx, |_, state| {
-        let chat = state.thread.ready().and_then(|it| it.chat.as_ref());
+    test.wait_until(cx, |state, cx| {
+        let chat = state.conversation(cx).and_then(|it| it.chat.as_ref());
         chat.is_some_and(|it| it.models.len() == 3)
     })
     .await;
@@ -819,8 +859,8 @@ async fn the_queue_is_edited_and_waits_after_a_restart(cx: &mut TestAppContext) 
     assert!(test.chat(cx).queue.held.is_some());
     assert_eq!(world.starts(), starts, "nothing is sent by itself");
     test.click(("send-queued", 0usize), cx);
-    test.wait_for(cx, |_, state| {
-        let detail = state.thread.ready().unwrap();
+    test.wait_until(cx, |state, cx| {
+        let detail = state.conversation(cx).unwrap();
         let last = answers(&detail.items).pop();
         last.is_some_and(|it| it == "three and four")
     })
@@ -940,7 +980,7 @@ async fn an_edit_is_asked_about_and_opened_as_a_diff_which_stays(
     let tell = |text: &str, cx: &mut TestAppContext| {
         test.act(cx, |state, cx| {
             let thread = state.selected_thread.clone().unwrap();
-            state.send_message(thread, text.to_string(), cx).detach();
+            talk(state, cx, |it, cx| it.send(thread, text.to_string(), cx)).detach();
         });
     };
     // What Claude does next and a commit change nothing in it.
@@ -995,10 +1035,11 @@ fn the_edits_of_a_stored_thread_are_there_after_a_restart(cx: &mut TestAppContex
         .with_claude(settings())
         .unwrap();
     let workspace = backend.workspaces().add(&world.cwd).unwrap();
-    let main = domain::ProfileId::new("main");
-    let threads = backend.threads(&workspace.id, &main).unwrap();
+    let main = thread::ProfileId::new("main");
+    let talks = backend.conversations().unwrap();
+    let threads = talks.threads(&workspace.id, &main).unwrap();
     assert_eq!(threads.items.len(), 1);
-    let detail = backend.thread(&ThreadId::new(uuid(1))).unwrap();
+    let detail = talks.read(&ThreadId::new(uuid(1))).unwrap();
     let ItemContent::TurnEnd(end) = &detail.items.last().unwrap().content else {
         panic!("{detail:?}");
     };

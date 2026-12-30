@@ -347,7 +347,7 @@ async fn a_broken_template_on_the_disk(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn links_lead_to_pages_files_and_the_web(cx: &mut TestAppContext) {
-    let start = MockBackend::start("pages-links", cx);
+    let start = <MockBackend as World>::start("pages-links", cx);
     let (test, scope) = (&start.test, &start.scope);
     (start.add_price)(&test.backend, scope, "Apple");
     let links = Page {
