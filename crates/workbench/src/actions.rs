@@ -5,8 +5,13 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::{Action, App, actions};
 use terminal_view::{
-    CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, SplitTerminalDown,
-    SplitTerminalRight,
+    ClearTerminal, CloseTerminal, DeleteToLineEnd, DeleteToLineStart,
+    DeleteWordLeft, DeleteWordRight, FindNext, FindPrevious, LineEnd, LineStart,
+    NewTerminal, NextPrompt, NextTerminal, PreviousPrompt, PreviousTerminal,
+    ResizeTerminalDown, ResizeTerminalLeft, ResizeTerminalRight, ResizeTerminalUp,
+    SearchSelection, SearchTerminal, SelectAll, SplitTerminalDown,
+    SplitTerminalLeft, SplitTerminalRight, SplitTerminalUp, WordLeft, WordRight,
+    ZoomTerminal,
 };
 use window::WindowState;
 
@@ -131,6 +136,113 @@ pub(crate) fn commands() -> Vec<Command> {
             Box::new(PreviousTerminal),
         ),
         ("Close Terminal", IconName::X, Box::new(CloseTerminal)),
+        (
+            "Split Terminal Left",
+            IconName::SquareSplitHorizontal,
+            Box::new(SplitTerminalLeft),
+        ),
+        (
+            "Split Terminal Up",
+            IconName::SquareSplitVertical,
+            Box::new(SplitTerminalUp),
+        ),
+        (
+            "Move Terminal Split Left",
+            IconName::ArrowLeft,
+            Box::new(ResizeTerminalLeft),
+        ),
+        (
+            "Move Terminal Split Right",
+            IconName::ArrowRight,
+            Box::new(ResizeTerminalRight),
+        ),
+        (
+            "Move Terminal Split Up",
+            IconName::ArrowUp,
+            Box::new(ResizeTerminalUp),
+        ),
+        (
+            "Move Terminal Split Down",
+            IconName::ArrowDown,
+            Box::new(ResizeTerminalDown),
+        ),
+        ("Zoom Terminal", IconName::Maximize, Box::new(ZoomTerminal)),
+        (
+            "Previous Command in Terminal",
+            IconName::ArrowUp,
+            Box::new(PreviousPrompt),
+        ),
+        (
+            "Next Command in Terminal",
+            IconName::ArrowDown,
+            Box::new(NextPrompt),
+        ),
+        (
+            "Search in Terminal",
+            IconName::Search,
+            Box::new(SearchTerminal),
+        ),
+        (
+            "Search for Selection in Terminal",
+            IconName::Search,
+            Box::new(SearchSelection),
+        ),
+        (
+            "Next Match in Terminal",
+            IconName::ArrowUp,
+            Box::new(FindNext),
+        ),
+        (
+            "Previous Match in Terminal",
+            IconName::ArrowDown,
+            Box::new(FindPrevious),
+        ),
+        ("Clear Terminal", IconName::X, Box::new(ClearTerminal)),
+        (
+            "Select All in Terminal",
+            IconName::SquareTerminal,
+            Box::new(SelectAll),
+        ),
+        (
+            "Word Left in Terminal",
+            IconName::ArrowLeft,
+            Box::new(WordLeft),
+        ),
+        (
+            "Word Right in Terminal",
+            IconName::ArrowRight,
+            Box::new(WordRight),
+        ),
+        (
+            "Line Start in Terminal",
+            IconName::ArrowLeft,
+            Box::new(LineStart),
+        ),
+        (
+            "Line End in Terminal",
+            IconName::ArrowRight,
+            Box::new(LineEnd),
+        ),
+        (
+            "Delete Word Left in Terminal",
+            IconName::Minus,
+            Box::new(DeleteWordLeft),
+        ),
+        (
+            "Delete Word Right in Terminal",
+            IconName::Minus,
+            Box::new(DeleteWordRight),
+        ),
+        (
+            "Delete to Line Start in Terminal",
+            IconName::Minus,
+            Box::new(DeleteToLineStart),
+        ),
+        (
+            "Delete to Line End in Terminal",
+            IconName::Minus,
+            Box::new(DeleteToLineEnd),
+        ),
         (
             "Show Overview",
             IconName::LayoutDashboard,
@@ -302,14 +414,7 @@ pub(crate) fn is_offered(
     if is(&CloseTab) {
         return state.tab.is_some();
     }
-    let of_terminal: [&dyn Action; 5] = [
-        &SplitTerminalRight,
-        &SplitTerminalDown,
-        &CloseTerminal,
-        &NextTerminal,
-        &PreviousTerminal,
-    ];
-    if of_terminal.iter().any(|it| is(*it)) {
+    if is_of_terminal(action) {
         return state.is_bottom_open && state.selected_terminal(cx).is_some();
     }
     if is(&Save) {
@@ -365,6 +470,41 @@ pub(crate) fn is_offered(
     let mut needed = needed.into_iter();
     let needed = needed.find(|(_, actions)| actions.iter().any(|it| is(*it)));
     needed.is_none_or(|(is_there, _)| is_there)
+}
+
+/// Whether it does something with the terminal the user is in.
+fn is_of_terminal(action: &dyn Action) -> bool {
+    let of_terminal: [&dyn Action; 28] = [
+        &ClearTerminal,
+        &CloseTerminal,
+        &DeleteToLineEnd,
+        &DeleteToLineStart,
+        &DeleteWordLeft,
+        &DeleteWordRight,
+        &FindNext,
+        &FindPrevious,
+        &LineEnd,
+        &LineStart,
+        &NextPrompt,
+        &NextTerminal,
+        &PreviousPrompt,
+        &PreviousTerminal,
+        &ResizeTerminalDown,
+        &ResizeTerminalLeft,
+        &ResizeTerminalRight,
+        &ResizeTerminalUp,
+        &SearchSelection,
+        &SearchTerminal,
+        &SelectAll,
+        &SplitTerminalDown,
+        &SplitTerminalLeft,
+        &SplitTerminalRight,
+        &SplitTerminalUp,
+        &WordLeft,
+        &WordRight,
+        &ZoomTerminal,
+    ];
+    of_terminal.iter().any(|it| action.partial_eq(*it))
 }
 
 /// Handles what is of the whole application and has to work without a window in sight too.

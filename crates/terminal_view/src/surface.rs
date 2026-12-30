@@ -1,38 +1,44 @@
-//! One terminal in the window: Ghostty calls it a surface. It shows the frames of its [`Emulator`] and
+//! One terminal in the window: Ghostty calls it a surface. It shows the frames of its [`Terminal`] and
 //! gives it the keys and the mouse.
 
+use std::collections::HashMap;
 use std::ops::Range;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures::StreamExt;
-use futures::channel::mpsc::unbounded;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::component::input::{self, Input, InputEvent, InputState};
 use gpui_kit::{
-    AnyElement, App, AppContext, Bounds, ClipboardItem, Context, CursorStyle,
-    DispatchPhase, ElementInputHandler, Entity, EntityInputHandler, EventEmitter,
-    ExternalPaths, FocusHandle, Focusable, Hitbox, HitboxBehavior, Hsla,
-    InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, KeyUpEvent,
+    AnyElement, App, AppContext, Bounds, ClipboardItem, Context, CursorHideMode,
+    CursorStyle, DispatchPhase, Div, ElementInputHandler, Entity,
+    EntityInputHandler, EventEmitter, ExternalPaths, FocusHandle, Focusable, Hitbox,
+    HitboxBehavior, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent,
     Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, NoAction, ParentElement, Pixels, Point, PromptLevel, Render,
-    ScrollDelta, ScrollEvent, SharedString, Styled, Subscription, Task,
-    TestSupportExt, UTF16Selection, Window, canvas, div, px, relative, size,
+    MouseUpEvent, ParentElement, Pixels, Point, Render, RenderImage, Role,
+    ScrollDelta, ScrollEvent, SharedString, Stateful, StatefulInteractiveElement,
+    Styled, Subscription, Task, TestSupportExt, UTF16Selection, Window, canvas, div,
+    px, relative, size,
 };
+use image::RgbaImage;
+use libghostty_vt::selection::Adjustment;
 use libghostty_vt::{key, mouse};
+use settings::Settings;
+use terminal::{
+    Command, Frame, Id, Image, KeyInput, MouseAction, MouseInput, Scroll, Size,
+    Terminal, TerminalEvent, Terminals,
+};
+use ui::confirm;
+use window::WindowState;
 
-use crate::config::Config;
-use crate::drawing::{self, CursorLook, Metrics};
-use crate::emulator::{Command, Emulator, Event, KeyInput, MouseAction, MouseInput};
-use crate::frame::Frame;
-use crate::gamut::hsla;
-use crate::keybinds::{Action, FontSize, SurfaceAction};
-use crate::keys;
-use crate::shell::{self, Size};
+use crate::actions::{
+    Copy, EndSearch, ExtendSelectionDown, ExtendSelectionLeft, ExtendSelectionRight,
+    ExtendSelectionUp, Paste, ScrollPageDown, ScrollPageUp, ScrollToBottom,
+    ScrollToTop,
+};
+use crate::drawing::{self, CursorLook, Metrics, Painter};
+use crate::{gamut, keys, look};
 
-/// Where the keys of a terminal hold.
+/// The context of the keys that hold only in a terminal.
 const CONTEXT: &str = "Terminal";
 
 /// How long the cursor is seen and how long it is not.
@@ -44,44 +50,53 @@ const SIZE_SHOWN: Duration = Duration::from_millis(750);
 /// How long the bar of the history is seen after the last move of it.
 const BAR_SHOWN: Duration = Duration::from_secs(1);
 
-/// The font is not made smaller or bigger than this.
-const FONT_SIZES: Range<f32> = 4.0..200.0;
+/// How many lines one step of a wheel is. A trackpad says how far it goes by itself.
+const WHEEL_STEP: f32 = 3.;
 
-/// The kit moves the focus by the tabulator, in a terminal it belongs to the program. Is called after the
-/// kit has bound its keys.
-pub(crate) fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("tab", NoAction, Some(CONTEXT)),
-        KeyBinding::new("shift-tab", NoAction, Some(CONTEXT)),
-    ]);
+/// What a command of the window does in one terminal.
+#[derive(Clone, Copy, Debug)]
+pub enum Act {
+    /// These bytes are for the program.
+    Write(&'static [u8]),
+    /// Moves the history by commands, up is negative.
+    GoToPrompt(isize),
+    Clear,
+    SelectAll,
+    /// Opens the field with the text to look for.
+    Search,
+    /// Takes the selected text for the one to look for.
+    SearchSelection,
+    /// Whether to the next one, which is the older one.
+    Find(bool),
 }
 
-/// What the window has to know of a terminal.
-pub(crate) enum SurfaceEvent {
-    /// A key whose action is not about this terminal alone.
-    Action(Action),
-    /// Its title or its bell, which the title says.
-    Titled,
-    /// The user has come to it.
-    Focused,
-    /// Its shell has ended, so there is nothing to show.
-    Closed,
+/// The bell that the tab of the terminal shows has come up or gone out.
+pub(crate) struct BellChanged;
+
+/// A picture as the display has it.
+struct Drawn {
+    /// Of which pixels it is made, or is being made.
+    image: Arc<Image>,
+    /// `None` until the first one is ready.
+    pixels: Option<Arc<RenderImage>>,
+    _making: Option<Task<()>>,
 }
 
 pub(crate) struct Surface {
-    config: Arc<Config>,
+    state: Entity<WindowState>,
+    terminals: Entity<Terminals>,
+    id: Id,
+    terminal: Entity<Terminal>,
+    settings: Arc<Settings>,
     focus: FocusHandle,
-    folder: PathBuf,
-    emulator: Option<Emulator>,
-    /// The number of the process of the shell, while it runs.
-    pid: Option<u32>,
-    frame: Option<Rc<Frame>>,
-    title: Option<String>,
+    /// Whether it is in the selected tab of its group.
+    is_shown: bool,
+    /// The last one that was to be seen.
+    frame: Option<Arc<Frame>>,
+    /// By the numbers that the program has given to them.
+    images: HashMap<u32, Drawn>,
     has_bell: bool,
-    /// Why it does not run.
-    failure: Option<String>,
 
-    font_size: f32,
     metrics: Option<Metrics>,
     size: Option<Size>,
     /// Where the first cell was drawn the last time.
@@ -103,14 +118,15 @@ pub(crate) struct Surface {
     /// The size and the bar of the history are seen while these wait.
     size_shown: Option<Task<()>>,
     bar_shown: Option<Task<()>>,
-    listening: Option<Task<()>>,
-    _watches: [Subscription; 2],
+    _watches: [Subscription; 5],
 }
 
 #[derive(Clone, Copy)]
 struct Held {
     /// The press has brought the user here from elsewhere.
     is_coming: bool,
+    /// Which one of those that follow each other it was.
+    clicks: usize,
 }
 
 struct SearchBar {
@@ -120,9 +136,10 @@ struct SearchBar {
 
 impl Surface {
     pub fn new(
-        config: Arc<Config>,
-        folder: PathBuf,
-        font_size: f32,
+        state: Entity<WindowState>,
+        terminals: Entity<Terminals>,
+        id: Id,
+        terminal: Entity<Terminal>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -134,18 +151,31 @@ impl Surface {
             cx.on_focus_out(&focus, window, |this, _, window, cx| {
                 this.focus_changed(false, window, cx);
             }),
+            cx.observe_window_activation(window, |this, window, cx| {
+                if this.focus.is_focused(window) {
+                    this.focus_changed(window.is_window_active(), window, cx);
+                }
+            }),
+            cx.subscribe_in(&terminal, window, |this, _, event, window, cx| {
+                this.hear(event, window, cx);
+            }),
+            cx.observe_in(&state, window, |this, _, window, cx| {
+                this.follow_settings(window, cx);
+            }),
         ];
+        let settings = state.read(cx).settings(cx).clone();
+        terminal.update(cx, |it, _| it.configure(look::options(&settings)));
         Self {
-            config,
+            state,
+            terminals,
+            id,
+            terminal,
+            settings,
             focus,
-            folder,
-            emulator: None,
-            pid: None,
+            is_shown: false,
             frame: None,
-            title: None,
+            images: HashMap::new(),
             has_bell: false,
-            failure: None,
-            font_size,
             metrics: None,
             size: None,
             origin: Point::default(),
@@ -159,152 +189,104 @@ impl Surface {
             blinking: None,
             size_shown: None,
             bar_shown: None,
-            listening: None,
             _watches: watches,
         }
     }
 
-    pub fn title(&self) -> SharedString {
-        let title = self.config.title.as_ref().or(self.title.as_ref());
-        let title = title.filter(|it| !it.is_empty()).cloned();
-        let title = title.unwrap_or_else(|| {
-            let folder = self.folder();
-            let name = folder.file_name().unwrap_or(folder.as_os_str());
-            name.to_string_lossy().into_owned()
-        });
-        if self.has_bell {
-            format!("🔔 {title}").into()
-        } else {
-            title.into()
+    pub(crate) fn has_bell(&self) -> bool {
+        self.has_bell
+    }
+
+    fn follow_settings(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let settings = self.state.read(cx).settings(cx);
+        if Arc::ptr_eq(settings, &self.settings) {
+            return;
         }
-    }
-
-    /// The folder that the shell is in, where a new terminal starts.
-    pub fn folder(&self) -> PathBuf {
-        let folder = self.pid.and_then(shell::folder_of);
-        folder.unwrap_or_else(|| self.folder.clone())
-    }
-
-    /// What would end with it.
-    pub fn running(&self) -> Option<String> {
-        self.pid.and_then(shell::running_in)
-    }
-
-    pub fn font_size(&self) -> f32 {
-        self.font_size
-    }
-
-    #[cfg(test)]
-    pub fn frame(&self) -> Option<Frame> {
-        self.frame.as_deref().cloned()
-    }
-
-    /// The size of the cells, once it was drawn.
-    pub fn cell(&self) -> Option<gpui_kit::Size<Pixels>> {
-        self.metrics.as_ref().map(|it| it.cell)
-    }
-
-    pub fn configure(&mut self, config: Arc<Config>, cx: &mut Context<Self>) {
-        // A size that the user has changed by a key stays.
-        if self.font_size.to_bits() == self.config.font_size.to_bits() {
-            self.font_size = config.font_size;
-        }
-        self.config = config.clone();
+        self.settings = settings.clone();
+        let options = look::options(&self.settings);
+        self.terminal.update(cx, |it, _| it.configure(options));
         self.metrics = None;
-        self.tell(Command::Configure(config));
+        self.hide_mouse(window, cx);
         cx.notify();
     }
 
-    pub(crate) fn change_font(&mut self, by: FontSize, cx: &mut Context<Self>) {
-        self.font_size = match by {
-            FontSize::By(points) => self.font_size + points,
-            FontSize::Reset => self.config.font_size,
-        }
-        .clamp(FONT_SIZES.start, FONT_SIZES.end);
-        self.metrics = None;
-        cx.notify();
+    fn tell(&self, command: Command, cx: &mut App) {
+        self.terminal.update(cx, |it, _| it.tell(command));
     }
 
-    fn tell(&self, command: Command) {
-        if let Some(emulator) = &self.emulator {
-            emulator.tell(command);
-        }
+    /// Does what a command of the window or a key wants.
+    pub fn act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
+        let command = match act {
+            Act::Write(bytes) => Command::Write(bytes.to_vec()),
+            Act::GoToPrompt(by) => Command::Scroll(Scroll::Prompts(by)),
+            Act::Clear => Command::ClearScreen,
+            Act::SelectAll => Command::SelectAll,
+            Act::Search => return self.open_search(window, cx),
+            Act::SearchSelection => Command::SearchSelection,
+            Act::Find(is_next) => Command::NavigateSearch(is_next),
+        };
+        self.tell(command, cx);
     }
 
     // What the terminal says
 
-    /// Starts the shell with the first size that is known.
-    fn start(&mut self, size: Size, window: &mut Window, cx: &mut Context<Self>) {
-        let (events, mut heard) = unbounded();
-        let started =
-            Emulator::start(self.config.clone(), self.folder.clone(), size, events);
-        match started {
-            Ok(emulator) => self.emulator = Some(emulator),
-            Err(error) => {
-                tracing::error!("a terminal does not start: {error}");
-                self.failure = Some(error.to_string());
-                return;
-            }
+    /// Its tab was selected, or another one of its group.
+    pub(crate) fn set_shown(
+        &mut self,
+        is_shown: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.is_shown = is_shown;
+        if is_shown {
+            self.show(window, cx);
+            // The frame is as old as the last time it was seen.
+            self.tell(Command::Drawn, cx);
         }
-        self.listening = Some(cx.spawn_in(window, async move |this, cx| {
-            while let Some(event) = heard.next().await {
-                let told = this.update_in(cx, |this, window, cx| {
-                    this.hear(event, window, cx);
-                });
-                if told.is_err() {
-                    break;
-                }
-            }
-        }));
     }
 
-    fn hear(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+    fn hear(
+        &mut self,
+        event: &TerminalEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match event {
-            Event::Started(pid) => self.pid = Some(pid),
-            Event::Frame(frame) => self.show(*frame, window, cx),
-            Event::Title(title) => {
-                self.title = Some(title);
-                cx.emit(SurfaceEvent::Titled);
-            }
-            Event::Bell => {
+            // The tab of a hidden one is drawn too, but no new output is seen by it.
+            TerminalEvent::ScreenChanged if !self.is_shown => {}
+            TerminalEvent::ScreenChanged => self.show(window, cx),
+            // The tab says it.
+            TerminalEvent::Ended => {}
+            TerminalEvent::BellRang => {
                 let is_here = self.focus.is_focused(window);
                 if !is_here || !window.is_window_active() {
                     self.has_bell = true;
-                    cx.emit(SurfaceEvent::Titled);
+                    cx.emit(BellChanged);
                 }
             }
-            Event::Copy(text) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            TerminalEvent::TextCopied(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             }
-            Event::UnsafePaste(text) => Self::ask_to_paste(text, window, cx),
-            Event::Open(address) => cx.open_url(&address),
-            Event::Searched(text) => {
+            TerminalEvent::PasteHeld(text) => self.ask_to_paste(text, window, cx),
+            TerminalEvent::LinkClicked(address) => cx.open_url(address),
+            TerminalEvent::SelectionSearched(text) => {
                 self.open_search(window, cx);
                 if let Some(bar) = &self.search {
-                    bar.input
-                        .update(cx, |it, cx| it.set_value(text, window, cx));
+                    bar.input.update(cx, |it, cx| {
+                        it.set_value(text.clone(), window, cx);
+                    });
                 }
-            }
-            Event::Ended(code) => {
-                self.pid = None;
-                tracing::debug!("the shell has ended with {code:?}");
-                cx.emit(SurfaceEvent::Closed);
-            }
-            Event::Failed(reason) => {
-                self.failure = Some(reason);
-                cx.notify();
             }
         }
     }
 
-    fn show(&mut self, frame: Frame, window: &mut Window, cx: &mut Context<Self>) {
-        let before = self.frame.replace(Rc::new(frame));
-        let Some(frame) = &self.frame else {
+    fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(frame) = self.terminal.read(cx).frame().cloned() else {
             return;
         };
-        let has_moved = before
-            .as_ref()
-            .is_some_and(|it| it.scrollbar.offset != frame.scrollbar.offset);
+        let before = self.frame.replace(frame.clone());
+        let has_moved =
+            before.is_some_and(|it| it.scrollbar.offset != frame.scrollbar.offset);
         let is_away =
             frame.scrollbar.offset + frame.scrollbar.len < frame.scrollbar.total;
         if has_moved && is_away {
@@ -313,16 +295,55 @@ impl Surface {
                 Self::later(&this, cx, |this| this.bar_shown = None);
             }));
         }
-        // The pictures that are gone would stay in the memory of the display.
-        for old in before.iter().flat_map(|it| &it.pictures) {
-            let is_kept =
-                frame.pictures.iter().any(|it| it.image.id == old.image.id);
-            if !is_kept && let Err(error) = window.drop_image(old.image.clone()) {
-                tracing::warn!("a picture is not forgotten: {error:#}");
-            }
-        }
+        self.make_pictures(&frame, window, cx);
         self.blink(window, cx);
         cx.notify();
+    }
+
+    /// Makes the pixels for the display of those pictures that are new, in the background as they can be
+    /// millions. An animated one shows its last pixels until the next ones are there.
+    fn make_pictures(
+        &mut self,
+        frame: &Frame,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Those that are gone would stay in the memory of the display.
+        let is_kept = |id: u32| frame.pictures.iter().any(|it| it.image.id == id);
+        for (_, gone) in self.images.extract_if(|id, _| !is_kept(*id)) {
+            forget(gone.pixels, window);
+        }
+        for image in frame.pictures.iter().map(|it| &it.image) {
+            let known = self.images.get(&image.id);
+            if known.is_some_and(|it| Arc::ptr_eq(&it.image, image)) {
+                continue;
+            }
+            let source = image.clone();
+            let making = cx.background_spawn(async move { pixels(&source) });
+            let id = image.id;
+            let making = cx.spawn_in(window, async move |this, cx| {
+                let made = making.await;
+                let taken = this.update_in(cx, |this, window, cx| {
+                    if let Some(drawn) = this.images.get_mut(&id) {
+                        let old = std::mem::replace(&mut drawn.pixels, made);
+                        forget(old, window);
+                        cx.notify();
+                    }
+                });
+                if taken.is_err() {
+                    tracing::debug!("a picture came to a closed terminal");
+                }
+            });
+            let old = self.images.remove(&id).and_then(|it| it.pixels);
+            self.images.insert(
+                id,
+                Drawn {
+                    image: image.clone(),
+                    pixels: old,
+                    _making: Some(making),
+                },
+            );
+        }
     }
 
     /// Changes something from a task, when the terminal is still there.
@@ -366,11 +387,12 @@ impl Surface {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.tell(Command::Focus(is_focused));
+        self.tell(Command::Focus(is_focused), cx);
+        self.hide_mouse(window, cx);
         if is_focused {
-            cx.emit(SurfaceEvent::Focused);
+            self.select(cx);
             if std::mem::take(&mut self.has_bell) {
-                cx.emit(SurfaceEvent::Titled);
+                cx.emit(BellChanged);
             }
         } else {
             self.composed = None;
@@ -379,15 +401,28 @@ impl Surface {
         cx.notify();
     }
 
-    /// The window has come to the front or has gone.
-    pub(crate) fn activation_changed(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.focus.is_focused(window) {
-            self.focus_changed(window.is_window_active(), window, cx);
-        }
+    fn select(&self, cx: &mut Context<Self>) {
+        self.terminals
+            .update(cx, |terminals, cx| terminals.select(self.id, cx));
+    }
+
+    /// Takes the focus. The state is told at once, the event of the focus comes only with the next frame.
+    pub(crate) fn come_to(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
+        self.select(cx);
+    }
+
+    /// Whether a letter hides the mouse is one switch for the whole application, so it is the setting of
+    /// terminals only while the user is in one.
+    fn hide_mouse(&self, window: &Window, cx: &mut App) {
+        let context = window.context_stack();
+        let is_terminal = context.iter().any(|it| it.contains(CONTEXT));
+        let is_hidden = self.settings.terminal.hide_mouse_while_typing;
+        cx.set_cursor_hide_mode(if is_terminal && !is_hidden {
+            CursorHideMode::Never
+        } else {
+            CursorHideMode::default()
+        });
     }
 
     // Keys
@@ -398,16 +433,13 @@ impl Surface {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let pressed = &event.keystroke;
-        self.pressed = None;
-        let action = self.config.keybinds.action_of(pressed).cloned();
-        if let Some(action) = action.filter(|_| self.composed.is_none())
-            && self.act(action, window, cx)
-        {
-            cx.stop_propagation();
+        // Those of the search come here too.
+        if !self.focus.is_focused(window) {
             return;
         }
-        // The rest with the command key is for macOS.
+        let pressed = &event.keystroke;
+        self.pressed = None;
+        // Those with the command key are for macOS.
         if pressed.modifiers.platform {
             return;
         }
@@ -424,118 +456,81 @@ impl Surface {
             self.pressed = Some(input);
             return;
         }
-        self.tell(Command::Key(input));
+        self.tell(Command::Key(input), cx);
         cx.stop_propagation();
     }
 
     fn on_key_up(
         &mut self,
         event: &KeyUpEvent,
-        _: &mut Window,
-        _: &mut Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) {
-        if event.keystroke.modifiers.platform {
+        if event.keystroke.modifiers.platform || !self.focus.is_focused(window) {
             return;
         }
         if let Some(input) = keys::input(&event.keystroke, key::Action::Release) {
-            self.tell(Command::Key(input));
+            self.tell(Command::Key(input), cx);
         }
     }
 
-    /// Does what a key is bound to. False when there is nothing to do, so the program gets the key.
-    fn act(
-        &mut self,
-        action: Action,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        match action {
-            Action::Ignore => true,
-            Action::Surface(action) => self.do_own(action, window, cx),
-            action => {
-                cx.emit(SurfaceEvent::Action(action));
-                true
-            }
+    fn paste(&mut self, cx: &mut Context<Self>) {
+        let text = cx.read_from_clipboard().and_then(|it| it.text());
+        if let Some(text) = text {
+            let is_allowed = false;
+            self.tell(Command::Paste { text, is_allowed }, cx);
         }
     }
 
-    fn do_own(
-        &mut self,
-        action: SurfaceAction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let has_selection = self.frame.as_ref().is_some_and(|it| it.has_selection);
-        let command = match action {
-            SurfaceAction::Text(bytes) => Command::Write(bytes),
-            SurfaceAction::Copy => Command::Copy,
-            SurfaceAction::Paste => {
-                let text = cx.read_from_clipboard().and_then(|it| it.text());
-                let Some(text) = text else {
-                    return true;
-                };
-                Command::Paste {
-                    text,
-                    is_allowed: false,
-                }
-            }
-            SurfaceAction::SelectAll => Command::SelectAll,
-            SurfaceAction::AdjustSelection(_) if !has_selection => return false,
-            SurfaceAction::AdjustSelection(by) => Command::AdjustSelection(by),
-            SurfaceAction::Scroll(scroll) => Command::Scroll(scroll),
-            SurfaceAction::ClearScreen => Command::ClearScreen,
-            SurfaceAction::Reset => Command::Reset,
-            SurfaceAction::StartSearch => {
-                self.open_search(window, cx);
-                return true;
-            }
-            SurfaceAction::SearchSelection => Command::SearchSelection,
-            SurfaceAction::EndSearch => {
-                return self.close_search(window, cx);
-            }
-            SurfaceAction::NavigateSearch(is_next) => {
-                Command::NavigateSearch(is_next)
-            }
-        };
-        self.tell(command);
-        true
-    }
-
-    fn ask_to_paste(text: String, window: &mut Window, cx: &mut Context<Self>) {
-        let answer = window.prompt(
-            PromptLevel::Warning,
+    fn ask_to_paste(&self, text: &str, window: &mut Window, cx: &mut App) {
+        let (terminal, text) = (self.terminal.clone(), text.to_string());
+        let description = format!(
+            "The program can take a line of it for a command and run it at once:\n\n{}",
+            shortened(&text)
+        );
+        confirm(
             "Paste this text?",
-            Some(
-                "It has more lines, so the shell can run a part of it at once. \n\n"
-                    .to_string()
-                    .as_str(),
-            )
-            .map(|it| format!("{it}{}", shortened(&text)))
-            .as_deref(),
-            &["Paste", "Cancel"],
+            description,
+            "Paste",
+            move |cx| {
+                let command = Command::Paste {
+                    text: text.clone(),
+                    is_allowed: true,
+                };
+                terminal.update(cx, |it, _| it.tell(command));
+            },
+            window,
             cx,
         );
-        cx.spawn(async move |this, cx| {
-            if answer.await == Ok(0) {
-                Self::later(&this, cx, |this| {
-                    this.tell(Command::Paste {
-                        text,
-                        is_allowed: true,
-                    });
-                });
-            }
-        })
-        .detach();
     }
 
     /// Files that were dropped are written by their paths, so that a shell reads each as one word.
-    fn on_drop(&mut self, files: &ExternalPaths) {
+    fn on_drop(&mut self, files: &ExternalPaths, cx: &mut Context<Self>) {
         let paths = files.paths().iter();
         let paths: Vec<_> = paths.map(|it| escaped(&it.to_string_lossy())).collect();
-        self.tell(Command::Paste {
+        let command = Command::Paste {
             text: paths.join(" "),
             is_allowed: true,
-        });
+        };
+        self.tell(command, cx);
+    }
+
+    /// A program with the whole screen has no history here, so it gets the key.
+    fn scroll(&mut self, scroll: Scroll, cx: &mut Context<Self>) {
+        if self.frame.as_ref().is_some_and(|it| it.is_whole_screen) {
+            cx.propagate();
+        } else {
+            self.tell(Command::Scroll(scroll), cx);
+        }
+    }
+
+    /// Without a selection the program gets the key.
+    fn extend(&mut self, by: Adjustment, cx: &mut Context<Self>) {
+        if self.frame.as_ref().is_some_and(|it| it.has_selection) {
+            self.tell(Command::AdjustSelection(by), cx);
+        } else {
+            cx.propagate();
+        }
     }
 
     // The search
@@ -550,10 +545,10 @@ impl Surface {
                 |this, input, event: &InputEvent, _, cx| match event {
                     InputEvent::Change => {
                         let needle = input.read(cx).value().to_string();
-                        this.tell(Command::Search(needle));
+                        this.tell(Command::Search(needle), cx);
                     }
                     InputEvent::PressEnter { shift, .. } => {
-                        this.tell(Command::NavigateSearch(!shift));
+                        this.tell(Command::NavigateSearch(!shift), cx);
                     }
                     _ => {}
                 },
@@ -569,35 +564,14 @@ impl Surface {
         cx.notify();
     }
 
-    fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// Without a search the program gets the key.
+    fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.search.take().is_none() {
-            return false;
+            return cx.propagate();
         }
-        self.tell(Command::Search(String::new()));
+        self.tell(Command::Search(String::new()), cx);
         self.focus.focus(window, cx);
         cx.notify();
-        true
-    }
-
-    /// The keys while the user writes what to look for.
-    fn on_search_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let action = self.config.keybinds.action_of(&event.keystroke).cloned();
-        let is_ours = match action {
-            Some(Action::Surface(
-                action @ (SurfaceAction::EndSearch
-                | SurfaceAction::StartSearch
-                | SurfaceAction::NavigateSearch(_)),
-            )) => self.do_own(action, window, cx),
-            _ => false,
-        };
-        if is_ours {
-            cx.stop_propagation();
-        }
     }
 
     // The mouse
@@ -615,6 +589,7 @@ impl Surface {
             x: at.x / pixel,
             y: at.y / pixel,
             modifiers: keys::mods(modifiers),
+            clicks: self.held.map_or(1, |it| it.clicks),
             is_coming: self.held.is_some_and(|it| it.is_coming),
         })
     }
@@ -624,10 +599,11 @@ impl Surface {
         action: MouseAction,
         position: Point<Pixels>,
         modifiers: Modifiers,
+        cx: &mut App,
     ) {
         self.mouse = Some((position, modifiers));
         if let Some(input) = self.mouse_input(action, position, modifiers) {
-            self.tell(Command::Mouse(input));
+            self.tell(Command::Mouse(input), cx);
         }
     }
 
@@ -639,28 +615,29 @@ impl Surface {
     ) {
         self.held = Some(Held {
             is_coming: !self.focus.is_focused(window),
+            clicks: event.click_count,
         });
-        self.focus.focus(window, cx);
+        self.come_to(window, cx);
         if let Some(button) = button(event.button) {
             let action = MouseAction::Press(button);
-            self.use_mouse(action, event.position, event.modifiers);
+            self.use_mouse(action, event.position, event.modifiers, cx);
         }
     }
 
-    fn on_release(&mut self, event: &MouseUpEvent) {
+    fn on_release(&mut self, event: &MouseUpEvent, cx: &mut App) {
         // It was pressed in another one.
         if self.held.is_none() {
             return;
         }
         if let Some(button) = button(event.button) {
             let action = MouseAction::Release(button);
-            self.use_mouse(action, event.position, event.modifiers);
+            self.use_mouse(action, event.position, event.modifiers, cx);
         }
         self.held = None;
     }
 
     /// The terminal is told of each move only when it can do something with it.
-    fn on_move(&mut self, event: &MouseMoveEvent) {
+    fn on_move(&mut self, event: &MouseMoveEvent, cx: &mut App) {
         let is_tracked = self.frame.as_ref().is_some_and(|it| it.is_mouse_tracked);
         let has_link = self
             .frame
@@ -671,30 +648,28 @@ impl Surface {
             || has_link
             || event.modifiers.platform;
         if is_used {
-            self.use_mouse(MouseAction::Move, event.position, event.modifiers);
+            self.use_mouse(MouseAction::Move, event.position, event.modifiers, cx);
         } else {
             self.mouse = Some((event.position, event.modifiers));
         }
     }
 
     /// A link is seen as soon as the command key is pressed over it.
-    fn on_modifiers(&mut self, event: &ModifiersChangedEvent) {
+    fn on_modifiers(&mut self, event: &ModifiersChangedEvent, cx: &mut App) {
         if let Some((position, before)) = self.mouse
             && before.platform != event.modifiers.platform
         {
-            self.use_mouse(MouseAction::Move, position, event.modifiers);
+            self.use_mouse(MouseAction::Move, position, event.modifiers, cx);
         }
     }
 
-    fn on_scroll(&mut self, event: &ScrollEvent) {
+    fn on_scroll(&mut self, event: &ScrollEvent, cx: &mut App) {
         let Some(metrics) = &self.metrics else {
             return;
         };
         self.scrolled += match event.delta {
-            ScrollDelta::Pixels(by) => {
-                by.y / metrics.cell.height * self.config.wheel_precise
-            }
-            ScrollDelta::Lines(by) => by.y * self.config.wheel_discrete,
+            ScrollDelta::Pixels(by) => by.y / metrics.cell.height,
+            ScrollDelta::Lines(by) => by.y * WHEEL_STEP,
         };
         let lines = self.scrolled.trunc();
         self.scrolled -= lines;
@@ -705,7 +680,7 @@ impl Surface {
         let lines = lines as i32;
         if lines != 0 {
             let action = MouseAction::Wheel(lines);
-            self.use_mouse(action, event.position, event.modifiers);
+            self.use_mouse(action, event.position, event.modifiers, cx);
         }
     }
 
@@ -719,19 +694,23 @@ impl Surface {
         cx: &mut Context<Self>,
     ) -> Metrics {
         let pixel = px(1. / window.scale_factor());
-        let metrics = match self.metrics.take().filter(|it| it.pixel == pixel) {
-            Some(metrics) => metrics,
-            None => Metrics::new(&self.config, self.font_size, window),
-        };
+        let known = self.metrics.take().filter(|it| it.pixel == pixel);
+        let metrics = known.unwrap_or_else(|| {
+            let line_height = self.settings.terminal_line_height();
+            Metrics::new(self.settings.terminal_font(), line_height, window)
+        });
         self.metrics = Some(metrics.clone());
         self.origin = bounds.origin;
         let size = metrics.fit(bounds.size);
         if self.size != Some(size) {
             let is_first = self.size.replace(size).is_none();
-            if is_first {
-                self.start(size, window, cx);
-            } else {
-                self.tell(Command::Resize(size));
+            let (terminals, id) = (self.terminals.clone(), self.id);
+            let shell = look::chosen_shell(&self.settings);
+            // The first one starts the program.
+            cx.defer(move |cx| {
+                terminals.update(cx, |it, cx| it.fit(id, size, shell, cx));
+            });
+            if !is_first {
                 cx.defer_in(window, |this, _, cx| this.say_size(cx));
             }
         }
@@ -770,8 +749,14 @@ impl Surface {
         if let Some(frame) = surface.frame.clone() {
             cursor = cursor_style(&frame);
             let shaped = drawing::shape(&frame, &metrics, window);
-            drawing::paint(&frame, &shaped, &metrics, bounds.origin, look, window);
-            surface.tell(Command::Drawn);
+            let painter = Painter {
+                metrics: &metrics,
+                origin: bounds.origin,
+                images: &|id| surface.images.get(&id)?.pixels.clone(),
+            };
+            drawing::paint(&frame, &shaped, &painter, look, window);
+            let terminal = surface.terminal.clone();
+            terminal.update(cx, |it, _| it.tell(Command::Drawn));
         }
         window.set_cursor_style(cursor, &hitbox);
         let input = ElementInputHandler::new(bounds, this.clone());
@@ -791,7 +776,7 @@ impl Surface {
         let surface = this.clone();
         window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
             if phase == DispatchPhase::Bubble {
-                surface.update(cx, |it, _| it.on_release(event));
+                surface.update(cx, |it, cx| it.on_release(event, cx));
             }
         });
         let (surface, over) = (this.clone(), hitbox.clone());
@@ -802,42 +787,36 @@ impl Surface {
                 None => over.is_hovered(window),
             };
             if phase == DispatchPhase::Bubble && is_ours {
-                surface.update(cx, |it, _| it.on_move(event));
+                surface.update(cx, |it, cx| it.on_move(event, cx));
             }
         });
         let (surface, over) = (this.clone(), hitbox.clone());
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
             if phase == DispatchPhase::Bubble && over.should_handle_scroll(window) {
-                surface.update(cx, |it, _| it.on_scroll(event));
+                surface.update(cx, |it, cx| it.on_scroll(event, cx));
                 cx.stop_propagation();
             }
         });
     }
 
-    fn foreground(&self) -> Hsla {
-        hsla(self.config.foreground)
-    }
-
-    fn background(&self) -> Hsla {
-        hsla(self.config.background)
-    }
-
     /// A small text over the terminal.
     fn note(&self, text: impl Into<SharedString>) -> gpui_kit::Div {
+        let foreground = look::foreground(&self.settings);
+        let background = look::background(&self.settings);
         div()
             .absolute()
             .px_2()
             .py_0p5()
             .text_size(px(12.))
-            .bg(self.background().blend(self.foreground().opacity(0.12)))
-            .text_color(self.foreground())
+            .bg(background.blend(foreground.opacity(0.12)))
+            .text_color(foreground)
             .child(text.into())
     }
 
     fn overlays(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut overlays = Vec::new();
         if let Some(size) = self.size.filter(|_| self.size_shown.is_some()) {
-            let text = format!("{} ⨯ {}", size.columns, size.rows);
+            let text = format!("{} ⨯ {}", size.columns, size.lines);
             let centered = div()
                 .absolute()
                 .size_full()
@@ -851,10 +830,6 @@ impl Surface {
         if let Some(link) = frame.and_then(|it| it.marks.link.as_ref()) {
             let address = shortened(&link.address);
             let note = self.note(address).left_0().bottom_0().rounded_tr_md();
-            overlays.push(note.into_any_element());
-        }
-        if let Some(reason) = &self.failure {
-            let note = self.note(reason.clone()).left_0().bottom_0();
             overlays.push(note.into_any_element());
         }
         if self.bar_shown.is_some()
@@ -872,7 +847,7 @@ impl Surface {
                 .top(relative(part(bar.offset)))
                 .h(relative(part(bar.len).max(0.02)))
                 .rounded_full()
-                .bg(self.foreground().opacity(0.4));
+                .bg(look::foreground(&self.settings).opacity(0.4));
             overlays.push(thumb.into_any_element());
         }
         if let Some(bar) = &self.search {
@@ -893,7 +868,7 @@ impl Surface {
             None => String::new(),
         };
         self.note("")
-            .id("search")
+            .id("terminal-search")
             .test_support()
             .occlude()
             .top_1()
@@ -902,17 +877,27 @@ impl Surface {
             .items_center()
             .gap_2()
             .rounded_md()
-            .capture_key_down(cx.listener(Self::on_search_key))
+            .on_action(cx.listener(|this, _: &input::Escape, window, cx| {
+                this.close_search(window, cx);
+            }))
             .child(
                 div()
                     .w(px(200.))
                     .child(Input::new(&bar.input).appearance(false)),
             )
-            .child(div().min_w(px(30.)).child(count))
+            .child(
+                div()
+                    .id("terminal-found")
+                    .role(Role::Label)
+                    .aria_label(count.clone())
+                    .test_support()
+                    .min_w(px(30.))
+                    .child(count),
+            )
     }
 }
 
-impl EventEmitter<SurfaceEvent> for Surface {}
+impl EventEmitter<BellChanged> for Surface {}
 
 impl Focusable for Surface {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -927,7 +912,7 @@ impl Render for Surface {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let (placed, painted) = (cx.entity(), cx.entity());
-        let screen = canvas(
+        let cells = canvas(
             move |bounds, window, cx| {
                 let metrics =
                     placed.update(cx, |it, cx| it.place(bounds, window, cx));
@@ -949,35 +934,34 @@ impl Render for Surface {
                 .top(caret.origin.y - self.origin.y)
                 .underline()
         });
-        let (x, y) = (self.config.padding_x, self.config.padding_y);
         // A program can choose the background, then it is also around the cells.
-        let background = self.frame.as_ref().map(|it| it.background);
-        let background = background.filter(|it| *it != self.background());
-        div()
-            .id("surface")
-            .test_support()
+        let background = self.frame.as_ref().map(|it| gamut::hsla(it.background));
+        let background =
+            background.unwrap_or_else(|| look::background(&self.settings));
+        let screen = div()
+            .id("terminal")
             .relative()
             .size_full()
-            .when_some(background, Styled::bg)
+            .bg(background)
             .key_context(CONTEXT)
-            .track_focus(&self.focus)
+            .track_focus(&self.focus);
+        let screen = Self::with_actions(screen, cx);
+        screen
+            .test_support()
             .on_key_down(cx.listener(Self::on_key_down))
             .on_key_up(cx.listener(Self::on_key_up))
-            .on_modifiers_changed(cx.listener(|this, event, _, _| {
-                this.on_modifiers(event);
+            .on_modifiers_changed(cx.listener(|this, event, _, cx| {
+                this.on_modifiers(event, cx);
             }))
-            .on_drop(cx.listener(|this, files: &ExternalPaths, _, _| {
-                this.on_drop(files);
+            .on_drop(cx.listener(|this, files: &ExternalPaths, _, cx| {
+                this.on_drop(files, cx);
             }))
-            .pl(px(x.0))
-            .pr(px(x.1))
-            .pt(px(y.0))
-            .pb(px(y.1))
+            .p(px(self.settings.terminal_padding()))
             .child(
                 div()
                     .relative()
                     .size_full()
-                    .child(screen.size_full())
+                    .child(cells.size_full())
                     .children(composed),
             )
             .children(self.overlays(cx))
@@ -985,6 +969,49 @@ impl Render for Surface {
 }
 
 impl Surface {
+    /// The actions that hold only with the focus in the terminal.
+    fn with_actions(screen: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
+        let screen = screen
+            .on_action(cx.listener(|this, _: &Copy, _, cx| {
+                this.tell(Command::Copy, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Paste, _, cx| this.paste(cx)))
+            // The menu of the application has one Copy and Paste for all, that of the text fields.
+            .on_action(cx.listener(|this, _: &input::Copy, _, cx| {
+                this.tell(Command::Copy, cx);
+            }))
+            .on_action(cx.listener(|this, _: &input::Paste, _, cx| this.paste(cx)))
+            .on_action(cx.listener(|this, _: &EndSearch, window, cx| {
+                this.close_search(window, cx);
+            }));
+        let screen = screen
+            .on_action(cx.listener(|this, _: &ScrollPageUp, _, cx| {
+                this.scroll(Scroll::Pages(-1), cx);
+            }))
+            .on_action(cx.listener(|this, _: &ScrollPageDown, _, cx| {
+                this.scroll(Scroll::Pages(1), cx);
+            }))
+            .on_action(cx.listener(|this, _: &ScrollToTop, _, cx| {
+                this.scroll(Scroll::Top, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ScrollToBottom, _, cx| {
+                this.scroll(Scroll::Bottom, cx);
+            }));
+        screen
+            .on_action(cx.listener(|this, _: &ExtendSelectionLeft, _, cx| {
+                this.extend(Adjustment::Left, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ExtendSelectionRight, _, cx| {
+                this.extend(Adjustment::Right, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ExtendSelectionUp, _, cx| {
+                this.extend(Adjustment::Up, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ExtendSelectionDown, _, cx| {
+                this.extend(Adjustment::Down, cx);
+            }))
+    }
+
     /// The cell of the cursor in the window.
     fn caret(&self) -> Bounds<Pixels> {
         let cursor = self.frame.as_ref().and_then(|it| it.cursor.as_ref());
@@ -1053,7 +1080,7 @@ impl EntityInputHandler for Surface {
             }),
             None => Command::Write(text.as_bytes().to_vec()),
         };
-        self.tell(command);
+        self.tell(command, cx);
         cx.notify();
     }
 
@@ -1087,6 +1114,30 @@ impl EntityInputHandler for Surface {
         _: &mut Context<Self>,
     ) -> Option<usize> {
         None
+    }
+}
+
+/// The pixels as GPUI has them: blue, green, red and alpha, in the colours of the display.
+fn pixels(image: &Image) -> Option<Arc<RenderImage>> {
+    let (pixels, _) = image.pixels.as_chunks::<4>();
+    let pixels = pixels.iter().flat_map(|&[red, green, blue, alpha]| {
+        let [red, green, blue] = gamut::pixel([red, green, blue]);
+        [blue, green, red, alpha]
+    });
+    let (width, height) = image.size;
+    let Some(made) = RgbaImage::from_raw(width, height, pixels.collect()) else {
+        tracing::warn!("a picture of a program cannot be drawn");
+        return None;
+    };
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(made)])))
+}
+
+/// Takes a picture out of the memory of the display.
+fn forget(pixels: Option<Arc<RenderImage>>, window: &mut Window) {
+    if let Some(pixels) = pixels
+        && let Err(error) = window.drop_image(pixels)
+    {
+        tracing::warn!("a picture is not forgotten: {error:#}");
     }
 }
 
@@ -1148,6 +1199,17 @@ mod tests {
     #[test]
     fn a_path_is_one_word_for_a_shell() {
         assert_eq!(escaped("/a b/ž (1).png"), r"/a\ b/ž\ \(1\).png");
+    }
+
+    #[test]
+    fn a_picture_has_the_colours_and_the_order_of_the_display() {
+        let image = Image {
+            id: 1,
+            size: (1, 1),
+            pixels: vec![255, 0, 0, 200],
+        };
+        let made = pixels(&image).unwrap();
+        assert_eq!(made.as_bytes(0), Some(&[35, 51, 234, 200][..]));
     }
 
     #[test]

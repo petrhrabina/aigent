@@ -4,9 +4,9 @@
 use std::os::unix::fs::PermissionsExt;
 
 use diagnostics::capture_all_threads;
-use gpui_kit::{ClipboardItem, Pixels, ScrollDelta, point};
+use gpui_kit::{ClipboardItem, CursorHideMode, Pixels, ScrollDelta, point};
 use process::Environment;
-use terminal::{FakeShell, Program, Programs};
+use terminal::{FakeShell, Frame, Program, Programs};
 use window::LocalParts;
 use workspace::Store as _;
 
@@ -22,7 +22,19 @@ impl<B> Test<B> {
             let state = self.state.read(cx);
             let id = state.selected_terminal(cx).expect("a terminal is open");
             let open = state.terminals().unwrap().read(cx).find(id).unwrap();
-            open.terminal.read(cx).screen().text()
+            open.terminal
+                .read(cx)
+                .frame()
+                .map_or_default(|it| it.text())
+        })
+    }
+
+    /// The last frame of the terminal the user was in last.
+    fn frame(&self, cx: &TestAppContext) -> Arc<Frame> {
+        self.look(cx, |state, cx| {
+            let id = state.selected_terminal(cx).expect("a terminal is open");
+            let open = state.terminals().unwrap().read(cx).find(id).unwrap();
+            open.terminal.read(cx).frame().unwrap().clone()
         })
     }
 
@@ -350,13 +362,13 @@ fn a_hidden_terminal_takes_its_output_and_draws_nothing(cx: &mut TestAppContext)
     test.press("cmd-t", cx);
     test.expect_rest(cx);
     let draws = |cx: &mut TestAppContext| {
-        cx.run_until_parked();
+        test.settle_terminals(cx);
         test.draws.get()
     };
     let before = draws(cx);
     for line in 0..50 {
         test.shell(0).print(&format!("hidden {line}\r\n"));
-        cx.run_until_parked();
+        test.settle_terminals(cx);
     }
     assert_eq!(draws(cx), before, "the tab is not selected");
     assert_eq!(test.shell(0).waiting(), 0, "all of it was taken");
@@ -396,13 +408,13 @@ fn a_text_is_selected_copied_and_pasted(cx: &mut TestAppContext) {
         cx.read_from_clipboard().and_then(|it| it.text())
     };
     assert_eq!(clicked(2, cx).as_deref(), Some("first"));
-    assert_eq!(clicked(3, cx).as_deref(), Some("first word\n"));
+    assert_eq!(clicked(3, cx).as_deref(), Some("first word"));
     // Nothing is selected by one click, and the copy leaves the clipboard alone.
-    assert_eq!(clicked(1, cx).as_deref(), Some("first word\n"));
+    assert_eq!(clicked(1, cx).as_deref(), Some("first word"));
 
     cx.update_window(test.window, |_, window, cx| {
         let place = window.find(SCREEN).bounds();
-        let from = point(place.left() + px(9.), place.top() + px(10.));
+        let from = point(place.left() + px(2.), place.top() + px(10.));
         let to = point(place.right() - px(9.), place.top() + px(28.));
         window.drag(from, to, cx);
     })
@@ -413,16 +425,28 @@ fn a_text_is_selected_copied_and_pasted(cx: &mut TestAppContext) {
     assert_eq!(copied.as_deref(), Some("first word\nsecond line"));
 
     drop(test.shell(0).take_written());
+    // A line of it would be run at once, so the user is asked. The escape does not come to the program.
     cx.write_to_clipboard(ClipboardItem::new_string("one\ntwo\x1b[201~".into()));
     test.press("cmd-v", cx);
-    assert_eq!(test.shell(0).take_written(), "one\rtwo\x1b[201~");
+    assert_eq!(test.count_label("Paste this text?", cx), 1);
+    assert_eq!(test.shell(0).take_written(), "");
+    test.press("enter", cx);
+    assert_eq!(test.shell(0).take_written(), "one\rtwo [201~");
+    // The keys are of the terminal again, also while the question fades.
+    test.press("x", cx);
+    assert_eq!(test.shell(0).take_written(), "x");
+    // A program that knows a pasted text gets it whole, unless it has the end of it inside.
     test.shell(0).print("\x1b[?2004h");
     test.draw(cx);
     test.press("cmd-v", cx);
+    test.press("enter", cx);
     assert_eq!(
         test.shell(0).take_written(),
-        "\x1b[200~one\ntwo[201~\x1b[201~"
+        "\x1b[200~one\ntwo [201~\x1b[201~"
     );
+    cx.write_to_clipboard(ClipboardItem::new_string("one\ntwo".into()));
+    test.press("cmd-v", cx);
+    assert_eq!(test.shell(0).take_written(), "\x1b[200~one\ntwo\x1b[201~");
     test.capture.expect_errors(&[]);
 }
 
@@ -445,11 +469,11 @@ fn the_wheel_moves_the_history_or_a_program_with_the_whole_screen(
     };
     assert!(test.screen(cx).ends_with("line 199"));
     wheel(5., cx);
-    assert!(test.screen(cx).ends_with("line 195"), "{}", test.screen(cx));
+    assert!(test.screen(cx).ends_with("line 185"), "{}", test.screen(cx));
     // New lines do not move what is read, a key goes back to the end.
     test.shell(0).print("line 200\r\n");
     test.draw(cx);
-    assert!(test.screen(cx).ends_with("line 195"));
+    assert!(test.screen(cx).ends_with("line 185"));
     test.press("shift-end", cx);
     assert!(test.screen(cx).ends_with("line 200"));
     test.press("shift-home", cx);
@@ -461,7 +485,206 @@ fn the_wheel_moves_the_history_or_a_program_with_the_whole_screen(
     test.shell(0).print("\x1b[?1049h");
     test.draw(cx);
     wheel(-3., cx);
-    assert_eq!(test.shell(0).take_written(), "\x1b[B\x1b[B\x1b[B");
+    assert_eq!(test.shell(0).take_written(), "\x1b[B".repeat(9));
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn control_and_an_arrow_split_to_that_side(cx: &mut TestAppContext) {
+    let test = open("terminal-sides", 4, cx);
+    test.run(ToggleBottom, cx);
+    test.press("a", cx);
+    test.press("ctrl-right", cx);
+    test.press("b", cx);
+    test.press("ctrl-up", cx);
+    test.press("c", cx);
+    test.press("ctrl-left", cx);
+    test.press("d", cx);
+    let written = (0..4).map(|at| test.shell(at).take_written());
+    assert_eq!(written.collect::<Vec<_>>(), ["a", "b", "c", "d"]);
+    // d and c above b, all of them to the right from a.
+    let places = test.places(cx);
+    let [a, d, b, c] = places[..] else {
+        panic!("{places:?}");
+    };
+    assert!(a[0] < d[0] && d[0] == b[0] && d[0] < c[0], "{places:?}");
+    assert!(d[1] == c[1] && d[1] < b[1], "{places:?}");
+    // The user is in d.
+    assert_eq!(test.last_terminal(cx).as_deref(), Some("4"));
+    test.press("ctrl-down", cx);
+    assert_eq!(test.count(SCREEN, cx), 5);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn the_line_between_splits_moves_by_a_key(cx: &mut TestAppContext) {
+    let test = open("terminal-resize", 4, cx);
+    test.run(ToggleBottom, cx);
+    test.press("cmd-d", cx);
+    test.expect_rest(cx);
+    let middle = |cx: &mut TestAppContext| test.places(cx)[1][0];
+    let before = middle(cx);
+    test.press("ctrl-shift-left", cx);
+    test.press("ctrl-shift-left", cx);
+    assert_eq!(middle(cx), before - px(20.));
+    test.press("ctrl-shift-right", cx);
+    assert_eq!(middle(cx), before - px(10.));
+    // No line lies across this side.
+    test.press("ctrl-shift-up", cx);
+    assert_eq!(middle(cx), before - px(10.));
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_zoomed_split_is_alone_until_another_one_is_chosen(cx: &mut TestAppContext) {
+    let test = open("terminal-zoom", 4, cx);
+    test.run(ToggleBottom, cx);
+    test.press("cmd-d", cx);
+    test.press("cmd-shift-enter", cx);
+    assert_eq!(test.count(SCREEN, cx), 1);
+    drop(test.shell(1).take_written());
+    test.press("x", cx);
+    assert_eq!(test.shell(1).take_written(), "x");
+    test.press("cmd-shift-]", cx);
+    assert_eq!(test.count(SCREEN, cx), 2);
+    test.press("cmd-shift-enter", cx);
+    assert_eq!(test.count(SCREEN, cx), 1);
+    test.press("cmd-shift-enter", cx);
+    assert_eq!(test.count(SCREEN, cx), 2);
+    // It goes away with the one that is closed.
+    test.press("cmd-shift-enter", cx);
+    test.press("cmd-w", cx);
+    assert_eq!(test.count(SCREEN, cx), 1);
+    test.press("ctrl-right", cx);
+    assert_eq!(test.count(SCREEN, cx), 2);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_text_is_found_and_the_history_goes_to_it(cx: &mut TestAppContext) {
+    let test = open("terminal-search", 4, cx);
+    test.run(ToggleBottom, cx);
+    test.shell(0).print("needle\r\n");
+    for line in 0..200 {
+        test.shell(0).print(&format!("line {line}\r\n"));
+    }
+    test.shell(0).print("needle\r\n");
+    test.draw(cx);
+    let found = |cx: &TestAppContext| test.frame(cx).marks.search;
+    test.press("cmd-f", cx);
+    test.write("NEEDLE", cx);
+    assert_eq!(found(cx), Some((0, 2)));
+    test.press("enter", cx);
+    assert_eq!(found(cx), Some((1, 2)));
+    assert_eq!(test.count_label("1/2", cx), 1);
+    test.press("cmd-g", cx);
+    assert_eq!(found(cx), Some((2, 2)));
+    assert!(test.screen(cx).contains("needle\nline 0\n"));
+    test.press("cmd-shift-g", cx);
+    assert_eq!(found(cx), Some((1, 2)));
+    drop(test.shell(0).take_written());
+    test.press("escape", cx);
+    assert_eq!((found(cx), test.count("terminal-search", cx)), (None, 0));
+    // The keys are of the program again.
+    test.press("escape", cx);
+    test.press("x", cx);
+    assert_eq!(test.shell(0).take_written(), "\x1bx");
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn the_tabulator_is_of_the_program(cx: &mut TestAppContext) {
+    // The kit moves the focus with it.
+    let test = open("terminal-tabulator", 4, cx);
+    test.run(ToggleBottom, cx);
+    drop(test.shell(0).take_written());
+    for key in ["a", "tab", "b", "shift-tab", "c"] {
+        test.press(key, cx);
+    }
+    assert_eq!(test.shell(0).take_written(), "a\tb\x1b[Zc");
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn all_is_selected_and_the_screen_is_cleared(cx: &mut TestAppContext) {
+    let test = open("terminal-all", 4, cx);
+    test.run(ToggleBottom, cx);
+    test.shell(0).print("\x1b[2J\x1b[Hfirst\r\nsecond");
+    test.draw(cx);
+    test.press("cmd-a", cx);
+    test.press("cmd-c", cx);
+    let copied = |cx: &TestAppContext| {
+        cx.read_from_clipboard().and_then(|it| it.text()).unwrap()
+    };
+    assert_eq!(copied(cx), "first\nsecond");
+    // The end of a selection is moved by the arrows, and without one they are of the program.
+    test.press("shift-left", cx);
+    test.press("cmd-c", cx);
+    assert_eq!(copied(cx), "first\nsecon");
+    drop(test.shell(0).take_written());
+    test.press("x", cx);
+    test.press("shift-left", cx);
+    assert_eq!(test.shell(0).take_written(), "x\x1b[1;2D");
+    test.press("cmd-k", cx);
+    assert_eq!(test.screen(cx), "");
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_bell_is_in_the_title_until_the_user_comes(cx: &mut TestAppContext) {
+    let test = open("terminal-bell", 4, cx);
+    // The bell waits also for a window in which the user is not.
+    cx.update_window(test.window, |_, window, _| window.activate_window())
+        .unwrap();
+    test.run(ToggleBottom, cx);
+    test.press("cmd-t", cx);
+    test.shell(0).print("\x07");
+    test.draw(cx);
+    assert_eq!(test.count_label("🔔 gpui", cx), 1);
+    test.press("cmd-shift-[", cx);
+    assert_eq!(test.count_label("🔔 gpui", cx), 0);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_change_of_the_settings_is_seen_in_an_open_terminal(cx: &mut TestAppContext) {
+    let test = open("terminal-settings", 4, cx);
+    test.run(ToggleBottom, cx);
+    let rgb = |color: &str| {
+        let color: ::settings::Color = color.parse().unwrap();
+        (color.red, color.green, color.blue)
+    };
+    let look = |cx: &TestAppContext| {
+        let frame = test.frame(cx);
+        let color = frame.background;
+        let cursor = frame.cursor.as_ref().unwrap();
+        ((color.r, color.g, color.b), cursor.does_blink)
+    };
+    assert_eq!(look(cx), (rgb("#292C33"), false));
+    assert_ne!(
+        cx.read(gpui_kit::App::cursor_hide_mode),
+        CursorHideMode::Never
+    );
+    let size = test.shell(0).size();
+    test.world.write_settings(
+        "[terminal]\nbackground = \"#102030\"\ncursor-blink = true\nfont-size = 26\n\
+         hide-mouse-while-typing = false\ncursor-color = \"red\"\n",
+    );
+    test.draw(cx);
+    assert_eq!(look(cx), (rgb("#102030"), true));
+    assert_eq!(
+        cx.read(gpui_kit::App::cursor_hide_mode),
+        CursorHideMode::Never
+    );
+    assert!(test.shell(0).size().columns < size.columns);
+    let mistakes = test.look(cx, |it, cx| {
+        let mistakes = it.preferences().read(cx).mistakes();
+        mistakes["settings.toml"].clone()
+    });
+    assert_eq!(
+        mistakes,
+        ["line 6: terminal.cursor-color has to be a colour as \"#292C33\""]
+    );
     test.capture.expect_errors(&[]);
 }
 
@@ -483,9 +706,13 @@ fn a_program_gets_its_answers_and_names_its_tab(cx: &mut TestAppContext) {
     test.shell(0).print("\x1b[?2026hheld");
     test.draw(cx);
     assert!(!test.screen(cx).contains("held"));
-    cx.executor().advance_clock(Duration::from_millis(200));
-    test.draw(cx);
-    assert!(test.screen(cx).contains("held"));
+    // The emulator has a real clock.
+    let started = std::time::Instant::now();
+    while !test.screen(cx).contains("held") {
+        assert!(started.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(20));
+        test.draw(cx);
+    }
 
     // It is told of the focus when it wants to be.
     cx.update_window(test.window, |_, window, _| window.activate_window())
@@ -520,6 +747,7 @@ pub(super) fn shell(disk: &Disk, script: &str) -> (Programs, Environment) {
             arguments: Vec::new(),
         },
         task: task.display().to_string(),
+        ghostty: None,
     };
     let environment = environment.map(|(name, value)| (name.into(), value.into()));
     (programs, Environment::with(environment))

@@ -267,7 +267,8 @@ impl LocalParts {
             None => documents,
         };
         let shells = self.shells.clone();
-        let shells = shells.map(|programs| LocalShells::new(roots(), programs));
+        let shells = shells
+            .map(|programs| LocalShells::new(self.environment.clone(), programs));
         Parts {
             store: Arc::new(LocalStore::new(self.database.clone())),
             folders: Arc::new(roots()),

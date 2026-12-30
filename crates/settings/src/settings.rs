@@ -9,6 +9,7 @@
 
 #![deny(missing_docs)]
 
+mod color;
 mod edit;
 mod error;
 mod files;
@@ -22,6 +23,7 @@ mod table;
 
 use std::fmt;
 
+pub use color::Color;
 pub use edit::changed;
 pub use error::Error;
 pub use files::{File, Files};

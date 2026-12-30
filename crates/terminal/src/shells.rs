@@ -3,16 +3,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use futures::channel::mpsc::UnboundedReceiver;
+use crossbeam_channel::Receiver;
 
-/// How many characters fit in a terminal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Size {
-    /// In one line.
-    pub columns: usize,
-    /// From the top to the bottom.
-    pub lines: usize,
-}
+pub use pty::Size;
 
 /// A program with its arguments.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +27,8 @@ pub struct Start {
     pub task: Option<String>,
     /// The shell that the user has chosen. `None` is their login shell.
     pub shell: Option<Program>,
+    /// Whether the cursor blinks, for a shell that chooses its shape.
+    pub does_cursor_blink: bool,
     /// The place it has on the screen.
     pub size: Size,
 }
@@ -43,7 +38,7 @@ pub struct Opened {
     /// Its program.
     pub process: Arc<dyn Process>,
     /// What it prints and its end, which is the last. Without an end it was lost.
-    pub output: UnboundedReceiver<Output>,
+    pub output: Receiver<Output>,
 }
 
 /// What comes from a terminal.
@@ -63,19 +58,18 @@ pub trait Shells: Send + Sync {
     ///
     /// # Errors
     ///
-    /// [`Error::NoFolder`] when the folder is gone, [`Error::NotOpened`] when there is nobody to run
-    /// it. That the program itself did not start comes as [`Output::Failed`].
+    /// [`Error::NoFolder`] when the folder is gone. That the program itself did not start comes as
+    /// [`Output::Failed`].
     fn open(&self, start: &Start) -> Result<Opened, Error>;
 }
 
 /// The program of a terminal. When the last one who holds this drops it, all that runs in the
 /// terminal ends.
 ///
-/// The calls never wait, so they are made on the thread of the window, in the order of what the user
-/// does. A program that has ended ignores them.
+/// The calls never wait. A program that has ended ignores them.
 pub trait Process: Send + Sync {
-    /// What the user has typed, as the keys are said to a terminal.
-    fn write(&self, text: String);
+    /// What the user has typed, as the keys are said to a terminal, and the answers to its questions.
+    fn write(&self, bytes: Vec<u8>);
 
     /// The terminal has another size.
     fn resize(&self, size: Size);
@@ -98,9 +92,6 @@ pub enum Error {
     /// The folder it belongs to is gone.
     #[error("The folder {} does not exist", .0.display())]
     NoFolder(PathBuf),
-    /// There is nobody to run it.
-    #[error("The terminal cannot be opened")]
-    NotOpened(#[source] root::Error),
 }
 
 impl diagnostics::Failure for Error {}

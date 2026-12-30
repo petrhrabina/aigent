@@ -1249,11 +1249,7 @@ fn catalog() -> (PluginCatalog, ProxyRpcHandler) {
     thread::spawn(move || rpc.mainloop(&mut dispatcher));
     let catalog = PluginCatalog {
         workspace: None,
-        plugin_rpc: PluginCatalogRpcHandler::new(
-            core_rpc,
-            proxy_rpc.clone(),
-            Environment::inherited(),
-        ),
+        plugin_rpc: PluginCatalogRpcHandler::new(core_rpc, Environment::inherited()),
         plugins: HashMap::new(),
         daps: HashMap::new(),
         debuggers: HashMap::new(),

@@ -71,10 +71,8 @@ workspace       = { path = "crates/workspace" }
 worktree        = { path = "crates/worktree" }
 
 # external crates
-alacritty_terminal = { version = "0.26" }
 anyhow             = { version = "1.0" }
 crossbeam-channel  = { version = "0.5.12" }
-directories        = { version = "4.0.1" }
 flate2             = { version = "1.0" }
 futures            = { version = "0.3" }
 git2               = { version = "0.21.0", features = ["vendored-openssl", "vendored-libgit2"] }

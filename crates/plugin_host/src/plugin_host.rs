@@ -82,9 +82,8 @@ use rpc::{
     core::CoreRpcHandler,
     dap_types::{self, DapId, RunDebugConfig, SourceBreakpoint, ThreadId},
     plugin::{PluginId, VoltID, VoltInfo, VoltMetadata},
-    proxy::{Abilities, ProxyRpcHandler},
+    proxy::Abilities,
     style::LineStyle,
-    terminal::TermId,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
@@ -198,7 +197,6 @@ pub enum PluginCatalogNotification {
     DapProcessId {
         dap_id: DapId,
         process_id: Option<u32>,
-        term_id: TermId,
     },
     DapContinue {
         dap_id: DapId,
@@ -248,7 +246,6 @@ pub struct PluginCatalogRpcHandler {
     pub core_rpc: CoreRpcHandler,
     /// For the programs of the user, such as language servers.
     pub(crate) environment: Environment,
-    proxy_rpc: ProxyRpcHandler,
     plugin_tx: Sender<PluginCatalogRpc>,
     plugin_rx: Arc<Mutex<Option<Receiver<PluginCatalogRpc>>>>,
     given: Arc<Mutex<Given>>,
@@ -267,17 +264,12 @@ struct Edits {
 
 impl PluginCatalogRpcHandler {
     #[must_use]
-    pub fn new(
-        core_rpc: CoreRpcHandler,
-        proxy_rpc: ProxyRpcHandler,
-        environment: Environment,
-    ) -> Self {
+    pub fn new(core_rpc: CoreRpcHandler, environment: Environment) -> Self {
         let (plugin_tx, plugin_rx) = crossbeam_channel::unbounded();
         Self {
             environment,
             given: Arc::new(Mutex::new(Given::new(core_rpc.clone()))),
             core_rpc,
-            proxy_rpc,
             asked_by: None,
             edits: Arc::default(),
             plugin_tx,
@@ -1686,12 +1678,10 @@ impl PluginCatalogRpcHandler {
         &self,
         dap_id: DapId,
         process_id: Option<u32>,
-        term_id: TermId,
     ) -> Result<()> {
         self.catalog_notification(PluginCatalogNotification::DapProcessId {
             dap_id,
             process_id,
-            term_id,
         })
     }
 
@@ -2410,7 +2400,7 @@ mod tests {
 
     use lsp_types::Position;
     use process::Environment;
-    use rpc::{core::CoreRpcHandler, proxy::ProxyRpcHandler};
+    use rpc::core::CoreRpcHandler;
 
     use super::PluginCatalogRpcHandler;
 
@@ -2420,7 +2410,6 @@ mod tests {
     fn a_request_about_a_path_that_is_not_absolute_is_answered_with_an_error() {
         let catalog = PluginCatalogRpcHandler::new(
             CoreRpcHandler::new(),
-            ProxyRpcHandler::new(),
             Environment::inherited(),
         );
         let (answered, answer) = crossbeam_channel::bounded(1);

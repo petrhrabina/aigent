@@ -5,10 +5,13 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::plain;
+use crate::{Color, plain};
 
 /// The font of the system, by the name that the kit has for it.
 const SYSTEM_FONT: &str = ".SystemUIFont";
+
+/// How many colours a program chooses from by a name.
+pub(crate) const PALETTE: usize = 16;
 
 /// Smaller letters would only make a terminal of thousands of columns.
 const SMALLEST_FONT: f64 = 4.;
@@ -97,6 +100,33 @@ pub struct TerminalSettings {
     font_size: f64,
     /// Times the height of the font.
     pub line_height: f64,
+    padding: f64,
+    /// Whether the cursor blinks, unless the program says otherwise.
+    pub cursor_blink: bool,
+    /// The mouse is hidden by a letter until it moves.
+    pub hide_mouse_while_typing: bool,
+    /// A click into the command that is being written moves the cursor there.
+    pub click_moves_cursor: bool,
+    /// How many lines the history has.
+    pub scrollback: usize,
+    /// The colour of a text.
+    pub foreground: Color,
+    /// What is behind it.
+    pub background: Color,
+    /// That of a bold text which has none of its own.
+    pub bold_color: Color,
+    /// That of the cursor.
+    pub cursor_color: Color,
+    /// That of the character under the cursor.
+    pub cursor_text: Color,
+    /// That of a selected text.
+    pub selection_foreground: Color,
+    /// What is behind a selected text.
+    pub selection_background: Color,
+    /// That of the line between two terminals.
+    pub split_color: Color,
+    /// The eight colours that programs choose from, and their bright forms.
+    pub palette: [Color; PALETTE],
     /// Empty is the login shell of the user.
     pub shell: String,
     /// What the shell is started with. Without a shell they are not used.
@@ -211,6 +241,12 @@ impl Settings {
         narrow(self.terminal.line_height)
     }
 
+    /// The empty place around the cells of a terminal.
+    #[must_use]
+    pub fn terminal_padding(&self) -> f32 {
+        narrow(self.terminal.padding)
+    }
+
     fn zoomed(&self, size: f64) -> f32 {
         narrow(size * self.window.zoom)
     }
@@ -245,13 +281,16 @@ mod tests {
         };
         let settings = Settings::default();
         assert_eq!(settings.window_font(), (SYSTEM_FONT, 16.));
+        assert_eq!(settings.terminal_font(), ("Fira Code", 13.));
+        let settings = set(settings, "terminal.font-family", json!(""));
+        let settings = set(settings, "terminal.font-size", json!(0));
         assert_eq!(settings.terminal_font(), settings.editor_font());
-        let settings = set(settings, "editor.font-family", json!("Fira Code"));
+        let settings = set(settings, "editor.font-family", json!("Monaco"));
         let settings = set(settings, "editor.font-size", json!(20));
-        assert_eq!(settings.terminal_font(), ("Fira Code", 20.));
+        assert_eq!(settings.terminal_font(), ("Monaco", 20.));
         let settings = set(settings, "terminal.font-size", json!(10));
         let settings = set(settings, "window.zoom", json!(1.5));
-        assert_eq!(settings.terminal_font(), ("Fira Code", 15.));
+        assert_eq!(settings.terminal_font(), ("Monaco", 15.));
         assert_eq!(settings.editor_font().1, 30.);
         assert_eq!(settings.window_font().1, 24.);
     }

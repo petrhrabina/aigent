@@ -32,7 +32,6 @@ use crate::{
     plugin::{PluginId, VoltInfo, VoltMetadata},
     source_control::{LineChange, Patch},
     style::SemanticStyles,
-    terminal::{TermId, TerminalProfile},
 };
 
 pub enum ProxyRpc {
@@ -348,12 +347,6 @@ pub enum ProxyNotification {
     UpdatePluginConfigs {
         configs: HashMap<String, HashMap<String, serde_json::Value>>,
     },
-    NewTerminal {
-        term_id: TermId,
-        profile: TerminalProfile,
-        width: usize,
-        height: usize,
-    },
     InstallVolt {
         volt: VoltInfo,
     },
@@ -386,23 +379,6 @@ pub enum ProxyNotification {
         id: u64,
         failure: Option<String>,
     },
-    TerminalWrite {
-        term_id: TermId,
-        content: String,
-    },
-    TerminalResize {
-        term_id: TermId,
-        width: usize,
-        height: usize,
-    },
-    /// The reader is done with that many bytes of the output, so as many more can come.
-    TerminalTook {
-        term_id: TermId,
-        bytes: usize,
-    },
-    TerminalClose {
-        term_id: TermId,
-    },
     DapStart {
         config: RunDebugConfig,
         breakpoints: HashMap<PathBuf, Vec<SourceBreakpoint>>,
@@ -410,7 +386,6 @@ pub enum ProxyNotification {
     DapProcessId {
         dap_id: DapId,
         process_id: Option<u32>,
-        term_id: TermId,
     },
     DapContinue {
         dap_id: DapId,
@@ -799,10 +774,6 @@ impl ProxyRpcHandler {
         });
     }
 
-    pub fn terminal_close(&self, term_id: TermId) {
-        self.notification(ProxyNotification::TerminalClose { term_id });
-    }
-
     pub fn check_save(
         &self,
         path: PathBuf,
@@ -981,17 +952,8 @@ impl ProxyRpcHandler {
         });
     }
 
-    pub fn dap_process_id(
-        &self,
-        dap_id: DapId,
-        process_id: Option<u32>,
-        term_id: TermId,
-    ) {
-        self.notification(ProxyNotification::DapProcessId {
-            dap_id,
-            process_id,
-            term_id,
-        });
+    pub fn dap_process_id(&self, dap_id: DapId, process_id: Option<u32>) {
+        self.notification(ProxyNotification::DapProcessId { dap_id, process_id });
     }
 
     pub fn dap_restart(

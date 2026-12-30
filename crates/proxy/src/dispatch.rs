@@ -18,7 +18,6 @@ use lsp_types::{
 use parking_lot::Mutex;
 use plugin_host::{PluginCatalogRpcHandler, catalog::PluginCatalog};
 use process::Environment;
-use pty::{Message, Terminal, TerminalSender};
 use rpc::{
     RequestId, RpcError,
     buffer::BufferId,
@@ -31,7 +30,6 @@ use rpc::{
     },
     source_control::{DiffInfo, FileDiff},
     style::{LineStyle, SemanticStyles},
-    terminal::TermId,
 };
 
 use crate::{
@@ -62,7 +60,6 @@ pub struct Dispatcher {
     buffers: HashMap<PathBuf, Buffer>,
     /// For an open file outside the workspace that is gone, the folder that is watched for it.
     awaited_in: HashMap<PathBuf, PathBuf>,
-    terminals: HashMap<TermId, TerminalSender>,
     file_watcher: FileWatcher,
     /// The state of git that the app was told last.
     last_diff: Arc<Mutex<DiffInfo>>,
@@ -83,11 +80,9 @@ impl ProxyHandler for Dispatcher {
             CloseBuffer, DapContinue, DapDisconnect, DapPause, DapProcessId,
             DapRestart, DapSetBreakpoints, DapStart, DapStepInto, DapStepOut,
             DapStepOver, DapStop, DisableVolt, EditApplied, EnableVolt, GitCheckout,
-            GitInit, Initialize, InstallVolt, LspCancel, NewTerminal,
-            OpenFileChanged, OpenPaths, ReloadVolt, RemoveVolt, RestartServers,
-            SetText, Shutdown, StopSearch, TerminalClose, TerminalResize,
-            TerminalTook, TerminalWrite, TextComesFrom, TookDiskText, Update,
-            UpdatePluginConfigs,
+            GitInit, Initialize, InstallVolt, LspCancel, OpenFileChanged, OpenPaths,
+            ReloadVolt, RemoveVolt, RestartServers, SetText, Shutdown, StopSearch,
+            TextComesFrom, TookDiskText, Update, UpdatePluginConfigs,
         };
         match rpc {
             Initialize {
@@ -145,9 +140,6 @@ impl ProxyHandler for Dispatcher {
             Shutdown {} => {
                 self.searches.stop_all();
                 self.catalog_rpc.shutdown();
-                for sender in self.terminals.values() {
-                    sender.send(Message::Close);
-                }
                 self.proxy_rpc.shutdown();
             }
             TookDiskText { path } => {
@@ -222,58 +214,6 @@ impl ProxyHandler for Dispatcher {
                     tracing::error!("{:?}", err);
                 }
             }
-            NewTerminal {
-                term_id,
-                profile,
-                width,
-                height,
-            } => {
-                let terminal = Terminal::new(term_id, profile, width, height);
-                let terminal = match terminal {
-                    Ok(terminal) => terminal,
-                    Err(e) => {
-                        self.core_rpc.terminal_launch_failed(term_id, e.to_string());
-                        return;
-                    }
-                };
-
-                let child_id = Some(terminal.process_id());
-
-                self.core_rpc.terminal_process_id(term_id, child_id);
-                self.terminals.insert(term_id, terminal.sender());
-                let rpc = self.core_rpc.clone();
-                thread::spawn(move || {
-                    terminal.run(&rpc);
-                });
-            }
-            TerminalWrite { term_id, content } => {
-                if let Some(tx) = self.terminals.get(&term_id) {
-                    tx.send(Message::Input(content.into_bytes()));
-                }
-            }
-            TerminalTook { term_id, bytes } => {
-                if let Some(tx) = self.terminals.get(&term_id) {
-                    tx.send(Message::Took(bytes));
-                }
-            }
-            TerminalResize {
-                term_id,
-                width,
-                height,
-            } => {
-                if let Some(tx) = self.terminals.get(&term_id) {
-                    tx.send(Message::Resize {
-                        width,
-                        height,
-                        cell: (0, 0),
-                    });
-                }
-            }
-            TerminalClose { term_id } => {
-                if let Some(tx) = self.terminals.remove(&term_id) {
-                    tx.send(Message::Close);
-                }
-            }
             DapStart {
                 config,
                 breakpoints,
@@ -282,13 +222,8 @@ impl ProxyHandler for Dispatcher {
                     tracing::error!("{:?}", err);
                 }
             }
-            DapProcessId {
-                dap_id,
-                process_id,
-                term_id,
-            } => {
-                if let Err(err) =
-                    self.catalog_rpc.dap_process_id(dap_id, process_id, term_id)
+            DapProcessId { dap_id, process_id } => {
+                if let Err(err) = self.catalog_rpc.dap_process_id(dap_id, process_id)
                 {
                     tracing::error!("{:?}", err);
                 }
@@ -1211,11 +1146,8 @@ impl Dispatcher {
         proxy_rpc: ProxyRpcHandler,
         environment: Environment,
     ) -> Self {
-        let plugin_rpc = PluginCatalogRpcHandler::new(
-            core_rpc.clone(),
-            proxy_rpc.clone(),
-            environment.clone(),
-        );
+        let plugin_rpc =
+            PluginCatalogRpcHandler::new(core_rpc.clone(), environment.clone());
 
         let file_watcher = FileWatcher::new();
 
@@ -1226,7 +1158,6 @@ impl Dispatcher {
             catalog_rpc: plugin_rpc,
             buffers: HashMap::new(),
             awaited_in: HashMap::new(),
-            terminals: HashMap::new(),
             file_watcher,
             last_diff: Arc::default(),
             git_changes: None,

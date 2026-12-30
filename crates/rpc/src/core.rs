@@ -25,7 +25,6 @@ use crate::{
     plugin::{PluginId, VoltInfo, VoltMetadata},
     proxy::{FoundFile, SearchEnd},
     source_control::DiffInfo,
-    terminal::TermId,
 };
 
 pub enum CoreRpc {
@@ -132,22 +131,6 @@ pub enum CoreNotification {
         search: u64,
         files: Vec<FoundFile>,
         end: Option<SearchEnd>,
-    },
-    UpdateTerminal {
-        term_id: TermId,
-        content: Vec<u8>,
-    },
-    TerminalLaunchFailed {
-        term_id: TermId,
-        error: String,
-    },
-    TerminalProcessId {
-        term_id: TermId,
-        process_id: Option<u32>,
-    },
-    TerminalProcessStopped {
-        term_id: TermId,
-        exit_code: Option<i32>,
     },
     RunInTerminal {
         config: RunDebugConfig,
@@ -390,28 +373,6 @@ impl CoreRpcHandler {
 
     pub fn cancel(&self, params: CancelParams) {
         self.notification(CoreNotification::LspCancel { params });
-    }
-
-    pub fn terminal_process_id(&self, term_id: TermId, process_id: Option<u32>) {
-        self.notification(CoreNotification::TerminalProcessId {
-            term_id,
-            process_id,
-        });
-    }
-
-    pub fn terminal_process_stopped(&self, term_id: TermId, exit_code: Option<i32>) {
-        self.notification(CoreNotification::TerminalProcessStopped {
-            term_id,
-            exit_code,
-        });
-    }
-
-    pub fn terminal_launch_failed(&self, term_id: TermId, error: String) {
-        self.notification(CoreNotification::TerminalLaunchFailed { term_id, error });
-    }
-
-    pub fn update_terminal(&self, term_id: TermId, content: Vec<u8>) {
-        self.notification(CoreNotification::UpdateTerminal { term_id, content });
     }
 
     pub fn dap_stopped(

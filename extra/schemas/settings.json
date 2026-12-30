@@ -125,6 +125,80 @@
           "minimum": 1,
           "maximum": 2
         },
+        "padding": {
+          "description": "The empty place around the text, in pixels.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "cursor-blink": {
+          "description": "A program can say otherwise.",
+          "type": "boolean"
+        },
+        "hide-mouse-while-typing": {
+          "description": "It is back once it moves.",
+          "type": "boolean"
+        },
+        "click-moves-cursor": {
+          "description": "A click into the command that you write takes the cursor there. It needs a shell that is integrated with the terminal.",
+          "type": "boolean"
+        },
+        "scrollback": {
+          "description": "How many lines can be scrolled back to.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "foreground": {
+          "description": "The colour of a text, as #FFFFFF.",
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "background": {
+          "description": "What is behind the text.",
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "bold-color": {
+          "description": "Of one that has no colour of its own.",
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "cursor-color": {
+          "description": "The colour of the cursor.",
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "cursor-text": {
+          "description": "The colour of the character under the cursor.",
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "selection-foreground": {
+          "description": "The colour of a selected text.",
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "selection-background": {
+          "description": "What is behind a selected text.",
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "split-color": {
+          "description": "The colour of the line between two terminals.",
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "palette": {
+          "description": "The eight colours that programs choose from and their bright forms, between spaces: black, red, green, yellow, blue, magenta, cyan and white.",
+          "type": "array",
+          "minItems": 16,
+          "maxItems": 16,
+          "items": {
+            "type": "string",
+            "pattern": "^#[0-9A-Fa-f]{6}$"
+          }
+        },
         "shell": {
           "description": "The program of new terminals. Empty is your login shell.",
           "type": "string"

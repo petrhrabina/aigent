@@ -80,7 +80,7 @@ Test otevře celé okno v paměti nad vymyšleným světem z `fake_world`, klik�
 
 **Změny v gitu** jsou v `ui/changes.rs`. Každý test tam běží dvakrát, nad `fake_world` a nad skutečným repozitářem, trait `World` říká, co je na nich jiné. Kdo ve skutečném repozitáři commituje, musí vypnout nastavení gitu uživatele (`World::start` pro `LocalParts`): `GIT_CONFIG_GLOBAL` platí jen pro program `git`, `git2` potřebuje i `set_search_path`. Koš je v testech složka `trash` v domovské složce, do skutečného se nic nedává.
 
-**Terminály** jsou v `ui/terminals.rs`. Nad `fake_world` hraje shell `FakeShell`: odpovídá na klávesy, `print` do něj vypíše cokoli, `take_written` vrátí, co okno poslalo, a `sleep` v něm běží, dokud nepřijde `ctrl-c`. Skutečný je `/bin/sh` a zkouší ho hlavně `crates/terminal/tests/local.rs`. Domovskou složku má dočasnou a historii vypnutou, shell uživatele test nikdy nespustí: `LocalParts::new` bez `with_programs` terminály ani úlohy nenabízí. Rychlost kreslení změří `cargo run --profile fastdev -p workbench --example terminal`.
+**Terminály** jsou v `ui/terminals.rs`, co dělá emulátor s klávesami, myší, odkazy a obrázky, zkouší testy uvnitř `crates/terminal/src/emulator.rs` a `frame.rs`. Nad `fake_world` hraje shell `FakeShell`: odpovídá na klávesy, `print` do něj vypíše cokoli, `take_written` vrátí, co okno poslalo, a `sleep` v něm běží, dokud nepřijde `ctrl-c`. Emulátor má vlastní vlákno a skutečné hodiny: `draw` a ostatní pomocníci na něj počkají (`Terminal::settle`), po vlastním `cx.run_until_parked` zavolej `test.settle_terminals`. Co je na obrazovce, řekne `Terminal::frame`. Skutečný je `/bin/sh` a zkouší ho hlavně `crates/terminal/tests/local.rs`. Domovskou složku má dočasnou a historii vypnutou, shell uživatele test nikdy nespustí: `LocalParts::new` bez `with_programs` terminály ani úlohy nenabízí. Rychlost kreslení změří `cargo run --profile fastdev -p workbench --example terminal`.
 
 **Jazyky a editor** jsou v `ui/real/languages.rs`: barvy, pravidla úprav, hledání, klávesy editoru a velké soubory.
 
@@ -132,7 +132,7 @@ Skutečné vydání zkusí ručně `cargo run -p grammars --example release -- <
 
 Crate `claude_agent` v sobě nese přeložený program v TypeScriptu. Vyrobí ho `task claude_agent:build` (potřebuje Bun): napřed pustí typy a testy TypeScriptu. Každá úloha, která překládá workspace, ho spustí před sebou, beze změny to stojí 30 ms. Program, který neodpovídá zdrojům, je chyba překladu.
 
-Crate `ghostty` potřebuje hotovou knihovnu `libghostty-vt`, tu stáhne `task ghostty:library` do `lib/ghostty-vt`. Obojí spouští úloha `prepare`, kterou má každá úloha překládající workspace mezi `deps`.
+Crate `terminal` potřebuje hotovou knihovnu `libghostty-vt`, tu stáhne `task ghostty:library` do `lib/ghostty-vt`. Obojí spouští úloha `prepare`, kterou má každá úloha překládající workspace mezi `deps`.
 
 - **Bez změny v `claude_agent/` se jeho kontroly přeskočí.** Testy crate běží v `test:unit` s ostatními crates, tedy po každé změně v Rustu. Přidají k nim asi 7 s.
 - **Hranici mezi commitem a sloučením určil čas** (Apple M3, bez překladu): typy pod 1 s a testy TypeScriptu 11 s patří ke commitu. Testy proti sestavenému programu 12 s a pokrytí crate 15 až 22 s patří ke sloučení. Obojí pouští podruhé testy, které před commitem už prošly, jen jinak.

@@ -3,7 +3,8 @@
 
 use serde_json::Value;
 
-use crate::model::DEFAULTS;
+use crate::Color;
+use crate::model::{DEFAULTS, PALETTE};
 
 /// The number without its fraction, if that is nothing.
 #[expect(
@@ -64,6 +65,13 @@ pub enum Kind {
     Choice(&'static [(&'static str, &'static str)]),
     /// Texts.
     List,
+    /// A colour, `#292C33`.
+    Color,
+    /// So many colours.
+    Colors {
+        /// Not one more nor less.
+        count: usize,
+    },
 }
 
 const fn setting(
@@ -87,7 +95,7 @@ const FONT_SIZE: Kind = Kind::Number {
 };
 
 /// All of them in the order of the window.
-pub const SETTINGS: [Setting; 25] = [
+pub const SETTINGS: [Setting; 39] = [
     setting(
         "window.theme",
         "Theme",
@@ -248,6 +256,98 @@ pub const SETTINGS: [Setting; 25] = [
         },
     ),
     setting(
+        "terminal.padding",
+        "Padding",
+        "The empty place around the text, in pixels.",
+        Kind::Number {
+            min: 0.,
+            max: 64.,
+            step: 1.,
+        },
+    ),
+    setting(
+        "terminal.cursor-blink",
+        "Blinking cursor",
+        "A program can say otherwise.",
+        Kind::Switch,
+    ),
+    setting(
+        "terminal.hide-mouse-while-typing",
+        "Hide the mouse while typing",
+        "It is back once it moves.",
+        Kind::Switch,
+    ),
+    setting(
+        "terminal.click-moves-cursor",
+        "Click moves the cursor",
+        "A click into the command that you write takes the cursor there. It needs a shell that is integrated with the terminal.",
+        Kind::Switch,
+    ),
+    setting(
+        "terminal.scrollback",
+        "History",
+        "How many lines can be scrolled back to.",
+        Kind::Whole {
+            min: 0.,
+            max: 1_000_000.,
+            step: 1000.,
+        },
+    ),
+    setting(
+        "terminal.foreground",
+        "Text",
+        "The colour of a text, as #FFFFFF.",
+        Kind::Color,
+    ),
+    setting(
+        "terminal.background",
+        "Background",
+        "What is behind the text.",
+        Kind::Color,
+    ),
+    setting(
+        "terminal.bold-color",
+        "Bold text",
+        "Of one that has no colour of its own.",
+        Kind::Color,
+    ),
+    setting(
+        "terminal.cursor-color",
+        "Cursor",
+        "The colour of the cursor.",
+        Kind::Color,
+    ),
+    setting(
+        "terminal.cursor-text",
+        "Text under the cursor",
+        "The colour of the character under the cursor.",
+        Kind::Color,
+    ),
+    setting(
+        "terminal.selection-foreground",
+        "Selected text",
+        "The colour of a selected text.",
+        Kind::Color,
+    ),
+    setting(
+        "terminal.selection-background",
+        "Behind a selected text",
+        "What is behind a selected text.",
+        Kind::Color,
+    ),
+    setting(
+        "terminal.split-color",
+        "Line between splits",
+        "The colour of the line between two terminals.",
+        Kind::Color,
+    ),
+    setting(
+        "terminal.palette",
+        "Palette",
+        "The eight colours that programs choose from and their bright forms, between spaces: black, red, green, yellow, blue, magenta, cyan and white.",
+        Kind::Colors { count: PALETTE },
+    ),
+    setting(
         "terminal.shell",
         "Shell",
         "The program of new terminals. Empty is your login shell.",
@@ -298,13 +398,19 @@ impl Setting {
         values[section][name] = self.plain(value);
     }
 
-    /// A whole number is one without a fraction also when it came as `4.0`.
+    /// A whole number is one without a fraction also when it came as `4.0`, and a colour has large letters.
     pub(crate) fn plain(&self, value: Value) -> Value {
-        match (&self.kind, value.as_f64()) {
-            (Kind::Whole { .. }, Some(number)) => {
-                whole(number).map_or(value, Value::from)
+        match (&self.kind, value) {
+            (Kind::Whole { .. }, Value::Number(number)) => {
+                let plain = number.as_f64().and_then(whole);
+                plain.map_or(Value::Number(number), Value::from)
             }
-            _ => value,
+            (Kind::Color, Value::String(color)) => color.to_uppercase().into(),
+            (Kind::Colors { .. }, Value::Array(colors)) => {
+                let colors = colors.iter().filter_map(Value::as_str);
+                colors.map(str::to_uppercase).collect()
+            }
+            (_, value) => value,
         }
     }
 
@@ -319,7 +425,7 @@ impl Setting {
         value.expect("each setting has its default")
     }
 
-    /// Whether the value is the default one. `13` and `13.0` are the same.
+    /// Whether the value is the default one. `13` and `13.0` are the same, and so are `#ff0000` and `#FF0000`.
     #[must_use]
     #[expect(
         clippy::float_cmp,
@@ -329,7 +435,7 @@ impl Setting {
         let default = self.default_value();
         match (value.as_f64(), default.as_f64()) {
             (Some(value), Some(default)) => value == default,
-            _ => *value == default,
+            _ => self.plain(value.clone()) == default,
         }
     }
 
@@ -367,6 +473,16 @@ impl Setting {
                     "a list of texts".to_string(),
                 )
             }
+            Kind::Color => (is_color(value), "a colour as \"#292C33\"".to_string()),
+            Kind::Colors { count } => {
+                let colors = value.as_array();
+                (
+                    colors.is_some_and(|it| {
+                        it.len() == count && it.iter().all(is_color)
+                    }),
+                    format!("a list of {count} colours as \"#292C33\""),
+                )
+            }
         };
         if is_right {
             Ok(())
@@ -374,6 +490,10 @@ impl Setting {
             Err(format!("{} has to be {wanted}", self.key))
         }
     }
+}
+
+fn is_color(value: &Value) -> bool {
+    value.as_str().is_some_and(|it| it.parse::<Color>().is_ok())
 }
 
 #[cfg(test)]
@@ -408,6 +528,9 @@ mod tests {
         assert_eq!(keys_of(&crate::plain::values(file).unwrap()), table);
     }
 
+    /// How the schema says that a text is a colour.
+    const COLOR: &str = "^#[0-9A-Fa-f]{6}$";
+
     /// An editor that checks the settings by the schema calls what is not in it a mistake.
     #[test]
     fn the_schema_has_the_same_settings() {
@@ -422,7 +545,7 @@ mod tests {
                 Kind::Switch => "boolean",
                 Kind::Number { .. } => "number",
                 Kind::Whole { .. } => "integer",
-                Kind::List => "array",
+                Kind::List | Kind::Colors { .. } => "array",
                 _ => "string",
             };
             assert_eq!(described["type"], kind, "{}", setting.key);
@@ -436,6 +559,14 @@ mod tests {
                     let names = choices.iter().map(|(name, _)| *name);
                     let names = json!(names.collect::<Vec<_>>());
                     assert_eq!(described["enum"], names, "{}", setting.key);
+                }
+                Kind::Color => {
+                    assert_eq!(described["pattern"], COLOR, "{}", setting.key);
+                }
+                Kind::Colors { count } => {
+                    assert_eq!(described["items"]["pattern"], COLOR);
+                    assert_eq!(described["minItems"], count);
+                    assert_eq!(described["maxItems"], count);
                 }
                 _ => {}
             }

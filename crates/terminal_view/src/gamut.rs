@@ -1,6 +1,6 @@
 //! The colours of a terminal are of sRGB, but the displays of Macs show more. The window has the wider
-//! space Display P3, and each colour is taken over to it, so it is the same one that Ghostty shows and
-//! not a more vivid one.
+//! space Display P3 and GPUI draws the numbers of a colour as they are. Each colour of a terminal is taken
+//! over to it, so it is the same one that Ghostty shows and not a more vivid one.
 
 use std::array;
 use std::sync::LazyLock;

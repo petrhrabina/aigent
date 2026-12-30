@@ -15,13 +15,15 @@ use gpui_kit::{AppContext, Entity, TestAppContext};
 use serde_json::json;
 use terminal::{
     Error, Event, FakeShell, Id, Opened, Phase, Place, Shells, Size, Start,
-    Terminals,
+    Terminal, Terminals,
 };
 use workspace::WorkspaceId;
 
 const SIZE: Size = Size {
     columns: 80,
     lines: 24,
+    cell_width: 8,
+    cell_height: 17,
 };
 
 /// Opens a shell in each folder but `/gone`.
@@ -128,7 +130,8 @@ fn a_shell_that_the_user_ends_closes_and_one_that_did_not_start_stays(
     let test = start(cx);
     let id = test.open("shop", cx);
     let terminal = test.read(cx, |it, _| it.find(id).unwrap().terminal.clone());
-    terminal.update(cx, |it, cx| it.write("exit\r", cx));
+    terminal.update(cx, |it, _| it.write("exit\r"));
+    terminal.update(cx, Terminal::settle);
     cx.run_until_parked();
     assert!(test.read(cx, |it, _| it.find(id).is_none()));
 

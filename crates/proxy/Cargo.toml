@@ -30,7 +30,6 @@ floem-editor-core = { workspace = true }
 floem_rope        = { workspace = true }
 paths             = { workspace = true }
 plugin_host       = { workspace = true }
-pty               = { workspace = true }
 rpc               = { workspace = true }
 
 # deleting files

@@ -9,7 +9,6 @@ pub mod plugin;
 pub mod proxy;
 pub mod source_control;
 pub mod style;
-pub mod terminal;
 
 pub use parse::{Call, RequestId, RpcObject};
 use serde::{Deserialize, Serialize};

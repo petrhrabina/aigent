@@ -1,4 +1,4 @@
-//! Terminals over the real proxy with `/bin/sh`, in a temporary folder. The shell reads no file of the
+//! Terminals over the system with `/bin/sh`, in a temporary folder. The shell reads no file of the
 //! user and writes its history to the temporary home.
 
 #![expect(
@@ -10,9 +10,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use futures::StreamExt;
 use process::Environment;
-use root::Roots;
 use terminal::{
     Error, LocalShells, Opened, Output, Program, Programs, Shells, Size, Start,
 };
@@ -23,10 +21,11 @@ const LIMIT: Duration = Duration::from_secs(20);
 const SIZE: Size = Size {
     columns: 71,
     lines: 13,
+    cell_width: 8,
+    cell_height: 17,
 };
 
 struct Test {
-    roots: Roots,
     shells: LocalShells,
     cwd: PathBuf,
     folder: tempfile::TempDir,
@@ -44,6 +43,8 @@ fn start() -> Test {
             arguments: Vec::new(),
         },
         task: folder.path().join("task").display().to_string(),
+        // The tests do not depend on what is installed.
+        ghostty: None,
     };
     let home = home.display().to_string();
     let environment = [
@@ -53,10 +54,8 @@ fn start() -> Test {
         ("HOME", &home),
     ];
     let environment = environment.map(|(name, value)| (name.into(), value.into()));
-    let roots = Roots::new(root::IDLE, Environment::with(environment));
     Test {
-        shells: LocalShells::new(roots.clone(), programs),
-        roots,
+        shells: LocalShells::new(Environment::with(environment), programs),
         cwd,
         folder,
     }
@@ -69,6 +68,7 @@ impl Test {
             folder: self.cwd.clone(),
             task: task.map(str::to_string),
             shell: None,
+            does_cursor_blink: false,
             size: SIZE,
         };
         Reading::of(self.shells.open(&new).unwrap())
@@ -97,12 +97,12 @@ impl Reading {
 
     /// The next thing it says, `None` when that is all.
     fn next(&mut self) -> Option<Output> {
-        let output = &mut self.terminal.output;
+        let output = &self.terminal.output;
         let started = Instant::now();
         loop {
             match output.try_recv() {
                 Ok(next) => return Some(next),
-                Err(error) if error.is_closed() => return None,
+                Err(error) if error.is_disconnected() => return None,
                 Err(_) => {}
             }
             assert!(started.elapsed() < LIMIT, "nothing came: {:?}", self.text);
@@ -137,7 +137,7 @@ impl Reading {
     }
 
     fn write(&self, text: &str) {
-        self.terminal.process.write(text.to_string());
+        self.terminal.process.write(text.as_bytes().to_vec());
     }
 }
 
@@ -174,6 +174,7 @@ fn a_shell_runs_in_its_folder_with_its_size_and_ends_with_its_code() {
     let size = Size {
         columns: 100,
         lines: 40,
+        ..SIZE
     };
     shell.terminal.process.resize(size);
     shell.write("stty size\r");
@@ -203,6 +204,7 @@ fn a_shell_begins_in_its_folder_or_in_the_root_when_that_is_gone() {
             folder: test.cwd.join(folder),
             task: None,
             shell: None,
+            does_cursor_blink: false,
             size: SIZE,
         };
         let mut shell = Reading::of(test.shells.open(&new).unwrap());
@@ -285,33 +287,53 @@ fn nothing_stays_after_a_closed_terminal() {
     drop(process);
     // The end is told even so, for the application to wait for it.
     let started = Instant::now();
-    let rest = futures::executor::block_on(output.collect::<Vec<_>>());
+    let rest: Vec<_> = output.iter().collect();
     assert!(started.elapsed() < Duration::from_secs(5), "{text}");
     assert_eq!(rest.last(), Some(&Output::Ended(None)));
     wait_until("the end of all", || count(&mark) == 0);
 }
 
 #[test]
-fn nothing_stays_after_a_closed_folder_or_the_end_of_all() {
+fn nothing_stays_after_the_end_of_all() {
     let test = start();
     let mark = format!("32{}", std::process::id());
     let command = format!("sleep {mark}");
-    let mut first = test.open(None);
-    first.until("ready> ");
-    first.write(&format!("{command}\r"));
-    wait_until("the program", || count(&command) >= 1);
-    test.roots.close(&test.cwd);
-    // Who told of its end is gone too, so the output only stops.
-    while first.next().is_some() {}
+    let open = [(); 2].map(|()| {
+        let mut shell = test.open(None);
+        shell.until("ready> ");
+        shell.write(&format!("{command}\r"));
+        shell
+    });
+    wait_until("the programs", || count(&command) >= 2);
+    // As the application ends them: all at once, and then it waits.
+    let outputs = open.map(|shell| shell.terminal.output);
+    for output in outputs {
+        while output.recv_timeout(LIMIT).is_ok() {}
+    }
     wait_until("the end", || count(&command) == 0);
+}
 
-    let mut second = test.open(None);
-    second.until("ready> ");
-    second.write(&format!("{command}\r"));
-    wait_until("the program", || count(&command) >= 1);
-    test.roots.end(LIMIT);
-    while second.next().is_some() {}
-    wait_until("the end", || count(&command) == 0);
+#[test]
+fn a_half_written_command_is_not_run_by_the_end() {
+    let test = start();
+    let mut shell = test.open(None);
+    shell.until("ready> ");
+    shell.write("touch written");
+    shell.until("touch written");
+    let Opened { process, output } = shell.terminal;
+    drop(process);
+    while output.recv_timeout(LIMIT).is_ok() {}
+    assert!(!test.cwd.join("written").exists());
+}
+
+#[test]
+fn the_system_deletes_whole_letters() {
+    let test = start();
+    let mut shell = test.open(None);
+    shell.until("ready> ");
+    shell.write("stty -a | tr ' ' '\\n' | grep utf8; echo do''ne\r");
+    shell.until("done");
+    assert!(shell.text.contains("\r\niutf8"), "{}", shell.text);
 }
 
 #[test]
@@ -348,6 +370,7 @@ fn a_folder_that_is_gone_is_told_and_a_chosen_shell_runs() {
             path: "/bin/echo".into(),
             arguments: vec!["it is mine".into()],
         }),
+        does_cursor_blink: false,
         size: SIZE,
     };
     let error = test.shells.open(&start).err().unwrap();
