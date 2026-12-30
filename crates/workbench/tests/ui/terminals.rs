@@ -4,7 +4,9 @@
 use std::os::unix::fs::PermissionsExt;
 
 use diagnostics::capture_all_threads;
-use gpui_kit::{ClipboardItem, CursorHideMode, Pixels, ScrollDelta, point};
+use gpui_kit::{
+    ClipboardItem, CursorHideMode, Keystroke, Pixels, ScrollDelta, point,
+};
 use process::Environment;
 use terminal::{FakeShell, Frame, Program, Programs};
 use window::LocalParts;
@@ -64,6 +66,17 @@ impl<B> Test<B> {
             self.press(if key == " " { "space" } else { &key }, cx);
         }
         self.press("enter", cx);
+    }
+
+    /// A key as the keyboard gives it. `press` draws the whole window before it and after it, so it
+    /// cannot say what the key alone has drawn.
+    fn key(&self, key: &'static str, cx: &mut TestAppContext) {
+        let key = Keystroke::parse(key).unwrap();
+        cx.update_window(self.window, |_, window, cx| {
+            window.dispatch_keystroke(key, cx);
+        })
+        .unwrap();
+        self.settle_terminals(cx);
     }
 
     /// Where the screens are drawn, from the left and from the top.
@@ -142,6 +155,38 @@ fn the_panel_opens_a_shell_that_takes_the_keys(cx: &mut TestAppContext) {
     assert_eq!((test.count(SCREEN, cx), test.terminals(cx).len()), (1, 1));
     test.press("y", cx);
     assert_eq!(test.shell(0).take_written(), "y");
+    test.capture.expect_errors(&[]);
+}
+
+/// The lag between a key and its letter: each frame that is drawn before the one with the letter makes
+/// the letter wait for it.
+#[gpui_kit::test]
+fn a_key_draws_one_frame_and_the_letter_is_in_it(cx: &mut TestAppContext) {
+    let test = open("terminal-key-frames", 4, cx);
+    test.run(ToggleBottom, cx);
+    let shell = test.shell(0);
+    // The first key after the mouse draws the window for itself: what has the focus is seen then.
+    test.press("z", cx);
+    drop(shell.take_written());
+    for (typed, key) in ["a", "b", "c"].into_iter().enumerate() {
+        // A real program answers later than the emulator has sent the key.
+        shell.hold();
+        let before = test.draws.get();
+        test.key(key, cx);
+        assert_eq!(shell.take_written(), key);
+        let drawn = test.draws.get() - before;
+        assert_eq!(drawn, 0, "a frame without the letter was drawn after {key}");
+
+        shell.release();
+        test.settle_terminals(cx);
+        let drawn = test.draws.get() - before;
+        assert_eq!(drawn, 1, "the letter {key} did not come with one frame");
+        let line = &"$ zabc"[..4 + typed];
+        assert!(test.screen(cx).ends_with(line), "{}", test.screen(cx));
+    }
+
+    // Nothing more comes of it: the frame that was drawn is the last one.
+    test.expect_rest(cx);
     test.capture.expect_errors(&[]);
 }
 
