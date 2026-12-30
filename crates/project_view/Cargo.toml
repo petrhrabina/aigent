@@ -18,6 +18,7 @@ gpui-kit = { workspace = true }
 app_state = { workspace = true }
 domain    = { workspace = true }
 loadable  = { workspace = true }
+page      = { workspace = true }
 project   = { workspace = true }
 ui        = { workspace = true }
 worktree  = { workspace = true }

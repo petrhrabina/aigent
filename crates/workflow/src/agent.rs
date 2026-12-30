@@ -16,13 +16,14 @@ use claude_agent::{
     Claude, Effort, Error, Message, Options, PermissionMode, SystemPrompt,
     TurnResult,
 };
-use domain::{BrickInfo, PageBlock, PageProblem};
+use domain::BrickInfo;
 use futures::{
     channel::oneshot,
     executor::block_on,
     future::{AbortHandle, Abortable},
 };
-use pages::Template;
+use page::Template;
+use page::{Block, Problem};
 use parking_lot::Mutex;
 use record::{Owner, Records};
 use serde::Deserialize;
@@ -482,7 +483,7 @@ impl Agent {
                 context.page, problem.line, problem.message
             ));
         }
-        let text = pages::markdown(&page);
+        let text = page::markdown(&page);
         Ok(if page.blocks.is_empty() {
             format!("{text}\n_Nothing is known here yet._")
         } else {
@@ -491,10 +492,10 @@ impl Agent {
     }
 }
 
-fn problem_in(blocks: &[PageBlock]) -> Option<&PageProblem> {
+fn problem_in(blocks: &[Block]) -> Option<&Problem> {
     blocks.iter().find_map(|block| match block {
-        PageBlock::Problem(problem) => Some(problem),
-        PageBlock::Section { blocks, .. } | PageBlock::Details { blocks, .. } => {
+        Block::Problem(problem) => Some(problem),
+        Block::Section { blocks, .. } | Block::Details { blocks, .. } => {
             problem_in(blocks)
         }
         _ => None,

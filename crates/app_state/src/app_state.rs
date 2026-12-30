@@ -44,6 +44,7 @@ use git::{Changes, Repositories};
 use gpui_kit::{
     AppContext, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity,
 };
+use page::Pages;
 use project::Projects;
 use settings::Preferences;
 use taskfile::{Taskfile, Tasks};
@@ -91,6 +92,7 @@ pub struct Parts {
     pub searcher: Option<Arc<dyn Searcher>>,
     pub tasks: Option<Arc<dyn Tasks>>,
     pub files: Option<Arc<dyn Files>>,
+    pub pages: Option<Arc<dyn page::Source>>,
     /// Without it the default ones hold.
     pub settings: Option<Arc<dyn settings::Files>>,
 }
@@ -106,6 +108,7 @@ pub struct AppState {
     search: Option<Search>,
     tasks: Option<Entity<Taskfile>>,
     explorer: Option<Entity<Explorer>>,
+    pages: Option<Entity<Pages>>,
     diffs: HashMap<EditorTab, changes::OpenDiff>,
     diagnostics: Diagnostics,
     /// The loads that run. A new load of the same data takes the place of the old one, which ends
@@ -116,7 +119,6 @@ pub struct AppState {
     chat_ticker: Option<Task<()>>,
     /// The open conversation has changed since its last read began.
     is_thread_stale: bool,
-    page_read: pages::PageRead,
     /// The threads whose Claude starts.
     starting: HashMap<ThreadId, Task<()>>,
     drafts: threads::Drafts,
@@ -181,6 +183,7 @@ impl AppState {
             searcher,
             tasks,
             files,
+            pages,
             settings,
         } = parts;
         // Before the first load, so that no change is missed.
@@ -217,6 +220,10 @@ impl AppState {
         if let Some(explorer) = &explorer {
             Self::follow_explorer(explorer, cx);
         }
+        let pages = pages.map(|it| cx.new(|cx| Pages::new(it, cx)));
+        if let Some(pages) = &pages {
+            Self::follow_pages(pages, cx);
+        }
 
         let mut state = Self {
             data: Data::restored(&layout),
@@ -229,13 +236,13 @@ impl AppState {
             search,
             tasks,
             explorer,
+            pages,
             diffs: HashMap::new(),
             diagnostics,
             loads: HashMap::new(),
             run_reads: workflows::RunReads::default(),
             chat_ticker: None,
             is_thread_stale: false,
-            page_read: pages::PageRead::default(),
             starting: HashMap::new(),
             drafts: threads::Drafts::default(),
             known_problems: HashSet::new(),
@@ -302,7 +309,7 @@ impl AppState {
         self.backend.offers(feature)
             && match feature {
                 Feature::Profiles => true,
-                Feature::Threads | Feature::Pages | Feature::Workflows => {
+                Feature::Threads | Feature::Workflows => {
                     self.data.workspace.is_some()
                 }
                 // These need the folder of the workspace too.
@@ -319,6 +326,7 @@ impl AppState {
             Panel::Changes => self.offers_changes(),
             Panel::Search => self.offers_search(),
             Panel::FileExplorer => self.offers_explorer(),
+            Panel::Pages | Panel::ProjectPages => self.offers_pages(),
             Panel::Project => self.data.workspace.is_some(),
             panel => panel.feature().is_none_or(|feature| self.offers(feature)),
         }
@@ -380,6 +388,7 @@ impl AppState {
         self.remember_location();
         self.follow_search_panel(cx);
         self.tell_folders();
+        self.show_pages(cx);
         let mut snapshot = self.data.snapshot();
         snapshot["workspaces"] = self.workspaces(cx).summary();
         snapshot["projects"] = self.projects(cx).summary();
@@ -389,6 +398,7 @@ impl AppState {
         snapshot["settings"] = self.preferences.read(cx).snapshot();
         let tasks = self.tasks.as_ref();
         snapshot["tasks"] = tasks.map(|it| it.read(cx).tasks().summary()).into();
+        snapshot["pages"] = self.pages_snapshot(cx);
         snapshot["git"] = self.changes_snapshot(cx);
         self.diagnostics.set_state(snapshot);
         self.keep_layout(cx);

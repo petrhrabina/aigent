@@ -1,5 +1,5 @@
-//! The pages: templates and schemas of the home folder over the records of `store`. A thread of its own
-//! reads the files, hears of their changes and of those of the data, and tells the window.
+//! The pages over templates and schemas of the home folder and the records. A thread of its own reads the
+//! files, hears of their changes and of those of the data, and tells who listens.
 
 mod defaults;
 
@@ -11,16 +11,17 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use db::Changed;
-use domain::{
-    BackendError, BackendEvent, EventSender, Listing, Page, PageContent, PageScope,
-    ProjectId, Result, WorkspaceId,
-};
+use db::{Changed, Database};
 use fs::{Depth, Watch};
-use pages::{Answers, Library, Templates};
+use futures::channel::mpsc::UnboundedReceiver;
+use project::ProjectId;
 use record::{Owner, Records};
-use store::Store;
-use workspace::{LocalStore, Store as _};
+use workspace::Store as _;
+use workspace::WorkspaceId;
+
+use crate::{
+    Answers, Content, Error, Library, News, Page, Scope, Source, Templates,
+};
 
 /// Changes are gathered for this long: an editor saves a file in more steps, and an agent writes many
 /// records at once.
@@ -28,67 +29,67 @@ const GATHERING: Duration = Duration::from_millis(100);
 
 /// Where the files are. They need not be there.
 #[derive(Clone, Debug)]
-pub struct PageFolders {
+pub struct Folders {
+    /// That with the templates of workspaces.
     pub pages: PathBuf,
     /// The name of the folder in `pages` with the templates of projects.
     pub of_projects: String,
+    /// That with the schemas of records.
     pub schemas: PathBuf,
 }
 
-pub(crate) struct Pages {
-    store: Store,
+/// The pages of the person who runs the application.
+pub struct LocalPages {
+    projects: project::LocalStore,
     records: Records,
     /// The templates for each workspace, and those for each project.
     of_workspace: Library,
     of_project: Library,
     /// Set once the files were read for the first time.
     is_ready: Arc<OnceLock<()>>,
-    news: Sender<News>,
+    wakes: Sender<Wake>,
+    changed: events::Sender<News>,
 }
 
 /// What wakes the thread.
-enum News {
+enum Wake {
     /// The files that have changed, none when the system does not know which.
     Files(Vec<PathBuf>),
     Views(Changed),
-    /// Somebody listens to the events from now on.
+    /// Somebody listens to the news from now on.
     Heard,
     End,
 }
 
-impl Drop for Pages {
+impl Drop for LocalPages {
     fn drop(&mut self) {
-        // The listener of the store has the other end too, so it would not close by itself.
-        tell(&self.news, News::End);
+        // The listener of the database has the other end too, so it would not close by itself.
+        tell(&self.wakes, Wake::End);
     }
 }
 
 /// The thread is gone only when it has panicked, which is in the journal, or at the end.
-fn tell(news: &Sender<News>, what: News) {
-    if news.send(what).is_err() {
+fn tell(wakes: &Sender<Wake>, what: Wake) {
+    if wakes.send(what).is_err() {
         tracing::debug!("nobody looks after the pages any more");
     }
 }
 
-fn projects(store: &Store) -> project::LocalStore {
-    project::LocalStore::new(store.database().clone())
-}
-
 /// The owner of the page, with the workspace of a project.
-fn owner_of(store: &Store, scope: &PageScope) -> Result<Owner> {
+fn owner_of(
+    workspaces: &workspace::LocalStore,
+    projects: &project::LocalStore,
+    scope: &Scope,
+) -> Result<Owner, Error> {
     Ok(match scope {
-        PageScope::Workspace(workspace) => Owner {
+        Scope::Workspace(workspace) => Owner {
             workspace: workspace.clone(),
             project: None,
         },
-        PageScope::Project(project) => {
-            let main = projects(store).find(project)?.main;
-            let mut rows = LocalStore::new(store.database().clone())
-                .list()?
-                .into_iter();
-            let row = rows.find(|row| row.cwd == main).ok_or_else(|| {
-                BackendError::not_found("The workspace of the project")
-            })?;
+        Scope::Project(project) => {
+            let main = projects.find(project)?.main;
+            let mut rows = workspaces.list()?.into_iter();
+            let row = rows.find(|row| row.cwd == main).ok_or(Error::NoWorkspace)?;
             Owner {
                 workspace: row.id,
                 project: Some(project.clone()),
@@ -97,83 +98,104 @@ fn owner_of(store: &Store, scope: &PageScope) -> Result<Owner> {
     })
 }
 
-impl Pages {
-    /// Reads nothing yet, the thread does. The calls wait for it.
+impl LocalPages {
+    /// Reads nothing yet, a thread of its own does and the calls wait for it. When there are no pages,
+    /// those that Aigent brings are written to the folder, once.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoThread`] when the thread does not start.
     pub fn start(
-        store: &Store,
+        database: &Database,
         records: &Records,
-        folders: PageFolders,
-        events: EventSender,
-    ) -> Result<Arc<Self>> {
-        let (news, heard) = unbounded();
+        folders: Folders,
+    ) -> Result<Arc<Self>, Error> {
+        let (wakes, heard) = unbounded();
+        let workspaces = workspace::LocalStore::new(database.clone());
+        let projects = project::LocalStore::new(database.clone());
         let library = || {
-            let (store, records) = (store.clone(), records.clone());
+            let (workspaces, projects) = (workspaces.clone(), projects.clone());
+            let records = records.clone();
             Library::new(Templates::default(), move |scope| {
-                let queries = records.queries(owner_of(&store, scope)?)?;
+                let queries =
+                    records.queries(owner_of(&workspaces, &projects, scope)?)?;
                 Ok(Box::new(queries) as Box<dyn Answers>)
             })
         };
         let pages = Arc::new(Self {
-            store: store.clone(),
             records: records.clone(),
             of_workspace: library(),
             of_project: library(),
+            projects,
             is_ready: Arc::default(),
-            news: news.clone(),
+            wakes: wakes.clone(),
+            changed: events::Sender::default(),
         });
-        store.database().on_changed({
-            let news = news.clone();
-            move |change| tell(&news, News::Views(change.clone()))
+        database.on_changed({
+            let wakes = wakes.clone();
+            move |change| tell(&wakes, Wake::Views(change.clone()))
         });
         let keeper = Keeper {
             pages: Arc::downgrade(&pages),
+            database: database.clone(),
             folders,
-            events,
-            news,
+            changed: pages.changed.clone(),
+            wakes,
             problems: Problems::default(),
         };
         let is_ready = Ready(pages.is_ready.clone());
         thread::Builder::new()
             .name("pages".into())
             .spawn(move || keeper.run(&heard, is_ready))
-            .map_err(|error| {
-                BackendError::failed("The pages cannot be used", error)
-            })?;
+            .map_err(|error| Error::NoThread(Arc::new(error)))?;
         Ok(pages)
     }
 
-    /// The events have a listener, so it can be told what was wrong before.
-    pub(crate) fn has_listener(&self) {
-        tell(&self.news, News::Heard);
-    }
-
-    fn library(&self, scope: &PageScope) -> &Library {
+    fn library(&self, scope: &Scope) -> &Library {
         self.is_ready.wait();
         match scope {
-            PageScope::Workspace(_) => &self.of_workspace,
-            PageScope::Project(_) => &self.of_project,
+            Scope::Workspace(_) => &self.of_workspace,
+            Scope::Project(_) => &self.of_project,
         }
     }
 
-    pub fn folder(&self, scope: &PageScope, folder: &str) -> Result<Listing<Page>> {
-        self.library(scope).folder(scope, folder)
-    }
-
-    pub fn search(&self, scope: &PageScope, query: &str) -> Result<Listing<Page>> {
-        self.library(scope).search(scope, query)
-    }
-
-    /// For the window, which hears of its changes from now on.
-    pub fn follow(&self, scope: &PageScope, id: &str) -> Result<PageContent> {
-        self.library(scope).follow(scope, id)
-    }
-
-    pub fn page(&self, scope: &PageScope, id: &str) -> Result<PageContent> {
+    /// The page with the data of now, for who does not follow it.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Source::follow`].
+    pub fn page(&self, scope: &Scope, id: &str) -> Result<Content, Error> {
         self.library(scope).page(scope, id)
     }
 
-    pub(crate) fn project_name(&self, project: &ProjectId) -> Result<String> {
-        Ok(projects(&self.store).find(project)?.name)
+    /// The name of a project, for who writes of its pages.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is no such project or it cannot be read.
+    pub fn project_name(&self, project: &ProjectId) -> Result<String, Error> {
+        Ok(self.projects.find(project)?.name)
+    }
+}
+
+impl Source for LocalPages {
+    fn changed(&self) -> UnboundedReceiver<News> {
+        let news = self.changed.subscribe();
+        // It can be told what was wrong before.
+        tell(&self.wakes, Wake::Heard);
+        news
+    }
+
+    fn folder(&self, scope: &Scope, folder: &str) -> Result<Vec<Page>, Error> {
+        self.library(scope).folder(scope, folder)
+    }
+
+    fn search(&self, scope: &Scope, query: &str) -> Result<Vec<Page>, Error> {
+        self.library(scope).search(scope, query)
+    }
+
+    fn follow(&self, scope: &Scope, id: &str) -> Result<Content, Error> {
+        self.library(scope).follow(scope, id)
     }
 }
 
@@ -189,22 +211,22 @@ impl Drop for Ready {
 /// What is wrong with the files as a whole, and what of it the user does not know yet.
 #[derive(Default)]
 struct Problems {
-    of_schemas: Vec<BackendError>,
-    of_templates: Vec<BackendError>,
-    of_watch: Vec<BackendError>,
-    of_defaults: Vec<BackendError>,
-    untold: Vec<BackendError>,
+    of_schemas: Vec<Error>,
+    of_templates: Vec<Error>,
+    of_watch: Vec<Error>,
+    of_defaults: Vec<Error>,
+    untold: Vec<Error>,
     is_heard: bool,
 }
 
 impl Problems {
     /// Takes `now` in place of `known`. What was there already is no news.
-    fn replace(
-        known: &mut Vec<BackendError>,
-        untold: &mut Vec<BackendError>,
-        now: Vec<BackendError>,
-    ) {
-        untold.extend(now.iter().filter(|it| !known.contains(it)).cloned());
+    fn replace(known: &mut Vec<Error>, untold: &mut Vec<Error>, now: Vec<Error>) {
+        untold.extend(
+            now.iter()
+                .filter(|it| !known.iter().any(|known| known.is_same(it)))
+                .cloned(),
+        );
         *known = now;
     }
 }
@@ -212,22 +234,22 @@ impl Problems {
 /// What the thread has.
 struct Keeper {
     /// The thread must not keep them alive.
-    pages: Weak<Pages>,
-    folders: PageFolders,
-    events: EventSender,
+    pages: Weak<LocalPages>,
+    database: Database,
+    folders: Folders,
+    changed: events::Sender<News>,
     /// For the watch of the files.
-    news: Sender<News>,
+    wakes: Sender<Wake>,
     problems: Problems,
 }
 
 impl Keeper {
-    fn run(mut self, heard: &Receiver<News>, is_ready: Ready) {
+    fn run(mut self, heard: &Receiver<Wake>, is_ready: Ready) {
         // Before the first read, so that no change is missed. It ends with the thread.
         let _watcher = match self.watch() {
             Ok(watcher) => Some(watcher),
             Err(error) => {
-                let what = "Changes of the files of pages will be seen only after a restart";
-                let error = BackendError::failed(what, error);
+                let error = Error::NotWatched(Arc::new(error));
                 let problems = &mut self.problems;
                 Problems::replace(
                     &mut problems.of_watch,
@@ -242,7 +264,7 @@ impl Keeper {
                 return;
             };
             let added = defaults::add(
-                &pages.store,
+                &self.database,
                 &self.folders.pages,
                 &self.folders.schemas,
             );
@@ -258,40 +280,40 @@ impl Keeper {
         drop(is_ready);
 
         while let Ok(first) = heard.recv() {
-            let mut news = vec![first];
+            let mut wakes = vec![first];
             let end = Instant::now() + GATHERING;
             while let Ok(next) = heard.recv_deadline(end) {
-                news.push(next);
+                wakes.push(next);
             }
-            if news.iter().any(|it| matches!(it, News::End)) {
+            if wakes.iter().any(|it| matches!(it, Wake::End)) {
                 return;
             }
             let Some(pages) = self.pages.upgrade() else {
                 return;
             };
-            self.take(&pages, news);
+            self.take(&pages, wakes);
         }
     }
 
     fn watch(&self) -> io::Result<Watch> {
-        let news = self.news.clone();
+        let wakes = self.wakes.clone();
         let folders = [&self.folders.pages, &self.folders.schemas];
         let folders = folders.map(PathBuf::as_path);
         fs::watch(folders, Depth::All, move |paths| {
-            tell(&news, News::Files(paths));
+            tell(&wakes, Wake::Files(paths));
         })
     }
 
-    fn take(&mut self, pages: &Pages, news: Vec<News>) {
+    fn take(&mut self, pages: &LocalPages, wakes: Vec<Wake>) {
         let (mut files, mut changes) = (Vec::new(), Vec::new());
         let mut is_all = false;
-        for news in news {
-            match news {
-                News::Files(paths) if paths.is_empty() => is_all = true,
-                News::Files(paths) => files.extend(paths),
-                News::Views(change) => changes.push(change),
-                News::Heard => self.problems.is_heard = true,
-                News::End => {}
+        for wake in wakes {
+            match wake {
+                Wake::Files(paths) if paths.is_empty() => is_all = true,
+                Wake::Files(paths) => files.extend(paths),
+                Wake::Views(change) => changes.push(change),
+                Wake::Heard => self.problems.is_heard = true,
+                Wake::End => {}
             }
         }
         let has_changed = |folder: &Path| {
@@ -306,7 +328,7 @@ impl Keeper {
             has_changed(&self.folders.pages),
         );
         if schemas {
-            // The store tells of the views, which is the next news.
+            // The database tells of the views, which is the next wake.
             self.read_schemas(pages);
         }
         if templates {
@@ -315,21 +337,21 @@ impl Keeper {
         self.tell_of(pages, changes);
         if self.problems.is_heard && !self.problems.untold.is_empty() {
             let problems = std::mem::take(&mut self.problems.untold);
-            self.events.send(&BackendEvent::PageProblems(problems));
+            self.changed.send(&News::Problems(problems));
         }
     }
 
-    fn read_schemas(&mut self, pages: &Pages) {
+    fn read_schemas(&mut self, pages: &LocalPages) {
         let now = match pages.records.load_schemas(&self.folders.schemas) {
             Ok(loaded) => loaded.problems,
             Err(error) => vec![error],
         };
-        let now = now.into_iter().map(BackendError::from).collect();
+        let now = now.into_iter().map(Error::from).collect();
         let problems = &mut self.problems;
         Problems::replace(&mut problems.of_schemas, &mut problems.untold, now);
     }
 
-    fn read_templates(&mut self, pages: &Pages) {
+    fn read_templates(&mut self, pages: &LocalPages) {
         let of_projects = self.folders.of_projects.as_str();
         let own = Templates::read(&self.folders.pages, Some(of_projects));
         let inner = Templates::read(&self.folders.pages.join(of_projects), None);
@@ -344,21 +366,20 @@ impl Keeper {
             self.tell_of_pages(changed.pages);
         }
         if has_list {
-            self.events
-                .send(&BackendEvent::PagesChanged { workspace: None });
+            self.changed.send(&News::List { workspace: None });
         }
         let problems = &mut self.problems;
         Problems::replace(&mut problems.of_templates, &mut problems.untold, now);
     }
 
-    fn tell_of_pages(&self, changed: Vec<(PageScope, String)>) {
+    fn tell_of_pages(&self, changed: Vec<(Scope, String)>) {
         for (scope, id) in changed {
-            self.events.send(&BackendEvent::PageChanged { scope, id });
+            self.changed.send(&News::Page { scope, id });
         }
     }
 
     /// The data have changed. Many changes of one workspace are one.
-    fn tell_of(&self, pages: &Pages, changes: Vec<Changed>) {
+    fn tell_of(&self, pages: &LocalPages, changes: Vec<Changed>) {
         let mut gathered: Vec<(Option<WorkspaceId>, BTreeSet<String>)> = Vec::new();
         for change in changes {
             let workspace = change.workspace.map(WorkspaceId::new);
@@ -371,8 +392,8 @@ impl Keeper {
         for (workspace, views) in gathered {
             // Whose a project is would be a read of the database. One of another workspace is only
             // asked for once more.
-            let is_of = |scope: &PageScope| match (scope, &workspace) {
-                (PageScope::Workspace(it), Some(workspace)) => it == workspace,
+            let is_of = |scope: &Scope| match (scope, &workspace) {
+                (Scope::Workspace(it), Some(workspace)) => it == workspace,
                 _ => true,
             };
             let mut has_list = false;
@@ -382,7 +403,7 @@ impl Keeper {
                 self.tell_of_pages(news.pages);
             }
             if has_list {
-                self.events.send(&BackendEvent::PagesChanged { workspace });
+                self.changed.send(&News::List { workspace });
             }
         }
     }

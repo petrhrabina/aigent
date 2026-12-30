@@ -1,12 +1,13 @@
 //! The open page in the center.
 
+use loadable::Loadable;
 use std::sync::Arc;
 
-use app_state::{AppState, Loadable, Slot, View};
-use domain::{PageContent, PageScope};
+use app_state::{AppState, View};
 use gpui_kit::{
     AnyElement, App, AppContext, Entity, IntoElement, Subscription, Window,
 };
+use page::{Content, Scope};
 use page_view::{LinkClicked, PageView};
 use ui::{failed, loading};
 
@@ -17,9 +18,9 @@ pub(crate) struct OpenPage {
 }
 
 struct Shown {
-    scope: PageScope,
+    scope: Scope,
     id: String,
-    content: Arc<PageContent>,
+    content: Arc<Content>,
     view: Entity<PageView>,
     _links: Subscription,
 }
@@ -34,8 +35,8 @@ impl OpenPage {
         cx: &mut App,
     ) {
         let data = state.read(cx);
-        let (View::Page { scope, id, .. }, Loadable::Ready(content)) =
-            (&data.view, &data.page)
+        let (View::Page { scope, id, .. }, Some(Loadable::Ready(content))) =
+            (&data.view, data.page(cx))
         else {
             return;
         };
@@ -74,15 +75,17 @@ impl OpenPage {
     }
 
     pub(crate) fn draw(&self, state: &Entity<AppState>, cx: &App) -> AnyElement {
-        match &state.read(cx).page {
-            Loadable::Loading => loading(cx),
-            Loadable::Failed(error) => {
-                let state = state.clone();
+        match state.read(cx).page(cx) {
+            None | Some(Loadable::Loading) => loading(cx),
+            Some(Loadable::Failed(error)) => {
+                let pages = state.read(cx).pages().cloned();
                 failed("retry-page", error, move |_, _, cx| {
-                    state.update(cx, |state, cx| state.retry(Slot::Page, cx));
+                    if let Some(pages) = &pages {
+                        pages.update(cx, page::Pages::retry);
+                    }
                 })
             }
-            Loadable::Ready(_) => match &self.shown {
+            Some(Loadable::Ready(_)) => match &self.shown {
                 Some(shown) => shown.view.clone().into_any_element(),
                 // It follows with the change of the state that is just being told.
                 None => loading(cx),

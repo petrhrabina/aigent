@@ -5,11 +5,10 @@ use std::error::Error;
 use std::sync::Arc;
 
 use claude_agent::Tool;
-use domain::{BackendError, Page, PageScope, ProjectId, Result, WorkspaceId};
+use domain::{ProjectId, WorkspaceId};
+use page::{LocalPages, Page, Scope, Source as _};
 use schemars::JsonSchema;
 use serde::Deserialize;
-
-use crate::pages::Pages;
 
 /// The pages of a project have this before their names, as on the disk.
 const OF_PROJECT: &str = "projects/";
@@ -62,14 +61,14 @@ pub(crate) fn names() -> Vec<String> {
 }
 
 pub(crate) fn tools(
-    pages: &Arc<Pages>,
-    reader: impl Fn() -> Result<Reader> + Clone + Send + Sync + 'static,
+    pages: &Arc<LocalPages>,
+    reader: impl Fn() -> domain::Result<Reader> + Clone + Send + Sync + 'static,
 ) -> Vec<Tool> {
     vec![
         Tool::new(
             LIST,
             "Lists the pages of documentation about this workspace, and about the project of this \
-             conversation if it has one. Pages are made of current data, so they are always up to date.",
+             conversation if it has one. LocalPages are made of current data, so they are always up to date.",
             answering(pages, &reader, list),
         ),
         Tool::new(
@@ -89,53 +88,56 @@ pub(crate) fn tools(
 /// What a tool does: `answer` with the pages of whoever asks. The session must not keep the pages after
 /// the backend.
 fn answering<Input: 'static, Whose>(
-    pages: &Arc<Pages>,
+    pages: &Arc<LocalPages>,
     reader: &Whose,
-    answer: fn(&Pages, &Reader, &Input) -> Result<String>,
-) -> impl Fn(Input) -> std::result::Result<String, String> + use<Input, Whose>
+    answer: fn(&LocalPages, &Reader, &Input) -> Result<String, String>,
+) -> impl Fn(Input) -> Result<String, String> + use<Input, Whose>
 where
-    Whose: Fn() -> Result<Reader> + Clone + Send + Sync + 'static,
+    Whose: Fn() -> domain::Result<Reader> + Clone + Send + Sync + 'static,
 {
     let (pages, reader) = (Arc::downgrade(pages), reader.clone());
     move |input| {
         let pages = pages.upgrade().ok_or("Aigent is closing")?;
         let reader = reader().map_err(|error| in_words(&error))?;
-        answer(&pages, &reader, &input).map_err(|error| in_words(&error))
+        answer(&pages, &reader, &input)
     }
 }
 
 /// An error for Claude, which has no journal: with its causes.
-fn in_words(error: &BackendError) -> String {
-    let mut text = error.to_string();
-    let mut source = error.source();
-    while let Some(cause) = source {
-        text = format!("{text}: {cause}");
-        source = cause.source();
-    }
-    text
+fn in_words(error: &dyn Error) -> String {
+    let parts = [error.to_string()]
+        .into_iter()
+        .chain(loadable::causes(error));
+    parts.collect::<Vec<_>>().join(": ")
 }
 
 impl Reader {
     /// The workspace first, with what is before the names of the pages.
-    fn scopes(&self) -> Vec<(PageScope, &'static str)> {
-        let workspace = PageScope::Workspace(self.workspace.clone());
-        let project = self.project.clone().map(PageScope::Project);
+    fn scopes(&self) -> Vec<(Scope, &'static str)> {
+        let workspace = Scope::Workspace(self.workspace.clone());
+        let project = self.project.clone().map(Scope::Project);
         let project = project.map(|it| (it, OF_PROJECT));
         [(workspace, "")].into_iter().chain(project).collect()
     }
 }
 
-fn list(pages: &Pages, reader: &Reader, _: &ListInput) -> Result<String> {
+fn list(
+    pages: &LocalPages,
+    reader: &Reader,
+    _: &ListInput,
+) -> Result<String, String> {
     let mut written = Vec::new();
     for (scope, prefix) in reader.scopes() {
         let title = match &scope {
-            PageScope::Workspace(_) => "Workspace".to_string(),
-            PageScope::Project(project) => {
-                format!("Project {}", pages.project_name(project)?)
+            Scope::Workspace(_) => "Workspace".to_string(),
+            Scope::Project(project) => {
+                let name = pages.project_name(project);
+                format!("Project {}", name.map_err(|error| in_words(&error))?)
             }
         };
         written.push(format!("# {title}\n"));
-        let listed = pages.search(&scope, "")?.items;
+        let listed = pages.search(&scope, "");
+        let listed = listed.map_err(|error| in_words(&error))?;
         if listed.is_empty() {
             written.push("_No pages_".to_string());
         }
@@ -152,42 +154,52 @@ fn list(pages: &Pages, reader: &Reader, _: &ListInput) -> Result<String> {
     Ok(written.join("\n").trim_end().to_string())
 }
 
-fn read(pages: &Pages, reader: &Reader, input: &ReadInput) -> Result<String> {
+fn read(
+    pages: &LocalPages,
+    reader: &Reader,
+    input: &ReadInput,
+) -> Result<String, String> {
     let name = input.page.trim();
     let of_project = reader.project.clone().zip(name.strip_prefix(OF_PROJECT));
     let (scope, id) = match of_project {
-        Some((project, id)) => (PageScope::Project(project), id),
-        None => (PageScope::Workspace(reader.workspace.clone()), name),
+        Some((project, id)) => (Scope::Project(project), id),
+        None => (Scope::Workspace(reader.workspace.clone()), name),
     };
-    let content = pages.page(&scope, id)?;
-    let mut text = pages::markdown(&content);
+    let content = pages.page(&scope, id);
+    let content = content.map_err(|error| in_words(&error))?;
+    let mut text = page::markdown(&content);
     if content.blocks.is_empty() {
         text += "\n_There is nothing to show yet._\n";
     }
     if let Some(section) = &input.section {
         text = section_of(&text, section).ok_or_else(|| {
             let known = headings(&text).map(|it| it.title).collect::<Vec<_>>();
-            BackendError::refused(format!(
+            format!(
                 "The page {name} has no section {section}. It has: {}",
                 known.join(", ")
-            ))
+            )
         })?;
     }
     Ok(part_of(&text, input.from_line.unwrap_or(1).max(1)))
 }
 
-fn search(pages: &Pages, reader: &Reader, input: &SearchInput) -> Result<String> {
+fn search(
+    pages: &LocalPages,
+    reader: &Reader,
+    input: &SearchInput,
+) -> Result<String, String> {
     let query = input.query.to_lowercase();
     let words: Vec<_> = query.split_whitespace().collect();
     if words.is_empty() {
-        return Err(BackendError::refused("The query has no words"));
+        return Err("The query has no words".to_string());
     }
     let mut found = Vec::new();
     let mut count = 0;
     for (scope, prefix) in reader.scopes() {
-        for page in pages.search(&scope, "")?.items {
+        let listed = pages.search(&scope, "");
+        for page in listed.map_err(|error| in_words(&error))? {
             let text = match pages.page(&scope, &page.id) {
-                Ok(content) => pages::markdown(&content),
+                Ok(content) => page::markdown(&content),
                 // Another page can be the one that is looked for.
                 Err(error) => {
                     tracing::debug!(%error, "a page was not searched");

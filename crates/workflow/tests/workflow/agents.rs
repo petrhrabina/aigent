@@ -4,7 +4,7 @@ use std::{thread, time::Duration};
 
 use claude_agent::Message;
 use domain::{ErrorKind, RunId, State};
-use pages::Template;
+use page::Template;
 use record::Owner;
 use serde_json::{Value, json};
 use store::{RunRow, StepRow};
@@ -290,7 +290,7 @@ fn an_output_is_a_record_that_a_page_shows() {
             ..world.owner.clone()
         };
         let mut queries = world.records().queries(owner).unwrap();
-        pages::markdown(&template.evaluate(&mut queries).0)
+        page::markdown(&template.evaluate(&mut queries).0)
     };
     let mut step = agent("ticket", r#"json {"title":"Crash"}"#, "ticket");
     step["record"] = json!({ "key": "title" });

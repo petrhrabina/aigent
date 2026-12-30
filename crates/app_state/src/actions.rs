@@ -2,10 +2,11 @@
 //! them.
 
 use domain::{
-    Backend, ChatOption, Decision, NewThread, PageScope, Profile, ProjectId, Result,
-    Thread, ThreadId, WorktreeId, begins_anew,
+    Backend, ChatOption, Decision, NewThread, Profile, ProjectId, Result, Thread,
+    ThreadId, WorktreeId, begins_anew,
 };
 use gpui_kit::{Context, Task};
+use page::Scope;
 
 use crate::AppState;
 use crate::data::{Loadable, Panel, View};
@@ -60,14 +61,14 @@ impl AppState {
             Panel::Pages => matches!(
                 &self.data.view,
                 View::Page {
-                    scope: PageScope::Workspace(_),
+                    scope: Scope::Workspace(_),
                     ..
                 }
             ),
             Panel::ProjectPages => matches!(
                 &self.data.view,
                 View::Page {
-                    scope: PageScope::Project(_),
+                    scope: Scope::Project(_),
                     ..
                 }
             ),
@@ -119,12 +120,10 @@ impl AppState {
     pub fn open_project(&mut self, project: ProjectId, cx: &mut Context<Self>) {
         self.note("open project", &project);
         self.enter_project(project, cx);
-        self.changed(cx);
     }
 
-    /// Sets the project and its page at once, before anything is loaded: `reload` tells about the
-    /// change, and the history would keep a place "a project with the overview of the workspace",
-    /// which does not exist.
+    /// Sets the project and its page at once: the history would keep a place "a project with the overview
+    /// of the workspace", which does not exist.
     pub(crate) fn enter_project(
         &mut self,
         project: ProjectId,
@@ -133,11 +132,8 @@ impl AppState {
         self.data.panel = Panel::Project;
         self.set_view(View::Project);
         self.data.is_sidebar_collapsed = false;
-        if self.data.project.as_ref() != Some(&project) {
-            self.data.project = Some(project);
-            self.data.context = Loadable::Loading;
-        }
-        self.reload(Slot::Context, cx);
+        self.data.project = Some(project);
+        self.changed(cx);
     }
 
     // Threads

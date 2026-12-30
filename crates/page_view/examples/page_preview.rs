@@ -11,8 +11,8 @@ use gpui_kit::{
     ParentElement, Point, Render, Styled, Window, WindowBounds, WindowOptions, div,
     init, open_window, platform, px, size,
 };
+use page::Template;
 use page_view::PageView;
-use pages::Template;
 use record::{Owner, Record, Records};
 use serde_json::json;
 use workspace::LocalStore;
@@ -115,7 +115,7 @@ impl Render for Padded {
 
 fn page(
     home: &Path,
-) -> std::result::Result<domain::PageContent, Box<dyn std::error::Error>> {
+) -> std::result::Result<page::Content, Box<dyn std::error::Error>> {
     let database = Database::open(&home.join("aigent.db"))?;
     let store = Records::new(database.clone());
     let schemas = home.join("schema");

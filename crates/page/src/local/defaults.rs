@@ -2,12 +2,13 @@
 
 use std::io::{self, Write as _};
 use std::path::Path;
+use std::sync::Arc;
 
-use domain::{BackendError, Result};
+use db::Database;
 use fs::OpenOptions;
-use pages::Templates;
 use serde_json::json;
-use store::Store;
+
+use crate::{Error, Templates};
 
 /// By this the database knows that the user had them already. Those that the user has deleted do not
 /// come back.
@@ -27,11 +28,12 @@ const EXAMPLE_SCHEMA: (&str, &str) = (
 );
 
 /// Writes them when there is no page yet, once for ever.
-pub(super) fn add(store: &Store, pages: &Path, schemas: &Path) -> Result<()> {
-    let is_added = store.database().state(ADDED).map_err(|error| {
-        BackendError::failed("It is not known whether there are pages", error)
-    })?;
-    if is_added.is_some() {
+pub(super) fn add(
+    database: &Database,
+    pages: &Path,
+    schemas: &Path,
+) -> Result<(), Error> {
+    if database.state(ADDED).map_err(Error::NotKnown)?.is_some() {
         return Ok(());
     }
     let (templates, problems) = Templates::read(pages, None);
@@ -40,10 +42,10 @@ pub(super) fn add(store: &Store, pages: &Path, schemas: &Path) -> Result<()> {
         return Ok(());
     }
     if templates.is_empty() {
-        let write = |folder: &Path, (name, text): (&str, &str)| {
-            write_new(&folder.join(name), text).map_err(|error| {
-                let what = format!("The default page {name} could not be written");
-                BackendError::failed(what, error)
+        let write = |folder: &Path, (name, text): (&'static str, &str)| {
+            write_new(&folder.join(name), text).map_err(|error| Error::NotWritten {
+                name,
+                source: Arc::new(error),
             })
         };
         write(pages, OVERVIEW)?;
@@ -52,10 +54,9 @@ pub(super) fn add(store: &Store, pages: &Path, schemas: &Path) -> Result<()> {
             write(pages, EXAMPLE)?;
         }
     }
-    let database = store.database();
-    database.set_state(ADDED, &json!(true)).map_err(|error| {
-        BackendError::failed("The default pages will be written again", error)
-    })
+    database
+        .set_state(ADDED, &json!(true))
+        .map_err(Error::NotKnown)
 }
 
 /// Says whether the file was written. One that is there already stays as it is.

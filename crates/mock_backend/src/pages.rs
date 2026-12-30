@@ -8,11 +8,11 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use domain::{
-    BackendError, BackendEvent, Cell, Listing, Page, PageContent, PageScope, Result,
-    Rows,
+use futures::channel::mpsc::UnboundedReceiver;
+use page::{
+    Answers, Changed, Content, Error, Library, News, Page, Scope, Source, Templates,
 };
-use pages::{Answers, Changed, Library, Templates};
+use record::{Cell, Rows};
 
 /// A page: its path without the end of the file, such as `Guides/Unit Tests`, and its template.
 pub(crate) struct MockPage {
@@ -101,20 +101,16 @@ fn templates(pages: Vec<MockPage>) -> Templates {
     templates
 }
 
-fn unreadable(id: &str) -> BackendError {
-    BackendError::failed(
-        format!("The page {id} cannot be read"),
-        BackendError::failed(
-            format!("cannot decode {id}"),
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "stream did not contain valid UTF-8",
-            ),
-        ),
-    )
+fn unreadable(id: &str) -> Error {
+    let why = "stream did not contain valid UTF-8";
+    let source = std::io::Error::new(std::io::ErrorKind::InvalidData, why);
+    Error::PageNotRead {
+        id: id.to_string(),
+        source: Arc::new(source),
+    }
 }
 
-type Tables = HashMap<(PageScope, String), Rows>;
+type Tables = HashMap<(Scope, String), Rows>;
 
 fn lock(tables: &Mutex<Tables>) -> MutexGuard<'_, Tables> {
     tables.lock().unwrap_or_else(PoisonError::into_inner)
@@ -123,22 +119,23 @@ fn lock(tables: &Mutex<Tables>) -> MutexGuard<'_, Tables> {
 /// The pages of the whole world.
 #[derive(Default)]
 pub(crate) struct Pages {
-    libraries: Mutex<HashMap<PageScope, Arc<Library>>>,
+    libraries: Mutex<HashMap<Scope, Arc<Library>>>,
     /// The records by whose they are and by their kind.
     tables: Arc<Mutex<Tables>>,
+    changed: events::Sender<News>,
 }
 
 impl Pages {
-    fn library(&self, scope: &PageScope) -> Result<Arc<Library>> {
+    fn library(&self, scope: &Scope) -> Result<Arc<Library>, Error> {
         let libraries = self
             .libraries
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let library = libraries.get(scope).cloned();
-        library.ok_or_else(|| BackendError::not_found("The pages"))
+        library.ok_or(Error::NoWorkspace)
     }
 
-    pub fn set(&self, scope: PageScope, pages: Vec<MockPage>) {
+    pub fn set(&self, scope: Scope, pages: Vec<MockPage>) {
         let tables = self.tables.clone();
         let library = Library::new(templates(pages), move |scope| {
             Ok(Box::new(Records {
@@ -154,71 +151,73 @@ impl Pages {
         libraries.insert(scope, Arc::new(library));
     }
 
-    pub fn folder(&self, scope: &PageScope, folder: &str) -> Result<Listing<Page>> {
-        self.library(scope)?.folder(scope, folder)
-    }
-
-    pub fn search(&self, scope: &PageScope, query: &str) -> Result<Listing<Page>> {
-        self.library(scope)?.search(scope, query)
-    }
-
-    pub fn page(&self, scope: &PageScope, id: &str) -> Result<PageContent> {
-        self.library(scope)?.follow(scope, id)
-    }
-
-    /// The events are those of the application.
+    /// Tells of it as the application does.
     pub fn write_template(
         &self,
-        scope: &PageScope,
+        scope: &Scope,
         id: &str,
         source: Option<&str>,
-    ) -> Result<Vec<BackendEvent>> {
+    ) -> Result<(), Error> {
         let library = self.library(scope)?;
         let mut templates = library.templates();
         match source {
             Some(source) => templates.insert(id, Ok(source.to_string())),
             None => templates.remove(id),
         }
-        Ok(events(library.set_templates(templates)))
+        self.tell(library.set_templates(templates));
+        Ok(())
     }
 
     pub(crate) fn write_rows(
         &self,
-        scope: &PageScope,
+        scope: &Scope,
         kind: &str,
         rows: Rows,
-    ) -> Result<Vec<BackendEvent>> {
+    ) -> Result<(), Error> {
         let library = self.library(scope)?;
         lock(&self.tables).insert((scope.clone(), kind.to_string()), rows);
         let views = [kind.to_string()].into();
-        Ok(events(library.views_changed(&views, |of| of == scope)))
+        self.tell(library.views_changed(&views, |of| of == scope));
+        Ok(())
+    }
+
+    fn tell(&self, changed: Changed) {
+        for (scope, id) in changed.pages {
+            self.changed.send(&News::Page { scope, id });
+        }
+        if changed.has_list {
+            self.changed.send(&News::List { workspace: None });
+        }
     }
 }
 
-fn events(changed: Changed) -> Vec<BackendEvent> {
-    let pages = changed.pages.into_iter();
-    let mut events: Vec<_> = pages
-        .map(|(scope, id)| BackendEvent::PageChanged { scope, id })
-        .collect();
-    if changed.has_list {
-        events.push(BackendEvent::PagesChanged { workspace: None });
+impl Source for Pages {
+    fn changed(&self) -> UnboundedReceiver<News> {
+        self.changed.subscribe()
     }
-    events
+
+    fn folder(&self, scope: &Scope, folder: &str) -> Result<Vec<Page>, Error> {
+        self.library(scope)?.folder(scope, folder)
+    }
+
+    fn search(&self, scope: &Scope, query: &str) -> Result<Vec<Page>, Error> {
+        self.library(scope)?.search(scope, query)
+    }
+
+    fn follow(&self, scope: &Scope, id: &str) -> Result<Content, Error> {
+        self.library(scope)?.follow(scope, id)
+    }
 }
 
 /// The records as they were when the page was opened.
 struct Records {
-    scope: PageScope,
+    scope: Scope,
     tables: Tables,
     read: BTreeSet<String>,
 }
 
 impl Answers for Records {
-    fn rows(
-        &mut self,
-        sql: &str,
-        limit: usize,
-    ) -> std::result::Result<Rows, String> {
+    fn rows(&mut self, sql: &str, limit: usize) -> Result<Rows, String> {
         let words = sql.split_whitespace().collect::<Vec<_>>().join(" ");
         let (columns, kind) = words
             .strip_prefix("select ")
@@ -262,11 +261,7 @@ impl Answers for Records {
         })
     }
 
-    fn has_rows(
-        &mut self,
-        sql: &str,
-        is_value: bool,
-    ) -> std::result::Result<bool, String> {
+    fn has_rows(&mut self, sql: &str, is_value: bool) -> Result<bool, String> {
         let read = self.rows(sql, 1)?;
         let first = read.rows.first().and_then(|row| row.first());
         Ok(first.is_some_and(|it| !is_value || *it != Cell::Null))
@@ -279,13 +274,14 @@ impl Answers for Records {
 
 #[cfg(test)]
 mod tests {
-    use domain::{PageBlock, WorkspaceId};
+    use page::Block;
+    use workspace::WorkspaceId;
 
     use super::*;
 
-    fn world(pages: Vec<MockPage>) -> (Pages, PageScope) {
+    fn world(pages: Vec<MockPage>) -> (Pages, Scope) {
         let world = Pages::default();
-        let scope = PageScope::Workspace(WorkspaceId::new("a"));
+        let scope = Scope::Workspace(WorkspaceId::new("a"));
         world.set(scope.clone(), pages);
         (world, scope)
     }
@@ -300,7 +296,7 @@ mod tests {
         ]);
         let ids = |folder| -> Vec<_> {
             let listing = world.folder(&scope, folder).unwrap();
-            let pages = listing.items.into_iter();
+            let pages = listing.into_iter();
             pages.map(|page| (page.id, page.is_folder)).collect()
         };
         assert_eq!(
@@ -316,12 +312,12 @@ mod tests {
             ]
         );
         assert!(world.folder(&scope, "nowhere").is_err());
-        assert_eq!(world.search(&scope, "tests UNIT").unwrap().items.len(), 1);
-        let easy = world.page(&scope, "guides/installation.mdx").unwrap();
+        assert_eq!(world.search(&scope, "tests UNIT").unwrap().len(), 1);
+        let easy = world.follow(&scope, "guides/installation.mdx").unwrap();
         assert_eq!(easy.title, "Installation");
-        assert_eq!(easy.blocks, [PageBlock::Text("Easy.".into())]);
-        let broken = world.page(&scope, "guides/rollback.mdx").unwrap_err();
-        assert_eq!(broken.causes().len(), 2);
+        assert_eq!(easy.blocks, [Block::Text("Easy.".into())]);
+        let broken = world.follow(&scope, "guides/rollback.mdx").unwrap_err();
+        assert_eq!(loadable::causes(&broken).len(), 1);
     }
 
     #[test]
@@ -329,9 +325,9 @@ mod tests {
         let text =
             "# T\n\nA <b> and `<c> {d}` {e}\n\n```rust\nif a < b {\n```\n<f>\n";
         let (world, scope) = world(vec![real_page("T", text)]);
-        let page = world.page(&scope, "t.mdx").unwrap();
+        let page = world.follow(&scope, "t.mdx").unwrap();
         let expected =
             "A \\<b> and `<c> {d}` \\{e}\n\n```rust\nif a < b {\n```\n\n\\<f>";
-        assert_eq!(page.blocks, [PageBlock::Text(expected.into())]);
+        assert_eq!(page.blocks, [Block::Text(expected.into())]);
     }
 }

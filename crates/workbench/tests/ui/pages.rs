@@ -2,10 +2,14 @@
 //! for both backends runs over both.
 
 use app_state::Notice;
-use backend::{LocalBackend, PageFolders};
+use backend::LocalBackend;
 use diagnostics::capture_all_threads;
-use domain::{Cell, PageBlock, Rows, WorkspaceId};
+use domain::{Cell, Rows, WorkspaceId};
+use gpui_kit::App;
 use gpui_kit::ElementId;
+use loadable::Loadable;
+use page::Source as _;
+use page::{Block, Scope};
 use project::Store as _;
 use record::{Owner, Record, Records};
 use serde_json::json;
@@ -41,12 +45,12 @@ trait World: Backend + Sized + 'static {
     fn start(name: &str, cx: &mut TestAppContext) -> Start<Self>;
 }
 
-type AddPrice<B> = Box<dyn Fn(&B, &PageScope, &str)>;
-type WriteTemplate<B> = Box<dyn Fn(&B, &PageScope, &str, Option<&str>)>;
+type AddPrice<B> = Box<dyn Fn(&B, &Scope, &str)>;
+type WriteTemplate<B> = Box<dyn Fn(&B, &Scope, &str, Option<&str>)>;
 
 struct Start<B> {
     test: Test<B>,
-    scope: PageScope,
+    scope: Scope,
     /// Adds a price for the owner of the scope.
     add_price: AddPrice<B>,
     /// Writes a template of the scope, `None` removes it.
@@ -62,7 +66,7 @@ impl World for MockBackend {
     fn start(name: &str, cx: &mut TestAppContext) -> Start<Self> {
         // Nothing runs in this workspace, so the window comes to rest.
         let test = open(name, 4, cx);
-        let scope = PageScope::Workspace(workspace_of(&test, cx));
+        let scope = Scope::Workspace(workspace_of(&test, cx));
         let prices = std::cell::RefCell::new(Vec::new());
         let rows = |rows: Vec<Vec<Cell>>| Rows {
             columns: vec!["name".into(), "price".into()],
@@ -73,7 +77,7 @@ impl World for MockBackend {
         backend
             .write_records(&scope, "price", rows(vec![]))
             .unwrap();
-        for page in backend.search_pages(&scope, "").unwrap().items {
+        for page in backend.search(&scope, "").unwrap() {
             backend.write_template(&scope, &page.id, None).unwrap();
         }
         for (id, source) in [("prices.mdx", PRICES), ("links.mdx", LINKS)] {
@@ -98,8 +102,8 @@ impl World for MockBackend {
 }
 
 /// The folders for pages in the home folder of the test.
-pub(super) fn folders() -> PageFolders {
-    PageFolders {
+pub(super) fn folders() -> page::Folders {
+    page::Folders {
         pages: paths::Directory::pages_directory().unwrap(),
         of_projects: paths::Directory::PROJECT_PAGES.into(),
         schemas: paths::Directory::schema_directory().unwrap(),
@@ -136,11 +140,11 @@ impl World for LocalBackend {
         let workspace = workspace_of(&test, cx);
         Start {
             test,
-            scope: PageScope::Workspace(workspace.clone()),
+            scope: Scope::Workspace(workspace.clone()),
             add_price: Box::new(move |_, scope, name| {
                 let project = match scope {
-                    PageScope::Workspace(_) => None,
-                    PageScope::Project(project) => Some(project.clone()),
+                    Scope::Workspace(_) => None,
+                    Scope::Project(project) => Some(project.clone()),
                 };
                 let workspace = workspace.clone();
                 write_price(&records, Owner { workspace, project }, name);
@@ -159,15 +163,15 @@ impl World for LocalBackend {
 
 impl<B: Backend + 'static> Test<B> {
     /// Draws until it is so. The mock tells of changes at once, the real one in its time.
-    async fn settle(
+    pub(super) async fn settle(
         &self,
         cx: &mut TestAppContext,
-        mut is_so: impl FnMut(&gpui_kit::Window, &AppState) -> bool,
+        mut is_so: impl FnMut(&gpui_kit::Window, &AppState, &App) -> bool,
     ) {
         use gpui_kit::test::TestAppContextExt as _;
         let state = self.state.clone();
         cx.wait_for(self.window, Duration::from_secs(20), move |window, cx| {
-            is_so(window, state.read(cx))
+            is_so(window, state.read(cx), cx)
         })
         .await;
     }
@@ -180,7 +184,7 @@ impl<B: Backend + 'static> Test<B> {
 
     /// The rows of the first table of the open page.
     fn table(&self, cx: &TestAppContext) -> usize {
-        self.read(cx, table_of)
+        self.read_with(cx, table_of)
     }
 }
 
@@ -190,15 +194,15 @@ fn titles_in(window: &gpui_kit::Window) -> Vec<String> {
     labels.map(std::string::ToString::to_string).collect()
 }
 
-pub(super) fn table_of(state: &AppState) -> usize {
-    let Some(page) = state.page.ready() else {
+pub(super) fn table_of(state: &AppState, cx: &App) -> usize {
+    let Some(page) = state.page(cx).and_then(Loadable::ready) else {
         return 0;
     };
-    let Some(PageBlock::Section { blocks, .. }) = page.blocks.first() else {
+    let Some(Block::Section { blocks, .. }) = page.blocks.first() else {
         return 0;
     };
     match blocks.first() {
-        Some(PageBlock::Table(rows)) => rows.rows.len(),
+        Some(Block::Table(rows)) => rows.rows.len(),
         _ => 0,
     }
 }
@@ -213,7 +217,7 @@ async fn a_page_appears_and_follows_its_data_in_its_place<B: World>(
     assert_eq!(test.page_titles(cx), ["Links"]);
 
     (start.add_price)(&test.backend, scope, "Apple");
-    test.settle(cx, |window, _| titles_in(window) == ["Links", "Prices"])
+    test.settle(cx, |window, _, _| titles_in(window) == ["Links", "Prices"])
         .await;
     test.click_label("Prices", cx);
     assert_eq!(test.table(cx), 1);
@@ -239,7 +243,8 @@ async fn a_page_appears_and_follows_its_data_in_its_place<B: World>(
     test.expect_rest(cx);
 
     (start.add_price)(&test.backend, scope, "Bread");
-    test.settle(cx, |_, state| table_of(state) == 2).await;
+    test.settle(cx, |_, state, cx| table_of(state, cx) == 2)
+        .await;
     test.draw(cx);
     assert_eq!(parts(cx), opened);
     assert!(!test.read(cx, |state| state.back.is_empty()));
@@ -248,8 +253,9 @@ async fn a_page_appears_and_follows_its_data_in_its_place<B: World>(
     // Another template of the same page.
     let renamed = PRICES.replace("title: Prices", "title: Goods");
     (start.write)(&test.backend, scope, "prices.mdx", Some(&renamed));
-    test.settle(cx, |window, state| {
-        state.page.ready().is_some_and(|it| it.title == "Goods")
+    test.settle(cx, |window, state, cx| {
+        let page = state.page(cx).and_then(Loadable::ready);
+        page.is_some_and(|it| it.title == "Goods")
             && titles_in(window) == ["Links", "Goods"]
     })
     .await;
@@ -288,16 +294,22 @@ async fn a_broken_template_says_where_and_the_next_one_repairs_it<B: World>(
     test.click_label("Links", cx);
     let broken = "---\ntitle: Links\n---\n\nText\n\n<Section title=\"A\">\n";
     (start.write)(&test.backend, scope, "links.mdx", Some(broken));
-    let problems = |state: &AppState| {
-        let blocks = state.page.ready().map_or(&[][..], |it| &it.blocks);
+    let ready = |state: &AppState, cx: &App| {
+        state.page(cx).and_then(Loadable::ready).cloned()
+    };
+    let problems = |state: &AppState, cx: &App| {
+        let page = ready(state, cx);
+        let blocks = page.as_ref().map_or(&[][..], |it| &it.blocks);
         let problems = blocks.iter().filter_map(|it| match it {
-            PageBlock::Problem(problem) => Some(problem.line),
+            Block::Problem(problem) => Some(problem.line),
             _ => None,
         });
         problems.collect::<Vec<_>>()
     };
-    test.settle(cx, |_, state| problems(state).iter().any(|it| *it >= 7))
-        .await;
+    test.settle(cx, |_, state, cx| {
+        problems(state, cx).iter().any(|it| *it >= 7)
+    })
+    .await;
     test.draw(cx);
     let seen = |cx: &mut TestAppContext| -> usize {
         let ids = 1..20_usize;
@@ -305,8 +317,8 @@ async fn a_broken_template_says_where_and_the_next_one_repairs_it<B: World>(
     };
     assert_eq!(seen(cx), 1);
     (start.write)(&test.backend, scope, "links.mdx", Some(LINKS));
-    test.settle(cx, |_, state| {
-        state.page.ready().is_some() && problems(state).is_empty()
+    test.settle(cx, |_, state, cx| {
+        ready(state, cx).is_some() && problems(state, cx).is_empty()
     })
     .await;
     test.draw(cx);
@@ -409,20 +421,21 @@ async fn a_project_has_pages_of_its_own_and_its_page_lists_them(
         let summaries = problems.iter().map(|it| it.summary());
         summaries.filter(|it| it.contains("files of pages")).count()
     };
-    test.settle(cx, |_, _| told() == 1).await;
+    test.settle(cx, |_, _, _| told() == 1).await;
 
     test.act(cx, |state, cx| state.open_project(project.clone(), cx));
-    let context = |state: &AppState| -> Vec<String> {
-        let pages = state.context.items().iter();
+    let context = |state: &AppState, cx: &App| -> Vec<String> {
+        let pages = state.context(cx).map_or(&[][..], Loadable::items).iter();
         pages.map(|it| it.page.title.clone()).collect()
     };
-    assert_eq!(test.read(cx, context), ["Links"]);
+    assert_eq!(test.read_with(cx, context), ["Links"]);
     let owner = Owner {
         workspace: workspace.id,
         project: Some(project),
     };
     write_price(&records, owner, "Cake");
-    test.settle(cx, |_, state| context(state).len() == 2).await;
+    test.settle(cx, |_, state, cx| context(state, cx).len() == 2)
+        .await;
     test.draw(cx);
     test.click("From the project-prices.mdx", cx);
     assert_eq!(test.read_with(cx, AppState::title), "Prices of the project");

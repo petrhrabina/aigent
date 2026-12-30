@@ -10,7 +10,6 @@ mod code;
 mod document;
 mod error;
 mod event;
-mod page;
 mod server;
 mod thread;
 mod transcript;
@@ -31,7 +30,6 @@ pub use document::{
 };
 pub use error::{BackendError, ErrorKind, Result};
 pub use event::{BackendEvent, EventSender, ServerWork};
-pub use page::{PageBlock, PageContent, PageProblem};
 pub use server::{
     Abilities, ActionSteps, Asked, CodeAction, Coloured, Completion, Completions,
     Definition, EditOfFile, FilesEdit, Highlight, Hint, Hover, Indent,
@@ -47,7 +45,7 @@ pub use workflow::{
     Agent, BrickInfo, BusyRun, Call, Joint, Run, State, Step, StepRun, Tokens, Tool,
     ToolCall, Trial, Workflow, WorkflowProblem,
 };
-pub use workspace::{ContextPage, Page, PageScope, Profile, checked_name};
+pub use workspace::{Profile, checked_name};
 
 pub use ::project::{Project, ProjectId};
 pub use ::record::{Cell, Rows, SchemaInfo};

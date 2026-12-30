@@ -3,47 +3,48 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use app_state::{AppState, observe};
+use app_state::AppState;
 use diagnostics::Call;
-use domain::{Backend, BackendError, ErrorKind, Listing, Page, PageScope};
 
 use explorer::{Explorer, Files};
 use gpui_kit::App;
+use loadable::Listing;
+use page::{Page, Scope};
 use search::Searcher;
 
-use crate::tree_panel::{Node, NodeIcon, TreeSource};
+use crate::tree_panel::{Error, Node, NodeIcon, TreeSource};
 
 pub struct PageSource {
-    pub backend: Arc<dyn Backend>,
+    /// `None` when the window cannot show them.
+    pub source: Option<Arc<dyn page::Source>>,
     /// `None` until a workspace or a project is selected.
-    pub scope: Option<PageScope>,
+    pub scope: Option<Scope>,
+}
+
+impl PageSource {
+    fn read(
+        &self,
+        operation: &'static str,
+        params: &str,
+        read: impl FnOnce(&dyn page::Source, &Scope) -> Result<Vec<Page>, page::Error>,
+    ) -> Result<Listing<Node, Error>, Error> {
+        let (Some(source), Some(scope)) = (&self.source, &self.scope) else {
+            return Ok(Listing::default());
+        };
+        let pages = Call::new("page", operation, &format!("{scope:?} {params}"))
+            .observe(|| read(source.as_ref(), scope))?;
+        let nodes = pages.into_iter().map(page_node).collect::<Vec<_>>();
+        Ok(nodes.into())
+    }
 }
 
 impl TreeSource for PageSource {
-    fn read_folder(&self, folder: &str) -> Result<Listing<Node>, BackendError> {
-        let Some(scope) = &self.scope else {
-            return Ok(Listing::default());
-        };
-        let params = format!("{scope:?} {folder}");
-        observe(self.backend.as_ref(), "pages", &params, false, |it| {
-            it.pages(scope, folder)
-        })
-        .map(|pages| nodes(pages, page_node))
+    fn read_folder(&self, folder: &str) -> Result<Listing<Node, Error>, Error> {
+        self.read("pages", folder, |it, scope| it.folder(scope, folder))
     }
 
-    fn search(&self, query: &str) -> Result<Listing<Node>, BackendError> {
-        let Some(scope) = &self.scope else {
-            return Ok(Listing::default());
-        };
-        let params = format!("{scope:?} {query}");
-        observe(
-            self.backend.as_ref(),
-            "search_pages",
-            &params,
-            false,
-            |it| it.search_pages(scope, query),
-        )
-        .map(|pages| nodes(pages, page_node))
+    fn search(&self, query: &str) -> Result<Listing<Node, Error>, Error> {
+        self.read("search_pages", query, |it, scope| it.search(scope, query))
     }
 }
 
@@ -78,28 +79,22 @@ impl FileExplorerSource {
 }
 
 impl TreeSource for FileExplorerSource {
-    fn read_folder(&self, folder: &str) -> Result<Listing<Node>, BackendError> {
+    fn read_folder(&self, folder: &str) -> Result<Listing<Node, Error>, Error> {
         let (Some(cwd), Some(files)) = (&self.cwd, &self.files) else {
             return Ok(Listing::default());
         };
         let params = format!("{} {folder}", cwd.display());
         let read = Call::new("explorer", "files", &params)
-            .observe(|| files.entries(cwd, folder, &self.left_out));
-        read.map_err(of_files).map(|listing| {
-            let files = Listing {
-                items: listing.items,
-                problems: listing.problems.into_iter().map(of_files).collect(),
-            };
-            nodes(files, |file| Node {
-                id: file.path,
-                title: file.name,
-                icon: NodeIcon::OfFile,
-                is_folder: file.is_folder,
-            })
-        })
+            .observe(|| files.entries(cwd, folder, &self.left_out))?;
+        Ok(nodes(read, |file| Node {
+            id: file.path,
+            title: file.name,
+            icon: NodeIcon::OfFile,
+            is_folder: file.is_folder,
+        }))
     }
 
-    fn search(&self, query: &str) -> Result<Listing<Node>, BackendError> {
+    fn search(&self, query: &str) -> Result<Listing<Node, Error>, Error> {
         let (Some(cwd), Some(searcher)) = (&self.cwd, &self.searcher) else {
             return Ok(Listing::default());
         };
@@ -111,11 +106,13 @@ impl TreeSource for FileExplorerSource {
         } else {
             let params = cwd.display().to_string();
             let listing = Call::new("search", "file_paths", &params)
-                .observe(|| searcher.paths(cwd, &self.left_out))
-                .map_err(of_search)?;
+                .observe(|| searcher.paths(cwd, &self.left_out))?;
             let paths = Arc::new(listing.items);
             *known() = Some(paths.clone());
-            (paths, listing.problems.into_iter().map(of_search).collect())
+            (
+                paths,
+                listing.problems.into_iter().map(Error::from).collect(),
+            )
         };
         let texts = paths.iter().map(String::as_str);
         let best = fuzzy::best(query.trim(), texts, MOST_FILES);
@@ -130,42 +127,13 @@ impl TreeSource for FileExplorerSource {
     }
 }
 
-/// The tree has one kind of errors for all that it shows.
-fn of_files(error: explorer::Error) -> BackendError {
-    let message = error.to_string();
-    match error {
-        explorer::Error::NotFound(_) => {
-            BackendError::new(ErrorKind::NotFound, message)
-        }
-        explorer::Error::Unreadable { source, .. } => {
-            BackendError::failed(message, source)
-        }
-        explorer::Error::NameNotText(_) => {
-            BackendError::new(ErrorKind::Failed, message)
-        }
-    }
-}
-
-/// As [`of_files`].
-fn of_search(error: search::Error) -> BackendError {
-    let message = error.to_string();
-    match error {
-        search::Error::NoFolder(_) => {
-            BackendError::new(ErrorKind::NotFound, message)
-        }
-        search::Error::Unreadable { source, .. } => {
-            BackendError::failed(message, source)
-        }
-        search::Error::NameNotText(_) => {
-            BackendError::new(ErrorKind::Failed, message)
-        }
-    }
-}
-
-fn nodes<T>(listing: Listing<T>, node: impl FnMut(T) -> Node) -> Listing<Node> {
+fn nodes<T, E: Into<Error>>(
+    listing: Listing<T, E>,
+    node: impl FnMut(T) -> Node,
+) -> Listing<Node, Error> {
     Listing {
         items: listing.items.into_iter().map(node).collect(),
-        problems: listing.problems,
+        problems: listing.problems.into_iter().map(E::into).collect(),
     }
 }
 

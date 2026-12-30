@@ -28,8 +28,6 @@ pub enum Slot {
     /// The open run, whole.
     Run,
     Thread,
-    Page,
-    Context,
     /// The contents of the selected tab. A file that is open already stays as it is.
     File,
 }
@@ -47,7 +45,6 @@ impl Slot {
             | Self::Schemas
             | Self::Runs
             | Self::Run => Feature::Workflows,
-            Self::Page | Self::Context => Feature::Pages,
             Self::File => Feature::Files,
         }
     }
@@ -135,16 +132,6 @@ impl AppState {
             BackendEvent::EditAsked { cwd, id, edit } => {
                 self.on_edit_asked(cwd, id, edit, cx);
             }
-            BackendEvent::PagesChanged { workspace } => {
-                self.on_pages_changed(workspace.as_ref(), cx);
-                self.schemas_changed(cx);
-            }
-            BackendEvent::PageChanged { scope, id } => {
-                self.on_page_changed(&scope, &id, cx);
-            }
-            BackendEvent::PageProblems(problems) => {
-                Self::on_page_problems(&problems, cx);
-            }
             BackendEvent::DocumentFileChanged { cwd, path } => {
                 if let Some(document) = self.document(cwd, path) {
                     document.update(cx, document::Document::read_disk);
@@ -207,26 +194,6 @@ impl AppState {
             Slot::Runs => self.load_runs(false, cx),
             Slot::Run => self.load_run(false, cx),
             Slot::Thread => self.load_thread(cx),
-            Slot::Page => {
-                self.data.page = Loadable::Loading;
-                self.read_page(cx);
-            }
-            Slot::Context => {
-                let (Some(id), Some(project)) =
-                    (workspace, self.data.project.clone())
-                else {
-                    return;
-                };
-                self.load_list(
-                    slot,
-                    "agent_context",
-                    project.to_string(),
-                    move |backend| backend.agent_context(&id, &project),
-                    |data| &mut data.context,
-                    |_, _| {},
-                    cx,
-                );
-            }
             Slot::File => self.load_tab(cx),
         }
     }

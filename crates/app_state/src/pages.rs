@@ -1,27 +1,23 @@
-//! The open page: how it is read, how it follows its data, and where its links lead.
+//! What the window decides about pages: which is open, and where its links lead.
 
 use std::error::Error;
 use std::sync::Arc;
 
 use diagnostics::BACKEND;
-use domain::{BackendError, Feature, Page, PageScope, WorkspaceId};
-use gpui_kit::Context;
+use domain::Feature;
+use gpui_kit::{App, Context, Entity};
+use loadable::Loadable;
+use page::{Content, ContextPage, Page, Pages, Scope};
+use serde_json::{Value, json};
 
 use crate::data::View;
-use crate::{AppState, NoticeLevel, Slot};
+use crate::{AppState, NoticeLevel};
 
 /// The end of the names of pages.
 const PAGE: &str = ".mdx";
 
 /// The folder of the pages of projects, next to those of workspaces.
 const PROJECTS: &str = "projects";
-
-#[derive(Default)]
-pub(crate) struct PageRead {
-    is_running: bool,
-    /// The page has changed since the read began.
-    is_stale: bool,
-}
 
 /// Where a link in a page leads.
 #[derive(Debug, PartialEq)]
@@ -63,19 +59,92 @@ fn target_of(link: &str, from: &str) -> Option<Target> {
 }
 
 impl AppState {
-    pub fn open_page(
-        &mut self,
-        scope: PageScope,
-        page: Page,
-        cx: &mut Context<Self>,
-    ) {
+    /// Draws the pages, and tells what is wrong with them.
+    pub(crate) fn follow_pages(pages: &Entity<Pages>, cx: &mut Context<Self>) {
+        cx.observe(pages, |this, _, cx| this.changed(cx)).detach();
+        cx.subscribe(pages, |this, _, event, cx| match event {
+            page::Event::Changed => this.schemas_changed(cx),
+            page::Event::Problem(problem) => {
+                let cause = problem as &(dyn Error + 'static);
+                tracing::warn!(target: BACKEND, error = cause, "the files of pages have a problem");
+                let title = "The pages are not complete";
+                Self::show(NoticeLevel::Warning, title, problem.to_string(), cx);
+            }
+            page::Event::Incomplete(problem) => {
+                this.report_once("context of agents", problem, cx);
+            }
+            page::Event::Failed { what, error } => this.report(what, error, cx),
+        })
+        .detach();
+    }
+
+    /// The pages that are in sight. `None` when the window cannot show any.
+    #[must_use]
+    pub fn pages(&self) -> Option<&Entity<Pages>> {
+        self.pages.as_ref()
+    }
+
+    /// Whether there is a workspace whose pages can be seen.
+    #[must_use]
+    pub fn offers_pages(&self) -> bool {
+        self.pages.is_some() && self.data.workspace.is_some()
+    }
+
+    /// The contents of the open page, `None` when none is open.
+    #[must_use]
+    pub fn page<'a>(
+        &self,
+        cx: &'a App,
+    ) -> Option<&'a Loadable<Arc<Content>, page::Error>> {
+        self.pages.as_ref()?.read(cx).content()
+    }
+
+    /// The pages that an agent working on the project gets.
+    #[must_use]
+    pub fn context<'a>(
+        &self,
+        cx: &'a App,
+    ) -> Option<&'a Loadable<Vec<ContextPage>, page::Error>> {
+        Some(self.pages.as_ref()?.read(cx).context())
+    }
+
+    /// The pages follow what is in the window.
+    pub(crate) fn show_pages(&self, cx: &mut Context<Self>) {
+        let Some(pages) = &self.pages else { return };
+        let workspace = self.data.workspace.as_ref().map(|it| it.id.clone());
+        let project = self.data.project.clone();
+        let open = match &self.data.view {
+            View::Page { scope, id, .. } => Some((scope.clone(), id.clone())),
+            _ => None,
+        };
+        pages.update(cx, |pages, cx| {
+            pages.show(workspace, project, cx);
+            pages.open(open, cx);
+        });
+    }
+
+    /// For the journal.
+    pub(crate) fn pages_snapshot(&self, cx: &App) -> Value {
+        let Some(pages) = &self.pages else {
+            return Value::Null;
+        };
+        let pages = pages.read(cx);
+        json!({
+            "version": pages.version(),
+            "open": pages.content().map(Loadable::status),
+            "context": pages.context().status(),
+        })
+    }
+
+    /// Opens a page in the center.
+    pub fn open_page(&mut self, scope: Scope, page: Page, cx: &mut Context<Self>) {
         self.note("open page", format!("{scope:?} {}", page.id));
         self.set_view(View::Page {
             scope,
             id: page.id,
             title: page.title,
         });
-        self.reload(Slot::Page, cx);
+        self.changed(cx);
     }
 
     /// Opens what a link in the open page leads to: the web, a page by its path from this one, or a file by
@@ -86,8 +155,8 @@ impl AppState {
         };
         self.note("open link", link);
         let from = match &scope {
-            PageScope::Workspace(_) => id,
-            PageScope::Project(_) => format!("{PROJECTS}/{id}"),
+            Scope::Workspace(_) => id,
+            Scope::Project(_) => format!("{PROJECTS}/{id}"),
         };
         let target = target_of(link, &from).filter(|target| {
             !matches!(target, Target::File(..)) || self.offers(Feature::Files)
@@ -104,11 +173,11 @@ impl AppState {
                     .and_then(|it| it.strip_prefix('/'));
                 let workspace = self.data.workspace.as_ref().map(|it| it.id.clone());
                 let (scope, id) = match (inner, scope, workspace) {
-                    (Some(id), scope @ PageScope::Project(_), _) => {
+                    (Some(id), scope @ Scope::Project(_), _) => {
                         (scope, id.to_string())
                     }
                     (None, _, Some(workspace)) => {
-                        (PageScope::Workspace(workspace), path)
+                        (Scope::Workspace(workspace), path)
                     }
                     // A page of a workspace does not know of which project it would be.
                     _ => return Self::leads_nowhere(link, cx),
@@ -129,85 +198,6 @@ impl AppState {
     fn leads_nowhere(link: &str, cx: &mut Context<Self>) {
         let message = format!("{link} is no page, file or address");
         Self::show(NoticeLevel::Warning, "The link leads nowhere", message, cx);
-    }
-
-    /// Reads the open page. What is in sight stays there until it is done.
-    pub(crate) fn read_page(&mut self, cx: &mut Context<Self>) {
-        let View::Page { scope, id, .. } = self.data.view.clone() else {
-            return;
-        };
-        self.page_read = PageRead {
-            is_running: true,
-            is_stale: false,
-        };
-        let params = format!("{scope:?} {id}");
-        self.load(
-            Slot::Page,
-            "page",
-            params,
-            false,
-            move |backend| backend.page(&scope, &id).map(Arc::new),
-            |this, result, cx| {
-                let is_stale = this.page_read.is_stale;
-                this.page_read = PageRead::default();
-                this.data.page = this.loadable("page", result, cx);
-                if is_stale {
-                    this.read_page(cx);
-                }
-            },
-            cx,
-        );
-    }
-
-    pub(crate) fn on_page_changed(
-        &mut self,
-        scope: &PageScope,
-        id: &str,
-        cx: &mut Context<Self>,
-    ) {
-        let is_open = matches!(
-            &self.data.view,
-            View::Page { scope: open, id: shown, .. } if open == scope && shown == id
-        );
-        if !is_open {
-            return;
-        }
-        // A read that runs is not cut off, or a page that changes all the time would never come.
-        if self.page_read.is_running {
-            self.page_read.is_stale = true;
-        } else {
-            self.read_page(cx);
-        }
-    }
-
-    pub(crate) fn on_pages_changed(
-        &mut self,
-        workspace: Option<&WorkspaceId>,
-        cx: &mut Context<Self>,
-    ) {
-        let shown = self.data.workspace.as_ref().map(|it| &it.id);
-        if shown.is_none() || workspace.is_some_and(|it| Some(it) != shown) {
-            return;
-        }
-        // The trees of pages load themselves, they see by it that they are old.
-        self.data.pages_version += 1;
-        if self.data.project.is_some() {
-            self.reload(Slot::Context, cx);
-        }
-        self.changed(cx);
-    }
-
-    /// The backend tells each of them once.
-    pub(crate) fn on_page_problems(
-        problems: &[BackendError],
-        cx: &mut Context<Self>,
-    ) {
-        for problem in problems {
-            let cause = problem as &(dyn Error + 'static);
-            tracing::warn!(target: BACKEND, error = cause, "the files of pages have a problem");
-            let title = "The pages are not complete";
-            Self::show(NoticeLevel::Warning, title, problem.message.clone(), cx);
-        }
     }
 }
 

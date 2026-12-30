@@ -7,7 +7,7 @@ pub mod changes;
 pub mod editor;
 mod keymap;
 mod menu;
-mod page;
+mod open_page;
 mod palette;
 mod place;
 mod question;
@@ -99,7 +99,7 @@ pub struct Workbench {
     sidebar: Entity<SidebarPanel>,
     overview: Entity<Overview>,
     project: Entity<ProjectView>,
-    page: page::OpenPage,
+    page: open_page::OpenPage,
     thread: Entity<ThreadView>,
     workflow: Entity<WorkflowView>,
     workflow_editor: Entity<WorkflowEditor>,
@@ -190,7 +190,7 @@ impl Workbench {
             sidebar: cx.new(|cx| SidebarPanel::new(state.clone(), window, cx)),
             overview: cx.new(|cx| Overview::new(state.clone(), cx)),
             project: cx.new(|cx| ProjectView::new(state.clone(), cx)),
-            page: page::OpenPage::default(),
+            page: open_page::OpenPage::default(),
             thread: cx.new(|cx| ThreadView::new(state.clone(), window, cx)),
             workflow: cx.new(|cx| WorkflowView::new(state.clone(), cx)),
             workflow_editor: cx

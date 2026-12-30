@@ -1,13 +1,14 @@
 //! A tree with search, common to the documentation and the files. The contents of a folder are
 //! loaded when it is first expanded, and only the rows in sight are drawn.
 
+use loadable::Listing;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use app_state::update;
-use domain::{BackendError, Listing};
+use diagnostics::Failure;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, h_flex,
     input::{Input, InputEvent, InputState},
@@ -50,13 +51,34 @@ pub struct Node {
     pub is_folder: bool,
 }
 
+/// Why a tree could not be read, in the words of whose data it shows.
+#[derive(Clone, Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Files(#[from] explorer::Error),
+    #[error(transparent)]
+    Search(#[from] search::Error),
+    #[error(transparent)]
+    Pages(#[from] page::Error),
+}
+
+impl Failure for Error {
+    fn is_refusal(&self) -> bool {
+        match self {
+            Self::Files(error) => error.is_refusal(),
+            Self::Search(error) => error.is_refusal(),
+            Self::Pages(error) => error.is_refusal(),
+        }
+    }
+}
+
 /// Where the tree takes its data from. Is called in the background, so it may read the disk. TS:
 /// `interface TreeSource`.
 pub trait TreeSource: Send + Sync {
     /// The contents of one folder, the root has an empty id.
-    fn read_folder(&self, folder: &str) -> Result<Listing<Node>, BackendError>;
+    fn read_folder(&self, folder: &str) -> Result<Listing<Node, Error>, Error>;
     /// The pages or files of all folders.
-    fn search(&self, query: &str) -> Result<Listing<Node>, BackendError>;
+    fn search(&self, query: &str) -> Result<Listing<Node, Error>, Error>;
     /// The data have changed, so what it keeps of them is old.
     fn forget(&self) {}
 }
@@ -73,7 +95,7 @@ pub enum TreePanelEvent {
         detail: String,
     },
     /// Something could not be read.
-    Failed(BackendError),
+    Failed(Error),
 }
 
 /// The end of the id of a row that stands in place of the contents of a folder that cannot be read.
@@ -348,8 +370,7 @@ impl TreePanel {
                 this.searching = None;
                 // What the user searches for is not written down.
                 Self::used("search", "", cx);
-                this.search_error =
-                    results.as_ref().err().map(|error| error.message.clone());
+                this.search_error = results.as_ref().err().map(Error::to_string);
                 let results = results.unwrap_or_else(|error| Listing {
                     items: Vec::new(),
                     problems: vec![error],
@@ -400,10 +421,7 @@ impl TreePanel {
         });
     }
 
-    fn report(
-        errors: impl IntoIterator<Item = BackendError>,
-        cx: &mut Context<Self>,
-    ) {
+    fn report(errors: impl IntoIterator<Item = Error>, cx: &mut Context<Self>) {
         for error in errors {
             cx.emit(TreePanelEvent::Failed(error));
         }

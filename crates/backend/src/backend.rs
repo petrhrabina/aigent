@@ -12,7 +12,6 @@ mod edits;
 mod language_server;
 mod notifications;
 mod page_tools;
-mod pages;
 mod projects;
 mod servers;
 mod threads;
@@ -27,15 +26,16 @@ use std::time::Duration;
 use domain::{
     Backend, BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption, Decision,
     DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature, FileEdit,
-    Joint, Listing, NewRun, NewThread, OpenedDocument, Page, PageContent, PageScope,
-    Profile, ProfileId, ProjectId, Result, Run, RunId, SchemaInfo, Thread,
-    ThreadDetail, ThreadId, Trial, Workflow, WorkflowId, WorkflowProblem, Workspace,
-    WorkspaceId, WorktreeId,
+    Joint, Listing, NewRun, NewThread, OpenedDocument, Profile, ProfileId,
+    ProjectId, Result, Run, RunId, SchemaInfo, Thread, ThreadDetail, ThreadId,
+    Trial, Workflow, WorkflowId, WorkflowProblem, Workspace, WorkspaceId,
+    WorktreeId,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use git::Patch;
 use grammars::Grammars;
 use language::{Grammar, Language};
+use page::LocalPages;
 use parking_lot::Mutex;
 use process::Environment;
 use record::Records;
@@ -47,11 +47,9 @@ use workspace::LocalStore;
 use root::{Error as NoAnswer, Root, Roots};
 
 use crate::notifications::Reader;
-use crate::pages::Pages;
 use threads::Threads;
 use workflows::Workflows;
 
-pub use crate::pages::PageFolders;
 pub use claude::ClaudeSettings;
 pub use transcript::TranscriptReader;
 
@@ -77,7 +75,7 @@ pub struct LocalBackend {
     /// `None` offers no workflows.
     workflows: Option<Arc<Workflows>>,
     /// `None` offers no pages. The threads look here too, once Claude starts.
-    pages: Arc<OnceLock<Arc<Pages>>>,
+    pages: Arc<OnceLock<Arc<LocalPages>>>,
     /// `None` starts the Claude that is found.
     settings: Option<Arc<dyn settings::Files>>,
     /// For all programs that work here: git with its hooks and Claude Code.
@@ -181,6 +179,12 @@ impl LocalBackend {
         &self.records
     }
 
+    /// The pages of [`Self::with_pages`].
+    #[must_use]
+    pub fn pages(&self) -> Option<Arc<LocalPages>> {
+        self.pages.get().cloned()
+    }
+
     /// The worktrees that it knows of.
     #[must_use]
     pub fn worktrees(&self) -> &worktree::LocalStore {
@@ -198,9 +202,12 @@ impl LocalBackend {
     /// # Errors
     ///
     /// Fails when the thread of the pages does not start.
-    pub fn with_pages(self, folders: PageFolders) -> Result<Self> {
+    pub fn with_pages(
+        self,
+        folders: page::Folders,
+    ) -> std::result::Result<Self, page::Error> {
         let pages =
-            Pages::start(&self.store, &self.records, folders, self.events.clone())?;
+            LocalPages::start(self.store.database(), &self.records, folders)?;
         if self.pages.set(pages).is_err() {
             tracing::error!("the folders of pages cannot be set twice");
         }
@@ -260,11 +267,6 @@ impl LocalBackend {
     fn threads(&self, call: &str) -> Result<&Threads> {
         let threads = self.threads.as_ref();
         threads.ok_or_else(|| BackendError::not_offered(call))
-    }
-
-    fn pages(&self, call: &str) -> Result<&Arc<Pages>> {
-        let pages = self.pages.get();
-        pages.ok_or_else(|| BackendError::not_offered(call))
     }
 
     /// The main folder of a workspace.
@@ -329,16 +331,11 @@ impl Backend for LocalBackend {
             Feature::Files | Feature::LanguageServers => true,
             Feature::Threads | Feature::Profiles => self.threads.is_some(),
             Feature::Workflows => self.workflows.is_some(),
-            Feature::Pages => self.pages.get().is_some(),
         }
     }
 
     fn events(&self) -> UnboundedReceiver<BackendEvent> {
-        let events = self.events.subscribe();
-        if let Some(pages) = self.pages.get() {
-            pages.has_listener();
-        }
-        events
+        self.events.subscribe()
     }
 
     fn forget_workspace(&self, workspace: &Workspace) {
@@ -530,18 +527,6 @@ impl Backend for LocalBackend {
     fn send_queued(&self, id: &ThreadId, message: u64) -> Result<()> {
         self.threads("send a queued message")?
             .send_queued(id, message)
-    }
-
-    fn pages(&self, scope: &PageScope, folder: &str) -> Result<Listing<Page>> {
-        self.pages("pages")?.folder(scope, folder)
-    }
-
-    fn search_pages(&self, scope: &PageScope, query: &str) -> Result<Listing<Page>> {
-        self.pages("search pages")?.search(scope, query)
-    }
-
-    fn page(&self, scope: &PageScope, id: &str) -> Result<PageContent> {
-        self.pages("page")?.follow(scope, id)
     }
 
     fn workflows(&self, workspace: &WorkspaceId) -> Result<Listing<Arc<Workflow>>> {

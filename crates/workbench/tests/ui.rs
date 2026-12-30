@@ -39,9 +39,7 @@ use std::time::Duration;
 
 use app_state::{AppState, Layout, Panel, Parts, TabKind, View, WindowPlace};
 use diagnostics::{Capture, capture};
-use domain::{
-    Backend, Mode, Page, PageScope, Place, ThreadId, ThreadStatus, WorkflowId,
-};
+use domain::{Backend, Mode, Place, ThreadId, ThreadStatus, WorkflowId};
 use gpui_kit::component::input::EditorState;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
@@ -49,6 +47,7 @@ use gpui_kit::{
     Render, TestAppContext, VisualTestContext, WindowBounds, WindowOptions, px,
 };
 use mock_backend::MockBackend;
+use page::{Page, Scope};
 use search::{Contents, Names, Query, State};
 use workbench::Workbench;
 use workbench::actions::{
@@ -602,7 +601,7 @@ fn waiting_thread_goes_on_after_yes(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn pages_begin_with_the_overview(cx: &mut TestAppContext) {
     let test = open("ui-pages-home", 0, cx);
-    let scope = PageScope::Workspace(
+    let scope = Scope::Workspace(
         test.read(cx, |state| state.workspace.as_ref().unwrap().id.clone()),
     );
     let page = Page {

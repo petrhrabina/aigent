@@ -4,7 +4,7 @@ Kód se dělí podle částí aplikace, ne podle vrstev. Část je to, co uživa
 hledání, terminál, stránky, workflow. Všechno, co část potřebuje, je v jejím crate: typy, pravidla,
 přístup k datům i živý stav. Vzorem je Zed, jeho kód se ale nekopíruje, je pod GPL.
 
-Hotové části: `terminal`, `git`, `search`, `taskfile`, `explorer`, `settings`, `workspace`, `project`, `worktree`, `record`. Rozdělení ještě neproběhlo celé. Jak jsou crates rozdělené dnes, je v [crates.md](crates.md).
+Hotové části: `terminal`, `git`, `search`, `taskfile`, `explorer`, `settings`, `workspace`, `project`, `worktree`, `record`, `page`. Rozdělení ještě neproběhlo celé. Jak jsou crates rozdělené dnes, je v [crates.md](crates.md).
 
 ## Jedna část
 
@@ -79,9 +79,9 @@ Výjimku mají jen skripty sestavení (`build.rs`), nejsou součást aplikace.
 | `workspace` | složky, se kterými uživatel pracuje, a jejich pořadí | `domain/workspace`, `store/workspaces`, `app_state/workspaces` | `db`, `fs` |
 | `project` | dlouhodobý kontext práce ve workspace | `domain/workspace`, `store/projects`, `backend/projects` | `db`, `workspace` |
 | `worktree` | složka a větev, kde se na projektu pracuje | `domain/workspace`, `backend/projects`, `proxy/worktrees` | `git`, `project` |
-| `thread` | rozhovory s Claudem: seznam, průběh, fronta, otázky | `domain/thread`, `chat`, `transcript`, `backend/threads*`, `transcript*`, `claude`, `store/threads`, `app_state/threads` | `claude_agent`, `db`, `git`, `worktree` |
+| `thread` | rozhovory s Claudem: seznam, průběh, fronta, otázky | `domain/thread`, `chat`, `transcript`, `backend/threads*`, `page_tools`, `transcript*`, `claude`, `store/threads`, `app_state/threads` | `claude_agent`, `db`, `git`, `worktree` |
 | `workflow` | kroky, které běží bez uživatele, a jejich běhy | dnešní `workflow`, `domain/workflow`, `backend/workflows`, `store/workflows`, `app_state/workflows`, `definition` | `claude_agent`, `db`, `page`, `record`, `worktree` |
-| `page` | dokumentace z šablon a dat | `pages`, `domain/page`, `backend/pages*`, `page_tools`, `app_state/pages` | `claude_agent`, `fs`, `record` |
+| `page` | dokumentace z šablon a dat | `pages`, `domain/page`, `backend/pages*`, `app_state/pages` | `fs`, `record` |
 | `record` | záznamy, ze kterých jsou stránky, a jejich schémata | `store/records`, `schema*`, `queries`, `views` | `db`, `fs` |
 | `document` | otevřený soubor a co je v něm neuložené | dnešní `document`, `domain/document`, `backend/documents`, `edits`, `app_state/files`, `edits`, `languages` | `fs`, `git`, `language`, `lsp` |
 | `lsp` | co o kódu vědí jazykové servery | `domain/server`, `backend/language_server`, `servers`, `app_types`, `app_state/servers`, `symbols`, `places` | `fs`, `root` |

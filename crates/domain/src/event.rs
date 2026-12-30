@@ -3,8 +3,7 @@
 use std::path::PathBuf;
 
 use crate::{
-    BackendError, FileDiagnostics, FilesEdit, PageScope, RunId, Thread, ThreadId,
-    ThreadStatus, WorkspaceId,
+    FileDiagnostics, FilesEdit, RunId, Thread, ThreadId, ThreadStatus, WorkspaceId,
 };
 
 /// Mostly it says only what changed. Who shows the thing asks for it again, so what nobody shows is
@@ -68,17 +67,6 @@ pub enum BackendEvent {
     /// there says [`crate::DocumentCopy::read_disk`]: an answer in the order of the saves cannot be
     /// older than one of them, as an event could.
     DocumentFileChanged { cwd: PathBuf, path: String },
-    /// [`crate::Backend::pages`] can have another answer, also for the projects.
-    PagesChanged {
-        /// The only workspace whose pages those are, `None` when it can be more of them.
-        workspace: Option<WorkspaceId>,
-    },
-    /// [`crate::Backend::page`] can have another answer than the last time. It comes once, until the page is
-    /// asked for again.
-    PageChanged { scope: PageScope, id: String },
-    /// Something is wrong with the files of pages as a whole: a schema that cannot be used, records that
-    /// do not fit it. Each problem comes once, until it is gone. A mistake in a template is on its page.
-    PageProblems(Vec<BackendError>),
 }
 
 /// A longer work of a language server.

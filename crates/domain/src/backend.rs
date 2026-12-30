@@ -8,12 +8,11 @@ use language::{Grammar, Language};
 use serde_json::Value;
 
 use crate::{
-    BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption, ContextPage,
-    Decision, DocumentCopy, DocumentOrigin, DocumentText, ErrorKind, FileEdit,
-    Joint, OpenedDocument, Page, PageContent, PageScope, Profile, ProfileId,
-    ProjectId, Result, Run, RunId, SchemaInfo, Thread, ThreadDetail, ThreadId,
-    Trial, Workflow, WorkflowId, WorkflowProblem, Workspace, WorkspaceId,
-    WorktreeId,
+    BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption, Decision,
+    DocumentCopy, DocumentOrigin, DocumentText, FileEdit, Joint, OpenedDocument,
+    Profile, ProfileId, ProjectId, Result, Run, RunId, SchemaInfo, Thread,
+    ThreadDetail, ThreadId, Trial, Workflow, WorkflowId, WorkflowProblem, Workspace,
+    WorkspaceId, WorktreeId,
 };
 use git::Patch;
 
@@ -43,7 +42,6 @@ pub enum Feature {
     Profiles,
     /// Threads and the conversations in them.
     Threads,
-    Pages,
     /// Workflows and their runs.
     Workflows,
     /// The tree of files and the text of a file.
@@ -241,28 +239,6 @@ pub trait Backend: Send + Sync {
     /// being sent, [`ErrorKind::NotFound`] when there is no such thread. Fails when Claude does not
     /// take it.
     fn send_queued(&self, thread: &ThreadId, message: u64) -> Result<()>;
-
-    /// The contents of one folder, the root has an empty id. Pages that have nothing to show are left
-    /// out, and so are folders of only such pages.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::NotFound`] when there is no such folder. Fails when the data cannot be read.
-    fn pages(&self, scope: &PageScope, folder: &str) -> Result<Listing<Page>>;
-    /// The pages of all folders that have all the words in their titles.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the data cannot be read.
-    fn search_pages(&self, scope: &PageScope, query: &str) -> Result<Listing<Page>>;
-    /// The page with the data of now. When it may be another one, [`BackendEvent::PageChanged`] says so,
-    /// once for each call of this.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::NotFound`] when there is no such page. Fails when its template or the data
-    /// cannot be read.
-    fn page(&self, scope: &PageScope, id: &str) -> Result<PageContent>;
 
     /// The workflows of the workspace and of its projects.
     ///
@@ -468,54 +444,4 @@ pub trait Backend: Send + Sync {
         id: u64,
         failure: Option<String>,
     ) -> Result<()>;
-
-    /// What an agent working on a project gets: the documentation of the workspace and then of the
-    /// project.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the pages of the workspace or of the project cannot be read. A subfolder that
-    /// cannot be is a problem of the listing.
-    fn agent_context(
-        &self,
-        workspace: &WorkspaceId,
-        project: &ProjectId,
-    ) -> Result<Listing<ContextPage>> {
-        let mut context = Listing::default();
-        for scope in [
-            PageScope::Workspace(workspace.clone()),
-            PageScope::Project(project.clone()),
-        ] {
-            let mut folders = vec![String::new()];
-            while let Some(folder) = folders.pop() {
-                let pages = match self.pages(&scope, &folder) {
-                    Ok(pages) => pages,
-                    // A subfolder that cannot be read must not hide the rest of the context.
-                    Err(error)
-                        if error.kind != ErrorKind::NotFound
-                            && !folder.is_empty() =>
-                    {
-                        context.problems.push(error);
-                        continue;
-                    }
-                    Err(error) => return Err(error),
-                };
-                context.problems.extend(pages.problems);
-                let mut inner = Vec::new();
-                for page in pages.items {
-                    if page.is_folder {
-                        inner.push(page.id);
-                    } else {
-                        context.items.push(ContextPage {
-                            scope: scope.clone(),
-                            page,
-                        });
-                    }
-                }
-                // The stack is taken from its end, reversing keeps the order of the tree.
-                folders.extend(inner.into_iter().rev());
-            }
-        }
-        Ok(context)
-    }
 }

@@ -5,7 +5,6 @@ mod parts;
 mod rows;
 mod table;
 
-use domain::PageContent;
 use gpui_kit::component::{StyledExt, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
@@ -13,6 +12,7 @@ use gpui_kit::{
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
     Window, div,
 };
+use page::Content;
 use ui::message;
 
 use crate::parts::Parts;
@@ -35,7 +35,7 @@ impl PageView {
     /// Shows `page` in place of the one before. The same one is not drawn again.
     pub fn show(
         &mut self,
-        page: &PageContent,
+        page: &Content,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

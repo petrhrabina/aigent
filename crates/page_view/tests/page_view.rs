@@ -9,12 +9,13 @@ use std::cell::Cell as Count;
 use std::rc::Rc;
 use std::time::Duration;
 
-use domain::{Cell, PageBlock, PageContent, PageProblem, Rows};
+use domain::{Cell, Rows};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, ElementId, Entity, Modifiers, ScrollDelta,
     TestAppContext, VisualTestContext, WindowOptions, point, px,
 };
+use page::{Block, Content, Problem};
 use page_view::{LinkClicked, PageView};
 
 struct Test {
@@ -24,7 +25,7 @@ struct Test {
     changes: Rc<Count<usize>>,
 }
 
-fn open(page: &PageContent, cx: &mut TestAppContext) -> Test {
+fn open(page: &Content, cx: &mut TestAppContext) -> Test {
     cx.update(gpui_kit::init);
     let view = cx.new(|_| PageView::default());
     let changes = Rc::new(Count::new(0));
@@ -48,7 +49,7 @@ fn open(page: &PageContent, cx: &mut TestAppContext) -> Test {
 }
 
 impl Test {
-    fn show(&self, page: &PageContent, cx: &mut TestAppContext) {
+    fn show(&self, page: &Content, cx: &mut TestAppContext) {
         cx.update_window(self.window, |_, window, cx| {
             self.view.update(cx, |view, cx| view.show(page, window, cx));
         })
@@ -87,28 +88,28 @@ impl Test {
     }
 }
 
-fn numbers(count: i64) -> PageBlock {
+fn numbers(count: i64) -> Block {
     let row = |it| vec![Cell::Integer(it), Cell::Text(format!("row {it}\nof it"))];
-    PageBlock::Table(Rows {
+    Block::Table(Rows {
         columns: vec!["n".to_string(), "name".to_string()],
         rows: (0..count).map(row).collect(),
         has_more: false,
     })
 }
 
-fn text(text: &str) -> PageBlock {
-    PageBlock::Text(text.to_string())
+fn text(text: &str) -> Block {
+    Block::Text(text.to_string())
 }
 
-fn section(title: &str, blocks: Vec<PageBlock>) -> PageBlock {
-    PageBlock::Section {
+fn section(title: &str, blocks: Vec<Block>) -> Block {
+    Block::Section {
         title: title.to_string(),
         blocks,
     }
 }
 
-fn page(blocks: Vec<PageBlock>) -> PageContent {
-    PageContent {
+fn page(blocks: Vec<Block>) -> Content {
+    Content {
         title: "Page".to_string(),
         blocks,
     }
@@ -116,7 +117,7 @@ fn page(blocks: Vec<PageBlock>) -> PageContent {
 
 #[gpui_kit::test]
 fn each_block_is_drawn(cx: &mut TestAppContext) {
-    let list = |is_ordered| PageBlock::List {
+    let list = |is_ordered| Block::List {
         rows: Rows {
             columns: vec!["a".to_string(), "b".to_string()],
             rows: vec![
@@ -127,12 +128,12 @@ fn each_block_is_drawn(cx: &mut TestAppContext) {
         },
         is_ordered,
     };
-    let problem = PageBlock::Problem(PageProblem {
+    let problem = Block::Problem(Problem {
         line: 3,
         message: "no such column: a".to_string(),
         query: Some("select a".to_string()),
     });
-    let details = PageBlock::Details {
+    let details = Block::Details {
         title: "More".to_string(),
         is_open: true,
         blocks: vec![numbers(2)],
@@ -161,7 +162,7 @@ fn a_long_table_draws_only_what_is_seen(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn what_has_not_changed_stays_as_it_is(cx: &mut TestAppContext) {
-    let details = |blocks| PageBlock::Details {
+    let details = |blocks| Block::Details {
         title: "More".to_string(),
         is_open: false,
         blocks,
@@ -202,7 +203,7 @@ fn what_has_not_changed_stays_as_it_is(cx: &mut TestAppContext) {
     assert_eq!(test.count(("page-details", 1_usize), cx), 1);
 
     // Another table is another place.
-    let third = page(vec![PageBlock::Table(Rows {
+    let third = page(vec![Block::Table(Rows {
         columns: vec!["x".to_string()],
         rows: vec![vec![Cell::Integer(1)]; 3],
         has_more: true,

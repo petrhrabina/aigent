@@ -13,8 +13,10 @@ use std::{
     },
 };
 
-use domain::{PageScope, ProjectId, Rows, WorkspaceId};
-use pages::{Answers, Library, Templates};
+use page::{Answers, Library, Scope, Templates};
+use project::ProjectId;
+use record::{Cell, Rows};
+use workspace::WorkspaceId;
 
 /// A query is the name of a view. Those in `full` have a row, and `broken` fails.
 struct Views {
@@ -32,7 +34,7 @@ impl Answers for Views {
         self.read.insert(sql.to_string());
         let count = usize::from(self.full.contains(sql));
         Ok(Rows {
-            rows: vec![vec![domain::Cell::Integer(1)]; count],
+            rows: vec![vec![Cell::Integer(1)]; count],
             ..Rows::default()
         })
     }
@@ -80,13 +82,13 @@ fn world(pages: &[(&str, String)]) -> World {
     }
 }
 
-fn a() -> PageScope {
-    PageScope::Workspace(WorkspaceId::new("a"))
+fn a() -> Scope {
+    Scope::Workspace(WorkspaceId::new("a"))
 }
 
 impl World {
-    fn ids(&self, scope: &PageScope) -> Vec<String> {
-        let pages = self.library.search(scope, "").unwrap().items;
+    fn ids(&self, scope: &Scope) -> Vec<String> {
+        let pages = self.library.search(scope, "").unwrap();
         pages.into_iter().map(|it| it.id).collect()
     }
 
@@ -97,7 +99,7 @@ impl World {
         self.asked.load(Ordering::Relaxed) - before
     }
 
-    fn changed(&self, view: &str) -> pages::Changed {
+    fn changed(&self, view: &str) -> page::Changed {
         self.library
             .views_changed(&[view.to_string()].into(), |_| true)
     }
@@ -119,9 +121,9 @@ fn a_page_is_asked_about_again_only_after_a_change_of_what_it_reads() {
     assert!(world.changed("one").has_list);
     assert_eq!(world.asked(|| assert_eq!(world.ids(&a()).len(), 2)), 1);
     // Another owner has answers of its own.
-    let project = PageScope::Project(ProjectId::new("p"));
+    let project = Scope::Project(ProjectId::new("p"));
     assert_eq!(world.asked(|| world.ids(&project)), 2);
-    let of_project = |scope: &PageScope| matches!(scope, PageScope::Project(_));
+    let of_project = |scope: &Scope| matches!(scope, Scope::Project(_));
     let views = ["one".to_string()].into();
     assert!(world.library.views_changed(&views, of_project).has_list);
     assert_eq!(world.asked(|| world.ids(&a())), 0);
@@ -156,7 +158,7 @@ fn whoever_reads_a_page_hears_of_its_change_once() {
     );
     read("new.mdx").unwrap();
     let same = world.library.set_templates(templates.clone());
-    assert_eq!(same, pages::Changed::default());
+    assert_eq!(same, page::Changed::default());
     templates.remove("new.mdx");
     let changed = world.library.set_templates(templates);
     assert_eq!(changed.pages, [of("new.mdx")]);
@@ -180,14 +182,14 @@ fn the_list_is_by_the_heads_and_a_folder_is_where_its_first_page_is() {
         ("in.mdx", head("Like the folder", "order: 3")),
     ]);
     let ids = |folder: &str| -> Vec<String> {
-        let pages = world.library.folder(&a(), folder).unwrap().items;
+        let pages = world.library.folder(&a(), folder).unwrap();
         pages.into_iter().map(|it| it.id).collect()
     };
     assert_eq!(ids(""), ["a.mdx", "in", "in.mdx", "c.mdx", "b.mdx"]);
     assert_eq!(ids("in"), ["in/d.mdx"]);
     assert_eq!(ids("none"), [] as [String; 0]);
     world.library.folder(&a(), "nowhere").unwrap_err();
-    let found = world.library.search(&a(), "BET").unwrap().items;
+    let found = world.library.search(&a(), "BET").unwrap();
     assert_eq!(found[0].icon.as_deref(), Some("scale"));
     assert_eq!(found.len(), 1);
 }
@@ -205,7 +207,7 @@ fn files_are_read_with_their_folders_and_one_does_not_hide_the_others() {
     fs::write(root.join("c.md"), "x").unwrap();
     fs::write(root.join("wrong.mdx"), [0xff, 0xfe]).unwrap();
     let (templates, problems) = Templates::read(root, Some("projects"));
-    assert_eq!(problems, []);
+    assert!(problems.is_empty(), "{problems:?}");
     let library = Library::new(templates, |_| {
         Ok(Box::new(Views {
             full: BTreeSet::new(),
@@ -213,11 +215,11 @@ fn files_are_read_with_their_folders_and_one_does_not_hide_the_others() {
             asked: Arc::default(),
         }) as Box<dyn Answers>)
     });
-    let pages = library.search(&a(), "").unwrap().items;
+    let pages = library.search(&a(), "").unwrap();
     let ids: Vec<_> = pages.iter().map(|it| it.id.as_str()).collect();
     assert_eq!(ids, ["a.mdx", "guides/in.mdx", "wrong.mdx"]);
     let error = library.page(&a(), "wrong.mdx").unwrap_err();
-    assert!(error.message.contains("wrong.mdx"), "{error}");
+    assert!(error.to_string().contains("wrong.mdx"), "{error}");
 
     let (none, problems) = Templates::read(&root.join("nowhere"), None);
     assert!(none.is_empty() && problems.is_empty());

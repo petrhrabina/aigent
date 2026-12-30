@@ -297,7 +297,7 @@ async fn a_run_over_the_real_engine_ends_as_a_record_on_a_page(
     let run = test.start_draft(cx);
     // The page is open and fills itself.
     let scope = test.read(cx, |state| {
-        PageScope::Workspace(state.workspace.as_ref().unwrap().id.clone())
+        page::Scope::Workspace(state.workspace.as_ref().unwrap().id.clone())
     });
     let page = Page {
         id: "findings.mdx".into(),
@@ -306,7 +306,8 @@ async fn a_run_over_the_real_engine_ends_as_a_record_on_a_page(
         is_folder: false,
     };
     test.act(cx, |state, cx| state.open_page(scope, page, cx));
-    test.wait_for(cx, |_, state| table_of(state) == 1).await;
+    test.settle(cx, |_, state, cx| table_of(state, cx) == 1)
+        .await;
     test.wait_for(cx, |_, state| {
         state
             .find_run(&run)

@@ -2,10 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use domain::{Cell, PageBlock, PageContent, PageProblem, Rows};
-use record::Queries;
+use record::{Cell, Queries, Rows};
 
 use crate::{
+    Block, Content, Problem,
     escape::escape,
     template::{Node, Part, Query, Template},
 };
@@ -19,7 +19,7 @@ const NOTHING: &str = "–";
 /// In place of a value whose query did not work, the problem follows the text.
 const FAILED: &str = "⚠";
 
-/// What answers the queries of a template, for one owner. The queries of `store` are one.
+/// What answers the queries of a template, for one owner. [`Queries`] of the records are one.
 pub trait Answers {
     /// At most `limit` rows. The error is for whoever wrote the query.
     ///
@@ -83,14 +83,14 @@ impl Reads {
 impl Template {
     /// Asks all queries of the template. A section whose queries give nothing is left out, so a page
     /// without a block has nothing to show.
-    pub fn evaluate(&self, answers: &mut dyn Answers) -> (PageContent, Reads) {
+    pub fn evaluate(&self, answers: &mut dyn Answers) -> (Content, Reads) {
         let mut evaluation = Evaluation {
             answers,
             asked: Asked::default(),
             has_failed: false,
         };
         let blocks = evaluation.blocks(&self.nodes);
-        let content = PageContent {
+        let content = Content {
             title: self.title.clone(),
             blocks,
         };
@@ -163,7 +163,7 @@ struct Evaluation<'a> {
 }
 
 impl Evaluation<'_> {
-    fn blocks(&mut self, nodes: &[Node]) -> Vec<PageBlock> {
+    fn blocks(&mut self, nodes: &[Node]) -> Vec<Block> {
         let mut blocks = Vec::new();
         for node in nodes {
             match node {
@@ -177,7 +177,7 @@ impl Evaluation<'_> {
                         is_shown: outside.is_shown || asked.is_shown,
                     };
                     if asked.is_shown || !asked.any {
-                        blocks.push(PageBlock::Section {
+                        blocks.push(Block::Section {
                             title: title.clone(),
                             blocks: inside,
                         });
@@ -189,7 +189,7 @@ impl Evaluation<'_> {
                     nodes,
                 } => {
                     let inside = self.blocks(nodes);
-                    blocks.push(PageBlock::Details {
+                    blocks.push(Block::Details {
                         title: title.clone(),
                         is_open: *is_open,
                         blocks: inside,
@@ -197,24 +197,24 @@ impl Evaluation<'_> {
                 }
                 Node::Table(query) => {
                     let block = match self.rows(query, TABLE_ROWS) {
-                        Ok(rows) => PageBlock::Table(rows),
-                        Err(problem) => PageBlock::Problem(problem),
+                        Ok(rows) => Block::Table(rows),
+                        Err(problem) => Block::Problem(problem),
                     };
                     blocks.push(block);
                 }
                 Node::List { query, is_ordered } => {
                     let block = match self.rows(query, LIST_ROWS) {
-                        Ok(rows) => PageBlock::List {
+                        Ok(rows) => Block::List {
                             rows,
                             is_ordered: *is_ordered,
                         },
-                        Err(problem) => PageBlock::Problem(problem),
+                        Err(problem) => Block::Problem(problem),
                     };
                     blocks.push(block);
                 }
                 Node::Problem(problem) => {
                     self.asked.is_shown = true;
-                    blocks.push(PageBlock::Problem(problem.clone()));
+                    blocks.push(Block::Problem(problem.clone()));
                 }
             }
         }
@@ -222,7 +222,7 @@ impl Evaluation<'_> {
     }
 
     /// Texts that follow each other are one, unless there is a problem to show between them.
-    fn text(&mut self, parts: &[Part], blocks: &mut Vec<PageBlock>) {
+    fn text(&mut self, parts: &[Part], blocks: &mut Vec<Block>) {
         let mut text = String::new();
         let mut problems = Vec::new();
         for part in parts {
@@ -233,23 +233,23 @@ impl Evaluation<'_> {
                     Ok(None) => text += NOTHING,
                     Err(problem) => {
                         text += FAILED;
-                        problems.push(PageBlock::Problem(problem));
+                        problems.push(Block::Problem(problem));
                     }
                 },
             }
         }
         match blocks.last_mut() {
-            Some(PageBlock::Text(before)) => {
+            Some(Block::Text(before)) => {
                 *before += "\n\n";
                 *before += &text;
             }
-            _ => blocks.push(PageBlock::Text(text)),
+            _ => blocks.push(Block::Text(text)),
         }
         blocks.append(&mut problems);
     }
 
     /// The first column of the first row.
-    fn value(&mut self, query: &Query) -> Result<Option<String>, PageProblem> {
+    fn value(&mut self, query: &Query) -> Result<Option<String>, Problem> {
         let read = self.answers.rows(&query.sql, 1);
         let read = self.checked(query, read)?;
         let cell = read.rows.first().and_then(|row| row.first());
@@ -258,7 +258,7 @@ impl Evaluation<'_> {
         Ok(value.map(Cell::to_string))
     }
 
-    fn rows(&mut self, query: &Query, limit: usize) -> Result<Rows, PageProblem> {
+    fn rows(&mut self, query: &Query, limit: usize) -> Result<Rows, Problem> {
         let read = self.answers.rows(&query.sql, limit);
         let read = self.checked(query, read)?;
         self.asked.is_shown |= !read.rows.is_empty();
@@ -269,12 +269,12 @@ impl Evaluation<'_> {
         &mut self,
         query: &Query,
         read: Result<Rows, String>,
-    ) -> Result<Rows, PageProblem> {
+    ) -> Result<Rows, Problem> {
         self.asked.any = true;
         read.map_err(|message| {
             self.asked.is_shown = true;
             self.has_failed = true;
-            PageProblem {
+            Problem {
                 line: query.line,
                 message,
                 query: Some(query.sql.clone()),

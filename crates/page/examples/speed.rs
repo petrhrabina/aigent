@@ -9,7 +9,7 @@ use std::{
 };
 
 use db::Database;
-use pages::Template;
+use page::Template;
 use record::{Owner, Record, Records};
 use serde_json::json;
 use workspace::LocalStore;
@@ -87,7 +87,7 @@ fn main() {
     let (made, _) =
         page.evaluate(&mut store.queries(owner.clone()).expect("queries"));
     measure("its Markdown", || {
-        assert_ne!(pages::markdown(&made), "");
+        assert_ne!(page::markdown(&made), "");
     });
 
     measure_offers(&store, &owner);

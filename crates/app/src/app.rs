@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::{env, io};
 
 use app_state::{AppState, Layout, Parts};
-use backend::{ClaudeSettings, LocalBackend, PageFolders};
+use backend::{ClaudeSettings, LocalBackend};
 use diagnostics::Diagnostics;
 use explorer::LocalFiles;
 use git::LocalRepositories;
@@ -100,7 +100,7 @@ fn start(diagnostics: Diagnostics, environment: Environment, cx: &mut App) {
 fn open_parts(environment: Environment) -> Result<(Parts, Layout), Error> {
     let path = Directory::database_path().map_err(Error::Home)?;
     let grammars = Directory::grammars_directory().map_err(Error::Grammars)?;
-    let pages = PageFolders {
+    let pages = page::Folders {
         pages: Directory::pages_directory().map_err(Error::Pages)?,
         of_projects: Directory::PROJECT_PAGES.to_string(),
         schemas: Directory::schema_directory().map_err(Error::Pages)?,
@@ -127,6 +127,7 @@ fn open_parts(environment: Environment) -> Result<(Parts, Layout), Error> {
     let layout = Layout::load(&backend);
     let searcher = LocalSearcher::new(backend.roots().clone());
     let files = LocalFiles::new(backend.roots().clone());
+    let pages = backend.pages().map(|it| it as Arc<dyn page::Source>);
     let workspaces = backend.workspaces().clone();
     let projects = backend.projects().clone();
     let worktrees = backend.worktrees().clone();
@@ -139,6 +140,7 @@ fn open_parts(environment: Environment) -> Result<(Parts, Layout), Error> {
         repositories: Some(Arc::new(repositories)),
         searcher: Some(Arc::new(searcher)),
         files: Some(Arc::new(files)),
+        pages,
         settings: Some(settings),
         tasks: Some(Arc::new(tasks)),
     };

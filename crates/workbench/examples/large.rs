@@ -185,6 +185,7 @@ fn open(folder: &Path) -> Bench {
             let layout = Layout::default();
             let git = LocalRepositories::new(backend.roots().clone());
             let searcher = LocalSearcher::new(backend.roots().clone());
+            let pages = backend.pages().map(|it| it as Arc<dyn page::Source>);
             let files = LocalFiles::new(backend.roots().clone());
             let parts = Parts {
                 workspaces: Arc::new(backend.workspaces().clone()),
@@ -193,6 +194,7 @@ fn open(folder: &Path) -> Bench {
                 repositories: Some(Arc::new(git)),
                 searcher: Some(Arc::new(searcher)),
                 files: Some(Arc::new(files)),
+                pages,
                 settings: None,
                 backend: Arc::new(backend),
                 shells: None,

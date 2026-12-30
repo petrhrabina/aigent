@@ -31,7 +31,7 @@ domain       = { workspace = true }
 fs           = { workspace = true }
 http_client  = { workspace = true }
 loadable     = { workspace = true }
-pages        = { workspace = true }
+page         = { workspace = true }
 record       = { workspace = true }
 store        = { workspace = true }
 

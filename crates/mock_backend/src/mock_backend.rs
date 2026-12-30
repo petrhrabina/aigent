@@ -14,6 +14,7 @@ mod projects;
 mod samples;
 mod servers;
 mod simulation;
+mod source;
 mod tasks;
 mod tracked;
 mod workspaces;
@@ -30,15 +31,16 @@ use app_state::Parts;
 use domain::{
     Backend, BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption, CopyError,
     Decision, DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature,
-    FileEdit, Item, Joint, Listing, NewRun, NewThread, OpenedDocument, Page,
-    PageContent, PageScope, Profile, ProfileId, Project, ProjectId, Result, Rows,
-    Run, RunId, Saved, SchemaInfo, State, Thread, ThreadDetail, ThreadId,
-    ThreadStatus, Trial, Workflow, WorkflowId, WorkflowProblem, Workspace,
-    WorkspaceId, Worktree, WorktreeId, checked_name, main_thread,
+    FileEdit, Item, Joint, Listing, NewRun, NewThread, OpenedDocument, Profile,
+    ProfileId, Project, ProjectId, Result, Rows, Run, RunId, Saved, SchemaInfo,
+    State, Thread, ThreadDetail, ThreadId, ThreadStatus, Trial, Workflow,
+    WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree, WorktreeId,
+    checked_name, main_thread,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use git::{Change, ChangeKind, Changed, Patch, Repositories, Status};
 use language::{Grammar, Language};
+use page::Scope;
 use search::{Found, Id, Query, Searcher};
 use serde_json::Value;
 use simulation::{Simulation, written};
@@ -143,6 +145,7 @@ impl MockBackend {
             searcher: Some(self.clone()),
             tasks: Some(self.clone()),
             files: Some(self.clone()),
+            pages: Some(self.clone()),
             settings: Some(self.clone()),
         }
     }
@@ -235,15 +238,11 @@ impl MockBackend {
     /// Fails when there is no such workspace or project.
     pub fn write_template(
         &self,
-        scope: &PageScope,
+        scope: &Scope,
         id: &str,
         source: Option<&str>,
-    ) -> Result<()> {
-        let events = self.pages.write_template(scope, id, source)?;
-        for event in &events {
-            self.send(event);
-        }
-        Ok(())
+    ) -> std::result::Result<(), page::Error> {
+        self.pages.write_template(scope, id, source)
     }
 
     /// Puts records of one kind there in place of those before. A template reads them by `select <columns>
@@ -254,15 +253,11 @@ impl MockBackend {
     /// Fails when there is no such workspace or project.
     pub fn write_records(
         &self,
-        scope: &PageScope,
+        scope: &Scope,
         kind: &str,
         rows: Rows,
-    ) -> Result<()> {
-        let events = self.pages.write_rows(scope, kind, rows)?;
-        for event in &events {
-            self.send(event);
-        }
-        Ok(())
+    ) -> std::result::Result<(), page::Error> {
+        self.pages.write_rows(scope, kind, rows)
     }
 
     /// Writes `settings.toml` as the user does in another program.
@@ -426,7 +421,7 @@ impl MockBackend {
             .iter()
             .filter_map(|id| Simulation::find(id))
             .collect();
-        self.set_pages(PageScope::Workspace(workspace.id.clone()), Vec::new());
+        self.set_pages(Scope::Workspace(workspace.id.clone()), Vec::new());
         self.data().workspaces.push((workspace, simulations));
     }
 
@@ -450,7 +445,7 @@ impl MockBackend {
         let id = project.id.clone();
         data.projects.push(project);
         drop(data);
-        self.set_pages(PageScope::Project(id.clone()), Vec::new());
+        self.set_pages(Scope::Project(id.clone()), Vec::new());
         id
     }
 
@@ -458,7 +453,7 @@ impl MockBackend {
         self.data().profiles.push(profile);
     }
 
-    fn set_pages(&self, scope: PageScope, pages: Vec<MockPage>) {
+    fn set_pages(&self, scope: Scope, pages: Vec<MockPage>) {
         self.pages.set(scope, pages);
     }
 
@@ -1208,21 +1203,6 @@ impl Backend for MockBackend {
         }
         data.thread_mut(id)?.1.project = project.cloned();
         Ok(())
-    }
-
-    fn pages(&self, scope: &PageScope, folder: &str) -> Result<Listing<Page>> {
-        drop(self.answer());
-        self.pages.folder(scope, folder)
-    }
-
-    fn search_pages(&self, scope: &PageScope, query: &str) -> Result<Listing<Page>> {
-        drop(self.answer());
-        self.pages.search(scope, query)
-    }
-
-    fn page(&self, scope: &PageScope, id: &str) -> Result<PageContent> {
-        drop(self.answer());
-        self.pages.page(scope, id)
     }
 
     fn workflows(&self, workspace: &WorkspaceId) -> Result<Listing<Arc<Workflow>>> {

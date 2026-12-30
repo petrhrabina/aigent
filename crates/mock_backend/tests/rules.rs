@@ -11,12 +11,12 @@ use std::time::Duration;
 use diagnostics::Failure as _;
 use domain::{
     Backend, BackendEvent, Chat, ChatOption, Decision, ErrorKind, ItemContent, Mode,
-    NewRun, NewThread, Outcome, PageBlock, PageScope, Place, ProfileId, ProjectId,
-    RequestKind, State, ThreadDetail, ThreadId, ThreadStatus, ToolState, WorkflowId,
-    WorkspaceId, place,
+    NewRun, NewThread, Outcome, Place, ProfileId, ProjectId, RequestKind, State,
+    ThreadDetail, ThreadId, ThreadStatus, ToolState, WorkflowId, WorkspaceId, place,
 };
 use explorer::Files;
 use mock_backend::MockBackend;
+use page::{Block, Scope};
 use project_rules::World;
 use workspace::Workspace;
 use worktree::{Loss, Store as _, Worktree};
@@ -301,10 +301,12 @@ fn stopped_and_failed_answers_keep_the_queue() {
 fn agent_gets_pages_of_the_workspace_and_then_of_its_project() {
     let backend = backend();
     let acp = project(&backend, AIGENT, "Remove ACP");
-    let context = backend.agent_context(&aigent(), &acp).unwrap().items;
+    let context = page::Source::context(&backend, &aigent(), &acp)
+        .unwrap()
+        .items;
     let of_project: Vec<_> = context
         .iter()
-        .map(|it| matches!(it.scope, PageScope::Project(_)))
+        .map(|it| matches!(it.scope, Scope::Project(_)))
         .collect();
     assert!(of_project.is_sorted());
     assert_eq!(of_project.iter().filter(|it| **it).count(), 2);
@@ -320,17 +322,18 @@ fn every_page_can_be_read_but_the_one_that_is_broken() {
     let mut broken = Vec::new();
     for workspace in workspace::Store::list(&backend).unwrap() {
         let projects = project::Store::list(&backend, &workspace.cwd).unwrap();
-        let projects = projects.into_iter().map(|it| PageScope::Project(it.id));
-        for scope in projects.chain([PageScope::Workspace(workspace.id)]) {
-            for page in backend.search_pages(&scope, "").unwrap().items {
-                let Ok(content) = backend.page(&scope, &page.id) else {
+        let projects = projects.into_iter().map(|it| Scope::Project(it.id));
+        for scope in projects.chain([Scope::Workspace(workspace.id)]) {
+            for page in page::Source::search(&backend, &scope, "").unwrap() {
+                let Ok(content) = page::Source::follow(&backend, &scope, &page.id)
+                else {
                     broken.push(page.id);
                     continue;
                 };
                 assert_eq!(content.title, page.title);
                 assert!(!content.blocks.is_empty(), "{}", page.id);
                 let mut blocks = content.blocks.iter();
-                let is_text = |it: &PageBlock| matches!(it, PageBlock::Text(_));
+                let is_text = |it: &Block| matches!(it, Block::Text(_));
                 assert!(blocks.all(is_text), "{}: {:?}", page.id, content.blocks);
             }
         }
@@ -472,8 +475,8 @@ fn broken_things_say_why() {
     assert_eq!(builders.problems.len(), 1);
     assert_ne!(builders.items, [] as [domain::Thread; 0]);
 
-    let scope = PageScope::Workspace(aigent());
-    assert!(backend.page(&scope, "release/rollback.mdx").is_err());
+    let scope = Scope::Workspace(aigent());
+    assert!(page::Source::follow(&backend, &scope, "release/rollback.mdx").is_err());
 
     let threads = backend.threads(&aigent(), &main).unwrap().items;
     let locked = threads

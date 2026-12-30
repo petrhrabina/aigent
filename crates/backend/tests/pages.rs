@@ -1,4 +1,4 @@
-//! Pages over real files and a real database, and the tools by which Claude reads them. Claude Code is
+//! The tools by which Claude reads the pages, over real files and a real database. Claude Code is
 //! played by `StandInClaude`.
 
 #![expect(
@@ -10,16 +10,17 @@
 mod stand_in;
 
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 use worktree::{New, Store as _, Worktree};
 
-use backend::{LocalBackend, PageFolders};
+use backend::LocalBackend;
 use domain::{
-    Backend, BackendEvent, Feature, ItemContent, NewThread, PageBlock, PageContent,
-    PageScope, ProfileId, ProjectId, ThreadId, ThreadStatus, WorkspaceId,
+    Backend, ItemContent, NewThread, ProfileId, ProjectId, ThreadId, ThreadStatus,
+    WorkspaceId,
 };
+use page::{Folders, LocalPages, News, Scope, Source as _};
 use project::Store as _;
 use record::{Owner, Record};
 use serde_json::{Value, json};
@@ -60,7 +61,8 @@ struct World {
 struct Test {
     backend: LocalBackend,
     workspace: WorkspaceId,
-    events: mpsc::Receiver<BackendEvent>,
+    pages: Arc<LocalPages>,
+    news: mpsc::Receiver<News>,
 }
 
 impl World {
@@ -91,24 +93,12 @@ impl World {
         fs::write(path, text).unwrap();
     }
 
-    fn remove(&self, path: &str) {
-        fs::remove_file(self.root.join("home").join(path)).unwrap();
-    }
-
-    fn has(&self, path: &str) -> bool {
-        self.root.join("home").join(path).exists()
-    }
-
-    fn folders() -> PageFolders {
-        PageFolders {
+    fn folders() -> Folders {
+        Folders {
             pages: paths::Directory::pages_directory().unwrap(),
             of_projects: paths::Directory::PROJECT_PAGES.into(),
             schemas: paths::Directory::schema_directory().unwrap(),
         }
-    }
-
-    fn open(&self) -> Test {
-        self.open_by(|backend| backend)
     }
 
     fn open_by(&self, with: impl FnOnce(LocalBackend) -> LocalBackend) -> Test {
@@ -120,8 +110,9 @@ impl World {
         let workspace = known.unwrap_or_else(|| {
             backend.workspaces().add(&self.root.join("app")).unwrap()
         });
-        let (sender, events) = mpsc::channel();
-        let heard = backend.events();
+        let pages = backend.pages().unwrap();
+        let (sender, news) = mpsc::channel();
+        let heard = pages.changed();
         thread::spawn(move || {
             for event in futures::executor::block_on_stream(heard) {
                 if sender.send(event).is_err() {
@@ -132,7 +123,8 @@ impl World {
         let test = Test {
             backend,
             workspace: workspace.id,
-            events,
+            pages,
+            news,
         };
         // Until the files are read, so that a test does not write in the middle of it.
         test.titles();
@@ -141,21 +133,17 @@ impl World {
 }
 
 impl Test {
-    fn scope(&self) -> PageScope {
-        PageScope::Workspace(self.workspace.clone())
+    fn scope(&self) -> Scope {
+        Scope::Workspace(self.workspace.clone())
     }
 
     fn titles(&self) -> Vec<String> {
         self.titles_of(&self.scope())
     }
 
-    fn titles_of(&self, scope: &PageScope) -> Vec<String> {
-        let listing = self.backend.pages(scope, "").unwrap();
-        listing.items.into_iter().map(|it| it.title).collect()
-    }
-
-    fn page(&self, id: &str) -> PageContent {
-        self.backend.page(&self.scope(), id).unwrap()
+    fn titles_of(&self, scope: &Scope) -> Vec<String> {
+        let pages = self.pages.folder(scope, "").unwrap();
+        pages.into_iter().map(|it| it.title).collect()
     }
 
     fn write_price(&self, project: Option<&ProjectId>, name: &str) {
@@ -191,191 +179,15 @@ impl Test {
         self.backend.worktrees().add(&new).unwrap()
     }
 
-    /// Waits for the first event that is one of those.
-    fn wait_for<T>(&self, wanted: impl Fn(BackendEvent) -> Option<T>) -> T {
-        loop {
-            let event = self.events.recv_timeout(LIMIT).unwrap();
-            if let Some(found) = wanted(event) {
-                return found;
-            }
-        }
-    }
-
-    /// Asks again only after the backend has said that the list is another.
-    fn wait_for_titles(&self, scope: &PageScope, titles: &[&str]) {
+    /// Asks again only after it was said that the list is another.
+    fn wait_for_titles(&self, scope: &Scope, titles: &[&str]) {
         while self.titles_of(scope) != titles {
-            self.wait_for(|event| {
-                matches!(event, BackendEvent::PagesChanged { .. }).then_some(())
-            });
+            while !matches!(
+                self.news.recv_timeout(LIMIT).unwrap(),
+                News::List { .. }
+            ) {}
         }
     }
-
-    fn wait_for_page(&self, wanted: &str) {
-        self.wait_for(|event| match event {
-            BackendEvent::PageChanged { id, .. } if id == wanted => Some(()),
-            _ => None,
-        });
-    }
-
-    fn problems(&self) -> Vec<String> {
-        self.wait_for(|event| match event {
-            BackendEvent::PageProblems(problems) => {
-                Some(problems.into_iter().map(|it| it.message).collect())
-            }
-            _ => None,
-        })
-    }
-}
-
-#[test]
-fn a_page_comes_with_its_first_record_and_follows_its_data() {
-    let world = World::with_prices();
-    let test = world.open();
-    assert!(test.backend.offers(Feature::Pages));
-    assert_eq!(test.titles(), [] as [&str; 0]);
-
-    test.write_price(None, "Apple");
-    test.wait_for_titles(&test.scope(), &["Prices"]);
-    let page = test.page("prices.mdx");
-    let markdown = pages::markdown(&page);
-    assert!(markdown.contains("| Apple | 5 |"), "{markdown}");
-
-    test.write_price(None, "Bread");
-    test.wait_for_page("prices.mdx");
-    assert!(pages::markdown(&test.page("prices.mdx")).contains("Bread"));
-
-    // The project has pages and records of its own.
-    let project = test.project("Shop");
-    let scope = PageScope::Project(project.clone());
-    assert_eq!(test.titles_of(&scope), [] as [&str; 0]);
-    test.write_price(Some(&project), "Cake");
-    test.wait_for_titles(&scope, &["Prices"]);
-    let page = test.backend.page(&scope, "prices.mdx").unwrap();
-    let markdown = pages::markdown(&page);
-    assert!(markdown.contains("Cake") && !markdown.contains("Apple"));
-    let context = test.backend.agent_context(&test.workspace, &project);
-    let context = context.unwrap().items;
-    assert_eq!(context.len(), 2);
-    assert_eq!(context[1].scope, scope);
-}
-
-#[test]
-fn a_change_of_a_file_is_seen_without_a_restart() {
-    let world = World::with_prices();
-    let test = world.open();
-    test.write_price(None, "Apple");
-    test.wait_for_titles(&test.scope(), &["Prices"]);
-    test.page("prices.mdx");
-
-    world.write(
-        "pages/prices.mdx",
-        &prices(false).replace("Prices", "Goods"),
-    );
-    test.wait_for_page("prices.mdx");
-    assert_eq!(test.titles(), ["Goods"]);
-    assert_eq!(test.page("prices.mdx").title, "Goods");
-
-    // A mistake says its line, and the other pages stay.
-    world.write(
-        "pages/broken.mdx",
-        "---\ntitle: Broken\n---\n\n<Section title=\"A\">\n",
-    );
-    test.wait_for_titles(&test.scope(), &["Broken", "Goods"]);
-    let broken = test.page("broken.mdx");
-    let [PageBlock::Problem(problem)] = &broken.blocks[..] else {
-        panic!("{broken:?}");
-    };
-    assert!(problem.line >= 5, "{problem:?}");
-
-    // A column that the schema did not have.
-    let query = "select name as [Name], stock from price";
-    let content = format!("<Table query=\"{query}\"/>");
-    world.write("pages/stock.mdx", &content);
-    test.wait_for_titles(&test.scope(), &["Broken", "Goods", "stock"]);
-    let has_problem = |page: &PageContent| {
-        page.blocks
-            .iter()
-            .any(|it| matches!(it, PageBlock::Problem(_)))
-    };
-    assert!(has_problem(&test.page("stock.mdx")));
-    let stock = r#""properties": { "stock": { "type": "number" }, "#;
-    let schema = PRICE.replacen(r#""properties": {"#, stock, 1);
-    world.write("schema/price.json", &schema);
-    test.wait_for_page("stock.mdx");
-    assert!(!has_problem(&test.page("stock.mdx")));
-
-    world.remove("pages/broken.mdx");
-    test.wait_for_page("broken.mdx");
-    assert_eq!(test.titles(), ["Goods", "stock"]);
-    test.backend.page(&test.scope(), "broken.mdx").unwrap_err();
-}
-
-#[test]
-fn a_problem_of_schemas_is_told_once_also_one_from_before_the_window() {
-    let world = World::with_prices();
-    world.write("schema/wrong.json", "{");
-    let test = world.open();
-    let problems = test.problems();
-    assert_eq!(problems.len(), 1);
-    assert!(problems[0].contains("wrong"), "{problems:?}");
-
-    // The next read finds the same one and a new one.
-    world.write("schema/Another.json", PRICE);
-    let problems = test.problems();
-    assert_eq!(problems.len(), 1);
-    assert!(problems[0].contains("Another"), "{problems:?}");
-    // The good one holds all the while.
-    test.write_price(None, "Apple");
-    test.wait_for_titles(&test.scope(), &["Prices"]);
-}
-
-#[test]
-fn an_empty_home_gets_two_pages_and_only_once() {
-    let world = World::new();
-    let test = world.open();
-    assert!(world.has("pages/decisions.mdx") && world.has("schema/decision.json"));
-    // The example waits for its first record.
-    assert_eq!(test.titles(), ["Workspace"]);
-    test.project("Returns");
-    let page = test.page("workspace.mdx");
-    let markdown = pages::markdown(&page);
-    assert!(markdown.contains("| Returns |"), "{markdown}");
-    assert!(markdown.contains("app"), "{markdown}");
-    let decision = json!({ "title": "Rust", "reason": "Fast", "day": "2026-12-29" });
-    test.write_record(None, "decision", decision);
-    test.wait_for_titles(&test.scope(), &["Workspace", "Decisions"]);
-    let markdown = pages::markdown(&test.page("decisions.mdx"));
-    assert!(
-        markdown.contains("| 2026-12-29 | Rust | Fast |"),
-        "{markdown}"
-    );
-    assert!(!markdown.contains("Line"), "{markdown}");
-
-    world.remove("pages/workspace.mdx");
-    world.remove("pages/decisions.mdx");
-    drop(test);
-    let test = world.open();
-    assert_eq!(test.titles(), [] as [&str; 0]);
-    assert!(!world.has("pages/workspace.mdx"));
-}
-
-#[test]
-fn a_home_with_a_page_of_the_user_gets_none() {
-    let world = World::new();
-    world.write("pages/mine.mdx", "Mine");
-    let test = world.open();
-    assert_eq!(test.titles(), ["mine"]);
-    assert!(!world.has("pages/workspace.mdx") && !world.has("schema/decision.json"));
-}
-
-/// A schema of this name that the user has written is not that of the example.
-#[test]
-fn the_example_does_not_come_over_a_schema_of_the_user() {
-    let world = World::new();
-    world.write("schema/decision.json", PRICE);
-    let test = world.open();
-    assert_eq!(test.titles(), ["Workspace"]);
-    assert!(!world.has("pages/decisions.mdx"));
 }
 
 impl Test {
@@ -483,7 +295,7 @@ fn claude_reads_pages_by_tools_for_the_workspace_and_the_project_of_its_thread()
 
     // The same conversation, moved to a project.
     let project = test.project("Shop");
-    let scope = PageScope::Project(project.clone());
+    let scope = Scope::Project(project.clone());
     test.write_price(Some(&project), "Cake");
     test.wait_for_titles(&scope, &["Prices"]);
     test.backend.assign_thread(&thread, Some(&project)).unwrap();

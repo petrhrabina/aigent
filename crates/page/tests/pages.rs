@@ -7,8 +7,8 @@
 
 mod support;
 
-use domain::{Cell, PageBlock, Rows};
-use pages::{Reads, Template, markdown};
+use page::{Block, Reads, Template, markdown};
+use record::{Cell, Rows};
 use serde_json::json;
 use support::{World, problems};
 use workspace::LocalStore;
@@ -46,11 +46,11 @@ fn a_template_is_a_page_of_data() {
         ],
         has_more: false,
     };
-    let section = PageBlock::Section {
+    let section = Block::Section {
         title: "Aktivní položky".to_string(),
         blocks: vec![
-            PageBlock::Table(table),
-            PageBlock::Text("Celkem: 52.5 Kč".to_string()),
+            Block::Table(table),
+            Block::Text("Celkem: 52.5 Kč".to_string()),
         ],
     };
     assert_eq!(page.blocks, [section]);
@@ -70,9 +70,9 @@ fn a_template_is_a_page_of_data() {
 fn a_section_is_hidden_only_when_all_its_queries_give_nothing() {
     let world = World::new();
     let titles = |template: &str| -> Vec<String> {
-        fn collect(blocks: &[PageBlock], titles: &mut Vec<String>) {
+        fn collect(blocks: &[Block], titles: &mut Vec<String>) {
             for block in blocks {
-                if let PageBlock::Section { title, blocks } = block {
+                if let Block::Section { title, blocks } = block {
                     titles.push(title.clone());
                     collect(blocks, titles);
                 }
@@ -184,10 +184,10 @@ fn details_know_whether_they_are_open() {
     let world = World::new();
     for (word, expected) in [("", false), ("open", true)] {
         let template = format!("<Details title=\"More\" {word}>\nText\n</Details>");
-        let details = PageBlock::Details {
+        let details = Block::Details {
             title: "More".to_string(),
             is_open: expected,
-            blocks: vec![PageBlock::Text("Text".to_string())],
+            blocks: vec![Block::Text("Text".to_string())],
         };
         assert_eq!(world.page(&world.shop, &template).blocks, [details]);
     }
@@ -242,10 +242,10 @@ if a < b {
 
 A \\{ bracket and 1 < 2.";
     let page = world.page(&world.shop, template);
-    let [PageBlock::Section { blocks, .. }] = &page.blocks[..] else {
+    let [Block::Section { blocks, .. }] = &page.blocks[..] else {
         panic!("{page:?}");
     };
-    assert_eq!(blocks[..], [PageBlock::Text(expected.to_string())]);
+    assert_eq!(blocks[..], [Block::Text(expected.to_string())]);
 
     let windows = template.replace('\n', "\r\n");
     let page = world.page(&world.shop, &windows);
@@ -290,15 +290,14 @@ After
 <Table query=\"delete from record\"/>
 </Section>";
     let page = world.page(&world.shop, template);
-    let [PageBlock::Text(_), PageBlock::Section { blocks, .. }] = &page.blocks[..]
-    else {
+    let [Block::Text(_), Block::Section { blocks, .. }] = &page.blocks[..] else {
         panic!("{page:?}");
     };
     let [
-        PageBlock::Text(text),
-        PageBlock::Problem(value),
-        PageBlock::Text(after),
-        PageBlock::Problem(table),
+        Block::Text(text),
+        Block::Problem(value),
+        Block::Text(after),
+        Block::Problem(table),
     ] = &blocks[..]
     else {
         panic!("{blocks:?}");
@@ -462,12 +461,12 @@ fn what_was_cut_is_said() {
     assert_eq!(last, "_These are the first 200 rows of 201._");
     let (blocks, last) = numbers("Table", 5001);
     assert!(
-        matches!(&blocks[0], PageBlock::Table(it) if it.rows.len() == 5000 && it.has_more)
+        matches!(&blocks[0], Block::Table(it) if it.rows.len() == 5000 && it.has_more)
     );
     assert_eq!(last, "_These are the first 200 rows of more than 5000._");
     let (blocks, last) = numbers("List", 201);
     assert!(
-        matches!(&blocks[0], PageBlock::List { rows, .. } if rows.rows.len() == 200)
+        matches!(&blocks[0], Block::List { rows, .. } if rows.rows.len() == 200)
     );
     assert_eq!(last, "_These are the first 200 rows of more than 200._");
 }
@@ -531,10 +530,10 @@ fn a_formula_and_a_diagram_are_text_of_the_template() {
     let text = "Costs $5 and $6.\n\n$$\nx_{1}^{2}\n$$\n\n$$a_{i}$$ inside.\n\n\
                 ```mermaid\nflowchart LR\n  a{b} --> c\n```";
     let page = world.page(&world.shop, text);
-    assert_eq!(page.blocks, [PageBlock::Text(text.to_string())]);
+    assert_eq!(page.blocks, [Block::Text(text.to_string())]);
     let prices = "From $<Value query=\"select 5\"/> to $<Value query=\"select 9\"/>";
     let page = world.page(&world.shop, prices);
-    assert_eq!(page.blocks, [PageBlock::Text("From $5 to $9".to_string())]);
+    assert_eq!(page.blocks, [Block::Text("From $5 to $9".to_string())]);
 }
 
 #[test]

@@ -6,14 +6,15 @@ use std::sync::Arc;
 
 use document::{Document, DocumentState};
 use domain::{
-    BackendError, BrickInfo, BusyRun, ContextPage, Feature, FileEdit, PageContent,
-    PageScope, Profile, ProjectId, Run, RunId, SchemaInfo, ServerWork, State,
-    Symbol, Thread, ThreadDetail, ThreadId, ThreadStatus, Utf16Position, Workflow,
-    WorkflowId, Workspace, WorkspaceId, Worktree, WorktreeId, main_thread,
+    BackendError, BrickInfo, BusyRun, Feature, FileEdit, Profile, ProjectId, Run,
+    RunId, SchemaInfo, ServerWork, State, Symbol, Thread, ThreadDetail, ThreadId,
+    ThreadStatus, Utf16Position, Workflow, WorkflowId, Workspace, WorkspaceId,
+    Worktree, WorktreeId, main_thread,
 };
 use futures::channel::oneshot;
 use git::Change;
 use gpui_kit::{Entity, Subscription, Task};
+use page::Scope;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use worktree::Loss;
@@ -36,7 +37,7 @@ pub enum View {
     /// The project the user has entered.
     Project,
     Page {
-        scope: PageScope,
+        scope: Scope,
         id: String,
         title: String,
     },
@@ -72,9 +73,10 @@ impl Panel {
             | Self::FileExplorer
             | Self::Changes
             | Self::Search
-            | Self::Project => return None,
+            | Self::Pages
+            | Self::Project
+            | Self::ProjectPages => return None,
             Self::Places => Feature::LanguageServers,
-            Self::Pages | Self::ProjectPages => Feature::Pages,
             Self::Workflows => Feature::Workflows,
         })
     }
@@ -298,13 +300,6 @@ pub struct Data {
     pub(crate) last_thread: Option<String>,
     /// The threads of the other workspaces, as they were when the palette was opened.
     pub threads_elsewhere: Vec<(Workspace, Vec<Thread>)>,
-
-    /// The contents of the open page. They stay in sight while they are read again.
-    pub page: Loadable<Arc<PageContent>>,
-    /// Grows whenever the pages of the shown workspace or of its projects can be others. A tree of pages
-    /// that was loaded at another number is old.
-    pub pages_version: usize,
-    pub context: Loadable<Vec<ContextPage>>,
 
     /// The worktree that the Explorer, search, git, tasks and new terminals work over. `None` is
     /// the main folder of the workspace.
@@ -557,7 +552,6 @@ impl Data {
             "tabs": self.tabs.iter().map(|it| format!("{:?} {}", it.kind, it.path)).collect::<Vec<_>>(),
             "tab": self.tab,
             "files": self.file_states(),
-            "pages_version": self.pages_version,
             "code_problems": [self.code_problems.errors, self.code_problems.warnings],
             "places": self.places.count,
             "history": [self.back.len(), self.forward.len()],
@@ -575,9 +569,7 @@ impl Data {
             },
             "opened": {
                 "thread": self.thread.status(),
-                "page": self.page.status(),
                 "file": self.active_file().map(|it| it.document.status()),
-                "context": self.context.status(),
                 "run": self.whole_run.status(),
             },
         })

@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use app_state::{AppState, Slot};
-use domain::{Feature, PageScope, Place, Project, ProjectId, Worktree};
+use domain::{Feature, Place, Project, ProjectId, Worktree};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, Sizable, StyledExt,
     button::{Button, ButtonVariants},
@@ -19,6 +19,7 @@ use gpui_kit::{
     Styled, TestSupportExt, Window, assets, div, px, relative,
 };
 use loadable::Loadable;
+use page::Scope;
 use ui::{
     Field, ago, confirm, failed, loading, message, open_form, row, run_status,
     section, thread_icon,
@@ -323,16 +324,19 @@ impl ProjectView {
     /// The documentation of the workspace and of the project that an agent gets.
     fn context(&self, cx: &Context<Self>) -> AnyElement {
         let state = self.state.read(cx);
-        let content = match &state.context {
-            Loadable::Loading => loading(cx),
-            Loadable::Failed(error) => failed(
+        let content = match state.context(cx) {
+            None | Some(Loadable::Loading) => loading(cx),
+            Some(Loadable::Failed(error)) => failed(
                 "retry-context",
                 error,
-                self.retry(|state, cx| state.retry(Slot::Context, cx)),
+                self.retry(|state, cx| {
+                    if let Some(pages) = state.pages() {
+                        pages.update(cx, page::Pages::retry_context);
+                    }
+                }),
             ),
-            Loadable::Ready(pages) => {
-                let of_project =
-                    |scope: &PageScope| matches!(scope, PageScope::Project(_));
+            Some(Loadable::Ready(pages)) => {
+                let of_project = |scope: &Scope| matches!(scope, Scope::Project(_));
                 let group = |label: &'static str, is_project: bool| {
                     let pages: Vec<_> = pages
                         .iter()
@@ -667,9 +671,7 @@ impl Render for ProjectView {
                 .when(state.offers(Feature::Workflows), |this| {
                     this.child(self.runs(project, cx))
                 })
-                .when(state.offers(Feature::Pages), |this| {
-                    this.child(self.context(cx))
-                }),
+                .when(state.offers_pages(), |this| this.child(self.context(cx))),
         )
     }
 }

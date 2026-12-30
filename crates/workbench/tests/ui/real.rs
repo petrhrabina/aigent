@@ -137,6 +137,7 @@ fn parts_of(
         repositories: Some(Arc::new(git)),
         searcher: Some(Arc::new(searcher)),
         files: Some(Arc::new(files)),
+        pages: backend.pages().map(|it| it as Arc<dyn page::Source>),
         settings: None,
         tasks,
     }

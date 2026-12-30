@@ -22,9 +22,11 @@ explorer     = { workspace = true }
 fuzzy        = { workspace = true }
 git_view     = { workspace = true }
 loadable     = { workspace = true }
+page         = { workspace = true }
 project_view = { workspace = true }
 search       = { workspace = true }
 search_view  = { workspace = true }
+thiserror    = { workspace = true }
 ui           = { workspace = true }
 
 [lints]

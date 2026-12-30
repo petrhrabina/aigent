@@ -7,9 +7,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use domain::{BackendError, Result};
-
-use crate::template::Template;
+use crate::{Error, template::Template};
 
 /// The end of the names of the files.
 const EXTENSION: &str = "mdx";
@@ -19,14 +17,14 @@ const EXTENSION: &str = "mdx";
 pub struct Templates(pub(crate) BTreeMap<String, Arc<File>>);
 
 pub(crate) struct File {
-    source: Result<String>,
+    source: Result<String, Error>,
     /// It is read when somebody needs it.
     template: OnceLock<Template>,
 }
 
 impl File {
     /// The template, or why the file cannot be read. One with mistakes is a template too.
-    pub(crate) fn template(&self, id: &str) -> Result<&Template> {
+    pub(crate) fn template(&self, id: &str) -> Result<&Template, Error> {
         let source = self.source.as_ref().map_err(Clone::clone)?;
         Ok(self
             .template
@@ -45,7 +43,7 @@ impl Templates {
     /// empty. What could not be read as a whole is among the problems, a file that could not says so in
     /// place of its page.
     #[must_use]
-    pub fn read(folder: &Path, left_out: Option<&str>) -> (Self, Vec<BackendError>) {
+    pub fn read(folder: &Path, left_out: Option<&str>) -> (Self, Vec<Error>) {
         let mut templates = Self::default();
         let mut problems = Vec::new();
         let mut folders = vec![(folder.to_path_buf(), String::new())];
@@ -56,11 +54,10 @@ impl Templates {
                 Ok(entries) => entries,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => {
-                    let what = format!(
-                        "The folder of pages {} could not be read",
-                        folder.display()
-                    );
-                    problems.push(BackendError::failed(what, error));
+                    problems.push(Error::FolderNotRead {
+                        folder,
+                        source: Arc::new(error),
+                    });
                     continue;
                 }
             };
@@ -79,8 +76,10 @@ impl Templates {
                     }
                 } else if path.extension().is_some_and(|it| it == EXTENSION) {
                     let source = fs::read_to_string(&path).map_err(|error| {
-                        let what = format!("The page {id} could not be read");
-                        BackendError::failed(what, error)
+                        Error::PageNotRead {
+                            id: id.clone(),
+                            source: Arc::new(error),
+                        }
                     });
                     templates.insert(&id, source);
                 }
@@ -90,7 +89,7 @@ impl Templates {
     }
 
     /// Puts there the text of a file, or why it could not be read.
-    pub fn insert(&mut self, id: &str, source: Result<String>) {
+    pub fn insert(&mut self, id: &str, source: Result<String, Error>) {
         let file = File {
             source,
             template: OnceLock::new(),
@@ -98,10 +97,12 @@ impl Templates {
         self.0.insert(id.to_string(), Arc::new(file));
     }
 
+    /// Takes the file away.
     pub fn remove(&mut self, id: &str) {
         self.0.remove(id);
     }
 
+    /// Whether there is no file.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
@@ -112,7 +113,11 @@ impl Templates {
         let ids = self.0.keys().chain(other.0.keys());
         let mut different: Vec<_> = ids
             .filter(|id| match (self.0.get(*id), other.0.get(*id)) {
-                (Some(one), Some(two)) => one.source != two.source,
+                (Some(one), Some(two)) => match (&one.source, &two.source) {
+                    (Ok(one), Ok(two)) => one != two,
+                    (Err(one), Err(two)) => !one.is_same(two),
+                    _ => true,
+                },
                 _ => true,
             })
             .cloned()

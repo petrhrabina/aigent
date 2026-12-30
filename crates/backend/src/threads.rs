@@ -27,6 +27,7 @@ use domain::{
 };
 use futures::executor::block_on_stream;
 use futures::future::join_all;
+use page::LocalPages;
 use parking_lot::Mutex;
 use process::Environment;
 use proxy::worktrees;
@@ -38,7 +39,6 @@ use worktree::{Folder, Tenant};
 
 use crate::claude::{Account, ClaudeSettings, Fault, within};
 use crate::page_tools::{self, Reader};
-use crate::pages::Pages;
 use crate::transcript::TranscriptReader;
 use choices::Choices;
 use talk::{NEW_THREAD, NOT_SENT, STOPPED, State, Talk};
@@ -65,7 +65,7 @@ struct Shared {
     worktrees: worktree::LocalStore,
     events: EventSender,
     /// Set when there are pages.
-    pages: Arc<OnceLock<Arc<Pages>>>,
+    pages: Arc<OnceLock<Arc<LocalPages>>>,
     /// All that the window was told about.
     talks: Mutex<HashMap<ThreadId, Arc<Talk>>>,
     /// The one in sight.
@@ -114,7 +114,7 @@ impl Threads {
         store: Store,
         worktrees: worktree::LocalStore,
         events: EventSender,
-        pages: Arc<OnceLock<Arc<Pages>>>,
+        pages: Arc<OnceLock<Arc<LocalPages>>>,
     ) -> Result<Self> {
         let (keeper, woken) = crossbeam_channel::unbounded();
         let shared = Arc::new_cyclic(|this| Shared {

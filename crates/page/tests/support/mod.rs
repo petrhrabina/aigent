@@ -1,8 +1,7 @@
 //! A database with prices of two workspaces, and pages over it.
 
 use db::Database;
-use domain::{PageBlock, PageContent, PageProblem, WorkspaceId};
-use pages::Template;
+use page::{Block, Content, Problem, Template};
 use record::{Owner, Record, Records};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -36,13 +35,10 @@ impl World {
         let records = Records::new(database.clone());
         assert!(records.load_schemas(&schemas).unwrap().problems.is_empty());
         let owner = |name: &str| Owner {
-            workspace: WorkspaceId::new(
-                LocalStore::new(database.clone())
-                    .add_as(name, format!("/code/{name}").as_ref())
-                    .unwrap()
-                    .id
-                    .as_str(),
-            ),
+            workspace: LocalStore::new(database.clone())
+                .add_as(name, format!("/code/{name}").as_ref())
+                .unwrap()
+                .id,
             project: None,
         };
         let world = Self {
@@ -77,7 +73,7 @@ impl World {
         self.records.write(vec![record]).unwrap();
     }
 
-    pub fn page(&self, owner: &Owner, template: &str) -> PageContent {
+    pub fn page(&self, owner: &Owner, template: &str) -> Content {
         let template = Template::parse("page", template);
         let (page, _) =
             template.evaluate(&mut self.records.queries(owner.clone()).unwrap());
@@ -88,18 +84,19 @@ impl World {
     }
 
     pub fn markdown(&self, template: &str) -> String {
-        pages::markdown(&self.page(&self.shop, template))
+        page::markdown(&self.page(&self.shop, template))
     }
 }
 
 /// All problems of the page, also those inside of sections.
-pub fn problems(blocks: &[PageBlock]) -> Vec<PageProblem> {
+pub fn problems(blocks: &[Block]) -> Vec<Problem> {
     let mut found = Vec::new();
     for block in blocks {
         match block {
-            PageBlock::Problem(problem) => found.push(problem.clone()),
-            PageBlock::Section { blocks, .. }
-            | PageBlock::Details { blocks, .. } => found.extend(problems(blocks)),
+            Block::Problem(problem) => found.push(problem.clone()),
+            Block::Section { blocks, .. } | Block::Details { blocks, .. } => {
+                found.extend(problems(blocks));
+            }
             _ => {}
         }
     }

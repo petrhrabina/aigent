@@ -99,8 +99,8 @@ Nic z toho nestojí peníze a nic nečte ani nemění rozhovory uživatele: `CLA
 ### Stránky
 
 - **Dotazy šablon** jsou v `crates/store/tests/queries.rs`. Nový způsob, jak přes ně něco změnit nebo přečíst něco soukromého, patří do seznamů v `nothing_can_be_changed` a `what_is_private_cannot_be_read`.
-- **Šablony** zkouší `crates/pages/tests/pages.rs` nad skutečnou databází: stránka jako data, Markdown pro agenta, skrývání a řádek chyby. Příklad z [pages.md](pages.md) je jeden z testů, takže změna dokumentu mění i jeho.
-- **Co se pamatuje a co se po změně řekne**, zkouší `crates/pages/tests/library.rs` nad odpověďmi, které počítají dotazy.
+- **Šablony** zkouší `crates/page/tests/pages.rs` nad skutečnou databází: stránka jako data, Markdown pro agenta, skrývání a řádek chyby. Příklad z [pages.md](pages.md) je jeden z testů, takže změna dokumentu mění i jeho.
+- **Co se pamatuje a co se po změně řekne**, zkouší `crates/page/tests/library.rs` nad odpověďmi, které počítají dotazy.
 - **Soubory, události, výchozí stránky a nástroje Clauda** zkouší `crates/backend/tests/pages.rs` se `StandInClaude`: `tool read_page {"page":"prices.mdx"}` zavolá nástroj a odpoví jeho výsledkem.
 - **Okno** zkouší `crates/workbench/tests/ui/pages.rs`, sdílené testy nad oběma backendy. V `mock_backend` je zápis šablony `write_template` a záznamů `write_records`. Druh, do kterého nikdo nic nezapsal, je pro dotaz chyba.
 - **View** zkouší `crates/page_view/tests/page_view.rs` nad vymyšlenými daty, bez databáze. Obrázek stránky nakreslí `cargo run --profile checks -p page_view --example page_preview`.

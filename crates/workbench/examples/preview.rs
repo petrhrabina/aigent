@@ -26,12 +26,12 @@ mod conversations;
 mod stand_in;
 
 use app_state::{AppState, Layout, Panel, Parts};
-use backend::{LocalBackend, PageFolders};
+use backend::LocalBackend;
 use conversations::{Conversations, Said, uuid};
 use diagnostics::Capture;
 use domain::{
-    Backend, BackendError, ChatOption, Item, Mode, NewThread, Page, PageScope,
-    ProfileId, Relation, ThreadId, ThreadStatus, WorkflowId,
+    Backend, BackendError, ChatOption, Item, Mode, NewThread, ProfileId, Relation,
+    ThreadId, ThreadStatus, WorkflowId,
 };
 use git::LocalRepositories;
 use gpui_kit::test::TestWindowExt as _;
@@ -41,6 +41,7 @@ use gpui_kit::{
     open_window, platform, px, size,
 };
 use mock_backend::MockBackend;
+use page::{Page, Scope};
 use record::{Owner, Record};
 use search::{LocalSearcher, Query};
 use serde_json::json;
@@ -383,7 +384,7 @@ fn open_page(
     cx: &mut Context<AppState>,
 ) {
     let workspace = state.workspace.as_ref().expect("a workspace is selected");
-    let scope = PageScope::Workspace(workspace.id.clone());
+    let scope = Scope::Workspace(workspace.id.clone());
     let page = Page {
         id: id.into(),
         title: title.into(),
@@ -557,7 +558,7 @@ const REAL: &[(&str, Folder, Prepare)] = &[
             icon: None,
             is_folder: false,
         };
-        state.open_page(PageScope::Project(project), page, cx);
+        state.open_page(Scope::Project(project), page, cx);
     }),
     // What an agent gets is on the page of the project.
     ("real-project-context", Folder::Pages, |state, cx| {
@@ -736,7 +737,7 @@ More is in [the workspace](../workspace.mdx) and in [the total](src/total.rs:1).
 "#;
 
 fn with_pages(backend: LocalBackend, folder: &Path) -> LocalBackend {
-    let folders = PageFolders {
+    let folders = page::Folders {
         pages: folder.join("pages"),
         of_projects: "projects".into(),
         schemas: folder.join("schema"),
@@ -780,8 +781,9 @@ fn with_pages(backend: LocalBackend, folder: &Path) -> LocalBackend {
         .set_archived(&old, true)
         .expect("the project was made");
     // It waits until the schemas are read.
-    let scope = PageScope::Workspace(workspace.id.clone());
-    backend.pages(&scope, "").expect("the pages can be read");
+    let scope = Scope::Workspace(workspace.id.clone());
+    let pages = backend.pages().expect("they were added");
+    page::Source::folder(pages.as_ref(), &scope, "").expect("the pages can be read");
     let decision =
         |project: Option<&domain::ProjectId>, day: &str, title: &str| Record {
             kind: "decision".into(),
@@ -1153,6 +1155,7 @@ fn main() {
         });
         let git = LocalRepositories::new(backend.roots().clone());
         let searcher = LocalSearcher::new(backend.roots().clone());
+        let pages = backend.pages().map(|it| it as Arc<dyn page::Source>);
         let files = LocalFiles::new(backend.roots().clone());
         let parts = Parts {
             workspaces: Arc::new(backend.workspaces().clone()),
@@ -1163,6 +1166,7 @@ fn main() {
             repositories: Some(Arc::new(git)),
             searcher: Some(Arc::new(searcher)),
             files: Some(Arc::new(files)),
+            pages,
             settings: None,
             tasks,
         };

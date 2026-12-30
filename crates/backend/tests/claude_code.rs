@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use std::{env, thread};
 
-use backend::{ClaudeSettings, LocalBackend, PageFolders};
+use backend::{ClaudeSettings, LocalBackend};
 use domain::{
     Backend, ChatOption, Decision, ItemContent, Mode, NewRun, NewThread, ProfileId,
     Request, RequestKind, State, Thread, ThreadDetail, ThreadId, ThreadStatus,
@@ -501,7 +501,7 @@ fn claude_reads_a_page_without_asking_and_still_asks_before_a_file() {
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().canonicalize().unwrap();
     fs::create_dir(root.join("app")).unwrap();
-    let folders = PageFolders {
+    let folders = page::Folders {
         pages: root.join("pages"),
         of_projects: "projects".into(),
         schemas: root.join("schema"),

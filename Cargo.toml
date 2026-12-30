@@ -40,8 +40,8 @@ mermaid         = { path = "crates/mermaid" }
 meta            = { path = "crates/meta" }
 mock_backend    = { path = "crates/mock_backend" }
 overview        = { path = "crates/overview" }
+page            = { path = "crates/page" }
 page_view       = { path = "crates/page_view" }
-pages           = { path = "crates/pages" }
 paths           = { path = "crates/paths" }
 plugin_host     = { path = "crates/plugin_host" }
 problems_view   = { path = "crates/problems_view" }

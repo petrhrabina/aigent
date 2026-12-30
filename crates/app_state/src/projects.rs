@@ -104,10 +104,12 @@ impl AppState {
             View::Project => self
                 .current_project(cx)
                 .map_or_else(|| "Project".into(), |project| project.name.clone()),
-            View::Page { title, .. } => match self.page.ready() {
-                Some(page) => page.title.clone(),
-                None => title.clone(),
-            },
+            View::Page { title, .. } => {
+                match self.page(cx).and_then(Loadable::ready) {
+                    Some(page) => page.title.clone(),
+                    None => title.clone(),
+                }
+            }
             View::Workflow(id) => self
                 .find_workflow(id)
                 .map(|it| it.name.clone())

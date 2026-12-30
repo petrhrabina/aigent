@@ -406,6 +406,7 @@ dependencies = [
  "loadable",
  "meta",
  "objc2 0.6.5",
+ "page",
  "paths",
  "process",
  "search",
@@ -436,6 +437,7 @@ dependencies = [
  "language",
  "loadable",
  "mock_backend",
+ "page",
  "project",
  "search",
  "serde",
@@ -816,7 +818,6 @@ dependencies = [
  "app_types",
  "claude_agent",
  "crossbeam-channel",
- "db",
  "diagnostics",
  "domain",
  "floem_rope",
@@ -828,8 +829,9 @@ dependencies = [
  "jiff 1.1.1",
  "keeper",
  "language",
+ "loadable",
  "lsp-types 0.95.1",
- "pages",
+ "page",
  "parking_lot",
  "paths",
  "process",
@@ -6472,8 +6474,9 @@ dependencies = [
  "git",
  "language",
  "loadable",
- "pages",
+ "page",
  "project",
+ "record",
  "regex",
  "search",
  "serde_json",
@@ -7370,6 +7373,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "page"
+version = "0.4.6"
+dependencies = [
+ "crossbeam-channel",
+ "db",
+ "diagnostics",
+ "events",
+ "fs",
+ "futures",
+ "gpui-kit",
+ "loadable",
+ "markdown",
+ "paths",
+ "project",
+ "proptest",
+ "record",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tracing",
+ "workspace",
+ "yaml_serde",
+]
+
+[[package]]
 name = "page_size"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7387,30 +7416,13 @@ dependencies = [
  "domain",
  "fs",
  "gpui-kit",
- "pages",
+ "page",
  "record",
  "serde_json",
  "tempfile",
  "tracing",
  "ui",
  "workspace",
-]
-
-[[package]]
-name = "pages"
-version = "0.4.6"
-dependencies = [
- "db",
- "domain",
- "fs",
- "markdown",
- "proptest",
- "record",
- "serde",
- "serde_json",
- "tempfile",
- "workspace",
- "yaml_serde",
 ]
 
 [[package]]
@@ -8021,6 +8033,7 @@ dependencies = [
  "domain",
  "gpui-kit",
  "loadable",
+ "page",
  "project",
  "ui",
  "worktree",
@@ -9657,9 +9670,11 @@ dependencies = [
  "git_view",
  "gpui-kit",
  "loadable",
+ "page",
  "project_view",
  "search",
  "search_view",
+ "thiserror 1.0.69",
  "ui",
 ]
 
@@ -13010,6 +13025,7 @@ dependencies = [
  "loadable",
  "mock_backend",
  "overview",
+ "page",
  "page_view",
  "paths",
  "problems_view",
@@ -13047,7 +13063,7 @@ dependencies = [
  "jiff 1.1.1",
  "jsonschema",
  "loadable",
- "pages",
+ "page",
  "parking_lot",
  "percent-encoding",
  "record",

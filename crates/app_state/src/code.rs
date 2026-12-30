@@ -350,16 +350,16 @@ impl AppState {
             self.show_file(tab, Some(Reveal::Place(line, column)), cx);
         }
 
-        if self.data.project.is_some() {
-            self.reload(Slot::Context, cx);
-        }
         match self.data.view.clone() {
-            View::Page { .. } => self.reload(Slot::Page, cx),
             View::Workflow(workflow) => {
                 self.show_workflow(workflow, cx);
                 self.changed(cx);
             }
-            View::Overview | View::Project | View::Problems | View::Settings => {}
+            View::Overview
+            | View::Page { .. }
+            | View::Project
+            | View::Problems
+            | View::Settings => {}
         }
     }
 }

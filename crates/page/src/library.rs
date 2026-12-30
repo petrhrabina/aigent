@@ -6,19 +6,19 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use domain::{BackendError, Listing, Page, PageContent, PageScope, Result};
-
 use crate::{
-    page::{Answers, Reads},
+    Content, Error, Page, Scope,
+    evaluate::{Answers, Reads},
     template::Template,
     templates::{File, Templates, stem},
 };
 
 /// Opens what answers the queries of one page. All of them see one state of the data.
-type Open = Box<dyn Fn(&PageScope) -> Result<Box<dyn Answers>> + Send + Sync>;
+type Open = Box<dyn Fn(&Scope) -> Result<Box<dyn Answers>, Error> + Send + Sync>;
 
-type PageKey = (PageScope, String);
+type PageKey = (Scope, String);
 
+/// The templates of one kind, with what is known of their pages.
 pub struct Library {
     open: Open,
     state: Mutex<State>,
@@ -32,7 +32,7 @@ struct State {
     /// Whether the page has something to show.
     offered: HashMap<PageKey, (bool, Reads)>,
     /// For whom it is being asked just now, once for each question.
-    asking: Vec<PageScope>,
+    asking: Vec<Scope>,
     /// The pages that somebody has read since their last change.
     read: HashMap<PageKey, Reads>,
 }
@@ -41,7 +41,7 @@ struct State {
 #[derive(Debug, Default, PartialEq)]
 pub struct Changed {
     /// Of the pages that somebody has read.
-    pub pages: Vec<(PageScope, String)>,
+    pub pages: Vec<(Scope, String)>,
     /// Which pages have something to show, or their titles, icons and order.
     pub has_list: bool,
 }
@@ -84,9 +84,10 @@ impl Listed {
 }
 
 impl Library {
+    /// Of these templates, over what `open` gives for one owner.
     pub fn new(
         templates: Templates,
-        open: impl Fn(&PageScope) -> Result<Box<dyn Answers>> + Send + Sync + 'static,
+        open: impl Fn(&Scope) -> Result<Box<dyn Answers>, Error> + Send + Sync + 'static,
     ) -> Self {
         Self {
             open: Box::new(open),
@@ -101,6 +102,8 @@ impl Library {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Those that hold now.
+    #[must_use]
     pub fn templates(&self) -> Templates {
         self.state().templates.clone()
     }
@@ -127,12 +130,12 @@ impl Library {
     pub fn views_changed(
         &self,
         views: &BTreeSet<String>,
-        is_of: impl Fn(&PageScope) -> bool,
+        is_of: impl Fn(&Scope) -> bool,
     ) -> Changed {
         let mut state = self.state();
         state.changes += 1;
         let is_other =
-            |scope: &PageScope, reads: &Reads| is_of(scope) && reads.has_any(views);
+            |scope: &Scope, reads: &Reads| is_of(scope) && reads.has_any(views);
         let known = state.offered.len();
         state
             .offered
@@ -151,10 +154,10 @@ impl Library {
 
     fn is_offered(
         &self,
-        scope: &PageScope,
+        scope: &Scope,
         id: &str,
         template: &Template,
-    ) -> Result<bool> {
+    ) -> Result<bool, Error> {
         let key = (scope.clone(), id.to_string());
         let changes = {
             let mut state = self.state();
@@ -178,7 +181,7 @@ impl Library {
     }
 
     /// The pages whose ids begin with `prefix` and that have something to show, in their order.
-    fn listed(&self, scope: &PageScope, prefix: &str) -> Result<Vec<Listed>> {
+    fn listed(&self, scope: &Scope, prefix: &str) -> Result<Vec<Listed>, Error> {
         let mut listed = Vec::new();
         for (id, file) in &self.templates().0 {
             if !id.starts_with(prefix) {
@@ -203,9 +206,9 @@ impl Library {
     ///
     /// # Errors
     ///
-    /// [`domain::ErrorKind::NotFound`] when no template is in the folder. Fails when the data
+    /// [`Error::NoFolder`] when no template is in the folder. Fails when the data
     /// cannot be opened.
-    pub fn folder(&self, scope: &PageScope, folder: &str) -> Result<Listing<Page>> {
+    pub fn folder(&self, scope: &Scope, folder: &str) -> Result<Vec<Page>, Error> {
         let prefix = match folder {
             "" => String::new(),
             folder => format!("{folder}/"),
@@ -214,7 +217,7 @@ impl Library {
             templates.0.keys().any(|it| it.starts_with(&prefix))
         };
         if !folder.is_empty() && !is_there(self.templates()) {
-            return Err(BackendError::not_found(format!("The folder {folder}")));
+            return Err(Error::NoFolder(folder.to_string()));
         }
         let mut pages: Vec<Page> = Vec::new();
         for listed in self.listed(scope, &prefix)? {
@@ -231,7 +234,7 @@ impl Library {
                 pages.push(page);
             }
         }
-        Ok(pages.into())
+        Ok(pages)
     }
 
     /// The pages of all folders that have something to show and all words of `query` in their titles.
@@ -239,23 +242,20 @@ impl Library {
     /// # Errors
     ///
     /// Fails when the data cannot be opened.
-    pub fn search(&self, scope: &PageScope, query: &str) -> Result<Listing<Page>> {
+    pub fn search(&self, scope: &Scope, query: &str) -> Result<Vec<Page>, Error> {
         let query = query.to_lowercase();
         let words: Vec<_> = query.split_whitespace().collect();
         let mut listed = self.listed(scope, "")?;
         listed.retain(|it| words.iter().all(|word| it.lowercase.contains(word)));
-        let pages = listed.into_iter().map(Listed::page).collect::<Vec<_>>();
-        Ok(pages.into())
+        Ok(listed.into_iter().map(Listed::page).collect())
     }
 
     fn file(&self, id: &str) -> Option<Arc<File>> {
         self.state().templates.0.get(id).cloned()
     }
 
-    fn evaluate(&self, scope: &PageScope, id: &str) -> Result<(PageContent, Reads)> {
-        let file = self
-            .file(id)
-            .ok_or_else(|| BackendError::not_found(format!("The page {id}")))?;
+    fn evaluate(&self, scope: &Scope, id: &str) -> Result<(Content, Reads), Error> {
+        let file = self.file(id).ok_or_else(|| Error::NoPage(id.to_string()))?;
         let template = file.template(id)?;
         let mut answers = (self.open)(scope)?;
         Ok(template.evaluate(answers.as_mut()))
@@ -265,9 +265,9 @@ impl Library {
     ///
     /// # Errors
     ///
-    /// [`domain::ErrorKind::NotFound`] when there is no such page. Fails when its template or the
+    /// [`Error::NoPage`] when there is no such page. Fails when its template or the
     /// data cannot be read.
-    pub fn page(&self, scope: &PageScope, id: &str) -> Result<PageContent> {
+    pub fn page(&self, scope: &Scope, id: &str) -> Result<Content, Error> {
         Ok(self.evaluate(scope, id)?.0)
     }
 
@@ -278,7 +278,7 @@ impl Library {
     ///
     /// Those of [`Self::page`]. A page that has failed is not followed: only another template helps
     /// it.
-    pub fn follow(&self, scope: &PageScope, id: &str) -> Result<PageContent> {
+    pub fn follow(&self, scope: &Scope, id: &str) -> Result<Content, Error> {
         let key = (scope.clone(), id.to_string());
         let changes = {
             let mut state = self.state();

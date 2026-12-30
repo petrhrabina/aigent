@@ -6,9 +6,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use domain::{
-    PageScope, Profile, ProfileId, ProjectId, Severity, ThreadStatus, Workspace,
-    WorkspaceId,
+    Profile, ProfileId, ProjectId, Severity, ThreadStatus, Workspace, WorkspaceId,
 };
+use page::Scope;
 
 use crate::MockBackend;
 use crate::code::{Edit, before, mark};
@@ -87,7 +87,7 @@ fn workspace(
     backend.set_files(&workspace.cwd, files);
     backend.set_branch(&workspace.cwd, branch);
     backend.add_workspace_of_world(workspace, workflows);
-    backend.set_pages(PageScope::Workspace(id.clone()), pages);
+    backend.set_pages(Scope::Workspace(id.clone()), pages);
     (id, cwd)
 }
 
@@ -536,6 +536,6 @@ fn project(
     pages: Vec<MockPage>,
 ) -> ProjectId {
     let project = backend.add_project(workspace, name, description);
-    backend.set_pages(PageScope::Project(project.clone()), pages);
+    backend.set_pages(Scope::Project(project.clone()), pages);
     project
 }

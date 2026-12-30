@@ -17,7 +17,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use app_state::{AppState, Panel, Slot, View};
-use domain::{Feature, Page, PageScope, Profile, ProjectId, WorkspaceId};
+use domain::{Feature, Profile, ProjectId, WorkspaceId};
 use explorer::Explorer;
 use git_view::ChangesPanel;
 use gpui_kit::component::{
@@ -39,6 +39,7 @@ use gpui_kit::{
     relative,
 };
 use loadable::Loadable;
+use page::{Page, Scope};
 use search_view::SearchPanel;
 
 use items::{action, active, placeholder, project_item, run_item, worktree_item};
@@ -78,6 +79,11 @@ pub struct SidebarPanel {
     archived: HashSet<List>,
 }
 
+/// Who reads the pages, `None` when the window cannot show any.
+fn pages_of(state: &AppState, cx: &App) -> Option<Arc<dyn page::Source>> {
+    state.pages().map(|it| it.read(cx).source())
+}
+
 impl SidebarPanel {
     /// Puts the cursor into the search field, after a key has opened the panel.
     pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
@@ -108,7 +114,7 @@ impl SidebarPanel {
         let mut pages = || {
             cx.new(|cx| {
                 let source = Arc::new(PageSource {
-                    backend: state.read(cx).backend(),
+                    source: pages_of(state.read(cx), cx),
                     scope: None,
                 });
                 TreePanel::new("Search pages", source, window, cx)
@@ -155,7 +161,7 @@ impl SidebarPanel {
     /// open one.
     fn update_trees(&mut self, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
-        let backend = state.backend();
+        let source = pages_of(state, cx);
         let workspace = state.workspace.as_ref().map(|it| it.id.clone());
         let shown = (workspace, state.project.clone());
 
@@ -163,7 +169,7 @@ impl SidebarPanel {
         let explorer = state.explorer().map(|it| it.read(cx));
         let cwd = explorer.and_then(|it| it.cwd().map(PathBuf::from));
         let files = explorer.map_or(0, Explorer::version);
-        let pages = state.pages_version;
+        let pages = state.pages().map_or(0, |it| it.read(cx).version());
         let left_out = explorer.map_or(&[][..], Explorer::left_out);
         if self.shown_cwd != cwd || self.left_out != left_out {
             self.left_out = left_out.to_vec();
@@ -176,8 +182,8 @@ impl SidebarPanel {
         if self.shown.0 != shown.0 {
             self.archived.clear();
             let source = PageSource {
-                backend: backend.clone(),
-                scope: shown.0.clone().map(PageScope::Workspace),
+                source: source.clone(),
+                scope: shown.0.clone().map(Scope::Workspace),
             };
             self.pages
                 .update(cx, |tree, cx| tree.set_source(Arc::new(source), cx));
@@ -185,8 +191,8 @@ impl SidebarPanel {
         }
         if self.shown.1 != shown.1 {
             let source = PageSource {
-                backend,
-                scope: shown.1.clone().map(PageScope::Project),
+                source,
+                scope: shown.1.clone().map(Scope::Project),
             };
             self.project_pages
                 .update(cx, |tree, cx| tree.set_source(Arc::new(source), cx));
@@ -238,9 +244,9 @@ impl SidebarPanel {
             }
             TreePanelEvent::Open { id, title } => {
                 let scope = if *tree == self.pages {
-                    workspace.map(PageScope::Workspace)
+                    workspace.map(Scope::Workspace)
                 } else {
-                    project.map(PageScope::Project)
+                    project.map(Scope::Project)
                 };
                 if let Some(scope) = scope {
                     let page = Page {
@@ -436,7 +442,7 @@ impl SidebarPanel {
             view,
             View::Overview
                 | View::Page {
-                    scope: PageScope::Workspace(_),
+                    scope: Scope::Workspace(_),
                     ..
                 }
         );
@@ -570,11 +576,11 @@ impl SidebarPanel {
             state.view,
             View::Project
                 | View::Page {
-                    scope: PageScope::Project(_),
+                    scope: Scope::Project(_),
                     ..
                 }
         );
-        let pages = state.offers(Feature::Pages).then(|| {
+        let pages = state.offers_pages().then(|| {
             let panel = Panel::ProjectPages;
             self.panel_item("Pages", IconName::BookOpen.into(), is_page, panel, 0)
         });

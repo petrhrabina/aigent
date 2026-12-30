@@ -6,7 +6,6 @@
 
 use std::{cell::RefCell, collections::BTreeSet, ops::Range};
 
-use domain::PageProblem;
 use markdown::{
     Constructs, MdxSignal, ParseOptions,
     mdast::{AttributeContent, Node as Mdast},
@@ -16,6 +15,7 @@ use markdown::{
 };
 
 use crate::{
+    Problem,
     component::{Component, is_comment, no_script},
     front_matter::{self, FrontMatter},
 };
@@ -52,7 +52,7 @@ pub(crate) enum Node {
         query: Query,
         is_ordered: bool,
     },
-    Problem(PageProblem),
+    Problem(Problem),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -162,13 +162,13 @@ fn only_head(source: &str) -> Mdast {
     to_mdast(source, &options).expect("Markdown without MDX has no errors")
 }
 
-fn syntax(message: &Message) -> PageProblem {
+fn syntax(message: &Message) -> Problem {
     let line = match message.place.as_deref() {
         Some(Place::Position(position)) => position.start.line,
         Some(Place::Point(point)) => point.line,
         None => 1,
     };
-    PageProblem {
+    Problem {
         line,
         message: message.reason.clone(),
         query: None,
@@ -394,7 +394,7 @@ fn without(indent: &str, text: &str) -> String {
 }
 
 /// Finds what is not Markdown in a text, in the order in which it is there.
-fn holes_in(node: &Mdast, holes: &mut Vec<Hole>, problems: &mut Vec<PageProblem>) {
+fn holes_in(node: &Mdast, holes: &mut Vec<Hole>, problems: &mut Vec<Problem>) {
     let mut hole = |position: Option<&Position>, value| {
         holes.push(Hole {
             range: range(position),
@@ -468,8 +468,8 @@ fn has_nothing_inside(component: Component) -> String {
     format!("<{name}> has nothing inside, it is written as <{name} … />")
 }
 
-fn found(line: usize, message: String) -> PageProblem {
-    PageProblem {
+fn found(line: usize, message: String) -> Problem {
+    Problem {
         line,
         message,
         query: None,

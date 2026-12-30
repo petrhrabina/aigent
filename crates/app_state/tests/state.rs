@@ -216,7 +216,7 @@ fn project_is_created_and_opened(cx: &mut TestAppContext) {
     test.read_with(cx, |state, cx| {
         assert_eq!(state.current_project(cx).unwrap().name, "Returns");
         assert_eq!((&state.view, state.panel), (&View::Project, Panel::Project));
-        assert_ne!(state.context.items(), []);
+        assert_ne!(state.context(cx).unwrap().items(), []);
     });
 
     // The rules refuse the same name, that is only a warning.
