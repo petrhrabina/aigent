@@ -63,6 +63,19 @@ tasks:
       # Každý vstup tu založí celou databázi, takže jich je desetina.
       - PROPTEST_CASES={{div (atoi .CASES) 10}} {{.NEXTEST}} -E 'test(/properties::/) & (package(record) + package(workspace))' {{.CLI_ARGS}}
 
+  speed:
+    desc: 'Změří rychlost terminálu a částí nad složkou a selže, když je některý čas nad mezí z .config/speed.toml'
+    summary: |
+      Pouští dva příklady v profilu fastdev: okno s terminálem kreslené do paměti a části nad skutečnou složkou.
+      Trvá pod minutu, s prvním překladem déle. Čísla závisí na tom, co počítač zrovna dělá: vedle ní nic nepřekládej.
+      Co hlídá, co ne a jak změnit mez, říká docs/testing.md. Jen čísla bez mezí vypíše samotný příklad.
+    deps: [':prepare']
+    vars:
+      LIMITS: .config/speed.toml
+    cmds:
+      - cargo run --quiet --profile fastdev --package workbench --example terminal -- --limits {{.LIMITS}}
+      - cargo run --quiet --profile fastdev --package window --example folder_speed -- --limits {{.LIMITS}}
+
   mutants:
     desc: 'Schválně rozbíjí změněný kód a hlásí, čeho si testy nevšimly (cargo-mutants)'
     summary: |

@@ -348,6 +348,7 @@ impl Render for Overview {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        ui::built("overview");
         let state = self.state.read(cx);
         let page = div().id("overview").size_full().overflow_y_scroll();
         let Some(workspace) = &state.workspace else {

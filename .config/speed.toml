@@ -1,0 +1,88 @@
+# Meze rychlosti, které hlídá `task test:speed`. Co hlídá a co ne, je v docs/testing.md.
+#
+# Každá tabulka je jedno měření: [příklad.měření]. Čísla jsou milisekundy: `median` je mez pro
+# prostřední z naměřených časů, `p95` pro čas, pod který se vejde 95 % z nich. Stačí jedno z nich.
+# Měření, které tu není, se jen vypíše. Mez pro měření, které neexistuje, je chyba.
+#
+# Mez je zhruba dvojnásobek toho, co je u ní poznamenáno jako naměřené (Apple M3, profil fastdev).
+# Klávesa nesmí mít mez nad 8 ms, ať je naměřeno cokoli: snímek displeje se 100 Hz trvá 10 ms.
+# Kdo mez mění, přepíše i poznámku s naměřenou hodnotou a v commitu napíše proč.
+
+# ---------------------------------------------------------------------------------------------------
+# cargo run --profile fastdev -p workbench --example terminal
+# Celé okno kreslené skutečným písmem, bez okna na obrazovce a bez práce grafické karty.
+# ---------------------------------------------------------------------------------------------------
+
+# Snímek okna poté, co terminál vypsal 57 kB prostého textu. Naměřeno 2,3 až 3,1 ms.
+[drawing.frame_plain]
+median = 5.6
+
+# Totéž s barvami, 47 kB. Naměřeno 2,2 až 2,8 ms.
+[drawing.frame_coloured]
+median = 5.6
+
+# Totéž s písmeny mimo ASCII, 63 kB. Naměřeno 2,4 až 2,8 ms.
+[drawing.frame_unicode]
+median = 5.6
+
+# Obrazovka, kde má každá buňka jiný vzhled: nejhorší, co program umí. Naměřeno 9,4 až 9,7 ms.
+[drawing.frame_cells]
+median = 18.0
+
+# Jedno písmeno od shellu, který odpovídá hned, do nakresleného snímku, na obrazovce prostého textu.
+# Naměřeno 1,9 ms.
+[drawing.letter]
+median = 4.0
+
+# Klávesa přes skutečný /bin/sh do nakresleného snímku s jejím písmenem, 300 kláves.
+# Naměřeno 0,9 až 1,3 ms, 95 % 1,4 až 2,0 ms.
+[drawing.key]
+median = 2.6
+p95 = 4.0
+
+# Totéž, když se zároveň pořád dokola ukládá soubor 15 MB. Naměřeno 0,9 až 1,5 ms, 95 % 1,1 až 2,2 ms.
+[drawing.key_during_saves]
+median = 3.0
+p95 = 4.5
+
+# Totéž, když sousední terminál vypisuje `yes`, tedy co nejrychleji, a okno ho kreslí tak často, jak
+# stíhá. Naměřeno 1,4 ms, 95 % 2,6 ms.
+[drawing.key_beside_output]
+median = 3.0
+p95 = 5.0
+
+# ---------------------------------------------------------------------------------------------------
+# cargo run --profile fastdev -p window --example folder_speed
+# Části nad skutečnou složkou, bez okna: shell, ukládání, git a hledání.
+# ---------------------------------------------------------------------------------------------------
+
+# Klávesa a její echo od systému, bez emulátoru a bez kreslení, 300 kláves. Naměřeno 0,11 ms, 95 % 0,30 ms.
+[folder.key]
+median = 0.3
+p95 = 1.0
+
+# Totéž, když se zároveň pořád dokola ukládá soubor 15 MB. Naměřeno 0,03 ms, 95 % 0,04 ms.
+[folder.key_during_saves]
+median = 0.3
+p95 = 1.0
+
+# Uložení souboru 15 MB. Naměřeno 220 ms.
+[folder.save]
+median = 450.0
+
+# Seznam asi pěti tisíc souborů repozitáře. Naměřeno 19 ms.
+[folder.files]
+median = 40.0
+
+# První výsledek hledání slova `struct` v repozitáři. Naměřeno 140 ms.
+[folder.search_first]
+median = 280.0
+
+# Konec téhož hledání. Naměřeno 160 ms.
+[folder.search_end]
+median = 330.0
+
+# Od zápisu nového souboru po chvíli, kdy o něm ví stav gitu. Změny na disku se půl sekundy sbírají.
+# Naměřeno 560 ms.
+[folder.git_new_file]
+median = 1100.0

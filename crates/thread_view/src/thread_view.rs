@@ -88,6 +88,8 @@ impl ThreadView {
         .detach();
         cx.observe_in(&state, window, |this, _, window, cx| {
             this.update_thread(window, cx);
+            // The window keeps the thread as it was drawn until it is told of a change.
+            cx.notify();
         })
         .detach();
         if let Some(threads) = state.read(cx).threads().cloned() {
@@ -488,6 +490,7 @@ impl Render for ThreadView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        ui::built("thread");
         let state = self.state.read(cx);
         let Some(threads) = state.threads() else {
             return Empty.into_any_element();

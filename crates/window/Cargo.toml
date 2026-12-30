@@ -57,6 +57,7 @@ paths      = { workspace = true, features = ["test-support"] }
 process    = { workspace = true, features = ["test-support"] }
 project    = { workspace = true }
 tempfile   = { workspace = true }
+toml       = { workspace = true }
 workspace  = { workspace = true }
 worktree   = { workspace = true }
 

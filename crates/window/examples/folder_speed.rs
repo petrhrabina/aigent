@@ -2,10 +2,14 @@
 //! while a large file is saved, the state of git after a write, the list of files, a search, and what the
 //! process takes at rest. All of it is a copy in a temporary folder.
 //!
-//! `cargo run --profile fastdev -p window --example folder_speed [-- repository]`
+//! `cargo run --profile fastdev -p window --example folder_speed [-- repository] [--limits .config/speed.toml]`
+
+#[path = "support/limits.rs"]
+mod limits;
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -15,6 +19,8 @@ use document::Saved;
 use process::Environment;
 use terminal::{Output, Program, Programs, Size, Start};
 use window::{LocalParts, Parts};
+
+use limits::{Limits, ms};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -28,10 +34,6 @@ const LARGE: usize = 15 * 1024 * 1024;
 
 const FOLDERS: usize = 5;
 
-fn ms(time: Duration) -> String {
-    format!("{:.2} ms", time.as_secs_f64() * 1000.0)
-}
-
 /// The next message, looked for often enough for times under a millisecond.
 fn next<T>(mut take: impl FnMut() -> Option<T>) -> Result<T> {
     let started = Instant::now();
@@ -42,17 +44,6 @@ fn next<T>(mut take: impl FnMut() -> Option<T>) -> Result<T> {
         thread::sleep(Duration::from_micros(20));
     }
     Err("nothing has come".into())
-}
-
-fn say(what: &str, mut times: Vec<Duration>) {
-    times.sort();
-    let at = |part: usize| ms(times[(times.len() - 1) * part / 100]);
-    println!(
-        "{what}: median {}, 95 % {}, worst {}",
-        at(50),
-        at(95),
-        at(100)
-    );
 }
 
 /// From a key to its echo, which the system writes by itself.
@@ -92,7 +83,7 @@ fn keys(parts: &Parts, cwd: &Path) -> Result<Vec<Duration>> {
 }
 
 /// The same while a large file is saved again and again.
-fn keys_with_saves(parts: &Parts, cwd: &Path) -> Result<()> {
+fn keys_with_saves(parts: &Parts, cwd: &Path, limits: &mut Limits) -> Result<()> {
     fs::write(cwd.join("large.txt"), "a line of text\n".repeat(LARGE / 15))?;
     let documents = parts.documents.as_ref().ok_or("no documents")?;
     let opened = documents.open(cwd, "large.txt")?;
@@ -117,12 +108,12 @@ fn keys_with_saves(parts: &Parts, cwd: &Path) -> Result<()> {
         (times, saving.join())
     });
     let saves = saves.map_err(|_| "the thread of the saves has panicked")??;
-    say("a key during saves", times?);
-    say("a save of 15 MB", saves);
+    limits.say("key_during_saves", "a key during saves", times?);
+    limits.say("save", "a save of 15 MB", saves);
     Ok(())
 }
 
-fn git(parts: &Parts, cwd: &Path) -> Result<()> {
+fn git(parts: &Parts, cwd: &Path, limits: &mut Limits) -> Result<()> {
     let repositories = parts.repositories.as_ref().ok_or("no git")?;
     let started = Instant::now();
     repositories.status(cwd)?;
@@ -145,20 +136,22 @@ fn git(parts: &Parts, cwd: &Path) -> Result<()> {
         }
         times.push(started.elapsed());
     }
-    say("git knows of a new file", times);
+    limits.say("git_new_file", "git knows of a new file", times);
     Ok(())
 }
 
-fn search(parts: &Parts, cwd: &Path) -> Result<()> {
+fn search(parts: &Parts, cwd: &Path, limits: &mut Limits) -> Result<()> {
+    // As in the default settings: the folder of git is the first by name and has most of the files.
+    let left_out = [".git".to_string()];
     let searcher = parts.searcher.as_ref().ok_or("no search")?;
     let mut lists = Vec::new();
     let mut count = 0;
     for _ in 0..20 {
         let started = Instant::now();
-        count = searcher.paths(cwd, &[])?.items.len();
+        count = searcher.paths(cwd, &left_out)?.items.len();
         lists.push(started.elapsed());
     }
-    say(&format!("the list of {count} files"), lists);
+    limits.say("files", &format!("the list of {count} files"), lists);
 
     let mut found = searcher.found();
     let (mut firsts, mut ends) = (Vec::new(), Vec::new());
@@ -169,7 +162,7 @@ fn search(parts: &Parts, cwd: &Path) -> Result<()> {
         };
         let id = search::Id::next();
         let started = Instant::now();
-        searcher.start(cwd, &query, &[], id)?;
+        searcher.start(cwd, &query, &left_out, id)?;
         let mut first = None;
         loop {
             let told = next(|| found.try_recv().ok())?;
@@ -186,8 +179,8 @@ fn search(parts: &Parts, cwd: &Path) -> Result<()> {
         firsts.push(first.ok_or("nothing was found")?);
         ends.push(started.elapsed());
     }
-    say("the first result of a search", firsts);
-    say("the end of a search", ends);
+    limits.say("search_first", "the first result of a search", firsts);
+    limits.say("search_end", "the end of a search", ends);
     Ok(())
 }
 
@@ -219,13 +212,12 @@ fn clone(from: &Path, to: &Path) -> Result<()> {
     }
 }
 
-fn main() -> Result<()> {
+fn main() -> Result<ExitCode> {
+    let (mut limits, arguments) = Limits::from_arguments("folder")?;
     let folder = tempfile::tempdir()?;
     paths::Directory::set_home(&folder.path().join("home"))?;
     let default = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let from = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| default.to_string());
+    let from = arguments.first().map_or(default, String::as_str);
     let from = PathBuf::from(from).canonicalize()?;
     let root = folder.path().canonicalize()?;
     let folders: Vec<_> = (0..FOLDERS)
@@ -266,8 +258,9 @@ fn main() -> Result<()> {
     weight("at rest over five folders")?;
 
     let cwd = &folders[0];
-    say("a key", keys(&parts, cwd)?);
-    search(&parts, cwd)?;
-    git(&parts, cwd)?;
-    keys_with_saves(&parts, cwd)
+    limits.say("key", "a key", keys(&parts, cwd)?);
+    search(&parts, cwd, &mut limits)?;
+    git(&parts, cwd, &mut limits)?;
+    keys_with_saves(&parts, cwd, &mut limits)?;
+    Ok(limits.end())
 }

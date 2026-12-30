@@ -4,10 +4,13 @@
 use std::os::unix::fs::PermissionsExt;
 
 use diagnostics::capture_all_threads;
-use gpui_kit::{ClipboardItem, CursorHideMode, Pixels, ScrollDelta, point};
+use gpui_kit::{
+    ClipboardItem, CursorHideMode, Keystroke, Pixels, ScrollDelta, point,
+};
 use process::Environment;
 use terminal::{FakeShell, Frame, Program, Programs};
 use window::LocalParts;
+use workbench::actions::ShowAbout;
 use workspace::Store as _;
 
 use super::real::{Disk, open_again, open_store};
@@ -64,6 +67,17 @@ impl<B> Test<B> {
             self.press(if key == " " { "space" } else { &key }, cx);
         }
         self.press("enter", cx);
+    }
+
+    /// A key as the keyboard gives it. `press` draws the whole window before it and after it, so it
+    /// cannot say what the key alone has drawn.
+    fn key(&self, key: &'static str, cx: &mut TestAppContext) {
+        let key = Keystroke::parse(key).unwrap();
+        cx.update_window(self.window, |_, window, cx| {
+            window.dispatch_keystroke(key, cx);
+        })
+        .unwrap();
+        self.settle_terminals(cx);
     }
 
     /// Where the screens are drawn, from the left and from the top.
@@ -142,6 +156,136 @@ fn the_panel_opens_a_shell_that_takes_the_keys(cx: &mut TestAppContext) {
     assert_eq!((test.count(SCREEN, cx), test.terminals(cx).len()), (1, 1));
     test.press("y", cx);
     assert_eq!(test.shell(0).take_written(), "y");
+    test.capture.expect_errors(&[]);
+}
+
+/// The lag between a key and its letter: each frame that is drawn before the one with the letter makes
+/// the letter wait for it.
+#[gpui_kit::test]
+fn a_key_draws_one_frame_and_the_letter_is_in_it(cx: &mut TestAppContext) {
+    let test = open("terminal-key-frames", 4, cx);
+    test.run(ToggleBottom, cx);
+    let shell = test.shell(0);
+    // The first key after the mouse draws the window for itself: what has the focus is seen then.
+    test.press("z", cx);
+    drop(shell.take_written());
+    for (typed, key) in ["a", "b", "c"].into_iter().enumerate() {
+        // A real program answers later than the emulator has sent the key.
+        shell.hold();
+        let before = test.draws.get();
+        test.key(key, cx);
+        assert_eq!(shell.take_written(), key);
+        let drawn = test.draws.get() - before;
+        assert_eq!(drawn, 0, "a frame without the letter was drawn after {key}");
+
+        shell.release();
+        test.settle_terminals(cx);
+        let drawn = test.draws.get() - before;
+        assert_eq!(drawn, 1, "the letter {key} did not come with one frame");
+        let line = &"$ zabc"[..4 + typed];
+        assert!(test.screen(cx).ends_with(line), "{}", test.screen(cx));
+    }
+
+    // Nothing more comes of it: the frame that was drawn is the last one.
+    test.expect_rest(cx);
+    test.capture.expect_errors(&[]);
+}
+
+/// The sidebar, the center, the panel of a thread and the terminal beside are as they were, so the window
+/// does not build them again with each letter.
+#[gpui_kit::test]
+fn the_output_of_a_terminal_builds_only_its_screen(cx: &mut TestAppContext) {
+    let test = open("terminal-only-built", 4, cx);
+    test.act(cx, |state, cx| state.open_file("CLAUDE.md".into(), cx));
+    test.click("new-thread", cx);
+    test.run(ToggleBottom, cx);
+    test.press("cmd-d", cx);
+    assert_eq!(test.count(SCREEN, cx), 2);
+    assert!(test.read(cx, |state| state.is_thread_open));
+    assert!(test.read(cx, |state| !state.is_sidebar_collapsed));
+    test.press("z", cx);
+    let all = ui::take_built();
+    for view in ["sidebar", "document", "thread", "terminal"] {
+        assert!(
+            all.contains_key(view),
+            "{view} is not in the window: {all:?}"
+        );
+    }
+
+    let only_screen = [("terminal", 1)].into_iter().collect();
+    test.key("a", cx);
+    assert!(test.screen(cx).ends_with("$ za"), "{}", test.screen(cx));
+    assert_eq!(ui::take_built(), only_screen, "after a key");
+
+    // The output of the one beside, where the user is not.
+    test.shell(0).print("make: done\r\n");
+    test.settle_terminals(cx);
+    assert_eq!(ui::take_built(), only_screen, "after an output beside");
+
+    // The page in the center is kept as well as a file.
+    test.act(cx, window::WindowState::select_page_tab);
+    drop(ui::take_built());
+    test.key("b", cx);
+    assert_eq!(ui::take_built(), only_screen, "over a page");
+
+    // What is kept is built again with a change of the state, without a draw of the whole window that
+    // somebody has asked for.
+    test.state.update(cx, window::WindowState::toggle_bottom);
+    cx.run_until_parked();
+    let built = ui::take_built();
+    for view in ["sidebar", "overview", "thread"] {
+        assert!(
+            built.contains_key(view),
+            "{view} was left as it was: {built:?}"
+        );
+    }
+    test.capture.expect_errors(&[]);
+}
+
+/// A dialog gives the keys back to where they were, whichever way it is closed, and at once: the next key
+/// of the user is not lost.
+#[gpui_kit::test]
+fn the_keys_come_back_to_the_terminal_after_a_dialog(cx: &mut TestAppContext) {
+    let test = open("terminal-after-dialog", 4, cx);
+    test.run(ToggleBottom, cx);
+    let shell = test.shell(0);
+    let close = |way: &'static str, cx: &mut TestAppContext| {
+        if way == "escape" {
+            test.press(way, cx);
+        } else {
+            test.click(way, cx);
+        }
+        drop(shell.take_written());
+        test.press("x", cx);
+        assert_eq!(shell.take_written(), "x", "right after {way}");
+        // The kit looks after the focus once more when the dialog has faded.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        test.draw(cx);
+        test.press("y", cx);
+        assert_eq!(shell.take_written(), "y", "a while after {way}");
+    };
+
+    for way in ["ok", "escape"] {
+        test.run(ShowAbout, cx);
+        assert_eq!(test.count("ok", cx), 1, "About is not open");
+        close(way, cx);
+        assert_eq!(test.count("ok", cx), 0, "About is open after {way}");
+    }
+    for way in ["cancel-form", "close", "escape"] {
+        let state = test.state.clone();
+        cx.update_window(test.window, |_, window, cx| {
+            project_view::new_project(state, window, cx);
+        })
+        .unwrap();
+        test.draw(cx);
+        assert_eq!(test.count("submit-form", cx), 1, "the form is not open");
+        close(way, cx);
+        assert_eq!(
+            test.count("submit-form", cx),
+            0,
+            "the form is open after {way}"
+        );
+    }
     test.capture.expect_errors(&[]);
 }
 

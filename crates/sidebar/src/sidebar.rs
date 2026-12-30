@@ -130,8 +130,12 @@ impl SidebarPanel {
             })
             .detach();
         }
-        cx.observe(&state, |this, _, cx| this.update_trees(cx))
-            .detach();
+        cx.observe(&state, |this, _, cx| {
+            this.update_trees(cx);
+            // The window keeps the sidebar as it was drawn until it is told of a change.
+            cx.notify();
+        })
+        .detach();
 
         let git = state.read(cx).changes().cloned();
         let search = state.read(cx).search().cloned();
@@ -713,6 +717,7 @@ impl Render for SidebarPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        ui::built("sidebar");
         let state = self.state.read(cx);
         let (is_collapsed, panel) =
             (state.is_sidebar_collapsed, state.shown_panel());

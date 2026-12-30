@@ -9,14 +9,15 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     Context, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, TestSupportExt, div,
+    StatefulInteractiveElement, Styled, TestSupportExt, Window, div,
 };
 
-use crate::Workbench;
+use crate::{Workbench, kept};
 
 impl Workbench {
     pub(crate) fn thread_panel(
         &self,
+        window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let state = self.state.read(cx);
@@ -96,7 +97,7 @@ impl Workbench {
                     .flex_1()
                     .min_h_0()
                     .p_3()
-                    .child(self.thread.clone()),
+                    .child(kept(&self.thread, window)),
             )
     }
 }

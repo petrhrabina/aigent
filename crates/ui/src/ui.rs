@@ -1,6 +1,7 @@
 //! What more views share and what knows no part of the application: numbers, errors, forms, code and
 //! Markdown, and the look of the window by the settings.
 
+mod built;
 mod code;
 mod diagram;
 mod error;
@@ -15,10 +16,13 @@ mod pictures;
 mod row;
 mod theme;
 
+pub use built::built;
+#[cfg(feature = "test-support")]
+pub use built::take_built;
 pub use code::code;
 pub use error::{failed, loading, message};
 pub use file_icons::{Assets, file_icon};
-pub use form::{Field, confirm, open_form};
+pub use form::{Field, confirm, open_form, tell};
 pub use format::{ago, dollars, seconds, short_number};
 pub use icon::icon_named;
 pub use markdown::markdown;

@@ -27,6 +27,8 @@ struct Shell {
     written: String,
     /// How much of the output nobody has taken yet.
     waiting: usize,
+    /// What it will print once it is let go, `None` when it prints at once.
+    held: Option<String>,
     is_closed: bool,
 }
 
@@ -49,6 +51,7 @@ impl FakeShell {
             running: None,
             written: String::new(),
             waiting: 0,
+            held: None,
             is_closed: false,
         };
         match &new.task {
@@ -73,6 +76,17 @@ impl FakeShell {
     /// Prints what a program would.
     pub fn print(&self, text: &str) {
         self.shell().print(text);
+    }
+
+    /// Keeps what it prints to itself until [`Self::release`], as a program that takes its time to
+    /// answer. The fake one answers at once otherwise, sooner than any real one can.
+    pub fn hold(&self) {
+        self.shell().held.get_or_insert_default();
+    }
+
+    /// Prints what it has kept since [`Self::hold`], and answers at once again.
+    pub fn release(&self) {
+        self.shell().release();
     }
 
     /// Ends the program with the code, `None` is by a signal.
@@ -152,14 +166,23 @@ impl Shell {
         drop(output);
     }
 
+    fn release(&mut self) {
+        if let Some(held) = self.held.take() {
+            self.print(&held);
+        }
+    }
+
     fn print(&mut self, text: &str) {
-        if self.output.is_some() {
+        if let Some(held) = &mut self.held {
+            held.push_str(text);
+        } else if self.output.is_some() && !text.is_empty() {
             self.waiting += text.len();
             self.say(Output::Bytes(text.as_bytes().to_vec()));
         }
     }
 
     fn end(&mut self, code: Option<i32>) {
+        self.release();
         self.say(Output::Ended(code));
         self.output = None;
         self.running = None;
@@ -288,6 +311,15 @@ mod tests {
         let status = "nothing to commit\r\n";
         let echo = "git statuz\x08 \x08s\r\n";
         assert_eq!(printed(), format!("{echo}{status}{prompt}"));
+
+        // A held answer comes when it is let go, in one piece.
+        shell.hold();
+        process.write(b"ab".into());
+        assert_eq!(printed(), "");
+        shell.release();
+        assert_eq!(printed(), "ab");
+        process.write(b"\x7f\x7f".into());
+        drop(printed());
 
         process.write(b"sleep 5\r".into());
         assert_eq!(process.running().as_deref(), Some("sleep"));

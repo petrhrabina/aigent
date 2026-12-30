@@ -331,6 +331,13 @@ impl Terminal {
         if is_told && wait.recv().is_ok() {
             tracing::error!("an emulator has sent something");
         }
+        self.take_news(cx);
+    }
+
+    /// Takes what the emulator has said so far, and does not wait for what it still does. A program
+    /// that never stops printing holds [`Self::settle`] up for as long as it prints.
+    #[cfg(feature = "test-support")]
+    pub fn take_news(&mut self, cx: &mut Context<Self>) {
         let heard = self.heard.as_mut().map(|heard| {
             let next = || heard.next().now_or_never().flatten();
             std::iter::from_fn(next).collect::<Vec<_>>()
