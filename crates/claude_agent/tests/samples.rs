@@ -69,8 +69,10 @@ fn samples() -> Vec<Value> {
 
 /// Every word of the types of the SDK. They are public, so none of them tells anything.
 fn public_words() -> HashSet<String> {
-    let types = root("../node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts");
-    let text = fs::read_to_string(types).expect("run `task install`");
+    let types = root(
+        "../../claude_agent/node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts",
+    );
+    let text = fs::read_to_string(types).expect("run `task claude_agent:install`");
 
     text.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '_')
         .map(str::to_owned)
@@ -224,7 +226,7 @@ fn have_nothing_private() {
 #[test]
 fn come_the_same_through_the_sdk() {
     let settings = Settings {
-        claude_code: Some(root("../src/testing.ts")),
+        claude_code: Some(root("../../claude_agent/src/testing.ts")),
         ..Settings::default()
     };
 
@@ -306,14 +308,16 @@ fn an_anonymous_message_tells_only_its_shape() {
     );
 }
 
-/// `task samples`
+/// `task claude_agent:samples`
 #[test]
 #[ignore = "writes to tests/samples"]
 fn make_samples() {
     let words = public_words();
 
-    for (name, folder) in [("stored", transcripts()), ("live", root("../var/live"))]
-    {
+    for (name, folder) in [
+        ("stored", transcripts()),
+        ("live", root("../../claude_agent/var/live")),
+    ] {
         let files = files_in(&folder);
         let selected =
             select(files.iter().flat_map(|file| messages_in(file)), &words);
@@ -328,7 +332,7 @@ fn make_samples() {
     }
 }
 
-/// `task checks:transcripts`
+/// `task claude_agent:checks:transcripts`
 #[test]
 #[ignore = "reads all conversations stored on this computer"]
 fn all_transcripts_are_read() {

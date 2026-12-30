@@ -70,6 +70,12 @@ pub enum Error {
     /// The program with the SDK has ended. A new [`Claude`] has to be started.
     #[error("the Claude Agent SDK has ended")]
     Ended,
+    /// The program with the SDK is of this version, and the crate was built with another one.
+    #[error(
+        "the Claude Agent SDK is of version {0} and Aigent needs {wanted}",
+        wanted = program::VERSION
+    )]
+    Version(String),
     /// The SDK or Claude Code refused the request and said why.
     #[error("{0}")]
     Refused(String),

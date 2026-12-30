@@ -1,5 +1,5 @@
 [workspace]
-members  = ["crates/*", "sidecar/crate"]
+members  = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
@@ -16,7 +16,7 @@ app_state       = { path = "crates/app_state" }
 app_types       = { path = "crates/app_types" }
 backend         = { path = "crates/backend" }
 buffer          = { path = "crates/buffer" }
-claude-agent    = { path = "sidecar/crate" }
+claude_agent    = { path = "crates/claude_agent" }
 diagnostics     = { path = "crates/diagnostics" }
 diff_view       = { path = "crates/diff_view" }
 document        = { path = "crates/document" }
@@ -136,7 +136,7 @@ rev      = "ce18988a351fd8ba52672035b8b0d765506b60bb"
 features = ["serde", "find"]
 
 # The rules of Clippy that all crates keep, each takes them by `[lints] workspace = true`. They are
-# errors, not warnings: `task checks:lint` fails on them. `claude-agent` has a stricter table of its own.
+# errors, not warnings: `task checks:lint` fails on them. `claude_agent` has a stricter table of its own.
 [workspace.lints.rust]
 # An exception is `#[expect(unsafe_code, reason = "…")]` at the place, and the reason names what no
 # safe call can do.

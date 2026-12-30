@@ -14,14 +14,12 @@ use std::{
 };
 
 use futures::channel::{mpsc::UnboundedSender, oneshot};
-use serde::{
-    Deserialize,
-    de::{DeserializeOwned, IgnoredAny},
-};
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json, value::RawValue};
 
 use crate::{
     Elicitation, Error, Event, Message, Permission, Result, dropped,
+    program::VERSION,
     tool::{Handler, Tool},
 };
 
@@ -166,13 +164,20 @@ struct ToolParams<'line> {
     input: Value,
 }
 
+/// What the sidecar says of itself.
+#[derive(Deserialize)]
+struct Greeting {
+    version: String,
+}
+
 #[derive(Deserialize)]
 struct CancelParams {
     id: u64,
 }
 
 impl Sidecar {
-    /// Starts the process and checks that both sides speak the same version of the protocol.
+    /// Starts the process and checks that it is the version this crate was built with, and that both
+    /// sides speak the same version of the protocol.
     /// The environment and stderr of the process are those of the command.
     pub(crate) async fn start(mut command: Command) -> Result<Self> {
         let mut child = command
@@ -191,9 +196,13 @@ impl Sidecar {
         thread::spawn(move || write(stdin, &lines));
         thread::spawn(move || read(stdout, child, &inner));
 
-        let _: IgnoredAny = sidecar
+        let Greeting { version } = sidecar
             .request("initialize", json!({ "protocolVersion": PROTOCOL_VERSION }))
             .await?;
+
+        if version != VERSION {
+            return Err(Error::Version(version));
+        }
 
         Ok(sidecar)
     }
@@ -537,9 +546,11 @@ pub(crate) mod tests {
     /// A sidecar in shell. `$line` is the last request, the first one is already answered.
     pub(crate) fn script(then: &str) -> Command {
         let mut command = Command::new("sh");
-        let ready = r#"read -r line; echo '{"id":1,"result":{}}'"#;
+        let ready = json!({ "id": 1, "result": { "version": VERSION } });
 
-        command.arg("-c").arg(format!("{ready}; {then}"));
+        command
+            .arg("-c")
+            .arg(format!("read -r line; echo '{ready}'; {then}"));
         command
     }
 
@@ -575,6 +586,22 @@ pub(crate) mod tests {
         let error = block_on(Sidecar::start(command)).err().unwrap();
 
         assert_eq!(error.to_string(), "Version 2");
+    }
+
+    #[test]
+    fn another_version_of_the_sidecar_is_an_error() {
+        let mut command = Command::new("sh");
+
+        command.args(["-c", r#"read -r line; echo '{"id":1,"result":{"version":"0.0.1"}}'; read -r line"#]);
+
+        let error = block_on(Sidecar::start(command)).err().unwrap();
+
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "the Claude Agent SDK is of version 0.0.1 and Aigent needs {VERSION}"
+            )
+        );
     }
 
     #[test]
@@ -661,8 +688,8 @@ pub(crate) mod tests {
     fn files_of_a_project_do_not_change_the_sidecar() {
         let project = tempfile::tempdir().unwrap();
         let elsewhere = tempfile::tempdir().unwrap();
-        let stand_in =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/testing.ts");
+        let stand_in = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../claude_agent/src/testing.ts");
 
         fs::write(project.path().join(".env"), "FROM_PROJECT=yes").unwrap();
         fs::write(

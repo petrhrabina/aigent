@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=https://taskfile.dev/schema.json
-# Crate claude-agent a program v TypeScriptu, který má uvnitř. Kořenový Taskfile.yml úlohy vkládá jako sidecar:*.
+# Program v TypeScriptu, který má uvnitř crate claude_agent, a úlohy obou. Kořenový Taskfile.yml úlohy vkládá jako claude_agent:*.
 # Testy crate pouští test:unit s ostatními crates. Co běží před commitem a co před sloučením: docs/testing.md.
 
 version: '3'
@@ -20,17 +20,22 @@ tasks:
     cmd: bun install --frozen-lockfile
 
   build:
-    desc: Sestaví sidecar do dist/sidecar a zabalí ho do dist/sidecar.zst, který si vloží crate
+    desc: Ověří a přeloží program do dist/claude_agent a zabalí ho do dist/claude_agent.zst, který si vloží crate
     summary: |
       Pouští se sama před každou úlohou, která překládá workspace. Když se zdroje nezměnily, nic nedělá.
+      Ze součtů v dist/sources.sha256 pozná build.rs crate, že program patří k těmto zdrojům. Zapíšou se
+      před překladem a platit začnou až po něm: co se změní během něj nebo co spadne, zůstane zastaralé.
     run: once
-    deps: [install]
+    deps: [checks:ts]
     sources: [src/*.ts, package.json, bun.lock, Taskfile.yml]
-    generates: [dist/sidecar, dist/sidecar.zst]
+    generates: [dist/claude_agent, dist/claude_agent.zst, dist/sources.sha256]
     cmds:
-      - bun build src/main.ts --compile --aot --minify --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile dist/sidecar
+      - mkdir -p dist
+      - shasum -a 256 src/*.ts package.json bun.lock > dist/sources.new
+      - bun build src/main.ts --compile --aot --minify --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile dist/claude_agent
       - >-
-        bun -e 'await Bun.write("dist/sidecar.zst", Bun.zstdCompressSync(await Bun.file("dist/sidecar").bytes(), { level: 12 }))'
+        bun -e 'await Bun.write("dist/claude_agent.zst", Bun.zstdCompressSync(await Bun.file("dist/claude_agent").bytes(), { level: 12 }))'
+      - mv dist/sources.new dist/sources.sha256
 
   fmt:
     desc: Zformátuje TypeScript a nastavení sidecaru, Rust formátuje checks:fmt (bun fmt)
@@ -62,86 +67,91 @@ tasks:
       - bun check
       - bun test
 
+  checks:version:
+    desc: 'ZADARMO: odmítne změnu programu, která nezvýšila verzi v package.json'
+    dir: '{{.ROOT_DIR}}'
+    cmd: sh .githooks/scripts/claude-agent-version.sh
+
   checks:clippy:
     desc: 'ZADARMO: přísnější lint, který má jen tahle crate, varování jsou chyby (clippy)'
     deps: [build]
-    sources: [crate/**/*]
-    cmd: cargo clippy --quiet --profile checks --package claude-agent --all-targets -- -D warnings
+    sources: [../crates/claude_agent/**/*]
+    cmd: cargo clippy --quiet --profile checks --package claude_agent --all-targets -- -D warnings
 
   checks:built:
     desc: 'ZADARMO: testy protokolu proti sestavenému sidecaru'
     deps: [build]
     sources: [src/*.ts, tests/*.test.ts, package.json, bun.lock, tsconfig.json, bunfig.nocoverage.toml, Taskfile.yml]
     env:
-      AGENT_SIDECAR: '{{.TASKFILE_DIR}}/dist/sidecar'
+      AGENT_SIDECAR: '{{.TASKFILE_DIR}}/dist/claude_agent'
     cmd: bun --config=bunfig.nocoverage.toml test ./tests/server.test.ts ./tests/history.test.ts
 
   checks:coverage:
     desc: 'ZADARMO: testy crate, pokrytí řádků musí být aspoň 97 % (cargo-llvm-cov)'
     deps: [build]
-    sources: [crate/**/*, src/*.ts, package.json, bun.lock]
-    cmd: cargo llvm-cov nextest --cargo-profile checks --package claude-agent --fail-under-lines 97
+    sources: [../crates/claude_agent/**/*, src/*.ts, package.json, bun.lock]
+    cmd: cargo llvm-cov nextest --cargo-profile checks --package claude_agent --fail-under-lines 97
 
   phcs:
-    desc: 'ZADARMO: společné kontroly z balíčku @ph/phcs, jen jedna: task sidecar:phcs -- knip'
+    desc: 'ZADARMO: společné kontroly z balíčku @ph/phcs, jen jedna: task claude_agent:phcs -- knip'
     deps: [install]
     cmd: bunx phcs {{.CLI_ARGS}}
 
   e2e:
     desc: 'PLACENÉ: všechny testy se skutečným Claudem, model haiku a effort low'
     cmds:
-      - task: e2e:sidecar
+      - task: e2e:program
       - task: e2e:rust
 
-  e2e:sidecar:
-    desc: 'PLACENÉ: jen sestavený sidecar, task sidecar:e2e:sidecar -- -t "schema" pustí jen některé'
+  e2e:program:
+    desc: 'PLACENÉ: jen sestavený sidecar, task claude_agent:e2e:program -- -t "schema" pustí jen některé'
     deps: [build]
     interactive: true
     env:
-      AGENT_SIDECAR: '{{.TASKFILE_DIR}}/dist/sidecar'
+      AGENT_SIDECAR: '{{.TASKFILE_DIR}}/dist/claude_agent'
     cmd: '{{.WITHOUT_MANAGED_SETTINGS}} bun --config=bunfig.e2e.toml test --timeout 60000 ./tests/claude.e2e.ts {{.CLI_ARGS}}'
 
   e2e:rust:
     desc: 'PLACENÉ: jen crate'
     deps: [build]
     interactive: true
-    cmd: cargo test --package claude-agent --test paid -- --ignored --nocapture --test-threads 1
+    cmd: cargo test --package claude_agent --test paid -- --ignored --nocapture --test-threads 1
 
   mutants:
-    desc: 'ZADARMO, desítky minut: rozbíjí kopii TypeScriptu, task sidecar:mutants -- --mutate src/rpc.ts vezme jeden soubor'
+    desc: 'ZADARMO, desítky minut: rozbíjí kopii TypeScriptu, task claude_agent:mutants -- --mutate src/rpc.ts vezme jeden soubor'
     summary: |
-      Vypíše chyby, které testy nezachytily (Stryker). Crate rozbíjí task test:mutants -- -p claude-agent
+      Vypíše chyby, které testy nezachytily (Stryker). Crate rozbíjí task test:mutants -- -p claude_agent
     deps: [install]
     dir: var/mutants
     cmds:
-      - rsync -a --delete --exclude /node_modules --exclude /var --exclude /dist --exclude /crate {{.TASKFILE_DIR}}/ ./
+      - rsync -a --delete --exclude /node_modules --exclude /var --exclude /dist {{.TASKFILE_DIR}}/ ./
       - ln -sfn {{.TASKFILE_DIR}}/node_modules node_modules
       - bunx --package @stryker-mutator/core@10.3.0 stryker run {{.CLI_ARGS}}
 
   checks:transcripts:
     desc: 'ZADARMO: ověří typy na všech rozhovorech uložených v tomhle počítači, obsah nevypisuje'
     deps: [build]
-    cmd: cargo test --release --package claude-agent --test samples -- --ignored --exact all_transcripts_are_read --nocapture
+    cmd: cargo test --release --package claude_agent --test samples -- --ignored --exact all_transcripts_are_read --nocapture
 
   samples:
-    desc: Vyrobí crate/tests/samples z uložených rozhovorů a z posledních nahrávek, nechává jen tvar zpráv
+    desc: Vyrobí crates/claude_agent/tests/samples z uložených rozhovorů a z posledních nahrávek, nechává jen tvar zpráv
     deps: [build]
-    cmd: cargo test --release --package claude-agent --test samples -- --ignored --exact make_samples --nocapture
+    cmd: cargo test --release --package claude_agent --test samples -- --ignored --exact make_samples --nocapture
 
   bench:
     desc: 'ZADARMO: změří start, otevření rozhovoru a jeden tah'
     deps: [build]
-    cmd: cargo bench --quiet --package claude-agent --bench speed
+    cmd: cargo bench --quiet --package claude_agent --bench speed
 
   chat:
-    desc: 'PLACENÉ: rozhovor s Claudem v terminálu, task sidecar:chat -- --resume ID naváže na starší'
+    desc: 'PLACENÉ: rozhovor s Claudem v terminálu, task claude_agent:chat -- --resume ID naváže na starší'
     deps: [build]
     dir: '{{.USER_WORKING_DIR}}'
     interactive: true
-    cmd: cargo run --quiet --package claude-agent --example chat -- {{.CLI_ARGS}}
+    cmd: cargo run --quiet --package claude_agent --example chat -- {{.CLI_ARGS}}
 
   workflow:
-    desc: 'PLACENÉ: tři agenti zkontrolují soubor, task sidecar:workflow -- cesta/k/souboru'
+    desc: 'PLACENÉ: tři agenti zkontrolují soubor, task claude_agent:workflow -- cesta/k/souboru'
     deps: [build]
     dir: '{{.USER_WORKING_DIR}}'
-    cmd: cargo run --quiet --package claude-agent --example workflow -- {{.CLI_ARGS}}
+    cmd: cargo run --quiet --package claude_agent --example workflow -- {{.CLI_ARGS}}

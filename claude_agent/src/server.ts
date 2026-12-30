@@ -9,6 +9,7 @@ import { callFunction, sdkVersion } from '#claude';
 import type { Handler } from '#rpc';
 import { errorCodes, Peer, ProtocolError } from '#rpc';
 import { openSchema, sendSchema, Session } from '#session';
+import manifest from '../package.json' with { type: 'json' };
 
 /**
  * Serves one host until it closes the input, then ends all conversations.
@@ -50,7 +51,7 @@ export const runSidecar = async (lines: AsyncIterable<string>, write: (line: str
       throw new ProtocolError(errorCodes.invalidParams, `The sidecar speaks version ${String(protocolVersion)} of the protocol, not ${String(asked)}`);
     }
 
-    return { protocolVersion, version: '0.1.0', sdkVersion };
+    return { protocolVersion, version: manifest.version, sdkVersion };
   });
 
   const open = handle(openSchema, async (params) => {

@@ -1,5 +1,5 @@
 //! Messages of Claude as items: a live conversation, the same one stored, and the samples of real
-//! messages from `sidecar/crate`.
+//! messages from `crates/claude_agent`.
 
 #![expect(
     clippy::unwrap_used,
@@ -715,8 +715,8 @@ fn what_is_not_known_is_in_the_log() {
 #[test]
 fn every_sample_of_a_real_message_is_read() {
     let capture = capture("transcript-samples");
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../sidecar/crate/tests/samples");
+    let folder =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude_agent/tests/samples");
     let mut made = BTreeSet::new();
     for file in ["live.jsonl", "stored.jsonl"] {
         let lines = fs::read_to_string(folder.join(file)).unwrap();

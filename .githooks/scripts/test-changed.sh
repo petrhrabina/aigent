@@ -16,8 +16,8 @@ if ! is_changed '^(Cargo\.(toml|lock)$|\.cargo/|\.config/nextest\.toml$|defaults
     for name in $crates; do
         filter="$filter + rdeps(=$name)"
     done
-    if is_changed '^sidecar/(crate/|src/|package\.json$|bun\.lock$)'; then
-        filter="$filter + rdeps(=claude-agent)"
+    if is_changed '^claude_agent/(src/|package\.json$|bun\.lock$)'; then
+        filter="$filter + rdeps(=claude_agent)"
     fi
     if [ -z "$filter" ]; then
         echo "test-changed: no code has changed, no tests" >&2

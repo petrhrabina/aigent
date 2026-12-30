@@ -247,7 +247,7 @@ mod tests {
         let mut names: Vec<String> = folders
             .filter(|folder| folder.path().join("Cargo.toml").is_file())
             .map(|folder| folder.file_name().into_string().unwrap())
-            .chain(["aigent".into(), "claude_agent".into()])
+            .chain(["aigent".into()])
             .collect();
         names.sort();
         assert_eq!(names, OWN_CRATES);

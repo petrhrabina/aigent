@@ -43,5 +43,4 @@ embeddedLanguageFormatting = "auto"
 experimentalTernaries = false
 experimentalOperatorPosition = "start"
 sortPackageJson = true
-# What is in Rust has the format of the rest of Aigent.
-ignorePatterns = ["*.md", "crate"]
+ignorePatterns = ["*.md"]

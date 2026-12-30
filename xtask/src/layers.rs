@@ -7,7 +7,7 @@ use crate::workspace::Workspace;
 
 /// Each workspace crate's layer, by package name. A new crate gets a line here.
 ///
-/// - 0, backend: what the proxy is built from, Claude (`sidecar/crate`), the settings as data. No UI.
+/// - 0, backend: what the proxy is built from, Claude (`claude_agent`), the settings as data. No UI.
 /// - 1, foundation: plain data and text helpers the UI crates share, the model of the window with
 ///   the trait of its backend, the journal. No GPUI.
 /// - 2, base UI: the state of the window, small shared widgets.
@@ -16,7 +16,7 @@ use crate::workspace::Workspace;
 /// - 5, app: the start-up and the binary.
 const LAYERS: [(&str, u8); 42] = [
     ("buffer", 0),
-    ("claude-agent", 0),
+    ("claude_agent", 0),
     ("encoding", 0),
     ("grammars", 0),
     ("http_client", 0),

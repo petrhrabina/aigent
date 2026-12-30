@@ -16,8 +16,9 @@ Jediná brána. Co je commitnuté, to prošlo, proto se před commitem nic nepou
 
 | Úloha | Co kontroluje |
 | --- | --- |
-| `checks:fmt`, `sidecar:fmt` | formát, rovnou ho opraví |
-| `sidecar:checks:ts` | typy a testy TypeScriptu, jen když se `sidecar/` změnil |
+| `checks:fmt`, `claude_agent:fmt` | formát, rovnou ho opraví |
+| `claude_agent:checks:version` | změna programu v `claude_agent/` zvýšila verzi v `package.json` |
+| `claude_agent:checks:ts` | typy a testy TypeScriptu, jen když se `claude_agent/` změnil |
 | `test:changed` | testy crates, které se změnily, a všech, co na nich stojí. Přeloží i ostatní testy a příklady. Commit bez kódu netestuje nic |
 
 ## Po větším celku
@@ -33,11 +34,11 @@ Jediná brána. Co je commitnuté, to prošlo, proto se před commitem nic nepou
 | `checks:lint:deps` | nepoužité závislosti |
 | `checks:lint:licenses` | licence a zdroje závislostí a že GPUI i tracing jsou v programu jen jednou, bez sítě |
 | `checks:lint:xtask` | samotný nástroj na kontrolu struktury |
-| `sidecar:checks:commit` | typy a testy TypeScriptu v `sidecar/` s pokrytím aspoň 90 % každého souboru, přísnější lint crate `claude-agent` |
-| `test:unit` | všechny testy: logiku funkcí a crates, celé okno nad vymyšlenými daty, i testy `properties` s méně vstupy a testy `claude-agent` |
+| `claude_agent:checks:commit` | typy a testy TypeScriptu v `claude_agent/` s pokrytím aspoň 90 % každého souboru, přísnější lint crate `claude_agent` |
+| `test:unit` | všechny testy: logiku funkcí a crates, celé okno nad vymyšlenými daty, i testy `properties` s méně vstupy a testy `claude_agent` |
 | `test:doc` | příklady kódu v komentářích |
 | `test:property` | co má platit vždy, na 100 tisících náhodných vstupů, drahé testy na 5 tisících |
-| `sidecar:checks:merge` | testy protokolu proti sestavenému sidecaru, pokrytí crate `claude-agent` aspoň 97 % řádků |
+| `claude_agent:checks:merge` | testy protokolu proti sestavenému sidecaru, pokrytí crate `claude_agent` aspoň 97 % řádků |
 
 `task checks:orphans` je mimo obě skupiny a pouští se ručně jednou za čas: najde soubory `.rs`, které žádný `mod` nepřipojuje, takže se nepřekládají a jejich testy neběží. Každý crate mu trvá asi minutu.
 
@@ -88,7 +89,7 @@ Backend bez okna zkouší `crates/backend/tests/local.rs`.
 
 Nic z toho nestojí peníze a nic nečte ani nemění rozhovory uživatele: `CLAUDE_CONFIG_DIR` je vždy v dočasné složce.
 
-- **Clauda hraje `StandInClaude`** (`sidecar/src/testing.ts`), sidecar i SDK jsou skutečné. První slovo zprávy říká, co udělá: `echo`, `write` (píše, dokud ho nikdo nezastaví), `use NÁSTROJ JSON` (ptá se na povolení), `ask [JSON…]` (zeptá se na všechno naráz, s čímkoli, co dotaz může mít, a odpoví rozhodnutími), `form` (formulář MCP serveru), `crash`. Co nabízí za modely, říká proměnná `STAND_IN_ABOUT`, model `refused` odmítne. Program a záznam jeho startů dělá `StandIn`, takže test pozná i to, že se Claude nespustil.
+- **Clauda hraje `StandInClaude`** (`claude_agent/src/testing.ts`), sidecar i SDK jsou skutečné. První slovo zprávy říká, co udělá: `echo`, `write` (píše, dokud ho nikdo nezastaví), `use NÁSTROJ JSON` (ptá se na povolení), `ask [JSON…]` (zeptá se na všechno naráz, s čímkoli, co dotaz může mít, a odpoví rozhodnutími), `form` (formulář MCP serveru), `crash`. Co nabízí za modely, říká proměnná `STAND_IN_ABOUT`, model `refused` odmítne. Program a záznam jeho startů dělá `StandIn`, takže test pozná i to, že se Claude nespustil.
 - **Uložené rozhovory** zapíše `Conversations` ve formátu Claude Code. Náhrada sama nic neukládá, takže thread přežije restart jen s konceptem nebo frontou.
 - **Kam test patří:** pravidla threadů do `crates/backend/tests/threads.rs`, ovládání Clauda (volby, dotazy, fronta) do `threads/controls.rs`, cesta do okna do `crates/workbench/tests/ui/claude.rs`. `LocalBackend::new` bez `with_claude` threads nenabízí, ostatní testy se tak Clauda netýkají.
 - **Skutečný Claude Code proti vymyšlenému API** je v `crates/backend/tests/claude_code.rs`: soubory rozhovorů, jména, archiv, povolení, pokračování, plán, volby, příkazy a zpráva poslaná hned. Claude Code musí být nainstalovaný, přihlášený ne.
@@ -125,17 +126,17 @@ Skutečné vydání zkusí ručně `cargo run -p grammars --example release -- <
 
 `crates/document/tests/real.rs` otevře editor nad skutečným proxy. V `properties.rs` vedle něj píše náhodný uživatel a porovnávají se texty. Jeden případ stojí tolik co dvacet jiných, proto jich je dvacetkrát méně než v ostatních `properties`. V `disk.rs` jsou uložení a změny souboru jiným programem. `disk/properties.rs` je hází v náhodném pořadí s úpravami a s pádem proxy a hlídá dvě věci: text uživatele je v editoru, na disku, nebo se ho uživatel sám vzdal, a cizí text nic nepřepíše bez jeho odpovědi. O změně na disku se dokument dozví krokem `Look`, tedy i pozdě. Skutečnou cestu od systému zkouší `the_document_hears_of_a_change_on_the_disk` a testy okna v `real.rs`. V `server.rs` je jazykový server: ten samý testovací program, spuštěný pluginem. Bere protokol doslova a text zná jen z toho, co dostal.
 
-## Sidecar
+## Program v TypeScriptu
 
-Crate `claude-agent` v sobě nese přeložený program v TypeScriptu. Vyrobí ho `task sidecar:build` (potřebuje Bun) a každá úloha, která překládá workspace, ho spustí před sebou. Když se `sidecar/src` nezměnil, stojí to 30 ms.
+Crate `claude_agent` v sobě nese přeložený program v TypeScriptu. Vyrobí ho `task claude_agent:build` (potřebuje Bun): napřed pustí typy a testy TypeScriptu. Každá úloha, která překládá workspace, ho spustí před sebou, beze změny to stojí 30 ms. Program, který neodpovídá zdrojům, je chyba překladu.
 
-- **Bez změny v `sidecar/` se jeho kontroly přeskočí.** Testy crate běží v `test:unit` s ostatními crates, tedy po každé změně v Rustu. Přidají k nim asi 7 s.
+- **Bez změny v `claude_agent/` se jeho kontroly přeskočí.** Testy crate běží v `test:unit` s ostatními crates, tedy po každé změně v Rustu. Přidají k nim asi 7 s.
 - **Hranici mezi commitem a sloučením určil čas** (Apple M3, bez překladu): typy pod 1 s a testy TypeScriptu 11 s patří ke commitu. Testy proti sestavenému programu 12 s a pokrytí crate 15 až 22 s patří ke sloučení. Obojí pouští podruhé testy, které před commitem už prošly, jen jinak.
 - **Clauda nahrazuje skript, nebo skutečný Claude Code proti API na localhostu** s falešným klíčem. Na testy tedy musí být Claude Code nainstalovaný, přihlášený ne.
-- **`task sidecar:phcs` se pouští ručně.** Balíček `@ph/phcs` je v lokálním registru, hooky na něm nestojí.
-- **Placené jsou jen `sidecar:e2e`, `sidecar:chat` a `sidecar:workflow`.** Pouští je uživatel, žádný hook ani agent.
+- **`task claude_agent:phcs` se pouští ručně.** Balíček `@ph/phcs` je v lokálním registru, hooky na něm nestojí.
+- **Placené jsou jen `claude_agent:e2e`, `claude_agent:chat` a `claude_agent:workflow`.** Pouští je uživatel, žádný hook ani agent.
 
-Ostatní úlohy popisuje [sidecar/README.md](../sidecar/README.md#testy).
+Ostatní úlohy popisuje [claude_agent/README.md](../claude_agent/README.md#testy).
 
 ## Před vydáním
 
@@ -148,7 +149,7 @@ Obojí předchozí a k tomu:
 | `test:miri` | chyby paměti v `unsafe` kódu | je asi stokrát pomalejší |
 | `test:mutants` | samotné testy: rozbije změněné řádky a hlásí ty, u kterých žádný test nespadl | trvá i přes půl hodiny |
 
-Mutace berou řádky změněné od `BASE`, tedy od posledního vydání: `task checks:build BASE=<commit nebo tag>`. TypeScript v `sidecar/` rozbíjí `task sidecar:mutants`, na desítky minut a jen ručně.
+Mutace berou řádky změněné od `BASE`, tedy od posledního vydání: `task checks:build BASE=<commit nebo tag>`. TypeScript v `claude_agent/` rozbíjí `task claude_agent:mutants`, na desítky minut a jen ručně.
 
 ## Kam patří nový test
 
@@ -174,4 +175,4 @@ Chyba se nejdřív potvrdí testem, který kvůli ní padá, a teprve pak se opr
 | `.config/bacon.toml` | bacon, úlohy pro `task checks:watch` |
 | `.config/typos.toml` | typos, česky psané soubory a výjimky |
 | `.rustfmt.toml` | rustfmt |
-| `sidecar/bunfig.toml` | Bun: formát a pokrytí TypeScriptu |
+| `claude_agent/bunfig.toml` | Bun: formát a pokrytí TypeScriptu |

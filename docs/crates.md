@@ -1,7 +1,6 @@
 # The workspace's crates
 
-Aigent's code is a Cargo workspace of the crates in `crates/` and of `claude-agent` in
-`sidecar/crate`. The window is over the real `backend`, which grows by the phases of the
+Aigent's code is a Cargo workspace of the crates in `crates/`. The window is over the real `backend`, which grows by the phases of the
 [plan](plan.md): what it does not offer yet, the window does not show. The old window, which was in
 Floem, and all its crates are in the git tag `floem-final`: `git show floem-final:crates/workbench/src/workbench.rs`.
 
@@ -23,7 +22,7 @@ of one part then rebuilds that part and what is above it, not the whole applicat
 | `pty` | 0 backend | The processes of the terminals: the thread that reads and writes each, how far the output may be ahead of its reader, the end of all that runs in one, and what the system says of them. | `rpc` |
 | `plugin_host` | 0 backend | Plugins, the language servers and debug adapters they start, and the end of those that no open file needs. | `buffer`, `encoding`, `http_client`, `meta`, `paths`, `rpc` |
 | `proxy` | 0 backend | The backend of a folder, on a thread of its own: files, git, search, plugins, terminals. `worktrees` lists, makes and removes those of a repository on the thread that asks. | `buffer`, `encoding`, `paths`, `plugin_host`, `pty`, `rpc` |
-| `claude-agent` | 0 backend | Claude Code: conversations, steps with a typed output, tools of the application. In `sidecar/crate`, with a program in TypeScript inside. | none |
+| `claude_agent` | 0 backend | Claude Code: conversations, steps with a typed output, tools of the application. The program in TypeScript that it carries inside is in `claude_agent/`. | none |
 | `language` | 0 backend | The table of languages, the only one: how a file is recognised, its comments, indent, brackets, and where its grammar is. gpui-kit draws the colours and does the edits. | none |
 | `grammars` | 0 backend | The grammars that are not compiled in gpui-kit: the download of their release, their libraries, and their queries with the names of the kit. | `http_client`, `language` |
 | `settings` | 0 backend | The settings as a table with their kinds and defaults, the text of `settings.toml` over them value by value, a change of one value that keeps the rest of the text, and the rows of `keymap.toml`. How to write them: [settings.md](settings.md). It reads no file but the defaults, those of the user come from `backend`. No GPUI. | none |
@@ -34,8 +33,8 @@ of one part then rebuilds that part and what is above it, not the whole applicat
 | `mock_backend` | 1 foundation | `Backend` over a made-up world in memory: for the tests of the window and for `task preview`, never for the application. Workflows are checked as the engine does it, their runs are played. The files of its workspaces are in `data/`. | `domain`, `language`, `pages`, `settings`, `workflow` |
 | `store` | 1 foundation | What arises in the application, in one SQLite database: the workspaces, their projects and which worktrees are in them, what is known of threads (the project, unread, drafts, options, queues), the state of the window, the workflows with their runs, and the records of pages with a view for each JSON Schema. One thread writes, reads do not wait for it. `Queries` is what a template may read. No GPUI. | `domain` |
 | `pages` | 1 foundation | A page: a template in MDX read to a tree, its queries, and what they make of it, as data of `domain` for the window and as Markdown for an agent. A `Library` has the templates of a folder, remembers which of their pages have something to show, and says which can be others after a change. How to write one: [pages.md](pages.md). No GPUI. | `domain`, `store` |
-| `workflow` | 1 foundation | Workflows as data: the check of one, with the joints of its schemas, the bricks `agent` and `fetch`, and the engine that runs the steps on threads of this process and writes each down. `Checker` is the check without the engine. How to write one: [workflows.md](workflows.md). No GPUI. | `claude-agent`, `domain`, `http_client`, `pages`, `store` |
-| `backend` | 1 foundation | `Backend` over real data: the files of settings and keys with their watch, the workspaces and the state of the window from `store`, projects, worktrees by git, and one proxy for each folder that is used, which ends some time after nobody needs it, its answers, and its notifications as events of `domain`. For now files with their saves, the search in them and the list of them, git with the patches, commits and changes thrown away, the copies of open documents that the language servers see, terminals and the tasks of a Taskfile, when it is given a shell, the questions to the servers with their answers in the types of `domain`, what the servers are at and that one has failed, pages: the watch of their templates and schemas, the default ones, and the tools by which Claude reads them, and threads: conversations of Claude Code, listed and read from its files, and the one `Claude` with a session for each open thread. `TranscriptReader` makes the items of a conversation from the messages of Claude. The grammars for colours, when it is given them. Workflows and their runs in the types of `domain`, when it is asked for them. | `app_types`, `claude-agent`, `domain`, `grammars`, `language`, `pages`, `paths`, `proxy`, `pty`, `rpc`, `settings`, `store`, `workflow` |
+| `workflow` | 1 foundation | Workflows as data: the check of one, with the joints of its schemas, the bricks `agent` and `fetch`, and the engine that runs the steps on threads of this process and writes each down. `Checker` is the check without the engine. How to write one: [workflows.md](workflows.md). No GPUI. | `claude_agent`, `domain`, `http_client`, `pages`, `store` |
+| `backend` | 1 foundation | `Backend` over real data: the files of settings and keys with their watch, the workspaces and the state of the window from `store`, projects, worktrees by git, and one proxy for each folder that is used, which ends some time after nobody needs it, its answers, and its notifications as events of `domain`. For now files with their saves, the search in them and the list of them, git with the patches, commits and changes thrown away, the copies of open documents that the language servers see, terminals and the tasks of a Taskfile, when it is given a shell, the questions to the servers with their answers in the types of `domain`, what the servers are at and that one has failed, pages: the watch of their templates and schemas, the default ones, and the tools by which Claude reads them, and threads: conversations of Claude Code, listed and read from its files, and the one `Claude` with a session for each open thread. `TranscriptReader` makes the items of a conversation from the messages of Claude. The grammars for colours, when it is given them. Workflows and their runs in the types of `domain`, when it is asked for them. | `app_types`, `claude_agent`, `domain`, `grammars`, `language`, `pages`, `paths`, `proxy`, `pty`, `rpc`, `settings`, `store`, `workflow` |
 | `math` | 1 foundation | A formula as SVG. | none |
 | `mermaid` | 1 foundation | A diagram as SVG. | none |
 | `document` | 2 base UI | An open file, which can ask to be saved some time after the last letter: the editor of the kit with its text, the copy of the text in the backend told of each change, the save and the changes of the file by other programs, the diagnostics of the servers moved with the text, what the servers offer in the editor (completion, hover, definition and the others), the edits that they want, the formatting, also before a save, the marks of lines that the last commit does not have, the language with its rules and grammar given to the kit, and the limits of large files. | `domain`, `encoding`, `language`, `text_util` |
@@ -62,11 +61,13 @@ its lines. They need nothing of the UI framework: `cargo tree --workspace -i flo
 `terminal` is the state of a terminal and `terminal_view` draws it in the window. The state goes on
 while its tab is hidden or another workspace is shown, as `app_state` holds it and not the view.
 
-`claude-agent` was a project of its own and keeps a few habits: its name has a dash, its lints are
-stricter (`missing_docs`, `clippy::pedantic`, a warning fails `task sidecar:checks:clippy`), its
-dependencies name their versions themselves, and some are newer than those of the workspace
+`claude_agent` is two halves: the crate, and the program in TypeScript in the folder `claude_agent/`
+of the root, which the crate carries inside. The version is in its `package.json`. The crate reads it
+when it is built, refuses a program that is not of the sources, and one that says another version when
+it starts. Its lints are stricter (`missing_docs`, `clippy::pedantic`, a warning fails
+`task claude_agent:checks:clippy`), and some of its dependencies are newer than those of the workspace
 (`thiserror` 2, `zstd` 0.14). It builds only on macOS with Apple silicon, so the whole workspace does
-too. How it works inside: [sidecar/README.md](../sidecar/README.md).
+too. How it works inside: [claude_agent/README.md](../claude_agent/README.md).
 
 Only `backend` and `workflow` read it. `unused-export` still finds nothing in it: its tests and
 examples use its whole API, and they count as readers.

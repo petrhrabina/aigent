@@ -7,62 +7,77 @@ use std::{
     io,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, UNIX_EPOCH},
 };
 
 use tempfile::NamedTempFile;
 
 /// The compiled sidecar, packed by zstd.
-const PACKED: &[u8] = include_bytes!(env!("SIDECAR_PATH"));
+const PACKED: &[u8] = include_bytes!(env!("CLAUDE_AGENT_PATH"));
 
-/// The name changes with the content, so applications with other versions do not disturb each other.
-const NAME: &str = concat!("sidecar-", env!("SIDECAR_HASH"));
+/// The version of the sidecar inside, from `claude_agent/package.json`.
+pub(crate) const VERSION: &str = env!("CLAUDE_AGENT_VERSION");
+
+/// When it was built, in nanoseconds. The unpacked file has it as its time, so another build of the
+/// same version is told from this one.
+const BUILT: u64 = match u64::from_str_radix(env!("CLAUDE_AGENT_BUILT"), 10) {
+    Ok(time) => time,
+    Err(_) => panic!("the build script gives a number"),
+};
+
+const NAME: &str = "claude_agent";
 
 const UNUSED_AFTER: Duration = Duration::from_hours(30 * 24);
 
-/// Where the sidecar is. Unpacks it when this version was not used on this computer yet.
+/// Where the sidecar is: `~/.aigent/bin/claude_agent/<version>/claude_agent`. Unpacks it when this
+/// version is not there yet.
 pub(crate) fn sidecar() -> io::Result<PathBuf> {
-    let home = std::env::home_dir().ok_or(io::ErrorKind::NotFound)?;
-
-    unpack(&home.join("Library/Caches/claude-agent"))
+    unpack(&paths::Directory::bin_directory()?.join(NAME))
 }
 
-fn unpack(folder: &Path) -> io::Result<PathBuf> {
+fn unpack(versions: &Path) -> io::Result<PathBuf> {
+    let folder = versions.join(VERSION);
     let program = folder.join(NAME);
+    let built = UNIX_EPOCH + Duration::from_nanos(BUILT);
     let size = zstd::zstd_safe::get_frame_content_size(PACKED)
         .ok()
         .flatten();
 
     // A crash of the computer may leave a file that is not whole.
-    if fs::metadata(&program).is_ok_and(|file| Some(file.len()) == size) {
+    if fs::metadata(&program).is_ok_and(|file| {
+        Some(file.len()) == size && file.modified().is_ok_and(|time| time == built)
+    }) {
         return Ok(program);
     }
 
-    fs::create_dir_all(folder)?;
-    remove_unused(folder);
+    fs::create_dir_all(&folder)?;
+    remove_unused(versions);
 
     // Renamed only when it is whole, so another process never starts a half of it.
-    let mut file = NamedTempFile::with_prefix_in("new-", folder)?;
+    let mut file = NamedTempFile::with_prefix_in("new-", &folder)?;
 
     zstd::stream::copy_decode(PACKED, &mut file)?;
     file.as_file()
         .set_permissions(Permissions::from_mode(0o700))?;
+    file.as_file().set_modified(built)?;
     file.persist(&program)?;
 
     Ok(program)
 }
 
 /// Other versions are left for the applications that use them. One that is still needed after this
-/// time is just unpacked again, and a running program does not mind that its file is gone.
-fn remove_unused(folder: &Path) {
-    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+/// time is just unpacked again, and a running program does not mind that its file is gone. The time
+/// of a folder is that of the last unpacking in it.
+fn remove_unused(versions: &Path) {
+    for entry in fs::read_dir(versions).into_iter().flatten().flatten() {
         let age = entry
             .metadata()
-            .and_then(|file| file.modified())
+            .and_then(|folder| folder.modified())
             .map(|time| time.elapsed().unwrap_or_default());
 
-        if age.is_ok_and(|age| age > UNUSED_AFTER)
-            && let Err(error) = fs::remove_file(entry.path())
+        if entry.file_name() != VERSION
+            && age.is_ok_and(|age| age > UNUSED_AFTER)
+            && let Err(error) = fs::remove_dir_all(entry.path())
         {
             tracing::warn!(
                 "an unused sidecar stays in {}: {error}",
@@ -102,7 +117,10 @@ fn find(path: Option<&OsStr>, home: Option<&Path>) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs::File, process::Command, thread, time::SystemTime};
+    use std::{
+        fs::File, os::unix::fs::MetadataExt, process::Command, thread,
+        time::SystemTime,
+    };
 
     use tempfile::tempdir;
 
@@ -121,26 +139,38 @@ mod tests {
     #[test]
     fn the_sidecar_is_unpacked_once_and_runs() {
         let folder = tempdir().unwrap();
-        let folder = folder.path().join("deep/inside");
-        let program = unpack(&folder).unwrap();
-        let first = fs::metadata(&program).unwrap().modified().unwrap();
+        let versions = folder.path().join("deep/inside");
+        let program = unpack(&versions).unwrap();
+        let inode = || fs::metadata(&program).unwrap().ino();
+        let first = inode();
 
-        assert_eq!(unpack(&folder).unwrap(), program);
-        assert_eq!(fs::metadata(&program).unwrap().modified().unwrap(), first);
-        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        assert_eq!(program, versions.join(VERSION).join("claude_agent"));
+        assert_eq!(unpack(&versions).unwrap(), program);
+        assert_eq!(inode(), first);
+        assert_eq!(fs::read_dir(versions.join(VERSION)).unwrap().count(), 1);
         // Without an input it ends at once.
         assert!(Command::new(&program).output().unwrap().status.success());
     }
 
     #[test]
-    fn a_sidecar_that_is_not_whole_is_replaced() {
+    fn a_sidecar_that_is_not_whole_or_of_another_build_is_replaced() {
         let folder = tempdir().unwrap();
-        let program = folder.path().join(NAME);
+        let program = unpack(folder.path()).unwrap();
+        let whole = fs::metadata(&program).unwrap();
 
         fs::write(&program, "half").unwrap();
         unpack(folder.path()).unwrap();
+        assert_eq!(fs::metadata(&program).unwrap().len(), whole.len());
 
-        assert!(fs::metadata(&program).unwrap().len() > 1_000_000);
+        // The same version and size, built at another time.
+        let other = File::options().write(true).open(&program).unwrap();
+
+        other.set_modified(SystemTime::now()).unwrap();
+        unpack(folder.path()).unwrap();
+        assert_eq!(
+            fs::metadata(&program).unwrap().modified().unwrap(),
+            whole.modified().unwrap()
+        );
     }
 
     #[test]
@@ -153,26 +183,34 @@ mod tests {
             }
         });
 
-        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+        assert_eq!(
+            fs::read_dir(folder.path().join(VERSION)).unwrap().count(),
+            1
+        );
     }
 
     #[test]
     fn only_old_versions_are_removed() {
         let folder = tempdir().unwrap();
-        let old = folder.path().join("sidecar-old");
-        let recent = folder.path().join("sidecar-recent");
-        let day = Duration::from_hours(24);
+        let version = |name: &str, days: u32| {
+            let path = folder.path().join(name);
 
-        for (path, days) in [(&old, 31), (&recent, 29)] {
-            let file = File::create(path).unwrap();
-
-            file.set_modified(SystemTime::now() - day * days).unwrap();
-        }
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("claude_agent"), "").unwrap();
+            File::open(&path)
+                .unwrap()
+                .set_modified(SystemTime::now() - Duration::from_hours(24) * days)
+                .unwrap();
+            path
+        };
+        let old = version("0.0.1", 31);
+        let recent = version("0.0.2", 29);
+        let own = version(VERSION, 31);
 
         remove_unused(folder.path());
 
         assert!(!old.exists());
-        assert!(recent.exists());
+        assert!(recent.exists() && own.exists());
     }
 
     #[test]

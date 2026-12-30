@@ -1,4 +1,4 @@
-//! The real Claude Code with a record of what it said. `task samples` makes samples of the records.
+//! The real Claude Code with a record of what it said. `task claude_agent:samples` makes samples of the records.
 
 use std::{
     env, fs,
@@ -18,7 +18,8 @@ pub fn recorder(
     variables: &[(&str, &str)],
 ) -> (PathBuf, PathBuf) {
     let program = folder.join("claude");
-    let records = Path::new(env!("CARGO_MANIFEST_DIR")).join("../var/live");
+    let records =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../claude_agent/var/live");
     let record = records.join(format!("{name}.jsonl"));
     let quote = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
     let mut lines = vec!["#!/bin/bash".to_owned()];

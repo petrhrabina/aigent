@@ -15,7 +15,7 @@ tasks:
       UNIVERSAL=true přeloží pro Intel i Apple Silicon, spojí oba do jedné binárky a podepíše ji.
       Potřebuje oba cíle: rustup target add x86_64-apple-darwin aarch64-apple-darwin
     platforms: [darwin]
-    deps: [':sidecar:build']
+    deps: [':claude_agent:build']
     vars:
       MAC_PROFILE: '{{.MAC_PROFILE | default "release-lto"}}'
     env:

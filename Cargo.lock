@@ -796,7 +796,7 @@ name = "backend"
 version = "0.4.6"
 dependencies = [
  "app_types",
- "claude-agent",
+ "claude_agent",
  "crossbeam-channel",
  "diagnostics",
  "domain",
@@ -1352,14 +1352,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
-name = "claude-agent"
-version = "0.1.0"
+name = "claude_agent"
+version = "0.4.6"
 dependencies = [
  "futures",
  "jsonschema",
+ "paths",
  "schemars",
  "serde",
  "serde_json",
+ "sha2 0.10.8",
  "tempfile",
  "thiserror 2.0.24",
  "tracing",
@@ -12705,7 +12707,7 @@ dependencies = [
 name = "workflow"
 version = "0.4.6"
 dependencies = [
- "claude-agent",
+ "claude_agent",
  "domain",
  "futures",
  "http_client",

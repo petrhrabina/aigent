@@ -31,12 +31,12 @@ describe('protocol', () => {
     await using host = new Host();
 
     const dependenciesSchema = z.object({ '@anthropic-ai/claude-agent-sdk': z.string() });
-    const manifestSchema = z.object({ dependencies: dependenciesSchema });
+    const manifestSchema = z.object({ version: z.string(), dependencies: dependenciesSchema });
     const manifest: unknown = await Bun.file(path.join(import.meta.dirname, '../package.json')).json();
-    const { dependencies } = manifestSchema.parse(manifest);
+    const { dependencies, version } = manifestSchema.parse(manifest);
     const { result } = await host.request('initialize', { protocolVersion: 1 });
 
-    expect(result).toEqual({ protocolVersion: 1, version: '0.1.0', sdkVersion: dependencies['@anthropic-ai/claude-agent-sdk'] });
+    expect(result).toEqual({ protocolVersion: 1, version, sdkVersion: dependencies['@anthropic-ai/claude-agent-sdk'] });
   });
 
   test('refuses another version', async () => {

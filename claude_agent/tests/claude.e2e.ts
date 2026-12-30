@@ -1,5 +1,5 @@
 /**
- * Paid tests over the real Claude Code, run them with `task e2e`, which hides the managed settings of this computer from them. They check only what `StandInClaude` cannot prove, each in one short conversation with the cheapest settings and nothing from this computer: no settings, no MCP servers and no tools unless a test adds them.
+ * Paid tests over the real Claude Code, run them with `task claude_agent:e2e`, which hides the managed settings of this computer from them. They check only what `StandInClaude` cannot prove, each in one short conversation with the cheapest settings and nothing from this computer: no settings, no MCP servers and no tools unless a test adds them.
  *
  * @module ClaudeE2e
  */

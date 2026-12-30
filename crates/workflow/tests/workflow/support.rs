@@ -112,7 +112,7 @@ impl World {
         let running: Mutex<Option<Claude>> = Mutex::default();
         let (config, asked) = (self.root().join("claude"), self.asked.clone());
         let stand_in = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../sidecar/src/testing.ts");
+            .join("../../claude_agent/src/testing.ts");
         Arc::new(move || {
             *asked.lock().unwrap() += 1;
             let mut running = running.lock().unwrap();

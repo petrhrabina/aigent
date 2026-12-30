@@ -16,8 +16,9 @@ tasks:
       Testuje crates, které se změnily, a všechno, co na nich stojí. Commit bez kódu netestuje nic.
     cmds:
       - task: fmt
-      - task: :sidecar:fmt
-      - task: :sidecar:checks:ts
+      - task: :claude_agent:fmt
+      - task: :claude_agent:checks:version
+      - task: :claude_agent:checks:ts
       - task: :test:changed
 
   full:
@@ -27,7 +28,7 @@ tasks:
       Mění soubory: formát, to, co umí opravit clippy, a zkrátí seznam starých nálezů.
     cmds:
       - task: fmt
-      - task: :sidecar:fmt
+      - task: :claude_agent:fmt
       - task: lint:fix
       - task: lint:structure:fix
       - task: fmt
@@ -37,12 +38,12 @@ tasks:
       - task: lint:deps
       - task: lint:licenses
       - task: lint:xtask
-      - task: :sidecar:checks:commit
+      - task: :claude_agent:checks:commit
       - task: :test:unit
       - task: :test:doc
       - task: :test:property
         vars: { CASES: 100000 }
-      - task: :sidecar:checks:merge
+      - task: :claude_agent:checks:merge
 
   build:
     desc: 'Před vydáním: vše z checks:full a k tomu nejdražší kontroly'
@@ -61,14 +62,14 @@ tasks:
 
   check:
     desc: Rychle najde chyby překladu, nic nevyrobí
-    deps: [':sidecar:build']
+    deps: [':claude_agent:build']
     # Stejný seznam mají crates.yml a test.yml: mezi soubory ho Task sdílet neumí.
     sources: &rust-sources
       - crates/**/*
       - defaults/**/*
       - extra/**/*
       - icons/**/*
-      - sidecar/{crate/**/*,src/*,package.json,bun.lock}
+      - claude_agent/{src/*,package.json,bun.lock}
       - Cargo.toml
       - Cargo.lock
       - .cargo/config.toml
@@ -80,7 +81,7 @@ tasks:
       Běží v terminálu vedle editoru a ukazuje jen chyby. Klávesy: w check, c clippy, t testy, q konec.
       Úlohy jsou v .config/bacon.toml.
     interactive: true
-    deps: [':sidecar:build']
+    deps: [':claude_agent:build']
     preconditions:
       - sh: command -v bacon
         msg: '{{.MISSING_TOOL}}'
@@ -96,12 +97,12 @@ tasks:
 
   lint:
     desc: Vypíše podezřelý kód a proč je podezřelý, nic neopravuje (clippy)
-    deps: [':sidecar:build']
+    deps: [':claude_agent:build']
     cmd: cargo clippy {{.CHECKS_BUILD}} {{.CLI_ARGS}}
 
   lint:fix:
     desc: Opraví podezřelý kód, který opravit umí, zbytek vypíše (clippy)
-    deps: [':sidecar:build']
+    deps: [':claude_agent:build']
     sources: *rust-sources
     cmds:
       # cargo fix občas uvázne a čeká navždy. Po limitu úlohu pusť znovu.
@@ -115,7 +116,6 @@ tasks:
       před zavedením pravidel, je v xtask/baseline.txt. Vyřešené řádky úloha smaže sama, nové nálezy ji shodí.
     sources: &structure-sources
       - crates/**/*
-      - sidecar/crate/**/*
       - Cargo.toml
       - xtask/**/*
       - exclude: xtask/target/**/*
@@ -150,7 +150,7 @@ tasks:
     summary: |
       Takový soubor se nepřekládá a jeho testy nikdy neběží. Každý crate trvá asi minutu, proto úloha
       není v checks:commit ani v checks:full. Pouští se jednou za čas ručně.
-    deps: [':sidecar:build']
+    deps: [':claude_agent:build']
     preconditions:
       - sh: command -v cargo-modules
         msg: '{{.MISSING_TOOL}}'
@@ -183,7 +183,7 @@ tasks:
     summary: |
       rust-analyzer je hlavně pomocník v editoru: doplňování, přechod na definici, chyby při psaní.
       Rozumí kódu méně než překladač, proto hlásí i chyby, které nejsou. Nepouští se nikde automaticky.
-    deps: [':sidecar:build']
+    deps: [':claude_agent:build']
     cmd: rust-analyzer diagnostics . --severity error
 
   spell:

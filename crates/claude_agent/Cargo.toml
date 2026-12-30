@@ -1,11 +1,15 @@
 [package]
-name         = "claude-agent"
-version      = "0.1.0"
+name         = "claude_agent"
+version      = { workspace = true }
 description  = "Claude Code in a Rust application, over the Claude Agent SDK"
 edition      = { workspace = true }
 license      = { workspace = true }
 rust-version = { workspace = true }
 publish      = { workspace = true }
+
+[build-dependencies]
+serde_json = { workspace = true }
+sha2       = "0.10"
 
 [dependencies]
 futures    = "0.3"
@@ -17,6 +21,13 @@ tempfile   = "3.27"
 thiserror  = "2.0"
 tracing    = "0.1"
 zstd       = { version = "0.14", default-features = false }
+
+paths = { workspace = true }
+
+[dev-dependencies]
+sha2 = "0.10"
+
+paths = { workspace = true, features = ["test-support"] }
 
 [[bench]]
 name    = "speed"

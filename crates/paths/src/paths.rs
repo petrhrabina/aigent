@@ -8,6 +8,7 @@
 //! ├── pages/             templates of pages, those of a project in pages/projects/
 //! ├── schema/            JSON Schemas: the kinds of data and what agents answer
 //! ├── aigent.db          the database
+//! ├── bin/               programs that Aigent carries inside, <name>/<version>/<name>
 //! ├── logs/              the log of a run and problems.jsonl
 //! ├── runs/              what the steps of a workflow said, <run>/<step>.jsonl
 //! ├── plugins/           the plugins, a folder for each
@@ -87,6 +88,12 @@ impl Directory {
         made(home()?.join("logs"))
     }
 
+    /// The programs that Aigent carries inside and unpacks, `<name>/<version>/<name>`. All tests
+    /// share one folder: a program has tens of megabytes and is the same for each.
+    pub fn bin_directory() -> io::Result<PathBuf> {
+        made(bin()?)
+    }
+
     /// Each plugin has a folder there, with its `volt.toml` and its program.
     pub fn plugins_directory() -> io::Result<PathBuf> {
         made(home()?.join("plugins"))
@@ -153,6 +160,20 @@ fn test_trash() -> io::Result<Option<PathBuf>> {
 #[cfg(all(feature = "test-support", not(test)))]
 fn test_trash() -> io::Result<Option<PathBuf>> {
     Ok(Some(made(home()?.join("trash"))?))
+}
+
+#[cfg(any(test, not(feature = "test-support")))]
+fn bin() -> io::Result<PathBuf> {
+    Ok(home()?.join("bin"))
+}
+
+#[cfg(all(feature = "test-support", not(test)))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "it has the type of the real one above"
+)]
+fn bin() -> io::Result<PathBuf> {
+    Ok(env::temp_dir().join("aigent-tests/bin"))
 }
 
 fn absolute(dir: &Path) -> io::Result<PathBuf> {

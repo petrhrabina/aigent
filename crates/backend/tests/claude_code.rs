@@ -7,7 +7,7 @@
     reason = "a test fails by a panic, in its helpers too"
 )]
 
-#[path = "../../../sidecar/crate/tests/support/fake_api.rs"]
+#[path = "../../claude_agent/tests/support/fake_api.rs"]
 mod fake_api;
 
 use std::os::unix::fs::PermissionsExt;

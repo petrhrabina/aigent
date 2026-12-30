@@ -1,4 +1,4 @@
-//! `StandInClaude` of `sidecar/src/testing.ts` in the place of Claude Code: what it does is said by the
+//! `StandInClaude` of `claude_agent/src/testing.ts` in the place of Claude Code: what it does is said by the
 //! first word of a message. It stores nothing.
 
 use std::fs;
@@ -7,8 +7,10 @@ use std::path::{Path, PathBuf};
 
 use backend::ClaudeSettings;
 
-const STAND_IN: &str =
-    concat!(env!("CARGO_MANIFEST_DIR"), "/../../sidecar/src/testing.ts");
+const STAND_IN: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../claude_agent/src/testing.ts"
+);
 
 /// The program and the record of its starts.
 pub struct StandIn {
