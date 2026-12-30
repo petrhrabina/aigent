@@ -552,12 +552,12 @@ mod tests {
         assert_eq!(watches.asked(), std::slice::from_ref(&folder_in));
         assert!(is_told(&told, 2, &inside));
         let of_outside = subscribe(&watches, &outside, Depth::Files, 2, &sender);
-        assert_eq!(watches.asked(), [folder_in.clone(), outside.clone()]);
+        assert_eq!(watches.asked(), [folder_in, outside.clone()]);
         assert!(is_told(&told, 2, &outside));
 
         // Without the folder the file is watched on its own.
         drop(of_folder);
-        assert_eq!(watches.asked(), [outside.clone(), inside.clone()]);
+        assert_eq!(watches.asked(), [outside, inside.clone()]);
         assert!(is_told(&told, 2, &inside));
         drop(of_inside);
         drop(of_outside);
@@ -601,8 +601,9 @@ mod tests {
         let (sender, told) = mpsc::channel();
         let watches = Watches::new().unwrap();
         // A clone is the same set.
+        let same = watches.clone();
         let first = subscribe(&watches, &folder, Depth::All, 1, &sender);
-        let second = subscribe(&watches.clone(), &folder, Depth::All, 2, &sender);
+        let second = subscribe(&same, &folder, Depth::All, 2, &sender);
         assert_eq!(watches.asked(), std::slice::from_ref(&folder));
 
         // Each of them is told of the change.

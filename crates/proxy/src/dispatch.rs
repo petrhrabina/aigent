@@ -1722,7 +1722,7 @@ fn watch(
     token: WatchToken,
 ) -> Option<Subscription> {
     let heard = heard.clone();
-    let watched = watches.subscribe(path, depth, move |report| match report {
+    let subscribed = watches.subscribe(path, depth, move |report| match report {
         Report::Changed(event) => {
             if let Some(heard) = heard.get() {
                 heard.notify(vec![(token, event)]);
@@ -1731,8 +1731,8 @@ fn watch(
         // What was missed says nothing of the next change: the watch goes on.
         Report::Missed => {}
     });
-    match watched {
-        Ok(watched) => Some(watched),
+    match subscribed {
+        Ok(subscription) => Some(subscription),
         // A file that is not there yet, as a new one before it is saved.
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             tracing::debug!("{path:?} is not watched, it is not there: {err}");
