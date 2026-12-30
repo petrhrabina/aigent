@@ -644,6 +644,10 @@ fn what_keeps_claude_from_starting_is_said() {
 #[test]
 fn claude_code_that_is_not_installed_is_no_fault() {
     let world = World::new();
+    #[expect(
+        unsafe_code,
+        reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own"
+    )]
     // SAFETY: the test has a process of its own and no other thread yet.
     unsafe {
         std::env::set_var("PATH", "/usr/bin");

@@ -1,17 +1,22 @@
 //! What the system says about the processes of a terminal.
 
 use std::{
-    ffi::OsStr,
-    io,
-    mem::{self, MaybeUninit},
-    os::unix::ffi::OsStrExt,
+    ffi::OsString,
+    os::unix::ffi::OsStringExt,
     path::PathBuf,
-    ptr, thread,
+    thread,
     time::{Duration, Instant},
 };
 
-/// The kind of a question to `proc_listpids`, from `sys/proc_info.h`: those with this terminal.
-const PROC_TTY_ONLY: u32 = 3;
+use libproc::{
+    bsd_info::BSDInfo,
+    proc_pid::{self, PIDInfo, PidInfoFlavor},
+    processes::{self, ProcFilter},
+};
+use rustix::{
+    io::Errno,
+    process::{Pid, Signal, kill_process},
+};
 
 /// How long the processes have for their own end, such as a shell for its history. The end of the
 /// application waits for 200 ms in all.
@@ -31,17 +36,20 @@ pub fn running_in(pid: u32) -> Option<String> {
 
 /// The folder the process is in now.
 pub fn folder_of(pid: u32) -> Option<PathBuf> {
-    let info: libc::proc_vnodepathinfo = ask(pid, libc::PROC_PIDVNODEPATHINFO)?;
-    let path = &info.pvi_cdir.vip_path;
-    // SAFETY: it is an array of arrays of bytes with nothing between them.
-    let bytes = unsafe {
-        std::slice::from_raw_parts(
-            path.as_ptr().cast::<u8>(),
-            mem::size_of_val(path),
-        )
-    };
-    let end = bytes.iter().position(|byte| *byte == 0)?;
-    (end > 0).then(|| PathBuf::from(OsStr::from_bytes(&bytes[..end])))
+    let Folders(info) = proc_pid::pidinfo(i32::try_from(pid).ok()?, 0).ok()?;
+    let path = info.pvi_cdir.vip_path.as_flattened();
+    let path = path.iter().map(|byte| byte.cast_unsigned());
+    let path: Vec<u8> = path.take_while(|byte| *byte != 0).collect();
+    (!path.is_empty()).then(|| PathBuf::from(OsString::from_vec(path)))
+}
+
+/// The folders of a process as the system gives them. `libproc` has no type for this answer.
+struct Folders(libc::proc_vnodepathinfo);
+
+impl PIDInfo for Folders {
+    fn flavor() -> PidInfoFlavor {
+        PidInfoFlavor::VNodePathInfo
+    }
 }
 
 /// A process by its number, and by its start: the number can belong to another one later.
@@ -65,21 +73,18 @@ impl Process {
         Self::of(self.pid) == Some(self)
     }
 
-    fn signal(self, signal: libc::c_int) {
-        let Ok(pid) = libc::pid_t::try_from(self.pid) else {
+    fn signal(self, signal: Signal) {
+        let Some(pid) = i32::try_from(self.pid).ok().and_then(Pid::from_raw) else {
             return;
         };
-        // SAFETY: it takes numbers and touches no memory.
-        if unsafe { libc::kill(pid, signal) } != 0 {
-            let error = io::Error::last_os_error();
+        match kill_process(pid, signal) {
             // One that ended in the meantime is no news, one of another user (`sudo`) is.
-            if error.raw_os_error() != Some(libc::ESRCH) {
-                tracing::warn!(
-                    pid,
-                    signal,
-                    "a process of a terminal stays: {error}"
-                );
-            }
+            Ok(()) | Err(Errno::SRCH) => {}
+            Err(error) => tracing::warn!(
+                pid = self.pid,
+                ?signal,
+                "a process of a terminal stays: {error}"
+            ),
         }
     }
 }
@@ -97,9 +102,9 @@ pub(crate) fn end_all(shell: u32) {
         processes.extend(others.filter_map(Process::of));
     }
     for process in &processes {
-        process.signal(libc::SIGHUP);
+        process.signal(Signal::HUP);
         // A stopped one could not take it.
-        process.signal(libc::SIGCONT);
+        process.signal(Signal::CONT);
     }
     let started = Instant::now();
     while started.elapsed() < GRACE {
@@ -115,51 +120,24 @@ pub(crate) fn end_all(shell: u32) {
         "processes of a terminal are killed"
     );
     for process in processes {
-        process.signal(libc::SIGKILL);
+        process.signal(Signal::KILL);
     }
 }
 
 /// The processes that have this terminal.
 fn with_terminal(device: u32) -> Vec<u32> {
-    // Far more than a terminal has. A longer list is cut.
-    let mut pids = vec![0u32; 1024];
-    let size = libc::c_int::try_from(mem::size_of_val(pids.as_slice()));
-    let size = size.unwrap_or(libc::c_int::MAX);
-    // SAFETY: it writes at most `size` bytes, which is the length of the list.
-    let written = unsafe {
-        libc::proc_listpids(PROC_TTY_ONLY, device, pids.as_mut_ptr().cast(), size)
-    };
-    let written = usize::try_from(written).unwrap_or(0);
-    pids.truncate(written / mem::size_of::<u32>());
-    pids.retain(|pid| *pid != 0);
-    pids
+    let listed = processes::pids_by_type(ProcFilter::ByTTY { tty: device });
+    listed.unwrap_or_else(|error| {
+        tracing::warn!("the processes of a terminal are not known: {error}");
+        Vec::new()
+    })
 }
 
-fn about(pid: u32) -> Option<libc::proc_bsdinfo> {
-    ask(pid, libc::PROC_PIDTBSDINFO)
-}
-
-/// Asks the system for a structure about the process. `None` when it is gone. `T` has to be the one
-/// that belongs to `question`.
-fn ask<T>(pid: u32, question: libc::c_int) -> Option<T> {
-    let mut answer = MaybeUninit::<T>::zeroed();
-    let size = libc::c_int::try_from(mem::size_of::<T>()).ok()?;
-    let pid = libc::c_int::try_from(pid).ok()?;
-    // SAFETY: it writes at most `size` bytes, which is the size of the structure.
-    let written = unsafe {
-        libc::proc_pidinfo(pid, question, 0, answer.as_mut_ptr().cast(), size)
-    };
-    // SAFETY: the whole of it was written, both structures are of plain numbers.
-    (written == size).then(|| unsafe { answer.assume_init() })
+/// `None` when the process is gone.
+fn about(pid: u32) -> Option<BSDInfo> {
+    proc_pid::pidinfo(i32::try_from(pid).ok()?, 0).ok()
 }
 
 fn name_of(pid: u32) -> Option<String> {
-    let mut name = [0u8; 256];
-    let pid = libc::c_int::try_from(pid).ok()?;
-    // SAFETY: it writes at most the length of the buffer.
-    let length = unsafe {
-        libc::proc_name(pid, ptr::from_mut(&mut name).cast(), name.len() as u32)
-    };
-    let length = usize::try_from(length).ok().filter(|length| *length > 0)?;
-    Some(String::from_utf8_lossy(&name[..length]).into_owned())
+    proc_pid::name(i32::try_from(pid).ok()?).ok()
 }

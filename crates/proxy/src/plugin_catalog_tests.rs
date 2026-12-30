@@ -324,8 +324,14 @@ fn ok(len: usize) -> Vec<u8> {
 fn serve(answer: Vec<u8>, go_on: impl Fn() + Send + 'static) {
     let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}", server.local_addr().unwrap());
+    #[expect(
+        unsafe_code,
+        reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own"
+    )]
     // SAFETY: the test is alone in its process, and nothing else reads the environment now.
-    unsafe { std::env::set_var(plugin_host::TEST_REGISTRY, &address) };
+    unsafe {
+        std::env::set_var(plugin_host::TEST_REGISTRY, &address)
+    };
     let at = format!("{address}/archive").into_bytes();
     thread::spawn(move || {
         for client in server.incoming() {

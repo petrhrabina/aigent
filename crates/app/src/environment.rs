@@ -126,6 +126,11 @@ fn apply(variables: Variables) -> usize {
     });
     changed
         .map(|(name, value)| {
+            #[expect(
+                unsafe_code,
+                reason = "for now: std has no safe way to change the environment of its process. It goes \
+                          when a crate `process` hands the environment to each program it starts"
+            )]
             // SAFETY: other threads run already. Those in Rust read the environment under the lock
             // of `std`, and `getenv` of macOS has a lock too. A C library that kept a pointer to
             // a value from before could read a mix of the old and the new one, none that is here

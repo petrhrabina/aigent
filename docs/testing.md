@@ -28,6 +28,7 @@ Jediná brána. Co je commitnuté, to prošlo, proto se před commitem nic nepou
 | --- | --- |
 | `checks:fmt`, `checks:lint:fix` | formát a podezřelý kód, obojí rovnou opraví. Pravidla z `[workspace.lints]` v kořenovém `Cargo.toml` jsou chyby a úlohu shodí: `unwrap` mimo testy, zahozený `Result`, výjimka bez důvodu, zbytečná kopie, `dbg!` a `todo!` |
 | `checks:lint:structure` | nečtené exporty, kruhy mezi moduly, závislosti na vyšší vrstvě, větve podle systému |
+| `checks:lint:coupling` | provázanost modulů: známka a počet kruhů nesmí být horší než dnes. Co opravit první, řekne `cargo coupling --hotspots .` |
 | `checks:spell` | překlepy |
 | `checks:lint:deps` | nepoužité závislosti |
 | `checks:lint:licenses` | licence a zdroje závislostí a že GPUI i tracing jsou v programu jen jednou, bez sítě |

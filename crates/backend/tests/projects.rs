@@ -69,6 +69,10 @@ fn git(folder: &Path, arguments: &[&str]) -> String {
 
 impl World {
     fn new() -> Self {
+        #[expect(
+            unsafe_code,
+            reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own"
+        )]
         // SAFETY: nextest gives each test a process of its own, and nothing else runs in it yet.
         unsafe {
             std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");

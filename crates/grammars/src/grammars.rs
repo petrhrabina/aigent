@@ -175,6 +175,10 @@ fn load_with_inside(
 fn open_library(folder: &Path, name: &str) -> Result<tree_sitter::Language, String> {
     let file = format!("libtree-sitter-{name}{}", std::env::consts::DLL_SUFFIX);
     let path = folder.join(file);
+    #[expect(
+        unsafe_code,
+        reason = "a grammar of tree-sitter is a compiled C library, and no compiler can check what loading foreign code does"
+    )]
     // SAFETY: the library is what the release has, and that one was tried with this version of
     // tree-sitter. It runs nothing when it is loaded.
     let library = unsafe { libloading::Library::new(&path) };
@@ -182,6 +186,10 @@ fn open_library(folder: &Path, name: &str) -> Result<tree_sitter::Language, Stri
         format!("The library {} cannot be loaded: {error}", path.display())
     })?;
     let function = format!("tree_sitter_{}", name.replace('-', "_"));
+    #[expect(
+        unsafe_code,
+        reason = "the function of a grammar is found in its library by name, so its type is a promise of the grammar and not something a compiler sees"
+    )]
     // SAFETY: each grammar has a function of this name and of this type, which returns a pointer to
     // tables that never change.
     let language = unsafe {

@@ -33,6 +33,7 @@ tasks:
       - task: fmt
       - task: lint:structure
       - task: spell
+      - task: lint:coupling
       - task: lint:deps
       - task: lint:licenses
       - task: lint:xtask
@@ -123,6 +124,18 @@ tasks:
   lint:structure:fix:
     desc: 'Změní nové nečtené exporty na pub(crate), včetně starých: task checks:lint:structure:fix -- --all'
     cmd: cargo xtask lint --fix {{.CLI_ARGS}}
+
+  lint:coupling:
+    desc: 'Hlídá, že se provázanost modulů nezhorší: známka a počet kruhů (cargo-coupling)'
+    summary: |
+      Meze jsou dnešní stav a smí se jen zpřísňovat: známka nahoru, kruhy dolů. Cíl je B a žádný kruh.
+      Historie gitu se nepočítá, jinak by se výsledek měnil i bez změny kódu. S historií a s tím, co opravit
+      první: cargo coupling --hotspots .
+    preconditions:
+      - sh: command -v cargo-coupling
+        msg: '{{.MISSING_TOOL}}'
+    sources: *structure-sources
+    cmd: cargo coupling --check --no-git --min-grade C --max-circular 13 .
 
   lint:deps:
     desc: 'Najde závislosti, které crate nepoužívá, oprava: task checks:lint:deps -- --fix (cargo-shear)'

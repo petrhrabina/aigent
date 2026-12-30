@@ -185,8 +185,14 @@ fn changes_on_the_disk_are_told_and_then_known() {
 #[test]
 fn a_commit_waits_for_the_environment_and_nothing_waits_for_its_hook() {
     for name in ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"] {
+        #[expect(
+            unsafe_code,
+            reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own"
+        )]
         // SAFETY: nextest gives each test a process of its own, and nothing else runs in it yet.
-        unsafe { std::env::set_var(name, "/dev/null") };
+        unsafe {
+            std::env::set_var(name, "/dev/null")
+        };
     }
     let mut test = start();
     let environment = Arc::new(OnceLock::new());

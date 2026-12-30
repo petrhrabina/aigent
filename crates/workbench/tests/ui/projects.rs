@@ -35,8 +35,14 @@ impl<B> Test<B> {
 /// No settings of the person who runs the tests.
 fn without_settings() {
     for variable in ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"] {
+        #[expect(
+            unsafe_code,
+            reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own"
+        )]
         // SAFETY: nextest gives each test a process of its own, and nothing else runs in it yet.
-        unsafe { std::env::set_var(variable, "/dev/null") };
+        unsafe {
+            std::env::set_var(variable, "/dev/null")
+        };
     }
 }
 

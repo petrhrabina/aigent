@@ -22,15 +22,18 @@ pub(crate) fn repository(files: &[&str]) -> (tempfile::TempDir, git2::Repository
     ALONE.call_once(|| {
         use git2::ConfigLevel::{Global, ProgramData, System, XDG};
         for level in [ProgramData, System, XDG, Global] {
+            #[expect(unsafe_code, reason = "git2 has only this unsafe call for where it looks for the settings, as libgit2 keeps the answer for the whole process. The test has a process of its own")]
             // SAFETY: a test comes here before it opens a repository, which reads them.
             unsafe { git2::opts::set_search_path(level, "") }.unwrap();
         }
         for name in ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"] {
+            #[expect(unsafe_code, reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own")]
             // SAFETY: as above, and nextest gives each test a process of its own.
             unsafe { std::env::set_var(name, "/dev/null") };
         }
         for who in ["AUTHOR", "COMMITTER"] {
             for name in ["NAME", "EMAIL", "DATE"] {
+                #[expect(unsafe_code, reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own")]
                 // SAFETY: as above. git gives these to a hook, and the checks run from one.
                 unsafe { std::env::remove_var(format!("GIT_{who}_{name}")) };
             }
@@ -1136,8 +1139,14 @@ fn git_goes_to_the_folder_whatever_a_hook_has_set() {
         ("GIT_INDEX_FILE", other.path().join(".git/index")),
         ("GIT_WORK_TREE", other.path().to_path_buf()),
     ] {
+        #[expect(
+            unsafe_code,
+            reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own"
+        )]
         // SAFETY: nextest gives each test a process of its own.
-        unsafe { std::env::set_var(name, value) };
+        unsafe {
+            std::env::set_var(name, value)
+        };
     }
     fs::write(folder.path().join("a.txt"), "changed").unwrap();
     stage(folder.path(), &[folder.path().join("a.txt")], true).unwrap();

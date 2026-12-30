@@ -13,7 +13,6 @@ use std::{
     fs::File,
     io::{self, ErrorKind, Read, Write},
     num::NonZeroUsize,
-    os::fd::AsRawFd,
     path::{Path, PathBuf},
     process::ExitStatus,
     sync::Arc,
@@ -30,6 +29,10 @@ use polling::{Event, PollMode, Poller};
 use rpc::{
     core::CoreRpcHandler,
     terminal::{TermId, TerminalProfile},
+};
+use rustix::{
+    io::{FdFlags, fcntl_setfd},
+    termios::{Winsize, tcsetwinsize},
 };
 
 pub use processes::{folder_of, running_in};
@@ -109,14 +112,8 @@ impl Terminal {
         };
         let pty = tty::new(&options, window_size(width, height), 0)?;
         // Another program that Aigent starts would hold the terminal open after its end.
-        // SAFETY: the file is open and only its flag is set.
-        if unsafe {
-            libc::fcntl(pty.file().as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC)
-        } != 0
-        {
-            return Err(io::Error::last_os_error())
-                .context("the terminal cannot be kept from other programs");
-        }
+        fcntl_setfd(pty.file(), FdFlags::CLOEXEC)
+            .context("the terminal cannot be kept from other programs")?;
         let (tx, rx) = crossbeam_channel::unbounded();
         Ok(Terminal {
             term_id,
@@ -168,6 +165,11 @@ impl Terminal {
         let mut has_hung_up = false;
 
         let mut interest = Event::readable(0);
+        #[expect(
+            unsafe_code,
+            reason = "alacritty_terminal has only this unsafe call to hand the file of its \
+                      terminal to a poller, which holds the bare file until it is taken back"
+        )]
         // SAFETY: the file is deregistered before it is closed, see `run`.
         let registered =
             unsafe { self.pty.register(&self.poller, interest, PollMode::Level) };
@@ -295,19 +297,16 @@ impl Terminal {
 
     /// Not by `OnResize` of the library, which ends the whole application when it fails.
     fn resize(&self, size: WindowSize) {
-        let size = libc::winsize {
+        let size = Winsize {
             ws_row: size.num_lines,
             ws_col: size.num_cols,
             ws_xpixel: 0,
             ws_ypixel: 0,
         };
-        let file = self.pty.file().as_raw_fd();
-        // SAFETY: the file is open and the call only reads the size.
-        if unsafe { libc::ioctl(file, libc::TIOCSWINSZ, &raw const size) } != 0 {
+        if let Err(error) = tcsetwinsize(self.pty.file(), size) {
             tracing::warn!(
-                "the terminal {:?} keeps its size: {}",
-                self.term_id,
-                io::Error::last_os_error()
+                "the terminal {:?} keeps its size: {error}",
+                self.term_id
             );
         }
     }

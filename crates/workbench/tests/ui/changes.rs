@@ -84,8 +84,14 @@ fn committed() -> String {
 impl World for LocalBackend {
     fn start(name: &str, cx: &mut TestAppContext) -> Start<Self> {
         for variable in ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"] {
+            #[expect(
+                unsafe_code,
+                reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own"
+            )]
             // SAFETY: nextest gives each test a process of its own, and nothing else runs in it yet.
-            unsafe { std::env::set_var(variable, "/dev/null") };
+            unsafe {
+                std::env::set_var(variable, "/dev/null")
+            };
         }
         for level in [
             git2::ConfigLevel::ProgramData,
@@ -93,6 +99,10 @@ impl World for LocalBackend {
             git2::ConfigLevel::XDG,
             git2::ConfigLevel::Global,
         ] {
+            #[expect(
+                unsafe_code,
+                reason = "git2 has only this unsafe call for where it looks for the settings, as libgit2 keeps the answer for the whole process. The test has a process of its own"
+            )]
             // SAFETY: as above, and no repository was opened yet.
             unsafe { git2::opts::set_search_path(level, "") }.unwrap();
         }

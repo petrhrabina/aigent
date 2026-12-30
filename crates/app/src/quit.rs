@@ -40,6 +40,10 @@ pub(crate) fn ask(mut may_end: impl FnMut(&mut App) -> bool + 'static, cx: &App)
     MAY_END.with_borrow_mut(|asked| *asked = Some(Box::new(may_end)));
 }
 
+#[expect(
+    unsafe_code,
+    reason = "GPUI 0.3 registers the delegate of the application and gives no way to add to it, so the method goes to its class through the runtime of Objective-C, which has only unsafe calls"
+)]
 fn add_method() -> bool {
     let Some(class) = AnyClass::get(DELEGATE) else {
         return false;
@@ -96,11 +100,19 @@ mod tests {
     fn the_system_asks_before_the_end(cx: &mut TestAppContext) {
         assert!(add_method());
         let class = AnyClass::get(DELEGATE).unwrap();
+        #[expect(
+            unsafe_code,
+            reason = "objc2 can send a message only by an unsafe call: the compiler cannot check that the object has the method"
+        )]
         // SAFETY: a plain object of the class, `new` takes nothing.
         let delegate: Retained<AnyObject> = unsafe { msg_send![class, new] };
-        // SAFETY: the method was added above with these types.
+        #[expect(
+            unsafe_code,
+            reason = "objc2 can send a message only by an unsafe call: the compiler cannot check that the object has the method"
+        )]
         let asked = || -> usize {
             let sender: *mut AnyObject = std::ptr::null_mut();
+            // SAFETY: the method was added above with these types.
             unsafe { msg_send![&*delegate, applicationShouldTerminate: sender] }
         };
         assert_eq!(asked(), NOW, "nothing is open yet");
