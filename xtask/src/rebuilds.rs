@@ -168,10 +168,8 @@ fn came(
     } else {
         ("nová závislost", old)
     };
-    let edges: Vec<String> = through
-        .iter()
-        .map(|to| format!("{other} → {to}"))
-        .collect();
+    let edges: Vec<String> =
+        through.iter().map(|to| format!("{other} → {to}")).collect();
     format!("{other} ({how} {})", edges.join(", "))
 }
 
@@ -191,7 +189,7 @@ mod tests {
         ("app", &["git_view", "window"]),
     ];
 
-    fn owned(shape: Shape) -> Vec<(&str, Vec<String>)> {
+    fn owned(shape: Shape<'_>) -> Vec<(&str, Vec<String>)> {
         shape
             .iter()
             .map(|(name, on)| (*name, on.iter().map(ToString::to_string).collect()))
@@ -374,8 +372,7 @@ mod tests {
 
     #[test]
     fn a_new_crate_does_not_hide_what_it_brings() {
-        let before: Shape =
-            &[("fs", &[]), ("git", &[]), ("git_view", &["git"])];
+        let before: Shape = &[("fs", &[]), ("git", &[]), ("git_view", &["git"])];
         let worse: Shape = &[
             ("fs", &[]),
             ("git", &[]),
