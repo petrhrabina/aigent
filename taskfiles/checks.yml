@@ -132,6 +132,22 @@ tasks:
     sources: *structure-sources
     cmd: cargo shear {{.CLI_ARGS}}
 
+  orphans:
+    desc: 'Najde soubory .rs, které žádný mod nepřipojuje, trvá desítky minut (cargo-modules)'
+    summary: |
+      Takový soubor se nepřekládá a jeho testy nikdy neběží. Každý crate trvá asi minutu, proto úloha
+      není v checks:commit ani v checks:full. Pouští se jednou za čas ručně.
+    deps: [':sidecar:build']
+    preconditions:
+      - sh: command -v cargo-modules
+        msg: '{{.MISSING_TOOL}}'
+    vars:
+      METADATA: { sh: cargo metadata --no-deps --format-version 1 }
+      PACKAGES: { ref: (fromJson .METADATA).packages }
+    cmds:
+      - for: { var: PACKAGES }
+        cmd: cargo modules orphans --package {{.ITEM.name}} --lib --cfg-test --deny
+
   lint:licenses:
     desc: Najde závislosti s nepovolenou licencí, z neznámého zdroje a druhou verzi GPUI nebo tracing, bez sítě (cargo-deny)
     preconditions: &cargo-deny

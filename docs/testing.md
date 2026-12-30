@@ -38,6 +38,8 @@ Jediná brána. Co je commitnuté, to prošlo, proto se před commitem nic nepou
 | `test:property` | co má platit vždy, na 100 tisících náhodných vstupů, drahé testy na 5 tisících |
 | `sidecar:checks:merge` | testy protokolu proti sestavenému sidecaru, pokrytí crate `claude-agent` aspoň 97 % řádků |
 
+`task checks:orphans` je mimo obě skupiny a pouští se ručně jednou za čas: najde soubory `.rs`, které žádný `mod` nepřipojuje, takže se nepřekládají a jejich testy neběží. Každý crate mu trvá asi minutu.
+
 Testy okna běží v `test:unit`, viz níže. Testy starého okna jsou v tagu `floem-final` jako seznam scénářů (`git show floem-final:crates/lapce/tests/app/tests.rs`).
 
 Sloučení jde stejnou branou: `task repo:setup` nastaví `main` tak, že se `git merge` zastaví před commitem a dokončí ho `git commit`.
