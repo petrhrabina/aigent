@@ -13,24 +13,26 @@ name = "search"
 path = "src/search.rs"
 
 [dependencies]
-futures   = { workspace = true }
-gpui-kit  = { workspace = true }
-thiserror = { workspace = true }
-tracing   = { workspace = true }
+floem_rope    = { workspace = true }
+futures       = { workspace = true }
+gpui-kit      = { workspace = true }
+grep-matcher  = "0.1"
+grep-regex    = "0.1"
+grep-searcher = "0.1"
+ignore        = { workspace = true }
+regex         = { workspace = true }
+thiserror     = { workspace = true }
+tracing       = { workspace = true }
 
+buffer      = { workspace = true }
 diagnostics = { workspace = true }
 events      = { workspace = true }
+fs          = { workspace = true }
 fuzzy       = { workspace = true }
 loadable    = { workspace = true }
-root        = { workspace = true }
-rpc         = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
-
-fs      = { workspace = true }
-paths   = { workspace = true, features = ["test-support"] }
-process = { workspace = true }
 
 [lints]
 workspace = true

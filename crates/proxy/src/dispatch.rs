@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::{Component, Path, PathBuf},
     sync::{Arc, OnceLock},
     thread,
@@ -7,11 +7,13 @@ use std::{
 };
 
 use anyhow::{Result, anyhow};
-use buffer::{Buffer, CannotOpen, OutOfStep, Saved, disk, get_mod_time};
+use buffer::{
+    Buffer, CannotOpen, OpenFile, OpenFiles, OutOfStep, Saved, disk, get_mod_time,
+};
 use crossbeam_channel::Sender;
 use encoding::rope_text_pos::RopeTextPosition;
 use floem_editor_core::buffer::rope_text::RopeTextRef;
-use floem_rope::RopeDelta;
+use floem_rope::{Rope, RopeDelta};
 use fs::{Depth, QuietPaths, Report, Subscription, Watches};
 use lsp_types::{
     MessageType, Position, Range, ShowMessageParams, TextDocumentItem, Url,
@@ -24,7 +26,6 @@ use rpc::{
     buffer::BufferId,
     core::{CoreNotification, CoreRpcHandler, FileChanged},
     disk::{DiskStamp, Overwrite},
-    file::FileNodeItem,
     proxy::{
         ProxyHandler, ProxyNotification, ProxyRequest, ProxyResponse,
         ProxyRpcHandler,
@@ -40,7 +41,6 @@ use crate::{
     },
     git_patch::{self, line_changes, patch},
     git_write::{self, Refused},
-    search::{self, Query, Searches},
 };
 
 /// By which watch a report has come.
@@ -61,6 +61,10 @@ pub struct Dispatcher {
     core_rpc: CoreRpcHandler,
     catalog_rpc: PluginCatalogRpcHandler,
     buffers: HashMap<PathBuf, Buffer>,
+    /// The texts of the buffers for those who read them without the proxy.
+    open_files: OpenFiles,
+    /// The place of each buffer among them.
+    told_texts: HashMap<PathBuf, OpenFile>,
     /// The watches of the open files that are there.
     open_watches: HashMap<PathBuf, Subscription>,
     /// For an open file outside the workspace that is gone, the watch of the folder it is awaited in.
@@ -74,7 +78,6 @@ pub struct Dispatcher {
     last_diff: Arc<Mutex<DiffInfo>>,
     /// The way to the thread that changes the repository, once there was something for it.
     git_changes: Option<Sender<GitChange>>,
-    searches: Searches,
     window_id: usize,
     tab_id: usize,
 }
@@ -90,7 +93,7 @@ impl ProxyHandler for Dispatcher {
             DapRestart, DapSetBreakpoints, DapStart, DapStepInto, DapStepOut,
             DapStepOver, DapStop, DisableVolt, EditApplied, EnableVolt, GitCheckout,
             GitInit, Initialize, InstallVolt, LspCancel, OpenFileChanged, OpenPaths,
-            ReloadVolt, RemoveVolt, RestartServers, SetText, Shutdown, StopSearch,
+            ReloadVolt, RemoveVolt, RestartServers, SetText, Shutdown,
             TextComesFrom, TookDiskText, Update, UpdatePluginConfigs,
         };
         match rpc {
@@ -151,9 +154,7 @@ impl ProxyHandler for Dispatcher {
                     self.open_file_reported(path);
                 }
             }
-            StopSearch { search } => self.searches.stop(search),
             Shutdown {} => {
-                self.searches.stop_all();
                 self.catalog_rpc.shutdown();
                 self.proxy_rpc.shutdown();
             }
@@ -193,6 +194,7 @@ impl ProxyHandler for Dispatcher {
                     return;
                 }
                 let (path, text) = (buffer.path.clone(), buffer.rope.clone());
+                self.tell_text(&path, &text);
                 self.catalog_rpc
                     .did_change_text_document(&path, rev, deltas, old_text, text);
             }
@@ -209,6 +211,7 @@ impl ProxyHandler for Dispatcher {
                 let old_text = buffer.rope.clone();
                 buffer.set_text(&text, rev);
                 let (path, text) = (buffer.path.clone(), buffer.rope.clone());
+                self.tell_text(&path, &text);
                 let whole = RopeDelta::simple_edit(.., text.clone(), old_text.len());
                 self.catalog_rpc.did_change_text_document(
                     &path,
@@ -362,13 +365,12 @@ impl ProxyHandler for Dispatcher {
             DapGetScopes, DapVariable, ExecuteCommand, GetAbilities, GetCodeActions,
             GetCodeLens, GetCodeLensResolve, GetCompletions, GetDefinition,
             GetDocumentFormatting, GetDocumentHighlights, GetDocumentSymbols,
-            GetFiles, GetHover, GetInlayHints, GetInlineCompletions,
-            GetOpenFilesContent, GetReferences, GetSelectionRange,
-            GetSemanticTokens, GetSignature, GetTypeDefinition, GetWorkspaceSymbols,
-            GitCommit, GitGetRemoteFileUrl, GitLineChanges, GitPatch, GitStage,
-            GitThrowAway, GlobalSearch, GotoImplementation, LspFoldingRange,
-            NewBuffer, PrepareRename, ReadDir, ReadDiskText, Rename, ReopenBuffer,
-            Save, ShowCallHierarchy,
+            GetHover, GetInlayHints, GetInlineCompletions, GetOpenFilesContent,
+            GetReferences, GetSelectionRange, GetSemanticTokens, GetSignature,
+            GetTypeDefinition, GetWorkspaceSymbols, GitCommit, GitGetRemoteFileUrl,
+            GitLineChanges, GitPatch, GitStage, GitThrowAway, GotoImplementation,
+            LspFoldingRange, NewBuffer, PrepareRename, ReadDiskText, Rename,
+            ReopenBuffer, Save, ShowCallHierarchy,
         };
         match rpc {
             NewBuffer { buffer_id, path } => {
@@ -403,42 +405,6 @@ impl ProxyHandler for Dispatcher {
                 let buffer =
                     Buffer::reopened(buffer_id, path, &content, rev, on_disk);
                 self.open_buffer(buffer);
-                self.respond_rpc(id, Ok(ProxyResponse::Success {}));
-            }
-            GlobalSearch {
-                search,
-                pattern,
-                case_sensitive,
-                whole_word,
-                is_regex,
-                left_out,
-            } => {
-                let is_over = self.searches.start(search);
-                let query = Query {
-                    pattern,
-                    case_sensitive,
-                    whole_word,
-                    is_regex,
-                    left_out,
-                };
-                // What is written in the app and not saved yet is found too.
-                let open: HashMap<_, _> = self
-                    .buffers
-                    .iter()
-                    .map(|(path, buffer)| (path.clone(), buffer.rope.clone()))
-                    .collect();
-                let workspace = self.workspace.clone();
-                let core_rpc = self.core_rpc.clone();
-                thread::spawn(move || {
-                    let folder = workspace.as_deref();
-                    search::run(&query, folder, &open, is_over, |files, end| {
-                        core_rpc.notification(CoreNotification::TextFound {
-                            search,
-                            files,
-                            end,
-                        });
-                    });
-                });
                 self.respond_rpc(id, Ok(ProxyResponse::Success {}));
             }
             CompletionResolve {
@@ -846,17 +812,6 @@ impl ProxyHandler for Dispatcher {
                     },
                 );
             }
-            GetFiles { left_out } => {
-                let workspace = self.workspace.clone();
-                let proxy_rpc = self.proxy_rpc.clone();
-                thread::spawn(move || {
-                    let folder = workspace.iter();
-                    let items =
-                        folder.flat_map(|it| search::files(it, &left_out)).collect();
-                    let result = Ok(ProxyResponse::GetFilesResponse { items });
-                    proxy_rpc.handle_response(id, result);
-                });
-            }
             GetOpenFilesContent {} => {
                 let items = self
                     .buffers
@@ -873,63 +828,6 @@ impl ProxyHandler for Dispatcher {
                     .collect();
                 let resp = ProxyResponse::GetOpenFilesContentResponse { items };
                 self.proxy_rpc.handle_response(id, Ok(resp));
-            }
-            ReadDir { path } => {
-                let proxy_rpc = self.proxy_rpc.clone();
-                thread::spawn(move || {
-                    let path = match path {
-                        rpc::proxy::PathRequest::Home => {
-                            std::env::home_dir().unwrap_or(PathBuf::from("/"))
-                        }
-                        rpc::proxy::PathRequest::Path(path_buf) => path_buf,
-                    };
-                    let result = fs::read_dir(&path)
-                        .map(|entries| {
-                            let mut items = entries
-                                .into_iter()
-                                .filter_map(|entry| {
-                                    entry
-                                        .inspect_err(|err| {
-                                            tracing::warn!(
-                                                "an entry of {path:?} could not \
-                                                 be read and is left out: {err:#}"
-                                            );
-                                        })
-                                        .map(|e| FileNodeItem {
-                                            path: e.path(),
-                                            is_dir: e.path().is_dir(),
-                                            open: false,
-                                            read: false,
-                                            children: HashMap::new(),
-                                            children_open_count: 0,
-                                        })
-                                        .ok()
-                                })
-                                .collect::<Vec<FileNodeItem>>();
-
-                            items.sort();
-
-                            ProxyResponse::ReadDirResponse {
-                                items,
-                                dir: FileNodeItem {
-                                    path: path.clone(),
-                                    is_dir: path.is_dir(),
-                                    read: false,
-                                    open: false,
-                                    children: HashMap::new(),
-                                    children_open_count: 0,
-                                },
-                            }
-                        })
-                        .map_err(|e| RpcError {
-                            code: 0,
-                            message: format!(
-                                "Error reading directory \"{}\": {e}",
-                                path.display()
-                            ),
-                        });
-                    proxy_rpc.handle_response(id, result);
-                });
             }
             Save {
                 rev,
@@ -1176,6 +1074,8 @@ impl Dispatcher {
             core_rpc,
             catalog_rpc: plugin_rpc,
             buffers: HashMap::new(),
+            open_files: OpenFiles::default(),
+            told_texts: HashMap::new(),
             open_watches: HashMap::new(),
             awaited_in: HashMap::new(),
             workspace_watches: Vec::new(),
@@ -1183,10 +1083,22 @@ impl Dispatcher {
             heard: Arc::default(),
             last_diff: Arc::default(),
             git_changes: None,
-            searches: Searches::default(),
             window_id: 1,
             tab_id: 1,
             environment,
+        }
+    }
+
+    /// Keeps the texts of its open files in `open_files` too.
+    #[must_use]
+    pub fn with_open_files(self, open_files: OpenFiles) -> Self {
+        Self { open_files, ..self }
+    }
+
+    /// An open file has this text now, for those who read it without the proxy.
+    fn tell_text(&self, path: &Path, text: &Rope) {
+        if let Some(told) = self.told_texts.get(path) {
+            told.set(text.clone());
         }
     }
 
@@ -1338,6 +1250,8 @@ impl Dispatcher {
             self.catalog_rpc.did_close_document(&path, language_id);
         }
         self.tell_opened(&buffer);
+        let told = self.open_files.open(&path, buffer.rope.clone());
+        self.told_texts.insert(path.clone(), told);
         self.buffers.insert(path.clone(), buffer);
         self.watch_open_file(&path);
     }
@@ -1394,6 +1308,7 @@ impl Dispatcher {
         let Some(buffer) = self.buffers.remove(path) else {
             return;
         };
+        self.told_texts.remove(path);
         self.unwatch_open_file(path);
         self.catalog_rpc
             .did_close_document(path, buffer.language_id.to_string());
@@ -1450,11 +1365,8 @@ fn not_open(path: &Path) -> RpcError {
 enum Change {
     /// What git says can be another.
     Git,
-    /// The explorer has to read its folders again.
-    Explorer,
-    /// The copy that a save makes and removes, and whether it has just been made. The explorer
-    /// hears of one that stays.
-    Copy(PathBuf, bool),
+    /// Files came or went, which can be a worktree.
+    Files,
 }
 
 struct FileWatchNotifier {
@@ -1466,8 +1378,6 @@ struct FileWatchNotifier {
     /// The folders that git keeps for the workspace: its own, and the one with its branches.
     git_folders: Vec<PathBuf>,
     workspace_fs_change_handler: Arc<Mutex<Option<Sender<Change>>>>,
-    /// The copies of saves that have outlived them, so the explorer can show them.
-    copies_that_stay: Arc<Mutex<HashSet<PathBuf>>>,
     last_diff: Arc<Mutex<DiffInfo>>,
 }
 
@@ -1503,7 +1413,6 @@ impl FileWatchNotifier {
                 proxy_rpc.notification(ProxyNotification::OpenFileChanged { path });
             }),
             workspace_fs_change_handler: Arc::new(Mutex::new(None)),
-            copies_that_stay: Arc::default(),
             last_diff,
         }
     }
@@ -1544,32 +1453,26 @@ impl FileWatchNotifier {
     }
 
     fn handle_workspace_fs_event(&self, event: notify::Event) {
-        let explorer_change = match &event.kind {
+        let is_of_files = match &event.kind {
             notify::EventKind::Create(_)
             | notify::EventKind::Remove(_)
             | notify::EventKind::Modify(notify::event::ModifyKind::Name(_)) => true,
             notify::EventKind::Modify(_) => false,
             _ => return,
         };
-        if explorer_change {
+        if is_of_files {
             // A folder that is moved says nothing of the files in it.
             for path in &event.paths {
                 self.open_file_reported(path.clone());
             }
         }
 
-        let is_copies =
-            !event.paths.is_empty() && event.paths.iter().all(|p| disk::is_copy(p));
         let mut changes = Vec::new();
         if self.is_news_of_git(&event) {
             changes.push(Change::Git);
         }
-        if explorer_change && is_copies {
-            let is_made = event.kind.is_create();
-            let of = |path| Change::Copy(path, is_made);
-            changes.extend(event.paths.into_iter().map(of));
-        } else if explorer_change {
-            changes.push(Change::Explorer);
+        if is_of_files {
+            changes.push(Change::Files);
         }
         if !changes.is_empty() {
             self.tell_soon(changes);
@@ -1624,7 +1527,6 @@ impl FileWatchNotifier {
         let local_handler = self.workspace_fs_change_handler.clone();
         let core_rpc = self.core_rpc.clone();
         let last_diff = self.last_diff.clone();
-        let copies_that_stay = self.copies_that_stay.clone();
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(500));
 
@@ -1633,30 +1535,14 @@ impl FileWatchNotifier {
             }
 
             let mut git_change = false;
-            let mut explorer_change = false;
-            let mut copies = HashMap::new();
+            let mut files_change = false;
             for change in receiver {
                 match change {
                     Change::Git => git_change = true,
-                    Change::Explorer => explorer_change = true,
-                    Change::Copy(path, is_made) => {
-                        copies.entry(path).or_insert(is_made);
-                    }
+                    Change::Files => files_change = true,
                 }
             }
-            // One that has come and gone since was never seen. macOS tells of a removal together
-            // with the creation, however long ago that was.
-            let mut stay = copies_that_stay.lock();
-            for (path, is_made) in copies {
-                let was_there = stay.remove(&path) || !is_made;
-                let is_there = path.exists();
-                explorer_change |= was_there || is_there;
-                if is_there {
-                    stay.insert(path);
-                }
-            }
-            drop(stay);
-            if explorer_change {
+            if files_change {
                 core_rpc.workspace_file_change();
             }
             if git_change {
@@ -1797,13 +1683,13 @@ mod logged_tests;
 #[cfg(test)]
 mod tests {
     use std::{
-        collections::HashMap,
         path::{Path, PathBuf},
         sync::{Arc, mpsc},
         thread,
         time::Duration,
     };
 
+    use buffer::OpenFiles;
     use floem_rope::{Rope, RopeDelta};
     use lsp_types::{Command, InlineCompletionTriggerKind, Position, Range};
     use parking_lot::Mutex;
@@ -1815,8 +1701,8 @@ mod tests {
         disk::Overwrite,
         file::PathObject,
         proxy::{
-            PathRequest, ProxyHandler, ProxyNotification, ProxyRequest,
-            ProxyResponse, ProxyRpcHandler,
+            ProxyHandler, ProxyNotification, ProxyRequest, ProxyResponse,
+            ProxyRpcHandler,
         },
         source_control::DiffInfo,
     };
@@ -1881,7 +1767,7 @@ mod tests {
             GetSemanticTokens, GetSignature, GetTypeDefinition, GetWorkspaceSymbols,
             GitCommit, GitGetRemoteFileUrl, GitLineChanges, GitPatch, GitStage,
             GitThrowAway, GotoImplementation, LspFoldingRange, PrepareRename,
-            ReadDir, Rename, Save, ShowCallHierarchy,
+            Rename, Save, ShowCallHierarchy,
         };
 
         let folder = tempfile::tempdir().unwrap();
@@ -1978,9 +1864,6 @@ mod tests {
                 path: p(),
                 range: None,
                 options: lsp_types::FormattingOptions::default(),
-            },
-            ReadDir {
-                path: PathRequest::Path(p()),
             },
             Save {
                 rev: 1,
@@ -2094,6 +1977,49 @@ mod tests {
     }
 
     #[test]
+    fn the_text_of_an_open_file_is_there_for_all_until_it_is_closed() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.txt");
+        fs::write(&path, "alpha").unwrap();
+        let (open, proxy) = (OpenFiles::default(), ProxyRpcHandler::new());
+        let mut dispatcher = Dispatcher::new(
+            CoreRpcHandler::new(),
+            proxy.clone(),
+            Environment::inherited(),
+        )
+        .with_open_files(open.clone());
+        let text = || open.text(&path).map(|it| it.to_string());
+        let buffer_id = BufferId::next();
+        let of = || path.clone();
+        dispatcher.handle_request(
+            1,
+            ProxyRequest::NewBuffer {
+                buffer_id,
+                path: of(),
+            },
+        );
+        assert_eq!(text().as_deref(), Some("alpha"));
+        dispatcher.handle_notification(ProxyNotification::Update {
+            buffer_id,
+            path: of(),
+            deltas: vec![RopeDelta::simple_edit(0..0, Rope::from("1"), 5)],
+            rev: 2,
+        });
+        assert_eq!(text().as_deref(), Some("1alpha"));
+        dispatcher.handle_notification(ProxyNotification::SetText {
+            buffer_id,
+            path: of(),
+            text: "beta".into(),
+            rev: 3,
+        });
+        assert_eq!(text().as_deref(), Some("beta"));
+        let path = of();
+        let close = ProxyNotification::CloseBuffer { buffer_id, path };
+        dispatcher.handle_notification(close);
+        assert_eq!(text(), None);
+    }
+
+    #[test]
     fn a_file_that_cannot_be_read_as_text_is_not_opened() {
         let folder = tempfile::tempdir().unwrap();
         let proxy = proxy();
@@ -2107,44 +2033,6 @@ mod tests {
         assert_eq!(open("").unwrap_err().code, 0);
         assert_eq!(open_texts(&proxy), []);
         proxy.shutdown();
-    }
-
-    /// Each save makes one and removes it, and the explorer reads its folders again when it is told.
-    #[test]
-    fn the_explorer_hears_of_a_copy_only_if_it_stays_or_was_there() {
-        use notify::{
-            Event, EventKind,
-            event::{CreateKind, RemoveKind},
-        };
-        let folder = tempfile::tempdir().unwrap();
-        let copy = folder.path().join("a.txt.aigent-copy");
-        let made = || Event::new(EventKind::Create(CreateKind::File));
-        let removed = || Event::new(EventKind::Remove(RemoveKind::File));
-        let hears = |events: Vec<Event>| {
-            let core_rpc = CoreRpcHandler::new();
-            let notifier = FileWatchNotifier::new(
-                Some(folder.path().to_path_buf()),
-                core_rpc.clone(),
-                ProxyRpcHandler::new(),
-                Arc::default(),
-            );
-            for event in events {
-                notifier.handle_workspace_fs_event(event.add_path(copy.clone()));
-            }
-            let end = std::time::Instant::now() + Duration::from_millis(1500);
-            while let Ok(rpc) = core_rpc.rx().recv_deadline(end) {
-                if let CoreRpc::Notification(rpc) = rpc
-                    && matches!(*rpc, CoreNotification::WorkspaceFileChange)
-                {
-                    return true;
-                }
-            }
-            false
-        };
-        assert!(!hears(vec![made(), removed()]), "it came and went");
-        assert!(hears(vec![removed()]), "it was there before");
-        fs::write(&copy, "alpha").unwrap();
-        assert!(hears(vec![made()]), "it stays");
     }
 
     #[test]
@@ -2488,9 +2376,8 @@ mod tests {
         }
     }
 
-    /// The explorer can show the folder of git.
     #[test]
-    fn the_explorer_hears_of_a_new_file_of_git_that_brings_no_look() {
+    fn a_new_file_of_git_that_brings_no_look_is_told_all_the_same() {
         let (folder, _repo) = repository(&["a.txt"]);
         let core_rpc = CoreRpcHandler::new();
         let notifier = FileWatchNotifier::new(
@@ -2550,76 +2437,5 @@ mod tests {
         assert!(is_silent, "each look is told of: {told:#?}");
         fs::write(repo.path().join("written"), "").unwrap();
         assert!(heard.recv_timeout(Duration::from_secs(10)).is_ok());
-    }
-
-    /// A proxy over the folder, and what it tells the app.
-    fn proxy_of(folder: &Path) -> (ProxyRpcHandler, CoreRpcHandler) {
-        let (proxy_rpc, core_rpc) = (ProxyRpcHandler::new(), CoreRpcHandler::new());
-        let mut dispatcher = Dispatcher::new(
-            core_rpc.clone(),
-            proxy_rpc.clone(),
-            Environment::inherited(),
-        );
-        dispatcher.workspace = Some(folder.to_path_buf());
-        let rpc = proxy_rpc.clone();
-        thread::spawn(move || rpc.mainloop(&mut dispatcher));
-        (proxy_rpc, core_rpc)
-    }
-
-    fn search(search: u64, pattern: &str) -> ProxyRequest {
-        ProxyRequest::GlobalSearch {
-            search,
-            pattern: pattern.to_string(),
-            case_sensitive: true,
-            whole_word: false,
-            is_regex: false,
-            left_out: vec![".git".to_string()],
-        }
-    }
-
-    /// What is found, up to the end of one of the searches: its number, and how many files each
-    /// search has told of.
-    fn first_end(core: &CoreRpcHandler) -> (u64, HashMap<u64, usize>) {
-        let mut found = HashMap::new();
-        loop {
-            let told = core.rx().recv_timeout(Duration::from_secs(20)).unwrap();
-            if let CoreRpc::Notification(told) = told
-                && let CoreNotification::TextFound { search, files, end } = *told
-            {
-                *found.entry(search).or_default() += files.len();
-                if end.is_some() {
-                    return (search, found);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn a_search_ends_only_the_older_one_in_its_folder() {
-        let folders = [(); 2].map(|()| tempfile::tempdir().unwrap());
-        for folder in &folders {
-            for name in 0..500 {
-                fs::write(folder.path().join(format!("{name}.txt")), "one").unwrap();
-            }
-        }
-        let (first, told_first) = proxy_of(folders[0].path());
-        let (second, told_second) = proxy_of(folders[1].path());
-        answer(&first, search(1, "one")).unwrap().unwrap();
-        answer(&second, search(2, "one")).unwrap().unwrap();
-        // The other folder does not know of the newer one.
-        assert_eq!(first_end(&told_first), (1, HashMap::from([(1, 500)])));
-        assert_eq!(first_end(&told_second), (2, HashMap::from([(2, 500)])));
-
-        // The messages go through one queue, so the older one cannot be at its end yet.
-        first.request_async(search(3, "one"), |_| {});
-        first.request_async(search(4, "one"), |_| {});
-        let (ended, found) = first_end(&told_first);
-        assert_eq!((ended, found[&4]), (4, 500));
-        // A stop ends its own, and one that comes late does no harm.
-        first.request_async(search(5, "one"), |_| {});
-        first.notification(ProxyNotification::StopSearch { search: 5 });
-        first.request_async(search(6, "one"), |_| {});
-        first.notification(ProxyNotification::StopSearch { search: 5 });
-        assert_eq!(first_end(&told_first).0, 6);
     }
 }

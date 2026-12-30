@@ -1,81 +1,92 @@
-//! Search by the proxy of each folder.
+//! Search in the files on the disk, each on a thread of its own.
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
 
+use buffer::OpenFiles;
 use events::Sender;
 use futures::channel::mpsc::UnboundedReceiver;
 use loadable::Listing;
-use root::{Listener, Roots};
-use rpc::core::CoreNotification;
-use rpc::proxy::{
-    FoundFile, FoundLine, ProxyNotification, ProxyRequest, ProxyResponse, SearchEnd,
-};
 
-use crate::{End, Error, FileMatches, Found, Id, LineMatch, Query, Searcher};
+use crate::{Error, Found, Id, Query, Searcher, text, walk};
 
 /// The files on the disk, an open one with its text of now.
 pub struct LocalSearcher {
-    roots: Roots,
+    open: OpenFiles,
     found: Sender<Found>,
+    searches: Mutex<HashMap<PathBuf, Searches>>,
 }
 
 impl LocalSearcher {
-    /// Hears what the searches of each proxy find.
+    /// Searches the files in `open` in their texts there.
     #[must_use]
-    pub fn new(roots: Roots) -> Self {
-        let found = Sender::default();
-        let telling = found.clone();
-        roots.listen(move |cwd, _| Hears {
-            cwd: cwd.to_path_buf(),
-            found: telling.clone(),
-        });
-        Self { roots, found }
+    pub fn new(open: OpenFiles) -> Self {
+        Self {
+            open,
+            found: Sender::default(),
+            searches: Mutex::default(),
+        }
+    }
+
+    fn searches_in(&self, cwd: &Path) -> Searches {
+        let mut searches =
+            self.searches.lock().unwrap_or_else(PoisonError::into_inner);
+        searches.entry(cwd.to_path_buf()).or_default().clone()
     }
 }
 
-struct Hears {
-    cwd: std::path::PathBuf,
-    found: Sender<Found>,
-}
-
-impl Listener for Hears {
-    fn hear(&mut self, message: &CoreNotification) {
-        if let CoreNotification::TextFound { search, files, end } = message {
-            self.found
-                .send(&found(&self.cwd, *search, files, end.as_ref()));
+/// Nobody is there to hear them.
+impl Drop for LocalSearcher {
+    fn drop(&mut self) {
+        let searches = self
+            .searches
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        for searches in searches.values() {
+            searches.stop_all();
         }
     }
 }
 
-/// What the proxy has found, as the window takes it.
-fn found(
-    cwd: &Path,
-    search: u64,
-    files: &[FoundFile],
-    end: Option<&SearchEnd>,
-) -> Found {
-    let line = |it: &FoundLine| LineMatch {
-        line: it.line,
-        cut: it.column,
-        text: it.text.clone(),
-        ranges: it.ranges.clone(),
-    };
-    let file = |it: &FoundFile| {
-        let path = it.path.strip_prefix(cwd).unwrap_or(&it.path);
-        FileMatches {
-            path: path.to_string_lossy().into_owned(),
-            lines: it.lines.iter().map(line).collect(),
-        }
-    };
-    Found {
-        search: Id::from(search),
-        files: files.iter().map(file).collect(),
-        end: end.map(|end| match end {
-            SearchEnd::All => End::All,
-            SearchEnd::Limit => End::Limit,
-            SearchEnd::BadPattern(reason) => End::BadPattern(reason.clone()),
-        }),
+/// Which searches of one folder still run: those whose number is not under this one. A new search has a
+/// greater number than all before it, so it does not matter in which order the calls come.
+#[derive(Clone, Default)]
+struct Searches(Arc<AtomicU64>);
+
+impl Searches {
+    /// Ends the older ones. The result says whether the new one is over too.
+    fn start(&self, search: Id) -> impl Fn() -> bool + Send + use<> {
+        let search = search.number();
+        self.0.fetch_max(search, Ordering::SeqCst);
+        let oldest = self.0.clone();
+        move || oldest.load(Ordering::Relaxed) > search
     }
+
+    fn stop(&self, search: Id) {
+        self.0
+            .fetch_max(search.number().saturating_add(1), Ordering::SeqCst);
+    }
+
+    fn stop_all(&self) {
+        self.0.store(u64::MAX, Ordering::SeqCst);
+    }
+}
+
+/// The walk only leaves out what it cannot read, which would be the whole folder here.
+fn is_readable(cwd: &Path) -> Result<(), Error> {
+    fs::read_dir(cwd)
+        .map(drop)
+        .map_err(|error| match error.kind() {
+            ErrorKind::NotFound => Error::NoFolder(cwd.to_path_buf()),
+            _ => Error::Unreadable {
+                cwd: cwd.to_path_buf(),
+                source: Arc::new(error),
+            },
+        })
 }
 
 impl Searcher for LocalSearcher {
@@ -88,19 +99,9 @@ impl Searcher for LocalSearcher {
         cwd: &Path,
         left_out: &[String],
     ) -> Result<Listing<String, Error>, Error> {
-        let request = ProxyRequest::GetFiles {
-            left_out: left_out.to_vec(),
-        };
-        let answer = self.roots.ask(cwd, |root| match root.request(request)? {
-            ProxyResponse::GetFilesResponse { items } => Ok(items),
-            _ => Err(root::Error::Unexpected),
-        });
-        let items = answer.map_err(|error| Error::of_answer(cwd, error))?;
-        let mut listing = Listing {
-            items: Vec::with_capacity(items.len()),
-            problems: Vec::new(),
-        };
-        for path in items {
+        is_readable(cwd)?;
+        let mut listing = Listing::default();
+        for path in walk::files(cwd, left_out) {
             match path.strip_prefix(cwd).unwrap_or(&path).to_str() {
                 Some(path) => listing.items.push(path.to_string()),
                 None => listing.problems.push(Error::NameNotText(path)),
@@ -116,24 +117,20 @@ impl Searcher for LocalSearcher {
         left_out: &[String],
         search: Id,
     ) -> Result<(), Error> {
-        let request = ProxyRequest::GlobalSearch {
-            search: search.number(),
-            pattern: query.text.clone(),
-            case_sensitive: query.is_case_sensitive,
-            whole_word: query.is_whole_word,
-            is_regex: query.is_regex,
-            left_out: left_out.to_vec(),
-        };
-        let started = self.roots.ask(cwd, |root| root.request(request));
-        started
-            .map(drop)
-            .map_err(|error| Error::of_answer(cwd, error))
+        is_readable(cwd)?;
+        let is_over = self.searches_in(cwd).start(search);
+        let (cwd, query) = (cwd.to_path_buf(), query.clone());
+        let left_out = left_out.to_vec();
+        let (open, found) = (self.open.clone(), self.found.clone());
+        thread::spawn(move || {
+            text::run(&query, &cwd, &left_out, &open, is_over, |files, end| {
+                found.send(&Found { search, files, end });
+            });
+        });
+        Ok(())
     }
 
     fn stop(&self, cwd: &Path, search: Id) {
-        if let Some(root) = self.roots.running(cwd) {
-            let search = search.number();
-            root.line().tell(ProxyNotification::StopSearch { search });
-        }
+        self.searches_in(cwd).stop(search);
     }
 }

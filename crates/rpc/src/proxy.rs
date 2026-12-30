@@ -28,7 +28,7 @@ use crate::{
     buffer::BufferId,
     dap_types::{self, DapId, RunDebugConfig, SourceBreakpoint, ThreadId},
     disk::{DiskStamp, Overwrite},
-    file::{FileNodeItem, PathObject},
+    file::PathObject,
     plugin::{PluginId, VoltInfo, VoltMetadata},
     source_control::{LineChange, Patch},
     style::SemanticStyles,
@@ -38,41 +38,6 @@ pub enum ProxyRpc {
     Request(RequestId, ProxyRequest),
     Notification(ProxyNotification),
     Shutdown,
-}
-
-/// A line, or a part of a long one, with all that was found in it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct FoundLine {
-    /// From one.
-    pub line: usize,
-    /// How many characters of the line are before `text`.
-    pub column: usize,
-    pub text: String,
-    /// Where in `text` the matches are, in bytes.
-    pub ranges: Vec<std::ops::Range<usize>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct FoundFile {
-    pub path: PathBuf,
-    pub lines: Vec<FoundLine>,
-}
-
-/// Why a search has ended.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum SearchEnd {
-    /// All files were searched.
-    All,
-    /// There are more matches than a search tells of.
-    Limit,
-    /// The regular expression is wrong, and why.
-    BadPattern(String),
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum PathRequest {
-    Home,
-    Path(PathBuf),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,18 +57,6 @@ pub enum ProxyRequest {
         rev: u64,
         /// What the text comes from.
         on_disk: DiskStamp,
-    },
-    /// Starts a search in the files of the workspace, and in place of the disk in the texts of the
-    /// open ones. The answer comes at once, what is found as `CoreNotification::TextFound`. A search
-    /// with a greater number ends those with a smaller one.
-    GlobalSearch {
-        search: u64,
-        pattern: String,
-        case_sensitive: bool,
-        whole_word: bool,
-        is_regex: bool,
-        /// As in [`Self::GetFiles`].
-        left_out: Vec<String>,
     },
     CompletionResolve {
         plugin_id: PluginId,
@@ -244,14 +197,6 @@ pub enum ProxyRequest {
         options: FormattingOptions,
     },
     GetOpenFilesContent {},
-    /// The files of the workspace, without those that git ignores.
-    GetFiles {
-        /// The patterns, as in `.gitignore`, of what is not there either.
-        left_out: Vec<String>,
-    },
-    ReadDir {
-        path: PathRequest,
-    },
     Save {
         rev: u64,
         path: PathBuf,
@@ -310,10 +255,6 @@ pub enum ProxyNotification {
         paths: Vec<PathObject>,
     },
     Shutdown {},
-    /// Ends the search with this number, and it will not start if it has not yet.
-    StopSearch {
-        search: u64,
-    },
     /// The edits of one change of an open file, each in the text after the one before it. `rev` is
     /// greater by one than that of the last change. A proxy that finds that one is missing answers
     /// with [`CoreNotification::TextNeeded`](crate::core::CoreNotification::TextNeeded).
@@ -454,10 +395,6 @@ pub enum ProxyResponse {
         #[serde(default)]
         text_from: Option<DiskStamp>,
     },
-    ReadDirResponse {
-        dir: FileNodeItem,
-        items: Vec<FileNodeItem>,
-    },
     CompletionResolveResponse {
         item: Box<CompletionItem>,
     },
@@ -514,9 +451,6 @@ pub enum ProxyResponse {
     GotoImplementationResponse {
         plugin_id: PluginId,
         resp: Option<GotoImplementationResponse>,
-    },
-    GetFilesResponse {
-        items: Vec<PathBuf>,
     },
     GetDocumentFormatting {
         edits: Vec<TextEdit>,
@@ -580,11 +514,6 @@ pub enum ProxyResponse {
     GetDocumentHighlights {
         highlights: Option<Vec<DocumentHighlight>>,
     },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReadDirResponse {
-    pub items: HashMap<PathBuf, FileNodeItem>,
 }
 
 /// What the servers of a file can be asked for, all of them together. All is `false` without one.
@@ -806,10 +735,6 @@ impl ProxyRpcHandler {
             },
             f,
         );
-    }
-
-    pub fn read_dir(&self, path: PathRequest, f: impl ProxyCallback + 'static) {
-        self.request_async(ProxyRequest::ReadDir { path }, f);
     }
 
     pub fn show_call_hierarchy(

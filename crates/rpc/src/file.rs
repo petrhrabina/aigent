@@ -1,8 +1,4 @@
-use std::{
-    cmp::{Ord, Ordering, PartialOrd},
-    collections::HashMap,
-    path::PathBuf,
-};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -45,46 +41,6 @@ impl PathObject {
             path,
             is_dir,
             linecol: None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct FileNodeItem {
-    pub path: PathBuf,
-    pub is_dir: bool,
-    /// Whether the directory's children have been read.
-    /// Does nothing if not a directory.
-    pub read: bool,
-    /// Whether the directory is open in the explorer view.
-    pub open: bool,
-    pub children: HashMap<PathBuf, FileNodeItem>,
-    /// The number of child (directories) that are open themselves
-    /// Used for sizing of the explorer list
-    pub children_open_count: usize,
-}
-
-impl PartialOrd for FileNodeItem {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for FileNodeItem {
-    fn cmp(&self, other: &Self) -> Ordering {
-        match (self.is_dir, other.is_dir) {
-            (true, false) => Ordering::Less,
-            (false, true) => Ordering::Greater,
-            _ => {
-                let [self_file_name, other_file_name] = [&self.path, &other.path]
-                    .map(|path| {
-                        path.file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .to_lowercase()
-                    });
-                human_sort::compare(&self_file_name, &other_file_name)
-            }
         }
     }
 }

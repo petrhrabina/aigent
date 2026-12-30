@@ -23,7 +23,6 @@ use crate::{
     disk::DiskStamp,
     file::PathObject,
     plugin::{PluginId, VoltInfo, VoltMetadata},
-    proxy::{FoundFile, SearchEnd},
     source_control::DiffInfo,
 };
 
@@ -56,6 +55,7 @@ pub enum CoreNotification {
     OpenPaths {
         paths: Vec<PathObject>,
     },
+    /// Files came, went or got another name.
     WorkspaceFileChange,
     /// The proxy has another text of an open file than the app, whose edits it can no longer
     /// follow. The app sends the whole text.
@@ -125,13 +125,6 @@ pub enum CoreNotification {
     /// A file or git's index was written, so what git says of the text of a file can be another also
     /// where `DiffInfo` is the same.
     PatchesChanged {},
-    /// What the search has found since the last time. `end` is in the last one, a search that was
-    /// stopped has none.
-    TextFound {
-        search: u64,
-        files: Vec<FoundFile>,
-        end: Option<SearchEnd>,
-    },
     RunInTerminal {
         config: RunDebugConfig,
     },

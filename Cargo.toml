@@ -77,6 +77,7 @@ flate2             = { version = "1.0" }
 futures            = { version = "0.3" }
 git2               = { version = "0.21.0", features = ["vendored-openssl", "vendored-libgit2"] }
 globset            = { version = "0.4.14" }
+ignore             = { version = "0.4" }
 image              = { version = "0.25", default-features = false }
 jiff               = { version = "1.1" }
 jsonschema         = { version = "0.68", default-features = false }

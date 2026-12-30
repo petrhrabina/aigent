@@ -21,6 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::{io, thread};
 
+use buffer::OpenFiles;
 use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded, select};
 use process::Environment;
 use proxy::dispatch::Dispatcher;
@@ -159,6 +160,7 @@ impl Root {
         cwd: &Path,
         limit: Duration,
         environment: Environment,
+        open_files: OpenFiles,
         listeners: impl FnOnce(&Line) -> Listeners,
     ) -> io::Result<Self> {
         let rpc = ProxyRpcHandler::new();
@@ -173,7 +175,7 @@ impl Root {
         );
         let of_proxy = rpc.clone();
         Self::over(rpc, cwd, limit, listeners, move |core| {
-            Dispatcher::new(core, of_proxy, environment)
+            Dispatcher::new(core, of_proxy, environment).with_open_files(open_files)
         })
     }
 

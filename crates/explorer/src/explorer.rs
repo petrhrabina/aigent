@@ -9,6 +9,7 @@
 mod error;
 mod local;
 mod state;
+mod watch;
 
 use std::path::{Path, PathBuf};
 
@@ -30,10 +31,15 @@ pub struct Entry {
     pub is_folder: bool,
 }
 
-/// Reads folders. The calls wait for the disk, so they belong to a background thread.
+/// Reads folders. The calls wait for the disk, so they belong to a background thread, but for
+/// [`Self::changed`] and [`Self::watch`].
 pub trait Files: Send + Sync {
-    /// The folders where files came or went from now on. A folder is watched once something of it was read.
+    /// The folders where files came or went from now on, of those that are watched, see [`Self::watch`].
     fn changed(&self) -> UnboundedReceiver<PathBuf>;
+
+    /// Watches this folder in place of the one before. When the watch begins, the folder is told as changed:
+    /// what was read of it before can be old. Does not wait for the disk.
+    fn watch(&self, cwd: Option<&Path>);
 
     /// What is right in `folder`, a path from `cwd`. An empty one is `cwd` itself. Folders are first. What
     /// `left_out` matches is not there: patterns as in `.gitignore`.

@@ -8,9 +8,8 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use buffer::OpenFiles;
 use futures::channel::mpsc::UnboundedReceiver;
-use process::Environment;
-use root::Roots;
 use search::{Found, Id, LocalSearcher, Query, Searcher};
 
 const MANY: usize = 100_000;
@@ -36,6 +35,7 @@ fn search(
     cwd: &Path,
     text: &str,
     is_regex: bool,
+    left_out: &[String],
 ) -> Result<(), Box<dyn std::error::Error>> {
     let query = Query {
         text: text.to_string(),
@@ -44,7 +44,7 @@ fn search(
     };
     let started = Instant::now();
     let id = Id::next();
-    searcher.start(cwd, &query, &[], id)?;
+    searcher.start(cwd, &query, left_out, id)?;
     let (mut first, mut batches, mut files, mut matches) = (None, 0, 0, 0);
     loop {
         let Ok(event) = events.try_recv() else {
@@ -80,24 +80,34 @@ fn search(
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let folder = tempfile::tempdir()?;
-    paths::Directory::set_home(&folder.path().join("home"))?;
-    let searcher =
-        LocalSearcher::new(Roots::new(root::IDLE, Environment::inherited()));
+    let searcher = LocalSearcher::new(OpenFiles::default());
     let mut events = searcher.found();
     let default = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let cwd = env::args().nth(1).unwrap_or_else(|| default.to_string());
     let cwd = PathBuf::from(cwd).canonicalize()?;
-    // The first time also reads the disk and starts the proxy.
+    // The first time also reads the disk.
     paths(&searcher, &cwd)?;
     paths(&searcher, &cwd)?;
+    // As the settings have it when the user has set nothing.
+    let default_left_out = [".git".to_string()];
     for (text, is_regex) in [
-        ("GlobalSearch", false),
+        ("struct", false),
         ("nothing has this text in it", false),
         ("fn \\w+_search\\(", true),
         ("e", false),
     ] {
-        search(&searcher, &mut events, &cwd, text, is_regex)?;
+        search(
+            &searcher,
+            &mut events,
+            &cwd,
+            text,
+            is_regex,
+            &default_left_out,
+        )?;
     }
+    // The folder of git is the first by its name and can have more files than the rest.
+    println!("the same with the folder of git:");
+    search(&searcher, &mut events, &cwd, "struct", false, &[])?;
 
     let many = folder.path().join("many");
     for number in 0..MANY {
@@ -135,6 +145,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &many,
         "nothing has this text in it",
         false,
+        &[],
     )?;
     Ok(())
 }

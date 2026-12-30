@@ -13,7 +13,6 @@ use tracing_subscriber::{
 };
 
 use super::{WorkspaceRepository, git_diff_new, git_or_log, read_if_there};
-use crate::search::walked;
 
 /// Keeps the level and the message of each event.
 #[derive(Clone, Default)]
@@ -99,20 +98,6 @@ fn a_failure_of_git_is_a_warning_with_its_cause() {
     assert!(line.contains("could not list the branches"), "{line}");
     assert!(line.contains("the disk is broken"), "{line}");
     assert!(line.contains(&format!("{:?}", folder.path())), "{line}");
-}
-
-#[test]
-fn a_path_that_is_gone_is_left_out_of_a_walk_without_a_warning() {
-    let folder = tempfile::tempdir().unwrap();
-    let gone = folder.path().join("gone.txt");
-    let (entries, logged) =
-        logged(|| ignore::Walk::new(&gone).filter_map(walked).count());
-    assert_eq!(entries, 0);
-    assert_eq!(
-        levels(&logged, "left out of the walk"),
-        [Level::DEBUG],
-        "{logged:?}"
-    );
 }
 
 /// A report of a change can come from a file that is deleted before it is read.

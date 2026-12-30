@@ -966,6 +966,7 @@ dependencies = [
  "anyhow",
  "floem_rope",
  "fs",
+ "parking_lot",
  "rpc",
  "serde_json",
  "sha2 0.10.8",
@@ -2473,19 +2474,19 @@ dependencies = [
 name = "explorer"
 version = "0.4.6"
 dependencies = [
+ "buffer",
  "diagnostics",
  "events",
  "fs",
  "futures",
  "gpui-kit",
+ "human-sort",
  "loadable",
- "paths",
- "process",
- "proxy",
- "root",
- "rpc",
+ "notify 5.2.0",
+ "parking_lot",
  "tempfile",
  "thiserror 1.0.69",
+ "tracing",
 ]
 
 [[package]]
@@ -2830,6 +2831,7 @@ version = "0.4.6"
 dependencies = [
  "crossbeam-channel",
  "fs-err",
+ "ignore",
  "notify 5.2.0",
  "parking_lot",
  "tempfile",
@@ -8030,10 +8032,6 @@ dependencies = [
  "floem_rope",
  "fs",
  "git2",
- "grep-matcher",
- "grep-regex",
- "grep-searcher",
- "ignore",
  "jsonrpc-lite",
  "lsp-types 0.95.1",
  "notify 5.2.0",
@@ -8041,7 +8039,6 @@ dependencies = [
  "paths",
  "plugin_host",
  "process",
- "regex",
  "rpc",
  "serde_json",
  "tar",
@@ -8859,6 +8856,7 @@ dependencies = [
 name = "root"
 version = "0.4.6"
 dependencies = [
+ "buffer",
  "crossbeam-channel",
  "fs",
  "keeper",
@@ -8903,7 +8901,6 @@ version = "0.4.6"
 dependencies = [
  "crossbeam-channel",
  "floem_rope",
- "human-sort",
  "lsp-types 0.95.1",
  "parking_lot",
  "serde",
@@ -9242,17 +9239,20 @@ checksum = "1c107b6f4780854c8b126e228ea8869f4d7b71260f962fefb57b996b8959ba6b"
 name = "search"
 version = "0.4.6"
 dependencies = [
+ "buffer",
  "diagnostics",
  "events",
+ "floem_rope",
  "fs",
  "futures",
  "fuzzy",
  "gpui-kit",
+ "grep-matcher",
+ "grep-regex",
+ "grep-searcher",
+ "ignore",
  "loadable",
- "paths",
- "process",
- "root",
- "rpc",
+ "regex",
  "tempfile",
  "thiserror 1.0.69",
  "tracing",
@@ -12238,6 +12238,7 @@ checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 name = "window"
 version = "0.4.6"
 dependencies = [
+ "buffer",
  "db",
  "diagnostics",
  "document",
