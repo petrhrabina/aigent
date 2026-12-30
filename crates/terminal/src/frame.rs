@@ -694,6 +694,20 @@ mod tests {
     }
 
     #[test]
+    fn a_bold_text_has_the_colour_of_the_options_unless_it_has_its_own() {
+        let bold = Rgb { r: 9, g: 8, b: 7 };
+        let options = Options {
+            bold,
+            ..Options::default()
+        };
+        let frame = frame_with("\x1b[1ma\x1b[32mb", &options, &Marks::default());
+        let runs = frame.lines[0].runs.iter();
+        let colors: Vec<_> = runs.map(|it| it.look.color).collect();
+        assert_eq!(colors[0], bold);
+        assert_ne!(colors[1], bold);
+    }
+
+    #[test]
     fn wide_characters_marks_and_lines_have_their_own_cells() {
         let frame = frame("a漢b\r\ne\u{301}x\r\n→─█");
         assert_eq!(
