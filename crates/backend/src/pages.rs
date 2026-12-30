@@ -19,6 +19,7 @@ use domain::{
 use fs::{Depth, Watch};
 use pages::{Answers, Library, Templates};
 use store::{Owner, Store};
+use workspace::{LocalStore, Store as _};
 
 /// Changes are gathered for this long: an editor saves a file in more steps, and an agent writes many
 /// records at once.
@@ -76,7 +77,9 @@ fn owner_of(store: &Store, scope: &PageScope) -> Result<Owner> {
         },
         PageScope::Project(project) => {
             let main = store.project(project)?.main;
-            let mut rows = store.workspaces()?.into_iter();
+            let mut rows = LocalStore::new(store.database().clone())
+                .list()?
+                .into_iter();
             let row = rows.find(|row| row.cwd == main).ok_or_else(|| {
                 BackendError::not_found("The workspace of the project")
             })?;

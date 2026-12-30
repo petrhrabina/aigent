@@ -1,0 +1,32 @@
+[package]
+name         = "workspace"
+description  = "The workspaces: the codebases that the user works in, in their order"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "workspace"
+path = "src/workspace.rs"
+
+[dependencies]
+db          = { workspace = true }
+diagnostics = { workspace = true }
+events      = { workspace = true }
+fs          = { workspace = true }
+futures     = { workspace = true }
+gpui-kit    = { workspace = true }
+loadable    = { workspace = true }
+rusqlite    = { workspace = true }
+thiserror   = { workspace = true }
+tracing     = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

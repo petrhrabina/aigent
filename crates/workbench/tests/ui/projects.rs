@@ -6,8 +6,9 @@ use std::path::Path;
 use app_state::Question;
 use backend::LocalBackend;
 use diagnostics::capture_all_threads;
-use domain::{Backend as _, Worktree, WorktreeId};
+use domain::{Worktree, WorktreeId};
 use gpui_kit::SharedString;
+use workspace::Store as _;
 
 use super::claude::World;
 use super::real::{commit_all, open_store, open_with_shells};
@@ -72,7 +73,7 @@ async fn a_project_is_worked_on_in_a_worktree_from_its_start_to_its_end(
             .unwrap()
     };
     let first = backend();
-    first.add_workspace(&world.cwd).unwrap();
+    first.workspaces().add(&world.cwd).unwrap();
     let test = open_with_shells(
         capture_all_threads("projects-real"),
         first,

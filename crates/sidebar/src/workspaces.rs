@@ -17,7 +17,7 @@ pub(crate) fn switcher_menu(
 ) -> PopupMenu {
     let data = state.read(cx);
     let selected = data.workspace.clone();
-    let workspaces = data.workspaces.items();
+    let workspaces = data.workspaces(cx).items();
     let menu = workspaces.iter().fold(menu.scrollable(true), |menu, it| {
         let clicked = it.clone();
         let is_selected = selected.as_ref().is_some_and(|shown| shown.id == it.id);
@@ -54,7 +54,7 @@ pub(crate) fn switcher_menu(
         ("Move down", IconName::ArrowDown, false),
     ];
     let menu = moves.into_iter().fold(menu, |menu, (label, icon, is_up)| {
-        if data.workspace_neighbour(&workspace.id, is_up).is_none() {
+        if !data.can_move_workspace(&workspace.id, is_up, cx) {
             return menu;
         }
         let id = workspace.id.clone();

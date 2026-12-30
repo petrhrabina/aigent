@@ -15,6 +15,7 @@ mod servers;
 mod simulation;
 mod tasks;
 mod tracked;
+mod workspaces;
 mod world;
 
 use std::collections::{HashMap, HashSet};
@@ -32,7 +33,7 @@ use domain::{
     Project, ProjectId, Result, Rows, Run, RunId, Saved, SchemaInfo, State, Thread,
     ThreadDetail, ThreadId, ThreadStatus, Trial, Workflow, WorkflowId,
     WorkflowProblem, Workspace, WorkspaceId, Worktree, WorktreeId, WorktreeLoss,
-    checked_name, folder_name, main_thread,
+    checked_name, main_thread,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use git::{Change, ChangeKind, Changed, Patch, Repositories, Status};
@@ -122,6 +123,7 @@ pub struct MockBackend {
     checker: Checker,
     preferences: preferences::Written,
     preferences_changed: events::Sender<()>,
+    workspaces_changed: events::Sender<()>,
 }
 
 impl MockBackend {
@@ -130,6 +132,7 @@ impl MockBackend {
     pub fn parts(self: &Arc<Self>) -> Parts {
         Parts {
             backend: self.clone(),
+            workspaces: self.clone(),
             shells: Some(self.clone()),
             repositories: Some(self.clone()),
             searcher: Some(self.clone()),
@@ -156,6 +159,7 @@ impl MockBackend {
             checker: Checker::default(),
             preferences: preferences::Written::default(),
             preferences_changed: events::Sender::default(),
+            workspaces_changed: events::Sender::default(),
         }
     }
 
@@ -971,71 +975,8 @@ impl Backend for MockBackend {
         self.events.subscribe()
     }
 
-    fn workspaces(&self) -> Result<Listing<Workspace>> {
-        let data = self.answer();
-        let workspaces = data.workspaces.iter();
-        Ok(workspaces
-            .map(|(workspace, _)| workspace.clone())
-            .collect::<Vec<_>>()
-            .into())
-    }
-
-    fn add_workspace(&self, folder: &Path) -> Result<Workspace> {
-        let mut data = self.answer();
-        if data.workspaces.iter().any(|(it, _)| it.cwd == folder) {
-            return Err(BackendError::refused(format!(
-                "The folder {} is a workspace already",
-                folder.display()
-            )));
-        }
-        let workspace = Workspace {
-            id: WorkspaceId::new(data.new_id("workspace")),
-            name: folder_name(folder),
-            label: folder.display().to_string(),
-            cwd: folder.to_path_buf(),
-            missing: false,
-        };
-        data.files.push((folder.to_path_buf(), &files::UNKNOWN));
-        drop(data);
-        self.add_workspace_of_world(workspace.clone(), &[]);
-        self.send(&BackendEvent::WorkspacesChanged);
-        Ok(workspace)
-    }
-
-    fn rename_workspace(&self, id: &WorkspaceId, name: &str) -> Result<()> {
-        let name = checked_name(name, "A workspace")?;
-        let mut data = self.answer();
-        let index = data.workspace_index(id)?;
-        data.workspaces[index].0.name = name.to_string();
-        drop(data);
-        self.send(&BackendEvent::WorkspacesChanged);
-        Ok(())
-    }
-
-    fn remove_workspace(&self, id: &WorkspaceId) -> Result<()> {
-        let mut data = self.answer();
-        let index = data.workspace_index(id)?;
-        data.workspaces.remove(index);
-        drop(data);
-        self.send(&BackendEvent::WorkspacesChanged);
-        Ok(())
-    }
-
-    fn move_workspace(&self, id: &WorkspaceId, to: usize) -> Result<()> {
-        let mut data = self.answer();
-        let index = data.workspace_index(id)?;
-        let count = data.workspaces.len();
-        if to >= count {
-            return Err(BackendError::refused(format!(
-                "The workspace cannot be at the index {to}, there are {count}"
-            )));
-        }
-        let moved = data.workspaces.remove(index);
-        data.workspaces.insert(to, moved);
-        drop(data);
-        self.send(&BackendEvent::WorkspacesChanged);
-        Ok(())
-    }
+    /// Its files and threads are left, as nobody asks for them.
+    fn forget_workspace(&self, _: &Workspace) {}
 
     fn ui_state(&self, key: &str) -> Result<Option<Value>> {
         Ok(self.answer().ui_state.get(key).cloned())

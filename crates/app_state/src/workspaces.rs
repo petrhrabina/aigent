@@ -3,14 +3,61 @@
 use std::io;
 use std::path::PathBuf;
 
-use domain::{BackendError, Result, Workspace, WorkspaceId};
-use gpui_kit::{Context, PathPromptOptions, Task};
+use domain::BackendError;
+use gpui_kit::{App, AppContext, Context, Entity, PathPromptOptions, Task};
+use workspace::{Error, Event, Workspace, WorkspaceId, Workspaces};
 
-use crate::data::{Leaving, Loadable, Panel, View};
+use loadable::Loadable;
+
+use crate::data::{Leaving, Panel, View};
 use crate::loading::Slot;
 use crate::{AppState, NoticeLevel, update};
 
 impl AppState {
+    /// Draws the list, and does what its changes mean for the window.
+    pub(crate) fn follow_workspaces(
+        workspaces: &Entity<Workspaces>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.observe(workspaces, |this, _, cx| this.changed(cx))
+            .detach();
+        cx.subscribe(workspaces, |this, _, event, cx| match event {
+            Event::Listed => this.keep_workspace_selected(cx),
+            Event::Added(workspace) => {
+                this.leave(Leaving::Workspace(workspace.clone()), cx);
+            }
+            Event::Removed(workspace) => this.on_removed(workspace.clone(), cx),
+            Event::Failed { what, error } => this.report(what, error, cx),
+        })
+        .detach();
+    }
+
+    /// All workspaces, in the order of the user.
+    #[must_use]
+    pub fn workspaces<'a>(
+        &self,
+        cx: &'a App,
+    ) -> &'a Loadable<Vec<Workspace>, Error> {
+        self.workspaces.read(cx).list()
+    }
+
+    /// Whether the workspace can move up or down in the list.
+    #[must_use]
+    pub fn can_move_workspace(
+        &self,
+        workspace: &WorkspaceId,
+        is_up: bool,
+        cx: &App,
+    ) -> bool {
+        let workspaces = self.workspaces.read(cx);
+        workspaces.neighbour(workspace, is_up).is_some()
+    }
+
+    /// Reads the list again after a failure, and looks whether a folder that was missing is there.
+    pub fn retry_workspaces(&mut self, cx: &mut Context<Self>) {
+        self.workspaces.update(cx, Workspaces::retry);
+    }
+
     pub fn select_workspace(
         &mut self,
         workspace: Workspace,
@@ -78,7 +125,7 @@ impl AppState {
     /// Is called with a new list. At the start it selects the last used workspace, later it takes
     /// over what has changed about the selected one, and leaves it when it is gone.
     pub(crate) fn keep_workspace_selected(&mut self, cx: &mut Context<Self>) {
-        let Some(workspaces) = self.data.workspaces.ready() else {
+        let Some(workspaces) = self.workspaces.read(cx).list().ready() else {
             // A list that cannot be read says nothing about the selected one.
             return;
         };
@@ -157,20 +204,9 @@ impl AppState {
         .detach();
     }
 
-    // The backend tells of each change of the list by an event, which loads it again.
-
     /// Adds the folder as a workspace and switches to it.
     pub fn add_workspace(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
-        self.note("add workspace", folder.display());
-        self.change(
-            "The workspace was not added",
-            "add_workspace",
-            folder.display().to_string(),
-            move |backend| backend.add_workspace(&folder),
-            |this, workspace, cx| this.leave(Leaving::Workspace(workspace), cx),
-            cx,
-        )
-        .detach();
+        self.workspaces.update(cx, |it, cx| it.add(folder, cx));
     }
 
     pub fn rename_workspace(
@@ -178,16 +214,9 @@ impl AppState {
         workspace: WorkspaceId,
         name: String,
         cx: &mut Context<Self>,
-    ) -> Task<Result<()>> {
-        self.note("rename workspace", format!("{workspace} to {name}"));
-        self.change(
-            "The workspace was not renamed",
-            "rename_workspace",
-            format!("{workspace} to {name}"),
-            move |backend| backend.rename_workspace(&workspace, &name),
-            |_, (), _| {},
-            cx,
-        )
+    ) -> Task<Result<(), Error>> {
+        self.workspaces
+            .update(cx, |it, cx| it.rename(workspace, name, cx))
     }
 
     /// Takes the workspace out of the list. Its folder and its threads stay on the disk, so only unsaved
@@ -201,34 +230,29 @@ impl AppState {
         self.leave(Leaving::RemovedWorkspace(workspace), cx);
     }
 
+    /// What the user has agreed to, or what needs no question.
     pub(crate) fn forget_workspace(
         &mut self,
         workspace: WorkspaceId,
         cx: &mut Context<Self>,
     ) {
-        self.change(
-            "The workspace was not removed",
-            "remove_workspace",
-            workspace.to_string(),
-            {
-                let workspace = workspace.clone();
-                move |backend| backend.remove_workspace(&workspace)
-            },
-            move |this, (), cx| {
-                if let Some(terminals) = &this.terminals {
-                    terminals.update(cx, |it, _| it.forget(&workspace));
-                }
-                Self::show(
-                    NoticeLevel::Success,
-                    "The workspace was removed",
-                    "Its folder and its threads stay on the disk as they were."
-                        .into(),
-                    cx,
-                );
-            },
+        self.workspaces
+            .update(cx, |it, cx| it.remove(workspace, cx));
+    }
+
+    fn on_removed(&mut self, workspace: Workspace, cx: &mut Context<Self>) {
+        if let Some(terminals) = &self.terminals {
+            terminals.update(cx, |it, _| it.forget(&workspace.id));
+        }
+        let backend = self.backend.clone();
+        cx.background_spawn(async move { backend.forget_workspace(&workspace) })
+            .detach();
+        Self::show(
+            NoticeLevel::Success,
+            "The workspace was removed",
+            "Its folder and its threads stay on the disk as they were.".into(),
             cx,
-        )
-        .detach();
+        );
     }
 
     /// Moves the workspace by one place in the list, up or down. At the end of the list it stays.
@@ -238,18 +262,7 @@ impl AppState {
         is_up: bool,
         cx: &mut Context<Self>,
     ) {
-        self.note("move workspace", format!("{workspace}, up: {is_up}"));
-        let Some(to) = self.data.workspace_neighbour(&workspace, is_up) else {
-            return;
-        };
-        self.change(
-            "The workspace was not moved",
-            "move_workspace",
-            format!("{workspace} to {to}"),
-            move |backend| backend.move_workspace(&workspace, to),
-            |_, (), _| {},
-            cx,
-        )
-        .detach();
+        self.workspaces
+            .update(cx, |it, cx| it.shift(workspace, is_up, cx));
     }
 }

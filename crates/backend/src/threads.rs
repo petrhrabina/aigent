@@ -33,6 +33,7 @@ use proxy::worktrees;
 use serde_json::json;
 use store::{Store, ThreadMeta, WorktreeRow};
 use uuid::Uuid;
+use workspace::{LocalStore, Store as _};
 
 use crate::claude::{Account, ClaudeSettings, Fault, within};
 use crate::page_tools::{self, Reader};
@@ -937,7 +938,9 @@ impl Shared {
             let placed = state.is_placed.then(|| state.thread.project.clone());
             (state.workspace.clone(), state.thread.cwd.clone(), placed)
         };
-        let mut rows = self.store.workspaces()?.into_iter();
+        let mut rows = LocalStore::new(self.store.database().clone())
+            .list()?
+            .into_iter();
         let main = rows.find(|row| row.id == workspace).ok_or_else(|| {
             BackendError::not_found(format!("The workspace {workspace}"))
         })?;

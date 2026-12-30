@@ -3,7 +3,10 @@
 use std::path::PathBuf;
 
 use app_state::{AppState, Loadable, Slot};
-use domain::{Feature, NewWorktree, PageScope, Place, Project, ProjectId, Worktree};
+use domain::{
+    BackendError, Feature, NewWorktree, PageScope, Place, Project, ProjectId,
+    Worktree,
+};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, Sizable, StyledExt,
     button::{Button, ButtonVariants},
@@ -429,7 +432,7 @@ fn edit_project(
                 for change in [renamed, described].into_iter().flatten() {
                     change.await?;
                 }
-                Ok(())
+                Ok::<_, BackendError>(())
             })
         },
         window,

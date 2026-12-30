@@ -11,6 +11,7 @@ use std::{
 use pages::Template;
 use serde_json::json;
 use store::{Owner, Record, Store};
+use workspace::LocalStore;
 
 fn main() {
     let count = env::args().nth(1).map_or(100_000, |it| {
@@ -34,8 +35,8 @@ fn main() {
     let problems = store.load_schemas(&schemas).expect("schemas").problems;
     assert!(problems.is_empty(), "{problems:?}");
     let owner = Owner {
-        workspace: store
-            .add_workspace("shop", "/code/shop".as_ref())
+        workspace: LocalStore::new(store.database().clone())
+            .add_as("shop", "/code/shop".as_ref())
             .expect("a workspace")
             .id,
         project: None,

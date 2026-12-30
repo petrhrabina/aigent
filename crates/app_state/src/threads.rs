@@ -146,7 +146,7 @@ impl AppState {
         if self.data.shown_thread() == Some(&thread.id) {
             return;
         }
-        let mut workspaces = self.data.workspaces.items().iter();
+        let mut workspaces = self.workspaces(cx).items().iter();
         let other = workspaces.find(|it| !is_here && it.id == *workspace);
         let message = match other {
             Some(workspace) => {
@@ -169,7 +169,7 @@ impl AppState {
             return;
         };
         let shown = self.data.workspace.as_ref().map(|it| it.id.clone());
-        let mut others = self.data.workspaces.items().to_vec();
+        let mut others = self.workspaces(cx).items().to_vec();
         others.retain(|it| Some(&it.id) != shown.as_ref());
         if others.is_empty() || !self.offers(Feature::Threads) {
             self.data.threads_elsewhere.clear();

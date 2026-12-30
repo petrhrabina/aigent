@@ -21,6 +21,7 @@ use rusqlite::Connection;
 use serde_json::{Map, Value, json};
 use store::{Owner, Store, ThreadMeta, Which};
 use support::{World, owner, price, prices, record};
+use workspace::Store as _;
 
 const ALL: &str = "select key, name, price, active from price_list
                    where workspace = :workspace order by key";
@@ -312,7 +313,7 @@ fn records_wait_for_a_workspace_that_was_removed() {
     world.store.write_records(records).unwrap();
     let names = "select name from price_list order by name";
 
-    world.store.remove_workspace(&shop.workspace).unwrap();
+    world.workspaces().remove(&shop.workspace).unwrap();
     assert_eq!(world.rows(&other, names), [["Bread"]]);
     world.workspace("third");
     assert_eq!(world.rows(&other, names), [["Bread"]]);
@@ -382,18 +383,17 @@ fn who_listens_hears_of_each_change_that_a_page_can_see() {
     world.store.remove_thread_meta(&meta.thread).unwrap();
     assert_eq!(news(), [change(&["threads"], None)]);
 
-    world
-        .store
-        .rename_workspace(&shop.workspace, "Shop")
-        .unwrap();
-    world.store.move_workspace(&shop.workspace, 0).unwrap();
+    world.workspaces().rename(&shop.workspace, "Shop").unwrap();
+    world.workspaces().move_to(&shop.workspace, 0).unwrap();
     assert_eq!(news(), vec![change(&["workspaces"], None); 2]);
-    world.store.remove_workspace(&shop.workspace).unwrap();
-    let all = change(&["price_list", "projects", "threads", "workspaces"], None);
-    assert_eq!(news(), [all]);
+    world.workspaces().remove(&shop.workspace).unwrap();
+    let all = change(
+        &["price_list", "projects", "runs", "threads", "workspaces"],
+        None,
+    );
+    assert_eq!(news(), std::slice::from_ref(&all));
     world.workspace("shop");
-    let back = change(&["price_list", "projects", "workspaces"], None);
-    assert_eq!(news(), [back]);
+    assert_eq!(news(), [all]);
 
     let main = std::path::Path::new("/code/shop");
     let project = world.store.add_project(main, "Invoices", "").unwrap();

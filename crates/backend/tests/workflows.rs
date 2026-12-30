@@ -22,6 +22,7 @@ use paths::Directory;
 use serde_json::{Value, json};
 use stand_in::StandIn;
 use store::Store;
+use workspace::Store as _;
 
 const LIMIT: Duration = Duration::from_secs(60);
 
@@ -49,7 +50,7 @@ fn open() -> Test {
         .unwrap()
         .with_workflows()
         .unwrap();
-    let workspace = backend.add_workspace(&root.join("app")).unwrap().id;
+    let workspace = backend.workspaces().add(&root.join("app")).unwrap().id;
     let project = NewProject {
         workspace: workspace.clone(),
         name: "Returns".into(),

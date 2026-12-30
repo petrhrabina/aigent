@@ -15,6 +15,7 @@ mod id;
 mod state;
 mod writer;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -133,6 +134,18 @@ impl Database {
 /// Fails when SQLite refuses it.
 pub fn make_tables(connection: &mut Connection) -> Result<(), Error> {
     move_on(connection, STEPS)
+}
+
+/// The names of all views, for [`Changed`] after a write that can be seen in any of them.
+///
+/// # Errors
+///
+/// Fails when the database cannot be read.
+pub fn views(connection: &Connection) -> rusqlite::Result<BTreeSet<String>> {
+    connection
+        .prepare("SELECT name FROM sqlite_schema WHERE type = 'view'")?
+        .query_map([], |row| row.get(0))?
+        .collect()
 }
 
 /// The connection for writing. The file changes only after its version is known to be ours.

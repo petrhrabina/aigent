@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use app_state::{AppState, Loadable, Panel, Slot, View};
+use app_state::{AppState, Panel, Slot, View};
 use domain::{Feature, Page, PageScope, Profile, ProjectId, WorkspaceId};
 use explorer::Explorer;
 use git_view::ChangesPanel;
@@ -38,6 +38,7 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, TestSupportExt, Window, assets, div, px,
     relative,
 };
+use loadable::Loadable;
 use search_view::SearchPanel;
 
 use items::{action, active, placeholder, project_item, run_item, worktree_item};
@@ -281,12 +282,12 @@ impl SidebarPanel {
         let header = if state.is_sidebar_collapsed {
             SidebarHeader::new().child(icon)
         } else {
-            let (name, label) = match (&state.workspace, &state.workspaces) {
+            let (name, label) = match (&state.workspace, state.workspaces(cx)) {
                 (Some(workspace), _) => {
                     (workspace.name.clone(), workspace.label.clone())
                 }
                 (None, Loadable::Failed(error)) => {
-                    ("Failed".into(), error.message.clone())
+                    ("Failed".into(), error.to_string())
                 }
                 (None, Loadable::Loading) => ("Loading…".into(), String::new()),
                 (None, Loadable::Ready(_)) => ("No workspace".into(), String::new()),

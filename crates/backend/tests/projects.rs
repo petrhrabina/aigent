@@ -29,6 +29,7 @@ use process::Environment;
 use project_rules::{add, create};
 use stand_in::StandIn;
 use store::Store;
+use workspace::Store as _;
 
 /// Far more than it takes on a busy computer.
 const LIMIT: Duration = Duration::from_secs(30);
@@ -108,10 +109,10 @@ impl World {
 
     fn over(&self, backend: LocalBackend) -> Test {
         let main = self.root.join("app");
-        let mut known = backend.workspaces().unwrap().items.into_iter();
+        let mut known = backend.workspaces().list().unwrap().into_iter();
         let workspace = known.find(|it| it.cwd == main);
         let workspace =
-            workspace.unwrap_or_else(|| backend.add_workspace(&main).unwrap());
+            workspace.unwrap_or_else(|| backend.workspaces().add(&main).unwrap());
         let (sender, events) = mpsc::channel();
         let heard = backend.events();
         thread::spawn(move || {
@@ -196,7 +197,7 @@ fn a_worktree_has_one_main_thread_which_survives_it() {
 fn a_new_thread_moves_only_inside_its_workspace() {
     let world = World::new();
     let test = world.open();
-    let other = test.backend.add_workspace(&world.root.join("other"));
+    let other = test.backend.workspaces().add(&world.root.join("other"));
     project_rules::a_new_thread_moves_only_inside_its_workspace(
         &test.backend,
         &test.workspace,
@@ -332,7 +333,7 @@ fn a_worktree_that_is_a_workspace_too_is_not_removed() {
     let test = world.open();
     let project = test.project("Invoices");
     let worktree = add(&test.backend, &project, "invoices").unwrap();
-    test.backend.add_workspace(&worktree.cwd).unwrap();
+    test.backend.workspaces().add(&worktree.cwd).unwrap();
     let error = test.backend.worktree_loss(&worktree.id).unwrap_err();
     assert_eq!(error.kind, ErrorKind::Refused);
     let agreed = WorktreeLoss {
@@ -399,8 +400,8 @@ fn a_workspace_that_comes_back_has_its_projects() {
     let test = world.open();
     let project = test.project("Invoices");
     add(&test.backend, &project, "invoices").unwrap();
-    test.backend.remove_workspace(&test.workspace).unwrap();
-    let again = test.backend.add_workspace(&test.main).unwrap().id;
+    test.backend.workspaces().remove(&test.workspace).unwrap();
+    let again = test.backend.workspaces().add(&test.main).unwrap().id;
     let projects = test.backend.projects(&again).unwrap().items;
     assert_eq!(
         (projects[0].id.clone(), projects.len()),
@@ -417,7 +418,7 @@ fn a_folder_without_git_has_projects_and_no_worktrees() {
     let test = world.open();
     let plain = world.root.join("plain");
     fs::create_dir(&plain).unwrap();
-    let workspace = test.backend.add_workspace(&plain).unwrap().id;
+    let workspace = test.backend.workspaces().add(&plain).unwrap().id;
     let project = create(&test.backend, &workspace, "Notes").unwrap().id;
     assert_eq!(test.backend.worktrees(&workspace).unwrap().items, []);
     let error = add(&test.backend, &project, "notes").unwrap_err();
@@ -488,7 +489,11 @@ fn a_run_works_in_the_worktree_of_its_project() {
 
     let told = refused(start(&other, Some(&worktree)));
     assert_eq!(told, "The worktree belongs to another project");
-    let elsewhere = backend.add_workspace(&world.root.join("other")).unwrap().id;
+    let elsewhere = backend
+        .workspaces()
+        .add(&world.root.join("other"))
+        .unwrap()
+        .id;
     let foreign = create(&backend, &elsewhere, "Elsewhere").unwrap().id;
     let told = refused(start(&foreign, None));
     assert_eq!(told, "The project belongs to another workspace");

@@ -17,7 +17,6 @@ use crate::{AppState, MessageReturned, NoticeLevel, update};
 /// The data that are loaded on their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Slot {
-    Workspaces,
     Profiles,
     Projects,
     Worktrees,
@@ -39,10 +38,8 @@ pub enum Slot {
 
 impl Slot {
     /// What the backend has to offer for the data to be loaded.
-    fn feature(self) -> Option<Feature> {
-        Some(match self {
-            // Every backend has them.
-            Self::Workspaces => return None,
+    fn feature(self) -> Feature {
+        match self {
             Self::Profiles => Feature::Profiles,
             Self::Projects | Self::Worktrees => Feature::Projects,
             Self::Threads | Self::ThreadsElsewhere | Self::Thread => {
@@ -55,7 +52,7 @@ impl Slot {
             | Self::Run => Feature::Workflows,
             Self::Page | Self::Context => Feature::Pages,
             Self::File => Feature::Files,
-        })
+        }
     }
 }
 
@@ -97,7 +94,6 @@ impl AppState {
     /// loaded when it is shown.
     pub(crate) fn on_event(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
         match event {
-            BackendEvent::WorkspacesChanged => self.reload(Slot::Workspaces, cx),
             BackendEvent::WorktreesChanged { cwd } => {
                 let workspace = self.data.workspace.as_ref();
                 let mut worktrees = self.data.worktrees.items().iter();
@@ -172,22 +168,9 @@ impl AppState {
     }
 
     /// Loads the data again by what is selected now.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm for each kind of data, and all it does is to name its call"
-    )]
     pub fn reload(&mut self, slot: Slot, cx: &mut Context<Self>) {
         let workspace = self.data.workspace.as_ref().map(|it| it.id.clone());
         match slot {
-            Slot::Workspaces => self.load_list(
-                slot,
-                "workspaces",
-                String::new(),
-                |backend| backend.workspaces(),
-                |data| &mut data.workspaces,
-                Self::keep_workspace_selected,
-                cx,
-            ),
             Slot::Profiles => self.load_list(
                 slot,
                 "profiles",
@@ -320,7 +303,7 @@ impl AppState {
         done: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        if slot.feature().is_some_and(|it| !self.offers(it)) {
+        if !self.offers(slot.feature()) {
             done(self, Err(BackendError::not_offered(operation)), cx);
             self.changed(cx);
             return;

@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use explorer::LocalFiles;
 use process::Environment;
+use workspace::Store as _;
 
 #[path = "../../backend/tests/support/conversations.rs"]
 mod conversations;
@@ -689,7 +690,7 @@ fn real_backend(name: &str, folder: &Path, kind: &Folder) -> LocalBackend {
         fs::write(path, text).expect("the temporary folder can be written");
     }
     git2::Repository::init(&cwd).expect("a repository can be made");
-    backend.add_workspace(&cwd).expect("the folder is new");
+    backend.workspaces().add(&cwd).expect("the folder is new");
     match kind {
         Folder::Gone => {
             fs::remove_dir_all(&cwd).expect("the folder was made above");
@@ -764,8 +765,8 @@ fn with_pages(backend: LocalBackend, store: &Store, folder: &Path) -> LocalBacke
     let backend = backend.with_pages(folders).expect("a thread can start");
     let workspace = backend
         .workspaces()
+        .list()
         .expect("it was added")
-        .items
         .remove(0)
         .id;
     let project = |name: &str, description: &str| {
@@ -901,9 +902,9 @@ fn with_claude(backend: LocalBackend, folder: &Path, kind: &Folder) -> LocalBack
         return backend.with_claude(settings).expect("it has a profile");
     }
     let backend = backend.with_claude(settings).expect("it has a profile");
-    let workspaces = backend.workspaces().expect("it was added");
+    let workspaces = backend.workspaces().list().expect("it was added");
     let new = NewThread {
-        workspace: workspaces.items[0].id.clone(),
+        workspace: workspaces[0].id.clone(),
         profile: ProfileId::new("main"),
     };
     let thread = backend
@@ -1068,7 +1069,7 @@ fn main() {
         if workspace > 0 {
             cx.update(|cx| {
                 state.update(cx, |state, cx| {
-                    let workspace = state.workspaces.items()[workspace].clone();
+                    let workspace = state.workspaces(cx).items()[workspace].clone();
                     state.select_workspace(workspace, cx);
                 });
             });
@@ -1156,6 +1157,7 @@ fn main() {
         let searcher = LocalSearcher::new(backend.roots().clone());
         let files = LocalFiles::new(backend.roots().clone());
         let parts = Parts {
+            workspaces: Arc::new(backend.workspaces().clone()),
             backend,
             shells,
             repositories: Some(Arc::new(git)),

@@ -19,7 +19,6 @@ use std::time::{Duration, Instant};
 
 use app_state::{AppState, Layout, Parts};
 use backend::LocalBackend;
-use domain::Backend;
 use explorer::LocalFiles;
 use git::LocalRepositories;
 use gpui_kit::component::RopeExt as _;
@@ -33,6 +32,7 @@ use gpui_kit::{
 use search::LocalSearcher;
 use store::Store;
 use workbench::Workbench;
+use workspace::Store as _;
 
 const MB: usize = 1024 * 1024;
 
@@ -165,7 +165,7 @@ fn open(folder: &Path) -> Bench {
     let store = Store::open(&folder.join("aigent.db")).expect("a new database");
     let backend = LocalBackend::new(store);
     let cwd = folder.join("files");
-    backend.add_workspace(&cwd).expect("the folder is new");
+    backend.workspaces().add(&cwd).expect("the folder is new");
     let capture = diagnostics::capture("large-speed");
     let opened = Rc::new(RefCell::new(None));
     cx.update(|cx| {
@@ -187,6 +187,7 @@ fn open(folder: &Path) -> Bench {
             let searcher = LocalSearcher::new(backend.roots().clone());
             let files = LocalFiles::new(backend.roots().clone());
             let parts = Parts {
+                workspaces: Arc::new(backend.workspaces().clone()),
                 repositories: Some(Arc::new(git)),
                 searcher: Some(Arc::new(searcher)),
                 files: Some(Arc::new(files)),

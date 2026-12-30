@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use store::{Owner, RunRow, Store};
 use tempfile::TempDir;
 use workflow::{ClaudeSource, Engine, Setup, Start};
+use workspace::LocalStore;
 
 /// Far more than it takes on a busy computer.
 const LIMIT: Duration = Duration::from_secs(60);
@@ -63,8 +64,8 @@ impl World {
             fs::write(path, schema.to_string()).unwrap();
         }
         let store = Store::open(&folder.path().join("aigent.db")).unwrap();
-        let row = store
-            .add_workspace("app", &folder.path().join("app"))
+        let row = LocalStore::new(store.database().clone())
+            .add_as("app", &folder.path().join("app"))
             .unwrap();
         Self {
             owner: Owner {

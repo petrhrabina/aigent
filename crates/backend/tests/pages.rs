@@ -23,6 +23,7 @@ use domain::{
 use serde_json::{Value, json};
 use stand_in::StandIn;
 use store::{Owner, Record, Store};
+use workspace::Store as _;
 
 /// Far more than it takes on a busy computer.
 const LIMIT: Duration = Duration::from_secs(30);
@@ -114,9 +115,9 @@ impl World {
         let store = Store::open(&path).unwrap();
         let backend = LocalBackend::new(store.clone());
         let backend = with(backend).with_pages(Self::folders()).unwrap();
-        let known = backend.workspaces().unwrap().items.pop();
+        let known = backend.workspaces().list().unwrap().pop();
         let workspace = known.unwrap_or_else(|| {
-            backend.add_workspace(&self.root.join("app")).unwrap()
+            backend.workspaces().add(&self.root.join("app")).unwrap()
         });
         let (sender, events) = mpsc::channel();
         let heard = backend.events();

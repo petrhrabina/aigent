@@ -222,7 +222,7 @@ impl Palette {
             Mode::Files => palette.files(state, rest, cx),
             Mode::Commands => palette.commands(state, &words, cx),
             Mode::Threads => palette.threads(state, &words, cx),
-            Mode::Places => palette.places(state, &words),
+            Mode::Places => palette.places(state, &words, cx),
             Mode::Tasks => palette.tasks(state, &words, cx),
             Mode::Text => palette.text(state, rest.trim(), cx),
             Mode::Line => palette.line(state, rest.trim(), cx),
@@ -411,7 +411,7 @@ impl Palette {
         }
     }
 
-    fn places(&mut self, state: &AppState, words: &Words) {
+    fn places(&mut self, state: &AppState, words: &Words, cx: &App) {
         let projects = state.projects.items().iter().filter(|it| !it.archived);
         let projects = projects.filter(|it| words.are_in(&it.name)).map(|project| {
             let id = project.id.clone();
@@ -424,7 +424,7 @@ impl Palette {
         self.group("Projects", projects.collect::<Vec<_>>());
 
         let selected = state.workspace.as_ref().map(|it| &it.id);
-        let workspaces = state.workspaces.items().iter();
+        let workspaces = state.workspaces(cx).items().iter();
         let workspaces = workspaces
             .filter(|it| Some(&it.id) != selected)
             .filter_map(|workspace| {

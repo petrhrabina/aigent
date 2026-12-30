@@ -47,6 +47,7 @@ rpc          = { workspace = true }
 settings     = { workspace = true }
 store        = { workspace = true }
 workflow     = { workspace = true }
+workspace    = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

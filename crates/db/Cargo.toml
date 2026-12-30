@@ -24,5 +24,8 @@ fs       = { workspace = true }
 loadable = { workspace = true }
 tempfile = { workspace = true }
 
+paths   = { workspace = true, features = ["test-support"] }
+process = { workspace = true }
+
 [lints]
 workspace = true

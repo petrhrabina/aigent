@@ -11,6 +11,7 @@ use domain::{Cell, PageBlock, Rows};
 use pages::{Reads, Template, markdown};
 use serde_json::json;
 use support::{World, problems};
+use workspace::LocalStore;
 
 /// The example of the plan.
 const PRICES: &str = r#"---
@@ -500,7 +501,9 @@ fn the_example_of_the_document_works() {
     fs::create_dir(&schemas).unwrap();
     fs::write(schemas.join("price_list.json"), block("json")).unwrap();
     assert_eq!(store.load_schemas(&schemas).unwrap().problems, []);
-    let shop = store.add_workspace("Shop", "/code/shop".as_ref()).unwrap();
+    let shop = LocalStore::new(store.database().clone())
+        .add_as("Shop", "/code/shop".as_ref())
+        .unwrap();
     let owner = store::Owner {
         workspace: shop.id,
         project: None,

@@ -5,21 +5,14 @@
     reason = "a test fails by a panic, in its helpers too"
 )]
 
-use std::{
-    collections::HashSet,
-    env,
-    path::{Path, PathBuf},
-    thread,
-    time::{Duration, SystemTime},
-};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use domain::{ErrorKind, ProjectId, ThreadId, WorkspaceId};
-use loadable::causes;
-use paths::Directory;
-use process::Environment;
 use serde_json::json;
-use store::{Store, ThreadMeta, WorkspaceRow, WorktreeRow};
+use store::{Store, ThreadMeta, WorktreeRow};
 use tempfile::TempDir;
+use workspace::{LocalStore, Store as _};
 
 /// A folder of the test and the path of its database.
 fn place() -> (TempDir, PathBuf) {
@@ -28,205 +21,17 @@ fn place() -> (TempDir, PathBuf) {
     (folder, path)
 }
 
-fn names(store: &Store) -> Vec<String> {
-    let rows = store.workspaces().unwrap();
-    rows.into_iter().map(|row| row.name).collect()
+fn workspaces(store: &Store) -> LocalStore {
+    LocalStore::new(store.database().clone())
 }
 
 /// Workspaces of these names, each in the folder `/code/<name>`.
 fn add(store: &Store, names: &[&str]) -> Vec<WorkspaceId> {
     let add = |name: &&str| {
         let cwd = Path::new("/code").join(name);
-        store.add_workspace(name, &cwd).unwrap().id
+        workspaces(store).add_as(name, &cwd).unwrap().id
     };
     names.iter().map(add).collect()
-}
-
-#[test]
-fn a_fresh_database_is_empty() {
-    let (_folder, path) = place();
-    let store = Store::open(&path).unwrap();
-    assert_eq!(store.workspaces().unwrap(), []);
-    assert_eq!(store.database().state("window").unwrap(), None);
-}
-
-#[test]
-fn the_database_of_the_application_opens_in_its_home_folder() {
-    let (folder, _path) = place();
-    let home = folder.path().join("home");
-    Directory::set_home(&home).unwrap();
-    Store::open(&Directory::database_path().unwrap()).unwrap();
-    assert!(home.join("aigent.db").is_file());
-}
-
-#[test]
-fn everything_is_there_after_reopening() {
-    let (_folder, path) = place();
-    let window = json!({ "width": 1280, "tabs": ["ceník.md", null] });
-    let store = Store::open(&path).unwrap();
-    let row = store
-        .add_workspace("Aigent", Path::new("/code/aigent"))
-        .unwrap();
-    store.database().set_state("window", &window).unwrap();
-    drop(store);
-
-    let store = Store::open(&path).unwrap();
-    let expected = WorkspaceRow {
-        id: row.id,
-        name: "Aigent".into(),
-        cwd: "/code/aigent".into(),
-    };
-    assert_eq!(store.workspaces().unwrap(), [expected]);
-    assert_eq!(store.database().state("window").unwrap(), Some(window));
-}
-
-#[test]
-fn workspaces_keep_their_order() {
-    let (_folder, path) = place();
-    let store = Store::open(&path).unwrap();
-    let ids = add(&store, &["a", "b", "c", "d"]);
-
-    store.move_workspace(&ids[0], 2).unwrap();
-    assert_eq!(names(&store), ["b", "c", "a", "d"]);
-    store.move_workspace(&ids[3], 0).unwrap();
-    assert_eq!(names(&store), ["d", "b", "c", "a"]);
-    store.move_workspace(&ids[1], 1).unwrap();
-    assert_eq!(names(&store), ["d", "b", "c", "a"]);
-
-    store.remove_workspace(&ids[1]).unwrap();
-    add(&store, &["e"]);
-    assert_eq!(names(&store), ["d", "c", "a", "e"]);
-}
-
-#[test]
-fn a_renamed_workspace_stays_in_its_place() {
-    let (_folder, path) = place();
-    let store = Store::open(&path).unwrap();
-    let ids = add(&store, &["a", "b"]);
-    store.rename_workspace(&ids[0], "b").unwrap();
-    assert_eq!(names(&store), ["b", "b"]);
-    assert_eq!(store.workspaces().unwrap()[0].cwd, Path::new("/code/a"));
-}
-
-#[test]
-fn one_folder_is_one_workspace() {
-    let (_folder, path) = place();
-    let store = Store::open(&path).unwrap();
-    let ids = add(&store, &["a"]);
-    for same in ["/code/a", "/code/a/", "/code/./a"] {
-        let error = store.add_workspace("again", Path::new(same)).unwrap_err();
-        assert_eq!(error.kind, ErrorKind::Refused);
-        assert!(error.message.contains(same), "{error}");
-    }
-    assert_eq!(names(&store), ["a"]);
-
-    store.remove_workspace(&ids[0]).unwrap();
-    assert_ne!(add(&store, &["a"]), ids);
-}
-
-#[test]
-fn a_folder_without_a_full_path_is_refused() {
-    let (_folder, path) = place();
-    let store = Store::open(&path).unwrap();
-    let error = store.add_workspace("a", Path::new("code/a")).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Refused);
-    assert_eq!(names(&store), [""; 0]);
-}
-
-#[test]
-fn an_unknown_workspace_is_told() {
-    let (_folder, path) = place();
-    let store = Store::open(&path).unwrap();
-    add(&store, &["a"]);
-    let nobody = WorkspaceId::new("nobody");
-    for result in [
-        store.rename_workspace(&nobody, "b"),
-        store.move_workspace(&nobody, 0),
-        store.remove_workspace(&nobody),
-    ] {
-        let error = result.unwrap_err();
-        assert_eq!(error.kind, ErrorKind::NotFound);
-        assert!(error.message.contains("nobody"), "{error}");
-    }
-    assert_eq!(names(&store), ["a"]);
-}
-
-#[test]
-fn a_move_behind_the_end_is_refused() {
-    let (_folder, path) = place();
-    let store = Store::open(&path).unwrap();
-    let ids = add(&store, &["a", "b"]);
-    let error = store.move_workspace(&ids[0], 2).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Refused);
-    assert_eq!(names(&store), ["a", "b"]);
-}
-
-#[test]
-fn writes_from_several_threads_all_arrive() {
-    let (_folder, path) = place();
-    let store = Store::open(&path).unwrap();
-    thread::scope(|scope| {
-        for thread in 0..8 {
-            let store = store.clone();
-            scope.spawn(move || {
-                for number in 0..10 {
-                    let name = format!("{thread}-{number}");
-                    add(&store, &[&name]);
-                    assert!(names(&store).contains(&name));
-                }
-            });
-        }
-    });
-    let names = names(&store);
-    assert_eq!(names.len(), 80);
-    assert_eq!(names.iter().collect::<HashSet<_>>().len(), 80);
-}
-
-#[test]
-fn a_file_that_is_no_database_is_told_and_stays() {
-    let (_folder, path) = place();
-    let content = "not a database ".repeat(1000);
-    fs::write(&path, &content).unwrap();
-    let error = Store::open(&path).err().unwrap();
-    assert!(error.to_string().contains(&path.display().to_string()));
-    assert!(causes(&error)[0].contains("not a database"), "{error:?}");
-    assert_eq!(fs::read_to_string(&path).unwrap(), content);
-}
-
-#[test]
-fn a_folder_that_is_not_there_is_told() {
-    let (folder, _path) = place();
-    let path = folder.path().join("nowhere/aigent.db");
-    let error = Store::open(&path).err().unwrap();
-    assert_ne!(causes(&error), [] as [std::string::String; 0]);
-}
-
-/// The variable with the path of the database for [`child_that_ends_at_once`].
-const CHILD: &str = "AIGENT_TEST_STORE_CHILD";
-
-#[test]
-#[ignore = "run in a child process"]
-fn child_that_ends_at_once() {
-    let Some(path) = env::var_os(CHILD) else {
-        return;
-    };
-    let store = Store::open(Path::new(&path)).unwrap();
-    add(&store, &["a"]);
-    // Nothing is dropped, the thread that writes is still there.
-    std::process::exit(7);
-}
-
-#[test]
-fn a_confirmed_write_survives_the_end_of_the_process() {
-    let (_folder, path) = place();
-    let output = Environment::inherited()
-        .command(env::current_exe().unwrap())
-        .args(["--exact", "child_that_ends_at_once", "--ignored"])
-        .env(CHILD, &path)
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(7), "{output:?}");
-    assert_eq!(names(&Store::open(&path).unwrap()), ["a"]);
 }
 
 fn meta(thread: &str, workspace: &WorkspaceId, cwd: &str) -> ThreadMeta {
@@ -265,7 +70,7 @@ fn what_is_known_of_a_thread_outlives_a_restart_and_its_workspace() {
     assert_eq!(known(), [first.clone(), second.clone()]);
 
     // Nothing that was written is lost with the workspace.
-    store.remove_workspace(&ids[0]).unwrap();
+    workspaces(&store).remove(&ids[0]).unwrap();
     first.workspace = None;
     assert_eq!(known(), [first.clone(), second.clone()]);
     // A workspace that went away meanwhile is no error.
@@ -318,7 +123,7 @@ fn projects_have_one_name_each_and_outlive_their_workspace() {
         .unwrap();
     store.set_project_archived(&second.id, true).unwrap();
 
-    store.remove_workspace(&ids[0]).unwrap();
+    workspaces(&store).remove(&ids[0]).unwrap();
     drop(store);
     let store = Store::open(&path).unwrap();
     let rows = store.projects(main).unwrap();

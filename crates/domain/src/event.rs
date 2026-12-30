@@ -11,8 +11,6 @@ use crate::{
 /// not read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BackendEvent {
-    /// The list of workspaces: one came, went, moved or has another name.
-    WorkspacesChanged,
     /// [`crate::Backend::worktrees`] of the repository that `cwd` is in has another answer: one was made,
     /// removed, locked or has another branch, here or by another program.
     WorktreesChanged { cwd: PathBuf },

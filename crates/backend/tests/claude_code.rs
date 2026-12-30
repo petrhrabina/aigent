@@ -24,6 +24,7 @@ use domain::{
 use fake_api::{FakeApi, Reply, text};
 use serde_json::json;
 use store::Store;
+use workspace::Store as _;
 
 const LIMIT: Duration = Duration::from_secs(60);
 
@@ -83,9 +84,9 @@ fn open(root: &Path, api: &FakeApi) -> Test {
             ..ClaudeSettings::default()
         })
         .unwrap();
-    let known = backend.workspaces().unwrap().items.pop();
-    let workspace =
-        known.unwrap_or_else(|| backend.add_workspace(&root.join("app")).unwrap());
+    let known = backend.workspaces().list().unwrap().pop();
+    let workspace = known
+        .unwrap_or_else(|| backend.workspaces().add(&root.join("app")).unwrap());
     Test {
         backend,
         workspace: workspace.id,

@@ -24,6 +24,7 @@ use search::{LocalSearcher, State};
 use store::Store;
 use taskfile::LocalTasks;
 use terminal::{LocalShells, Programs};
+use workspace::Store as _;
 
 use super::*;
 
@@ -100,7 +101,7 @@ fn open_real(
 ) -> Test<LocalBackend> {
     let backend = LocalBackend::new(open_store());
     for cwd in folders {
-        backend.add_workspace(cwd).unwrap();
+        backend.workspaces().add(cwd).unwrap();
     }
     open_again(capture_all_threads(name), backend, cx)
 }
@@ -128,6 +129,7 @@ fn parts_of(
     let searcher = LocalSearcher::new(backend.roots().clone());
     let files = LocalFiles::new(backend.roots().clone());
     Parts {
+        workspaces: Arc::new(backend.workspaces().clone()),
         backend: backend.clone(),
         shells,
         repositories: Some(Arc::new(git)),
@@ -173,6 +175,19 @@ impl Test<LocalBackend> {
     }
 
     /// The same for what is in sight.
+    pub async fn wait_for_workspaces(
+        &self,
+        cx: &mut TestAppContext,
+        names: &[&str],
+    ) {
+        let state = self.state.clone();
+        cx.wait_for(self.window, LIMIT, move |_, cx| {
+            let list = state.read(cx).workspaces(cx).items().iter();
+            list.map(|it| it.name.as_str()).eq(names.iter().copied())
+        })
+        .await;
+    }
+
     pub async fn wait_for(
         &self,
         cx: &mut TestAppContext,
@@ -629,7 +644,7 @@ fn unsaved_files_outlive_the_folder_of_their_workspace(cx: &mut TestAppContext) 
     let moved = cwd.with_file_name("moved");
     fs::rename(&cwd, &moved).unwrap();
     let look = |cx: &mut TestAppContext| {
-        test.act(cx, |state, cx| state.retry(app_state::Slot::Workspaces, cx));
+        test.act(cx, AppState::retry_workspaces);
     };
     look(cx);
     assert!(test.read(cx, |state| state.workspace.clone().unwrap().missing));
@@ -645,10 +660,8 @@ fn unsaved_files_outlive_the_folder_of_their_workspace(cx: &mut TestAppContext) 
 
 /// The names of the workspaces in the order of the list.
 fn names(test: &Test<LocalBackend>, cx: &TestAppContext) -> String {
-    test.read(cx, |state| {
-        let names = state.workspaces.items().iter().map(|it| it.name.clone());
-        names.collect::<Vec<_>>().join(" ")
-    })
+    let names = test.workspaces(cx).into_iter().map(|it| it.name);
+    names.collect::<Vec<_>>().join(" ")
 }
 
 fn shown_name(test: &Test<LocalBackend>, cx: &TestAppContext) -> String {
@@ -675,27 +688,20 @@ async fn workspaces_and_the_last_one_are_there_after_a_restart(
         .await;
     }
     // The change of the list is told by an event.
-    test.wait_for(cx, |_, state| state.workspaces.items().len() == 3)
-        .await;
+    test.wait_for_workspaces(cx, &["a", "b", "c"]).await;
     assert_eq!(test.count("add-first-workspace", cx), 0);
-    let id = |index: usize, cx: &TestAppContext| {
-        test.read(cx, |state| state.workspaces.items()[index].id.clone())
-    };
+    let id =
+        |index: usize, cx: &TestAppContext| test.workspaces(cx)[index].id.clone();
     let (a, b, c) = (id(0, cx), id(1, cx), id(2, cx));
     test.act(cx, |state, cx| {
         state.rename_workspace(a, "Shop".into(), cx).detach();
         state.move_workspace(c, true, cx);
     });
-    test.wait_for(cx, |_, state| {
-        let names = state.workspaces.items().iter().map(|it| it.name.as_str());
-        names.collect::<Vec<_>>() == ["Shop", "c", "b"]
-    })
-    .await;
+    test.wait_for_workspaces(cx, &["Shop", "c", "b"]).await;
     test.act(cx, |state, cx| state.remove_workspace(b, cx));
-    test.wait_for(cx, |_, state| state.workspaces.items().len() == 2)
-        .await;
+    test.wait_for_workspaces(cx, &["Shop", "c"]).await;
     assert!(folders[1].join("z").is_file(), "its folder stays");
-    let c = test.read(cx, |state| state.workspaces.items()[1].clone());
+    let c = test.workspaces(cx)[1].clone();
     test.act(cx, |state, cx| state.select_workspace(c, cx));
     test.act(cx, |state, cx| state.open_panel(Panel::FileExplorer, cx));
     // The end of the application.
@@ -808,8 +814,8 @@ fn a_workspace_whose_folder_is_gone_says_so_and_comes_back(cx: &mut TestAppConte
     let disk = Disk::new();
     let [cwd, other] = ["app", "other"].map(|name| disk.folder(name, &["a.txt"]));
     let store = LocalBackend::new(open_store());
-    store.add_workspace(&cwd).unwrap();
-    store.add_workspace(&other).unwrap();
+    store.workspaces().add(&cwd).unwrap();
+    store.workspaces().add(&other).unwrap();
     drop(store);
     let moved = cwd.with_file_name("moved");
     fs::rename(&cwd, &moved).unwrap();
@@ -984,9 +990,10 @@ async fn the_files_of_settings_and_keys_are_followed_on_the_disk(
     let (written, keys) = (files.settings.clone(), files.keys.clone());
     fs::write(&written, "[editor]\ntab-width = 8\n").unwrap();
     let backend = LocalBackend::new(open_store());
-    backend.add_workspace(&cwd).unwrap();
+    backend.workspaces().add(&cwd).unwrap();
     let backend = Arc::new(backend);
     let parts = Parts {
+        workspaces: Arc::new(backend.workspaces().clone()),
         settings: Some(Arc::new(SettingsFiles::new(files))),
         ..parts_of(&backend, None, None)
     };

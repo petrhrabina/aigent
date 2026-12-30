@@ -8,6 +8,7 @@ use domain::{Cell, NewProject, PageBlock, Rows, WorkspaceId};
 use gpui_kit::ElementId;
 use serde_json::json;
 use store::{Owner, Record, Store};
+use workspace::Store as _;
 
 use super::real::{Disk, open_again, open_store};
 use super::*;
@@ -129,7 +130,7 @@ impl World for LocalBackend {
         let store = open_store();
         let backend = LocalBackend::new(store.clone());
         let backend = backend.with_pages(folders.clone()).unwrap();
-        backend.add_workspace(&cwd).unwrap();
+        backend.workspaces().add(&cwd).unwrap();
         let test = open_again(capture_all_threads(name), backend, cx);
         let workspace = workspace_of(&test, cx);
         Start {
@@ -395,7 +396,7 @@ async fn a_project_has_pages_of_its_own_and_its_page_lists_them(
     let store = open_store();
     let backend = LocalBackend::new(store.clone());
     let backend = backend.with_pages(folders).unwrap();
-    let workspace = backend.add_workspace(&cwd).unwrap().id;
+    let workspace = backend.workspaces().add(&cwd).unwrap().id;
     let new = NewProject {
         workspace: workspace.clone(),
         name: "Shop".into(),

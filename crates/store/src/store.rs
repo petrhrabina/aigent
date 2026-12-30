@@ -16,7 +16,6 @@ mod schemas;
 mod threads;
 mod views;
 mod workflows;
-mod workspaces;
 
 pub use database::Store;
 pub use projects::{ProjectRow, WorktreeRow};
@@ -25,4 +24,3 @@ pub use records::{Owner, Record, Which};
 pub use schema::Kind;
 pub use threads::ThreadMeta;
 pub use workflows::{RunRow, StepRow, WorkflowRow};
-pub use workspaces::WorkspaceRow;

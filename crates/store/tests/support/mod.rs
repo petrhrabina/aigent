@@ -6,6 +6,7 @@ use domain::{Cell, Listing, Rows, WorkspaceId};
 use serde_json::{Value, json};
 use store::{Kind, Owner, Record, Store};
 use tempfile::TempDir;
+use workspace::LocalStore;
 
 pub struct World {
     folder: TempDir,
@@ -49,9 +50,13 @@ impl World {
         self.store.load_schemas(&self.schemas()).unwrap()
     }
 
+    pub fn workspaces(&self) -> LocalStore {
+        LocalStore::new(self.store.database().clone())
+    }
+
     pub fn workspace(&self, name: &str) -> Owner {
         let cwd = Path::new("/code").join(name);
-        let row = self.store.add_workspace(name, &cwd).unwrap();
+        let row = self.workspaces().add_as(name, &cwd).unwrap();
         owner(row.id)
     }
 

@@ -13,6 +13,7 @@ use diagnostics::capture_all_threads;
 use domain::{NewProject, RunId, State};
 use gpui_kit::{ElementId, SharedString, size};
 use serde_json::{Value, json};
+use workspace::Store as _;
 
 use super::pages::{folders, table_of};
 use super::real::{open_again, open_store};
@@ -263,7 +264,7 @@ fn open_local(
         .unwrap()
         .with_workflows()
         .unwrap();
-    backend.add_workspace(&world.cwd).unwrap();
+    backend.workspaces().add(&world.cwd).unwrap();
     let test = open_again(capture_all_threads(name), backend, cx);
     add_project(&test, cx);
     test
@@ -431,7 +432,7 @@ fn an_unsaved_workflow_is_asked_about(cx: &mut TestAppContext) {
     test.act(cx, |state, cx| assert!(!state.close_window(cx)));
     test.click("cancel-close", cx);
     test.act(cx, |state, cx| {
-        let next = state.workspaces.items()[3].clone();
+        let next = state.workspaces(cx).items()[3].clone();
         state.select_workspace(next, cx);
     });
     test.click("discard-files", cx);
@@ -515,7 +516,7 @@ fn a_run_that_goes_on_is_asked_about_before_the_end(cx: &mut TestAppContext) {
     assert!(test.read(cx, |state| state.running_run().is_some()));
     // Another workspace does not end it.
     test.act(cx, |state, cx| {
-        let next = state.workspaces.items()[4].clone();
+        let next = state.workspaces(cx).items()[4].clone();
         state.select_workspace(next, cx);
     });
     assert!(test.read(cx, |state| state.question.is_none()));

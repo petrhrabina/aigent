@@ -31,12 +31,14 @@ search      = { workspace = true }
 settings    = { workspace = true }
 taskfile    = { workspace = true }
 terminal    = { workspace = true }
+workspace   = { workspace = true }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
 
 fs           = { workspace = true }
 mock_backend = { workspace = true }
+workspace    = { workspace = true }
 
 [lints]
 workspace = true

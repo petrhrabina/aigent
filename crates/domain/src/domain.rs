@@ -50,9 +50,11 @@ pub use workflow::{
     Tokens, Tool, ToolCall, Trial, Workflow, WorkflowProblem,
 };
 pub use workspace::{
-    ContextPage, LostFile, Page, PageScope, Profile, Project, Workspace, Worktree,
-    WorktreeLoss, checked_name, folder_name,
+    ContextPage, LostFile, Page, PageScope, Profile, Project, Worktree,
+    WorktreeLoss, checked_name,
 };
+
+pub use ::workspace::{Workspace, WorkspaceId};
 
 /// An id is a text in a type of its own, so that the id of a project cannot be mistaken for that of
 /// a thread. TS: `type ProjectId = string & { __brand: "ProjectId" }`.
@@ -80,12 +82,5 @@ macro_rules! ids {
 }
 
 ids!(
-    WorkspaceId,
-    ProfileId,
-    ProjectId,
-    WorktreeId,
-    ThreadId,
-    ItemId,
-    WorkflowId,
-    RunId
+    ProfileId, ProjectId, WorktreeId, ThreadId, ItemId, WorkflowId, RunId
 );

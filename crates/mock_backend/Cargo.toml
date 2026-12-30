@@ -31,6 +31,10 @@ settings  = { workspace = true }
 taskfile  = { workspace = true }
 terminal  = { workspace = true, features = ["test-support"] }
 workflow  = { workspace = true }
+workspace = { workspace = true }
+
+[dev-dependencies]
+workspace = { workspace = true }
 
 [lints]
 workspace = true

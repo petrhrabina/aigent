@@ -46,6 +46,7 @@ use gpui_kit::{
 use settings::Preferences;
 use taskfile::{Taskfile, Tasks};
 use terminal::{Shells, Terminals};
+use workspace::Workspaces;
 
 pub use code_data::{CodeProblem, CodeProblems, FileProblems, Places, SymbolsOf};
 pub use conversation::TranscriptChanged;
@@ -79,6 +80,7 @@ pub enum NoticeLevel {
 /// What the window works over. A part that is `None` is not offered.
 pub struct Parts {
     pub backend: Arc<dyn Backend>,
+    pub workspaces: Arc<dyn workspace::Store>,
     pub shells: Option<Arc<dyn Shells>>,
     pub repositories: Option<Arc<dyn Repositories>>,
     pub searcher: Option<Arc<dyn Searcher>>,
@@ -91,6 +93,7 @@ pub struct Parts {
 pub struct AppState {
     data: Data,
     backend: Arc<dyn Backend>,
+    workspaces: Entity<Workspaces>,
     terminals: Option<Entity<Terminals>>,
     changes: Option<Entity<Changes>>,
     search: Option<Search>,
@@ -163,6 +166,7 @@ impl AppState {
     ) -> Self {
         let Parts {
             backend,
+            workspaces,
             shells,
             repositories,
             searcher,
@@ -192,6 +196,8 @@ impl AppState {
         })
         .detach();
 
+        let workspaces = cx.new(|cx| Workspaces::new(workspaces, cx));
+        Self::follow_workspaces(&workspaces, cx);
         let terminals = shells.map(|shells| {
             let layouts = layout.terminals.clone();
             cx.new(|_| Terminals::new(shells, layouts))
@@ -222,6 +228,7 @@ impl AppState {
         let mut state = Self {
             data: Data::restored(&layout),
             backend,
+            workspaces,
             terminals,
             changes,
             search,
@@ -256,7 +263,6 @@ impl AppState {
         if state.terminals.is_none() {
             state.data.is_bottom_open = false;
         }
-        state.reload(Slot::Workspaces, cx);
         state.reload(Slot::Profiles, cx);
         state
     }
@@ -352,6 +358,7 @@ impl AppState {
         self.follow_search_panel(cx);
         self.tell_folders();
         let mut snapshot = self.data.snapshot();
+        snapshot["workspaces"] = self.workspaces(cx).summary();
         snapshot["terminals"] = self.terminals_snapshot(cx);
         snapshot["search"] = self.search_snapshot(cx);
         snapshot["settings"] = self.preferences.read(cx).snapshot();

@@ -161,6 +161,18 @@ pub(crate) const STEPS: &[&str] = &["
             datetime(started / 1000, 'unixepoch'), datetime(ended / 1000, 'unixepoch'),
             (SELECT total(cost_usd) FROM run_step WHERE run_step.run = run.id)
         FROM run WHERE workspace IS NOT NULL;
+", "
+    -- What a workspace that is going away had waits for the next one over the same folder.
+    CREATE TRIGGER workspace_goes BEFORE DELETE ON workspace BEGIN
+        UPDATE record   SET cwd = OLD.cwd WHERE workspace = OLD.id;
+        UPDATE workflow SET cwd = OLD.cwd WHERE workspace = OLD.id;
+        UPDATE run      SET cwd = OLD.cwd WHERE workspace = OLD.id;
+    END;
+    CREATE TRIGGER workspace_comes AFTER INSERT ON workspace BEGIN
+        UPDATE record   SET workspace = NEW.id, cwd = NULL WHERE workspace IS NULL AND cwd = NEW.cwd;
+        UPDATE workflow SET workspace = NEW.id, cwd = NULL WHERE workspace IS NULL AND cwd = NEW.cwd;
+        UPDATE run      SET workspace = NEW.id, cwd = NULL WHERE workspace IS NULL AND cwd = NEW.cwd;
+    END;
 "];
 
 /// Takes the steps that the database does not have yet, each in a transaction of its own. The

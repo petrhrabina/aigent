@@ -279,9 +279,8 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState, cx: &App) -> boo
     }
     let is = |other: &dyn Action| action.partial_eq(other);
     let workspace = state.workspace.as_ref().map(|it| &it.id);
-    let can_move = |is_up| {
-        workspace.is_some_and(|it| state.workspace_neighbour(it, is_up).is_some())
-    };
+    let can_move =
+        |is_up| workspace.is_some_and(|it| state.can_move_workspace(it, is_up, cx));
     if is(&MoveWorkspaceUp) {
         return can_move(true);
     }

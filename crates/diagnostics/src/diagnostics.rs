@@ -90,6 +90,7 @@ const OWN_CRATES: &[&str] = &[
     "workbench",
     "workflow",
     "workflow_view",
+    "workspace",
 ];
 
 /// The access to the records. Copies point to the same journal.

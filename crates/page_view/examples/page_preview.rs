@@ -14,6 +14,7 @@ use page_view::PageView;
 use pages::Template;
 use serde_json::json;
 use store::{Owner, Record, Store};
+use workspace::LocalStore;
 
 const TEMPLATE: &str = r#"---
 title: Ceník
@@ -123,7 +124,9 @@ fn page(
     });
     fs::write(schemas.join("price_list.json"), schema.to_string())?;
     store.load_schemas(&schemas)?;
-    let workspace = store.add_workspace("shop", "/code/shop".as_ref())?.id;
+    let workspace = LocalStore::new(store.database().clone())
+        .add_as("shop", "/code/shop".as_ref())?
+        .id;
     let owner = Owner {
         workspace,
         project: None,

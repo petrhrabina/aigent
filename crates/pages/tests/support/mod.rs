@@ -5,6 +5,7 @@ use pages::Template;
 use serde_json::{Value, json};
 use store::{Owner, Record, Store};
 use tempfile::TempDir;
+use workspace::LocalStore;
 
 pub struct World {
     _folder: TempDir,
@@ -34,8 +35,8 @@ impl World {
         assert_eq!(store.load_schemas(&schemas).unwrap().problems, []);
         let owner = |name: &str| Owner {
             workspace: WorkspaceId::new(
-                store
-                    .add_workspace(name, format!("/code/{name}").as_ref())
+                LocalStore::new(store.database().clone())
+                    .add_as(name, format!("/code/{name}").as_ref())
                     .unwrap()
                     .id
                     .as_str(),

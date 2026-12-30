@@ -8,6 +8,7 @@ use diagnostics::capture_all_threads;
 use gpui_kit::{ClipboardItem, Pixels, ScrollDelta, point};
 use process::Environment;
 use terminal::{FakeShell, Program, Programs};
+use workspace::Store as _;
 
 use super::real::{Disk, open_store, open_with_shells};
 use super::*;
@@ -254,9 +255,7 @@ fn closing_asks_only_when_a_program_runs(cx: &mut TestAppContext) {
     assert_eq!(test.terminals(cx), ["1", "2"]);
 
     // Another workspace leaves it alone, the end of the window does not.
-    let [gpui, other] = test.read(cx, |state| {
-        [4, 0].map(|index| state.workspaces.items()[index].clone())
-    });
+    let [gpui, other] = [4, 0].map(|index| test.workspaces(cx)[index].clone());
     test.act(cx, |state, cx| state.select_workspace(other, cx));
     assert!(test.read(cx, |state| state.question.is_none()));
     assert!(!test.shell(1).is_closed());
@@ -536,7 +535,7 @@ async fn a_real_shell_runs_and_comes_back_in_its_folder(cx: &mut TestAppContext)
     );
     let shell = shell(&disk, &script);
     let backend = LocalBackend::new(open_store());
-    backend.add_workspace(&cwd).unwrap();
+    backend.workspaces().add(&cwd).unwrap();
     let test = open_with_shells(
         capture_all_threads("terminal-real"),
         backend,

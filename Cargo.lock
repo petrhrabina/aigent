@@ -443,6 +443,7 @@ dependencies = [
  "taskfile",
  "terminal",
  "tracing",
+ "workspace",
 ]
 
 [[package]]
@@ -843,6 +844,7 @@ dependencies = [
  "tracing",
  "uuid",
  "workflow",
+ "workspace",
 ]
 
 [[package]]
@@ -1981,6 +1983,8 @@ dependencies = [
  "diagnostics",
  "fs",
  "loadable",
+ "paths",
+ "process",
  "rusqlite",
  "serde_json",
  "tempfile",
@@ -2260,6 +2264,7 @@ dependencies = [
  "language",
  "loadable",
  "serde_json",
+ "workspace",
 ]
 
 [[package]]
@@ -6467,6 +6472,7 @@ dependencies = [
  "taskfile",
  "terminal",
  "workflow",
+ "workspace",
 ]
 
 [[package]]
@@ -7338,6 +7344,7 @@ dependencies = [
  "app_state",
  "domain",
  "gpui-kit",
+ "loadable",
  "project_view",
  "ui",
 ]
@@ -7374,6 +7381,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "ui",
+ "workspace",
 ]
 
 [[package]]
@@ -7388,6 +7396,7 @@ dependencies = [
  "serde_json",
  "store",
  "tempfile",
+ "workspace",
  "yaml_serde",
 ]
 
@@ -9597,6 +9606,7 @@ dependencies = [
  "fuzzy",
  "git_view",
  "gpui-kit",
+ "loadable",
  "project_view",
  "search",
  "search_view",
@@ -9818,14 +9828,13 @@ dependencies = [
  "domain",
  "fs",
  "jsonschema",
- "loadable",
  "paths",
- "process",
  "proptest",
  "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
+ "workspace",
 ]
 
 [[package]]
@@ -12973,6 +12982,7 @@ dependencies = [
  "tracing",
  "ui",
  "workflow_view",
+ "workspace",
 ]
 
 [[package]]
@@ -12998,6 +13008,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+ "workspace",
 ]
 
 [[package]]
@@ -13010,6 +13021,24 @@ dependencies = [
  "serde_json",
  "tracing",
  "ui",
+]
+
+[[package]]
+name = "workspace"
+version = "0.4.6"
+dependencies = [
+ "db",
+ "diagnostics",
+ "events",
+ "fs",
+ "futures",
+ "gpui-kit",
+ "loadable",
+ "proptest",
+ "rusqlite",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tracing",
 ]
 
 [[package]]

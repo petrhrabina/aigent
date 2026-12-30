@@ -11,6 +11,7 @@ use domain::BackendError;
 use git::{ChangeKind, Staged};
 use gpui_kit::component::RopeExt as _;
 use gpui_kit::component::input::EditorState;
+use workspace::Store as _;
 
 use super::real::{Disk, open_again, open_store};
 use super::*;
@@ -123,7 +124,7 @@ impl World for LocalBackend {
         fs::write(cwd.join(CHANGED), committed().replace("line 9\n", "nine\n"))
             .unwrap();
         let backend = LocalBackend::new(open_store());
-        backend.add_workspace(&cwd).unwrap();
+        backend.workspaces().add(&cwd).unwrap();
         let test = open_again(capture_all_threads(name), backend, cx);
         test.act(cx, |state, cx| state.open_panel(Panel::Changes, cx));
         let cwd = test.read(cx, |state| state.cwd().unwrap());

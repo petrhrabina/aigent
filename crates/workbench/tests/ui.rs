@@ -54,6 +54,7 @@ use workbench::Workbench;
 use workbench::actions::{
     AddWorkspace, CloseTab, OpenCommands, OpenPalette, ShowSearch, ToggleBottom,
 };
+use workspace::Workspace;
 
 struct Test<B = MockBackend> {
     capture: Capture,
@@ -86,7 +87,7 @@ fn open(name: &str, workspace: usize, cx: &mut TestAppContext) -> Test {
     let test = open_over(capture(name), backend.clone(), backend.parts(), cx);
     if workspace > 0 {
         test.act(cx, |state, cx| {
-            let workspace = state.workspaces.items()[workspace].clone();
+            let workspace = state.workspaces(cx).items()[workspace].clone();
             state.select_workspace(workspace, cx);
         });
     }
@@ -220,6 +221,10 @@ impl<B> Test<B> {
             let names = state.search().unwrap().names.clone();
             names.update(cx, |it, cx| it.find(query.into(), cx));
         });
+    }
+
+    fn workspaces(&self, cx: &TestAppContext) -> Vec<Workspace> {
+        cx.read(|cx| self.state.read(cx).workspaces(cx).items().to_vec())
     }
 
     fn read<T>(&self, cx: &TestAppContext, read: impl FnOnce(&AppState) -> T) -> T {
@@ -359,7 +364,7 @@ fn every_page_of_every_workspace_is_drawn(cx: &mut TestAppContext) {
     let test = open("ui-pages", 0, cx);
     for index in 0..5 {
         test.act(cx, |state, cx| {
-            let workspace = state.workspaces.items()[index].clone();
+            let workspace = state.workspaces(cx).items()[index].clone();
             state.select_workspace(workspace, cx);
         });
         for panel in [
@@ -1058,10 +1063,8 @@ fn workspaces_are_managed_from_the_switcher_and_the_palette(
 ) {
     let test = open("ui-workspaces", 0, cx);
     let names = |cx: &TestAppContext| {
-        test.read(cx, |state| {
-            let names = state.workspaces.items().iter().map(|it| it.name.clone());
-            names.collect::<Vec<_>>().join(" ")
-        })
+        let names = test.workspaces(cx).into_iter().map(|it| it.name);
+        names.collect::<Vec<_>>().join(" ")
     };
     let choose = |label: &str, cx: &mut TestAppContext| {
         test.click("workspace-switcher", cx);

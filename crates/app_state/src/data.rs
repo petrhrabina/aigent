@@ -258,7 +258,6 @@ pub struct SymbolSearch {
 
 #[derive(Default)]
 pub struct Data {
-    pub workspaces: Loadable<Vec<Workspace>>,
     pub profiles: Loadable<Vec<Profile>>,
     pub projects: Loadable<Vec<Project>>,
     pub worktrees: Loadable<Vec<Worktree>>,
@@ -383,22 +382,6 @@ impl Data {
         match worktree {
             Some(worktree) => Some(worktree.cwd.clone()),
             None => self.workspace.as_ref().map(|it| it.cwd.clone()),
-        }
-    }
-
-    /// The index next to the workspace in the list, `None` when it is the first or the last.
-    #[must_use]
-    pub fn workspace_neighbour(
-        &self,
-        workspace: &WorkspaceId,
-        is_up: bool,
-    ) -> Option<usize> {
-        let workspaces = self.workspaces.items();
-        let index = workspaces.iter().position(|it| it.id == *workspace)?;
-        if is_up {
-            index.checked_sub(1)
-        } else {
-            Some(index + 1).filter(|next| *next < workspaces.len())
         }
     }
 
@@ -732,7 +715,6 @@ impl Data {
             "run_project": self.run_project.as_ref().map(ProjectId::as_str),
             "run_worktree": self.run_worktree.as_ref().map(WorktreeId::as_str),
             "loaded": {
-                "workspaces": self.workspaces.summary(),
                 "profiles": self.profiles.summary(),
                 "projects": self.projects.summary(),
                 "worktrees": self.worktrees.summary(),

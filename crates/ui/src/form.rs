@@ -1,7 +1,7 @@
 //! A form in a dialog and the confirmation of an action.
 
 use app_state::update;
-use domain::Result;
+use diagnostics::Failure;
 use gpui_kit::component::{
     ActiveTheme, WindowExt,
     button::{Button, ButtonVariants},
@@ -23,23 +23,23 @@ pub struct Field {
 }
 
 /// Sends the values in the same order as the fields.
-type Submit = Box<dyn Fn(Vec<String>, &mut App) -> Task<Result<()>>>;
+type Submit<E> = Box<dyn Fn(Vec<String>, &mut App) -> Task<Result<(), E>>>;
 
-struct Form {
+struct Form<E> {
     fields: Vec<(&'static str, Entity<InputState>)>,
     submit_label: &'static str,
-    submit: Submit,
+    submit: Submit<E>,
     /// Why the sending failed. The form stays open, so that it can be mended.
     error: Option<String>,
     sending: Option<Task<()>>,
 }
 
 /// Opens a form. It closes only when the sending succeeds.
-pub fn open_form(
+pub fn open_form<E: Failure>(
     title: &'static str,
     submit_label: &'static str,
     fields: Vec<Field>,
-    submit: impl Fn(Vec<String>, &mut App) -> Task<Result<()>> + 'static,
+    submit: impl Fn(Vec<String>, &mut App) -> Task<Result<(), E>> + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -61,11 +61,11 @@ pub fn open_form(
     });
 }
 
-impl Form {
+impl<E: Failure> Form<E> {
     fn new(
         submit_label: &'static str,
         fields: Vec<Field>,
-        submit: Submit,
+        submit: Submit<E>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -115,7 +115,7 @@ impl Form {
             let is_sent = error.is_none();
             update(&this, cx, |this, cx| {
                 this.sending = None;
-                this.error = error.map(|error| error.message);
+                this.error = error.map(|error| error.to_string());
                 cx.notify();
             });
             if is_sent && let Err(error) = cx.update(WindowExt::close_dialog) {
@@ -126,7 +126,7 @@ impl Form {
     }
 }
 
-impl Render for Form {
+impl<E: Failure> Render for Form<E> {
     fn render(
         &mut self,
         _: &mut Window,

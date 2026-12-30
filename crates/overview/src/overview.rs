@@ -5,8 +5,8 @@
 use std::cmp::Reverse;
 use std::time::SystemTime;
 
-use app_state::{AppState, Loadable, Panel, Slot};
-use domain::{Feature, State, ThreadStatus, Workspace};
+use app_state::{AppState, Panel, Slot};
+use domain::{BackendError, Feature, State, ThreadStatus, Workspace};
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, StyledExt,
     alert::Alert,
@@ -22,6 +22,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Entity, InteractiveElement, IntoElement,
     ParentElement, Render, StatefulInteractiveElement, Styled, Window, assets, div,
 };
+use loadable::Loadable;
 use project_view::worktree_row;
 use ui::{ago, failed, loading, message, section, thread_icon};
 
@@ -139,9 +140,7 @@ impl Overview {
                             .label("Look again")
                             .tooltip("Look whether the folder is there now")
                             .on_click(move |_, _, cx| {
-                                retrying.update(cx, |state, cx| {
-                                    state.retry(Slot::Workspaces, cx);
-                                });
+                                retrying.update(cx, AppState::retry_workspaces);
                             }),
                     )
                     .child(
@@ -289,7 +288,10 @@ impl Overview {
 }
 
 /// The number of items that meet the condition. A dash means there are no data.
-fn count<T>(items: &Loadable<Vec<T>>, is_counted: impl Fn(&T) -> bool) -> String {
+fn count<T>(
+    items: &Loadable<Vec<T>, BackendError>,
+    is_counted: impl Fn(&T) -> bool,
+) -> String {
     items.ready().map_or_else(
         || "–".to_string(),
         |items| {
@@ -343,9 +345,12 @@ impl Render for Overview {
         };
 
         let Some(workspace) = &state.workspace else {
-            return page.child(match &state.workspaces {
+            return page.child(match state.workspaces(cx) {
                 Loadable::Failed(error) => {
-                    failed("retry-workspaces", error, retry(Slot::Workspaces))
+                    let state = self.state.clone();
+                    failed("retry-workspaces", error, move |_, _, cx| {
+                        state.update(cx, AppState::retry_workspaces);
+                    })
                 }
                 Loadable::Loading => loading(cx),
                 Loadable::Ready(_) => self.no_workspace().into_any_element(),

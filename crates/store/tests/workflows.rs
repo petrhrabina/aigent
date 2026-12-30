@@ -14,6 +14,7 @@ use domain::{ErrorKind, ProjectId, RunId, State, WorkflowId};
 use serde_json::json;
 use store::{Owner, RunRow, StepRow, Store, WorkflowRow};
 use support::World;
+use workspace::Store as _;
 
 fn at(seconds: u64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
@@ -232,7 +233,7 @@ fn workflows_and_runs_wait_for_a_workspace_that_was_removed() {
     let store = &world.store;
     store.save_workflow(&workflow(&shop, "w")).unwrap();
     store.add_run(&run(&shop, "r", 10)).unwrap();
-    store.remove_workspace(&shop.workspace).unwrap();
+    world.workspaces().remove(&shop.workspace).unwrap();
     assert!(store.workflow(&WorkflowId::new("w")).is_err());
     assert!(store.run(&RunId::new("r")).is_err());
     // It can end meanwhile.

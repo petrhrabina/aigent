@@ -19,10 +19,10 @@ mod threads;
 mod transcript;
 mod workflows;
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
-use std::{env, io};
 
 use domain::{
     Backend, BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption, Decision,
@@ -31,7 +31,7 @@ use domain::{
     Page, PageContent, PageScope, Profile, ProfileId, Project, ProjectId, Result,
     Run, RunId, SchemaInfo, Thread, ThreadDetail, ThreadId, Trial, Workflow,
     WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree, WorktreeId,
-    WorktreeLoss, checked_name, folder_name,
+    WorktreeLoss, checked_name,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use git::Patch;
@@ -41,7 +41,8 @@ use parking_lot::Mutex;
 use process::Environment;
 use rpc::{RpcError, proxy::ProxyNotification};
 use serde_json::Value;
-use store::{Store, WorkspaceRow};
+use store::Store;
+use workspace::LocalStore;
 
 use root::{Error as NoAnswer, Root, Roots};
 
@@ -60,6 +61,7 @@ const TO_END: Duration = Duration::from_secs(4);
 
 pub struct LocalBackend {
     store: Store,
+    workspaces: LocalStore,
     /// The proxy of each folder that is used, a main folder or a worktree.
     roots: Roots,
     /// Held while the main thread of a worktree is looked for and made.
@@ -85,6 +87,7 @@ impl LocalBackend {
     #[must_use]
     pub fn new(store: Store) -> Self {
         let backend = Self {
+            workspaces: LocalStore::new(store.database().clone()),
             store,
             roots: Roots::new(root::IDLE, Environment::inherited()),
             making_thread: Mutex::default(),
@@ -148,6 +151,12 @@ impl LocalBackend {
             grammars: Some(grammars),
             ..self
         }
+    }
+
+    /// The list of workspaces that it knows of.
+    #[must_use]
+    pub fn workspaces(&self) -> &LocalStore {
+        &self.workspaces
     }
 
     /// The proxies of the folders, for who works over them too.
@@ -225,7 +234,7 @@ impl LocalBackend {
 
     /// The main folder of a workspace.
     fn main_folder(&self, id: &WorkspaceId) -> Result<PathBuf> {
-        Ok(self.workspace_row(id)?.cwd)
+        Ok(self.workspaces.find(id)?.cwd)
     }
 
     /// Ends the proxy of a folder that is no longer used, such as that of a removed workspace.
@@ -267,27 +276,6 @@ fn not_opened(error: NoAnswer) -> BackendError {
     }
 }
 
-/// The workspace by its record, with what only the disk knows.
-fn workspace(row: WorkspaceRow) -> Workspace {
-    Workspace {
-        id: row.id,
-        name: row.name,
-        label: short_path(&row.cwd, env::home_dir().as_deref()),
-        missing: !row.cwd.is_dir(),
-        cwd: row.cwd,
-    }
-}
-
-/// The path with `~` in place of the folder of the user.
-fn short_path(path: &Path, home: Option<&Path>) -> String {
-    let inside = home.and_then(|home| path.strip_prefix(home).ok());
-    match inside {
-        Some(inside) if inside.as_os_str().is_empty() => "~".to_string(),
-        Some(inside) => format!("~/{}", inside.display()),
-        None => path.display().to_string(),
-    }
-}
-
 /// A read of the disk that failed.
 fn cannot_read(what: &str, error: io::Error) -> BackendError {
     match error.kind() {
@@ -318,54 +306,14 @@ impl Backend for LocalBackend {
         events
     }
 
-    fn workspaces(&self) -> Result<Listing<Workspace>> {
-        let rows = self.store.workspaces()?;
-        Ok(rows.into_iter().map(workspace).collect::<Vec<_>>().into())
-    }
-
-    fn add_workspace(&self, folder: &Path) -> Result<Workspace> {
-        let what = format!("The folder {}", folder.display());
-        // A link and the folder it leads to are one workspace.
-        let cwd =
-            fs::canonicalize(folder).map_err(|error| cannot_read(&what, error))?;
-        if !cwd.is_dir() {
-            return Err(BackendError::refused(format!(
-                "{} is not a folder",
-                folder.display()
-            )));
-        }
-        let row = self.store.add_workspace(&folder_name(&cwd), &cwd)?;
-        self.events.send(&BackendEvent::WorkspacesChanged);
-        Ok(workspace(row))
-    }
-
-    fn rename_workspace(&self, id: &WorkspaceId, name: &str) -> Result<()> {
-        let name = checked_name(name, "A workspace")?;
-        self.store.rename_workspace(id, name)?;
-        self.events.send(&BackendEvent::WorkspacesChanged);
-        Ok(())
-    }
-
-    fn remove_workspace(&self, id: &WorkspaceId) -> Result<()> {
-        let rows = self.store.workspaces()?;
-        self.store.remove_workspace(id)?;
+    fn forget_workspace(&self, workspace: &Workspace) {
         if let Some(workflows) = &self.workflows {
-            workflows.stop_all(id);
+            workflows.stop_all(&workspace.id);
         }
-        if let Some(removed) = rows.into_iter().find(|row| row.id == *id) {
-            self.close_root(&removed.cwd);
-        }
+        self.close_root(&workspace.cwd);
         if let Some(threads) = &self.threads {
-            threads.forget(id);
+            threads.forget(&workspace.id);
         }
-        self.events.send(&BackendEvent::WorkspacesChanged);
-        Ok(())
-    }
-
-    fn move_workspace(&self, id: &WorkspaceId, to: usize) -> Result<()> {
-        self.store.move_workspace(id, to)?;
-        self.events.send(&BackendEvent::WorkspacesChanged);
-        Ok(())
     }
 
     fn ui_state(&self, key: &str) -> Result<Option<Value>> {
@@ -742,22 +690,4 @@ impl Backend for LocalBackend {
 /// The error for the user, with that of the proxy as its cause.
 fn no_answer(what: &str, error: NoAnswer) -> BackendError {
     BackendError::failed(format!("{what} cannot be read"), error)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_path_in_the_folder_of_the_user_is_short() {
-        let home = Path::new("/Users/me");
-        for (path, short) in [
-            ("/Users/me/code/app", "~/code/app"),
-            ("/Users/me", "~"),
-            ("/Users/meg/app", "/Users/meg/app"),
-        ] {
-            assert_eq!(short_path(Path::new(path), Some(home)), short);
-        }
-        assert_eq!(short_path(home, None), "/Users/me");
-    }
 }

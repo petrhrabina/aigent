@@ -18,6 +18,7 @@ use conversations::{Conversations, Said, uuid};
 use domain::{Backend, ProfileId, ThreadId};
 use serde_json::json;
 use store::Store;
+use workspace::Store as _;
 
 const CONVERSATIONS: usize = 500;
 
@@ -74,7 +75,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         env: vec![("CLAUDE_CONFIG_DIR".into(), stored.folder().into())],
         ..ClaudeSettings::default()
     })?;
-    let workspace = backend.add_workspace(&cwd)?.id;
+    let workspace = backend.workspaces().add(&cwd)?.id;
     let profile = ProfileId::new("main");
     for what in ["The first list, with the start", "The second list"] {
         let list = timed(what, || backend.threads(&workspace, &profile))?;

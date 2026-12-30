@@ -15,6 +15,7 @@ use domain::{
 use gpui_kit::Window;
 use process::Environment;
 use serde_json::json;
+use workspace::Store as _;
 
 use super::*;
 use crate::conversations::{Conversations, Said, uuid};
@@ -70,8 +71,8 @@ impl World {
             .with_environment(environment)
             .with_claude(settings)
             .unwrap();
-        if backend.workspaces().unwrap().items.is_empty() {
-            backend.add_workspace(&self.cwd).unwrap();
+        if backend.workspaces().list().unwrap().is_empty() {
+            backend.workspaces().add(&self.cwd).unwrap();
         }
         open_again(capture, backend, cx)
     }
@@ -182,7 +183,7 @@ impl Test<LocalBackend> {
 
     fn select_other_workspace(&self, index: usize, cx: &mut TestAppContext) {
         self.act(cx, |state, cx| {
-            let workspace = state.workspaces.items()[index].clone();
+            let workspace = state.workspaces(cx).items()[index].clone();
             state.select_workspace(workspace, cx);
         });
     }
@@ -994,7 +995,7 @@ fn the_edits_of_a_stored_thread_are_there_after_a_restart(cx: &mut TestAppContex
     let backend = LocalBackend::new(open_store())
         .with_claude(settings())
         .unwrap();
-    let workspace = backend.add_workspace(&world.cwd).unwrap();
+    let workspace = backend.workspaces().add(&world.cwd).unwrap();
     let main = domain::ProfileId::new("main");
     let threads = backend.threads(&workspace.id, &main).unwrap();
     assert_eq!(threads.items.len(), 1);

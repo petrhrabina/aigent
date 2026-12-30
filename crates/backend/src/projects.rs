@@ -6,12 +6,13 @@ use std::path::{Path, PathBuf};
 
 use domain::{
     Backend as _, BackendError, LostFile, NewWorktree, Project, ProjectId, Result,
-    Thread, WorkspaceId, Worktree, WorktreeId, WorktreeLoss, checked_name,
-    main_thread,
+    Thread, Workspace, WorkspaceId, Worktree, WorktreeId, WorktreeLoss,
+    checked_name, main_thread,
 };
 use proxy::worktrees::{self, Found, Head, Loss};
 use rpc::RpcError;
-use store::{ProjectRow, WorkspaceRow, WorktreeRow};
+use store::{ProjectRow, WorktreeRow};
+use workspace::Store as _;
 
 use crate::{LocalBackend, cannot_read};
 use root::Error as NoAnswer;
@@ -83,14 +84,8 @@ fn place_for(main: &Path, new: &NewWorktree, branch: &str) -> Result<PathBuf> {
 }
 
 impl LocalBackend {
-    pub(crate) fn workspace_row(&self, id: &WorkspaceId) -> Result<WorkspaceRow> {
-        let rows = self.store.workspaces()?;
-        let row = rows.into_iter().find(|row| row.id == *id);
-        row.ok_or_else(|| BackendError::not_found(format!("The workspace {id}")))
-    }
-
     pub(crate) fn worktrees_of(&self, id: &WorkspaceId) -> Result<Vec<Worktree>> {
-        let main = self.workspace_row(id)?.cwd;
+        let main = self.workspaces.find(id)?.cwd;
         // The window says elsewhere that the folder is gone.
         if !main.is_dir() {
             return Ok(Vec::new());
@@ -127,7 +122,7 @@ impl LocalBackend {
         project: &ProjectId,
         worktree: Option<&WorktreeId>,
     ) -> Result<PathBuf> {
-        let main = self.workspace_row(workspace)?.cwd;
+        let main = self.workspaces.find(workspace)?.cwd;
         let project = self.store.project(project)?;
         if project.main != main {
             return Err(BackendError::refused(
@@ -154,8 +149,8 @@ impl LocalBackend {
 
     /// The worktree with its workspace. Two workspaces can be of one repository, then it is of the one
     /// that is shown.
-    fn find_worktree(&self, id: &WorktreeId) -> Result<(WorkspaceRow, Worktree)> {
-        let mut rows = self.store.workspaces()?;
+    fn find_worktree(&self, id: &WorktreeId) -> Result<(Workspace, Worktree)> {
+        let mut rows = self.workspaces.list()?;
         rows.sort_by_key(|row| !self.roots.is_shown(&row.cwd));
         for row in rows {
             let all = match self.worktrees_of(&row.id) {
@@ -176,7 +171,7 @@ impl LocalBackend {
     pub(crate) fn make_worktree(&self, new: &NewWorktree) -> Result<Worktree> {
         let branch = checked_name(&new.branch, "A worktree")?;
         let main = self.store.project(&new.project)?.main;
-        let rows = self.store.workspaces()?;
+        let rows = self.workspaces.list()?;
         let workspace = rows.into_iter().find(|row| row.cwd == main);
         let workspace = workspace
             .ok_or_else(|| BackendError::not_found("The workspace of the project"))?
@@ -258,7 +253,7 @@ impl LocalBackend {
     }
 
     fn loss_of(&self, main: &Path, cwd: &Path) -> Result<WorktreeLoss> {
-        let rows = self.store.workspaces()?;
+        let rows = self.workspaces.list()?;
         if let Some(inner) = rows.iter().find(|row| row.cwd.starts_with(cwd)) {
             return Err(BackendError::refused(format!(
                 "The workspace {} is in its folder, remove that from the list first",

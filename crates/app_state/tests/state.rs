@@ -24,6 +24,7 @@ use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use mock_backend::{MockBackend, long_conversation};
 use search::{Contents, End, FileMatches, Found, Id, Names, Query};
 use serde_json::{Value, json};
+use workspace::Workspace;
 
 struct Test {
     capture: Capture,
@@ -114,13 +115,16 @@ impl Test {
         });
     }
 
+    fn workspaces(&self, cx: &TestAppContext) -> Vec<Workspace> {
+        cx.read(|cx| self.state.read(cx).workspaces(cx).items().to_vec())
+    }
+
     fn read<T>(&self, cx: &TestAppContext, read: impl FnOnce(&AppState) -> T) -> T {
         cx.read(|cx| read(self.state.read(cx)))
     }
 
     fn select_workspace(&self, index: usize, cx: &mut TestAppContext) {
-        let workspace =
-            self.read(cx, |state| state.workspaces.items()[index].clone());
+        let workspace = self.workspaces(cx)[index].clone();
         self.act(cx, |state, cx| state.select_workspace(workspace, cx));
     }
 
@@ -826,7 +830,7 @@ fn another_workspace_waits_for_the_answer(cx: &mut TestAppContext) {
 
     // A new one is added, but the switch to it asks.
     test.act(cx, |state, cx| state.add_workspace("/code/shop".into(), cx));
-    assert_eq!(test.read(cx, |state| state.workspaces.items().len()), 6);
+    assert_eq!(test.workspaces(cx).len(), 6);
     test.answer(Answer::Cancel, cx);
     assert_eq!(shown(cx), "aigent");
 
@@ -839,7 +843,7 @@ fn another_workspace_waits_for_the_answer(cx: &mut TestAppContext) {
     // Removing another one closes nothing, removing this one does.
     test.stop_threads(cx);
     let remove = |index: usize, cx: &mut TestAppContext| {
-        let id = test.read(cx, |state| state.workspaces.items()[index].id.clone());
+        let id = test.workspaces(cx)[index].id.clone();
         test.act(cx, |state, cx| state.remove_workspace(id, cx));
     };
     remove(5, cx);
@@ -1292,9 +1296,10 @@ fn an_event_loads_only_what_is_in_use(cx: &mut TestAppContext) {
 
 /// The names of the workspaces, the selected one with a star.
 fn workspaces(test: &Test, cx: &TestAppContext) -> String {
+    let list = test.workspaces(cx);
     test.read(cx, |state| {
         let selected = state.workspace.as_ref().map(|it| &it.id);
-        let names = state.workspaces.items().iter().map(|it| {
+        let names = list.iter().map(|it| {
             let star = if Some(&it.id) == selected { "*" } else { "" };
             format!("{}{star}", it.name)
         });
@@ -1318,7 +1323,7 @@ fn workspaces_are_added_renamed_moved_and_removed(cx: &mut TestAppContext) {
             Some(vec![chosen?.into()])
         });
         cx.run_until_parked();
-        let now = test.read(cx, |state| state.workspaces.items().len());
+        let now = test.workspaces(cx).len();
         assert_eq!(now, count);
     }
     assert!(workspaces(&test, cx).ends_with("gpui shop*"));

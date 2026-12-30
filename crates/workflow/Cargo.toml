@@ -34,7 +34,8 @@ pages        = { workspace = true }
 store        = { workspace = true }
 
 [dev-dependencies]
-tempfile = { workspace = true }
+tempfile  = { workspace = true }
+workspace = { workspace = true }
 
 [lints]
 workspace = true

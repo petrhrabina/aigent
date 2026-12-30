@@ -66,6 +66,7 @@ ui              = { path = "crates/ui" }
 workbench       = { path = "crates/workbench" }
 workflow        = { path = "crates/workflow" }
 workflow_view   = { path = "crates/workflow_view" }
+workspace       = { path = "crates/workspace" }
 
 # external crates
 alacritty_terminal = { version = "0.26" }

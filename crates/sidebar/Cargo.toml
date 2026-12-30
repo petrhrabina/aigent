@@ -21,6 +21,7 @@ domain       = { workspace = true }
 explorer     = { workspace = true }
 fuzzy        = { workspace = true }
 git_view     = { workspace = true }
+loadable     = { workspace = true }
 project_view = { workspace = true }
 search       = { workspace = true }
 search_view  = { workspace = true }

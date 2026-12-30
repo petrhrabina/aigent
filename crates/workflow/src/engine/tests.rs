@@ -5,6 +5,7 @@ use std::{sync::mpsc, time::Instant};
 use domain::ErrorKind;
 use serde_json::json;
 use tempfile::TempDir;
+use workspace::LocalStore;
 
 use super::*;
 use crate::brick::Wrong;
@@ -91,7 +92,9 @@ impl Test {
         let path = folder.path().join("schema/any.json");
         fs::write(path, schema.to_string()).unwrap();
         let store = Store::open(&folder.path().join("aigent.db")).unwrap();
-        let row = store.add_workspace("app", folder.path()).unwrap();
+        let row = LocalStore::new(store.database().clone())
+            .add_as("app", folder.path())
+            .unwrap();
         let (engine, waiting) = engine_over(folder.path(), &store);
         Self {
             owner: Owner {

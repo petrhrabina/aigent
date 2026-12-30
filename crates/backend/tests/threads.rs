@@ -29,6 +29,7 @@ use process::Environment;
 use serde_json::json;
 use stand_in::StandIn;
 use store::Store;
+use workspace::Store as _;
 
 /// Far more than it takes on a busy computer.
 const LIMIT: Duration = Duration::from_secs(30);
@@ -83,9 +84,9 @@ impl World {
             .with_claude(settings)
             .unwrap();
         let cwd = self.cwd();
-        let known = backend.workspaces().unwrap().items.pop();
+        let known = backend.workspaces().list().unwrap().pop();
         let workspace =
-            known.unwrap_or_else(|| backend.add_workspace(&cwd).unwrap());
+            known.unwrap_or_else(|| backend.workspaces().add(&cwd).unwrap());
         let (sender, events) = mpsc::channel();
         let heard = backend.events();
         thread::spawn(move || {
@@ -525,7 +526,8 @@ fn a_workspace_that_comes_back_has_its_drafts() {
     test.wait(&fresh, |it| it.items.len() == 2);
     let pid = world.claude.starts()[0];
 
-    test.backend.remove_workspace(&test.workspace).unwrap();
+    let removed = test.backend.workspaces().remove(&test.workspace).unwrap();
+    test.backend.forget_workspace(&removed);
     wait_for_end(pid);
     assert_eq!(test.backend.busy_threads(), []);
     assert_eq!(

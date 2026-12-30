@@ -8,6 +8,7 @@ use gpui_kit::component::input::{EditorState, ReplaceAll};
 use grammars::Grammars;
 use grammars::test_support::{Answer, Server};
 use language::{Comment, LANGUAGES, Language};
+use workspace::Store as _;
 
 use super::*;
 
@@ -162,7 +163,7 @@ async fn a_file_gets_the_colours_that_had_to_be_downloaded(cx: &mut TestAppConte
         server.release(),
     );
     let backend = LocalBackend::new(open_store()).with_grammars(grammars);
-    backend.add_workspace(&cwd).unwrap();
+    backend.workspaces().add(&cwd).unwrap();
     let test = open_again(capture_all_threads("languages-colours"), backend, cx);
     test.act(cx, |state, cx| state.open_file("main.rs".into(), cx));
     assert_eq!(server.asked(), 0, "the kit has the grammar of Rust");
@@ -218,7 +219,7 @@ async fn without_a_network_files_open_without_colours_and_it_is_told_once(
         server.release(),
     );
     let backend = LocalBackend::new(open_store()).with_grammars(grammars);
-    backend.add_workspace(&cwd).unwrap();
+    backend.workspaces().add(&cwd).unwrap();
     let test = open_again(capture_all_threads("languages-offline"), backend, cx);
     for name in ["a.vue", "b.scss", "d.hx"] {
         test.act(cx, |state, cx| state.open_file(name.into(), cx));

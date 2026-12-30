@@ -16,6 +16,7 @@ use domain::{
 };
 use explorer::Files;
 use mock_backend::MockBackend;
+use workspace::Store;
 
 const AIGENT: &str = "aigent";
 
@@ -291,7 +292,7 @@ fn agent_gets_pages_of_the_workspace_and_then_of_its_project() {
 fn every_page_can_be_read_but_the_one_that_is_broken() {
     let backend = backend();
     let mut broken = Vec::new();
-    for workspace in backend.workspaces().unwrap().items {
+    for workspace in Store::list(&backend).unwrap() {
         let projects = backend.projects(&workspace.id).unwrap().items;
         let projects = projects.into_iter().map(|it| PageScope::Project(it.id));
         for scope in projects.chain([PageScope::Workspace(workspace.id)]) {
@@ -375,7 +376,7 @@ fn what_is_written_down_is_what_runs() {
     let backend = backend();
     let research = project(&backend, AIGENT, "Rewrite to GPUI");
     // Those of the world can be written down too.
-    let workspaces = backend.workspaces().unwrap().items;
+    let workspaces = Store::list(&backend).unwrap();
     for workspace in &workspaces {
         for workflow in backend.workflows(&workspace.id).unwrap().items {
             let known = backend.workflow_definition(&workflow.id).unwrap();

@@ -124,3 +124,18 @@ impl From<BackendError> for git::Error {
         }
     }
 }
+
+/// Until each part of the application asks for its workspace itself.
+impl From<workspace::Error> for BackendError {
+    fn from(error: workspace::Error) -> Self {
+        match error {
+            workspace::Error::Unknown(id) => {
+                Self::not_found(format!("The workspace {id}"))
+            }
+            error if diagnostics::Failure::is_refusal(&error) => {
+                Self::refused(error.to_string())
+            }
+            error => Self::failed("The workspaces cannot be read", error),
+        }
+    }
+}

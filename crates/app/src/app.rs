@@ -128,7 +128,9 @@ fn open_parts(environment: Environment) -> Result<(Parts, Layout), Error> {
     let layout = Layout::load(&backend);
     let searcher = LocalSearcher::new(backend.roots().clone());
     let files = LocalFiles::new(backend.roots().clone());
+    let workspaces = backend.workspaces().clone();
     let parts = Parts {
+        workspaces: Arc::new(workspaces),
         backend: Arc::new(backend),
         shells: Some(Arc::new(shells)),
         repositories: Some(Arc::new(repositories)),

@@ -213,7 +213,7 @@ impl TerminalPanels {
             }
         }
         let state = self.state.read(cx);
-        if let Some(workspaces) = state.workspaces.ready() {
+        if let Some(workspaces) = state.workspaces(cx).ready() {
             self.docks
                 .retain(|id, _| workspaces.iter().any(|it| it.id == *id));
         }
