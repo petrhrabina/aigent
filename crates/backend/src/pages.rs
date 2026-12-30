@@ -11,13 +11,14 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
+use db::Changed;
 use domain::{
     BackendError, BackendEvent, EventSender, Listing, Page, PageContent, PageScope,
     ProjectId, Result, WorkspaceId,
 };
 use fs::{Depth, Watch};
 use pages::{Answers, Library, Templates};
-use store::{Owner, Store, ViewsChanged};
+use store::{Owner, Store};
 
 /// Changes are gathered for this long: an editor saves a file in more steps, and an agent writes many
 /// records at once.
@@ -46,7 +47,7 @@ pub(crate) struct Pages {
 enum News {
     /// The files that have changed, none when the system does not know which.
     Files(Vec<PathBuf>),
-    Views(ViewsChanged),
+    Views(Changed),
     /// Somebody listens to the events from now on.
     Heard,
     End,
@@ -109,7 +110,7 @@ impl Pages {
             is_ready: Arc::default(),
             news: news.clone(),
         });
-        store.on_views_changed({
+        store.database().on_changed({
             let news = news.clone();
             move |change| tell(&news, News::Views(change.clone()))
         });
@@ -345,15 +346,14 @@ impl Keeper {
     }
 
     /// The data have changed. Many changes of one workspace are one.
-    fn tell_of(&self, pages: &Pages, changes: Vec<ViewsChanged>) {
+    fn tell_of(&self, pages: &Pages, changes: Vec<Changed>) {
         let mut gathered: Vec<(Option<WorkspaceId>, BTreeSet<String>)> = Vec::new();
         for change in changes {
-            let known = gathered
-                .iter_mut()
-                .find(|(workspace, _)| *workspace == change.workspace);
+            let workspace = change.workspace.map(WorkspaceId::new);
+            let known = gathered.iter_mut().find(|(known, _)| *known == workspace);
             match known {
                 Some((_, views)) => views.extend(change.views),
-                None => gathered.push((change.workspace, change.views)),
+                None => gathered.push((workspace, change.views)),
             }
         }
         for (workspace, views) in gathered {

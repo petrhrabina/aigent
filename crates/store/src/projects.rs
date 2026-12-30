@@ -6,12 +6,13 @@
 
 use std::path::{Path, PathBuf};
 
+use db::Changed;
 use domain::{BackendError, ProjectId, Result};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row};
 
 use crate::database::Store;
 use crate::fault::{Attempt, Fault};
-use crate::views::{PROJECTS, ViewsChanged};
+use crate::views::PROJECTS;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProjectRow {
@@ -90,7 +91,7 @@ impl Store {
             )
             .map_err(|error| name_taken(error, &name))
         })?;
-        self.tell(&ViewsChanged::everywhere([PROJECTS.to_string()]));
+        self.tell(&Changed::everywhere([PROJECTS.to_string()]));
         Ok(row)
     }
 
@@ -154,7 +155,7 @@ impl Store {
             }
             _ => Ok(()),
         })?;
-        self.tell(&ViewsChanged::everywhere([PROJECTS.to_string()]));
+        self.tell(&Changed::everywhere([PROJECTS.to_string()]));
         Ok(())
     }
 

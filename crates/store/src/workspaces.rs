@@ -5,13 +5,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use db::Changed;
 use domain::{BackendError, Result, WorkspaceId};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{
     database::Store,
     fault::{Attempt, Fault},
-    views::{PROJECTS, RUNS, THREADS, ViewsChanged, WORKSPACES},
+    views::{PROJECTS, RUNS, THREADS, WORKSPACES},
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -48,7 +49,7 @@ impl Store {
         })?;
         // Its projects can wait for it since an earlier one.
         views.extend([WORKSPACES.to_string(), PROJECTS.to_string()]);
-        self.tell(&ViewsChanged::everywhere(views));
+        self.tell(&Changed::everywhere(views));
         Ok(row)
     }
 
@@ -62,7 +63,7 @@ impl Store {
         self.write("The workspace could not be renamed", move |transaction| {
             rename(transaction, &id, &name)
         })?;
-        self.tell(&ViewsChanged::everywhere([WORKSPACES.to_string()]));
+        self.tell(&Changed::everywhere([WORKSPACES.to_string()]));
         Ok(())
     }
 
@@ -81,7 +82,7 @@ impl Store {
             Ok(views)
         })?;
         views.extend([WORKSPACES, THREADS, PROJECTS].map(str::to_string));
-        self.tell(&ViewsChanged::everywhere(views));
+        self.tell(&Changed::everywhere(views));
         Ok(())
     }
 
@@ -95,7 +96,7 @@ impl Store {
         self.write("The workspace could not be moved", move |transaction| {
             move_to(transaction, &id, to)
         })?;
-        self.tell(&ViewsChanged::everywhere([WORKSPACES.to_string()]));
+        self.tell(&Changed::everywhere([WORKSPACES.to_string()]));
         Ok(())
     }
 }
@@ -279,7 +280,6 @@ mod properties {
     use proptest::{prelude::*, sample::Index};
 
     use super::*;
-    use crate::migrations::{STEPS, migrate};
 
     #[derive(Clone, Debug)]
     enum Change {
@@ -306,7 +306,7 @@ mod properties {
             changes in prop::collection::vec(change(), 0..20)
         ) {
             let mut connection = Connection::open_in_memory().unwrap();
-            done(migrate(&mut connection, STEPS));
+            db::make_tables(&mut connection).unwrap();
             let mut expected: Vec<WorkspaceRow> = Vec::new();
             for (number, change) in changes.into_iter().enumerate() {
                 match change {

@@ -179,7 +179,11 @@ fn nothing_can_be_changed() {
 fn what_is_private_cannot_be_read() {
     let (world, shop) = World::with_prices();
     world.store.set_thread_meta(&private(&shop)).unwrap();
-    world.store.set_ui_state("key", &json!("secret")).unwrap();
+    world
+        .store
+        .database()
+        .set_state("key", &json!("secret"))
+        .unwrap();
     for sql in [
         "select draft from thread_meta",
         "select * from main.thread_meta",

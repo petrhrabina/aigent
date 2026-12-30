@@ -4,15 +4,16 @@
 //! Code, the first program that needs it, waits for it.
 
 mod crash;
+mod error;
 mod failure;
 mod quit;
 
-use std::{env, error::Error, io, sync::Arc};
+use std::sync::Arc;
+use std::{env, io};
 
 use app_state::{AppState, Layout, Parts};
 use backend::{ClaudeSettings, LocalBackend, PageFolders};
 use diagnostics::Diagnostics;
-use domain::BackendError;
 use explorer::LocalFiles;
 use git::LocalRepositories;
 use gpui_kit::{App, AppContext, TaskExt, application, init, open_window};
@@ -25,6 +26,8 @@ use store::Store;
 use taskfile::LocalTasks;
 use terminal::{LocalShells, Programs};
 use workbench::Workbench;
+
+use crate::error::Error;
 
 /// Runs the application until its window is closed.
 pub fn run() {
@@ -55,8 +58,7 @@ pub fn run() {
             // Without the log the errors would be lost, so nothing else starts.
             Err(error) => {
                 eprintln!("the log cannot be written: {error}");
-                let error = BackendError::failed("The log cannot be written", error);
-                failure::show(&error, None, cx);
+                failure::show(&Error::Log(error), None, cx);
             }
         }
     });
@@ -79,7 +81,10 @@ fn start(diagnostics: Diagnostics, environment: Environment, cx: &mut App) {
         cx.update(|cx| match opened {
             Ok((parts, layout)) => open(parts, layout, diagnostics, cx),
             Err(error) => {
-                tracing::error!(error = &error as &dyn Error, "cannot start");
+                tracing::error!(
+                    error = &error as &dyn std::error::Error,
+                    "cannot start"
+                );
                 failure::show(&error, Some(diagnostics.run_file()), cx);
                 cx.on_app_quit(move |_| {
                     diagnostics.finish();
@@ -92,24 +97,17 @@ fn start(diagnostics: Diagnostics, environment: Environment, cx: &mut App) {
     .detach();
 }
 
-fn open_parts(environment: Environment) -> domain::Result<(Parts, Layout)> {
-    let no_home = |error| {
-        BackendError::failed("The home folder of Aigent cannot be used", error)
-    };
-    let path = Directory::database_path().map_err(no_home)?;
-    let grammars = Directory::grammars_directory().map_err(|error| {
-        BackendError::failed("The folder for grammars cannot be made", error)
-    })?;
-    let no_folder =
-        |error| BackendError::failed("The folders for pages cannot be made", error);
+fn open_parts(environment: Environment) -> Result<(Parts, Layout), Error> {
+    let path = Directory::database_path().map_err(Error::Home)?;
+    let grammars = Directory::grammars_directory().map_err(Error::Grammars)?;
     let pages = PageFolders {
-        pages: Directory::pages_directory().map_err(no_folder)?,
+        pages: Directory::pages_directory().map_err(Error::Pages)?,
         of_projects: Directory::PROJECT_PAGES.to_string(),
-        schemas: Directory::schema_directory().map_err(no_folder)?,
+        schemas: Directory::schema_directory().map_err(Error::Pages)?,
     };
     let settings = settings::Places {
-        settings: Directory::settings_path().map_err(no_home)?,
-        keys: Directory::keymap_path().map_err(no_home)?,
+        settings: Directory::settings_path().map_err(Error::Home)?,
+        keys: Directory::keymap_path().map_err(Error::Home)?,
     };
     let who = format!("{}/{}", meta::NAME, meta::VERSION);
     let grammars =
@@ -146,7 +144,7 @@ fn open(parts: Parts, layout: Layout, diagnostics: Diagnostics, cx: &mut App) {
     match Directory::themes_directory() {
         Ok(folder) => ui::watch_themes(folder, cx),
         Err(error) => tracing::error!(
-            error = &error as &dyn Error,
+            error = &error as &dyn std::error::Error,
             "the folder of themes cannot be made"
         ),
     }

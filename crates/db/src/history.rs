@@ -1,9 +1,8 @@
 //! The tables, and how an older database gets them.
 
-use domain::{BackendError, ErrorKind};
 use rusqlite::{Connection, TransactionBehavior};
 
-use crate::fault::{Attempt, Fault};
+use crate::Error;
 
 /// Each step moves the database one version on, `user_version` says how many it has behind it. What
 /// was released does not change any more, a change of the tables is a new step at the end.
@@ -166,7 +165,10 @@ pub(crate) const STEPS: &[&str] = &["
 
 /// Takes the steps that the database does not have yet, each in a transaction of its own. The
 /// version is read in it too, so two programs that start at once do not take a step twice.
-pub(crate) fn migrate(connection: &mut Connection, steps: &[&str]) -> Attempt<()> {
+pub(crate) fn move_on(
+    connection: &mut Connection,
+    steps: &[&str],
+) -> Result<(), Error> {
     // With the keys on, a step that makes a table anew would delete what points to the old one. It
     // cannot be changed inside a transaction.
     connection.pragma_update(None, "foreign_keys", false)?;
@@ -177,11 +179,10 @@ pub(crate) fn migrate(connection: &mut Connection, steps: &[&str]) -> Attempt<()
             transaction
                 .pragma_query_value(None, "user_version", |row| row.get(0))?;
         if version > steps.len() {
-            return Err(refused(format!(
-                "The database is of version {version} and this Aigent knows only those up to {}. \
-                 A newer Aigent can open it",
-                steps.len()
-            )));
+            return Err(Error::Newer {
+                version,
+                known: steps.len(),
+            });
         }
         let Some(step) = steps.get(version) else {
             break;
@@ -191,10 +192,7 @@ pub(crate) fn migrate(connection: &mut Connection, steps: &[&str]) -> Attempt<()
             .prepare("PRAGMA foreign_key_check")?
             .exists([])?
         {
-            return Err(refused(format!(
-                "Step {} of the database leaves records that point to nothing",
-                version + 1
-            )));
+            return Err(Error::Broken(version + 1));
         }
         transaction.pragma_update(None, "user_version", version + 1)?;
         transaction.commit()?;
@@ -203,19 +201,14 @@ pub(crate) fn migrate(connection: &mut Connection, steps: &[&str]) -> Attempt<()
     Ok(())
 }
 
-fn refused(message: String) -> Fault {
-    BackendError::new(ErrorKind::Failed, message).into()
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
-    use domain::{BackendError, ErrorKind};
     use rusqlite::Connection;
 
     use super::STEPS;
-    use crate::database::Store;
+    use crate::{Database, Error};
 
     const NOTES: &str =
         "CREATE TABLE note (id INTEGER PRIMARY KEY, text TEXT NOT NULL) STRICT;
@@ -234,10 +227,11 @@ mod tests {
         read(path, "PRAGMA user_version")
     }
 
-    fn fails(path: &Path, steps: &[&str]) -> BackendError {
-        let error = Store::open_with(path, steps).err().expect("it must fail");
-        assert_eq!(error.kind, ErrorKind::Failed);
-        assert!(error.message.contains(&path.display().to_string()));
+    fn fails(path: &Path, steps: &[&str]) -> Error {
+        let error = Database::open_with(path, steps)
+            .err()
+            .expect("it must fail");
+        assert!(error.to_string().contains(&path.display().to_string()));
         error
     }
 
@@ -245,11 +239,11 @@ mod tests {
     fn an_older_database_gets_only_the_steps_it_lacks() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("aigent.db");
-        drop(Store::open_with(&path, &[NOTES]).unwrap());
+        drop(Database::open_with(&path, &[NOTES]).unwrap());
         assert_eq!(version(&path), 1);
 
         // Taken again, the first step would fail.
-        drop(Store::open_with(&path, &[NOTES, TAGS]).unwrap());
+        drop(Database::open_with(&path, &[NOTES, TAGS]).unwrap());
         assert_eq!(version(&path), 2);
         assert_eq!(read(&path, "SELECT count(*) FROM note, tag"), 1);
     }
@@ -258,11 +252,11 @@ mod tests {
     fn a_failed_step_leaves_the_state_before_it() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("aigent.db");
-        drop(Store::open_with(&path, &[NOTES]).unwrap());
+        drop(Database::open_with(&path, &[NOTES]).unwrap());
 
         let broken = "DELETE FROM note; INSERT INTO nowhere VALUES (1);";
         let error = fails(&path, &[NOTES, TAGS, broken]);
-        assert!(error.causes()[0].contains("nowhere"), "{error:?}");
+        assert!(loadable::causes(&error)[0].contains("nowhere"), "{error:?}");
 
         // The step before the broken one holds.
         assert_eq!(version(&path), 2);
@@ -280,7 +274,7 @@ mod tests {
         let before = fs::read(&path).unwrap();
 
         let error = fails(&path, STEPS);
-        let cause = &error.causes()[0];
+        let cause = &loadable::causes(&error)[0];
         assert!(cause.contains("version 9"), "{cause}");
         assert!(cause.contains("newer Aigent"), "{cause}");
         assert_eq!(fs::read(&path).unwrap(), before);
@@ -295,7 +289,7 @@ mod tests {
                     INSERT INTO next SELECT * FROM note;
                     DROP TABLE note;
                     ALTER TABLE next RENAME TO note;";
-        drop(Store::open_with(&path, &[NOTES, TAGS, anew]).unwrap());
+        drop(Database::open_with(&path, &[NOTES, TAGS, anew]).unwrap());
         assert_eq!(read(&path, "SELECT count(*) FROM note, tag"), 1);
     }
 
@@ -304,7 +298,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("aigent.db");
         let error = fails(&path, &[NOTES, TAGS, "DELETE FROM note;"]);
-        assert!(error.causes()[0].contains("Step 3"), "{error:?}");
+        assert!(loadable::causes(&error)[0].contains("Step 3"), "{error:?}");
         assert_eq!(version(&path), 2);
         assert_eq!(read(&path, "SELECT count(*) FROM note"), 1);
     }

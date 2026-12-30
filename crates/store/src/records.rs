@@ -5,11 +5,12 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use db::Changed;
 use domain::{BackendError, ProjectId, Result, RunId, WorkspaceId};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
-use crate::{database::Store, fault::Attempt, views::ViewsChanged};
+use crate::{database::Store, fault::Attempt};
 
 /// Whose the records are, and for whom a page is drawn.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -71,9 +72,9 @@ impl Store {
             }
         }
 
-        let mut changes: Vec<ViewsChanged> = Vec::new();
+        let mut changes: Vec<Changed> = Vec::new();
         for record in &records {
-            let workspace = Some(record.owner.workspace.clone());
+            let workspace = Some(record.owner.workspace.to_string());
             let change = changes.iter_mut().find(|it| it.workspace == workspace);
             match change {
                 Some(change) => {
@@ -81,7 +82,7 @@ impl Store {
                         change.views.insert(record.kind.clone());
                     }
                 }
-                None => changes.push(ViewsChanged {
+                None => changes.push(Changed {
                     views: [record.kind.clone()].into(),
                     workspace,
                 }),
@@ -124,9 +125,9 @@ impl Store {
             Ok(count)
         })?;
         if count > 0 {
-            self.tell(&ViewsChanged {
+            self.tell(&Changed {
                 views: [kind.to_string()].into(),
-                workspace: Some(owner.workspace.clone()),
+                workspace: Some(owner.workspace.to_string()),
             });
         }
         Ok(count)

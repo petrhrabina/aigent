@@ -369,11 +369,18 @@ impl Backend for LocalBackend {
     }
 
     fn ui_state(&self, key: &str) -> Result<Option<Value>> {
-        self.store.ui_state(key)
+        self.store.database().state(key).map_err(|error| {
+            let what = format!("The state of the window {key} could not be read");
+            BackendError::failed(what, error)
+        })
     }
 
     fn set_ui_state(&self, key: &str, value: &Value) -> Result<()> {
-        self.store.set_ui_state(key, value)
+        let database = self.store.database();
+        database.set_state(key, value).map_err(|error| {
+            let what = format!("The state of the window {key} could not be saved");
+            BackendError::failed(what, error)
+        })
     }
 
     fn open_document(&self, cwd: &Path, path: &str) -> Result<OpenedDocument> {

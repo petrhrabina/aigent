@@ -7,6 +7,7 @@ use std::{
     sync::Arc,
 };
 
+use db::Changed;
 use domain::{BackendError, Listing, Result, SchemaInfo};
 use rusqlite::Connection;
 use serde_json::Value;
@@ -14,9 +15,7 @@ use serde_json::Value;
 use crate::{
     database::Store,
     fault::Attempt,
-    migrations::{STEPS, migrate},
     schema::{Kind, Schema, quoted},
-    views::ViewsChanged,
 };
 
 /// What the files say: the schemas that can be used, and the names of those that cannot.
@@ -68,7 +67,7 @@ fn read(folder: &Path) -> io::Result<Read> {
 /// Leaves only those schemas whose view SQLite can make and read, also by a name without quotes.
 fn keep_usable(read: &mut Read) -> Attempt<()> {
     let mut scratch = Connection::open_in_memory()?;
-    migrate(&mut scratch, STEPS)?;
+    db::make_tables(&mut scratch)?;
     for schema in std::mem::take(&mut read.schemas) {
         let name = &schema.kind.name;
         let attempt = scratch.execute_batch(&schema.view()).and_then(|()| {
@@ -224,7 +223,7 @@ impl Store {
         let kinds = schemas.values().map(|it| it.kind.clone()).collect();
         *current = schemas;
         drop(current);
-        self.tell(&ViewsChanged::everywhere(changed.into_iter().chain(gone)));
+        self.tell(&Changed::everywhere(changed.into_iter().chain(gone)));
         Ok(Listing {
             items: kinds,
             problems,

@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
+use db::Changed;
 use domain::{ProjectId, Result, ThreadId, WorkspaceId};
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -11,7 +12,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::database::Store;
-use crate::views::{THREADS, ViewsChanged};
+use crate::views::THREADS;
 
 /// What is known of one conversation.
 #[derive(Clone, Debug, PartialEq)]
@@ -110,7 +111,7 @@ impl Store {
         })?;
         // A draft is saved while it is being written, and no page can see it.
         if has_changed {
-            self.tell(&ViewsChanged::everywhere([THREADS.to_string()]));
+            self.tell(&Changed::everywhere([THREADS.to_string()]));
         }
         Ok(())
     }
@@ -126,7 +127,7 @@ impl Store {
             it.execute("DELETE FROM thread_meta WHERE conversation = ?1", [id])?;
             Ok(())
         })?;
-        self.tell(&ViewsChanged::everywhere([THREADS.to_string()]));
+        self.tell(&Changed::everywhere([THREADS.to_string()]));
         Ok(())
     }
 }

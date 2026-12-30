@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use claude_agent::{About, PermissionMode};
-use domain::{ChatOptions, Mode, Model, Result};
+use domain::{BackendError, ChatOptions, Mode, Model, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use store::Store;
@@ -100,7 +100,7 @@ struct StoredModel {
 impl Choices {
     /// Without the last ones Claude tells of them again, so what cannot be read is only written down.
     pub fn load(store: &Store) -> Self {
-        let stored = match store.ui_state(KEY) {
+        let stored = match store.database().state(KEY) {
             Ok(Some(value)) => {
                 serde_json::from_value(value).unwrap_or_else(|error| {
                     tracing::error!(%error, "the known models cannot be read");
@@ -143,7 +143,10 @@ impl Choices {
             model: self.model.clone(),
             effort: self.effort.clone(),
         };
-        store.set_ui_state(KEY, &json!(stored))
+        let database = store.database();
+        database.set_state(KEY, &json!(stored)).map_err(|error| {
+            BackendError::failed("The known models could not be saved", error)
+        })
     }
 
     /// The options of a new thread.

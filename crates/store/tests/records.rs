@@ -13,12 +13,13 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use db::Changed;
 use domain::{ErrorKind, ProjectId, RunId, ThreadId, WorkspaceId};
 use paths::Directory;
 use proptest::prelude::*;
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
-use store::{Owner, Store, ThreadMeta, ViewsChanged, Which};
+use store::{Owner, Store, ThreadMeta, Which};
 use support::{World, owner, price, prices, record};
 
 const ALL: &str = "select key, name, price, active from price_list
@@ -327,11 +328,12 @@ fn who_listens_hears_of_each_change_that_a_page_can_see() {
     let listener = heard.clone();
     world
         .store
-        .on_views_changed(move |it| listener.lock().unwrap().push(it.clone()));
+        .database()
+        .on_changed(move |it| listener.lock().unwrap().push(it.clone()));
     let news = || std::mem::take(&mut *heard.lock().unwrap());
-    let change = |views: &[&str], of: Option<&Owner>| ViewsChanged {
+    let change = |views: &[&str], of: Option<&Owner>| Changed {
         views: views.iter().map(ToString::to_string).collect(),
-        workspace: of.map(|it| it.workspace.clone()),
+        workspace: of.map(|it| it.workspace.to_string()),
     };
 
     let records = vec![

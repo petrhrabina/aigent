@@ -3,6 +3,7 @@
 
 use std::time::{Duration, SystemTime};
 
+use db::Changed;
 use domain::{
     BackendError, ProjectId, Result, RunId, State, WorkflowId, WorkspaceId,
     WorktreeId,
@@ -10,12 +11,7 @@ use domain::{
 use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
 use serde_json::Value;
 
-use crate::{
-    database::Store,
-    fault::Attempt,
-    records::Owner,
-    views::{RUNS, ViewsChanged},
-};
+use crate::{database::Store, fault::Attempt, records::Owner, views::RUNS};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkflowRow {
@@ -367,9 +363,9 @@ impl Store {
     /// A run of a workspace that is removed has nobody to be told to.
     fn tell_of_run(&self, workspace: Option<WorkspaceId>) {
         if workspace.is_some() {
-            self.tell(&ViewsChanged {
+            self.tell(&Changed {
                 views: [RUNS.to_string()].into(),
-                workspace,
+                workspace: workspace.map(|it| it.to_string()),
             });
         }
     }

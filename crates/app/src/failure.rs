@@ -1,9 +1,9 @@
 //! The window in place of the usual one when Aigent cannot start, such as when a newer version has
 //! changed the database.
 
+use std::error::Error;
 use std::path::Path;
 
-use domain::BackendError;
 use gpui_kit::component::{
     ActiveTheme,
     alert::Alert,
@@ -16,13 +16,14 @@ use gpui_kit::{
     TitlebarOptions, Window, WindowBounds, WindowOptions, div, open_window, px,
     size,
 };
+use loadable::causes;
 
 struct Failure {
     text: SharedString,
 }
 
 /// Tells what failed and why, and where the log is, if there is any.
-pub(crate) fn show(error: &BackendError, log: Option<&Path>, cx: &mut App) {
+pub(crate) fn show(error: &(dyn Error + 'static), log: Option<&Path>, cx: &mut App) {
     let failure = Failure {
         text: text(error, log).into(),
     };
@@ -45,9 +46,9 @@ pub(crate) fn show(error: &BackendError, log: Option<&Path>, cx: &mut App) {
 
 /// The error, its causes and the way to the log, each on a line of its own. All of it is the text of
 /// the alert, a long title would be cut.
-fn text(error: &BackendError, log: Option<&Path>) -> String {
-    let mut lines = vec![error.message.clone()];
-    lines.extend(error.causes());
+fn text(error: &(dyn Error + 'static), log: Option<&Path>) -> String {
+    let mut lines = vec![error.to_string()];
+    lines.extend(causes(error));
     lines.extend(log.map(|log| format!("Log: {}", log.display())));
     lines.join("\n")
 }
@@ -93,19 +94,20 @@ mod tests {
     use std::io;
     use std::path::Path;
 
-    use domain::BackendError;
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{AppContext as _, TestAppContext};
+
+    use crate::error::Error;
 
     /// The words of the window are those of the error, down to its last cause.
     #[gpui_kit::test]
     fn a_failed_start_says_why_in_a_window(cx: &mut TestAppContext) {
-        let cause = BackendError::failed("a cause", io::Error::other("no disk"));
-        let error = BackendError::failed("The database is broken", cause);
+        let error =
+            Error::Pages(io::Error::other(Error::Home(io::Error::other("no disk"))));
         let text = super::text(&error, Some(Path::new("/logs/run.jsonl")));
         assert_eq!(
             text,
-            "The database is broken\na cause\nno disk\nLog: /logs/run.jsonl"
+            "The folders for pages cannot be made\nThe home folder of Aigent cannot be used\nno disk\nLog: /logs/run.jsonl"
         );
 
         cx.update(|cx| {

@@ -14,10 +14,10 @@ use std::{
 };
 
 use domain::{ErrorKind, ProjectId, ThreadId, WorkspaceId};
+use loadable::causes;
 use paths::Directory;
 use process::Environment;
-use rusqlite::Connection;
-use serde_json::{Value, json};
+use serde_json::json;
 use store::{Store, ThreadMeta, WorkspaceRow, WorktreeRow};
 use tempfile::TempDir;
 
@@ -47,7 +47,7 @@ fn a_fresh_database_is_empty() {
     let (_folder, path) = place();
     let store = Store::open(&path).unwrap();
     assert_eq!(store.workspaces().unwrap(), []);
-    assert_eq!(store.ui_state("window").unwrap(), None);
+    assert_eq!(store.database().state("window").unwrap(), None);
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn everything_is_there_after_reopening() {
     let row = store
         .add_workspace("Aigent", Path::new("/code/aigent"))
         .unwrap();
-    store.set_ui_state("window", &window).unwrap();
+    store.database().set_state("window", &window).unwrap();
     drop(store);
 
     let store = Store::open(&path).unwrap();
@@ -77,7 +77,7 @@ fn everything_is_there_after_reopening() {
         cwd: "/code/aigent".into(),
     };
     assert_eq!(store.workspaces().unwrap(), [expected]);
-    assert_eq!(store.ui_state("window").unwrap(), Some(window));
+    assert_eq!(store.database().state("window").unwrap(), Some(window));
 }
 
 #[test]
@@ -162,38 +162,6 @@ fn a_move_behind_the_end_is_refused() {
 }
 
 #[test]
-fn a_value_of_the_state_is_replaced_and_removed() {
-    let (_folder, path) = place();
-    let store = Store::open(&path).unwrap();
-    for value in [json!({ "a": [1.5, true] }), json!("text"), Value::Null] {
-        store.set_ui_state("key", &value).unwrap();
-        assert_eq!(store.ui_state("key").unwrap(), Some(value));
-    }
-    store.remove_ui_state("key").unwrap();
-    assert_eq!(store.ui_state("key").unwrap(), None);
-    store.remove_ui_state("key").unwrap();
-}
-
-/// The store writes only JSON, but the file can be changed by another program.
-#[test]
-fn what_is_not_json_is_refused_and_told() {
-    let (_folder, path) = place();
-    let store = Store::open(&path).unwrap();
-    let other = Connection::open(&path).unwrap();
-    let broken = "INSERT INTO ui_state VALUES ('key', '{ width')";
-    other.execute(broken, []).unwrap_err();
-
-    other
-        .pragma_update(None, "ignore_check_constraints", true)
-        .unwrap();
-    other.execute(broken, []).unwrap();
-    let error = store.ui_state("key").unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Failed);
-    assert!(error.message.contains("key"), "{error}");
-    assert_eq!(error.causes().len(), 1);
-}
-
-#[test]
 fn writes_from_several_threads_all_arrive() {
     let (_folder, path) = place();
     let store = Store::open(&path).unwrap();
@@ -220,9 +188,8 @@ fn a_file_that_is_no_database_is_told_and_stays() {
     let content = "not a database ".repeat(1000);
     fs::write(&path, &content).unwrap();
     let error = Store::open(&path).err().unwrap();
-    assert_eq!(error.kind, ErrorKind::Failed);
-    assert!(error.message.contains(&path.display().to_string()));
-    assert!(error.causes()[0].contains("not a database"), "{error:?}");
+    assert!(error.to_string().contains(&path.display().to_string()));
+    assert!(causes(&error)[0].contains("not a database"), "{error:?}");
     assert_eq!(fs::read_to_string(&path).unwrap(), content);
 }
 
@@ -231,8 +198,7 @@ fn a_folder_that_is_not_there_is_told() {
     let (folder, _path) = place();
     let path = folder.path().join("nowhere/aigent.db");
     let error = Store::open(&path).err().unwrap();
-    assert_eq!(error.kind, ErrorKind::Failed);
-    assert_ne!(error.causes(), [] as [std::string::String; 0]);
+    assert_ne!(causes(&error), [] as [std::string::String; 0]);
 }
 
 /// The variable with the path of the database for [`child_that_ends_at_once`].

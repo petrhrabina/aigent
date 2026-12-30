@@ -8,14 +8,12 @@
 
 mod database;
 mod fault;
-mod migrations;
 mod projects;
 mod queries;
 mod records;
 mod schema;
 mod schemas;
 mod threads;
-mod ui_state;
 mod views;
 mod workflows;
 mod workspaces;
@@ -26,6 +24,5 @@ pub use queries::{Queries, QueryError};
 pub use records::{Owner, Record, Which};
 pub use schema::Kind;
 pub use threads::ThreadMeta;
-pub use views::ViewsChanged;
 pub use workflows::{RunRow, StepRow, WorkflowRow};
 pub use workspaces::WorkspaceRow;

@@ -28,7 +28,10 @@ const EXAMPLE_SCHEMA: (&str, &str) = (
 
 /// Writes them when there is no page yet, once for ever.
 pub(super) fn add(store: &Store, pages: &Path, schemas: &Path) -> Result<()> {
-    if store.ui_state(ADDED)?.is_some() {
+    let is_added = store.database().state(ADDED).map_err(|error| {
+        BackendError::failed("It is not known whether there are pages", error)
+    })?;
+    if is_added.is_some() {
         return Ok(());
     }
     let (templates, problems) = Templates::read(pages, None);
@@ -49,7 +52,10 @@ pub(super) fn add(store: &Store, pages: &Path, schemas: &Path) -> Result<()> {
             write(pages, EXAMPLE)?;
         }
     }
-    store.set_ui_state(ADDED, &json!(true))
+    let database = store.database();
+    database.set_state(ADDED, &json!(true)).map_err(|error| {
+        BackendError::failed("The default pages will be written again", error)
+    })
 }
 
 /// Says whether the file was written. One that is there already stays as it is.

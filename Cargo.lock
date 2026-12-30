@@ -396,12 +396,14 @@ version = "0.4.6"
 dependencies = [
  "app_state",
  "backend",
+ "db",
  "diagnostics",
  "domain",
  "explorer",
  "git",
  "gpui-kit",
  "grammars",
+ "loadable",
  "meta",
  "objc2 0.6.5",
  "paths",
@@ -412,6 +414,7 @@ dependencies = [
  "store",
  "taskfile",
  "terminal",
+ "thiserror 1.0.69",
  "tracing",
  "ui",
  "workbench",
@@ -810,6 +813,7 @@ dependencies = [
  "app_types",
  "claude_agent",
  "crossbeam-channel",
+ "db",
  "diagnostics",
  "domain",
  "floem_rope",
@@ -1969,6 +1973,20 @@ name = "data-url"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
+
+[[package]]
+name = "db"
+version = "0.4.6"
+dependencies = [
+ "diagnostics",
+ "fs",
+ "loadable",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tracing",
+]
 
 [[package]]
 name = "deranged"
@@ -9796,9 +9814,11 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 name = "store"
 version = "0.4.6"
 dependencies = [
+ "db",
  "domain",
  "fs",
  "jsonschema",
+ "loadable",
  "paths",
  "process",
  "proptest",
@@ -9806,7 +9826,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "tracing",
 ]
 
 [[package]]

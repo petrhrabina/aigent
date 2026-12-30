@@ -31,6 +31,7 @@ floem_rope = { workspace = true }
 
 app_types    = { workspace = true }
 claude_agent = { workspace = true }
+db           = { workspace = true }
 domain       = { workspace = true }
 fs           = { workspace = true }
 git          = { workspace = true }

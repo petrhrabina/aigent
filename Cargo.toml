@@ -17,6 +17,7 @@ app_types       = { path = "crates/app_types" }
 backend         = { path = "crates/backend" }
 buffer          = { path = "crates/buffer" }
 claude_agent    = { path = "crates/claude_agent" }
+db              = { path = "crates/db" }
 diagnostics     = { path = "crates/diagnostics" }
 diff_view       = { path = "crates/diff_view" }
 document        = { path = "crates/document" }

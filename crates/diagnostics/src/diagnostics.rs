@@ -41,6 +41,7 @@ const OWN_CRATES: &[&str] = &[
     "backend",
     "buffer",
     "claude_agent",
+    "db",
     "diagnostics",
     "diff_view",
     "document",
