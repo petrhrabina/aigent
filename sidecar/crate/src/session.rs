@@ -23,6 +23,7 @@ use crate::{
     About, ContextUsage, Effort, Elicitation, Error, Limits, McpServer, Message,
     Options, Page, Permission, PermissionMode, Result, Rewind, TaskOutput, Tool,
     conversations::{Conversations, Fork},
+    dropped,
     sidecar::{Feed, Sidecar, lock},
 };
 
@@ -170,11 +171,7 @@ impl Session {
         let interrupted: Result<IgnoredAny> =
             self.call_in(&old, "interrupt", &json!([])).await;
 
-        if let Err(error) = interrupted {
-            tracing::debug!(
-                "the turn of the session before the edit was not interrupted: {error}"
-            );
-        }
+        dropped::failed(interrupted, "the turn before the edit was not interrupted");
 
         self.close(&old).await?;
 
@@ -436,12 +433,11 @@ impl Session {
 
                 if output != last {
                     last = output.clone();
-                    if sender.unbounded_send(output).is_err() {
-                        // The loop ends by it.
-                        tracing::trace!(
-                            "nobody reads the output of the task any more"
-                        );
-                    }
+                    // Nobody reads any more, which ends the loop.
+                    dropped::unsent(
+                        sender.unbounded_send(output),
+                        "nobody reads the output of the task any more",
+                    );
                 }
 
                 thread::sleep(PAUSE);
@@ -524,9 +520,7 @@ impl Drop for Session {
                 .post("session/close", &json!({ "session": id }), None);
 
         // When the sidecar has ended, the session is over anyway.
-        if let Err(error) = closed {
-            tracing::trace!("the session was not closed: {error}");
-        }
+        dropped::failed(closed, "the session was not closed");
     }
 }
 
@@ -564,9 +558,7 @@ impl Drop for Unfinished<'_> {
                 None,
             );
 
-            if let Err(error) = closed {
-                tracing::trace!("the session was not closed: {error}");
-            }
+            dropped::failed(closed, "the session was not closed");
             session.feed.close(Some(error.to_owned()));
         }
     }

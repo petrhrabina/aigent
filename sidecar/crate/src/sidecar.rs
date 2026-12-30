@@ -21,7 +21,7 @@ use serde::{
 use serde_json::{Value, json, value::RawValue};
 
 use crate::{
-    Elicitation, Error, Event, Message, Permission, Result,
+    Elicitation, Error, Event, Message, Permission, Result, dropped,
     tool::{Handler, Tool},
 };
 
@@ -83,10 +83,11 @@ impl Feed {
     pub(crate) fn close(&self, error: Option<String>) {
         let events = lock(&self.events).take();
 
-        if let Some(events) = events
-            && events.unbounded_send(Event::Closed(error)).is_err()
-        {
-            tracing::trace!("nobody reads that the sidecar has closed");
+        if let Some(events) = events {
+            dropped::unsent(
+                events.unbounded_send(Event::Closed(error)),
+                "nobody reads that the sidecar has closed",
+            );
         }
     }
 
@@ -104,10 +105,11 @@ impl Feed {
         let events = lock(&self.events).clone();
 
         // An event nobody reads is dropped here, outside the locks: a permission answers itself.
-        if let Some(events) = events
-            && events.unbounded_send(event).is_err()
-        {
-            tracing::trace!("nobody reads the events of the sidecar any more");
+        if let Some(events) = events {
+            dropped::unsent(
+                events.unbounded_send(event),
+                "nobody reads the events of the sidecar any more",
+            );
         }
     }
 }
@@ -241,9 +243,10 @@ impl Sidecar {
 
     pub(crate) fn respond(&self, id: u64, result: &Value) {
         // When the sidecar is gone, nobody waits for the answer.
-        if let Err(error) = self.send(json!({ "id": id, "result": result })) {
-            tracing::trace!("an answer to the sidecar was not sent: {error}");
-        }
+        dropped::failed(
+            self.send(json!({ "id": id, "result": result })),
+            "an answer to the sidecar was not sent",
+        );
     }
 
     pub(crate) fn listen(&self, session: &str, feed: Arc<Feed>, tools: &[Tool]) {
@@ -333,11 +336,10 @@ impl Sidecar {
             (Some(method), Some(id)) => {
                 let error = json!({ "code": -32601, "message": format!("Unknown method: {method}") });
 
-                if let Err(error) = self.send(json!({ "id": id, "error": error })) {
-                    tracing::trace!(
-                        "an answer to the sidecar was not sent: {error}"
-                    );
-                }
+                dropped::failed(
+                    self.send(json!({ "id": id, "error": error })),
+                    "an answer to the sidecar was not sent",
+                );
             }
             (Some(_), None) => {}
         }
@@ -355,9 +357,10 @@ impl Sidecar {
             (None, None) => Ok(RawValue::NULL.to_owned()),
         };
 
-        if sender.send(answer).is_err() {
-            tracing::trace!("the one who asked has stopped waiting for the answer");
-        }
+        dropped::unsent(
+            sender.send(answer),
+            "the one who asked has stopped waiting for the answer",
+        );
     }
 
     fn feed(&self, session: &str) -> Option<Arc<Feed>> {

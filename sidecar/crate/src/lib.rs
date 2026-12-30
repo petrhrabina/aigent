@@ -30,6 +30,7 @@
 
 mod claude;
 mod conversations;
+mod dropped;
 mod info;
 mod message;
 mod options;

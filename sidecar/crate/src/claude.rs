@@ -4,7 +4,7 @@ use futures::channel::oneshot;
 use serde_json::json;
 
 use crate::{
-    About, Conversations, Error, Events, Options, Result, Session, program,
+    About, Conversations, Error, Events, Options, Result, Session, dropped, program,
     sidecar::Sidecar,
 };
 
@@ -34,11 +34,10 @@ impl Claude {
 
         // The first start unpacks the sidecar, which would block the thread of the caller.
         thread::spawn(move || {
-            if sender.send(prepare(settings)).is_err() {
-                tracing::trace!(
-                    "the start was given up before the sidecar was ready"
-                );
-            }
+            dropped::unsent(
+                sender.send(prepare(settings)),
+                "the start was given up before the sidecar was ready",
+            );
         });
 
         let (command, claude_code) = prepared.await.map_err(|_| Error::Ended)??;
