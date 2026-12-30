@@ -34,7 +34,7 @@ impl AppState {
     /// The tools work over another folder.
     pub(crate) fn show_files(&mut self, cx: &mut Context<Self>) {
         let cwd = self.data.cwd().filter(|_| self.offers_explorer());
-        let left_out = self.data.settings.files.left_out.clone();
+        let left_out = self.settings(cx).files.left_out.clone();
         if let Some(explorer) = &self.explorer {
             explorer.update(cx, |it, cx| {
                 it.set_left_out(left_out, cx);

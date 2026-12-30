@@ -79,7 +79,7 @@ pub struct TerminalView {
 
 impl TerminalView {
     pub(crate) fn settings(&self, cx: &App) -> Arc<Settings> {
-        self.state.read(cx).settings.clone()
+        self.state.read(cx).settings(cx).clone()
     }
 
     fn new(

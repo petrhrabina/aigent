@@ -408,6 +408,7 @@ dependencies = [
  "process",
  "search",
  "serde_json",
+ "settings",
  "store",
  "taskfile",
  "terminal",
@@ -2241,7 +2242,6 @@ dependencies = [
  "language",
  "loadable",
  "serde_json",
- "settings",
 ]
 
 [[package]]
@@ -9489,9 +9489,19 @@ dependencies = [
 name = "settings"
 version = "0.4.6"
 dependencies = [
+ "crossbeam-channel",
+ "diagnostics",
+ "events",
+ "fs",
+ "futures",
+ "gpui-kit",
+ "parking_lot",
  "serde",
  "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
  "toml_edit 0.22.27",
+ "tracing",
 ]
 
 [[package]]
@@ -9499,7 +9509,6 @@ name = "settings_view"
 version = "0.4.6"
 dependencies = [
  "app_state",
- "domain",
  "gpui-kit",
  "serde_json",
  "settings",

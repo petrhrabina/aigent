@@ -71,7 +71,7 @@ impl AppState {
     /// The tools work over another folder.
     pub(crate) fn search_elsewhere(&mut self, cx: &mut Context<Self>) {
         let cwd = self.data.cwd().filter(|_| self.offers_search());
-        let left_out = self.data.settings.files.left_out.clone();
+        let left_out = self.settings(cx).files.left_out.clone();
         if let Some(Search { contents, names }) = &self.search {
             contents.update(cx, |it, cx| {
                 it.set_left_out(left_out.clone());
@@ -96,7 +96,7 @@ impl AppState {
     /// The user wants to see other files in no list.
     pub(crate) fn leave_out(&mut self, cx: &mut Context<Self>) {
         self.show_files(cx);
-        let left_out = self.data.settings.files.left_out.clone();
+        let left_out = self.settings(cx).files.left_out.clone();
         if let Some(Search { contents, names }) = &self.search {
             contents.update(cx, |it, _| it.set_left_out(left_out.clone()));
             names.update(cx, |it, cx| it.set_left_out(left_out, cx));

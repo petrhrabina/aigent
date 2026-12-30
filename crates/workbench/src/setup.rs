@@ -1,12 +1,11 @@
 //! What the user has set up reaches the window here: the look, the keys, and the commands for both.
 
 use app_state::AppState;
-use domain::ConfigurationFile;
 use gpui_kit::component::{ThemeRegistry, WindowExt};
 use gpui_kit::{
-    Action, App, ClipboardItem, Context, Div, Global, SharedString, Window,
+    Action, App, ClipboardItem, Context, Div, Entity, Global, SharedString, Window,
 };
-use settings::{KeyRow, Problem, ThemeChoice};
+use settings::{File, KeyRow, Preferences, Problem, ThemeChoice};
 use settings_view::CommandKey;
 
 use crate::actions::{
@@ -39,9 +38,13 @@ pub(crate) struct Setup {
 }
 
 impl Workbench {
+    fn preferences(&self, cx: &App) -> Entity<Preferences> {
+        self.state.read(cx).preferences().clone()
+    }
+
     /// Is called once, from `new`.
     pub(crate) fn set_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        ui::wear(&self.state.read(cx).settings.clone(), cx);
+        ui::wear(&self.state.read(cx).settings(cx).clone(), cx);
         cx.observe_window_appearance(window, |_, _, cx| ui::system_changed(cx))
             .detach();
         cx.observe_global_in::<ThemeRegistry>(window, |this, _, cx| {
@@ -50,8 +53,8 @@ impl Workbench {
         .detach();
         // What is wrong is told only once the window can show it.
         cx.defer_in(window, |this, _, cx| {
-            this.state
-                .update(cx, app_state::AppState::tell_settings_mistakes);
+            this.preferences(cx)
+                .update(cx, Preferences::tell_mistakes_of_settings);
             this.load_keys(cx);
             this.follow_settings(cx);
         });
@@ -59,24 +62,25 @@ impl Workbench {
 
     /// Is called with each change of the state.
     pub(crate) fn follow_settings(&mut self, cx: &mut Context<Self>) {
-        if self.state.read(cx).configuration.keys != self.setup.keys {
+        if self.preferences(cx).read(cx).configuration().keys != self.setup.keys {
             self.load_keys(cx);
         }
         self.tell_key_mistakes_of_file(cx);
         if !self.setup.is_previewing {
-            ui::wear(&self.state.read(cx).settings.clone(), cx);
+            ui::wear(&self.state.read(cx).settings(cx).clone(), cx);
             self.tell_theme_mistakes(cx);
         }
     }
 
     fn load_keys(&mut self, cx: &mut Context<Self>) {
-        self.setup.keys = self.state.read(cx).configuration.keys.clone();
+        let configuration = self.preferences(cx).read(cx).configuration().clone();
+        self.setup.keys.clone_from(&configuration.keys);
         self.setup.key_mistakes = keymap::load(&self.setup.keys, cx);
         cx.notify();
     }
 
     fn tell_key_mistakes_of_file(&mut self, cx: &mut Context<Self>) {
-        let configuration = self.state.read(cx).configuration.clone();
+        let configuration = self.preferences(cx).read(cx).configuration().clone();
         let of_file = configuration.keys_problems.iter();
         // The lines of the old text are not those of the broken one.
         let of_keys = if configuration.are_keys_old {
@@ -97,8 +101,8 @@ impl Workbench {
     }
 
     fn tell(&self, of: &'static str, mistakes: Vec<String>, cx: &mut Context<Self>) {
-        self.state
-            .update(cx, |state, cx| state.tell_mistakes(of, mistakes, cx));
+        self.preferences(cx)
+            .update(cx, |it, cx| it.tell_mistakes(of, mistakes, cx));
     }
 
     /// Shows the window in the theme, until the user chooses one or leaves the palette.
@@ -108,7 +112,7 @@ impl Workbench {
             return;
         }
         self.setup.is_previewing = true;
-        let mut settings = self.state.read(cx).settings.as_ref().clone();
+        let mut settings = self.state.read(cx).settings(cx).as_ref().clone();
         let window = &mut settings.window;
         if row.is_dark {
             window.theme = ThemeChoice::Dark;
@@ -122,7 +126,7 @@ impl Workbench {
 
     pub(crate) fn end_preview(&mut self, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.setup.is_previewing) {
-            ui::wear(&self.state.read(cx).settings.clone(), cx);
+            ui::wear(&self.state.read(cx).settings(cx).clone(), cx);
         }
     }
 
@@ -148,24 +152,16 @@ impl Workbench {
         let root = on_state::<OpenSettings>(self, root, AppState::open_settings, cx);
         let file = |file| {
             move |state: &mut AppState, cx: &mut Context<AppState>| {
-                state.open_configuration_file(file, cx);
+                state.open_file_of_settings(file, cx);
             }
         };
-        let root = on_state::<OpenSettingsFile>(
-            self,
-            root,
-            file(ConfigurationFile::Settings),
-            cx,
-        );
-        let root = on_state::<OpenKeymapFile>(
-            self,
-            root,
-            file(ConfigurationFile::Keys),
-            cx,
-        );
+        let root =
+            on_state::<OpenSettingsFile>(self, root, file(File::Settings), cx);
+        let root = on_state::<OpenKeymapFile>(self, root, file(File::Keys), cx);
         let zoom = |is_in| {
             move |state: &mut AppState, cx: &mut Context<AppState>| {
-                state.zoom(is_in, cx);
+                let preferences = state.preferences().clone();
+                preferences.update(cx, |it, cx| it.zoom(is_in, cx));
             }
         };
         let root = on_state::<ZoomIn>(self, root, zoom(Some(true)), cx);

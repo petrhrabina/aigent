@@ -4,12 +4,12 @@
 
 mod chat;
 mod code;
-mod configuration;
 mod conversation;
 mod documents;
 mod explorer;
 mod files;
 mod pages;
+mod preferences;
 mod samples;
 mod servers;
 mod simulation;
@@ -39,7 +39,6 @@ use git::{Change, ChangeKind, Changed, Patch, Repositories, Status};
 use language::{Grammar, Language};
 use search::{Found, Id, Query, Searcher};
 use serde_json::Value;
-use settings::Configuration;
 use simulation::{Simulation, written};
 use terminal::{FakeShell, Opened, Shells, Start};
 use workflow::Checker;
@@ -121,7 +120,8 @@ pub struct MockBackend {
     documents: Documents,
     pages: Pages,
     checker: Checker,
-    configuration: configuration::Files,
+    preferences: preferences::Written,
+    preferences_changed: events::Sender<()>,
 }
 
 impl MockBackend {
@@ -135,6 +135,7 @@ impl MockBackend {
             searcher: Some(self.clone()),
             tasks: Some(self.clone()),
             files: Some(self.clone()),
+            settings: Some(self.clone()),
         }
     }
 
@@ -153,7 +154,8 @@ impl MockBackend {
             documents: Documents::default(),
             pages: Pages::default(),
             checker: Checker::default(),
-            configuration: configuration::Files::default(),
+            preferences: preferences::Written::default(),
+            preferences_changed: events::Sender::default(),
         }
     }
 
@@ -254,21 +256,21 @@ impl MockBackend {
 
     /// Writes `settings.toml` as the user does in another program.
     pub fn write_settings(&self, text: &str) {
-        if self.configuration.write(Some(text), None) {
-            self.send(&BackendEvent::ConfigurationChanged);
+        if self.preferences.write(Some(text), None) {
+            self.preferences_changed.send(&());
         }
     }
 
     /// Writes `keymap.toml` as the user does in another program.
     pub fn write_keys(&self, text: &str) {
-        if self.configuration.write(None, Some(text)) {
-            self.send(&BackendEvent::ConfigurationChanged);
+        if self.preferences.write(None, Some(text)) {
+            self.preferences_changed.send(&());
         }
     }
 
     /// The text of `settings.toml`.
     pub fn settings_file(&self) -> String {
-        self.configuration.settings()
+        self.preferences.settings()
     }
 
     /// Writes a file as another program does, `None` removes it. An open document is told of it.
@@ -1042,17 +1044,6 @@ impl Backend for MockBackend {
     fn set_ui_state(&self, key: &str, value: &Value) -> Result<()> {
         let mut data = self.answer();
         data.ui_state.insert(key.to_string(), value.clone());
-        Ok(())
-    }
-
-    fn configuration(&self) -> Arc<Configuration> {
-        self.configuration.now()
-    }
-
-    fn set_setting(&self, key: &str, value: Option<&Value>) -> Result<()> {
-        if self.configuration.set(key, value)? {
-            self.send(&BackendEvent::ConfigurationChanged);
-        }
         Ok(())
     }
 

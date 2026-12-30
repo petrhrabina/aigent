@@ -7,7 +7,6 @@
 
 mod claude;
 mod colours;
-mod configuration;
 mod documents;
 mod edits;
 mod language_server;
@@ -26,13 +25,13 @@ use std::time::Duration;
 use std::{env, io};
 
 use domain::{
-    Backend, BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption,
-    ConfigurationFile, Decision, DocumentCopy, DocumentOrigin, DocumentText,
-    EventSender, Feature, FileEdit, Joint, Listing, NewProject, NewRun, NewThread,
-    NewWorktree, OpenedDocument, Page, PageContent, PageScope, Profile, ProfileId,
-    Project, ProjectId, Result, Run, RunId, SchemaInfo, Thread, ThreadDetail,
-    ThreadId, Trial, Workflow, WorkflowId, WorkflowProblem, Workspace, WorkspaceId,
-    Worktree, WorktreeId, WorktreeLoss, checked_name, folder_name,
+    Backend, BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption, Decision,
+    DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature, FileEdit,
+    Joint, Listing, NewProject, NewRun, NewThread, NewWorktree, OpenedDocument,
+    Page, PageContent, PageScope, Profile, ProfileId, Project, ProjectId, Result,
+    Run, RunId, SchemaInfo, Thread, ThreadDetail, ThreadId, Trial, Workflow,
+    WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree, WorktreeId,
+    WorktreeLoss, checked_name, folder_name,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use git::Patch;
@@ -42,10 +41,8 @@ use parking_lot::Mutex;
 use process::Environment;
 use rpc::{RpcError, proxy::ProxyNotification};
 use serde_json::Value;
-use settings::Configuration;
 use store::{Store, WorkspaceRow};
 
-use configuration::Configured;
 use root::{Error as NoAnswer, Root, Roots};
 
 use crate::notifications::Reader;
@@ -55,7 +52,6 @@ use workflows::Workflows;
 
 pub use crate::pages::PageFolders;
 pub use claude::ClaudeSettings;
-pub use configuration::ConfigurationFiles;
 pub use transcript::TranscriptReader;
 
 /// How long the end of the application waits for the language servers. One that does not listen is
@@ -77,8 +73,8 @@ pub struct LocalBackend {
     workflows: Option<Workflows>,
     /// `None` offers no pages. The threads look here too, once Claude starts.
     pages: Arc<OnceLock<Arc<Pages>>>,
-    /// `None` offers no settings, the default ones hold.
-    configured: Option<Arc<Configured>>,
+    /// `None` starts the Claude that is found.
+    settings: Option<Arc<dyn settings::Files>>,
     /// For all programs that work here: git with its hooks and Claude Code.
     environment: Environment,
 }
@@ -97,7 +93,7 @@ impl LocalBackend {
             grammars: None,
             workflows: None,
             pages: Arc::default(),
-            configured: None,
+            settings: None,
             environment: Environment::inherited(),
         };
         backend.listen();
@@ -123,13 +119,11 @@ impl LocalBackend {
         backend
     }
 
-    /// With the settings and the keys of the user. It comes before [`Self::with_claude`], which looks
-    /// there for its program.
+    /// Looks into the settings of the user for the program of Claude. It comes before [`Self::with_claude`].
     #[must_use]
-    pub fn with_configuration(self, files: ConfigurationFiles) -> Self {
-        let configured = Configured::start(files, self.events.clone());
+    pub fn with_settings(self, settings: Arc<dyn settings::Files>) -> Self {
         Self {
-            configured: Some(configured),
+            settings: Some(settings),
             ..self
         }
     }
@@ -183,11 +177,11 @@ impl LocalBackend {
     pub fn with_claude(mut self, settings: ClaudeSettings) -> Result<Self> {
         let (store, events) = (self.store.clone(), self.events.clone());
         let environment = self.environment.clone();
-        let (pages, configured) = (self.pages.clone(), self.configured.clone());
+        let (pages, chosen) = (self.pages.clone(), self.settings.clone());
         self.threads = Some(Threads::new(
             settings,
             environment,
-            configured,
+            chosen,
             store,
             events,
             pages,
@@ -313,7 +307,6 @@ impl Backend for LocalBackend {
             Feature::Threads | Feature::Profiles => self.threads.is_some(),
             Feature::Workflows => self.workflows.is_some(),
             Feature::Pages => self.pages.get().is_some(),
-            Feature::Settings => self.configured.is_some(),
         }
     }
 
@@ -381,25 +374,6 @@ impl Backend for LocalBackend {
 
     fn set_ui_state(&self, key: &str, value: &Value) -> Result<()> {
         self.store.set_ui_state(key, value)
-    }
-
-    fn configuration(&self) -> Arc<Configuration> {
-        let configured = self.configured.as_ref();
-        configured.map_or_default(|it| it.now())
-    }
-
-    fn set_setting(&self, key: &str, value: Option<&Value>) -> Result<()> {
-        match &self.configured {
-            Some(configured) => configured.set(key, value),
-            None => Err(BackendError::not_offered("change a setting")),
-        }
-    }
-
-    fn configuration_file(&self, file: ConfigurationFile) -> Result<PathBuf> {
-        match &self.configured {
-            Some(configured) => configured.file(file),
-            None => Err(BackendError::not_offered("file of settings")),
-        }
     }
 
     fn open_document(&self, cwd: &Path, path: &str) -> Result<OpenedDocument> {

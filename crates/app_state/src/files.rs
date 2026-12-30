@@ -59,7 +59,7 @@ impl AppState {
                             let mut document =
                                 Document::new(backend, cwd, path, opened);
                             this.known_diagnostics.give_to(&mut document, cx);
-                            document.set_autosave(this.autosave(), cx);
+                            document.set_autosave(this.autosave(cx), cx);
                             document
                         })
                     });
@@ -192,7 +192,7 @@ impl AppState {
         tabs: Vec<EditorTab>,
         cx: &mut Context<Self>,
     ) -> Task<Option<EditorTab>> {
-        self.save_documents(tabs, self.data.settings.editor.format_on_save, cx)
+        self.save_documents(tabs, self.settings(cx).editor.format_on_save, cx)
     }
 
     /// As [`Self::save_tabs`], `formats` says whether the texts are formatted first.

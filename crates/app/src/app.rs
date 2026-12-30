@@ -10,7 +10,7 @@ mod quit;
 use std::{env, error::Error, io, sync::Arc};
 
 use app_state::{AppState, Layout, Parts};
-use backend::{ClaudeSettings, ConfigurationFiles, LocalBackend, PageFolders};
+use backend::{ClaudeSettings, LocalBackend, PageFolders};
 use diagnostics::Diagnostics;
 use domain::BackendError;
 use explorer::LocalFiles;
@@ -107,7 +107,7 @@ fn open_parts(environment: Environment) -> domain::Result<(Parts, Layout)> {
         of_projects: Directory::PROJECT_PAGES.to_string(),
         schemas: Directory::schema_directory().map_err(no_folder)?,
     };
-    let files = ConfigurationFiles {
+    let settings = settings::Places {
         settings: Directory::settings_path().map_err(no_home)?,
         keys: Directory::keymap_path().map_err(no_home)?,
     };
@@ -116,11 +116,12 @@ fn open_parts(environment: Environment) -> domain::Result<(Parts, Layout)> {
         Grammars::new(grammars, Release::current(who, environment.clone()));
     let programs = Programs::of_user();
     let tasks = LocalTasks::new(&programs.task, environment.clone());
+    let settings = Arc::new(settings::LocalFiles::new(settings));
     let backend = LocalBackend::new(Store::open(&path)?)
         .with_environment(environment)
         .with_grammars(grammars)
         .with_pages(pages)?
-        .with_configuration(files);
+        .with_settings(settings.clone());
     let shells = LocalShells::new(backend.roots().clone(), programs);
     let repositories = LocalRepositories::new(backend.roots().clone());
     let backend = backend
@@ -135,6 +136,7 @@ fn open_parts(environment: Environment) -> domain::Result<(Parts, Layout)> {
         repositories: Some(Arc::new(repositories)),
         searcher: Some(Arc::new(searcher)),
         files: Some(Arc::new(files)),
+        settings: Some(settings),
         tasks: Some(Arc::new(tasks)),
     };
     Ok((parts, layout))

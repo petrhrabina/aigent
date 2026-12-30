@@ -13,36 +13,51 @@ const SYSTEM_FONT: &str = ".SystemUIFont";
 /// Smaller letters would only make a terminal of thousands of columns.
 const SMALLEST_FONT: f64 = 4.;
 
+/// All settings, by the sections of the file. What each does is in [`crate::SETTINGS`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct Settings {
+    /// `[window]`
     pub window: WindowSettings,
+    /// `[editor]`
     pub editor: EditorSettings,
+    /// `[terminal]`
     pub terminal: TerminalSettings,
+    /// `[files]`
     pub files: FileSettings,
+    /// `[claude]`
     pub claude: ClaudeSettings,
 }
 
+/// The look of the window.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct WindowSettings {
+    /// Which of the two themes is on.
     pub theme: ThemeChoice,
+    /// The name of the dark one.
     pub dark_theme: String,
+    /// The name of the light one.
     pub light_theme: String,
     font_family: String,
     font_size: f64,
+    /// The size of everything is multiplied by it.
     pub zoom: f64,
 }
 
+/// When the window is dark.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ThemeChoice {
+    /// Always.
     Dark,
+    /// Never.
     Light,
     /// As the system has it now.
     System,
 }
 
+/// How a file is shown and written.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 #[expect(
@@ -52,30 +67,43 @@ pub enum ThemeChoice {
 pub struct EditorSettings {
     font_family: String,
     font_size: f64,
+    /// Times the size of the letters.
     pub line_height: f64,
+    /// How many columns the character of a tab takes.
     pub tab_width: usize,
+    /// A long line goes on in the next row.
     pub wrap: bool,
+    /// Spaces and tabs are drawn.
     pub show_whitespace: bool,
+    /// Lines are drawn down from each indentation.
     pub indent_guides: bool,
+    /// The numbers are beside the lines.
     pub line_numbers: bool,
+    /// The last line can be scrolled to the top.
     pub scroll_beyond_last_line: bool,
+    /// A bracket or a quote brings the other one.
     pub close_brackets: bool,
+    /// The language server formats the file before each save.
     pub format_on_save: bool,
     /// In milliseconds, zero is never.
     pub autosave_delay: u64,
 }
 
+/// The terminals.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct TerminalSettings {
     font_family: String,
     font_size: f64,
+    /// Times the height of the font.
     pub line_height: f64,
     /// Empty is the login shell of the user.
     pub shell: String,
+    /// What the shell is started with. Without a shell they are not used.
     pub shell_arguments: Vec<String>,
 }
 
+/// The lists of files and the search.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct FileSettings {
@@ -83,6 +111,7 @@ pub struct FileSettings {
     pub left_out: Vec<String>,
 }
 
+/// Claude Code.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct ClaudeSettings {
@@ -151,6 +180,7 @@ impl Settings {
         (or(family, SYSTEM_FONT), self.zoomed(*size))
     }
 
+    /// The family and the size of the letters of the editor.
     #[must_use]
     pub fn editor_font(&self) -> (&str, f32) {
         let own = &self.editor.font_family;

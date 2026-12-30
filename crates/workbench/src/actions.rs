@@ -347,7 +347,7 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState, cx: &App) -> boo
         (state.offers(Feature::Pages), &[&ShowPages]),
         (state.offers(Feature::Workflows), &[&ShowWorkflows]),
         (
-            state.offers(Feature::Settings),
+            state.offers_settings(cx),
             &[
                 &ToggleFormatOnSave,
                 &OpenSettings,

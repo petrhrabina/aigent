@@ -21,7 +21,6 @@ events      = { workspace = true }
 git         = { workspace = true }
 language    = { workspace = true }
 loadable    = { workspace = true }
-settings    = { workspace = true }
 
 [lints]
 workspace = true

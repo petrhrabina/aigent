@@ -1,7 +1,6 @@
 //! The title bar of the window. The application draws it, the system adds only its three buttons.
 
 use app_state::{AppState, WindowPlace};
-use domain::Feature;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, Selectable, Sizable, StyledExt,
     TitleBar,
@@ -125,9 +124,7 @@ pub(crate) fn title_bar(
                 .gap_1()
                 .pr_2()
                 .when(data.offers_tasks(), |this| this.child(run_menu(state, cx)))
-                .when(data.offers(Feature::Settings), |this| {
-                    this.child(app_menu())
-                }),
+                .when(data.offers_settings(cx), |this| this.child(app_menu())),
         )
 }
 

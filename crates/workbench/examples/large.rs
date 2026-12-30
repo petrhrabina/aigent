@@ -190,6 +190,7 @@ fn open(folder: &Path) -> Bench {
                 repositories: Some(Arc::new(git)),
                 searcher: Some(Arc::new(searcher)),
                 files: Some(Arc::new(files)),
+                settings: None,
                 backend: Arc::new(backend),
                 shells: None,
                 tasks: None,

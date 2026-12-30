@@ -16,8 +16,6 @@ use futures::executor::block_on;
 use parking_lot::Mutex;
 use process::Environment;
 
-use crate::configuration::Configured;
-
 /// The variable of Claude Code with the folder of its settings and conversations.
 const CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
 
@@ -96,7 +94,7 @@ pub(crate) struct Account {
     /// Nothing starts until it is known.
     environment: Environment,
     /// Where the user can have chosen the program.
-    configured: Option<Arc<Configured>>,
+    chosen: Option<Arc<dyn settings::Files>>,
     /// One for all threads. The number tells it from the one that was here before it.
     running: Mutex<(u64, Option<Claude>)>,
 }
@@ -105,12 +103,12 @@ impl Account {
     pub fn new(
         settings: ClaudeSettings,
         environment: Environment,
-        configured: Option<Arc<Configured>>,
+        chosen: Option<Arc<dyn settings::Files>>,
     ) -> Self {
         Self {
             settings,
             environment,
-            configured,
+            chosen,
             running: Mutex::new((0, None)),
         }
     }
@@ -201,10 +199,8 @@ impl Account {
 
     /// The program to start, `None` is the one that is found.
     fn program(&self) -> Option<PathBuf> {
-        let configured = self.configured.as_ref().map(|it| it.now());
-        let chosen = configured
-            .as_ref()
-            .map(|it| it.settings.claude.program.trim());
+        let chosen = self.chosen.as_ref().map(|it| it.now());
+        let chosen = chosen.as_ref().map(|it| it.settings.claude.program.trim());
         let chosen = chosen.filter(|it| !it.is_empty()).map(PathBuf::from);
         chosen.or_else(|| self.settings.program.clone())
     }

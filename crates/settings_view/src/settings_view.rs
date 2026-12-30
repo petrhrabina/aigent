@@ -1,12 +1,11 @@
 //! The settings in the center of the window. `Settings` of the kit draws them from the table in the crate
-//! `settings`, so a new setting needs nothing here. A change goes to `AppState`, which writes the file.
+//! `settings`, so a new setting needs nothing here. A change goes to `Preferences`, which writes the file.
 
 mod fields;
 
 use std::rc::Rc;
 
 use app_state::{AppState, View};
-use domain::ConfigurationFile;
 use fields::{Fields, Set};
 use gpui_kit::component::{
     ActiveTheme,
@@ -23,7 +22,7 @@ use gpui_kit::{
     SharedString, Styled, Task, Window, assets, div,
 };
 use serde_json::Value;
-use settings::SETTINGS;
+use settings::{File, SETTINGS};
 
 /// A command with its key, for the list of them.
 #[derive(Clone)]
@@ -89,8 +88,8 @@ impl SettingsView {
         value: Option<Value>,
         cx: &mut Context<Self>,
     ) {
-        self.state
-            .update(cx, |state, cx| state.set_setting(key, value, cx));
+        let preferences = self.state.read(cx).preferences().clone();
+        preferences.update(cx, |it, cx| it.set(key, value, cx));
     }
 
     /// There are hundreds of them and the system takes its time.
@@ -114,7 +113,7 @@ impl SettingsView {
 
     /// What is wrong in the files, above the settings: the values here are not those of a broken file.
     fn mistakes(&self, cx: &App) -> Vec<Alert> {
-        let mistakes = self.state.read(cx).mistakes.iter();
+        let mistakes = self.state.read(cx).preferences().read(cx).mistakes().iter();
         let alerts = mistakes.map(|(of, mistakes)| {
             Alert::warning(
                 SharedString::from(format!("mistakes-{of}")),
@@ -131,7 +130,7 @@ impl SettingsView {
             Button::new(id).small().label(label).tooltip(does).on_click(
                 move |_, _, cx| {
                     state.update(cx, |state, cx| {
-                        state.open_configuration_file(file, cx);
+                        state.open_file_of_settings(file, cx);
                     });
                 },
             )
@@ -144,18 +143,18 @@ impl SettingsView {
                 "open-settings-file",
                 "Open settings.toml",
                 "Write the settings by hand, a change is seen at once",
-                ConfigurationFile::Settings,
+                File::Settings,
             ))
             .child(button(
                 "open-keymap-file",
                 "Open keymap.toml",
                 "Change the keys by hand, a change holds at once",
-                ConfigurationFile::Keys,
+                File::Keys,
             ))
     }
 
     fn pages(&self, window: &Window, cx: &App) -> Vec<SettingPage> {
-        let settings = self.state.read(cx).settings.clone();
+        let settings = self.state.read(cx).settings(cx).clone();
         let values = settings.values();
         let page = |title: &'static str, section: &str, icon: assets::IconName| {
             let of_section = SETTINGS.iter().filter(|it| {

@@ -111,7 +111,7 @@ impl FileView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let settings = self.state.read(cx).settings.editor.clone();
+        let settings = self.state.read(cx).settings(cx).editor.clone();
         if let Some(shown) = &mut self.shown
             && shown.document == *document
         {
@@ -523,7 +523,7 @@ impl Render for FileView {
             .h(relative(1.))
             .font_family(cx.theme().mono_font_family.clone())
             .text_size(cx.theme().mono_font_size)
-            .line_height(relative(self.state.read(cx).settings.line_height()));
+            .line_height(relative(self.state.read(cx).settings(cx).line_height()));
         let bar = Bar::of(&file.state).map(|bar| bar.render(&self.state, cx));
         v_flex()
             .size_full()

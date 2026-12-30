@@ -104,17 +104,23 @@ const PAGES: &[(&str, usize, Prepare)] = &[
     ("settings", 0, |state, cx| state.open_settings(cx)),
     // The colours of the editor, of a diff and of a terminal are those of the theme too.
     ("light-settings", 0, |state, cx| {
-        state.set_setting("window.theme", Some(json!("light")), cx);
+        state.preferences().clone().update(cx, |it, cx| {
+            it.set("window.theme", Some(json!("light")), cx);
+        });
         state.open_settings(cx);
     }),
     ("light-file", 0, |state, cx| {
-        state.set_setting("window.theme", Some(json!("light")), cx);
+        state.preferences().clone().update(cx, |it, cx| {
+            it.set("window.theme", Some(json!("light")), cx);
+        });
         open_thread(state, ThreadStatus::Idle, cx);
         state.open_panel(Panel::FileExplorer, cx);
         state.open_file("crates/mermaid/src/theme.rs".into(), cx);
     }),
     ("light-changes", 0, |state, cx| {
-        state.set_setting("window.theme", Some(json!("light")), cx);
+        state.preferences().clone().update(cx, |it, cx| {
+            it.set("window.theme", Some(json!("light")), cx);
+        });
         state.open_panel(Panel::Changes, cx);
         state.open_all_diffs(cx);
     }),
@@ -1155,6 +1161,7 @@ fn main() {
             repositories: Some(Arc::new(git)),
             searcher: Some(Arc::new(searcher)),
             files: Some(Arc::new(files)),
+            settings: None,
             tasks,
         };
         let (window, state) = open(&mut cx, &capture, parts);

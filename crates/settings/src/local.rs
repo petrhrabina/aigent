@@ -1,5 +1,5 @@
-//! The settings and the keys of the user: their files are read at the start and again after each change,
-//! and a setting that is changed in the window is written to its file.
+//! The files on the disk: they are read at the start and again after each change, and a setting that is
+//! changed in the window is written to its file.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -9,11 +9,13 @@ use std::time::Duration;
 use std::{io, thread};
 
 use crossbeam_channel::{Receiver, unbounded};
-use domain::{BackendError, BackendEvent, ConfigurationFile, EventSender, Result};
+use events::Sender;
 use fs::{Depth, Watch};
+use futures::channel::mpsc::UnboundedReceiver;
 use parking_lot::Mutex;
 use serde_json::Value;
-use settings::Configuration;
+
+use crate::{Configuration, Error, File, Files};
 
 /// A program can write a file in more steps, what is there between them is not to be seen.
 const GATHERING: Duration = Duration::from_millis(100);
@@ -45,55 +47,103 @@ const NEW_KEYS: &str = "\
 
 /// Where the files are. They need not be there, their folders do.
 #[derive(Clone, Debug)]
-pub struct ConfigurationFiles {
+pub struct Places {
+    /// `settings.toml`
     pub settings: PathBuf,
+    /// `keymap.toml`
     pub keys: PathBuf,
 }
 
-pub(crate) struct Configured {
-    files: ConfigurationFiles,
+/// The files on the disk. A copy is over the same ones.
+#[derive(Clone)]
+pub struct LocalFiles(Arc<Shared>);
+
+struct Shared {
+    places: Places,
     now: Mutex<Arc<Configuration>>,
     /// Held while a file is read or written, so that no change is made over an older text.
     working: Mutex<()>,
-    events: EventSender,
+    changed: Sender<()>,
     /// The end of it ends the thread that reads the files again.
     watch: Mutex<Option<Watch>>,
 }
 
-impl Configured {
+impl LocalFiles {
     /// Reads the files. Without the watch the settings hold too, only a change by another program is
     /// not seen, which is written down.
-    pub fn start(files: ConfigurationFiles, events: EventSender) -> Arc<Self> {
-        let configured = Arc::new(Self {
+    #[must_use]
+    pub fn new(places: Places) -> Self {
+        let shared = Arc::new(Shared {
             now: Mutex::default(),
             working: Mutex::new(()),
-            events,
+            changed: Sender::default(),
             watch: Mutex::default(),
-            files,
+            places,
         });
         // The watch begins first, so that nothing is missed.
-        match configured.watch() {
-            Ok(watch) => *configured.watch.lock() = Some(watch),
+        match shared.watch() {
+            Ok(watch) => *shared.watch.lock() = Some(watch),
             Err(error) => {
                 tracing::error!(%error, "a change of the settings will not be seen");
             }
         }
-        configured.read_again();
-        configured
+        shared.read_again();
+        Self(shared)
+    }
+}
+
+impl Files for LocalFiles {
+    fn now(&self) -> Arc<Configuration> {
+        self.0.now.lock().clone()
     }
 
-    pub fn now(&self) -> Arc<Configuration> {
-        self.now.lock().clone()
+    fn changed(&self) -> UnboundedReceiver<()> {
+        self.0.changed.subscribe()
     }
 
+    fn set(&self, key: &str, value: Option<&Value>) -> Result<(), Error> {
+        let _working = self.0.working.lock();
+        let path = &self.0.places.settings;
+        let text = text_of(path).map_err(|error| Error::unreadable(path, error))?;
+        let changed =
+            crate::changed(&text, key, value).map_err(|problem| Error::Broken {
+                path: path.clone(),
+                problem,
+            })?;
+        if changed != text {
+            fs::replace(path, &changed)
+                .map_err(|error| Error::unwritable(path, error))?;
+        }
+        self.0.read();
+        Ok(())
+    }
+
+    fn path(&self, file: File) -> Result<PathBuf, Error> {
+        let (path, text) = match file {
+            File::Settings => (&self.0.places.settings, NEW_SETTINGS),
+            File::Keys => (&self.0.places.keys, NEW_KEYS),
+        };
+        let _working = self.0.working.lock();
+        let made = fs::File::create_new(path)
+            .and_then(|mut file| io::Write::write_all(&mut file, text.as_bytes()));
+        match made {
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
+                Err(Error::unwritable(path, error))
+            }
+            _ => Ok(path.clone()),
+        }
+    }
+}
+
+impl Shared {
     /// Reads both files and tells when something is another. `working` is held.
     fn read(&self) {
         let [settings, keys] =
-            [&self.files.settings, &self.files.keys].map(|path| {
+            [&self.places.settings, &self.places.keys].map(|path| {
                 text_of(path)
                     .map_err(|error| format!("the file cannot be read: {error}"))
             });
-        let last = self.now();
+        let last = self.now.lock().clone();
         let next = last.next(
             settings.as_deref().map_err(Clone::clone),
             keys.as_deref().map_err(Clone::clone),
@@ -102,15 +152,15 @@ impl Configured {
             return;
         }
         for (file, problems) in [
-            (&self.files.settings, &next.settings_problems),
-            (&self.files.keys, &next.keys_problems),
+            (&self.places.settings, &next.settings_problems),
+            (&self.places.keys, &next.keys_problems),
         ] {
             for problem in problems {
                 tracing::warn!(file = %file.display(), %problem, "a mistake in a file of the user");
             }
         }
         *self.now.lock() = Arc::new(next);
-        self.events.send(&BackendEvent::ConfigurationChanged);
+        self.changed.send(&());
     }
 
     fn read_again(&self) {
@@ -118,55 +168,11 @@ impl Configured {
         self.read();
     }
 
-    pub fn set(&self, key: &str, value: Option<&Value>) -> Result<()> {
-        let _working = self.working.lock();
-        let path = &self.files.settings;
-        let text = text_of(path).map_err(|error| {
-            BackendError::failed("The file of settings cannot be read", error)
-        })?;
-        let changed = settings::changed(&text, key, value).map_err(|problem| {
-            BackendError::refused(format!(
-                "{} has a mistake, so nothing was written to it: {problem}",
-                path.display()
-            ))
-        })?;
-        if changed != text {
-            fs::replace(path, &changed).map_err(|error| {
-                BackendError::failed("The file of settings cannot be written", error)
-            })?;
-        }
-        self.read();
-        Ok(())
-    }
-
-    pub fn file(&self, file: ConfigurationFile) -> Result<PathBuf> {
-        let (path, text) = match file {
-            ConfigurationFile::Settings => (&self.files.settings, NEW_SETTINGS),
-            ConfigurationFile::Keys => (&self.files.keys, NEW_KEYS),
-        };
-        let _working = self.working.lock();
-        let made = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path);
-        let made = made
-            .and_then(|mut file| io::Write::write_all(&mut file, text.as_bytes()));
-        match made {
-            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
-                Err(BackendError::failed(
-                    format!("{} cannot be made", path.display()),
-                    error,
-                ))
-            }
-            _ => Ok(path.clone()),
-        }
-    }
-
     fn watch(self: &Arc<Self>) -> io::Result<Watch> {
         let (sender, changes) = unbounded();
         let mut folders = BTreeSet::new();
         let mut names = BTreeSet::<OsString>::new();
-        for path in [&self.files.settings, &self.files.keys] {
+        for path in [&self.places.settings, &self.places.keys] {
             // A link is mostly to a folder with the settings of all programs. Its target is what changes.
             let target = fs::canonicalize(path).ok();
             for path in [Some(path.clone()), target].into_iter().flatten() {
@@ -195,13 +201,13 @@ impl Configured {
 }
 
 /// Until the watcher ends.
-fn follow(changes: &Receiver<()>, configured: &Weak<Configured>) {
+fn follow(changes: &Receiver<()>, files: &Weak<Shared>) {
     while changes.recv().is_ok() {
         while changes.recv_timeout(GATHERING).is_ok() {}
-        let Some(configured) = configured.upgrade() else {
+        let Some(files) = files.upgrade() else {
             return;
         };
-        configured.read_again();
+        files.read_again();
     }
 }
 
@@ -220,20 +226,20 @@ mod tests {
 
     struct World {
         folder: tempfile::TempDir,
-        configured: Arc<Configured>,
+        files: LocalFiles,
     }
 
     fn world(settings: &str) -> World {
         let folder = tempfile::tempdir().unwrap();
-        let files = ConfigurationFiles {
+        let places = Places {
             settings: folder.path().join("settings.toml"),
             keys: folder.path().join("keymap.toml"),
         };
         if !settings.is_empty() {
-            fs::write(&files.settings, settings).unwrap();
+            fs::write(&places.settings, settings).unwrap();
         }
-        let configured = Configured::start(files, EventSender::default());
-        World { folder, configured }
+        let files = LocalFiles::new(places);
+        World { folder, files }
     }
 
     impl World {
@@ -243,7 +249,7 @@ mod tests {
 
         fn wait_for(&self, is_there: impl Fn(&Configuration) -> bool) {
             let started = Instant::now();
-            while !is_there(&self.configured.now()) {
+            while !is_there(&self.files.now()) {
                 assert!(
                     started.elapsed() < Duration::from_secs(20),
                     "it never came"
@@ -256,18 +262,18 @@ mod tests {
     #[test]
     fn a_change_by_another_program_is_seen() {
         let world = world("[editor]\nwrap = true\n");
-        assert!(world.configured.now().settings.editor.wrap);
+        assert!(world.files.now().settings.editor.wrap);
         let path = world.folder.path().join("settings.toml");
         fs::write(&path, "[editor]\ntab-width = 2\n").unwrap();
         world.wait_for(|it| it.settings.editor.tab_width == 2);
-        assert!(!world.configured.now().settings.editor.wrap);
+        assert!(!world.files.now().settings.editor.wrap);
 
         // As editors do it: a new file takes the place of the old one.
         let new = world.folder.path().join("new");
         fs::write(&new, "[editor\n").unwrap();
         fs::rename(&new, &path).unwrap();
         world.wait_for(|it| !it.settings_problems.is_empty());
-        assert_eq!(world.configured.now().settings.editor.tab_width, 2);
+        assert_eq!(world.files.now().settings.editor.tab_width, 2);
 
         let keys = "[[keys]]\nkey = \"f9\"\naction = \"aigent::Save\"\n";
         fs::write(world.folder.path().join("keymap.toml"), keys).unwrap();
@@ -277,21 +283,20 @@ mod tests {
     #[test]
     fn a_setting_is_written_beside_the_others_and_a_broken_file_is_left() {
         let world = world("# mine\n[editor]\nwrap = true # yes\n");
-        let set = |key: &str, value: Option<Value>| {
-            world.configured.set(key, value.as_ref())
-        };
+        let set =
+            |key: &str, value: Option<Value>| world.files.set(key, value.as_ref());
         set("editor.tab-width", Some(json!(2))).unwrap();
         assert_eq!(
             world.text(),
             "# mine\n[editor]\nwrap = true # yes\ntab-width = 2\n"
         );
         // It holds at once, without the watch.
-        assert_eq!(world.configured.now().settings.editor.tab_width, 2);
+        assert_eq!(world.files.now().settings.editor.tab_width, 2);
 
         let broken = "[editor\nwrap = true\n";
         fs::write(world.folder.path().join("settings.toml"), broken).unwrap();
         let error = set("editor.wrap", None).unwrap_err();
-        assert!(error.message.contains("line 1"), "{error}");
+        assert!(error.to_string().contains("line 1"), "{error}");
         assert_eq!(world.text(), broken);
     }
 
@@ -303,10 +308,7 @@ mod tests {
         fs::write(&target, "").unwrap();
         let link = world.folder.path().join("settings.toml");
         fs::symlink(&target, &link).unwrap();
-        world
-            .configured
-            .set("editor.wrap", Some(&json!(true)))
-            .unwrap();
+        world.files.set("editor.wrap", Some(&json!(true))).unwrap();
         assert!(link.is_symlink());
         assert_eq!(
             fs::read_to_string(&target).unwrap(),
@@ -317,11 +319,9 @@ mod tests {
     #[test]
     fn a_file_to_write_in_is_made_once() {
         let world = world("");
-        let file = |it| world.configured.file(it).unwrap();
-        for (kind, text) in [
-            (ConfigurationFile::Settings, NEW_SETTINGS),
-            (ConfigurationFile::Keys, NEW_KEYS),
-        ] {
+        let file = |it| world.files.path(it).unwrap();
+        for (kind, text) in [(File::Settings, NEW_SETTINGS), (File::Keys, NEW_KEYS)]
+        {
             let path = file(kind);
             assert_eq!(fs::read_to_string(&path).unwrap(), text);
             fs::write(&path, "# mine\n").unwrap();

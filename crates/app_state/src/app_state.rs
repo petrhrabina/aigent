@@ -7,7 +7,6 @@ mod actions;
 mod changes;
 mod code;
 mod code_data;
-mod configuration;
 mod conversation;
 mod data;
 mod definition;
@@ -19,6 +18,7 @@ mod layout;
 mod loading;
 mod pages;
 mod places;
+mod preferences;
 mod search;
 mod servers;
 mod symbols;
@@ -43,6 +43,7 @@ use git::{Changes, Repositories};
 use gpui_kit::{
     AppContext, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity,
 };
+use settings::Preferences;
 use taskfile::{Taskfile, Tasks};
 use terminal::{Shells, Terminals};
 
@@ -83,6 +84,8 @@ pub struct Parts {
     pub searcher: Option<Arc<dyn Searcher>>,
     pub tasks: Option<Arc<dyn Tasks>>,
     pub files: Option<Arc<dyn Files>>,
+    /// Without it the default ones hold.
+    pub settings: Option<Arc<dyn settings::Files>>,
 }
 
 pub struct AppState {
@@ -132,7 +135,7 @@ pub struct AppState {
     /// The pause before the layout is saved.
     saving_layout: Option<Task<()>>,
     /// The settings that are on their way to their file.
-    unwritten: configuration::Unwritten,
+    preferences: Entity<Preferences>,
     /// The folders that the backend knows the window works over.
     told_folders: Vec<PathBuf>,
 }
@@ -165,6 +168,7 @@ impl AppState {
             searcher,
             tasks,
             files,
+            settings,
         } = parts;
         let mut problems = diagnostics.watch();
         cx.spawn(async move |this, cx| {
@@ -208,6 +212,8 @@ impl AppState {
         if let Some(tasks) = &tasks {
             Self::follow_tasks(tasks, cx);
         }
+        let preferences = cx.new(|cx| Preferences::new(settings, cx));
+        Self::follow_preferences(&preferences, cx);
         let explorer = files.map(|it| cx.new(|cx| Explorer::new(it, cx)));
         if let Some(explorer) = &explorer {
             Self::follow_explorer(explorer, cx);
@@ -244,14 +250,12 @@ impl AppState {
             is_travelling: false,
             kept_layout: layout,
             saving_layout: None,
-            unwritten: configuration::Unwritten::default(),
+            preferences,
             told_folders: Vec::new(),
         };
         if state.terminals.is_none() {
             state.data.is_bottom_open = false;
         }
-        state.data.configuration = state.backend.configuration();
-        state.data.settings = Arc::new(state.data.configuration.settings.clone());
         state.reload(Slot::Workspaces, cx);
         state.reload(Slot::Profiles, cx);
         state
@@ -268,7 +272,7 @@ impl AppState {
     pub fn offers(&self, feature: Feature) -> bool {
         self.backend.offers(feature)
             && match feature {
-                Feature::Profiles | Feature::Settings => true,
+                Feature::Profiles => true,
                 Feature::Projects
                 | Feature::Threads
                 | Feature::Pages
@@ -350,6 +354,7 @@ impl AppState {
         let mut snapshot = self.data.snapshot();
         snapshot["terminals"] = self.terminals_snapshot(cx);
         snapshot["search"] = self.search_snapshot(cx);
+        snapshot["settings"] = self.preferences.read(cx).snapshot();
         let tasks = self.tasks.as_ref();
         snapshot["tasks"] = tasks.map(|it| it.read(cx).tasks().summary()).into();
         snapshot["git"] = self.changes_snapshot(cx);

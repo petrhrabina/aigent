@@ -20,31 +20,44 @@ pub(crate) fn whole(number: f64) -> Option<i64> {
 pub struct Setting {
     /// The section and the name in it, `editor.font-size`.
     pub key: &'static str,
+    /// What it is called in the window.
     pub title: &'static str,
+    /// What it does, in one sentence.
     pub about: &'static str,
+    /// What it can be.
     pub kind: Kind,
 }
 
 /// What the value can be.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
+    /// On or off.
     Switch,
+    /// A number, with a fraction too.
     Number {
+        /// The least one.
         min: f64,
+        /// The greatest one.
         max: f64,
+        /// How much one press adds.
         step: f64,
     },
     /// A number without a fraction.
     Whole {
+        /// The least one.
         min: f64,
+        /// The greatest one.
         max: f64,
+        /// How much one press adds.
         step: f64,
     },
+    /// One line of text.
     Text,
     /// The family of a font.
     Font,
     /// The name of a theme, a dark or a light one.
     Theme {
+        /// Whether it is a dark one.
         is_dark: bool,
     },
     /// One of these, each with its label.
@@ -263,6 +276,7 @@ pub const SETTINGS: [Setting; 25] = [
 
 impl Setting {
     #[must_use]
+    /// The one with this key.
     pub fn find(key: &str) -> Option<&'static Self> {
         SETTINGS.iter().find(|it| it.key == key)
     }

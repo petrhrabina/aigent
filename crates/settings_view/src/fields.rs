@@ -118,7 +118,7 @@ impl Fields {
         window: &mut Window,
         cx: &mut Context<V>,
     ) {
-        let values = state.read(cx).settings.values();
+        let values = state.read(cx).settings(cx).values();
         for setting in &SETTINGS {
             let Some(value) = setting.value(&values) else {
                 continue;

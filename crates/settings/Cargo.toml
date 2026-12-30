@@ -13,9 +13,21 @@ name = "settings"
 path = "src/settings.rs"
 
 [dependencies]
-serde      = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true }
-toml_edit  = { workspace = true }
+crossbeam-channel = { workspace = true }
+diagnostics       = { workspace = true }
+events            = { workspace = true }
+fs                = { workspace = true }
+futures           = { workspace = true }
+gpui-kit          = { workspace = true }
+parking_lot       = { workspace = true }
+serde             = { workspace = true, features = ["derive"] }
+serde_json        = { workspace = true }
+thiserror         = { workspace = true }
+toml_edit         = { workspace = true }
+tracing           = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

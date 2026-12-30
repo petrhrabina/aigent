@@ -6,7 +6,6 @@ use std::sync::Arc;
 use futures::channel::mpsc::UnboundedReceiver;
 use language::{Grammar, Language};
 use serde_json::Value;
-use settings::Configuration;
 
 use crate::{
     BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption, ContextPage,
@@ -72,15 +71,6 @@ pub enum Feature {
     Files,
     /// Language servers: what is wrong in the code, and what they know of it.
     LanguageServers,
-    /// The settings and the keys of the user.
-    Settings,
-}
-
-/// A file in which the user writes by hand what the window is like.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ConfigurationFile {
-    Settings,
-    Keys,
 }
 
 /// The methods can take long, so they are called in the background.
@@ -143,30 +133,6 @@ pub trait Backend: Send + Sync {
     ///
     /// Fails when it cannot be written, what was there before stays.
     fn set_ui_state(&self, key: &str, value: &Value) -> Result<()>;
-
-    /// The settings and the keys as their files were read the last time, with what is wrong in them.
-    /// [`BackendEvent::ConfigurationChanged`] says that they are others. It does not wait.
-    fn configuration(&self) -> Arc<Configuration> {
-        Arc::default()
-    }
-    /// Writes one setting to its file, `None` takes it out so that the default one holds. The rest of
-    /// the file stays as it is, and one that is broken is not written at all.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::Refused`] for a value that the setting cannot have and for a file that is
-    /// broken. Fails when the file cannot be written.
-    fn set_setting(&self, _key: &str, _value: Option<&Value>) -> Result<()> {
-        Err(BackendError::not_offered("change a setting"))
-    }
-    /// The full path of the file. One that is not there is made, with how to write it.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the file cannot be made.
-    fn configuration_file(&self, _file: ConfigurationFile) -> Result<PathBuf> {
-        Err(BackendError::not_offered("file of settings"))
-    }
 
     /// The profiles of Claude that threads run under.
     ///

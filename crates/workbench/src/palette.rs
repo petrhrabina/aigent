@@ -102,7 +102,7 @@ impl Mode {
             Mode::Files | Mode::Text => return state.offers_search(),
             Mode::Threads => Feature::Threads,
             Mode::Tasks => return state.offers_tasks(),
-            Mode::Themes => Feature::Settings,
+            Mode::Themes => return state.offers_settings(cx),
             Mode::Line => return is_offered(&GoToLine, state, cx),
             Mode::Symbols => return is_offered(&GoToSymbol, state, cx),
             Mode::AllSymbols => return is_offered(&GoToProjectSymbol, state, cx),
@@ -560,14 +560,14 @@ impl Palette {
     fn themes(&mut self, state: &AppState, words: &Words, cx: &App) {
         self.empty = "No theme matches";
         let on = [true, false].map(|is_dark| {
-            let window = &state.settings.window;
+            let window = &state.settings(cx).window;
             if is_dark {
                 window.dark_theme.clone()
             } else {
                 window.light_theme.clone()
             }
         });
-        let is_dark_now = ui::is_dark(&state.settings, cx);
+        let is_dark_now = ui::is_dark(state.settings(cx), cx);
         for is_dark in [is_dark_now, !is_dark_now] {
             let on = on[usize::from(!is_dark)].as_str();
             let mut names = ui::theme_names(is_dark, cx);
@@ -669,12 +669,12 @@ impl Palette {
                     }
                     Run::State(run) => state.update(cx, |state, cx| run(state, cx)),
                     Run::Theme(row) => state.update(cx, |state, cx| {
-                        state.choose_theme(
-                            row.name.as_ref(),
-                            row.is_dark,
-                            ui::is_dark(&state.settings, cx),
-                            cx,
-                        );
+                        let is_dark_now = ui::is_dark(state.settings(cx), cx);
+                        let preferences = state.preferences().clone();
+                        let (name, is_dark) = (row.name.as_ref(), row.is_dark);
+                        preferences.update(cx, |it, cx| {
+                            it.choose_theme(name, is_dark, is_dark_now, cx);
+                        });
                     }),
                     Run::Prefix(_) => {}
                 }

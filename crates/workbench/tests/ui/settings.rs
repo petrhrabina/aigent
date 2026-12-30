@@ -35,7 +35,10 @@ impl Test {
 
     /// What is wrong in the files, by what the window calls them.
     fn mistakes(&self, of: &str, cx: &TestAppContext) -> Vec<String> {
-        self.read(cx, |it| it.mistakes.get(of).cloned().unwrap_or_default())
+        self.look(cx, |it, cx| {
+            let mistakes = it.preferences().read(cx).mistakes();
+            mistakes.get(of).cloned().unwrap_or_default()
+        })
     }
 
     fn theme(cx: &TestAppContext) -> String {
@@ -97,7 +100,9 @@ fn a_change_of_the_file_is_seen_in_the_open_window(cx: &mut TestAppContext) {
     test.write_settings(broken, cx);
     assert_eq!(tab_width(cx), 2);
     test.act(cx, |it, cx| {
-        it.set_setting("editor.tab-width", Some(json!(6)), cx);
+        it.preferences()
+            .clone()
+            .update(cx, |it, cx| it.set("editor.tab-width", Some(json!(6)), cx));
     });
     test.wait_for_write(cx);
     assert_eq!(test.backend.settings_file(), broken);
@@ -122,12 +127,14 @@ fn the_window_writes_only_what_is_changed(cx: &mut TestAppContext) {
     test.click_label("Keys", cx);
     test.click_label("Editor", cx);
     test.click_label("Wrap long lines", cx);
-    assert!(test.read(cx, |it| it.settings.editor.wrap));
+    assert!(test.look(cx, |it, cx| it.settings(cx).editor.wrap));
     test.act(cx, |it, cx| {
-        it.set_setting("editor.tab-width", Some(json!(2)), cx);
+        it.preferences()
+            .clone()
+            .update(cx, |it, cx| it.set("editor.tab-width", Some(json!(2)), cx));
     });
     // It holds at once and is written a while later.
-    assert!(test.read(cx, |it| it.settings.editor.wrap));
+    assert!(test.look(cx, |it, cx| it.settings(cx).editor.wrap));
     assert!(!test.backend.settings_file().contains("wrap"));
     test.wait_for_write(cx);
     let content = test.backend.settings_file();
@@ -138,16 +145,20 @@ fn the_window_writes_only_what_is_changed(cx: &mut TestAppContext) {
     );
     assert!(content.contains("wrap = true"), "{content}");
     test.act(cx, |it, cx| {
-        it.set_setting("editor.wrap", Some(json!(false)), cx);
+        it.preferences()
+            .clone()
+            .update(cx, |it, cx| it.set("editor.wrap", Some(json!(false)), cx));
     });
     test.wait_for_write(cx);
     assert!(!test.backend.settings_file().contains("wrap"));
 
     // A value that is not allowed changes nothing.
     test.act(cx, |it, cx| {
-        it.set_setting("editor.tab-width", Some(json!(0)), cx);
+        it.preferences()
+            .clone()
+            .update(cx, |it, cx| it.set("editor.tab-width", Some(json!(0)), cx));
     });
-    assert_eq!(test.read(cx, |it| it.settings.editor.tab_width), 2);
+    assert_eq!(test.look(cx, |it, cx| it.settings(cx).editor.tab_width), 2);
     test.capture.expect_errors(&[]);
 }
 

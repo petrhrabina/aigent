@@ -17,7 +17,6 @@ use git::Change;
 use gpui_kit::{Entity, Subscription, Task};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use settings::{Configuration, Settings};
 
 use crate::code_data::{CodeProblems, Places, SymbolsOf};
 use crate::definition::WorkflowDraft;
@@ -259,12 +258,6 @@ pub struct SymbolSearch {
 
 #[derive(Default)]
 pub struct Data {
-    /// What holds now. A change in the window is here before it is in the file.
-    pub settings: Arc<Settings>,
-    /// The files of the settings and the keys, as the backend has read them the last time.
-    pub configuration: Arc<Configuration>,
-    /// What is wrong in the files that the user writes by hand, by what they are called.
-    pub mistakes: BTreeMap<&'static str, Vec<String>>,
     pub workspaces: Loadable<Vec<Workspace>>,
     pub profiles: Loadable<Vec<Profile>>,
     pub projects: Loadable<Vec<Project>>,
@@ -731,7 +724,6 @@ impl Data {
             "pages_version": self.pages_version,
             "code_problems": [self.code_problems.errors, self.code_problems.warnings],
             "places": self.places.count,
-            "settings": self.settings.different().collect::<Vec<_>>(),
             "history": [self.back.len(), self.forward.len()],
             "workflow_drafts": self.workflow_drafts.values()
                 .map(|it| format!("{:?}, unsaved: {}", it.workflow, it.is_unsaved()))

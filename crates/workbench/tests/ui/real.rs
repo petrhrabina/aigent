@@ -11,10 +11,11 @@ mod languages;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use backend::{ConfigurationFiles, LocalBackend};
+use ::settings::{File, LocalFiles as SettingsFiles, Places};
+use backend::LocalBackend;
 use diagnostics::capture_all_threads;
 use document::Trouble;
-use domain::{ConfigurationFile, ErrorKind};
+use domain::ErrorKind;
 use explorer::LocalFiles;
 use git::LocalRepositories;
 use gpui_kit::test::TestAppContextExt as _;
@@ -132,6 +133,7 @@ fn parts_of(
         repositories: Some(Arc::new(git)),
         searcher: Some(Arc::new(searcher)),
         files: Some(Arc::new(files)),
+        settings: None,
         tasks,
     }
 }
@@ -975,23 +977,29 @@ async fn the_files_of_settings_and_keys_are_followed_on_the_disk(
 ) {
     let disk = Disk::new();
     let cwd = disk.folder("app", &["a.txt", "b.log"]);
-    let files = ConfigurationFiles {
+    let files = Places {
         settings: paths::Directory::settings_path().unwrap(),
         keys: paths::Directory::keymap_path().unwrap(),
     };
-    let (settings, keys) = (files.settings.clone(), files.keys.clone());
-    fs::write(&settings, "[editor]\ntab-width = 8\n").unwrap();
-    let backend = LocalBackend::new(open_store()).with_configuration(files);
+    let (written, keys) = (files.settings.clone(), files.keys.clone());
+    fs::write(&written, "[editor]\ntab-width = 8\n").unwrap();
+    let backend = LocalBackend::new(open_store());
     backend.add_workspace(&cwd).unwrap();
-    let test = open_again(capture_all_threads("real-settings"), backend, cx);
+    let backend = Arc::new(backend);
+    let parts = Parts {
+        settings: Some(Arc::new(SettingsFiles::new(files))),
+        ..parts_of(&backend, None, None)
+    };
+    cx.executor().allow_parking();
+    let test = open_over(capture_all_threads("real-settings"), backend, parts, cx);
     let read = |test: &Test<LocalBackend>, cx: &TestAppContext| {
-        test.read(cx, |it| it.settings.clone())
+        test.look(cx, |it, cx| it.settings(cx).clone())
     };
     assert_eq!(read(&test, cx).editor.tab_width, 8);
 
     // The file opens in the editor, and its save is a change as from any other program.
     test.act(cx, |it, cx| {
-        it.open_configuration_file(ConfigurationFile::Settings, cx);
+        it.open_file_of_settings(File::Settings, cx);
     });
     test.wait_for(cx, |_, it| {
         it.active_file()
@@ -1000,7 +1008,7 @@ async fn the_files_of_settings_and_keys_are_followed_on_the_disk(
     .await;
     test.write("[files]\nleft-out = [\"*.log\"]\n", cx);
     test.press("cmd-s", cx);
-    test.wait_for(cx, |_, it| it.settings.files.left_out == ["*.log"])
+    test.wait_until(cx, |it, cx| it.settings(cx).files.left_out == ["*.log"])
         .await;
     test.find_files("b", cx);
     test.wait_until(cx, |it, cx| {
@@ -1014,12 +1022,14 @@ async fn the_files_of_settings_and_keys_are_followed_on_the_disk(
         "[[keys]]\nkey = \"cmd-e\"\naction = \"aigent::ToggleSidebar\"\n",
     )
     .unwrap();
-    test.wait_for(cx, |_, it| it.configuration.keys.len() == 1)
-        .await;
+    test.wait_until(cx, |it, cx| {
+        it.preferences().read(cx).configuration().keys.len() == 1
+    })
+    .await;
     test.press("cmd-e", cx);
     assert!(test.read(cx, |it| it.is_sidebar_collapsed));
     assert!(
-        fs::read_to_string(&settings)
+        fs::read_to_string(&written)
             .unwrap()
             .contains("tab-width = 8")
     );
