@@ -15,8 +15,8 @@ mod stand_in;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant};
-use std::{fs, thread};
 
 use backend::{ClaudeSettings, LocalBackend};
 use conversations::{Conversations, Said, uuid};
@@ -337,7 +337,7 @@ fn a_permission_is_allowed_or_denied_by_its_id() {
         test.said(&id)[1..],
         ["Edit: Done", "claude: Edit: used", "Done"]
     );
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "b");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "b");
 
     test.send(&id, "use Bash {\"command\":\"rm -r /\"}");
     let second = test.wait_for_request(&id);

@@ -1,6 +1,6 @@
 //! How the engine goes through the steps, with bricks that do what the test wants.
 
-use std::{fs, sync::mpsc, time::Instant};
+use std::{sync::mpsc, time::Instant};
 
 use domain::ErrorKind;
 use serde_json::json;

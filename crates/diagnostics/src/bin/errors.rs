@@ -1,8 +1,8 @@
 //! Prints the journal of problems: without an argument the last run in short, with a number `N` the
 //! whole N-th from the end.
 
+use std::env;
 use std::process::ExitCode;
-use std::{env, fs};
 
 use serde_json::Value;
 

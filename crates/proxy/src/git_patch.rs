@@ -7,7 +7,6 @@
 
 use std::{
     collections::HashMap,
-    fs,
     io::{self, Write as _},
     os::unix::{ffi::OsStrExt as _, fs::PermissionsExt as _},
     path::{Path, PathBuf},

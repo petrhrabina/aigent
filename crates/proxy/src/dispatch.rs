@@ -1,6 +1,5 @@
 use std::{
     collections::{HashMap, HashSet},
-    fs,
     path::{Component, Path, PathBuf},
     sync::Arc,
     thread,
@@ -1796,7 +1795,6 @@ mod logged_tests;
 mod tests {
     use std::{
         collections::HashMap,
-        fs,
         path::{Path, PathBuf},
         sync::{Arc, mpsc},
         thread,
@@ -2025,7 +2023,7 @@ mod tests {
     fn an_edit_that_does_not_follow_asks_once_for_the_whole_text() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.txt");
-        std::fs::write(&path, "alpha").unwrap();
+        fs::write(&path, "alpha").unwrap();
         let (core, proxy) = (CoreRpcHandler::new(), ProxyRpcHandler::new());
         let mut dispatcher =
             Dispatcher::new(core.clone(), proxy.clone(), Environment::inherited());
@@ -2096,7 +2094,7 @@ mod tests {
     fn a_file_that_cannot_be_read_as_text_is_not_opened() {
         let folder = tempfile::tempdir().unwrap();
         let proxy = proxy();
-        std::fs::write(folder.path().join("a.bin"), [0xff, 0x00]).unwrap();
+        fs::write(folder.path().join("a.bin"), [0xff, 0x00]).unwrap();
         let open = |name: &str| {
             let path = folder.path().join(name);
             let buffer_id = BufferId::next();
@@ -2142,7 +2140,7 @@ mod tests {
         };
         assert!(!hears(vec![made(), removed()]), "it came and went");
         assert!(hears(vec![removed()]), "it was there before");
-        std::fs::write(&copy, "alpha").unwrap();
+        fs::write(&copy, "alpha").unwrap();
         assert!(hears(vec![made()]), "it stays");
     }
 

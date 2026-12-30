@@ -10,7 +10,6 @@ mod processes;
 use std::{
     collections::{HashMap, VecDeque},
     env,
-    fs::File,
     io::{self, ErrorKind, Read, Write},
     num::NonZeroUsize,
     path::{Path, PathBuf},
@@ -30,6 +29,8 @@ use rpc::{
     core::CoreRpcHandler,
     terminal::{TermId, TerminalProfile},
 };
+use std::fs::File;
+
 use rustix::{
     io::{FdFlags, fcntl_setfd},
     termios::{Winsize, tcsetwinsize},

@@ -14,6 +14,7 @@ path = "src/store.rs"
 
 [dependencies]
 domain     = { workspace = true }
+fs         = { workspace = true }
 jsonschema = { workspace = true }
 rusqlite   = { workspace = true }
 serde      = { workspace = true }

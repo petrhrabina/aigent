@@ -6,7 +6,6 @@
     reason = "a test fails by a panic, in its helpers too"
 )]
 
-use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};

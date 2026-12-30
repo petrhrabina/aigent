@@ -29,6 +29,7 @@ search      = { workspace = true }
 settings    = { workspace = true }
 
 [dev-dependencies]
+fs         = { workspace = true }
 gpui-kit   = { workspace = true, features = ["test-support"] }
 serde_json = { workspace = true }
 

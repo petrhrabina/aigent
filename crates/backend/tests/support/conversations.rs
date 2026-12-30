@@ -1,6 +1,5 @@
 //! Conversations of Claude Code in a folder of its own, made up. No test reads those of the person.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 

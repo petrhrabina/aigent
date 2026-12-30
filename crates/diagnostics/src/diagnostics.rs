@@ -12,7 +12,7 @@ mod journal;
 use std::backtrace::Backtrace;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::{env, fs, io, panic};
+use std::{env, io, panic};
 
 use futures::channel::mpsc::UnboundedReceiver;
 use serde_json::{Value, json};
@@ -48,6 +48,7 @@ const OWN_CRATES: &[&str] = &[
     "encoding",
     "events",
     "file_view",
+    "fs",
     "fuzzy",
     "git",
     "git_view",
@@ -266,7 +267,6 @@ impl Drop for Capture {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
 
     use super::OWN_CRATES;
 

@@ -5,7 +5,6 @@
     reason = "a test fails by a panic, in its helpers too"
 )]
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
@@ -196,7 +195,7 @@ fn a_folder_is_a_workspace_only_once_and_a_name_is_not_empty() {
     let cwd = test.folder("app", &["a.md"]);
     let added = test.backend.add_workspace(&cwd).unwrap();
     let link = test.folder.path().join("link");
-    std::os::unix::fs::symlink(&cwd, &link).unwrap();
+    fs::symlink(&cwd, &link).unwrap();
     for (folder, kind, message) in [
         (cwd.clone(), ErrorKind::Refused, "is a workspace already"),
         (link, ErrorKind::Refused, "is a workspace already"),

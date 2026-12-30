@@ -59,6 +59,7 @@ wasmtime      = { version = "48", default-features = false, features = [
     "threads",
     "wat",
 ] }
+fs            = { workspace = true }
 process       = { workspace = true }
 wasmtime-wasi = { version = "48", default-features = false, features = ["p0", "p1"] }
 

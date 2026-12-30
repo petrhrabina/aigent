@@ -1,7 +1,6 @@
 //! A home folder with schemas and pages, and an engine over it.
 
 use std::{
-    fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     thread,

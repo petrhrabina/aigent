@@ -7,10 +7,7 @@
 
 mod support;
 
-use std::{
-    fs,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use domain::{Cell, ProjectId, ThreadId};
 use rusqlite::Connection;

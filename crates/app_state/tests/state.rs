@@ -1194,7 +1194,7 @@ fn what_an_older_search_finds_is_dropped(cx: &mut TestAppContext) {
     test.search(wrong, cx);
     let reason = r#"BadPattern("unclosed group")"#.to_string();
     assert_eq!(found(cx), (Vec::new(), reason));
-    let log = std::fs::read_to_string(test.capture.diagnostics.run_file()).unwrap();
+    let log = fs::read_to_string(test.capture.diagnostics.run_file()).unwrap();
     assert!(!log.contains("secret") && !log.contains("nothing like this"));
     test.capture.expect_errors(&[]);
 }
@@ -1234,7 +1234,7 @@ fn an_event_loads_only_what_is_in_use(cx: &mut TestAppContext) {
     let main = test.read(cx, |state| state.cwd()).unwrap();
     // How many times the backend was asked, by the log of the run.
     let calls = |operation: &str| {
-        let log = std::fs::read_to_string(test.capture.diagnostics.run_file());
+        let log = fs::read_to_string(test.capture.diagnostics.run_file());
         let done = format!("{operation} is done");
         log.unwrap()
             .lines()

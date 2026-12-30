@@ -1,6 +1,11 @@
 //! Hands the compiled program in TypeScript over to `src/program.rs`. `task claude_agent:build` makes
 //! it, from the folder `claude_agent` in the root of the repository.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a build script is no part of the application and has the environment of cargo"
+)]
+
 #[path = "build/sources.rs"]
 mod sources;
 

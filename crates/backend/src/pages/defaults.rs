@@ -1,10 +1,10 @@
 //! The pages that Aigent brings: an overview of the workspace, and an example over records of one kind.
 
-use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::Path;
 
 use domain::{BackendError, Result};
+use fs::OpenOptions;
 use pages::Templates;
 use serde_json::json;
 use store::Store;

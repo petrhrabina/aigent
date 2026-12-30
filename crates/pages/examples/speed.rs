@@ -4,7 +4,7 @@
 //! `cargo run --release -p pages --example speed [-- number of records]`
 
 use std::{
-    env, fs,
+    env,
     time::{Duration, Instant},
 };
 

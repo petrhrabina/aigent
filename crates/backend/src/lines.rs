@@ -1,6 +1,5 @@
 //! Single lines of a file, for a list of places in many of them.
 
-use std::fs;
 use std::io::{self, Read};
 use std::path::Path;
 

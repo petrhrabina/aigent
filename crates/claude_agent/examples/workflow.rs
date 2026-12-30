@@ -31,7 +31,7 @@ struct Lines {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let path = std::env::args().nth(1).ok_or("Usage: workflow FILE")?;
-    let source: Arc<str> = std::fs::read_to_string(path)?.into();
+    let source: Arc<str> = fs::read_to_string(path)?.into();
 
     block_on(review(&source))
 }

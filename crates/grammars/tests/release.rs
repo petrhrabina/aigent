@@ -5,7 +5,6 @@
     reason = "a test fails by a panic, in its helpers too"
 )]
 
-use std::fs;
 use std::path::Path;
 
 use grammars::test_support::{Answer, LANGUAGE, Server};

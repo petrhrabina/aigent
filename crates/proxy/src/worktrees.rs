@@ -5,9 +5,9 @@
 //! for it. The calls run where they are called.
 
 use std::ffi::OsStr;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
-use std::{fs, io};
 
 use anyhow::{Context, Result};
 use git2::{

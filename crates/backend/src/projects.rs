@@ -1,8 +1,8 @@
 //! Projects and worktrees: git says what worktrees there are, the store which project each is in.
 
 use std::collections::HashMap;
+use std::env;
 use std::path::{Path, PathBuf};
-use std::{env, fs};
 
 use domain::{
     Backend as _, BackendError, LostFile, NewWorktree, Project, ProjectId, Result,

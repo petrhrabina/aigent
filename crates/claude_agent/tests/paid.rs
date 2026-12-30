@@ -199,7 +199,7 @@ fn a_conversation_streams_asks_and_keeps_special_characters() {
         assert!(said.to_lowercase().contains("walrus"));
         assert_eq!(streamed, said);
         assert_eq!(asked, calls);
-        assert_eq!(std::fs::read_to_string(file).unwrap().trim(), "hi");
+        assert_eq!(fs::read_to_string(file).unwrap().trim(), "hi");
         check(&record);
     });
 }

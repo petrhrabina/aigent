@@ -13,7 +13,7 @@ mod messages;
 #[path = "support/recorder.rs"]
 mod recorder;
 
-use std::{fs, path::PathBuf};
+use std::path::PathBuf;
 
 use claude_agent::{
     Block, Claude, Content, Effort, Error, Event, Events, Fork, Message, Options,

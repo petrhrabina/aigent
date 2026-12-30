@@ -1,7 +1,6 @@
 //! Projects and worktrees in the window. The flow is over the real backend: a repository on the disk,
 //! the program `git`, a shell and the stand-in for Claude Code.
 
-use std::fs;
 use std::path::Path;
 
 use app_state::Question;

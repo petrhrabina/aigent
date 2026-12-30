@@ -32,6 +32,7 @@ rpc         = { workspace = true }
 gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
 
+fs      = { workspace = true }
 paths   = { workspace = true, features = ["test-support"] }
 process = { workspace = true }
 

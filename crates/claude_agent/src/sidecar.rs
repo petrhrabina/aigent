@@ -538,7 +538,7 @@ fn read_line(lines: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<usize> 
 pub(crate) mod tests {
     use process::Environment;
 
-    use std::{fs, path::Path};
+    use std::path::Path;
 
     use futures::{StreamExt, channel::mpsc::unbounded, executor::block_on};
 

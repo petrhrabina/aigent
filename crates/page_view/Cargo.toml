@@ -24,6 +24,7 @@ gpui-kit   = { workspace = true, features = ["test-support"] }
 serde_json = { workspace = true }
 tempfile   = { workspace = true }
 
+fs    = { workspace = true }
 pages = { workspace = true }
 store = { workspace = true }
 

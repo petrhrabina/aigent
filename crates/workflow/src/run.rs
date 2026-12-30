@@ -1,7 +1,6 @@
 //! One run, on a thread that starts the steps and waits for them.
 
 use std::{
-    fs::File,
     panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
     sync::{Arc, mpsc},
@@ -10,6 +9,7 @@ use std::{
 };
 
 use domain::{RunId, State};
+use fs::File;
 use serde_json::{Map, Value};
 use store::{Owner, StepRow};
 
@@ -152,7 +152,7 @@ impl Running {
             let error = &error as &dyn std::error::Error;
             tracing::error!(run = %self.id, error, "the end of a run is not saved");
         }
-        if let Err(error) = std::fs::remove_dir(&self.empty) {
+        if let Err(error) = fs::remove_dir(&self.empty) {
             tracing::debug!(run = %self.id, %error, "the empty folder of a run stays");
         }
         drop(self.lock);

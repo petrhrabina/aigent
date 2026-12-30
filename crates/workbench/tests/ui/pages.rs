@@ -1,8 +1,6 @@
 //! Pages in the window: the tree, the open page and how they follow the files and the records. What holds
 //! for both backends runs over both.
 
-use std::fs;
-
 use app_state::Notice;
 use backend::{LocalBackend, PageFolders};
 use diagnostics::capture_all_threads;

@@ -7,13 +7,13 @@
 )]
 
 use std::cell::RefCell;
+use std::env;
 use std::fmt::Write as _;
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
-use std::{env, fs};
 
 use process::Environment;
 

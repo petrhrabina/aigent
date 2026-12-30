@@ -1,8 +1,6 @@
 //! Whose logs reach the journal. Alone in its process, as the subscriber and the home folder are
 //! one for the whole of it.
 
-use std::fs;
-
 use grammars::{Grammars, Release};
 use language::Language;
 use paths::Directory;

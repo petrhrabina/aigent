@@ -186,7 +186,7 @@ fn a_broken_schema_is_told_and_the_others_work() {
                 && problem.message.contains(reason),
             "{kind}: {problem}"
         );
-        std::fs::remove_file(world.schemas().join(format!("{kind}.json"))).unwrap();
+        fs::remove_file(world.schemas().join(format!("{kind}.json"))).unwrap();
     }
     world.schema_text("half", "{ \"type\"");
     let problems = world.load().problems;
@@ -279,7 +279,7 @@ fn records_wait_for_a_schema_that_is_gone() {
     let apple = || vec![price(&shop, "a", "Apple", 1.0)];
     world.store.write_records(apple()).unwrap();
     let file = world.schemas().join("price_list.json");
-    std::fs::remove_file(&file).unwrap();
+    fs::remove_file(&file).unwrap();
     for _ in 0..2 {
         let loaded = world.load();
         assert_eq!(loaded.items, [] as [store::Kind; 0]);

@@ -391,7 +391,6 @@ pub(crate) fn run(
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
 
     use super::*;
 

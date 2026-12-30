@@ -13,7 +13,7 @@ mod fake_api;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use std::{env, fs, thread};
+use std::{env, thread};
 
 use backend::{ClaudeSettings, LocalBackend, PageFolders};
 use domain::{

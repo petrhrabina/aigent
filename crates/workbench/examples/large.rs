@@ -11,11 +11,11 @@
 //! `cargo run --release -p workbench --example large [-- part of a name]`
 
 use std::cell::RefCell;
+use std::env;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use std::{env, fs};
 
 use app_state::{AppState, Layout, Parts};
 use backend::LocalBackend;

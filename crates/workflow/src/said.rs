@@ -2,12 +2,12 @@
 //! came, only with the time when that is not in it.
 
 use std::{
-    fs::{self, File, OpenOptions},
     io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
 };
 
 use claude_agent::Message;
+use fs::{File, OpenOptions};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 

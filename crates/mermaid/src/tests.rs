@@ -652,7 +652,7 @@ fn colour_mixing_and_formatting() {
 #[test]
 fn writes_sample_svgs_for_inspection() {
     let directory = std::env::temp_dir().join("aigent-mermaid-samples");
-    std::fs::create_dir_all(&directory).expect("create sample directory");
+    fs::create_dir_all(&directory).expect("create sample directory");
     let mut jobs = vec![
         (
             "flowchart-dark.svg".to_string(),
@@ -682,7 +682,7 @@ fn writes_sample_svgs_for_inspection() {
     for (file, source, options) in jobs {
         let diagram = render(source, &options).expect("render sample");
         let path = directory.join(file);
-        std::fs::write(&path, &diagram.svg).expect("write sample");
+        fs::write(&path, &diagram.svg).expect("write sample");
         println!("sample written to {}", path.display());
     }
 }

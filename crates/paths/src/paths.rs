@@ -21,7 +21,7 @@
 use std::{
     env,
     ffi::OsString,
-    fs, io,
+    io,
     path::{Path, PathBuf},
     sync::OnceLock,
 };

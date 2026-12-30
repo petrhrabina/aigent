@@ -5,7 +5,7 @@
 //! and how long it may take.
 
 use std::{
-    fs, io,
+    io,
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
     thread,

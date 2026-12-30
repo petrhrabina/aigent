@@ -422,6 +422,7 @@ dependencies = [
  "diagnostics",
  "document",
  "domain",
+ "fs",
  "futures",
  "fuzzy",
  "git",
@@ -809,6 +810,7 @@ dependencies = [
  "diagnostics",
  "domain",
  "floem_rope",
+ "fs",
  "futures",
  "git",
  "git2",
@@ -817,7 +819,6 @@ dependencies = [
  "keeper",
  "language",
  "lsp-types 0.95.1",
- "notify 5.2.0",
  "pages",
  "parking_lot",
  "paths",
@@ -1063,6 +1064,7 @@ version = "0.4.6"
 dependencies = [
  "anyhow",
  "floem_rope",
+ "fs",
  "rpc",
  "serde_json",
  "sha2 0.10.8",
@@ -1364,6 +1366,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 name = "claude_agent"
 version = "0.4.6"
 dependencies = [
+ "fs",
  "futures",
  "jsonschema",
  "paths",
@@ -1996,6 +1999,7 @@ dependencies = [
 name = "diagnostics"
 version = "0.4.6"
 dependencies = [
+ "fs",
  "futures",
  "grammars",
  "jiff 1.1.1",
@@ -2195,6 +2199,7 @@ dependencies = [
  "diagnostics",
  "domain",
  "encoding",
+ "fs",
  "futures",
  "fuzzy",
  "git",
@@ -2878,6 +2883,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "fs"
+version = "0.4.6"
+dependencies = [
+ "fs-err",
+ "notify 5.2.0",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
+name = "fs-err"
+version = "3.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8facec013726209d526295c247544b8a279dc184aaa6e483c7d3903c20ee1f0f"
+dependencies = [
+ "autocfg",
+]
+
+[[package]]
 name = "fs-set-times"
 version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3124,6 +3148,7 @@ dependencies = [
  "crossbeam-channel",
  "diagnostics",
  "events",
+ "fs",
  "futures",
  "git2",
  "gpui-kit",
@@ -4239,6 +4264,7 @@ name = "grammars"
 version = "0.4.6"
 dependencies = [
  "anyhow",
+ "fs",
  "grammars",
  "http_client",
  "language",
@@ -5862,6 +5888,7 @@ dependencies = [
 name = "mermaid"
 version = "0.1.0"
 dependencies = [
+ "fs",
  "merman",
  "parking_lot",
  "rustybuzz",
@@ -7299,6 +7326,7 @@ name = "page_view"
 version = "0.4.6"
 dependencies = [
  "domain",
+ "fs",
  "gpui-kit",
  "pages",
  "serde_json",
@@ -7313,6 +7341,7 @@ name = "pages"
 version = "0.4.6"
 dependencies = [
  "domain",
+ "fs",
  "markdown",
  "proptest",
  "serde",
@@ -7392,6 +7421,7 @@ dependencies = [
 name = "paths"
 version = "0.4.6"
 dependencies = [
+ "fs",
  "process",
  "tempfile",
 ]
@@ -7687,6 +7717,7 @@ dependencies = [
  "flate2",
  "floem-editor-core",
  "floem_rope",
+ "fs",
  "globset",
  "http_client",
  "ignore",
@@ -7880,6 +7911,7 @@ dependencies = [
 name = "process"
 version = "0.4.6"
 dependencies = [
+ "fs",
  "tempfile",
  "tracing",
 ]
@@ -7957,6 +7989,7 @@ dependencies = [
  "flate2",
  "floem-editor-core",
  "floem_rope",
+ "fs",
  "git2",
  "grep-matcher",
  "grep-regex",
@@ -8772,6 +8805,7 @@ name = "root"
 version = "0.4.6"
 dependencies = [
  "crossbeam-channel",
+ "fs",
  "keeper",
  "lsp-types 0.95.1",
  "parking_lot",
@@ -9167,6 +9201,7 @@ version = "0.4.6"
 dependencies = [
  "diagnostics",
  "events",
+ "fs",
  "futures",
  "fuzzy",
  "gpui-kit",
@@ -9730,6 +9765,7 @@ name = "store"
 version = "0.4.6"
 dependencies = [
  "domain",
+ "fs",
  "jsonschema",
  "paths",
  "process",
@@ -10046,6 +10082,7 @@ name = "taskfile"
 version = "0.4.6"
 dependencies = [
  "diagnostics",
+ "fs",
  "gpui-kit",
  "loadable",
  "process",
@@ -10116,6 +10153,7 @@ dependencies = [
  "alacritty_terminal",
  "diagnostics",
  "domain",
+ "fs",
  "futures",
  "gpui-kit",
  "parking_lot",
@@ -10881,6 +10919,7 @@ dependencies = [
  "app_state",
  "diagnostics",
  "domain",
+ "fs",
  "futures",
  "git",
  "gpui-kit",
@@ -12853,6 +12892,7 @@ dependencies = [
  "document",
  "domain",
  "file_view",
+ "fs",
  "git",
  "git2",
  "gpui-kit",
@@ -12889,6 +12929,7 @@ version = "0.4.6"
 dependencies = [
  "claude_agent",
  "domain",
+ "fs",
  "futures",
  "http_client",
  "jiff 1.1.1",

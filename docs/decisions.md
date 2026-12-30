@@ -463,3 +463,4 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
 - **Čeká až ten, kdo program spouští.** Jazykový server tak nenaběhne dřív, než je známá uživatelova `PATH`. Nový shell nečeká, přihlašovací shell si prostředí udělá sám.
 - **Server pro síť (`https_proxy`) se bere z prostředí uživatele** a předává se `http_client`, který sám prostředí nečte. Platí i `no_proxy`.
 - **Skripty sestavení (`build.rs`) spouští programy přímo.** Nejsou součást aplikace a mají prostředí od Carga.
+- **Soubory čte a zapisuje jen crate `fs`**, `std::fs` odmítne clippy i v testech (30. 12. 2026). Funkce jsou z `fs-err`: chovají se stejně jako ty ze `std` a jejich chyba jmenuje soubor. Vlastní jsou jen `replace` (celý soubor naráz, odkaz a práva zůstanou), `read_if_any` a `watch`. Díky stejným jménům nepotřebuje výjimku ani `proxy`, `rpc` a `plugin_host`. Zamítnuto: trait nad diskem s falešným diskem v paměti jako v Zedu, falešné jsou u nás celé části.

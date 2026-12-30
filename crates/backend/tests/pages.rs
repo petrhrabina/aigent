@@ -9,7 +9,6 @@
 #[path = "support/stand_in.rs"]
 mod stand_in;
 
-use std::fs;
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;

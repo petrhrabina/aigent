@@ -7,7 +7,7 @@
 
 use std::{
     collections::HashSet,
-    env, fs,
+    env,
     path::{Path, PathBuf},
     thread,
     time::{Duration, SystemTime},

@@ -1,9 +1,10 @@
 //! A release of grammars on the web, and its way to the disk.
 
+use std::env;
+use std::fs::File;
 use std::io::{self, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use std::{env, fs};
 
 use anyhow::{Context, Result, bail, ensure};
 use http_client::Proxy;
@@ -106,7 +107,7 @@ impl Release {
 /// Counts the hash of what it writes.
 struct Hashed<'a> {
     hash: Sha256,
-    file: &'a mut fs::File,
+    file: &'a mut File,
 }
 
 impl Write for Hashed<'_> {
@@ -123,7 +124,7 @@ impl Write for Hashed<'_> {
 
 /// Takes the libraries and the queries out of the archive. The rest, such as the symbols for a
 /// debugger, would only take place.
-fn unpack(file: fs::File, folder: &Path) -> Result<()> {
+fn unpack(file: File, folder: &Path) -> Result<()> {
     let mut archive = tar::Archive::new(zstd::stream::read::Decoder::new(file)?);
     for entry in archive.entries()? {
         let mut entry = entry?;

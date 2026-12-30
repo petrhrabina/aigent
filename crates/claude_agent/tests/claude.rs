@@ -7,7 +7,6 @@
 )]
 
 use std::{
-    fs,
     path::{Path, PathBuf},
     thread,
     time::Duration,

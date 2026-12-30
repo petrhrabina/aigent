@@ -1,7 +1,6 @@
 //! The changes in git in the window: the list, the diff, the commit, throwing away and the marks in
 //! the editor. What holds for both backends runs over both.
 
-use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 

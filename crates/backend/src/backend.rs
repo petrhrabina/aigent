@@ -24,7 +24,7 @@ mod workflows;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
-use std::{env, fs, io};
+use std::{env, io};
 
 use domain::{
     Backend, BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption,

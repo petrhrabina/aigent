@@ -4,7 +4,6 @@ pub mod tests;
 
 use std::{
     collections::HashMap,
-    fs,
     io::Read,
     path::{Path, PathBuf},
     process,
@@ -348,7 +347,7 @@ fn find_volts(
 /// # Examples
 ///
 /// ```
-/// use std::fs::File;
+/// use fs::File;
 /// use std::io::Write;
 /// use plugin_host::wasi::load_volt;
 /// use rpc::plugin::VoltMetadata;
@@ -380,7 +379,7 @@ fn find_volts(
 ///         config: None
 ///     }
 /// );
-/// let _ = std::fs::remove_file(parent_path.join("volt.toml"));
+/// let _ = fs::remove_file(parent_path.join("volt.toml"));
 /// ```
 pub fn load_volt(path: &Path) -> Result<VoltMetadata> {
     let path = path.canonicalize()?;

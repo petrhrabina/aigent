@@ -1,3 +1,8 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a build script is no part of the application and has the environment of cargo"
+)]
+
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -107,10 +112,6 @@ fn get_info() -> Result<ReleaseInfo> {
 }
 
 fn get_head() -> Option<String> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "a build script is no part of the application and has the environment of cargo"
-    )]
     let cmd = match std::process::Command::new("git")
         .args(["show", "--pretty=format:%h", "--no-patch"])
         .output()

@@ -1,9 +1,6 @@
 //! A store with schemas in a folder of the test.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use domain::{Cell, Listing, Rows, WorkspaceId};
 use serde_json::{Value, json};

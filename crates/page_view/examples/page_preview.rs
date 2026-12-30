@@ -3,7 +3,7 @@
 //!
 //! `cargo run --profile fastdev -p page_view --example page_preview`
 
-use std::{fs, path::Path, sync::Arc, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 
 use gpui_kit::{
     AppContext, Bounds, Context, Entity, HeadlessAppContext, IntoElement,

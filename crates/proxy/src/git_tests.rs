@@ -1,8 +1,7 @@
 //! git in the proxy: what is told of a repository, the patches, and what changes it.
 
 use std::{
-    fs,
-    os::unix::fs::{PermissionsExt as _, symlink},
+    os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
 };
 
@@ -114,7 +113,7 @@ pub(crate) fn opened()
         let (folder, _) = repository(&files);
         let beside = tempfile::tempdir().unwrap();
         let link = beside.path().join("link");
-        std::os::unix::fs::symlink(folder.path(), &link).unwrap();
+        fs::symlink(folder.path(), &link).unwrap();
         opened.push((
             "a folder in a link to the root",
             link.join("sub"),
@@ -125,7 +124,7 @@ pub(crate) fn opened()
         let (folder, _) = repository(&files);
         let beside = tempfile::tempdir().unwrap();
         let link = beside.path().join("sub");
-        std::os::unix::fs::symlink(folder.path().join("sub"), &link).unwrap();
+        fs::symlink(folder.path().join("sub"), &link).unwrap();
         let root = folder.path().canonicalize().unwrap();
         opened.push(("a link to a folder", link, root, vec![folder, beside]));
     }
@@ -509,7 +508,7 @@ fn a_file_is_one_change_with_its_lines_and_what_is_staged_of_it() {
     fs::remove_file(root.join("d.txt")).unwrap();
     fs::remove_file(root.join("gone.txt")).unwrap();
     fs::remove_file(root.join("e.txt")).unwrap();
-    symlink("a.txt", root.join("e.txt")).unwrap();
+    fs::symlink("a.txt", root.join("e.txt")).unwrap();
     fs::write(root.join("f.txt"), [0, 159, 146, 150]).unwrap();
     assert_eq!(
         listed(root),
@@ -771,19 +770,19 @@ fn a_patch_of_what_is_no_plain_text_says_what_it_is() {
     let root = folder.path();
     let sub = git2::Repository::init(root.join("sub")).unwrap();
     commit_empty(&sub);
-    symlink("one", root.join("link")).unwrap();
+    fs::symlink("one", root.join("link")).unwrap();
     add(&repo, "sub");
     commit_all(&repo);
     fs::write(root.join("a.png"), [0, 1, 2, 3]).unwrap();
     assert!(patch_of(root, "a.png").text.contains("Binary files"));
 
     fs::remove_file(root.join("link")).unwrap();
-    symlink("two", root.join("link")).unwrap();
+    fs::symlink("two", root.join("link")).unwrap();
     let text = patch_of(root, "link").text;
     assert!(text.contains("-one\n") && text.contains("+two\n"), "{text}");
     // A link in the place of a file: git calls it a file deleted and another one added.
     fs::remove_file(root.join("file")).unwrap();
-    symlink("one", root.join("file")).unwrap();
+    fs::symlink("one", root.join("file")).unwrap();
     let text = patch_of(root, "file").text;
     assert!(text.contains("deleted file mode 100644"), "{text}");
     assert!(text.contains("new file mode 120000"), "{text}");
@@ -1308,11 +1307,11 @@ fn nothing_is_written_through_a_link() {
     fs::write(&other, "other").unwrap();
     let (folder, repo) = repository(&["a.txt", "b.txt"]);
     let root = folder.path();
-    symlink("b.txt", root.join("link")).unwrap();
+    fs::symlink("b.txt", root.join("link")).unwrap();
     commit_all(&repo);
     for name in ["a.txt", "link"] {
         fs::remove_file(root.join(name)).unwrap();
-        symlink(&other, root.join(name)).unwrap();
+        fs::symlink(&other, root.join(name)).unwrap();
         throw_away(root, &[root.join(name)], &Environment::inherited()).unwrap();
     }
     assert_eq!(fs::read_to_string(&other).unwrap(), "other");

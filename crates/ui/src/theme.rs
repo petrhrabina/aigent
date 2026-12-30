@@ -234,16 +234,16 @@ mod tests {
         cx.executor().allow_parking();
         let folder = std::env::temp_dir()
             .join(format!("aigent-themes-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(&folder).unwrap();
         let write = |colour: &str| {
             let theme = json!({ "name": "Mine", "themes": [{
                 "name": "Night", "mode": "dark", "font.size": 40,
                 "colors": { "background": colour },
             }]});
-            std::fs::write(folder.join("mine.json"), theme.to_string()).unwrap();
+            fs::write(folder.join("mine.json"), theme.to_string()).unwrap();
         };
         write("#102030");
-        std::fs::write(folder.join("broken.json"), "{").unwrap();
+        fs::write(folder.join("broken.json"), "{").unwrap();
         cx.update(|cx| {
             gpui_kit::init(cx);
             super::init(cx);
@@ -272,6 +272,6 @@ mod tests {
             assert!(is_there(cx), "the change was not seen");
             assert!(ThemeRegistry::global(cx).themes().contains_key("Night"));
         });
-        std::fs::remove_dir_all(&folder).unwrap();
+        fs::remove_dir_all(&folder).unwrap();
     }
 }

@@ -1,8 +1,6 @@
 pub mod disk;
 
 use std::{
-    fs,
-    fs::File,
     io::{self, ErrorKind, Write},
     path::{Path, PathBuf},
     time::SystemTime,
@@ -10,6 +8,7 @@ use std::{
 
 use anyhow::Result;
 use floem_rope::{RopeDelta, rope::Rope};
+use fs::File;
 use rpc::{
     buffer::BufferId,
     disk::{DiskStamp, Overwrite},
@@ -525,12 +524,12 @@ mod tests {
 
     /// Saves "mine, longer" over "alpha", and the disk is full after four bytes.
     fn a_broken_save(path: &Path) -> Buffer {
-        std::fs::write(path, "alpha").unwrap();
+        fs::write(path, "alpha").unwrap();
         let mut buffer = open(path, "mine, longer");
         WRITES_LEFT.set(Some(4));
         let ended = save(&mut buffer, &Overwrite::Nothing);
         assert!(matches!(ended, Saved::Broken(_)), "{ended:?}");
-        assert_eq!(std::fs::read_to_string(path).unwrap(), "mine");
+        assert_eq!(fs::read_to_string(path).unwrap(), "mine");
         buffer
     }
 
@@ -577,7 +576,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let open =
             |name: &str| Buffer::open(BufferId::next(), folder.path().join(name));
-        std::fs::write(folder.path().join("a.bin"), [0xff, 0x00]).unwrap();
+        fs::write(folder.path().join("a.bin"), [0xff, 0x00]).unwrap();
         assert!(matches!(open("a.bin"), Err(CannotOpen::NotText(_))));
         assert!(matches!(open(""), Err(CannotOpen::Unreadable(_))));
         let new = open("new.txt").unwrap();
@@ -593,7 +592,7 @@ mod tests {
         let path = folder.path().join("a.txt");
         let mut buffer = a_broken_save(&path);
         assert_eq!(save(&mut buffer, &Overwrite::Nothing), Saved::Written);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine, longer");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "mine, longer");
     }
 
     #[test]
@@ -601,52 +600,52 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.txt");
         let mut buffer = a_broken_save(&path);
-        std::fs::write(&path, "theirs").unwrap();
+        fs::write(&path, "theirs").unwrap();
         let theirs = disk::stamp(&path).unwrap();
         let ended = save(&mut buffer, &Overwrite::Nothing);
         assert_eq!(ended, Saved::Refused(theirs));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "theirs");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "theirs");
     }
 
     #[test]
     fn a_save_writes_over_what_it_names_and_no_other_change() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.txt");
-        std::fs::write(&path, "alpha").unwrap();
+        fs::write(&path, "alpha").unwrap();
         let mut buffer = open(&path, "mine");
-        std::fs::write(&path, "one").unwrap();
+        fs::write(&path, "one").unwrap();
         let one = disk::stamp(&path).unwrap();
-        std::fs::write(&path, "two").unwrap();
+        fs::write(&path, "two").unwrap();
         let two = disk::stamp(&path).unwrap();
         let ended = save(&mut buffer, &Overwrite::Only(one));
         assert_eq!(ended, Saved::Refused(two.clone()));
         // The copy that a save keeps while it writes does not stay either.
-        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
         assert_eq!(save(&mut buffer, &Overwrite::Only(two)), Saved::Written);
         assert_eq!(buffer.text_from, disk::stamp(&path).unwrap());
-        std::fs::write(&path, "three").unwrap();
+        fs::write(&path, "three").unwrap();
         assert_eq!(save(&mut buffer, &Overwrite::Anything), Saved::Written);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
     }
 
     #[test]
     fn a_check_refuses_what_the_save_would() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.txt");
-        std::fs::write(&path, "alpha").unwrap();
+        fs::write(&path, "alpha").unwrap();
         let mut buffer = open(&path, "mine");
         let mut check = |over: &Overwrite| buffer.check_save(over).unwrap();
         assert_eq!(check(&Overwrite::Nothing), None);
-        std::fs::write(&path, "theirs").unwrap();
+        fs::write(&path, "theirs").unwrap();
         let theirs = disk::stamp(&path).unwrap();
         assert_eq!(check(&Overwrite::Nothing), Some(theirs.clone()));
         assert_eq!(check(&Overwrite::Only(theirs)), None);
-        std::fs::write(&path, "mine").unwrap();
+        fs::write(&path, "mine").unwrap();
         assert_eq!(check(&Overwrite::Nothing), None);
         // The disk had the text, so what a formatter makes of it can be written.
         buffer.rope = Rope::from("mine, formatted");
         assert_eq!(save(&mut buffer, &Overwrite::Nothing), Saved::Written);
-        std::fs::remove_file(&path).unwrap();
+        fs::remove_file(&path).unwrap();
         assert_eq!(buffer.check_save(&Overwrite::Nothing).unwrap(), None);
     }
 
@@ -654,7 +653,7 @@ mod tests {
     fn a_large_file_is_asked_about_only_once_it_has_changed() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.txt");
-        let file = std::fs::File::create(&path).unwrap();
+        let file = fs::File::create(&path).unwrap();
         file.set_len(17 * 1024 * 1024).unwrap();
         let mut buffer = Buffer::open(BufferId::next(), path.clone()).unwrap();
         assert!(matches!(buffer.text_from, DiskStamp::Large { .. }));
@@ -671,14 +670,13 @@ mod tests {
         assert_eq!(ended, Saved::Refused(theirs.clone()));
         let ended = save(&mut buffer, &Overwrite::Only(theirs));
         assert_eq!(ended, Saved::Written);
-        assert_eq!(std::fs::metadata(&path).unwrap().len(), 17 * 1024 * 1024);
+        assert_eq!(fs::metadata(&path).unwrap().len(), 17 * 1024 * 1024);
     }
 
     /// The names in `folder`, sorted, but for a.txt.
     fn beside(folder: &Path) -> Vec<String> {
-        let names = std::fs::read_dir(folder).unwrap();
-        let name =
-            |entry: std::fs::DirEntry| entry.file_name().into_string().unwrap();
+        let names = fs::read_dir(folder).unwrap();
+        let name = |entry: fs::DirEntry| entry.file_name().into_string().unwrap();
         let mut names: Vec<_> = names.map(|entry| name(entry.unwrap())).collect();
         names.retain(|name| name != "a.txt");
         names.sort();
@@ -687,10 +685,10 @@ mod tests {
 
     /// Whether the file cannot be written then: root can all the same.
     fn set_readonly(path: &Path, readonly: bool) -> bool {
-        let mut permissions = std::fs::metadata(path).unwrap().permissions();
+        let mut permissions = fs::metadata(path).unwrap().permissions();
         permissions.set_readonly(readonly);
-        std::fs::set_permissions(path, permissions).unwrap();
-        std::fs::File::options().write(true).open(path).is_err()
+        fs::set_permissions(path, permissions).unwrap();
+        fs::File::options().write(true).open(path).is_err()
     }
 
     #[test]
@@ -698,10 +696,10 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.txt");
         let bak = folder.path().join("a.txt.bak");
-        std::fs::write(&path, "alpha").unwrap();
-        std::fs::write(&bak, "my own").unwrap();
+        fs::write(&path, "alpha").unwrap();
+        fs::write(&bak, "my own").unwrap();
         let stays = |after: &str| {
-            let text = std::fs::read_to_string(&bak);
+            let text = fs::read_to_string(&bak);
             assert_eq!(text.ok().as_deref(), Some("my own"), "after {after}");
         };
         let mut buffer = open(&path, "mine, longer");
@@ -711,7 +709,7 @@ mod tests {
         let ended = save(&mut buffer, &Overwrite::Nothing);
         assert!(matches!(ended, Saved::Broken(_)), "{ended:?}");
         stays("a save that broke off");
-        std::fs::write(&path, "theirs").unwrap();
+        fs::write(&path, "theirs").unwrap();
         let ended = save(&mut buffer, &Overwrite::Nothing);
         assert!(matches!(ended, Saved::Refused(_)), "{ended:?}");
         stays("a refused save");
@@ -721,7 +719,7 @@ mod tests {
     fn a_file_that_cannot_be_written_has_no_copy_left_beside_it() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.txt");
-        std::fs::write(&path, "alpha").unwrap();
+        fs::write(&path, "alpha").unwrap();
         let mut buffer = open(&path, "mine");
         let is_readonly = set_readonly(&path, true);
         let ended = buffer.save(buffer.rev, true, &Overwrite::Nothing);
@@ -734,7 +732,7 @@ mod tests {
     fn a_save_that_breaks_off_keeps_what_was_there_until_one_works() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.txt");
-        std::fs::write(&path, "alpha").unwrap();
+        fs::write(&path, "alpha").unwrap();
         let mut buffer = open(&path, "mine, longer");
         // The second one finds the half that the first one left, which needs no copy.
         for left in [4, 6] {
@@ -748,11 +746,11 @@ mod tests {
                 panic!("{names:?}");
             };
             assert!(message.contains(copy), "{message:?} names {copy:?}");
-            let kept = std::fs::read_to_string(folder.path().join(copy));
+            let kept = fs::read_to_string(folder.path().join(copy));
             assert_eq!(kept.unwrap(), "alpha");
         }
         assert_eq!(save(&mut buffer, &Overwrite::Nothing), Saved::Written);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine, longer");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "mine, longer");
         assert_eq!(beside(folder.path()), [] as [std::string::String; 0]);
     }
 
@@ -779,20 +777,20 @@ mod tests {
         let mut buffer = a_broken_save(&path);
         let names = beside(folder.path());
         let copy = folder.path().join(&names[0]);
-        std::fs::write(&copy, "alpha, and more").unwrap();
+        fs::write(&copy, "alpha, and more").unwrap();
         assert_eq!(save(&mut buffer, &Overwrite::Nothing), Saved::Written);
-        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "alpha, and more");
+        assert_eq!(fs::read_to_string(&copy).unwrap(), "alpha, and more");
     }
 
     #[test]
     fn a_file_of_the_longest_name_can_be_saved() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("n".repeat(255));
-        std::fs::write(&path, "alpha").unwrap();
+        fs::write(&path, "alpha").unwrap();
         let mut buffer = open(&path, "mine");
         assert_eq!(save(&mut buffer, &Overwrite::Nothing), Saved::Written);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine");
-        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
     }
 
     #[test]
@@ -801,7 +799,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         a_broken_save(&folder.path().join("a.txt"));
         let copy = folder.path().join(&beside(folder.path())[0]);
-        let mode = std::fs::metadata(copy).unwrap().permissions().mode();
+        let mode = fs::metadata(copy).unwrap().permissions().mode();
         assert_eq!(mode & 0o077, 0, "{mode:o}");
     }
 
@@ -811,13 +809,13 @@ mod tests {
         let path = folder.path().join("a.txt");
         let mut buffer = open(&path, "mine");
         assert_eq!(buffer.text_from, DiskStamp::NoFile);
-        std::fs::write(&path, "").unwrap();
+        fs::write(&path, "").unwrap();
         let ended = save(&mut buffer, &Overwrite::Nothing);
         assert!(
             matches!(ended, Saved::Refused(_)),
             "an empty file is one too"
         );
-        std::fs::remove_file(&path).unwrap();
+        fs::remove_file(&path).unwrap();
         assert_eq!(save(&mut buffer, &Overwrite::Nothing), Saved::Written);
     }
 
@@ -829,17 +827,17 @@ mod tests {
         ] {
             let folder = tempfile::tempdir().unwrap();
             let path = folder.path().join("a.txt");
-            std::fs::write(&path, "alpha").unwrap();
+            fs::write(&path, "alpha").unwrap();
             let mut buffer = open(&path, "mine");
             let theirs = path.clone();
             AFTER_COPY.set(Some(Box::new(move || {
-                std::fs::write(theirs, "theirs").unwrap();
+                fs::write(theirs, "theirs").unwrap();
             })));
             assert_eq!(
                 save(&mut buffer, &over),
                 Saved::Refused(disk::stamp(&path).unwrap())
             );
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), "theirs");
+            assert_eq!(fs::read_to_string(&path).unwrap(), "theirs");
             assert!(
                 beside(folder.path()).is_empty(),
                 "{:?}",
@@ -852,10 +850,10 @@ mod tests {
     fn a_file_deleted_during_the_copy_is_written_again() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.txt");
-        std::fs::write(&path, "alpha").unwrap();
+        fs::write(&path, "alpha").unwrap();
         let mut buffer = open(&path, "mine");
         let gone = path;
-        AFTER_COPY.set(Some(Box::new(move || std::fs::remove_file(gone).unwrap())));
+        AFTER_COPY.set(Some(Box::new(move || fs::remove_file(gone).unwrap())));
         let ended = save(&mut buffer, &Overwrite::Nothing);
         assert_eq!(ended, Saved::Written);
         assert!(
@@ -870,16 +868,14 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.txt");
-        std::fs::write(&path, "alpha").unwrap();
+        fs::write(&path, "alpha").unwrap();
         let mut buffer = open(&path, "mine");
         let shut = path.clone();
         AFTER_COPY.set(Some(Box::new(move || {
-            std::fs::set_permissions(shut, std::fs::Permissions::from_mode(0o000))
-                .unwrap();
+            fs::set_permissions(shut, fs::Permissions::from_mode(0o000)).unwrap();
         })));
         let ended = buffer.save(buffer.rev, true, &Overwrite::Nothing);
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-            .unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         // Root can read it all the same.
         assert!(
             beside(folder.path()).is_empty(),
@@ -892,9 +888,9 @@ mod tests {
     fn a_file_with_the_name_of_the_copy_stays() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.txt");
-        std::fs::write(&path, "alpha").unwrap();
+        fs::write(&path, "alpha").unwrap();
         for name in ["a.txt.aigent-copy", "a.txt.aigent-copy2"] {
-            std::fs::write(folder.path().join(name), "my own").unwrap();
+            fs::write(folder.path().join(name), "my own").unwrap();
         }
         let mut buffer = open(&path, "mine, longer");
         assert_eq!(save(&mut buffer, &Overwrite::Nothing), Saved::Written);
@@ -910,7 +906,7 @@ mod tests {
         );
         for name in beside(folder.path()) {
             assert_eq!(
-                std::fs::read_to_string(folder.path().join(name)).unwrap(),
+                fs::read_to_string(folder.path().join(name)).unwrap(),
                 "my own"
             );
         }
@@ -922,7 +918,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.txt");
         let mut buffer = a_broken_save(&path);
-        std::fs::write(&path, "theirs").unwrap();
+        fs::write(&path, "theirs").unwrap();
         let theirs = disk::stamp(&path).unwrap();
         WRITES_LEFT.set(Some(4));
         let Saved::Broken(message) = save(&mut buffer, &Overwrite::Only(theirs))
@@ -931,7 +927,7 @@ mod tests {
         };
         assert!(message.contains("a.txt.aigent-copy2"), "{message}");
         let read =
-            |name: &str| std::fs::read_to_string(folder.path().join(name)).unwrap();
+            |name: &str| fs::read_to_string(folder.path().join(name)).unwrap();
         assert_eq!(
             (
                 read("a.txt.aigent-copy").as_str(),
@@ -946,10 +942,10 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let (real, links) =
             (folder.path().join("real"), folder.path().join("links"));
-        std::fs::create_dir(&real).unwrap();
-        std::fs::create_dir(&links).unwrap();
-        std::fs::write(real.join("b.txt"), "alpha").unwrap();
-        std::os::unix::fs::symlink(real.join("b.txt"), links.join("a.txt")).unwrap();
+        fs::create_dir(&real).unwrap();
+        fs::create_dir(&links).unwrap();
+        fs::write(real.join("b.txt"), "alpha").unwrap();
+        fs::symlink(real.join("b.txt"), links.join("a.txt")).unwrap();
         let mut buffer = open(&links.join("a.txt"), "mine, longer");
         WRITES_LEFT.set(Some(4));
         assert!(matches!(
@@ -957,12 +953,12 @@ mod tests {
             Saved::Broken(_)
         ));
         assert_eq!(
-            std::fs::read_to_string(real.join("b.txt.aigent-copy")).unwrap(),
+            fs::read_to_string(real.join("b.txt.aigent-copy")).unwrap(),
             "alpha"
         );
         assert_eq!(save(&mut buffer, &Overwrite::Nothing), Saved::Written);
         assert!(links.join("a.txt").is_symlink());
-        assert_eq!(std::fs::read_dir(&real).unwrap().count(), 1);
-        assert_eq!(std::fs::read_dir(&links).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(&real).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(&links).unwrap().count(), 1);
     }
 }

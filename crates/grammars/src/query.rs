@@ -2,8 +2,8 @@
 //! and of the languages are translated to those of the kit.
 
 use std::borrow::Cow;
+use std::io;
 use std::path::Path;
-use std::{fs, io};
 
 use language::Language;
 

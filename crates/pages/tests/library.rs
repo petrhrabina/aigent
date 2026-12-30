@@ -7,7 +7,6 @@
 
 use std::{
     collections::BTreeSet,
-    fs,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},

@@ -17,7 +17,6 @@ crossbeam-channel = { workspace = true }
 futures           = { workspace = true }
 git2              = { workspace = true }
 jiff              = { workspace = true }
-notify            = { workspace = true }
 parking_lot       = { workspace = true }
 schemars          = { workspace = true }
 serde             = { workspace = true, features = ["derive"] }
@@ -33,6 +32,7 @@ floem_rope = { workspace = true }
 app_types    = { workspace = true }
 claude_agent = { workspace = true }
 domain       = { workspace = true }
+fs           = { workspace = true }
 git          = { workspace = true }
 grammars     = { workspace = true }
 keeper       = { workspace = true }
@@ -52,7 +52,7 @@ tempfile = { workspace = true }
 
 diagnostics = { workspace = true }
 paths       = { workspace = true, features = ["test-support"] }
-process = { workspace = true, features = ["test-support"] }
+process     = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

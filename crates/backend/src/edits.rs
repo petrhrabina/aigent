@@ -5,7 +5,6 @@
 //! spaces in the place of tabs.
 
 use std::collections::HashMap;
-use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

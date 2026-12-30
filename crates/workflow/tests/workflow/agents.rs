@@ -1,6 +1,6 @@
 //! Steps with an agent.
 
-use std::{fs, thread, time::Duration};
+use std::{thread, time::Duration};
 
 use claude_agent::Message;
 use domain::{ErrorKind, RunId, State};

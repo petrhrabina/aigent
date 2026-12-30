@@ -120,10 +120,10 @@ fn a_path_that_is_gone_is_left_out_of_a_walk_without_a_warning() {
 fn a_file_that_goes_before_it_is_read_is_no_failure() {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("a.txt");
-    std::fs::write(&file, "alpha").unwrap();
+    fs::write(&file, "alpha").unwrap();
     assert_eq!(read_if_there(&file).unwrap().unwrap().bytes, b"alpha");
-    std::fs::remove_file(&file).unwrap();
+    fs::remove_file(&file).unwrap();
     assert!(read_if_there(&file).unwrap().is_none(), "gone");
-    std::fs::create_dir(&file).unwrap();
+    fs::create_dir(&file).unwrap();
     assert!(read_if_there(&file).unwrap().is_none(), "a folder now");
 }

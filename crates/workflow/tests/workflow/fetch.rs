@@ -1,7 +1,6 @@
 //! Steps that ask a server.
 
 use std::{
-    fs,
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     path::Path,

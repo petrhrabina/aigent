@@ -3,13 +3,13 @@
 
 use std::{
     ffi::OsStr,
-    fs::{self, Permissions},
     io,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     time::{Duration, UNIX_EPOCH},
 };
 
+use fs::Permissions;
 use process::Environment;
 use tempfile::NamedTempFile;
 
@@ -119,8 +119,9 @@ fn find(path: Option<&OsStr>, home: Option<&Path>) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs::File, os::unix::fs::MetadataExt, thread, time::SystemTime};
+    use std::{os::unix::fs::MetadataExt, thread, time::SystemTime};
 
+    use fs::File;
     use tempfile::tempdir;
 
     use super::*;

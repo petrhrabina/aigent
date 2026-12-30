@@ -21,7 +21,6 @@ mod questions;
 mod server;
 
 use std::cell::{Cell, RefCell};
-use std::fs;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;

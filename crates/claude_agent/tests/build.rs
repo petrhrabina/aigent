@@ -6,9 +6,13 @@
 )]
 
 #[path = "../build/sources.rs"]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "it is a part of the build script"
+)]
 mod sources;
 
-use std::{fs, path::Path};
+use std::path::Path;
 
 use process::Environment;
 use sources::difference;

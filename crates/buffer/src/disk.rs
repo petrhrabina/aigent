@@ -2,12 +2,12 @@
 
 use std::{
     ffi::OsString,
-    fs::{self, File, Metadata, OpenOptions},
     io::{self, ErrorKind, Read},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use fs::{File, Metadata, OpenOptions};
 use rpc::disk::DiskStamp;
 use sha2::{Digest, Sha256};
 
@@ -153,7 +153,7 @@ fn remove(path: &Path) {
 fn create_beside(path: &Path) -> io::Result<(PathBuf, File)> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut start = path.file_name().unwrap_or_default().to_os_string();
     let mut number = 1;
     loop {
@@ -188,7 +188,7 @@ mod tests {
     fn the_stamp_of_a_known_text() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.txt");
-        std::fs::write(&path, "alpha\n").unwrap();
+        fs::write(&path, "alpha\n").unwrap();
         let known = r#"{"bytes":"b6a98d9ce9a2d9149288fa3df42d377c3e42737afdcdaf714e33c0a100b51060"}"#;
         assert_eq!(
             serde_json::to_string(&stamp(&path).unwrap()).unwrap(),
@@ -203,7 +203,7 @@ mod tests {
     fn a_large_file_is_told_by_its_time_and_length() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.txt");
-        let file = std::fs::File::create(&path).unwrap();
+        let file = fs::File::create(&path).unwrap();
         file.set_len(LARGE).unwrap();
         assert!(matches!(stamp(&path).unwrap(), DiskStamp::Bytes(_)));
         file.set_len(LARGE + 1).unwrap();
@@ -219,8 +219,8 @@ mod tests {
     fn a_copy_that_fails_leaves_nothing() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.txt");
-        std::fs::create_dir(&path).unwrap();
+        fs::create_dir(&path).unwrap();
         assert!(KeptCopy::of(&path).is_err());
-        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
     }
 }

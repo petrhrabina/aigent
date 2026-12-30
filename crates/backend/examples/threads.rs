@@ -11,7 +11,6 @@
 #[path = "../tests/support/conversations.rs"]
 mod conversations;
 
-use std::fs;
 use std::time::{Duration, Instant};
 
 use backend::{ClaudeSettings, LocalBackend};

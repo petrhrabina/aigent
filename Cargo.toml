@@ -24,6 +24,7 @@ domain          = { path = "crates/domain" }
 encoding        = { path = "crates/encoding" }
 events          = { path = "crates/events" }
 file_view       = { path = "crates/file_view" }
+fs              = { path = "crates/fs" }
 fuzzy           = { path = "crates/fuzzy" }
 git             = { path = "crates/git" }
 git_view        = { path = "crates/git_view" }
@@ -42,8 +43,8 @@ pages           = { path = "crates/pages" }
 paths           = { path = "crates/paths" }
 plugin_host     = { path = "crates/plugin_host" }
 problems_view   = { path = "crates/problems_view" }
+process         = { path = "crates/process" }
 project_view    = { path = "crates/project_view" }
-process = { path = "crates/process" }
 proxy           = { path = "crates/proxy" }
 pty             = { path = "crates/pty" }
 release_channel = { path = "crates/release_channel" }
@@ -55,7 +56,7 @@ settings        = { path = "crates/settings" }
 settings_view   = { path = "crates/settings_view" }
 sidebar         = { path = "crates/sidebar" }
 store           = { path = "crates/store" }
-taskfile = { path = "crates/taskfile" }
+taskfile        = { path = "crates/taskfile" }
 terminal        = { path = "crates/terminal" }
 terminal_view   = { path = "crates/terminal_view" }
 thread_view     = { path = "crates/thread_view" }
@@ -76,6 +77,7 @@ globset            = { version = "0.4.14" }
 jiff               = { version = "1.1" }
 jsonschema         = { version = "0.68", default-features = false }
 # The parser of gpui-kit, so this is its version.
+fs-err             = "3.3.3"
 markdown           = { version = "1.0" }
 notify             = { version = "5.2.0", features = ["serde"] }
 objc2              = { version = "0.6" }
@@ -99,11 +101,11 @@ tracing            = { version = "0.1" }
 tracing-log        = { version = "0.2" }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std", "tracing-log"] }
 # Its library in C can be in the program only once, so this is the version of gpui-kit.
-tree-sitter        = { version = "0.27.2" }
-url                = { version = "2.5.0" }
-uuid               = { version = "1.18", features = ["v4"] }
-yaml_serde         = { version = "0.10" }
-zstd               = { version = "0.11.2" }
+tree-sitter = { version = "0.27.2" }
+url         = { version = "2.5.0" }
+uuid        = { version = "1.18", features = ["v4"] }
+yaml_serde  = { version = "0.10" }
+zstd        = { version = "0.11.2" }
 
 lsp-types = { version = "0.95.1", features = ["proposed"] }                                                  # not following semver, so should be locked to patch version updates only
 psp-types = { git = "https://github.com/lapce/psp-types", rev = "f7fea28f59e7b2d6faa1034a21679ad49b3524ad" }
@@ -112,7 +114,7 @@ psp-types = { git = "https://github.com/lapce/psp-types", rev = "f7fea28f59e7b2d
 # another version of it, with types of its own. Each language of the highlighting is compiled on its
 # own, so only those that are needed are here.
 [workspace.dependencies.gpui-kit]
-version  = "1.2.0"
+version = "1.2.0"
 features = [
   "tree-sitter-bash",
   "tree-sitter-css",
@@ -135,14 +137,14 @@ features = [
 
 [workspace.dependencies.floem-editor-core]
 # path = "../floem/crates/editor_core/"
-git      = "https://github.com/lapce/floem"
-rev      = "ce18988a351fd8ba52672035b8b0d765506b60bb"
+git = "https://github.com/lapce/floem"
+rev = "ce18988a351fd8ba52672035b8b0d765506b60bb"
 features = ["serde"]
 
 [workspace.dependencies.floem_rope]
 # path = "../floem/crates/rope/"
-git      = "https://github.com/lapce/floem"
-rev      = "ce18988a351fd8ba52672035b8b0d765506b60bb"
+git = "https://github.com/lapce/floem"
+rev = "ce18988a351fd8ba52672035b8b0d765506b60bb"
 features = ["serde", "find"]
 
 # The rules of Clippy that all crates keep, each takes them by `[lints] workspace = true`. They are

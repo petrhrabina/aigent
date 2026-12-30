@@ -46,6 +46,7 @@ tempfile   = { workspace = true }
 
 backend      = { workspace = true }
 diagnostics  = { workspace = true }
+fs           = { workspace = true }
 grammars     = { workspace = true, features = ["test-support"] }
 mock_backend = { workspace = true }
 paths        = { workspace = true, features = ["test-support"] }

@@ -5,7 +5,7 @@
 
 use std::{
     ffi::OsStr,
-    fmt, fs,
+    fmt,
     io::{self, Read as _, Seek as _, SeekFrom, Write as _},
     os::unix::ffi::OsStrExt as _,
     path::{Path, PathBuf},
@@ -273,8 +273,7 @@ pub(crate) fn keep_in_trash<'a>(
         let present = match from.symlink_metadata() {
             Ok(found) if found.is_symlink() => {
                 fs::create_dir_all(to.parent().unwrap_or(&kept))?;
-                std::os::unix::fs::symlink(fs::read_link(&from)?, &to)
-                    .with_context(what)?;
+                fs::symlink(fs::read_link(&from)?, &to).with_context(what)?;
                 None
             }
             Ok(found) if found.is_file() => {

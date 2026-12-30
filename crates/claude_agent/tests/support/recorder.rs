@@ -1,7 +1,7 @@
 //! The real Claude Code with a record of what it said. `task claude_agent:samples` makes samples of the records.
 
 use std::{
-    env, fs,
+    env,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };

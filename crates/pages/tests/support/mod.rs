@@ -1,7 +1,5 @@
 //! A database with prices of two workspaces, and pages over it.
 
-use std::fs;
-
 use domain::{PageBlock, PageContent, PageProblem, WorkspaceId};
 use pages::Template;
 use serde_json::{Value, json};

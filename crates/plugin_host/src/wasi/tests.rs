@@ -1,6 +1,5 @@
 use std::{
     collections::HashMap,
-    fs,
     io::{Read, Write},
     path::Path,
     sync::mpsc,
@@ -75,7 +74,7 @@ fn test_load_volt() {
         Err(err) => panic!("{path:?} file must exast, but: {err:?}"),
     };
     // Making sure the data in the file is invalid utf-8
-    match std::fs::read_to_string(path.clone()) {
+    match fs::read_to_string(path.clone()) {
         Ok(str) => panic!(
             "{path:?} file must be invalid utf-8, but it is valid utf-8: {str:?}",
         ),
@@ -98,7 +97,7 @@ fn test_load_volt() {
         Err(err) => panic!("{path:?} file must exast, but: {err:?}"),
     };
     // Making sure the data in the file is valid utf-8 (*.svg file is must be a valid utf-8)
-    match std::fs::read_to_string(path.clone()) {
+    match fs::read_to_string(path.clone()) {
         Ok(_) => {}
         Err(err) => panic!("{path:?} file must be valid utf-8, but {err:?}"),
     }
@@ -330,7 +329,7 @@ fn a_volt_has_its_folder_as_root_and_nothing_above() {
     fs::create_dir(&folder).unwrap();
     fs::write(folder.join("in.txt"), "in it").unwrap();
     fs::write(above.path().join("above.txt"), "above it").unwrap();
-    std::os::unix::fs::symlink("../above.txt", folder.join("link.txt")).unwrap();
+    fs::symlink("../above.txt", folder.join("link.txt")).unwrap();
     let texts = [
         (5000, "in.txt"),
         (5100, "../above.txt"),

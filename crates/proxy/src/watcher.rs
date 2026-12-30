@@ -372,9 +372,9 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let real = folder.path().join("real");
         let linked = folder.path().join("linked");
-        std::fs::create_dir(&real).unwrap();
-        std::fs::write(real.join("a.txt"), "alpha").unwrap();
-        std::os::unix::fs::symlink(&real, &linked).unwrap();
+        fs::create_dir(&real).unwrap();
+        fs::write(real.join("a.txt"), "alpha").unwrap();
+        fs::symlink(&real, &linked).unwrap();
 
         let (sender, receiver) = unbounded();
         let mut watcher = FileWatcher::new();
@@ -382,7 +382,7 @@ mod tests {
         watcher.watch(&linked, true, WatchToken(1));
         watcher.watch(&real.join("a.txt"), false, WatchToken(2));
         watcher.watch(&linked.join("a.txt"), false, WatchToken(3));
-        std::fs::write(real.join("a.txt"), "beta").unwrap();
+        fs::write(real.join("a.txt"), "beta").unwrap();
 
         let mut waited_for = vec![
             (1, linked.join("a.txt")),
@@ -399,8 +399,7 @@ mod tests {
 
     /// The next report of a write to `file`, if one comes.
     fn is_reported(receiver: &Receiver<(usize, PathBuf)>, file: &Path) -> bool {
-        std::fs::write(file, "another")
-            .expect("the file of the test can be written");
+        fs::write(file, "another").expect("the file of the test can be written");
         let end = std::time::Instant::now() + Duration::from_secs(20);
         while let Ok((token, path)) = receiver.recv_deadline(end) {
             if (token, path.as_path()) == (2, file) {
@@ -416,9 +415,9 @@ mod tests {
         let root = folder.path().canonicalize().unwrap();
         let (inside, outside) = (root.join("in/a.txt"), root.join("b.txt"));
         let folder_in = root.join("in");
-        std::fs::create_dir(&folder_in).unwrap();
+        fs::create_dir(&folder_in).unwrap();
         for file in [&inside, &outside] {
-            std::fs::write(file, "").unwrap();
+            fs::write(file, "").unwrap();
         }
         let (sender, receiver) = unbounded();
         let mut watcher = FileWatcher::new();
@@ -448,7 +447,7 @@ mod tests {
     fn a_report_of_an_error_does_not_end_the_watch() {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("a.txt");
-        std::fs::write(&file, "alpha").unwrap();
+        fs::write(&file, "alpha").unwrap();
         let real = file.canonicalize().unwrap();
 
         let (sender, receiver) = unbounded();

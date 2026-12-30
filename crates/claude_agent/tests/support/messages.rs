@@ -1,12 +1,12 @@
 //! Reads recorded and stored messages and checks that the types take them whole.
 
 use std::{
-    fs::File,
     io::{BufRead, BufReader},
     path::Path,
 };
 
 use claude_agent::{Block, Content, Message};
+use fs::File;
 use serde_json::Value;
 
 /// Kinds of messages that have a type of their own.

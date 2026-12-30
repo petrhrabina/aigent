@@ -2,7 +2,6 @@
 
 use std::{
     collections::HashMap,
-    fs::{self, File, OpenOptions, TryLockError},
     io,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
@@ -10,6 +9,7 @@ use std::{
 };
 
 use domain::{ProjectId, Result, RunId, State, WorkflowId, WorkspaceId, WorktreeId};
+use fs::{File, OpenOptions, TryLockError};
 use parking_lot::{Condvar, Mutex};
 use store::{StepRow, Store};
 

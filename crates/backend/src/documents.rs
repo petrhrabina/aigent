@@ -1,6 +1,5 @@
 //! The open documents of one proxy: the way to the copy of each.
 
-use std::fs::OpenOptions;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -9,6 +8,7 @@ use domain::{
     DocumentOrigin, DocumentText, LanguageServers, OnDisk, OpenedDocument, Saved,
 };
 use floem_rope::{Rope, RopeDelta};
+use fs::OpenOptions;
 use git::LineChange;
 use rpc::{
     RpcError,

@@ -1,6 +1,5 @@
 use std::{
     collections::{HashMap, HashSet},
-    fs,
     io::{Read, Write},
     path::{Path, PathBuf},
     thread,
@@ -1235,7 +1234,7 @@ fn of_a_linked_plugin_only_the_link_is_uninstalled() {
 }
 
 fn link(folder: &Path, link: &Path) {
-    std::os::unix::fs::symlink(folder, link).unwrap();
+    fs::symlink(folder, link).unwrap();
 }
 
 /// A catalog that a test gives its notifications itself.

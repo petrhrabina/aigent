@@ -6,11 +6,11 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
-use std::{fs, io, thread};
+use std::{io, thread};
 
-use crossbeam_channel::{Receiver, Sender, unbounded};
+use crossbeam_channel::{Receiver, unbounded};
 use domain::{BackendError, BackendEvent, ConfigurationFile, EventSender, Result};
-use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use fs::{Depth, Watch};
 use parking_lot::Mutex;
 use serde_json::Value;
 use settings::Configuration;
@@ -57,7 +57,7 @@ pub(crate) struct Configured {
     working: Mutex<()>,
     events: EventSender,
     /// The end of it ends the thread that reads the files again.
-    watcher: Mutex<Option<RecommendedWatcher>>,
+    watch: Mutex<Option<Watch>>,
 }
 
 impl Configured {
@@ -68,12 +68,12 @@ impl Configured {
             now: Mutex::default(),
             working: Mutex::new(()),
             events,
-            watcher: Mutex::default(),
+            watch: Mutex::default(),
             files,
         });
         // The watch begins first, so that nothing is missed.
         match configured.watch() {
-            Ok(watcher) => *configured.watcher.lock() = Some(watcher),
+            Ok(watch) => *configured.watch.lock() = Some(watch),
             Err(error) => {
                 tracing::error!(%error, "a change of the settings will not be seen");
             }
@@ -131,7 +131,7 @@ impl Configured {
             ))
         })?;
         if changed != text {
-            write(path, &changed).map_err(|error| {
+            fs::replace(path, &changed).map_err(|error| {
                 BackendError::failed("The file of settings cannot be written", error)
             })?;
         }
@@ -162,10 +162,10 @@ impl Configured {
         }
     }
 
-    fn watch(self: &Arc<Self>) -> io::Result<RecommendedWatcher> {
+    fn watch(self: &Arc<Self>) -> io::Result<Watch> {
         let (sender, changes) = unbounded();
         let mut folders = BTreeSet::new();
-        let mut names = BTreeSet::new();
+        let mut names = BTreeSet::<OsString>::new();
         for path in [&self.files.settings, &self.files.keys] {
             // A link is mostly to a folder with the settings of all programs. Its target is what changes.
             let target = fs::canonicalize(path).ok();
@@ -174,42 +174,24 @@ impl Configured {
                 names.extend(path.file_name().map(ToOwned::to_owned));
             }
         }
-        let mut watcher = watcher(names, sender).map_err(io::Error::other)?;
-        for folder in &folders {
-            watcher
-                .watch(folder, RecursiveMode::NonRecursive)
-                .map_err(io::Error::other)?;
-        }
+        let folders = folders.iter().map(PathBuf::as_path);
+        // The database and the logs are in the same folder and change all the time, so only these names
+        // are listened to.
+        let watch = fs::watch(folders, Depth::Files, move |paths| {
+            let mut touched = paths.iter().filter_map(|it| it.file_name());
+            let is_ours = paths.is_empty() || touched.any(|it| names.contains(it));
+            if is_ours && sender.send(()).is_err() {
+                tracing::debug!(
+                    "the settings changed at the end of the application"
+                );
+            }
+        })?;
         let this = Arc::downgrade(self);
         thread::Builder::new()
             .name("settings".into())
             .spawn(move || follow(&changes, &this))?;
-        Ok(watcher)
+        Ok(watch)
     }
-}
-
-/// The database and the logs are in the same folder and change all the time, so only these names are
-/// listened to.
-fn watcher(
-    names: BTreeSet<OsString>,
-    changes: Sender<()>,
-) -> notify::Result<RecommendedWatcher> {
-    notify::recommended_watcher(move |event: notify::Result<Event>| {
-        let is_ours = match event {
-            Ok(event) if matches!(event.kind, EventKind::Access(_)) => false,
-            Ok(event) => {
-                let mut paths = event.paths.iter().filter_map(|it| it.file_name());
-                event.paths.is_empty() || paths.any(|it| names.contains(it))
-            }
-            Err(error) => {
-                tracing::warn!(%error, "a change of the settings may be missed");
-                true
-            }
-        };
-        if is_ours && changes.send(()).is_err() {
-            tracing::debug!("the settings changed at the end of the application");
-        }
-    })
 }
 
 /// Until the watcher ends.
@@ -225,37 +207,7 @@ fn follow(changes: &Receiver<()>, configured: &Weak<Configured>) {
 
 /// A file that is not there has no text.
 fn text_of(path: &Path) -> io::Result<String> {
-    match fs::read_to_string(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
-        read => read,
-    }
-}
-
-/// Puts a whole new file in the place of the old one, so that nobody reads a half of it. A link stays,
-/// its target is written.
-fn write(path: &Path, text: &str) -> io::Result<()> {
-    let path = match fs::canonicalize(path) {
-        Ok(target) => target,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => path.to_path_buf(),
-        Err(error) => return Err(error),
-    };
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".{}.new", std::process::id()));
-    let new = path.with_file_name(name);
-    let written = fs::write(&new, text).and_then(|()| {
-        match fs::metadata(&path) {
-            Ok(old) => fs::set_permissions(&new, old.permissions())?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
-        fs::rename(&new, &path)
-    });
-    if written.is_err()
-        && let Err(error) = fs::remove_file(&new)
-    {
-        tracing::debug!(%error, "no new file of settings is left");
-    }
-    written
+    Ok(fs::read_if_any(path)?.unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -350,7 +302,7 @@ mod tests {
         let target = elsewhere.path().join("mine.toml");
         fs::write(&target, "").unwrap();
         let link = world.folder.path().join("settings.toml");
-        std::os::unix::fs::symlink(&target, &link).unwrap();
+        fs::symlink(&target, &link).unwrap();
         world
             .configured
             .set("editor.wrap", Some(&json!(true)))

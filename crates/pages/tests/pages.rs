@@ -497,8 +497,8 @@ fn the_example_of_the_document_works() {
     let folder = tempfile::tempdir().unwrap();
     let store = store::Store::open(&folder.path().join("aigent.db")).unwrap();
     let schemas = folder.path().join("schema");
-    std::fs::create_dir(&schemas).unwrap();
-    std::fs::write(schemas.join("price_list.json"), block("json")).unwrap();
+    fs::create_dir(&schemas).unwrap();
+    fs::write(schemas.join("price_list.json"), block("json")).unwrap();
     assert_eq!(store.load_schemas(&schemas).unwrap().problems, []);
     let shop = store.add_workspace("Shop", "/code/shop".as_ref()).unwrap();
     let owner = store::Owner {

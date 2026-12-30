@@ -37,6 +37,7 @@ rpc               = { workspace = true }
 trash = "3.0.6"
 
 # search
+fs            = { workspace = true }
 grep-matcher  = "0.1"
 grep-regex    = "0.1"
 grep-searcher = "0.1"

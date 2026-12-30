@@ -28,6 +28,7 @@ rpc         = { workspace = true }
 [dev-dependencies]
 tempfile = { workspace = true }
 
+fs      = { workspace = true }
 paths   = { workspace = true, features = ["test-support"] }
 process = { workspace = true }
 

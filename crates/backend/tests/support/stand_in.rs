@@ -1,7 +1,6 @@
 //! `StandInClaude` of `claude_agent/src/testing.ts` in the place of Claude Code: what it does is said by the
 //! first word of a message. It stores nothing.
 
-use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 

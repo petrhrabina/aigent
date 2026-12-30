@@ -1,7 +1,6 @@
 //! The bottom panel with terminals: over the mock, whose shell only pretends, and at the end over the
 //! real backend with `/bin/sh`.
 
-use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 use backend::LocalBackend;

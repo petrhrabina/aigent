@@ -3,7 +3,6 @@
 //! conversations are made up and in a folder of the test, those of the person are not read.
 
 use std::cell::RefCell;
-use std::fs;
 use std::path::PathBuf;
 
 use app_state::{Notice, NoticeLevel, TabKind};

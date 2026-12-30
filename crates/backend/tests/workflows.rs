@@ -9,7 +9,6 @@
 #[path = "support/stand_in.rs"]
 mod stand_in;
 
-use std::fs;
 use std::thread;
 use std::time::{Duration, Instant};
 

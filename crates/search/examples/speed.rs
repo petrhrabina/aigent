@@ -4,9 +4,9 @@
 //!
 //! `cargo run --profile fastdev -p search --example speed [-- folder]`
 
+use std::env;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use std::{env, fs};
 
 use futures::channel::mpsc::UnboundedReceiver;
 use process::Environment;

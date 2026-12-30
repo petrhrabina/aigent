@@ -4,6 +4,7 @@
 mod defaults;
 
 use std::collections::BTreeSet;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, Weak};
 use std::thread;
@@ -14,7 +15,7 @@ use domain::{
     BackendError, BackendEvent, EventSender, Listing, Page, PageContent, PageScope,
     ProjectId, Result, WorkspaceId,
 };
-use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use fs::{Depth, Watch};
 use pages::{Answers, Library, Templates};
 use store::{Owner, Store, ViewsChanged};
 
@@ -260,22 +261,13 @@ impl Keeper {
         }
     }
 
-    fn watch(&self) -> notify::Result<RecommendedWatcher> {
+    fn watch(&self) -> io::Result<Watch> {
         let news = self.news.clone();
-        let mut watcher = notify::recommended_watcher(
-            move |event: notify::Result<Event>| match event {
-                Ok(event) if matches!(event.kind, EventKind::Access(_)) => {}
-                Ok(event) => tell(&news, News::Files(event.paths)),
-                Err(error) => {
-                    tracing::warn!(%error, "a change of the files of pages may be missed");
-                    tell(&news, News::Files(Vec::new()));
-                }
-            },
-        )?;
-        for folder in [&self.folders.pages, &self.folders.schemas] {
-            watcher.watch(folder, RecursiveMode::Recursive)?;
-        }
-        Ok(watcher)
+        let folders = [&self.folders.pages, &self.folders.schemas];
+        let folders = folders.map(PathBuf::as_path);
+        fs::watch(folders, Depth::All, move |paths| {
+            tell(&news, News::Files(paths));
+        })
     }
 
     fn take(&mut self, pages: &Pages, news: Vec<News>) {

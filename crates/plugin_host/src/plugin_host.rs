@@ -12,7 +12,6 @@ pub mod wasi;
 use std::{
     borrow::Cow,
     collections::HashMap,
-    fs,
     path::{Path, PathBuf},
     sync::{
         Arc, LazyLock,
@@ -1900,7 +1899,7 @@ fn not_a_file_uri(path: &Path) -> RpcError {
 pub(crate) fn volt_icon(volt: &VoltMetadata) -> Option<Vec<u8>> {
     let dir = volt.dir.as_ref()?;
     let icon = dir.join(volt.icon.as_ref()?);
-    match std::fs::read(&icon) {
+    match fs::read(&icon) {
         Ok(icon) => Some(icon),
         Err(err) => {
             tracing::warn!(

@@ -209,7 +209,7 @@ fn refused(message: String) -> Fault {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::Path};
+    use std::path::Path;
 
     use domain::{BackendError, ErrorKind};
     use rusqlite::Connection;

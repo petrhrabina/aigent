@@ -22,5 +22,8 @@ default = []
 # an error, and never the real one.
 test-support = []
 
+[dependencies]
+fs = { workspace = true }
+
 [lints]
 workspace = true

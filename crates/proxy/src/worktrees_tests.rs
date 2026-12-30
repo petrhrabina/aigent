@@ -1,6 +1,5 @@
 //! Worktrees over real repositories, next to the program `git` in a terminal.
 
-use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 

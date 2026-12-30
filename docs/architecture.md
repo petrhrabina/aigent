@@ -56,7 +56,7 @@ flowchart TB
 
 | Co | Kdo smí | Kdo to hlídá |
 |---|---|---|
-| soubory (`std::fs`) | `fs` | `clippy.toml` |
+| soubory (`std::fs`) | `fs`, i v testech | `clippy.toml` |
 | spuštění programu (`std::process::Command`) | `process`, terminál přes `pty` | `clippy.toml` |
 | databáze | `db`, dotazy na svoje tabulky mají části | závislost na `rusqlite` |
 | síť | `http_client` | závislost na `reqwest` |
@@ -65,8 +65,10 @@ flowchart TB
 `process::Environment` je prostředí login shellu. Kdo spouští program, dostane ho v konstruktoru a na
 jeho zjištění počká až volání `command`. Prostředí Aigentu se za běhu nemění.
 
-`proxy`, `rpc` a `plugin_host` (20 tisíc řádků z Lapce) mají výjimku, než je další plán rozpustí do
-`fs`, `git`, `search`, `lsp` a `pty`.
+Výjimku mají jen skripty sestavení (`build.rs`), nejsou součást aplikace.
+
+`proxy`, `rpc` a `plugin_host` (20 tisíc řádků z Lapce) rozpustí další plán do `fs`, `git`, `search`,
+`lsp` a `pty`.
 
 ## Mapa crates
 
@@ -93,7 +95,7 @@ jeho zjištění počká až volání `command`. Prostředí Aigentu se za běhu
 
 | Crate | Proč existuje | Odkud |
 |---|---|---|
-| `fs` | jediný přístup k souborům a sledování jejich změn | `app_state/code`, `backend/lines`, `FileEntry`, sledování z `backend` |
+| `fs` | jediný přístup k souborům a sledování jejich změn | `std::fs` ze všech crates, sledování z `backend` |
 | `process` | jediné spouštění programů s prostředím login shellu | `app/environment`, `Command` z ostatních crates |
 | `db` | spojení se SQLite, vlákno pro zápis a pořadí migrací | zbytek `store` |
 | `root` | jeden proxy pro každou složku: kdy začne, kdy skončí a komu patří jeho zprávy. Zanikne spolu s `proxy` | `backend/handle`, `roots` |

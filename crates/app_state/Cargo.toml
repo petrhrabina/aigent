@@ -34,6 +34,7 @@ terminal    = { workspace = true }
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
 
+fs           = { workspace = true }
 mock_backend = { workspace = true }
 
 [lints]

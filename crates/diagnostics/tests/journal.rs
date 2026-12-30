@@ -3,8 +3,8 @@
     reason = "a test fails by a panic, in its helpers too"
 )]
 
+use std::panic;
 use std::path::Path;
-use std::{fs, panic};
 
 use diagnostics::{ACTION, capture};
 use serde_json::{Value, json};

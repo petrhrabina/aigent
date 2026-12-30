@@ -5,7 +5,6 @@ mod tests;
 
 use std::{
     collections::HashMap,
-    fs,
     path::{Path, PathBuf},
     sync::{
         Arc,
