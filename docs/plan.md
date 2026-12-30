@@ -198,7 +198,7 @@ Rozhodnutí A může uživatel kdykoli změnit, ostatní bez něj neměň.
 ### 4.1 Architektura
 
 Pravidla jsou v [architecture.md](architecture.md): kód se dělí podle částí aplikace, ne podle vrstev.
-Dělení z PoC (`domain`, `app_state`, `backend`) platilo pro fáze 0 až 11 a postupně zaniká.
+Dělení z PoC (`domain`, `app_state`, `backend`) platilo pro fáze 0 až 11 a už není. Kde o něm plán níže mluví, platí dnešní jména z [crates.md](crates.md).
 
 ### 4.2 Crates
 
@@ -378,13 +378,13 @@ Nástroje pracují nad kořenem (worktree nebo hlavní složka), který následu
    Z `boltz-terminal` a `gpui-keybinding` také nic (příloha C).
 10. Chyby se nezamlčují. Žádné `.ok()`, `let _ =` ani `unwrap_or_default()` nad `Result` bez
     záznamu. Deník problémů z PoC (`diagnostics`) platí pro celou aplikaci.
-11. Views stav jen čtou a volají akce `AppState`. Nová data = metoda nebo událost v `Backend`.
+11. Views stav jen čtou a volají akce `WindowState` a entit částí. Nová data = metoda traitu a stav v crate své části.
 12. Logika, která nepotřebuje okno, patří do crate bez GPUI.
 13. Jazyk komentářů, názvů a textů v UI a pravidla commitů určuje `CLAUDE.md` repozitáře Aigentu.
 
 **Ověření**
 
-14. Každá fáze přidá testy stavu (vzor `app_state/tests`) a testy celého okna nad `mock_backend`
+14. Každá fáze přidá testy stavu (vzor `window/tests`) a testy celého okna nad `fake_world`
     (vzor `workbench/tests/ui.rs`). Testy backendových crates musí procházet po celou dobu.
 15. Agent před commitem nic nepouští, commit ověří hook testy všeho, co mohla změna rozbít. Všechny kontroly (`task checks:full`) běží v polovině zbývající práce a na konci.
     Hotovo je, co je v `main`.

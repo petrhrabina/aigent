@@ -846,7 +846,7 @@ fn restore(state: &mut State, meta: Meta) {
     state.restore_queue(meta.queue);
 }
 
-/// Runs on a thread of its own until the session or the backend ends.
+/// Runs on a thread of its own until the session ends or nobody has the conversations.
 fn listen(shared: &Weak<Shared>, talk: &Weak<Talk>, number: u64, events: Events) {
     for event in block_on_stream(events) {
         let (Some(shared), Some(talk)) = (shared.upgrade(), talk.upgrade()) else {

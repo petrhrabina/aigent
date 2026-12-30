@@ -4,15 +4,15 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
 
-use app_state::TabKind;
+use fake_world::{edited_turn, every_item, long_conversation};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, Bounds, Pixels, ScrollDelta, SharedString, TestAppContext,
     point, px,
 };
-use mock_backend::{edited_turn, every_item, long_conversation};
 use thread::{Event, ThreadId, ThreadStatus};
 use transcript::{Item, ItemContent, ItemId};
+use window::TabKind;
 
 use crate::{Test, open};
 
@@ -52,7 +52,7 @@ impl Test {
         items: Vec<Arc<Item>>,
         cx: &mut TestAppContext,
     ) {
-        self.backend
+        self.world
             .give_items(thread, items, ThreadStatus::Waiting)
             .unwrap();
         cx.executor().advance_clock(STEP);
@@ -106,7 +106,7 @@ fn a_stream_is_gathered_and_only_the_transcript_hears_of_it(
     for ix in 0..300 {
         write!(content, " word{ix}").unwrap();
         let items = with_answer(&base, &content);
-        test.backend
+        test.world
             .give_items(&thread, items, ThreadStatus::Waiting)
             .unwrap();
         cx.executor().advance_clock(Duration::from_millis(1));

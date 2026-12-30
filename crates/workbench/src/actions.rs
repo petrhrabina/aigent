@@ -2,13 +2,13 @@
 //! and from a button, and `Workbench` handles it. TS: named commands as in VS Code. The default keys
 //! are in `defaults/keymap.toml`, see `keymap`.
 
-use app_state::AppState;
 use gpui_kit::assets::IconName;
 use gpui_kit::{Action, App, actions};
 use terminal_view::{
     CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, SplitTerminalDown,
     SplitTerminalRight,
 };
+use window::WindowState;
 
 use crate::changes::{self, Command};
 use crate::editor;
@@ -16,7 +16,7 @@ use crate::editor;
 actions!(
     aigent,
     [
-        /// The palette in the mode of files, or of commands while the backend finds no files.
+        /// The palette in the mode of files, or of commands while no search is offered.
         OpenPalette,
         /// The palette with the prefix `>`, which is commands.
         OpenCommands,
@@ -269,7 +269,11 @@ pub(crate) fn commands() -> Vec<Command> {
 
 /// Whether the action has something to do now. One that has not is not in the palette and its key
 /// does nothing.
-pub(crate) fn is_offered(action: &dyn Action, state: &AppState, cx: &App) -> bool {
+pub(crate) fn is_offered(
+    action: &dyn Action,
+    state: &WindowState,
+    cx: &App,
+) -> bool {
     if let Some(is_offered) = editor::is_offered(action, state, cx) {
         return is_offered;
     }

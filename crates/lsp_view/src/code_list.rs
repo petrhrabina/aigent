@@ -3,7 +3,6 @@
 
 use std::collections::HashSet;
 
-use app_state::AppState;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, IndexPath, Selectable, Sizable, StyledExt,
     button::{Button, ButtonVariants},
@@ -19,6 +18,7 @@ use gpui_kit::{
 };
 use lsp::{CodeProblem, FileProblems, Servers, Severity};
 use ui::message;
+use window::WindowState;
 
 /// All rows have the same height, the list needs it.
 const ROW_HEIGHT: Pixels = px(26.);
@@ -60,7 +60,7 @@ impl Kind {
 }
 
 pub(crate) struct CodeList {
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     servers: Entity<Servers>,
     list: Entity<ListState<Rows>>,
     /// The number of the problems that are in the list.
@@ -69,7 +69,7 @@ pub(crate) struct CodeList {
 
 impl CodeList {
     pub fn new(
-        state: Entity<AppState>,
+        state: Entity<WindowState>,
         servers: Entity<Servers>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -209,7 +209,7 @@ enum Row {
 }
 
 struct Rows {
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     servers: Entity<Servers>,
     hidden: Vec<Kind>,
     /// The files whose problems are hidden.

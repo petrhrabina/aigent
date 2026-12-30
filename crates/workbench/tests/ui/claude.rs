@@ -1,4 +1,4 @@
-//! Talking with Claude in the window. The backend, the sidecar and the SDK are the real ones, only
+//! Talking with Claude in the window. The world, the sidecar and the SDK are the real ones, only
 //! Claude Code is played by `StandInClaude`: the first word of a message says what it does. The
 //! conversations are made up and in a folder of the test, those of the person are not read.
 
@@ -6,14 +6,14 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 
 use ::transcript::{Item, ItemContent};
-use app_state::{Notice, NoticeLevel, TabKind};
-use backend::LocalBackend;
 use diagnostics::capture_all_threads;
 use gpui_kit::Window;
 use process::Environment;
 use serde_json::json;
 use thread::ClaudeSettings;
 use thread::{Chat, ClaudeState, Decision, Mode, RequestKind, ThreadDetail};
+use window::LocalParts;
+use window::{Notice, NoticeLevel, TabKind};
 use workspace::Store as _;
 
 use super::*;
@@ -41,7 +41,7 @@ impl World {
         }
     }
 
-    fn open(&self, name: &str, cx: &mut TestAppContext) -> Test<LocalBackend> {
+    fn open(&self, name: &str, cx: &mut TestAppContext) -> Test<LocalParts> {
         self.open_with(capture_all_threads(name), self.settings(), cx)
     }
 
@@ -55,7 +55,7 @@ impl World {
         capture: Capture,
         settings: ClaudeSettings,
         cx: &mut TestAppContext,
-    ) -> Test<LocalBackend> {
+    ) -> Test<LocalParts> {
         self.open_in(Environment::inherited(), capture, settings, cx)
     }
 
@@ -65,14 +65,14 @@ impl World {
         capture: Capture,
         settings: ClaudeSettings,
         cx: &mut TestAppContext,
-    ) -> Test<LocalBackend> {
-        let backend = LocalBackend::in_environment(open_store(), environment)
+    ) -> Test<LocalParts> {
+        let world = LocalParts::in_environment(open_store(), environment)
             .with_claude(settings)
             .unwrap();
-        if backend.workspaces().list().unwrap().is_empty() {
-            backend.workspaces().add(&self.cwd).unwrap();
+        if world.workspaces().list().unwrap().is_empty() {
+            world.workspaces().add(&self.cwd).unwrap();
         }
-        open_again(capture, backend, cx)
+        open_again(capture, world, cx)
     }
 
     fn starts(&self) -> usize {
@@ -80,7 +80,7 @@ impl World {
     }
 }
 
-impl Test<LocalBackend> {
+impl Test<LocalParts> {
     pub(super) fn detail(&self, cx: &TestAppContext) -> ThreadDetail {
         self.read_with(cx, |state, cx| state.conversation(cx).unwrap().clone())
     }
@@ -116,14 +116,14 @@ impl Test<LocalBackend> {
     /// Says yes to the only request of a thread that may not be open.
     fn allow(&self, thread: &ThreadId) {
         let chat = self
-            .backend
+            .world
             .conversations()
             .unwrap()
             .read(thread)
             .unwrap()
             .chat
             .unwrap();
-        self.backend
+        self.world
             .conversations()
             .unwrap()
             .answer(thread, &chat.requests[0].id, &Decision::Allow)
@@ -159,7 +159,7 @@ impl Test<LocalBackend> {
     }
 
     pub(super) async fn ask(&self, text: &str, cx: &mut TestAppContext) {
-        let turns = |state: &AppState, cx: &App| {
+        let turns = |state: &WindowState, cx: &App| {
             let items = state.conversation(cx).map(|it| it.items.clone());
             let items = items.unwrap_or_default().into_iter();
             let is_end =
@@ -396,12 +396,12 @@ async fn threads_and_a_draft_are_there_after_a_restart_without_claude(
     test.capture.expect_errors(&[]);
 }
 
-/// Closes the window with its state and backend, as the end of the application does.
-fn close(test: Test<LocalBackend>, cx: &mut TestAppContext) -> Capture {
+/// Closes the window with its state and world, as the end of the application does.
+fn close(test: Test<LocalParts>, cx: &mut TestAppContext) -> Capture {
     test.act(cx, |state, cx| state.save_waiting(cx).detach());
     let Test {
         capture,
-        backend,
+        world,
         state,
         window,
         ..
@@ -410,7 +410,7 @@ fn close(test: Test<LocalBackend>, cx: &mut TestAppContext) -> Capture {
         .unwrap();
     drop(state);
     cx.run_until_parked();
-    drop(backend);
+    drop(world);
     capture
 }
 
@@ -433,7 +433,7 @@ async fn a_thread_works_on_while_another_is_open(cx: &mut TestAppContext) {
     let notices = test.notices(cx);
     // Another thread and the closed panel leave it at work.
     test.click(tab_id("thread-tab", &stored), cx);
-    test.act(cx, app_state::AppState::close_thread_panel);
+    test.act(cx, window::WindowState::close_thread_panel);
     assert_eq!(status(cx), ThreadStatus::Waiting);
     assert_eq!(
         test.read_with(cx, |state, cx| state.busy_threads(None, cx).len()),
@@ -499,7 +499,7 @@ async fn claude_that_cannot_start_says_so_and_the_message_stays(
     test.send("echo hi", cx);
     // It is back in the field, and so it is kept after the pause.
     test.wait_for(cx, |_, _| {
-        test.backend
+        test.world
             .conversations()
             .unwrap()
             .read(&newer)
@@ -916,7 +916,7 @@ async fn clear_opens_a_new_thread(cx: &mut TestAppContext) {
     test.capture.expect_errors(&[]);
 }
 
-impl Test<LocalBackend> {
+impl Test<LocalParts> {
     /// The patch in the selected tab, which is that of an edit by Claude.
     fn edit(&self, cx: &TestAppContext) -> String {
         self.look(cx, |state, cx| {
@@ -1031,12 +1031,12 @@ fn the_edits_of_a_stored_thread_are_there_after_a_restart(cx: &mut TestAppContex
         program: Some("/no/such/program".into()),
         ..world.settings()
     };
-    let backend = LocalBackend::new(open_store())
+    let parts = LocalParts::new(open_store())
         .with_claude(settings())
         .unwrap();
-    let workspace = backend.workspaces().add(&world.cwd).unwrap();
+    let workspace = parts.workspaces().add(&world.cwd).unwrap();
     let main = thread::ProfileId::new("main");
-    let talks = backend.conversations().unwrap();
+    let talks = parts.conversations().unwrap();
     let threads = talks.threads(&workspace.id, &main).unwrap();
     assert_eq!(threads.items.len(), 1);
     let detail = talks.read(&ThreadId::new(uuid(1))).unwrap();
@@ -1049,7 +1049,7 @@ fn the_edits_of_a_stored_thread_are_there_after_a_restart(cx: &mut TestAppContex
         let id = format!("edit-{}-{ix}", detail.items.last().unwrap().id);
         gpui_kit::SharedString::from(id)
     };
-    drop(backend);
+    drop(parts);
 
     let test = world.open("claude-stored-edits", cx);
     test.click(tab_id("thread-tab", &ThreadId::new(uuid(1))), cx);

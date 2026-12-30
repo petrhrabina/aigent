@@ -2,7 +2,6 @@
 //! middle the tabs of threads and the button of a new one, on the right the cursor, the indent,
 //! the line ending and the language of the open file.
 
-use app_state::{AppState, TabKind};
 use document::LineEnding;
 use document_view::FileStatus;
 use gpui_kit::assets::IconName;
@@ -26,6 +25,7 @@ use language::{LANGUAGES, Language};
 use loadable::Loadable;
 use lsp::ServerWork;
 use thread::{Thread, ThreadStatus};
+use window::{TabKind, WindowState};
 
 use crate::Workbench;
 use crate::actions::{NewThread, OpenThreads, ShowProblems, ToggleBottom};
@@ -123,7 +123,7 @@ impl Workbench {
                 .child(Icon::new(IconName::TriangleAlert).xsmall())
                 .child(format!("{error}, click to retry"))
                 .on_click(move |_, _, cx| {
-                    retrying.update(cx, AppState::retry_threads);
+                    retrying.update(cx, WindowState::retry_threads);
                 })
         });
 
@@ -205,7 +205,7 @@ fn words(id: &'static str, text: String) -> impl IntoElement {
 }
 
 /// How the lines of the open file end, and a menu that changes it.
-fn line_ending(file: &FileStatus, state: &Entity<AppState>) -> impl IntoElement {
+fn line_ending(file: &FileStatus, state: &Entity<WindowState>) -> impl IntoElement {
     let name = |ending| match ending {
         LineEnding::Lf => "LF",
         LineEnding::Crlf => "CRLF",
@@ -231,7 +231,7 @@ fn line_ending(file: &FileStatus, state: &Entity<AppState>) -> impl IntoElement 
 }
 
 /// The language of the open file, and a menu with all of them.
-fn language_of(file: &FileStatus, state: &Entity<AppState>) -> impl IntoElement {
+fn language_of(file: &FileStatus, state: &Entity<WindowState>) -> impl IntoElement {
     let (now, state) = (file.language, state.clone());
     Button::new("language")
         .ghost()
@@ -258,7 +258,7 @@ fn thread_tab(
     thread: &Thread,
     project: Option<String>,
     is_shown: bool,
-    state: &Entity<AppState>,
+    state: &Entity<WindowState>,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let theme = cx.theme();
@@ -353,7 +353,7 @@ fn thread_tab(
 
 /// The branch of the folder the tools work over. The menu switches to another worktree, without
 /// worktrees there is nothing to choose.
-fn root(state: &Entity<AppState>, cx: &App) -> AnyElement {
+fn root(state: &Entity<WindowState>, cx: &App) -> AnyElement {
     let data = state.read(cx);
     let git = data.git_status(cx);
     let branch = git.map_or("…", git::Status::branch_name).to_string();
@@ -411,7 +411,7 @@ fn root(state: &Entity<AppState>, cx: &App) -> AnyElement {
 /// The errors and warnings in the code, and with them the problems of the application itself. All
 /// of it opens Problems. Without a language server only the application is left, and then it is
 /// there without a problem too.
-fn problems(state: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
+fn problems(state: &Entity<WindowState>, cx: &App) -> impl IntoElement + use<> {
     let data = state.read(cx);
     let theme = cx.theme();
     let (errors, warnings) = data

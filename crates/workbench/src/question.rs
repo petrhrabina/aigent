@@ -2,8 +2,6 @@
 //! terminals and runs of workflows end, or a worktree is removed. A dialog of the kit and not of the system, which would hold the whole window up and no
 //! test could click in it.
 
-use app_state::{Answer, AppState, Question};
-use domain::Worktree;
 use gpui_kit::component::{
     WindowExt,
     button::{Button, ButtonVariants},
@@ -14,7 +12,9 @@ use gpui_kit::{
     App, ClickEvent, Context, Entity, ParentElement, Styled, Window, component, div,
 };
 use thread::{Thread, ThreadStatus};
+use window::{Answer, Question, WindowState};
 use worktree::Loss;
+use worktree::Worktree;
 
 use crate::Workbench;
 
@@ -41,7 +41,7 @@ impl Workbench {
 
 fn open(
     question: &Question,
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     window: &mut Window,
     cx: &mut App,
 ) -> component::dialog::DialogId {

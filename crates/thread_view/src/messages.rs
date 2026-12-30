@@ -6,7 +6,6 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use app_state::AppState;
 use gpui_kit::component::{
     ActiveTheme, Icon, Sizable, h_flex,
     marker::{Marker, MarkerContent, MarkerLoadingStyle},
@@ -20,13 +19,14 @@ use gpui_kit::{
 use thread::{ThreadDetail, ThreadStatus};
 use transcript::{Item, ItemId};
 use ui::{forget_old_pictures, message};
+use window::WindowState;
 
 use crate::item::{ItemView, chevron};
 use crate::output::OnToggle;
 use crate::rows::{Row, rows};
 
 pub(crate) struct Transcript {
-    app: Entity<AppState>,
+    app: Entity<WindowState>,
     scroller: Entity<MessageScrollerState>,
     items: Vec<Arc<Item>>,
     /// The views of the items that were in sight, the others have none yet.
@@ -42,7 +42,7 @@ pub(crate) struct Transcript {
 }
 
 impl Transcript {
-    pub(crate) fn new(app: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(app: Entity<WindowState>, cx: &mut Context<Self>) -> Self {
         Self {
             app,
             scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),

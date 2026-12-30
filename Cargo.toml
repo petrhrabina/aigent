@@ -12,8 +12,6 @@ publish      = false
 
 [workspace.dependencies]
 # workspace member crates
-app_state       = { path = "crates/app_state" }
-backend         = { path = "crates/backend" }
 buffer          = { path = "crates/buffer" }
 claude_agent    = { path = "crates/claude_agent" }
 db              = { path = "crates/db" }
@@ -21,10 +19,10 @@ diagnostics     = { path = "crates/diagnostics" }
 diff_view       = { path = "crates/diff_view" }
 document        = { path = "crates/document" }
 document_view   = { path = "crates/document_view" }
-domain          = { path = "crates/domain" }
 encoding        = { path = "crates/encoding" }
 events          = { path = "crates/events" }
 explorer        = { path = "crates/explorer" }
+fake_world      = { path = "crates/fake_world" }
 fs              = { path = "crates/fs" }
 fuzzy           = { path = "crates/fuzzy" }
 git             = { path = "crates/git" }
@@ -39,7 +37,6 @@ lsp_view        = { path = "crates/lsp_view" }
 math            = { path = "crates/math" }
 mermaid         = { path = "crates/mermaid" }
 meta            = { path = "crates/meta" }
-mock_backend    = { path = "crates/mock_backend" }
 overview        = { path = "crates/overview" }
 page            = { path = "crates/page" }
 page_view       = { path = "crates/page_view" }
@@ -66,6 +63,7 @@ thread          = { path = "crates/thread" }
 thread_view     = { path = "crates/thread_view" }
 transcript      = { path = "crates/transcript" }
 ui              = { path = "crates/ui" }
+window          = { path = "crates/window" }
 workbench       = { path = "crates/workbench" }
 workflow        = { path = "crates/workflow" }
 workflow_view   = { path = "crates/workflow_view" }

@@ -5,7 +5,6 @@ mod fields;
 
 use std::rc::Rc;
 
-use app_state::{AppState, View};
 use fields::{Fields, Set};
 use gpui_kit::component::{
     ActiveTheme,
@@ -23,6 +22,7 @@ use gpui_kit::{
 };
 use serde_json::Value;
 use settings::{File, SETTINGS};
+use window::{View, WindowState};
 
 /// A command with its key, for the list of them.
 #[derive(Clone)]
@@ -38,7 +38,7 @@ pub struct CommandKey {
 pub type CommandKeys = fn(&Window, &App) -> Vec<CommandKey>;
 
 pub struct SettingsView {
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     /// Which page is shown and what is searched for.
     page: Entity<SettingsState>,
     fields: Fields,
@@ -49,7 +49,7 @@ pub struct SettingsView {
 
 impl SettingsView {
     pub fn new(
-        state: Entity<AppState>,
+        state: Entity<WindowState>,
         commands: CommandKeys,
         window: &mut Window,
         cx: &mut Context<Self>,

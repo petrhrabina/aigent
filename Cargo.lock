@@ -394,66 +394,25 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 name = "app"
 version = "0.4.6"
 dependencies = [
- "app_state",
- "backend",
  "db",
  "diagnostics",
- "document",
- "domain",
- "explorer",
- "git",
  "gpui-kit",
  "grammars",
  "loadable",
- "lsp",
  "meta",
  "objc2 0.6.5",
  "page",
  "paths",
  "process",
- "search",
  "serde_json",
  "settings",
- "taskfile",
  "terminal",
  "thiserror 1.0.69",
  "thread",
  "tracing",
  "ui",
+ "window",
  "workbench",
- "workflow",
-]
-
-[[package]]
-name = "app_state"
-version = "0.4.6"
-dependencies = [
- "diagnostics",
- "document",
- "domain",
- "explorer",
- "fs",
- "futures",
- "git",
- "gpui-kit",
- "language",
- "loadable",
- "lsp",
- "mock_backend",
- "page",
- "project",
- "search",
- "serde",
- "serde_json",
- "settings",
- "taskfile",
- "terminal",
- "thread",
- "tracing",
- "transcript",
- "workflow",
- "workspace",
- "worktree",
 ]
 
 [[package]]
@@ -806,32 +765,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7178fe5f7d460b13895ebb9dcb28a3a6216d2df2574a0806cb51b555d297f38"
 dependencies = [
  "arrayvec",
-]
-
-[[package]]
-name = "backend"
-version = "0.4.6"
-dependencies = [
- "db",
- "diagnostics",
- "document",
- "domain",
- "fs",
- "jiff 1.1.1",
- "loadable",
- "page",
- "paths",
- "process",
- "project",
- "record",
- "root",
- "serde_json",
- "settings",
- "tempfile",
- "thread",
- "workflow",
- "workspace",
- "worktree",
 ]
 
 [[package]]
@@ -2077,7 +2010,6 @@ dependencies = [
 name = "diff_view"
 version = "0.4.6"
 dependencies = [
- "app_state",
  "document",
  "git",
  "gpui-kit",
@@ -2085,6 +2017,7 @@ dependencies = [
  "loadable",
  "tracing",
  "ui",
+ "window",
 ]
 
 [[package]]
@@ -2249,28 +2182,13 @@ dependencies = [
 name = "document_view"
 version = "0.4.6"
 dependencies = [
- "app_state",
  "document",
  "gpui-kit",
  "language",
  "loadable",
  "settings",
  "ui",
-]
-
-[[package]]
-name = "domain"
-version = "0.4.6"
-dependencies = [
- "diagnostics",
- "git",
- "loadable",
- "project",
- "record",
- "serde_json",
- "transcript",
- "workspace",
- "worktree",
+ "window",
 ]
 
 [[package]]
@@ -2632,6 +2550,40 @@ dependencies = [
  "rayon-core",
  "smallvec",
  "zune-inflate",
+]
+
+[[package]]
+name = "fake_world"
+version = "0.4.6"
+dependencies = [
+ "diagnostics",
+ "document",
+ "events",
+ "explorer",
+ "futures",
+ "git",
+ "language",
+ "loadable",
+ "lsp",
+ "page",
+ "project",
+ "record",
+ "regex",
+ "root",
+ "rpc",
+ "search",
+ "serde_json",
+ "settings",
+ "similar",
+ "taskfile",
+ "terminal",
+ "thiserror 1.0.69",
+ "thread",
+ "transcript",
+ "window",
+ "workflow",
+ "workspace",
+ "worktree",
 ]
 
 [[package]]
@@ -3219,12 +3171,12 @@ dependencies = [
 name = "git_view"
 version = "0.4.6"
 dependencies = [
- "app_state",
  "git",
  "gpui-kit",
  "loadable",
  "tracing",
  "ui",
+ "window",
 ]
 
 [[package]]
@@ -5751,11 +5703,11 @@ dependencies = [
 name = "lsp_view"
 version = "0.4.6"
 dependencies = [
- "app_state",
  "diagnostics",
  "gpui-kit",
  "lsp",
  "ui",
+ "window",
 ]
 
 [[package]]
@@ -6475,40 +6427,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "359f76430b20a79f9e20e115b3428614e654f04fab314482fc0fda0ebd3c6044"
 dependencies = [
  "windows-sys 0.48.0",
-]
-
-[[package]]
-name = "mock_backend"
-version = "0.4.6"
-dependencies = [
- "app_state",
- "diagnostics",
- "document",
- "domain",
- "events",
- "explorer",
- "futures",
- "git",
- "language",
- "loadable",
- "lsp",
- "page",
- "project",
- "record",
- "regex",
- "root",
- "rpc",
- "search",
- "serde_json",
- "settings",
- "similar",
- "taskfile",
- "terminal",
- "thread",
- "transcript",
- "workflow",
- "workspace",
- "worktree",
 ]
 
 [[package]]
@@ -7377,14 +7295,16 @@ checksum = "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e"
 name = "overview"
 version = "0.4.6"
 dependencies = [
- "app_state",
- "domain",
  "gpui-kit",
  "loadable",
+ "project",
  "project_view",
  "thread",
+ "thread_view",
  "ui",
+ "window",
  "workflow",
+ "workspace",
 ]
 
 [[package]]
@@ -8041,14 +7961,15 @@ dependencies = [
 name = "project_view"
 version = "0.4.6"
 dependencies = [
- "app_state",
- "domain",
  "gpui-kit",
  "loadable",
  "page",
  "project",
  "thread",
+ "thread_view",
  "ui",
+ "window",
+ "workflow_view",
  "worktree",
 ]
 
@@ -9344,11 +9265,11 @@ dependencies = [
 name = "search_view"
 version = "0.4.6"
 dependencies = [
- "app_state",
  "gpui-kit",
  "search",
  "tracing",
  "ui",
+ "window",
 ]
 
 [[package]]
@@ -9611,12 +9532,12 @@ dependencies = [
 name = "settings_view"
 version = "0.4.6"
 dependencies = [
- "app_state",
  "gpui-kit",
  "serde_json",
  "settings",
  "tracing",
  "ui",
+ "window",
 ]
 
 [[package]]
@@ -9675,9 +9596,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 name = "sidebar"
 version = "0.4.6"
 dependencies = [
- "app_state",
  "diagnostics",
- "domain",
  "explorer",
  "fuzzy",
  "git_view",
@@ -9685,13 +9604,18 @@ dependencies = [
  "loadable",
  "lsp_view",
  "page",
+ "project",
  "project_view",
  "search",
  "search_view",
  "thiserror 1.0.69",
  "thread",
+ "thread_view",
  "ui",
+ "window",
  "workflow",
+ "workspace",
+ "worktree",
 ]
 
 [[package]]
@@ -10276,7 +10200,6 @@ version = "0.4.6"
 dependencies = [
  "alacritty_terminal",
  "diagnostics",
- "domain",
  "fs",
  "futures",
  "gpui-kit",
@@ -10293,6 +10216,7 @@ dependencies = [
  "thiserror 1.0.69",
  "tracing",
  "url",
+ "workspace",
 ]
 
 [[package]]
@@ -10300,14 +10224,14 @@ name = "terminal_view"
 version = "0.4.6"
 dependencies = [
  "alacritty_terminal",
- "app_state",
- "domain",
  "gpui-kit",
  "serde_json",
  "settings",
  "terminal",
  "tracing",
  "ui",
+ "window",
+ "workspace",
 ]
 
 [[package]]
@@ -10403,7 +10327,6 @@ dependencies = [
 name = "thread_view"
 version = "0.4.6"
 dependencies = [
- "app_state",
  "git",
  "gpui-kit",
  "loadable",
@@ -10411,6 +10334,7 @@ dependencies = [
  "tracing",
  "transcript",
  "ui",
+ "window",
 ]
 
 [[package]]
@@ -11098,11 +11022,9 @@ dependencies = [
 name = "ui"
 version = "0.4.6"
 dependencies = [
- "app_state",
  "diagnostics",
  "fs",
  "futures",
- "git",
  "gpui-kit",
  "language",
  "loadable",
@@ -11111,9 +11033,7 @@ dependencies = [
  "search",
  "serde_json",
  "settings",
- "thread",
  "tracing",
- "workflow",
 ]
 
 [[package]]
@@ -12317,6 +12237,46 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 
 [[package]]
+name = "window"
+version = "0.4.6"
+dependencies = [
+ "db",
+ "diagnostics",
+ "document",
+ "explorer",
+ "fake_world",
+ "fs",
+ "futures",
+ "git",
+ "gpui-kit",
+ "grammars",
+ "jiff 1.1.1",
+ "language",
+ "loadable",
+ "lsp",
+ "page",
+ "paths",
+ "process",
+ "project",
+ "record",
+ "root",
+ "search",
+ "serde",
+ "serde_json",
+ "settings",
+ "taskfile",
+ "tempfile",
+ "terminal",
+ "thiserror 1.0.69",
+ "thread",
+ "tracing",
+ "transcript",
+ "workflow",
+ "workspace",
+ "worktree",
+]
+
+[[package]]
 name = "windows"
 version = "0.44.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13068,15 +13028,12 @@ dependencies = [
 name = "workbench"
 version = "0.4.6"
 dependencies = [
- "app_state",
- "backend",
  "db",
  "diagnostics",
  "diff_view",
  "document",
  "document_view",
- "domain",
- "explorer",
+ "fake_world",
  "fs",
  "git",
  "git2",
@@ -13087,7 +13044,6 @@ dependencies = [
  "loadable",
  "lsp",
  "lsp_view",
- "mock_backend",
  "overview",
  "page",
  "page_view",
@@ -13101,7 +13057,6 @@ dependencies = [
  "settings",
  "settings_view",
  "sidebar",
- "taskfile",
  "tempfile",
  "terminal",
  "terminal_view",
@@ -13110,6 +13065,7 @@ dependencies = [
  "tracing",
  "transcript",
  "ui",
+ "window",
  "workflow",
  "workflow_view",
  "workspace",
@@ -13157,14 +13113,14 @@ dependencies = [
 name = "workflow_view"
 version = "0.4.6"
 dependencies = [
- "app_state",
- "domain",
  "gpui-kit",
  "loadable",
+ "project",
  "record",
  "serde_json",
  "tracing",
  "ui",
+ "window",
  "workflow",
 ]
 

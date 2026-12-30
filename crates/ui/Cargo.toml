@@ -1,6 +1,6 @@
 [package]
 name         = "ui"
-description  = "What the pages of the window share: forms, states, tools"
+description  = "What the views share and what knows no part: forms, rows, Markdown, the look"
 license      = { workspace = true }
 version      = { workspace = true }
 authors      = { workspace = true }
@@ -17,17 +17,13 @@ futures  = { workspace = true }
 gpui-kit = { workspace = true }
 tracing  = { workspace = true }
 
-app_state   = { workspace = true }
 diagnostics = { workspace = true }
-git         = { workspace = true }
 language    = { workspace = true }
 loadable    = { workspace = true }
 math        = { workspace = true }
 mermaid     = { workspace = true }
 search      = { workspace = true }
 settings    = { workspace = true }
-thread      = { workspace = true }
-workflow    = { workspace = true }
 
 [dev-dependencies]
 fs         = { workspace = true }

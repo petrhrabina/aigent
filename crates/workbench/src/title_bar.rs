@@ -1,6 +1,5 @@
 //! The title bar of the window. The application draws it, the system adds only its three buttons.
 
-use app_state::{AppState, WindowPlace};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, Selectable, Sizable, StyledExt,
     TitleBar,
@@ -14,6 +13,7 @@ use gpui_kit::{
     ParentElement, Pixels, StatefulInteractiveElement, Styled, TestSupportExt,
     TitlebarOptions, Window, WindowOptions, assets, div, px,
 };
+use window::{WindowPlace, WindowState};
 
 use crate::actions::{
     GoBack, GoForward, OpenKeymapFile, OpenPalette, OpenSettings, OpenThemes,
@@ -49,7 +49,7 @@ pub fn window_options(place: Option<&WindowPlace>, cx: &App) -> WindowOptions {
 /// switch of the sidebar and the arrows of the history. In the middle is the field that opens the
 /// palette, on the right the tasks of the Taskfile and the menu of the application.
 pub(crate) fn title_bar(
-    state: &Entity<AppState>,
+    state: &Entity<WindowState>,
     window: &Window,
     cx: &App,
 ) -> impl IntoElement + use<> {
@@ -131,7 +131,7 @@ pub(crate) fn title_bar(
 /// The field in the middle of the bar: where the user is, and the key of the palette. A click opens
 /// it as its key does.
 fn palette_field(
-    state: &Entity<AppState>,
+    state: &Entity<WindowState>,
     window: &Window,
     cx: &App,
 ) -> impl IntoElement + use<> {
@@ -174,7 +174,7 @@ fn palette_field(
 
 /// The tasks of the Taskfile of the folder that is worked over. The selected one runs in a new
 /// terminal.
-fn run_menu(state: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
+fn run_menu(state: &Entity<WindowState>, cx: &App) -> impl IntoElement + use<> {
     let tasks = state.read(cx).tasks(cx).to_vec();
     let entity = state.clone();
     Button::new("run-task")

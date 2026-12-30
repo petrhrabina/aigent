@@ -1,10 +1,6 @@
-//! Numbers, times and colours common to all pages.
+//! Numbers and times common to all pages.
 
 use std::time::{Duration, SystemTime};
-
-use gpui_kit::component::ActiveTheme;
-use gpui_kit::{App, Hsla};
-use workflow::{Tokens, Tool};
 
 #[must_use]
 pub fn seconds(duration: Duration) -> String {
@@ -34,13 +30,6 @@ pub fn dollars(cost: f64) -> String {
     format!("${:.2}", cost + 0.0)
 }
 
-/// The input, the output and the tokens of the cache, such as `31k / 12k / 103k`.
-pub fn tokens(tokens: Tokens) -> String {
-    [tokens.input, tokens.output, tokens.cached]
-        .map(short_number)
-        .join(" / ")
-}
-
 #[must_use]
 #[expect(clippy::cast_precision_loss, reason = "it is shown with two digits")]
 pub fn short_number(number: u64) -> String {
@@ -49,30 +38,6 @@ pub fn short_number(number: u64) -> String {
         1_000..10_000 => format!("{:.1}k", number as f64 / 1e3),
         10_000..1_000_000 => format!("{}k", number / 1_000),
         _ => format!("{:.1}M", number as f64 / 1e6),
-    }
-}
-
-/// Those of one step differ, there are often more of them at once.
-pub fn agent_color(ix: usize, cx: &App) -> Hsla {
-    let theme = cx.theme();
-    let colors = [
-        theme.blue,
-        theme.cyan,
-        theme.green,
-        theme.magenta,
-        theme.yellow,
-    ];
-    colors[ix % colors.len()]
-}
-
-pub fn tool_color(tool: Tool, cx: &App) -> Hsla {
-    let theme = cx.theme();
-    match tool {
-        Tool::Read => theme.foreground,
-        Tool::Grep => theme.muted_foreground,
-        Tool::Bash => theme.red,
-        Tool::StructuredOutput => theme.green,
-        Tool::Other => theme.blue,
     }
 }
 

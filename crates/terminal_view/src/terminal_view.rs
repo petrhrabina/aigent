@@ -11,7 +11,6 @@ use std::sync::Arc;
 
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::selection::SelectionType;
-use app_state::AppState;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{
@@ -28,6 +27,7 @@ use gpui_kit::{
 use serde_json::json;
 use settings::Settings;
 use terminal::{Id, Phase, Program, Size, Terminal, TerminalEvent, Terminals};
+use window::WindowState;
 
 use keys::{keys_for, scroll_for, wheel_keys};
 use screen::Place;
@@ -62,7 +62,7 @@ const PANEL: &str = "terminal";
 const TITLE_WIDTH: Pixels = px(200.);
 
 pub struct TerminalView {
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     terminals: Entity<Terminals>,
     id: Id,
     terminal: Entity<Terminal>,
@@ -83,7 +83,7 @@ impl TerminalView {
     }
 
     fn new(
-        state: Entity<AppState>,
+        state: Entity<WindowState>,
         terminals: Entity<Terminals>,
         id: Id,
         terminal: Entity<Terminal>,
@@ -464,7 +464,7 @@ impl Panel for TerminalView {
             .icon(IconName::ChevronDown)
             .tooltip("Hide the panel")
             .on_click(move |_, _, cx| {
-                hiding.update(cx, app_state::AppState::toggle_bottom);
+                hiding.update(cx, window::WindowState::toggle_bottom);
             });
         Some(vec![
             button(

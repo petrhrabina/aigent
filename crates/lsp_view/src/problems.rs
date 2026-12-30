@@ -3,7 +3,6 @@
 
 use std::collections::HashSet;
 
-use app_state::AppState;
 use diagnostics::Problem;
 use gpui_kit::component::{
     ActiveTheme, Sizable, StyledExt, accordion::Accordion, h_flex, tag::Tag, v_flex,
@@ -14,12 +13,13 @@ use gpui_kit::{
     Render, StatefulInteractiveElement, Styled, Window, div, relative,
 };
 use ui::{code, message};
+use window::WindowState;
 
 use crate::code_list::CodeList;
 
 /// The page.
 pub struct ProblemsView {
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     /// `None` when the window has no language servers.
     code: Option<Entity<CodeList>>,
     /// The indexes of the expanded problems from the start of the run.
@@ -29,7 +29,7 @@ pub struct ProblemsView {
 impl ProblemsView {
     /// Over the problems of the state and of the journal of this run.
     pub fn new(
-        state: Entity<AppState>,
+        state: Entity<WindowState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {

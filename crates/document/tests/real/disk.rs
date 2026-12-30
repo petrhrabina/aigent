@@ -57,7 +57,7 @@ impl Test {
         Self::look(open, cx);
     }
 
-    /// What an event of the backend leads to.
+    /// What an event of the proxy leads to.
     fn look(open: &Open, cx: &mut TestAppContext) {
         open.document.update(cx, document::Document::read_disk);
         cx.run_until_parked();

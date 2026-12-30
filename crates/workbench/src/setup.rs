@@ -1,12 +1,12 @@
 //! What the user has set up reaches the window here: the look, the keys, and the commands for both.
 
-use app_state::AppState;
 use gpui_kit::component::{ThemeRegistry, WindowExt};
 use gpui_kit::{
     Action, App, ClipboardItem, Context, Div, Entity, Global, SharedString, Window,
 };
 use settings::{File, KeyRow, Preferences, Problem, ThemeChoice};
 use settings_view::CommandKey;
+use window::WindowState;
 
 use crate::actions::{
     self, CloseWindow, CopyPath, FocusEditor, Minimize, NextTab, OpenKeymapFile,
@@ -139,7 +139,7 @@ impl Workbench {
         fn on_state<A: Action + Default>(
             this: &Workbench,
             root: Div,
-            act: impl Fn(&mut AppState, &mut Context<AppState>) + 'static,
+            act: impl Fn(&mut WindowState, &mut Context<WindowState>) + 'static,
             cx: &Context<Workbench>,
         ) -> Div {
             let act = move |this: &mut Workbench,
@@ -149,9 +149,10 @@ impl Workbench {
             };
             this.on::<A>(root, act, cx)
         }
-        let root = on_state::<OpenSettings>(self, root, AppState::open_settings, cx);
+        let root =
+            on_state::<OpenSettings>(self, root, WindowState::open_settings, cx);
         let file = |file| {
-            move |state: &mut AppState, cx: &mut Context<AppState>| {
+            move |state: &mut WindowState, cx: &mut Context<WindowState>| {
                 state.open_file_of_settings(file, cx);
             }
         };
@@ -159,7 +160,7 @@ impl Workbench {
             on_state::<OpenSettingsFile>(self, root, file(File::Settings), cx);
         let root = on_state::<OpenKeymapFile>(self, root, file(File::Keys), cx);
         let zoom = |is_in| {
-            move |state: &mut AppState, cx: &mut Context<AppState>| {
+            move |state: &mut WindowState, cx: &mut Context<WindowState>| {
                 let preferences = state.preferences().clone();
                 preferences.update(cx, |it, cx| it.zoom(is_in, cx));
             }
@@ -171,7 +172,7 @@ impl Workbench {
             on_state::<NextTab>(self, root, |it, cx| it.step_tab(true, cx), cx);
         let root =
             on_state::<PreviousTab>(self, root, |it, cx| it.step_tab(false, cx), cx);
-        let stop = |state: &mut AppState, cx: &mut Context<AppState>| {
+        let stop = |state: &mut WindowState, cx: &mut Context<WindowState>| {
             if let Some(thread) = state.working_thread(cx).cloned()
                 && let Some(threads) = state.threads()
             {
@@ -179,8 +180,8 @@ impl Workbench {
             }
         };
         let root = on_state::<StopThread>(self, root, stop, cx);
-        let root = on_state::<Quit>(self, root, AppState::quit, cx);
-        let root = on_state::<CloseWindow>(self, root, AppState::quit, cx);
+        let root = on_state::<Quit>(self, root, WindowState::quit, cx);
+        let root = on_state::<CloseWindow>(self, root, WindowState::quit, cx);
         let root = on_state::<ShowInFinder>(
             self,
             root,

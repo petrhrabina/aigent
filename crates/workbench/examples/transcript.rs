@@ -2,7 +2,7 @@
 //! step of a streamed answer. It draws the whole window with real fonts and without showing it, so the
 //! time of the graphics card is not in the numbers.
 //!
-//! All runs on one thread here. In the application the parsing of a text and the call of the backend are
+//! All runs on one thread here. In the application the parsing of a text and the call of the world are
 //! in the background, so the numbers are what a step takes at most.
 //!
 //! `cargo run --profile fastdev -p workbench --example transcript [-- number of items]`
@@ -13,16 +13,16 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use app_state::{AppState, Layout};
+use fake_world::{FakeWorld, long_answer, long_conversation};
 use gpui_kit::{
     AnyWindowHandle, AppContext, Bounds, Context, Entity, HeadlessAppContext,
     IntoElement, Pixels, PlatformInput, Point, Render, ScrollDelta, ScrollEvent,
     TaskExt, Window, WindowBounds, WindowOptions, init, open_window, platform,
     point, px, size,
 };
-use mock_backend::{MockBackend, long_answer, long_conversation};
 use thread::{ThreadId, ThreadStatus};
 use transcript::{Item, ItemContent, ItemId};
+use window::{Layout, WindowState};
 use workbench::Workbench;
 
 /// The window with a counter of its draws.
@@ -41,7 +41,7 @@ impl Render for Counted {
 struct Bench {
     cx: HeadlessAppContext,
     window: AnyWindowHandle,
-    backend: Arc<MockBackend>,
+    world: Arc<FakeWorld>,
     thread: ThreadId,
     draws: Rc<Cell<usize>>,
 }
@@ -53,7 +53,7 @@ impl Bench {
     }
 
     fn give(&mut self, items: Vec<Arc<Item>>, status: ThreadStatus) {
-        self.backend
+        self.world
             .give_items(&self.thread, items, status)
             .expect("the thread exists");
     }
@@ -126,7 +126,7 @@ fn open() -> Bench {
         cx.set_reduce_motion(true);
     });
     let capture = diagnostics::capture("transcript-speed");
-    let backend = Arc::new(MockBackend::new(Duration::ZERO));
+    let world = Arc::new(FakeWorld::new(Duration::ZERO));
     let draws = Rc::new(Cell::new(0));
     let opened = Rc::new(RefCell::new(None));
     cx.update(|cx| {
@@ -140,13 +140,13 @@ fn open() -> Bench {
             show: false,
             ..Default::default()
         };
-        let (backend, draws, opened) =
-            (backend.clone(), draws.clone(), opened.clone());
+        let (world, draws, opened) = (world.clone(), draws.clone(), opened.clone());
         let diagnostics = capture.diagnostics.clone();
         open_window(options, cx, move |window, cx| {
             let layout = Layout::default();
-            let parts = backend.parts();
-            let state = cx.new(|cx| AppState::new(parts, diagnostics, layout, cx));
+            let parts = world.parts();
+            let state =
+                cx.new(|cx| WindowState::new(parts, diagnostics, layout, cx));
             *opened.borrow_mut() = Some((window.window_handle(), state.clone()));
             let workbench = cx.new(|cx| Workbench::new(state, window, cx));
             cx.new(|_| Counted { workbench, draws })
@@ -168,7 +168,7 @@ fn open() -> Bench {
     Bench {
         cx,
         window,
-        backend,
+        world,
         thread,
         draws,
     }

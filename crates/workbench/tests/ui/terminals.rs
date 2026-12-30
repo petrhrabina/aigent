@@ -1,16 +1,16 @@
 //! The bottom panel with terminals: over the mock, whose shell only pretends, and at the end over the
-//! real backend with `/bin/sh`.
+//! real world with `/bin/sh`.
 
 use std::os::unix::fs::PermissionsExt;
 
-use backend::LocalBackend;
 use diagnostics::capture_all_threads;
 use gpui_kit::{ClipboardItem, Pixels, ScrollDelta, point};
 use process::Environment;
 use terminal::{FakeShell, Program, Programs};
+use window::LocalParts;
 use workspace::Store as _;
 
-use super::real::{Disk, open_store, open_with_shells};
+use super::real::{Disk, open_again, open_store};
 use super::*;
 
 pub(super) const SCREEN: &str = "terminal";
@@ -72,7 +72,7 @@ impl<B> Test<B> {
 
 impl Test {
     fn shell(&self, index: usize) -> FakeShell {
-        self.backend.terminals()[index].clone()
+        self.world.terminals()[index].clone()
     }
 }
 
@@ -260,7 +260,7 @@ fn closing_asks_only_when_a_program_runs(cx: &mut TestAppContext) {
     assert!(test.read(cx, |state| state.question.is_none()));
     assert!(!test.shell(1).is_closed());
     let close = |cx: &mut TestAppContext| {
-        test.state.update(cx, app_state::AppState::close_window)
+        test.state.update(cx, window::WindowState::close_window)
     };
     assert!(!close(cx));
     test.draw(cx);
@@ -324,7 +324,7 @@ fn the_terminals_stand_the_same_after_a_restart(cx: &mut TestAppContext) {
 
     let Test {
         capture,
-        backend,
+        world,
         state,
         window,
         ..
@@ -333,11 +333,11 @@ fn the_terminals_stand_the_same_after_a_restart(cx: &mut TestAppContext) {
         .unwrap();
     drop(state);
     cx.run_until_parked();
-    let test = open_over(capture, backend.clone(), backend.parts(), cx);
+    let test = open_over(capture, world.clone(), world.parts(), cx);
     assert_eq!(test.terminals(cx).len(), 3);
     assert_eq!(test.places(cx), places);
     // A shell starts when it is seen, the first tab of the left group is not.
-    assert_eq!(test.backend.terminals().len(), 6);
+    assert_eq!(test.world.terminals().len(), 6);
     assert_eq!(test.shell(4).folder(), folder);
     assert!(test.screen(cx).ends_with('$'));
     test.capture.expect_errors(&[]);
@@ -534,14 +534,10 @@ async fn a_real_shell_runs_and_comes_back_in_its_folder(cx: &mut TestAppContext)
         "case $1 in --list) echo '{list}';; *) echo \"$1 found one\"; exit 3;; esac"
     );
     let shell = shell(&disk, &script);
-    let backend = LocalBackend::in_environment(open_store(), shell.1.clone());
-    backend.workspaces().add(&cwd).unwrap();
-    let test = open_with_shells(
-        capture_all_threads("terminal-real"),
-        backend,
-        shell.clone(),
-        cx,
-    );
+    let world = LocalParts::in_environment(open_store(), shell.1.clone())
+        .with_programs(shell.0.clone());
+    world.workspaces().add(&cwd).unwrap();
+    let test = open_again(capture_all_threads("terminal-real"), world, cx);
     test.run(ToggleBottom, cx);
     wait_for_text(&test, "ready>", cx).await;
     test.type_line("cd src; echo in $PWD", cx);
@@ -560,7 +556,7 @@ async fn a_real_shell_runs_and_comes_back_in_its_folder(cx: &mut TestAppContext)
     test.act(cx, |state, cx| state.save_waiting(cx).detach());
     let Test {
         capture,
-        backend,
+        world,
         state,
         window,
         ..
@@ -569,10 +565,11 @@ async fn a_real_shell_runs_and_comes_back_in_its_folder(cx: &mut TestAppContext)
         .unwrap();
     drop(state);
     cx.run_until_parked();
-    drop(backend);
+    drop(world);
 
-    let backend = LocalBackend::in_environment(open_store(), shell.1.clone());
-    let test = open_with_shells(capture, backend, shell, cx);
+    let world = LocalParts::in_environment(open_store(), shell.1.clone())
+        .with_programs(shell.0.clone());
+    let test = open_again(capture, world, cx);
     assert_eq!(test.terminals(cx).len(), 1, "the task is not there");
     wait_for_text(&test, "ready>", cx).await;
     test.click(SCREEN, cx);
@@ -582,7 +579,7 @@ async fn a_real_shell_runs_and_comes_back_in_its_folder(cx: &mut TestAppContext)
 }
 
 pub(super) async fn wait_for_text(
-    test: &Test<LocalBackend>,
+    test: &Test<LocalParts>,
     content: &str,
     cx: &mut TestAppContext,
 ) {

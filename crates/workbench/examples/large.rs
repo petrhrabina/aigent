@@ -1,4 +1,4 @@
-//! Measures how fast the editor is with a large file over the real backend: opening it, one key,
+//! Measures how fast the editor is with a large file over the real world: opening it, one key,
 //! one frame of scrolling, an undo, and a key while something is searched for. It draws the whole
 //! window with real fonts and without showing it, so the time of the graphics card is not in the
 //! numbers.
@@ -17,11 +17,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use app_state::{AppState, Layout, Parts};
-use backend::LocalBackend;
 use db::Database;
-use explorer::LocalFiles;
-use git::LocalRepositories;
 use gpui_kit::component::RopeExt as _;
 use gpui_kit::component::diff::{DiffFile, DiffState};
 use gpui_kit::component::input::{EditorState, Redo, Undo};
@@ -30,7 +26,8 @@ use gpui_kit::{
     Point, TaskExt, Window, WindowBounds, WindowOptions, init, open_window,
     platform, px, size,
 };
-use search::LocalSearcher;
+use window::LocalParts;
+use window::{Layout, WindowState};
 use workbench::Workbench;
 use workspace::Store as _;
 
@@ -81,7 +78,7 @@ fn files() -> Vec<(&'static str, String)> {
 struct Bench {
     cx: HeadlessAppContext,
     window: AnyWindowHandle,
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
 }
 
 impl Bench {
@@ -163,9 +160,9 @@ fn open(folder: &Path) -> Bench {
         cx.set_reduce_motion(true);
     });
     let store = Database::open(&folder.join("aigent.db")).expect("a new database");
-    let backend = LocalBackend::new(store);
+    let world = LocalParts::new(store);
     let cwd = folder.join("files");
-    backend.workspaces().add(&cwd).expect("the folder is new");
+    world.workspaces().add(&cwd).expect("the folder is new");
     let capture = diagnostics::capture("large-speed");
     let opened = Rc::new(RefCell::new(None));
     cx.update(|cx| {
@@ -183,32 +180,9 @@ fn open(folder: &Path) -> Bench {
         open_window(options, cx, move |window, cx| {
             let diagnostics = capture.diagnostics.clone();
             let layout = Layout::default();
-            let git = LocalRepositories::new(backend.roots().clone());
-            let searcher = LocalSearcher::new(backend.roots().clone());
-            let pages = backend.pages().map(|it| it as Arc<dyn page::Source>);
-            let workflows = backend.workflows();
-            let workflows = workflows.map(|it| it as Arc<dyn workflow::Engine>);
-            let files = LocalFiles::new(backend.roots().clone());
-            let servers = lsp::LocalHost::new(backend.roots().clone());
-            let documents = document::LocalCopies::new(backend.roots().clone());
-            let parts = Parts {
-                workspaces: Arc::new(backend.workspaces().clone()),
-                projects: Arc::new(backend.projects().clone()),
-                worktrees: Arc::new(backend.worktrees().clone()),
-                repositories: Some(Arc::new(git)),
-                searcher: Some(Arc::new(searcher)),
-                files: Some(Arc::new(files)),
-                pages,
-                workflows,
-                threads: None,
-                servers: Some(Arc::new(servers)),
-                documents: Some(Arc::new(documents)),
-                settings: None,
-                backend: Arc::new(backend),
-                shells: None,
-                tasks: None,
-            };
-            let state = cx.new(|cx| AppState::new(parts, diagnostics, layout, cx));
+            let parts = world.parts();
+            let state =
+                cx.new(|cx| WindowState::new(parts, diagnostics, layout, cx));
             *opened.borrow_mut() = Some((window.window_handle(), state.clone()));
             cx.new(|cx| Workbench::new(state, window, cx))
         })

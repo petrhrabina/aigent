@@ -15,13 +15,15 @@ path = "src/overview.rs"
 [dependencies]
 gpui-kit = { workspace = true }
 
-app_state    = { workspace = true }
-domain       = { workspace = true }
 loadable     = { workspace = true }
+project      = { workspace = true }
 project_view = { workspace = true }
 thread       = { workspace = true }
+thread_view  = { workspace = true }
 ui           = { workspace = true }
+window       = { workspace = true }
 workflow     = { workspace = true }
+workspace    = { workspace = true }
 
 [lints]
 workspace = true

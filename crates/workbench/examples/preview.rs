@@ -15,8 +15,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use explorer::LocalFiles;
-use process::Environment;
 use project::Store as _;
 use workspace::Store as _;
 
@@ -25,13 +23,10 @@ mod conversations;
 #[path = "../../thread/tests/support/stand_in.rs"]
 mod stand_in;
 
-use app_state::{AppState, Layout, Panel, Parts};
-use backend::LocalBackend;
 use conversations::{Said, Stored, uuid};
 use db::Database;
 use diagnostics::Capture;
-use domain::BackendError;
-use git::LocalRepositories;
+use fake_world::FakeWorld;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     Action, AnyWindowHandle, AppContext, Bounds, Context, ElementId, Entity,
@@ -39,24 +34,24 @@ use gpui_kit::{
     open_window, platform, px, size,
 };
 use lsp::Relation;
-use mock_backend::MockBackend;
 use page::{Page, Scope};
 use record::{Owner, Record};
-use search::{LocalSearcher, Query};
+use search::Query;
 use serde_json::json;
 use stand_in::StandIn;
-use taskfile::{LocalTasks, Tasks};
-use terminal::{LocalShells, Program, Programs, Shells};
+use terminal::{Program, Programs};
 use terminal_view::{SplitTerminalDown, SplitTerminalRight};
 use thread::{
     ChatOption, Conversations, Mode, ProfileId, ThreadId, ThreadStatus, Threads,
 };
 use transcript::Item;
+use window::LocalParts;
+use window::{Layout, Panel, Parts, WindowState};
 use workbench::Workbench;
 use workbench::actions::{OpenCommands, OpenPalette, OpenThemes, OpenThreads};
 use workflow::{Engine as _, WorkflowId};
 
-type Prepare = fn(&mut AppState, &mut Context<AppState>);
+type Prepare = fn(&mut WindowState, &mut Context<WindowState>);
 
 /// The name of the picture, the index of the workspace and what is done before drawing.
 const PAGES: &[(&str, usize, Prepare)] = &[
@@ -276,8 +271,8 @@ const PAGES: &[(&str, usize, Prepare)] = &[
 
 /// Changes the threads as their view does.
 fn talk<R>(
-    state: &AppState,
-    cx: &mut Context<AppState>,
+    state: &WindowState,
+    cx: &mut Context<WindowState>,
     change: impl FnOnce(&mut Threads, &mut Context<Threads>) -> R,
 ) -> R {
     let threads = state.threads().expect("there is a Claude").clone();
@@ -288,19 +283,20 @@ fn talk<R>(
 fn show_workflow(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
-    state: &Entity<AppState>,
-    backend: &MockBackend,
+    state: &Entity<WindowState>,
+    world: &FakeWorld,
     name: &str,
 ) {
     cx.run_until_parked();
-    let act = |cx: &mut HeadlessAppContext,
-               act: &dyn Fn(&mut AppState, &mut Context<AppState>)| {
-        cx.update(|cx| state.update(cx, |state, cx| act(state, cx)));
-        cx.run_until_parked();
-        // The pause before the check.
-        cx.advance_clock(Duration::from_millis(500));
-        cx.run_until_parked();
-    };
+    let act =
+        |cx: &mut HeadlessAppContext,
+         act: &dyn Fn(&mut WindowState, &mut Context<WindowState>)| {
+            cx.update(|cx| state.update(cx, |state, cx| act(state, cx)));
+            cx.run_until_parked();
+            // The pause before the check.
+            cx.advance_clock(Duration::from_millis(500));
+            cx.run_until_parked();
+        };
     let click = |cx: &mut HeadlessAppContext, id: ElementId| {
         cx.update_window(window, |_, window, cx| {
             window.draw(cx).clear(cx);
@@ -328,7 +324,7 @@ fn show_workflow(
                 "context": [{ "page": "rules.mdx", "section": "writing" }],
                 "model": "sonnet", "effort": "medium", "max_cost_usd": 0.5 } }
     ] });
-    let id = backend
+    let id = world
         .save(&owner, None, &definition)
         .expect("the workflow is right");
     act(cx, &|state, cx| {
@@ -355,16 +351,16 @@ fn show_workflow(
                 let run = state.start_run(id.clone(), input, 1.0, cx);
                 run.expect("a project is there").detach();
             });
-            backend.skip(Duration::from_secs(3));
+            world.skip(Duration::from_secs(3));
             act(cx, &|_, _| {});
             if name == "workflow-step" {
-                backend.skip(Duration::from_secs(60));
+                world.skip(Duration::from_secs(60));
                 act(cx, &|_, _| {});
                 click(cx, ("node", 1usize).into());
             }
             if name == "workflow-question" {
-                for (_, thread) in Conversations::busy(backend) {
-                    Conversations::stop(backend, &thread.id).expect("it works");
+                for (_, thread) in Conversations::busy(world) {
+                    Conversations::stop(world, &thread.id).expect("it works");
                 }
                 act(cx, &|state, cx| {
                     state.close_window(cx);
@@ -374,22 +370,26 @@ fn show_workflow(
     }
 }
 
-fn stage_first(state: &mut AppState, cx: &mut Context<AppState>) {
+fn stage_first(state: &mut WindowState, cx: &mut Context<WindowState>) {
     let git = state.git_status(cx).expect("it is loaded");
     let change = git.changes[0].clone();
     let changes = state.changes().expect("the mock has git").clone();
     changes.update(cx, |it, cx| it.set_staged(&[change], true, cx));
 }
 
-fn open_project(state: &mut AppState, index: usize, cx: &mut Context<AppState>) {
+fn open_project(
+    state: &mut WindowState,
+    index: usize,
+    cx: &mut Context<WindowState>,
+) {
     let project = state.projects(cx).items()[index].id.clone();
     state.open_project(project, cx);
 }
 
 fn open_thread(
-    state: &mut AppState,
+    state: &mut WindowState,
     status: ThreadStatus,
-    cx: &mut Context<AppState>,
+    cx: &mut Context<WindowState>,
 ) -> ThreadId {
     let mut threads = state.all_threads(cx).iter();
     let thread = threads.find(|it| it.status == status);
@@ -399,10 +399,10 @@ fn open_thread(
 }
 
 fn open_page(
-    state: &mut AppState,
+    state: &mut WindowState,
     id: &str,
     title: &str,
-    cx: &mut Context<AppState>,
+    cx: &mut Context<WindowState>,
 ) {
     let workspace = state.workspace.as_ref().expect("a workspace is selected");
     let scope = Scope::Workspace(workspace.id.clone());
@@ -420,8 +420,8 @@ fn open_page(
 /// unseen and its tab gets the green mark.
 fn finish_unseen(
     cx: &mut HeadlessAppContext,
-    state: &Entity<AppState>,
-    backend: &MockBackend,
+    state: &Entity<WindowState>,
+    world: &FakeWorld,
 ) {
     cx.run_until_parked();
     cx.update(|cx| {
@@ -443,17 +443,17 @@ fn finish_unseen(
         });
     });
     cx.run_until_parked();
-    backend.skip(Duration::from_secs(60));
+    world.skip(Duration::from_secs(60));
     cx.advance_clock(Duration::from_secs(3));
     cx.run_until_parked();
-    cx.update(|cx| state.update(cx, app_state::AppState::close_thread_panel));
+    cx.update(|cx| state.update(cx, window::WindowState::close_thread_panel));
 }
 
 /// The items in the picture of this name, and what is clicked in it.
 fn items_of(name: &str) -> Option<(Vec<Arc<Item>>, &'static [&'static str])> {
     let (range, clicks): (Range<usize>, &[&str]) = match name {
         "thread-edits" => {
-            return Some((mock_backend::edited_turn(), &["tool-edit-total"]));
+            return Some((fake_world::edited_turn(), &["tool-edit-total"]));
         }
         "thread-tools" => (
             0..7,
@@ -468,20 +468,20 @@ fn items_of(name: &str) -> Option<(Vec<Arc<Item>>, &'static [&'static str])> {
         "thread-items" => (0..19, &[]),
         _ => return None,
     };
-    Some((mock_backend::every_item()[range].to_vec(), clicks))
+    Some((fake_world::every_item()[range].to_vec(), clicks))
 }
 
 fn give_items(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
-    state: &Entity<AppState>,
-    backend: &MockBackend,
+    state: &Entity<WindowState>,
+    world: &FakeWorld,
     (items, clicks): (Vec<Arc<Item>>, &[&'static str]),
 ) {
     let thread = cx.update(|cx| state.read(cx).selected_thread.clone());
     let thread = thread.expect("the thread is open");
     // The last turn of a waiting thread is not folded.
-    backend
+    world
         .give_items(&thread, items, ThreadStatus::Waiting)
         .expect("the thread exists");
     cx.advance_clock(Duration::from_millis(100));
@@ -502,8 +502,8 @@ const CHANGED: &str = "crates/mermaid/src/theme.rs";
 fn change_file(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
-    state: &Entity<AppState>,
-    backend: &MockBackend,
+    state: &Entity<WindowState>,
+    world: &FakeWorld,
 ) {
     cx.run_until_parked();
     let cwd = cx.update_window(window, |_, window, cx| {
@@ -517,7 +517,7 @@ fn change_file(
         cwd
     });
     let cwd = cwd.expect("the window is still open");
-    backend.write_file(&cwd, CHANGED, Some("// Theirs\n"));
+    world.write_file(&cwd, CHANGED, Some("// Theirs\n"));
     cx.run_until_parked();
 }
 
@@ -525,8 +525,8 @@ fn change_file(
 fn find_references(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
-    state: &Entity<AppState>,
-    backend: &MockBackend,
+    state: &Entity<WindowState>,
+    world: &FakeWorld,
 ) {
     let draw = |cx: &mut HeadlessAppContext| {
         cx.run_until_parked();
@@ -537,7 +537,7 @@ fn find_references(
     let text = "use crate::theme::ThemeSelection;\n\npub fn render(selection: &ThemeSelection) {\n    selection.apply();\n}\n";
     let cwd = cx.update(|cx| state.read(cx).cwd());
     let cwd = cwd.expect("a workspace is selected");
-    backend.write_file(&cwd, "crates/mermaid/src/render.rs", Some(text));
+    world.write_file(&cwd, "crates/mermaid/src/render.rs", Some(text));
     draw(cx);
     let column = cx.update(|cx| {
         let file = state.read(cx).active_file(cx).expect("its tab is selected");
@@ -586,7 +586,7 @@ const REAL: &[(&str, Folder, Prepare)] = &[
     ("real-project-context", Folder::Pages, |state, cx| {
         open_project(state, 0, cx);
     }),
-    // Its shell is an editor over the whole screen, see `real_backend`.
+    // Its shell is an editor over the whole screen, see `real_parts`.
     ("real-terminal-vim", Folder::There, |state, cx| {
         state.toggle_bottom(cx);
     }),
@@ -667,9 +667,9 @@ const PLAN: &str = r##"[
     { "tool_name": "ExitPlanMode", "input": { "plan": "# The total of an invoice\n\nThe last item is left out.\n\n1. **Test** that fails because of it, in `src/total.rs`.\n2. Fix the range of the sum.\n3. Run `cargo test`.\n\n| File | Change |\n|---|---|\n| `src/total.rs` | the range |\n| `README.md` | an example |\n" } }
 ]"##;
 
-fn open_first_thread(state: &mut AppState, cx: &mut Context<AppState>) {
+fn open_first_thread(state: &mut WindowState, cx: &mut Context<WindowState>) {
     let thread = state.all_threads(cx).first();
-    let thread = thread.expect("`real_backend` has made it").id.clone();
+    let thread = thread.expect("`real_parts` has made it").id.clone();
     state.open_thread(thread, cx);
 }
 
@@ -688,13 +688,13 @@ enum Folder {
     BrokenClaude,
 }
 
-/// The real backend with a home folder and a workspace in `folder`.
-fn real_backend(name: &str, folder: &Path, kind: &Folder) -> LocalBackend {
+/// The real world with a home folder and a workspace in `folder`.
+fn real_parts(name: &str, folder: &Path, kind: &Folder) -> LocalParts {
     let store = Database::open(&folder.join(format!("{name}.db")));
     let store = store.expect("a new database opens");
-    let backend = LocalBackend::new(store);
+    let world = LocalParts::new(store);
     if matches!(kind, Folder::None) {
-        return backend;
+        return world;
     }
     let cwd = folder.join(name).join("invoices");
     let files = [
@@ -716,17 +716,18 @@ fn real_backend(name: &str, folder: &Path, kind: &Folder) -> LocalBackend {
         fs::write(path, text).expect("the temporary folder can be written");
     }
     git2::Repository::init(&cwd).expect("a repository can be made");
-    backend.workspaces().add(&cwd).expect("the folder is new");
+    world.workspaces().add(&cwd).expect("the folder is new");
     match kind {
         Folder::Gone => {
             fs::remove_dir_all(&cwd).expect("the folder was made above");
-            backend
+            world
         }
         Folder::Claude(_) | Folder::BrokenClaude => {
-            with_claude(backend, &folder.join(name), kind)
+            with_claude(world, &folder.join(name), kind)
         }
-        Folder::Pages => with_pages(backend, &folder.join(name)),
-        Folder::None | Folder::There => backend,
+        Folder::Pages => with_pages(world, &folder.join(name)),
+        Folder::There => world.with_programs(vim()),
+        Folder::None => world,
     }
 }
 
@@ -759,7 +760,7 @@ More is in [the workspace](../workspace.mdx) and in [the total](src/total.rs:1).
 <Table query="select prise from decision" />
 "#;
 
-fn with_pages(backend: LocalBackend, folder: &Path) -> LocalBackend {
+fn with_pages(world: LocalParts, folder: &Path) -> LocalParts {
     let folders = page::Folders {
         pages: folder.join("pages"),
         of_projects: "projects".into(),
@@ -788,10 +789,10 @@ fn with_pages(backend: LocalBackend, folder: &Path) -> LocalBackend {
         fs::write(folder.join(path), text)
             .expect("the temporary folder can be written");
     }
-    let backend = backend.with_pages(folders).expect("a thread can start");
-    let workspace = backend.workspaces().list().expect("it was added").remove(0);
+    let world = world.with_pages(folders).expect("a thread can start");
+    let workspace = world.workspaces().list().expect("it was added").remove(0);
     let project = |name: &str, description: &str| {
-        backend
+        world
             .projects()
             .add(&workspace.cwd, name, description)
             .expect("the name is new")
@@ -799,16 +800,16 @@ fn with_pages(backend: LocalBackend, folder: &Path) -> LocalBackend {
     };
     let export = project("Export", "Invoices as PDF and CSV");
     let old = project("Old totals", "They were rounded twice");
-    backend
+    world
         .projects()
         .set_archived(&old, true)
         .expect("the project was made");
     // It waits until the schemas are read.
     let scope = Scope::Workspace(workspace.id.clone());
-    let pages = backend.pages().expect("they were added");
+    let pages = world.pages().expect("they were added");
     page::Source::folder(pages.as_ref(), &scope, "").expect("the pages can be read");
     let decision =
-        |project: Option<&domain::ProjectId>, day: &str, title: &str| Record {
+        |project: Option<&project::ProjectId>, day: &str, title: &str| Record {
             kind: "decision".into(),
             owner: Owner {
                 workspace: workspace.id.clone(),
@@ -831,9 +832,9 @@ fn with_pages(backend: LocalBackend, folder: &Path) -> LocalBackend {
         decision(Some(&export), "2026-12-05", "PDF before CSV"),
         decision(Some(&export), "2026-12-07", "One file for each invoice"),
     ];
-    let written = backend.records().write(records);
+    let written = world.records().write(records);
     written.expect("they fit the schema");
-    backend
+    world
 }
 
 /// Without the files of the user.
@@ -889,7 +890,7 @@ fn sample() -> String {
 fn split_terminals(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
-    backend: &MockBackend,
+    world: &FakeWorld,
 ) {
     let draw = |cx: &mut HeadlessAppContext| {
         cx.run_until_parked();
@@ -905,12 +906,12 @@ fn split_terminals(
             .expect("the window is still open");
         draw(cx);
     }
-    backend.terminals()[0].print(&sample());
+    world.terminals()[0].print(&sample());
     cx.run_until_parked();
 }
 
-/// Gives the only workspace of the backend a thread.
-fn with_claude(backend: LocalBackend, folder: &Path, kind: &Folder) -> LocalBackend {
+/// Gives the only workspace of the world a thread.
+fn with_claude(world: LocalParts, folder: &Path, kind: &Folder) -> LocalParts {
     let stored = Stored::new(folder.join("claude"));
     let mut settings = StandIn::new(folder.join("bin")).settings(stored.folder());
     if matches!(kind, Folder::BrokenClaude) {
@@ -922,11 +923,11 @@ fn with_claude(backend: LocalBackend, folder: &Path, kind: &Folder) -> LocalBack
         ];
         let cwd = cwd.expect("the folder was made");
         stored.store(&cwd, &uuid(1), &said, Duration::ZERO);
-        return backend.with_claude(settings).expect("it has a profile");
+        return world.with_claude(settings).expect("it has a profile");
     }
-    let backend = backend.with_claude(settings).expect("it has a profile");
-    let workspaces = backend.workspaces().list().expect("it was added");
-    let talks = backend.conversations().expect("it has a profile");
+    let world = world.with_claude(settings).expect("it has a profile");
+    let workspaces = world.workspaces().list().expect("it was added");
+    let talks = world.conversations().expect("it has a profile");
     let thread = talks
         .add(&workspaces[0].id, &ProfileId::new("main"))
         .expect("a thread can be made")
@@ -949,7 +950,7 @@ fn with_claude(backend: LocalBackend, folder: &Path, kind: &Folder) -> LocalBack
     if let Folder::Claude(requests) = kind {
         ask(&format!("ask {requests}"), ThreadStatus::Waiting);
     }
-    backend
+    world
 }
 
 /// The palette that is open on the page.
@@ -979,7 +980,7 @@ fn open(
     cx: &mut HeadlessAppContext,
     capture: &Capture,
     parts: Parts,
-) -> (AnyWindowHandle, Entity<AppState>) {
+) -> (AnyWindowHandle, Entity<WindowState>) {
     let opened = Rc::new(RefCell::new(None));
     cx.update(|cx| {
         let bounds = Bounds {
@@ -998,7 +999,7 @@ fn open(
             move |window, cx| {
                 let layout = Layout::default();
                 let state =
-                    cx.new(|cx| AppState::new(parts, diagnostics, layout, cx));
+                    cx.new(|cx| WindowState::new(parts, diagnostics, layout, cx));
                 *opened.borrow_mut() = Some((window.window_handle(), state.clone()));
                 cx.new(|cx| Workbench::new(state, window, cx))
             }
@@ -1084,8 +1085,8 @@ fn main() {
             continue;
         }
         let capture = diagnostics::capture(&format!("preview-{name}"));
-        let backend = Arc::new(MockBackend::new(Duration::ZERO));
-        let (window, state) = open(&mut cx, &capture, backend.parts());
+        let world = Arc::new(FakeWorld::new(Duration::ZERO));
+        let (window, state) = open(&mut cx, &capture, world.parts());
         if workspace > 0 {
             cx.update(|cx| {
                 state.update(cx, |state, cx| {
@@ -1096,16 +1097,16 @@ fn main() {
             cx.run_until_parked();
         }
         if name == "changes-refused" {
-            backend.refuse_next_commit(BackendError::refused(
+            world.refuse_next_commit(
                 "running 12 tests\ntest total ... FAILED\nerror: 1 of 12 tests failed",
-            ));
+            );
         }
         cx.update(|cx| state.update(cx, prepare));
         if name == "status-threads" {
-            finish_unseen(&mut cx, &state, &backend);
+            finish_unseen(&mut cx, &state, &world);
         }
         if name == "terminal-splits" {
-            split_terminals(&mut cx, window, &backend);
+            split_terminals(&mut cx, window, &world);
         }
         if name == "terminal-question" {
             cx.run_until_parked();
@@ -1126,7 +1127,7 @@ fn main() {
             });
         }
         if let Some(items) = items_of(name) {
-            give_items(&mut cx, window, &state, &backend, items);
+            give_items(&mut cx, window, &state, &world, items);
         }
         let is_shown = [
             "workflow",
@@ -1135,17 +1136,17 @@ fn main() {
             "workflow-editor-new",
         ];
         if name.starts_with("workflow") && !is_shown.contains(&name) {
-            show_workflow(&mut cx, window, &state, &backend, name);
+            show_workflow(&mut cx, window, &state, &world, name);
         }
         if name == "problems-code" {
             cx.run_until_parked();
-            cx.update(|cx| state.update(cx, app_state::AppState::open_problems));
+            cx.update(|cx| state.update(cx, window::WindowState::open_problems));
         }
         if name == "references" {
-            find_references(&mut cx, window, &state, &backend);
+            find_references(&mut cx, window, &state, &world);
         }
         if name.starts_with("file-") {
-            change_file(&mut cx, window, &state, &backend);
+            change_file(&mut cx, window, &state, &world);
         }
         if name == "file-question" {
             cx.update(|cx| state.update(cx, |state, cx| state.close_tab(0, cx)));
@@ -1164,42 +1165,8 @@ fn main() {
             continue;
         }
         let capture = diagnostics::capture(&format!("preview-{name}"));
-        let backend = Arc::new(real_backend(name, disk.path(), &kind));
-        let shells = matches!(kind, Folder::There).then(|| {
-            let roots = backend.roots().clone();
-            Arc::new(LocalShells::new(roots, vim())) as Arc<dyn Shells>
-        });
-        let tasks = matches!(kind, Folder::None | Folder::There).then(|| {
-            let environment = Environment::inherited();
-            Arc::new(LocalTasks::new(vim().task, environment)) as Arc<dyn Tasks>
-        });
-        let git = LocalRepositories::new(backend.roots().clone());
-        let searcher = LocalSearcher::new(backend.roots().clone());
-        let pages = backend.pages().map(|it| it as Arc<dyn page::Source>);
-        let threads = backend.conversations();
-        let threads = threads.map(|it| it as Arc<dyn Conversations>);
-        let workflows = backend.workflows();
-        let workflows = workflows.map(|it| it as Arc<dyn workflow::Engine>);
-        let files = LocalFiles::new(backend.roots().clone());
-        let servers = lsp::LocalHost::new(backend.roots().clone());
-        let documents = document::LocalCopies::new(backend.roots().clone());
-        let parts = Parts {
-            workspaces: Arc::new(backend.workspaces().clone()),
-            projects: Arc::new(backend.projects().clone()),
-            worktrees: Arc::new(backend.worktrees().clone()),
-            backend,
-            shells,
-            repositories: Some(Arc::new(git)),
-            searcher: Some(Arc::new(searcher)),
-            files: Some(Arc::new(files)),
-            pages,
-            workflows,
-            threads,
-            servers: Some(Arc::new(servers)),
-            documents: Some(Arc::new(documents)),
-            settings: None,
-            tasks,
-        };
+        let world = Arc::new(real_parts(name, disk.path(), &kind));
+        let parts = world.parts();
         let (window, state) = open(&mut cx, &capture, parts);
         cx.update(|cx| state.update(cx, prepare));
         if name == "real-terminal-vim" {

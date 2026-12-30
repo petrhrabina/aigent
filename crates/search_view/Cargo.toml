@@ -16,9 +16,9 @@ path = "src/search_view.rs"
 gpui-kit = { workspace = true }
 tracing  = { workspace = true }
 
-app_state = { workspace = true }
-search    = { workspace = true }
-ui        = { workspace = true }
+search = { workspace = true }
+ui     = { workspace = true }
+window = { workspace = true }
 
 [lints]
 workspace = true

@@ -11,7 +11,7 @@ use workspace::Store as _;
 
 use super::*;
 
-impl Test<LocalBackend> {
+impl Test<LocalParts> {
     fn editor(&self, cx: &mut TestAppContext) -> Entity<EditorState> {
         let state = self.state.clone();
         cx.update_window(self.window, |_, window, cx| {
@@ -135,7 +135,7 @@ fn the_next_file_takes_the_focus_over(cx: &mut TestAppContext) {
         assert_eq!(test.text(cx), format!("x{name}"));
     }
     // One that cannot be shown leaves the keys of the window alive, and so does the page after it.
-    let steps: [fn(&mut AppState, &mut Context<AppState>); 2] = [
+    let steps: [fn(&mut WindowState, &mut Context<WindowState>); 2] = [
         |state, cx| state.open_file("c.txt".into(), cx),
         |state, cx| state.select_page_tab(cx),
     ];
@@ -161,14 +161,9 @@ async fn a_file_gets_the_colours_that_had_to_be_downloaded(cx: &mut TestAppConte
         paths::Directory::grammars_directory().unwrap(),
         server.release(),
     );
-    let backend = LocalBackend::new(open_store());
-    backend.workspaces().add(&cwd).unwrap();
-    let test = open_with_grammars(
-        capture_all_threads("languages-colours"),
-        backend,
-        grammars,
-        cx,
-    );
+    let world = LocalParts::new(open_store()).with_grammars(grammars);
+    world.workspaces().add(&cwd).unwrap();
+    let test = open_again(capture_all_threads("languages-colours"), world, cx);
     test.act(cx, |state, cx| state.open_file("main.rs".into(), cx));
     assert_eq!(server.asked(), 0, "the kit has the grammar of Rust");
     assert!(!document::has_grammar(language("ron")));
@@ -222,21 +217,16 @@ async fn without_a_network_files_open_without_colours_and_it_is_told_once(
         paths::Directory::grammars_directory().unwrap(),
         server.release(),
     );
-    let backend = LocalBackend::new(open_store());
-    backend.workspaces().add(&cwd).unwrap();
-    let test = open_with_grammars(
-        capture_all_threads("languages-offline"),
-        backend,
-        grammars,
-        cx,
-    );
+    let world = LocalParts::new(open_store()).with_grammars(grammars);
+    world.workspaces().add(&cwd).unwrap();
+    let test = open_again(capture_all_threads("languages-offline"), world, cx);
     for name in ["a.vue", "b.scss", "d.hx"] {
         test.act(cx, |state, cx| state.open_file(name.into(), cx));
         test.put_caret(0, cx);
         test.press("x", cx);
         assert_eq!(test.text(cx), format!("x{name}"));
     }
-    let told = |test: &Test<LocalBackend>| {
+    let told = |test: &Test<LocalParts>| {
         let log = fs::read_to_string(test.capture.diagnostics.run_file()).unwrap();
         log.matches("has failed. The next file tries it again")
             .count()
@@ -362,7 +352,7 @@ fn the_status_bar_tells_of_the_file_and_changes_it(cx: &mut TestAppContext) {
     test.click_label("LF", cx);
     assert_eq!(test.text(cx), "func a() {\n\tb()\n}\n");
     test.act(cx, |state, cx| state.set_line_ending(LineEnding::Crlf, cx));
-    test.act(cx, app_state::AppState::save_file);
+    test.act(cx, window::WindowState::save_file);
     let saved = fs::read_to_string(cwd.join("a.go")).unwrap();
     assert_eq!(saved, "func a() {\r\n\tb()\r\n}\r\n");
 

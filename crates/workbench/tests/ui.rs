@@ -37,19 +37,18 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use app_state::{AppState, Layout, Panel, Parts, TabKind, View, WindowPlace};
 use diagnostics::{Capture, capture};
-use domain::Backend;
+use fake_world::FakeWorld;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, IntoElement, Modifiers,
     Render, TestAppContext, VisualTestContext, WindowBounds, WindowOptions, px,
 };
-use mock_backend::MockBackend;
 use page::{Page, Scope};
 use search::{Contents, Names, Query, State};
 use thread::{Conversations, Mode, Place, ThreadId, ThreadStatus, Threads};
+use window::{Layout, Panel, Parts, TabKind, View, WindowPlace, WindowState};
 use workbench::Workbench;
 use workbench::actions::{
     AddWorkspace, CloseTab, OpenCommands, OpenPalette, ShowSearch, ToggleBottom,
@@ -57,10 +56,10 @@ use workbench::actions::{
 use workflow::WorkflowId;
 use workspace::Workspace;
 
-struct Test<B = MockBackend> {
+struct Test<B = FakeWorld> {
     capture: Capture,
-    backend: Arc<B>,
-    state: Entity<AppState>,
+    world: Arc<B>,
+    state: Entity<WindowState>,
     window: AnyWindowHandle,
     /// How many times the window was drawn.
     draws: Rc<Cell<usize>>,
@@ -84,8 +83,8 @@ impl Render for Counted {
 }
 
 fn open(name: &str, workspace: usize, cx: &mut TestAppContext) -> Test {
-    let backend = Arc::new(MockBackend::new(Duration::ZERO));
-    let test = open_over(capture(name), backend.clone(), backend.parts(), cx);
+    let world = Arc::new(FakeWorld::new(Duration::ZERO));
+    let test = open_over(capture(name), world.clone(), world.parts(), cx);
     if workspace > 0 {
         test.act(cx, |state, cx| {
             let workspace = state.workspaces(cx).items()[workspace].clone();
@@ -95,10 +94,10 @@ fn open(name: &str, workspace: usize, cx: &mut TestAppContext) -> Test {
     test
 }
 
-/// The window over any backend, with its first workspace.
-fn open_over<B: Backend + 'static>(
+/// The window over any world, with its first workspace.
+fn open_over<B: 'static>(
     capture: Capture,
-    backend: Arc<B>,
+    world: Arc<B>,
     parts: Parts,
     cx: &mut TestAppContext,
 ) -> Test<B> {
@@ -106,8 +105,8 @@ fn open_over<B: Backend + 'static>(
     cx.update(gpui_kit::init);
     cx.update(ui::init);
     cx.update(workbench::init);
-    let layout = Layout::load(backend.as_ref());
-    let state = cx.new(|cx| AppState::new(parts, diagnostics, layout, cx));
+    let layout = Layout::load(parts.store.as_ref());
+    let state = cx.new(|cx| WindowState::new(parts, diagnostics, layout, cx));
     let draws = Rc::new(Cell::new(0));
     let opening = cx.update(|cx| {
         let (state, draws) = (state.clone(), draws.clone());
@@ -121,7 +120,7 @@ fn open_over<B: Backend + 'static>(
     let window = cx.windows()[0];
     let test = Test {
         capture,
-        backend,
+        world,
         state,
         window,
         draws,
@@ -134,7 +133,7 @@ impl<B> Test<B> {
     fn act(
         &self,
         cx: &mut TestAppContext,
-        action: impl FnOnce(&mut AppState, &mut gpui_kit::Context<AppState>),
+        action: impl FnOnce(&mut WindowState, &mut gpui_kit::Context<WindowState>),
     ) {
         self.state.update(cx, action);
         self.draw(cx);
@@ -179,7 +178,7 @@ impl<B> Test<B> {
     fn look<T>(
         &self,
         cx: &TestAppContext,
-        read: impl FnOnce(&AppState, &gpui_kit::App) -> T,
+        read: impl FnOnce(&WindowState, &gpui_kit::App) -> T,
     ) -> T {
         cx.read(|cx| read(self.state.read(cx), cx))
     }
@@ -232,12 +231,16 @@ impl<B> Test<B> {
     fn read_with<T>(
         &self,
         cx: &TestAppContext,
-        read: impl FnOnce(&AppState, &App) -> T,
+        read: impl FnOnce(&WindowState, &App) -> T,
     ) -> T {
         cx.read(|cx| read(self.state.read(cx), cx))
     }
 
-    fn read<T>(&self, cx: &TestAppContext, read: impl FnOnce(&AppState) -> T) -> T {
+    fn read<T>(
+        &self,
+        cx: &TestAppContext,
+        read: impl FnOnce(&WindowState) -> T,
+    ) -> T {
         cx.read(|cx| read(self.state.read(cx)))
     }
 
@@ -359,7 +362,7 @@ impl<B> Test<B> {
 impl Test {
     /// Moves the time so that Claude gets to its next question or to the end.
     fn pass(&self, cx: &mut TestAppContext) {
-        self.backend.skip(Duration::from_secs(60));
+        self.world.skip(Duration::from_secs(60));
         cx.executor().advance_clock(Duration::from_millis(100));
         self.draw(cx);
     }
@@ -371,8 +374,8 @@ fn tab_id(prefix: &str, thread: &ThreadId) -> gpui_kit::ElementId {
 
 /// Changes the threads as their view does.
 fn talk<R>(
-    state: &AppState,
-    cx: &mut Context<AppState>,
+    state: &WindowState,
+    cx: &mut Context<WindowState>,
     change: impl FnOnce(&mut Threads, &mut Context<Threads>) -> R,
 ) -> R {
     let threads = state.threads().expect("there is a Claude").clone();
@@ -424,9 +427,9 @@ fn every_page_of_every_workspace_is_drawn(cx: &mut TestAppContext) {
         for workflow in workflows {
             test.act(cx, |state, cx| state.open_workflow(workflow.id.clone(), cx));
         }
-        test.act(cx, app_state::AppState::open_problems);
-        test.act(cx, app_state::AppState::toggle_sidebar);
-        test.act(cx, app_state::AppState::toggle_sidebar);
+        test.act(cx, window::WindowState::open_problems);
+        test.act(cx, window::WindowState::toggle_sidebar);
+        test.act(cx, window::WindowState::toggle_sidebar);
 
         // A file, a diff and a terminal next to an open thread and without it.
         let changed = test.look(cx, |state, cx| {
@@ -437,11 +440,11 @@ fn every_page_of_every_workspace_is_drawn(cx: &mut TestAppContext) {
         for change in changed {
             test.act(cx, |state, cx| state.open_diff(change.path, cx));
         }
-        test.act(cx, app_state::AppState::toggle_bottom);
+        test.act(cx, window::WindowState::toggle_bottom);
         test.act(cx, |state, cx| state.run_task("build".into(), cx));
-        test.act(cx, app_state::AppState::close_thread_panel);
-        test.act(cx, app_state::AppState::select_page_tab);
-        test.act(cx, app_state::AppState::toggle_bottom);
+        test.act(cx, window::WindowState::close_thread_panel);
+        test.act(cx, window::WindowState::select_page_tab);
+        test.act(cx, window::WindowState::toggle_bottom);
     }
     test.capture.expect_errors(&[
         "The threads cannot be loaded",
@@ -452,7 +455,7 @@ fn every_page_of_every_workspace_is_drawn(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn project_is_created_through_the_form(cx: &mut TestAppContext) {
     let test = open("ui-form", 0, cx);
-    test.act(cx, app_state::AppState::open_problems);
+    test.act(cx, window::WindowState::open_problems);
     let window = test.window;
     let state = test.state.clone();
     cx.update_window(window, |_, window, cx| {
@@ -473,7 +476,7 @@ fn project_is_created_through_the_form(cx: &mut TestAppContext) {
     // In a test the library warns that it has no icons and no font, those warnings do not belong
     // here.
     let mut problems = test.capture.diagnostics.problems();
-    problems.retain(|problem| problem.record["target"] == diagnostics::BACKEND);
+    problems.retain(|problem| problem.record["target"] == diagnostics::CALL);
     assert_eq!(problems.len(), 1);
     assert_eq!(problems[0].level(), "WARN");
     test.capture.expect_errors(&[]);
@@ -641,14 +644,14 @@ fn pages_begin_with_the_overview(cx: &mut TestAppContext) {
     test.click("home", cx);
     assert_eq!(test.read(cx, |state| state.view.clone()), View::Overview);
 
-    test.act(cx, app_state::AppState::open_problems);
+    test.act(cx, window::WindowState::open_problems);
     test.act(cx, |state, cx| state.open_panel(Panel::Pages, cx));
     assert_eq!(test.read(cx, |state| state.view.clone()), View::Overview);
 
     let project =
         test.read_with(cx, |state, cx| state.projects(cx).items()[0].id.clone());
     test.act(cx, |state, cx| state.open_project(project, cx));
-    test.act(cx, app_state::AppState::open_problems);
+    test.act(cx, window::WindowState::open_problems);
     test.act(cx, |state, cx| state.open_panel(Panel::ProjectPages, cx));
     assert_eq!(test.read(cx, |state| state.view.clone()), View::Project);
     test.capture.expect_errors(&[]);
@@ -759,7 +762,7 @@ fn page_tab_and_file_tabs_share_the_center(cx: &mut TestAppContext) {
     assert_eq!(test.read(cx, |state| state.tab), Some(0));
 
     // The arrow back moves in the page and selects it.
-    test.act(cx, app_state::AppState::open_problems);
+    test.act(cx, window::WindowState::open_problems);
     test.click_center_tab(1, cx);
     test.click("go-back", cx);
     test.read(cx, |state| {
@@ -981,7 +984,7 @@ fn search_result_opens_the_file_on_its_line(cx: &mut TestAppContext) {
         test.read(cx, |state| state.active_tab().unwrap().path.clone()),
         "crates/keypress/src/key.rs"
     );
-    // The backend told of the error as the file was opened, and the editor underlines it.
+    // The world told of the error as the file was opened, and the editor underlines it.
     let underlined = cx.update_window(test.window, |_, window, cx| {
         let file = test.state.read(cx).active_file(cx).unwrap();
         let document = file.document.ready().unwrap().clone();
@@ -1083,13 +1086,13 @@ fn a_window_at_rest_is_not_drawn(cx: &mut TestAppContext) {
     test.expect_rest(cx);
     // The counter sees a draw that nobody has asked for directly.
     let before = test.draws.get();
-    test.state.update(cx, app_state::AppState::open_problems);
+    test.state.update(cx, window::WindowState::open_problems);
     cx.run_until_parked();
     assert!(test.draws.get() > before);
 
     test.act(cx, |state, cx| state.open_panel(Panel::FileExplorer, cx));
     test.act(cx, |state, cx| state.open_file("CLAUDE.md".into(), cx));
-    test.act(cx, app_state::AppState::toggle_bottom);
+    test.act(cx, window::WindowState::toggle_bottom);
     test.expect_rest(cx);
     test.capture.expect_errors(&[]);
 }
@@ -1158,7 +1161,7 @@ fn workspaces_are_managed_from_the_switcher_and_the_palette(
 #[gpui_kit::test]
 fn a_dragged_border_is_kept_for_the_next_start(cx: &mut TestAppContext) {
     let test = open("ui-sizes", 4, cx);
-    test.act(cx, app_state::AppState::toggle_bottom);
+    test.act(cx, window::WindowState::toggle_bottom);
     let thread = test.read_with(cx, |state, cx| state.thread_tabs(cx)[0].id.clone());
     test.act(cx, |state, cx| state.open_thread(thread, cx));
     let left = |cx: &mut TestAppContext| {

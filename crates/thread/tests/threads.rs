@@ -1,4 +1,4 @@
-//! Threads over the whole way to Claude Code, which `StandInClaude` plays: the backend, the sidecar and
+//! Threads over the whole way to Claude Code, which `StandInClaude` plays: the part, the sidecar and
 //! the SDK are the real ones. Nothing is paid for and the conversations of the person are not read.
 
 #![expect(
@@ -37,7 +37,7 @@ use workspace::{Store as _, WorkspaceId};
 /// Far more than it takes on a busy computer.
 const LIMIT: Duration = Duration::from_secs(30);
 
-/// Folders of a test. A backend over them can be opened again, as after a restart.
+/// Folders of a test. Conversations over them can be opened again, as after a restart.
 struct World {
     folder: tempfile::TempDir,
     claude: StandIn,

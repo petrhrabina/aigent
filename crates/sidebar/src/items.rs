@@ -1,14 +1,15 @@
 //! The single items of the menu: projects, worktrees, runs and rows in place of them.
 
-use app_state::{AppState, View};
-use domain::{Project, Worktree};
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, h_flex, sidebar::SidebarMenuItem,
 };
+use project::Project;
 use std::error::Error;
 use thread::ThreadStatus;
-use ui::thread_icon;
+use thread_view::thread_icon;
+use window::{View, WindowState};
 use workflow::{Run, State};
+use worktree::Worktree;
 
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
@@ -19,8 +20,8 @@ use loadable::Loadable;
 /// An item that calls a method of the state when it is clicked.
 pub fn action(
     item: SidebarMenuItem,
-    state: &Entity<AppState>,
-    act: impl Fn(&mut AppState, &mut Context<AppState>) + 'static,
+    state: &Entity<WindowState>,
+    act: impl Fn(&mut WindowState, &mut Context<WindowState>) + 'static,
 ) -> SidebarMenuItem {
     let state = state.clone();
     item.on_click(move |_, _, cx| state.update(cx, |state, cx| act(state, cx)))
@@ -36,9 +37,12 @@ pub fn active(item: SidebarMenuItem, is_active: bool, cx: &App) -> SidebarMenuIt
 /// A row in place of a list that is not there. A click tries again after a failure.
 pub fn placeholder<T, E: Error>(
     data: &Loadable<Vec<T>, E>,
-    retry: (&'static str, fn(&mut AppState, &mut Context<AppState>)),
+    retry: (
+        &'static str,
+        fn(&mut WindowState, &mut Context<WindowState>),
+    ),
     empty: &'static str,
-    state: &Entity<AppState>,
+    state: &Entity<WindowState>,
     cx: &App,
 ) -> Option<SidebarMenuItem> {
     match data {
@@ -62,7 +66,7 @@ pub fn placeholder<T, E: Error>(
 /// A worktree and the state of its main thread, a click opens it in the panel on the right.
 pub(crate) fn worktree_item(
     worktree: &Worktree,
-    state: &Entity<AppState>,
+    state: &Entity<WindowState>,
     cx: &App,
 ) -> SidebarMenuItem {
     let data = state.read(cx);
@@ -102,7 +106,7 @@ pub(crate) fn worktree_item(
 /// A project and how many of its threads wait for the user.
 pub(crate) fn project_item(
     project: &Project,
-    state: &Entity<AppState>,
+    state: &Entity<WindowState>,
     cx: &App,
 ) -> SidebarMenuItem {
     let id = project.id.clone();
@@ -139,7 +143,7 @@ pub(crate) fn project_item(
 
 pub(crate) fn run_item(
     run: &Run,
-    state: &Entity<AppState>,
+    state: &Entity<WindowState>,
     cx: &App,
 ) -> SidebarMenuItem {
     let theme = cx.theme();

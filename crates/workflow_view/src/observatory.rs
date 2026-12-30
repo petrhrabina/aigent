@@ -1,5 +1,6 @@
 //! The Observatory: when each step and agent ran, what it cost and how many tokens it used.
 
+use crate::tools::{agent_color, tokens};
 use std::time::Duration;
 
 use gpui_kit::component::scroll::ScrollableElement;
@@ -19,7 +20,7 @@ use gpui_kit::{
     App, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement,
     Pixels, StatefulInteractiveElement, Styled, Window, div, px, relative,
 };
-use ui::{agent_color, dollars, seconds, tokens};
+use ui::{dollars, seconds};
 use workflow::{Agent, Run, State, Step, StepRun, Tokens};
 
 use crate::WorkflowView;

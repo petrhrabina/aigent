@@ -1,7 +1,4 @@
 # What `cargo xtask lint` found when a rule was added. Only gets shorter.
-crate-name backend
-crate-name domain
-crate-name mock_backend
 module-cycle plugin_host lsp
 module-cycle plugin_host psp
 module-cycle plugin_host wasi

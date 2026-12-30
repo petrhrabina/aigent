@@ -1,12 +1,10 @@
-//! The first page of a workspace: counts, the worktrees in no project and the last activity, of what the
-//! backend offers. Without
-//! a workspace it leads to the first one.
+//! The first page of a workspace: counts, the worktrees in no project and the last activity, of what is
+//! offered. Without a workspace it leads to the first one.
 
 use std::cmp::Reverse;
 use std::time::SystemTime;
+use thread_view::thread_icon;
 
-use app_state::{AppState, Panel};
-use domain::{Project, Workspace};
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, StyledExt,
     alert::Alert,
@@ -23,19 +21,22 @@ use gpui_kit::{
     ParentElement, Render, StatefulInteractiveElement, Styled, Window, assets, div,
 };
 use loadable::Loadable;
+use project::Project;
 use project_view::worktree_row;
 use thread::ThreadStatus;
-use ui::{ago, failed, loading, message, section, thread_icon};
+use ui::{ago, failed, loading, message, section};
+use window::{Panel, WindowState};
 use workflow::State;
+use workspace::Workspace;
 
 /// How many of the last events are shown.
 const RECENT: usize = 8;
 
 pub struct Overview {
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
 }
 
-type Open = Box<dyn Fn(&mut AppState, &mut Context<AppState>)>;
+type Open = Box<dyn Fn(&mut WindowState, &mut Context<WindowState>)>;
 
 /// A row of the activity, a click opens the thread or the run.
 struct Activity {
@@ -47,7 +48,7 @@ struct Activity {
 }
 
 impl Overview {
-    pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Entity<WindowState>, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         Self { state }
     }
@@ -148,7 +149,7 @@ impl Overview {
                             .label("Look again")
                             .tooltip("Look whether the folder is there now")
                             .on_click(move |_, _, cx| {
-                                retrying.update(cx, AppState::retry_workspaces);
+                                retrying.update(cx, WindowState::retry_workspaces);
                             }),
                     )
                     .child(
@@ -207,7 +208,7 @@ impl Overview {
                         .label("Add workspace")
                         .tooltip("Choose a folder and add it as a workspace")
                         .on_click(move |_, _, cx| {
-                            state.update(cx, AppState::choose_workspace);
+                            state.update(cx, WindowState::choose_workspace);
                         }),
                 ),
             )
@@ -221,14 +222,14 @@ impl Overview {
         if let Some(error) = list.and_then(Loadable::error) {
             let state = self.state.clone();
             return failed("retry-activity", error, move |_, _, cx| {
-                state.update(cx, AppState::retry_threads);
+                state.update(cx, WindowState::retry_threads);
             });
         }
         let runs = state.runs(cx).filter(|_| has_runs);
         if let Some(error) = runs.and_then(Loadable::error) {
             let state = self.state.clone();
             return failed("retry-activity", error, move |_, _, cx| {
-                state.update(cx, AppState::retry_workflows);
+                state.update(cx, WindowState::retry_workflows);
             });
         }
         let is_loading = list.is_some_and(|it| it.ready().is_none())
@@ -354,7 +355,7 @@ impl Render for Overview {
                 Loadable::Failed(error) => {
                     let state = self.state.clone();
                     failed("retry-workspaces", error, move |_, _, cx| {
-                        state.update(cx, AppState::retry_workspaces);
+                        state.update(cx, WindowState::retry_workspaces);
                     })
                 }
                 Loadable::Loading => loading(cx),
@@ -375,7 +376,7 @@ impl Render for Overview {
                 .children(state.projects(cx).error().map(|error| {
                     let state = self.state.clone();
                     failed("retry-projects", error, move |_, _, cx| {
-                        state.update(cx, AppState::retry_projects);
+                        state.update(cx, WindowState::retry_projects);
                     })
                 }))
                 .child(self.cards(cx))

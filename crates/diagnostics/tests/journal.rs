@@ -24,9 +24,10 @@ fn problem_carries_everything_that_led_to_it() {
     tracing::info!(target: ACTION, workspace = "shop", "select workspace");
 
     let cause = std::io::Error::other("the disk is gone");
-    let span = tracing::info_span!(target: "aigent::backend", "backend", operation = "threads");
+    let span =
+        tracing::info_span!(target: "aigent::call", "call", operation = "threads");
     span.in_scope(|| {
-        tracing::error!(target: "aigent::backend", error = &cause as &dyn std::error::Error, "failed");
+        tracing::error!(target: "aigent::call", error = &cause as &dyn std::error::Error, "failed");
     });
     tracing::warn!(target: "some_library", count = 3, "careful");
     tracing::debug!(target: "some_library", "not interesting");

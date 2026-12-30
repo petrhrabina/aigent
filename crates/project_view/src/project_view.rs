@@ -1,9 +1,9 @@
 //! The page of a project: worktrees, threads, runs and what an agent gets.
 
 use std::path::PathBuf;
+use thread_view::thread_icon;
+use workflow_view::run_status;
 
-use app_state::AppState;
-use domain::{Project, ProjectId, Worktree};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, Sizable, StyledExt,
     button::{Button, ButtonVariants},
@@ -20,22 +20,22 @@ use gpui_kit::{
 };
 use loadable::Loadable;
 use page::Scope;
+use project::{Project, ProjectId};
 use thread::Place;
-use ui::{
-    Field, ago, confirm, failed, loading, message, open_form, row, run_status,
-    section, thread_icon,
-};
+use ui::{Field, ago, confirm, failed, loading, message, open_form, row, section};
+use window::WindowState;
 use worktree::New;
+use worktree::Worktree;
 
 /// How many documents of the context are listed, the rest is only counted.
 const SHOWN_PAGES: usize = 12;
 
 pub struct ProjectView {
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
 }
 
 /// The form of a new project, the sidebar opens it too.
-pub fn new_project(state: Entity<AppState>, window: &mut Window, cx: &mut App) {
+pub fn new_project(state: Entity<WindowState>, window: &mut Window, cx: &mut App) {
     let fields = vec![
         Field {
             label: "Name",
@@ -64,7 +64,7 @@ pub fn new_project(state: Entity<AppState>, window: &mut Window, cx: &mut App) {
 }
 
 impl ProjectView {
-    pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Entity<WindowState>, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         Self { state }
     }
@@ -188,7 +188,7 @@ impl ProjectView {
             Loadable::Failed(error) => failed(
                 "retry-worktrees",
                 error,
-                self.retry(AppState::retry_worktrees),
+                self.retry(WindowState::retry_worktrees),
             ),
             Loadable::Ready(_) => {
                 let worktrees = state.worktrees_of(&project.id, cx);
@@ -235,7 +235,7 @@ impl ProjectView {
             Loadable::Failed(error) => failed(
                 "retry-project-threads",
                 &error,
-                self.retry(AppState::retry_threads),
+                self.retry(WindowState::retry_threads),
             ),
             Loadable::Ready(_) => {
                 let threads = state.other_threads_of(&project.id, cx);
@@ -283,7 +283,7 @@ impl ProjectView {
             Some(Loadable::Failed(error)) => failed(
                 "retry-project-runs",
                 error,
-                self.retry(AppState::retry_workflows),
+                self.retry(WindowState::retry_workflows),
             ),
             Some(Loadable::Ready(_)) => {
                 let runs = state.runs_of(&project.id, cx);
@@ -392,7 +392,7 @@ impl ProjectView {
 
     fn retry(
         &self,
-        retry: impl Fn(&mut AppState, &mut Context<AppState>) + 'static,
+        retry: impl Fn(&mut WindowState, &mut Context<WindowState>) + 'static,
     ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let state = self.state.clone();
         move |_, _, cx| state.update(cx, &retry)
@@ -400,7 +400,7 @@ impl ProjectView {
 }
 
 fn edit_project(
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     project: Project,
     window: &mut Window,
     cx: &mut App,
@@ -450,7 +450,7 @@ fn edit_project(
 
 /// A branch that exists is checked out, another one is made.
 fn new_worktree(
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     project: ProjectId,
     window: &mut Window,
     cx: &mut App,
@@ -494,7 +494,7 @@ fn new_worktree(
 
 /// A return from the archive takes nothing away, so it asks only before archiving.
 fn archive_project(
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     project: Project,
     window: &mut Window,
     cx: &mut App,
@@ -523,7 +523,7 @@ fn archive_project(
 /// A worktree with its main thread, a click opens that. One in no project offers to be put in one.
 pub fn worktree_row(
     worktree: &Worktree,
-    state: &Entity<AppState>,
+    state: &Entity<WindowState>,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let data = state.read(cx);
@@ -597,7 +597,7 @@ pub fn worktree_row(
 
 fn move_to_project(
     worktree: &Worktree,
-    state: &Entity<AppState>,
+    state: &Entity<WindowState>,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let projects = state.read(cx).projects(cx).items().iter();
@@ -653,7 +653,7 @@ impl Render for ProjectView {
                 Loadable::Failed(error) => failed(
                     "retry-projects",
                     error,
-                    self.retry(AppState::retry_projects),
+                    self.retry(WindowState::retry_projects),
                 ),
                 Loadable::Loading => loading(cx),
                 Loadable::Ready(_) => message("The project does not exist.", cx),

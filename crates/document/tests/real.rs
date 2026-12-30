@@ -1,4 +1,4 @@
-//! A document in a window over the real backend: what the user writes, the thread of the proxy, the
+//! A document in a window over the real proxy: what the user writes, the thread of the proxy, the
 //! files on the disk, and language servers as processes.
 
 #![expect(
@@ -173,12 +173,12 @@ impl Test {
         .unwrap();
     }
 
-    /// What the backend has as the text now, once it has taken all that was sent.
+    /// What the proxy has as the text now, once it has taken all that was sent.
     fn copy(&self) -> DocumentText {
         self.copies.text(&self.cwd, FILE).unwrap()
     }
 
-    /// Gives the document what the backend has said since the last time, and returns how many times
+    /// Gives the document what the proxy has said since the last time, and returns how many times
     /// the copy was out of step.
     fn hear(&self, open: &Open, cx: &mut TestAppContext) -> usize {
         let mut out_of_step = 0;

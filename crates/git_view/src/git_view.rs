@@ -1,7 +1,6 @@
 //! The changes against the last commit: the message, the commit and the list of files. The check boxes
 //! are the index of git itself, so what was staged in a terminal is checked too.
 
-use app_state::AppState;
 use git::{Change, ChangeKind, Changes, Operation, Staged, Status};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -21,6 +20,7 @@ use gpui_kit::{
 };
 use loadable::{Loadable, causes};
 use ui::{failed, line_counts, loading, message};
+use window::WindowState;
 
 /// The height of a changed file in the list.
 const ROW: Pixels = px(28.);
@@ -30,7 +30,7 @@ const SAID: usize = 200;
 
 pub struct ChangesPanel {
     /// Which files are not saved, and what is opened by a click.
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     changes: Entity<Changes>,
     message: Entity<TextareaState>,
     /// Waits for the end of the commit, to erase the message after a success.
@@ -39,7 +39,7 @@ pub struct ChangesPanel {
 
 impl ChangesPanel {
     pub fn new(
-        state: Entity<AppState>,
+        state: Entity<WindowState>,
         changes: Entity<Changes>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -232,7 +232,11 @@ impl ChangesPanel {
                     .group_hover(group, Styled::visible)
                     .child(self.throw_away_button(ix, change, cx)),
             )
-            .children(change.lines.map(|lines| line_counts(lines, cx)))
+            .children(
+                change
+                    .lines
+                    .map(|lines| line_counts(lines.added, lines.removed, cx)),
+            )
             .child(
                 div()
                     .w_3()
@@ -257,9 +261,9 @@ impl ChangesPanel {
                       icon,
                       does: &'static str,
                       act: fn(
-            &mut AppState,
+            &mut WindowState,
             Vec<Change>,
-            &mut Context<AppState>,
+            &mut Context<WindowState>,
         )| {
             let (state, changes) = (self.state.clone(), self.changes.clone());
             Button::new(id)
@@ -309,7 +313,7 @@ impl ChangesPanel {
                     "throw-away-all",
                     IconName::Undo2,
                     "Bring all files back to the last commit",
-                    AppState::ask_to_throw_away,
+                    WindowState::ask_to_throw_away,
                 )
                 .disabled(is_committing),
             )

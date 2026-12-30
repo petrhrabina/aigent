@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use app_state::AppState;
 use gpui_kit::component::{
     Sizable,
     input::{Input, InputEvent, InputState},
@@ -17,6 +16,7 @@ use gpui_kit::{
 };
 use serde_json::{Value, json};
 use settings::{Kind, SETTINGS, Setting};
+use window::WindowState;
 
 /// Gives a setting another value, `None` is its default.
 pub(crate) type Set = Rc<dyn Fn(&'static str, Option<Value>, &mut App)>;
@@ -92,7 +92,7 @@ impl Fields {
     pub(crate) fn set_fonts<V: 'static>(
         &mut self,
         names: Vec<String>,
-        state: &Entity<AppState>,
+        state: &Entity<WindowState>,
         window: &mut Window,
         cx: &mut Context<V>,
     ) {
@@ -114,7 +114,7 @@ impl Fields {
     /// Gives the fields what the settings have now, but for the one that is being written in.
     pub fn follow<V: 'static>(
         &self,
-        state: &Entity<AppState>,
+        state: &Entity<WindowState>,
         window: &mut Window,
         cx: &mut Context<V>,
     ) {

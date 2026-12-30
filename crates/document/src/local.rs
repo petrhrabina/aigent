@@ -2,6 +2,7 @@
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use events::Sender;
 use floem_rope::{Rope, RopeDelta};
@@ -31,7 +32,7 @@ pub struct LocalCopies {
     roots: Roots,
     news: Sender<News>,
     /// Without it only the languages that are compiled in the kit have colours.
-    grammars: Option<Grammars>,
+    grammars: Option<Arc<Grammars>>,
 }
 
 impl LocalCopies {
@@ -53,7 +54,7 @@ impl LocalCopies {
 
     /// With the grammars that are not compiled in the kit, which come from the network.
     #[must_use]
-    pub fn with_grammars(self, grammars: Grammars) -> Self {
+    pub fn with_grammars(self, grammars: Arc<Grammars>) -> Self {
         Self {
             grammars: Some(grammars),
             ..self

@@ -4,7 +4,6 @@
 use loadable::Loadable;
 use std::collections::HashMap;
 
-use app_state::AppState;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, Sizable, StyledExt,
     button::{Button, ButtonVariants},
@@ -25,6 +24,7 @@ use gpui_kit::{
 use record::SchemaInfo;
 use serde_json::{Map, Value, json};
 use ui::{code, dollars, loading, message, section};
+use window::WindowState;
 use workflow::{BrickInfo, Step, Trial, Workflow, WorkflowId};
 use workflow::{Change, Draft, StepKey};
 
@@ -41,7 +41,7 @@ const SHOWN: usize = 20_000;
 const RUN: &str = "run";
 
 pub struct WorkflowEditor {
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     /// The fields of the drafts that were shown, by their numbers.
     open: HashMap<u32, Fields>,
 }
@@ -107,7 +107,7 @@ fn brick_of<'a>(bricks: &'a [BrickInfo], step: &Value) -> Option<&'a BrickInfo> 
 
 impl WorkflowEditor {
     pub fn new(
-        state: Entity<AppState>,
+        state: Entity<WindowState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -436,7 +436,7 @@ impl WorkflowEditor {
                             .disabled(!is_unsaved || draft.is_saving)
                             .tooltip("Save the workflow, when it can run")
                             .on_click(move |_, _, cx| {
-                                saving.update(cx, AppState::save_file);
+                                saving.update(cx, WindowState::save_file);
                             }),
                     ),
             )

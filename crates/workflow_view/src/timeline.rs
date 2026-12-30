@@ -1,5 +1,6 @@
 //! The bars on the time axis, common to the Observatory and the detail of an agent.
 
+use crate::tools::tool_color;
 use std::time::Duration;
 
 use gpui_kit::component::tooltip::Tooltip;
@@ -7,7 +8,7 @@ use gpui_kit::{
     AnyElement, App, Div, Hsla, InteractiveElement, IntoElement,
     StatefulInteractiveElement, Styled, div, px, relative,
 };
-use ui::{dollars, seconds, tool_color};
+use ui::{dollars, seconds};
 use workflow::Call;
 
 /// The part of the run the axis shows.

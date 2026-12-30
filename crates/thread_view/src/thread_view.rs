@@ -9,12 +9,12 @@ mod queue;
 mod request;
 mod rows;
 mod state;
+mod status;
 
 use crate::state::change;
 use loadable::Loadable;
 use std::collections::HashMap;
 
-use app_state::AppState;
 use gpui_kit::component::{
     Icon, Sizable,
     button::{Button, ButtonVariants},
@@ -33,6 +33,9 @@ use thread::{
     Event, Place, Thread, ThreadDetail, ThreadId, ThreadStatus, Threads, place,
 };
 use ui::{Field, failed, loading, message, open_form};
+use window::WindowState;
+
+pub use status::thread_icon;
 
 use messages::Transcript;
 use request::{AllowRequest, AllowRequestAlways, CONTEXT, DenyRequest, RequestView};
@@ -42,7 +45,7 @@ use request::{AllowRequest, AllowRequestAlways, CONTEXT, DenyRequest, RequestVie
     reason = "the panel, the field and Claude change them apart from each other"
 )]
 pub struct ThreadView {
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     input: Entity<TextareaState>,
     transcript: Entity<Transcript>,
     /// The thread that is shown. Everything below belongs to it and is dropped with another one.
@@ -55,7 +58,7 @@ pub struct ThreadView {
     is_working: bool,
     /// What Claude asks about.
     request: Option<Entity<RequestView>>,
-    /// The draft that the backend has kept is not in the field yet.
+    /// The draft that was kept with the thread is not in the field yet.
     wants_draft: bool,
     /// The messages being written to the other threads, those that were shown here.
     drafts: HashMap<ThreadId, SharedString>,
@@ -63,7 +66,7 @@ pub struct ThreadView {
 
 impl ThreadView {
     pub fn new(
-        state: Entity<AppState>,
+        state: Entity<WindowState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -220,7 +223,7 @@ impl ThreadView {
         self.transcript.update(cx, Transcript::clear);
     }
 
-    /// The backend keeps what is in the field, so that it is there after a restart.
+    /// What is in the field is kept, so that it is there after a restart.
     fn keep_draft(&mut self, cx: &mut Context<Self>) {
         let Some(thread) = self.thread.clone() else {
             return;
@@ -494,7 +497,7 @@ impl Render for ThreadView {
             Loadable::Failed(error) => {
                 let state = self.state.clone();
                 return failed("retry-thread", error, move |_, _, cx| {
-                    state.update(cx, AppState::retry_threads);
+                    state.update(cx, WindowState::retry_threads);
                 });
             }
             Loadable::Ready(detail) => detail,

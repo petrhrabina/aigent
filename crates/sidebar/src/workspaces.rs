@@ -1,18 +1,18 @@
 //! The menu of workspaces: the switch between them, and below it what can be done with the list.
 
-use app_state::AppState;
-use domain::Workspace;
 use gpui_kit::component::{
     IconName,
     menu::{PopupMenu, PopupMenuItem},
 };
 use gpui_kit::{App, Context, Entity, SharedString, Window, assets};
 use ui::{Field, open_form};
+use window::WindowState;
+use workspace::Workspace;
 
 /// The items of the switcher. The menu is made when it opens, so it has the list of that time.
 pub(crate) fn switcher_menu(
     menu: PopupMenu,
-    state: &Entity<AppState>,
+    state: &Entity<WindowState>,
     cx: &App,
 ) -> PopupMenu {
     let data = state.read(cx);
@@ -34,7 +34,7 @@ pub(crate) fn switcher_menu(
         menu.separator()
     };
     let menu = menu.item(
-        item("Add workspace…", state, AppState::choose_workspace)
+        item("Add workspace…", state, WindowState::choose_workspace)
             .icon(IconName::Plus),
     );
 
@@ -88,8 +88,8 @@ fn label(workspace: &Workspace) -> String {
 
 fn item(
     label: impl Into<SharedString>,
-    state: &Entity<AppState>,
-    act: impl Fn(&mut AppState, &mut Context<AppState>) + 'static,
+    state: &Entity<WindowState>,
+    act: impl Fn(&mut WindowState, &mut Context<WindowState>) + 'static,
 ) -> PopupMenuItem {
     let state = state.clone();
     PopupMenuItem::new(label)
@@ -97,7 +97,11 @@ fn item(
 }
 
 /// The form with the name of the selected workspace, the palette opens it too.
-pub fn rename_workspace(state: Entity<AppState>, window: &mut Window, cx: &mut App) {
+pub fn rename_workspace(
+    state: Entity<WindowState>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let Some(workspace) = state.read(cx).workspace.clone() else {
         return;
     };

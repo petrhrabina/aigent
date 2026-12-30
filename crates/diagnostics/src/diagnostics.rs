@@ -28,16 +28,14 @@ pub use journal::Problem;
 pub const ACTION: &str = "aigent::action";
 /// What the application showed to the user.
 pub const SHOWN: &str = "aigent::shown";
-/// The calls of the backend.
-pub const BACKEND: &str = "aigent::backend";
+/// The calls of the parts of the application, see [`Call`].
+pub const CALL: &str = "aigent::call";
 
 /// Our crates are written from DEBUG on, libraries from WARN on. `aigent` is the binary and the
 /// targets above.
 const OWN_CRATES: &[&str] = &[
     "aigent",
     "app",
-    "app_state",
-    "backend",
     "buffer",
     "claude_agent",
     "db",
@@ -45,10 +43,10 @@ const OWN_CRATES: &[&str] = &[
     "diff_view",
     "document",
     "document_view",
-    "domain",
     "encoding",
     "events",
     "explorer",
+    "fake_world",
     "fs",
     "fuzzy",
     "git",
@@ -63,7 +61,6 @@ const OWN_CRATES: &[&str] = &[
     "math",
     "mermaid",
     "meta",
-    "mock_backend",
     "overview",
     "page",
     "page_view",
@@ -90,6 +87,7 @@ const OWN_CRATES: &[&str] = &[
     "thread_view",
     "transcript",
     "ui",
+    "window",
     "workbench",
     "workflow",
     "workflow_view",
@@ -199,7 +197,7 @@ pub fn capture(name: &str) -> Capture {
     capture
 }
 
-/// Captures what all threads of the process write, those of a real backend too. It can be called
+/// Captures what all threads of the process write, those of a proxy too. It can be called
 /// once in a process, and nextest gives each test a process of its own.
 ///
 /// # Panics

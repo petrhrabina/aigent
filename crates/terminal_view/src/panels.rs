@@ -9,8 +9,6 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use app_state::AppState;
-use domain::WorkspaceId;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::dock::{
@@ -25,6 +23,8 @@ use gpui_kit::{
 };
 use terminal::{Id, Layout, Place, Terminals};
 use ui::message;
+use window::WindowState;
+use workspace::WorkspaceId;
 
 use crate::{NewTerminal, TerminalView};
 
@@ -72,7 +72,7 @@ fn panel_id(view: &Entity<TerminalView>) -> PanelId {
 }
 
 pub struct TerminalPanels {
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     /// `None` when the window has no shells.
     terminals: Option<Entity<Terminals>>,
     docks: HashMap<WorkspaceId, Dock>,
@@ -80,7 +80,7 @@ pub struct TerminalPanels {
 
 impl TerminalPanels {
     pub fn new(
-        state: Entity<AppState>,
+        state: Entity<WindowState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -359,7 +359,7 @@ impl TerminalPanels {
 
 /// Makes the layout of the kit from a saved one.
 struct Restoring {
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     terminals: Entity<Terminals>,
     workspace: WorkspaceId,
     /// Its main folder.

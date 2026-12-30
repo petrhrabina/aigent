@@ -1,0 +1,63 @@
+[package]
+name         = "window"
+description  = "The state of the window over the parts of the application, and the actions of the user"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "window"
+path = "src/window.rs"
+
+[dependencies]
+futures    = { workspace = true }
+gpui-kit   = { workspace = true }
+serde      = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tracing    = { workspace = true }
+
+db          = { workspace = true }
+diagnostics = { workspace = true }
+document    = { workspace = true }
+explorer    = { workspace = true }
+git         = { workspace = true }
+grammars    = { workspace = true }
+language    = { workspace = true }
+loadable    = { workspace = true }
+lsp         = { workspace = true }
+page        = { workspace = true }
+paths       = { workspace = true }
+process     = { workspace = true }
+project     = { workspace = true }
+record      = { workspace = true }
+root        = { workspace = true }
+search      = { workspace = true }
+settings    = { workspace = true }
+taskfile    = { workspace = true }
+terminal    = { workspace = true }
+thiserror   = { workspace = true }
+thread      = { workspace = true }
+transcript  = { workspace = true }
+workflow    = { workspace = true }
+workspace   = { workspace = true }
+worktree    = { workspace = true }
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+
+db         = { workspace = true }
+fake_world = { workspace = true }
+fs         = { workspace = true }
+jiff       = { workspace = true }
+paths      = { workspace = true, features = ["test-support"] }
+process    = { workspace = true, features = ["test-support"] }
+project    = { workspace = true }
+tempfile   = { workspace = true }
+workspace  = { workspace = true }
+worktree   = { workspace = true }
+
+[lints]
+workspace = true

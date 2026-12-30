@@ -1,5 +1,5 @@
 //! Workflows in the window: one is put together from bricks, started and watched. What holds for both
-//! backends runs over both. Over the real one the server is in the test and Claude is played by
+//! worlds runs over both. Over the real one the server is in the test and Claude is played by
 //! `StandInClaude`, so nothing is paid for.
 
 use std::cell::RefCell;
@@ -7,12 +7,12 @@ use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::thread;
 
-use app_state::Notice;
-use backend::LocalBackend;
 use diagnostics::capture_all_threads;
 use gpui_kit::{ElementId, SharedString, size};
 use record::Owner;
 use serde_json::{Value, json};
+use window::LocalParts;
+use window::Notice;
 use workflow::{Engine as _, RunId, State, StepKey, Workflows};
 use workspace::Store as _;
 
@@ -62,7 +62,7 @@ fn id(text: &str) -> ElementId {
     SharedString::from(text.to_string()).into()
 }
 
-impl<B: Backend + 'static> Test<B> {
+impl<B: 'static> Test<B> {
     /// So high that all fields of a step can be clicked.
     fn enlarge(&self, cx: &mut TestAppContext) {
         VisualTestContext::from_window(self.window, cx)
@@ -224,7 +224,7 @@ impl<B: Backend + 'static> Test<B> {
     }
 }
 
-fn add_project<B: Backend + 'static>(
+fn add_project<B: 'static>(
     test: &Test<B>,
     projects: &dyn project::Store,
     cx: &mut TestAppContext,
@@ -238,7 +238,7 @@ fn open_local(
     name: &str,
     world: &claude::World,
     cx: &mut TestAppContext,
-) -> Test<LocalBackend> {
+) -> Test<LocalParts> {
     let folders = folders();
     let content = || json!({ "type": "string" });
     let texts = || json!({ "type": "array", "items": content() });
@@ -268,16 +268,16 @@ fn open_local(
                 query=\"select title as [Title] from findings where workspace = :workspace\" \
                 />\n</Section>\n";
     fs::write(folders.pages.join("findings.mdx"), page).unwrap();
-    let backend = LocalBackend::new(open_store())
+    let parts = LocalParts::new(open_store())
         .with_pages(folders)
         .unwrap()
         .with_claude(world.settings())
         .unwrap()
         .with_workflows()
         .unwrap();
-    backend.workspaces().add(&world.cwd).unwrap();
-    let test = open_again(capture_all_threads(name), backend, cx);
-    add_project(&test, test.backend.projects(), cx);
+    parts.workspaces().add(&world.cwd).unwrap();
+    let test = open_again(capture_all_threads(name), parts, cx);
+    add_project(&test, test.world.projects(), cx);
     test
 }
 
@@ -285,11 +285,11 @@ fn open_local(
 fn a_workflow_is_put_together_and_run_in_the_mock(cx: &mut TestAppContext) {
     // Nothing else goes on in this workspace, so the window comes to rest.
     let test = open("workflow-made", 4, cx);
-    add_project(&test, test.backend.as_ref(), cx);
+    add_project(&test, test.world.as_ref(), cx);
     test.put_together("https://a.example/issues/{{number}}", cx);
     let run = test.start_draft(cx);
     assert_eq!(test.count("stop-run", cx), 1);
-    test.backend.skip(Duration::from_secs(60));
+    test.world.skip(Duration::from_secs(60));
     test.checked(cx);
     let state = test.look_at_workflows(cx, |it| it.open_run().unwrap().clone());
     assert_eq!((&state.id, state.state), (&run, State::Done));
@@ -381,7 +381,7 @@ fn what_the_form_does_not_know_survives_a_save(cx: &mut TestAppContext) {
         workspace,
         project: None,
     };
-    let id = test.backend.save(&owner, None, &definition).unwrap();
+    let id = test.world.save(&owner, None, &definition).unwrap();
     test.act(cx, |state, cx| state.edit_workflow(id.clone(), cx));
     test.click(("step", 0usize), cx);
     test.fill("settings/seconds", "20", cx);
@@ -389,7 +389,7 @@ fn what_the_form_does_not_know_survives_a_save(cx: &mut TestAppContext) {
     test.click("save-workflow", cx);
     definition["description"] = json!("New");
     definition["steps"][0]["settings"]["seconds"] = json!(20);
-    let saved = test.backend.definition(&id).unwrap();
+    let saved = test.world.definition(&id).unwrap();
     assert_eq!(saved, definition);
 
     // Text that is no JSON is not saved in place of what was there.
@@ -398,7 +398,7 @@ fn what_the_form_does_not_know_survives_a_save(cx: &mut TestAppContext) {
     assert!(test.is_unsaved(cx));
     test.click("save-workflow", cx);
     assert!(test.is_unsaved(cx));
-    assert_eq!(test.backend.definition(&id).unwrap(), definition);
+    assert_eq!(test.world.definition(&id).unwrap(), definition);
     test.capture.expect_errors(&[]);
 }
 
@@ -408,11 +408,11 @@ fn an_unsaved_workflow_is_asked_about(cx: &mut TestAppContext) {
     test.enlarge(cx);
     let tabs = |cx: &TestAppContext| test.read(cx, |state| state.tabs.len());
     // One that nobody has written into is closed at once.
-    test.act(cx, app_state::AppState::new_workflow);
+    test.act(cx, window::WindowState::new_workflow);
     test.run(CloseTab, cx);
     assert_eq!(tabs(cx), 0);
 
-    test.act(cx, app_state::AppState::new_workflow);
+    test.act(cx, window::WindowState::new_workflow);
     test.fill("workflow-name", "Notes", cx);
     assert_eq!(test.count(("unsaved", 0usize), cx), 1);
     test.run(CloseTab, cx);
@@ -450,7 +450,7 @@ fn an_unsaved_workflow_is_asked_about(cx: &mut TestAppContext) {
     });
     test.click("discard-files", cx);
     assert_eq!(tabs(cx), 0);
-    let kept = test.backend.definition(&workflow).unwrap();
+    let kept = test.world.definition(&workflow).unwrap();
     assert_eq!(kept["name"], "Notes");
     test.capture.expect_errors(&[]);
 }
@@ -513,8 +513,8 @@ fn steps_are_moved_copied_and_removed(cx: &mut TestAppContext) {
 fn a_run_that_goes_on_is_asked_about_before_the_end(cx: &mut TestAppContext) {
     let test = open("workflow-quit", 0, cx);
     test.enlarge(cx);
-    for (_, thread) in Conversations::busy(test.backend.as_ref()) {
-        Conversations::stop(test.backend.as_ref(), &thread.id).unwrap();
+    for (_, thread) in Conversations::busy(test.world.as_ref()) {
+        Conversations::stop(test.world.as_ref(), &thread.id).unwrap();
     }
     let statics = WorkflowId::new("statics");
     test.act(cx, |state, cx| state.open_workflow(statics, cx));
@@ -543,7 +543,7 @@ fn a_run_that_goes_on_is_asked_about_before_the_end(cx: &mut TestAppContext) {
         })
         .detach();
     });
-    test.backend.skip(Duration::from_secs(600));
+    test.world.skip(Duration::from_secs(600));
     test.checked(cx);
     assert!(told.borrow().contains(&"Statics is done".to_string()));
     test.act(cx, |state, cx| assert!(state.close_window(cx)));

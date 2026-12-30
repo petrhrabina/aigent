@@ -10,13 +10,13 @@ use serde_json::{Value, json};
 /// A second `tracing` among the dependencies would have a subscriber of its own, and the logs of
 /// all that use it would be lost.
 #[test]
-fn logs_of_the_backend_of_libraries_and_of_the_window_meet_in_one_file() {
+fn logs_of_a_part_of_libraries_and_of_the_window_meet_in_one_file() {
     let home = tempfile::tempdir().unwrap();
     Directory::set_home(home.path()).unwrap();
     let logs = Directory::logs_directory().unwrap();
     let diagnostics = diagnostics::init(&logs, json!({})).unwrap();
 
-    // A crate of the backend: it tells what it loads and that the file is no library.
+    // A part of the application: it tells what it loads and that the file is no library.
     let library = format!("libtree-sitter-vue{}", std::env::consts::DLL_SUFFIX);
     let folder = Directory::grammars_directory().unwrap();
     let release = Release::current("test", Environment::inherited());

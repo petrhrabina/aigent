@@ -1,10 +1,10 @@
 //! The detail of an agent in the side panel: a summary, the time axis of tools, their inputs and
 //! outputs.
 
+use crate::tools::{agent_color, tokens, tool_dot, tool_item};
 use std::collections::HashMap;
 use std::time::Duration;
 
-use app_state::AppState;
 use gpui_kit::component::{
     ActiveTheme, Icon, Sizable, StyledExt, accordion::Accordion,
     description_list::DescriptionList, h_flex, tag::Tag, v_flex,
@@ -14,16 +14,15 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, Hsla, IntoElement, ParentElement, Render,
     SharedString, Styled, Window, assets, div, px,
 };
-use ui::{
-    agent_color, code, dollars, message, seconds, tokens, tool_dot, tool_item,
-};
+use ui::{code, dollars, message, seconds};
+use window::WindowState;
 use workflow::{Agent, Call, Run, RunId, Step, Tokens, Tool};
 
 use crate::timeline::{Range, call_bar};
 
 pub struct AgentDetail {
     /// The run is read from the state, so the detail grows by itself while it runs.
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     run: RunId,
     step_ix: usize,
     agent_ix: usize,
@@ -41,7 +40,7 @@ struct Shown<'a> {
 
 impl AgentDetail {
     pub fn new(
-        state: Entity<AppState>,
+        state: Entity<WindowState>,
         run: RunId,
         step_ix: usize,
         agent_ix: usize,
@@ -58,7 +57,7 @@ impl AgentDetail {
     }
 
     /// The whole run while it is open.
-    fn run<'a>(&self, state: &AppState, cx: &'a App) -> Option<&'a Run> {
+    fn run<'a>(&self, state: &WindowState, cx: &'a App) -> Option<&'a Run> {
         let shown = state.shown_run(cx).filter(|run| run.id == self.run);
         shown.or_else(|| state.find_run(&self.run, cx))
     }

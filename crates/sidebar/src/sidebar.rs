@@ -1,6 +1,6 @@
 //! The left panel: the switch of workspaces, the menu, a nested project, the trees and the footer.
 //!
-//! `AppState` has what is selected and the data, the panel keeps only the state of the trees and
+//! `WindowState` has what is selected and the data, the panel keeps only the state of the trees and
 //! the switch of the archive. Threads are not here: they have tabs in the status bar, and the
 //! palette finds the archived ones.
 
@@ -15,8 +15,6 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use app_state::{AppState, Panel, View};
-use domain::{ProjectId, WorkspaceId};
 use explorer::Explorer;
 use git_view::ChangesPanel;
 use gpui_kit::component::{
@@ -40,8 +38,11 @@ use gpui_kit::{
 use loadable::Loadable;
 use lsp_view::PlacesPanel;
 use page::{Page, Scope};
+use project::ProjectId;
 use search_view::SearchPanel;
 use thread::Profile;
+use window::{Panel, View, WindowState};
+use workspace::WorkspaceId;
 
 use items::{action, active, placeholder, project_item, run_item, worktree_item};
 use section::{AddButton, ArchiveToggle, Section};
@@ -58,7 +59,7 @@ enum List {
 }
 
 pub struct SidebarPanel {
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     file_explorer: Entity<TreePanel>,
     pages: Entity<TreePanel>,
     project_pages: Entity<TreePanel>,
@@ -80,7 +81,7 @@ pub struct SidebarPanel {
 }
 
 /// Who reads the pages, `None` when the window cannot show any.
-fn pages_of(state: &AppState, cx: &App) -> Option<Arc<dyn page::Source>> {
+fn pages_of(state: &WindowState, cx: &App) -> Option<Arc<dyn page::Source>> {
     state.pages().map(|it| it.read(cx).source())
 }
 
@@ -100,7 +101,7 @@ impl SidebarPanel {
     }
 
     pub fn new(
-        state: Entity<AppState>,
+        state: Entity<WindowState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -517,7 +518,7 @@ impl SidebarPanel {
         SidebarMenu::new()
             .children(placeholder(
                 &projects,
-                ("retry-projects", AppState::retry_projects),
+                ("retry-projects", WindowState::retry_projects),
                 empty,
                 &self.state,
                 cx,
@@ -538,7 +539,7 @@ impl SidebarPanel {
         let menu = SidebarMenu::new().child(action(
             new,
             &self.state,
-            AppState::new_workflow,
+            WindowState::new_workflow,
         ));
         let Some(workflows) = state.workflows().map(|it| it.read(cx)) else {
             return menu;
@@ -572,7 +573,7 @@ impl SidebarPanel {
         let back = SidebarMenuItem::new(title)
             .id("back")
             .icon(IconName::ChevronLeft);
-        let back = action(back, &self.state, AppState::close_panel);
+        let back = action(back, &self.state, WindowState::close_panel);
 
         let is_page = matches!(
             state.view,
@@ -611,7 +612,7 @@ impl SidebarPanel {
         let worktrees = state.worktrees_of(project, cx);
         let menu = SidebarMenu::new().children(placeholder(
             state.worktrees(cx),
-            ("retry-worktrees", AppState::retry_worktrees),
+            ("retry-worktrees", WindowState::retry_worktrees),
             "No worktrees",
             &self.state,
             cx,
@@ -678,7 +679,7 @@ impl SidebarPanel {
                         .label(title)
                         .tooltip("Back")
                         .on_click(move |_, _, cx| {
-                            state.update(cx, AppState::close_panel);
+                            state.update(cx, WindowState::close_panel);
                         }),
                 ),
             )

@@ -15,12 +15,12 @@ path = "src/document_view.rs"
 [dependencies]
 gpui-kit = { workspace = true }
 
-app_state = { workspace = true }
-document  = { workspace = true }
-language  = { workspace = true }
-loadable  = { workspace = true }
-settings  = { workspace = true }
-ui        = { workspace = true }
+document = { workspace = true }
+language = { workspace = true }
+loadable = { workspace = true }
+settings = { workspace = true }
+ui       = { workspace = true }
+window   = { workspace = true }
 
 [lints]
 workspace = true

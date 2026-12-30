@@ -5,7 +5,7 @@ use std::error::Error;
 use std::fmt::Display;
 use std::time::{Duration, Instant};
 
-use crate::{ACTION, BACKEND};
+use crate::{ACTION, CALL};
 
 /// A slower call is written down as a warning.
 pub const SLOW: Duration = Duration::from_millis(500);
@@ -68,7 +68,7 @@ impl<'a> Call<'a> {
             limit,
         } = self;
         let span = tracing::info_span!(
-            target: BACKEND, "backend", backend = part, operation, params
+            target: CALL, "call", part, operation, params
         );
         span.in_scope(|| {
             let started = Instant::now();
@@ -79,21 +79,21 @@ impl<'a> Call<'a> {
             match &result {
                 Ok(_) if is_quiet => {}
                 Ok(_) => {
-                    tracing::debug!(target: BACKEND, elapsed_ms, "{operation} is done");
+                    tracing::debug!(target: CALL, elapsed_ms, "{operation} is done");
                 }
                 Err(error) => {
                     let cause = error as &(dyn Error + 'static);
                     if error.is_refusal() {
-                        tracing::warn!(target: BACKEND, error = cause, "{operation} was refused");
+                        tracing::warn!(target: CALL, error = cause, "{operation} was refused");
                     } else {
-                        tracing::error!(target: BACKEND, error = cause, "{operation} failed");
+                        tracing::error!(target: CALL, error = cause, "{operation} failed");
                     }
                 }
             }
             if elapsed > limit {
                 // The time is in the field of the span, here it would make another problem of each
                 // repetition.
-                tracing::warn!(target: BACKEND, "{operation} is slow");
+                tracing::warn!(target: CALL, "{operation} is slow");
             }
             result
         })

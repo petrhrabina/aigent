@@ -140,7 +140,7 @@ fn list(value: &Value) -> Result<&Vec<Value>> {
 }
 
 /// The `.rs` files below `dir`, in order. Without the folder `data` of the crate: what is there is
-/// read by the code, such as the files of the made-up workspaces of `mock_backend`.
+/// read by the code, such as the files of the made-up workspaces of `fake_world`.
 fn rust_files(root: &Path, dir: &Path, into: &mut Vec<PathBuf>) -> Result<()> {
     let mut paths = Vec::new();
     for entry in root.join(dir).read_dir()? {

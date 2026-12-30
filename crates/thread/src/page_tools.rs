@@ -86,8 +86,8 @@ pub(crate) fn tools(
     ]
 }
 
-/// What a tool does: `answer` with the pages of whoever asks. The session must not keep the pages after
-/// the backend.
+/// What a tool does: `answer` with the pages of whoever asks. The session must not keep the pages when
+/// nobody else has them.
 fn answering<Input: 'static, Whose>(
     pages: &Arc<LocalPages>,
     reader: &Whose,

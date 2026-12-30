@@ -20,13 +20,8 @@ use lsp::SymbolsOf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use app_state::{
-    AppState, CloseWindow, Notice, NoticeLevel, Panel, PanelSizes, Question,
-    StartAsked, ThrowAway, update,
-};
 use diff_view::DiffView;
 use document_view::DocumentView;
-use domain::WorkspaceId;
 use gpui_kit::component::{
     ActiveTheme, Placement, Theme, WindowExt,
     command::CommandState,
@@ -53,7 +48,12 @@ use terminal_view::{
 };
 use thread::ThreadId;
 use thread_view::ThreadView;
+use window::{
+    CloseWindow, Notice, NoticeLevel, Panel, PanelSizes, Question, StartAsked,
+    ThrowAway, WindowState, update,
+};
 use workflow_view::{WorkflowEditor, WorkflowView};
+use workspace::WorkspaceId;
 
 use actions::{
     AddWorkspace, CloseTab, GoBack, GoForward, MoveWorkspaceDown, MoveWorkspaceUp,
@@ -93,10 +93,10 @@ pub fn init(cx: &mut App) {
     Theme::update(cx, |theme| theme.cursor_blink = blink);
 }
 
-/// The whole window. The sidebar and the pages do not know about each other, only `AppState` joins
+/// The whole window. The sidebar and the pages do not know about each other, only `WindowState` joins
 /// them.
 pub struct Workbench {
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     focus: FocusHandle,
     sidebar: Entity<SidebarPanel>,
     overview: Entity<Overview>,
@@ -131,7 +131,7 @@ pub struct Workbench {
 
 impl Workbench {
     pub fn new(
-        state: Entity<AppState>,
+        state: Entity<WindowState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -152,7 +152,7 @@ impl Workbench {
         .detach();
         window.on_window_should_close(cx, {
             let state = state.clone();
-            move |_, cx| state.update(cx, AppState::close_window)
+            move |_, cx| state.update(cx, WindowState::close_window)
         });
         cx.subscribe_in(&state, window, |_, _, _: &CloseWindow, window, _| {
             window.remove_window();
@@ -307,7 +307,7 @@ impl Workbench {
             std::mem::replace(&mut self.has_threads, mode == Mode::Threads);
         if self.has_threads && !had_threads {
             self.state
-                .update(cx, app_state::AppState::load_threads_elsewhere);
+                .update(cx, window::WindowState::load_threads_elsewhere);
         }
     }
 
@@ -461,7 +461,7 @@ impl Workbench {
         let root = self.on::<ToggleBottom>(
             root,
             |this, window, cx| {
-                this.state.update(cx, app_state::AppState::toggle_bottom);
+                this.state.update(cx, window::WindowState::toggle_bottom);
                 if this.state.read(cx).is_bottom_open {
                     let terminals = this.terminals.clone();
                     terminals.update(cx, |it, cx| it.focus(window, cx));
@@ -487,7 +487,7 @@ impl Workbench {
         let root = self.on::<RemoveWorkspace>(
             root,
             |this, _, cx| {
-                this.with_workspace(AppState::remove_workspace, cx);
+                this.with_workspace(WindowState::remove_workspace, cx);
             },
             cx,
         );
@@ -601,7 +601,7 @@ impl Workbench {
     /// Does something with the selected workspace.
     fn with_workspace(
         &self,
-        act: impl FnOnce(&mut AppState, WorkspaceId, &mut Context<AppState>),
+        act: impl FnOnce(&mut WindowState, WorkspaceId, &mut Context<WindowState>),
         cx: &mut Context<Self>,
     ) {
         self.state.update(cx, |state, cx| {
@@ -632,7 +632,7 @@ impl Workbench {
 }
 
 /// Whether the panel with the terminals is drawn.
-fn is_bottom_seen(state: &AppState) -> bool {
+fn is_bottom_seen(state: &WindowState) -> bool {
     state.is_bottom_open && state.offers_terminals()
 }
 

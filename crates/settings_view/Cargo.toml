@@ -17,9 +17,9 @@ gpui-kit   = { workspace = true }
 serde_json = { workspace = true }
 tracing    = { workspace = true }
 
-app_state = { workspace = true }
-settings  = { workspace = true }
-ui        = { workspace = true }
+settings = { workspace = true }
+ui       = { workspace = true }
+window   = { workspace = true }
 
 [lints]
 workspace = true

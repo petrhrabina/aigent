@@ -1,6 +1,5 @@
 //! The commands over the changes in git, and the question before some are thrown away.
 
-use app_state::{AppState, EditorTab, TabKind, ThrowAway};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     WindowExt,
@@ -11,6 +10,7 @@ use gpui_kit::{
     Action, App, ClickEvent, Context, Div, Entity, ParentElement, Window, actions,
     div,
 };
+use window::{EditorTab, TabKind, ThrowAway, WindowState};
 
 use crate::Workbench;
 
@@ -54,7 +54,7 @@ pub(crate) fn commands() -> [Command; 4] {
 /// Whether the action has something to do now, `None` when it is not one of these.
 pub(crate) fn is_offered(
     action: &dyn Action,
-    state: &AppState,
+    state: &WindowState,
     cx: &App,
 ) -> Option<bool> {
     let is = |other: &dyn Action| action.partial_eq(other);
@@ -89,14 +89,14 @@ impl Workbench {
             root,
             |this, _, cx| {
                 this.state
-                    .update(cx, app_state::AppState::open_diff_of_file);
+                    .update(cx, window::WindowState::open_diff_of_file);
             },
             cx,
         );
         self.on::<ShowAllChanges>(
             root,
             |this, _, cx| {
-                this.state.update(cx, app_state::AppState::open_all_diffs);
+                this.state.update(cx, window::WindowState::open_all_diffs);
             },
             cx,
         )
@@ -154,7 +154,7 @@ const NAMED: usize = 12;
 
 fn open(
     question: &ThrowAway,
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     window: &mut Window,
     cx: &mut App,
 ) -> DialogId {

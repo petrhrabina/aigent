@@ -1,8 +1,8 @@
-//! The window over the real backend: a folder on the disk, threads of the proxy and the watch of
+//! The window over the real world: a folder on the disk, threads of the proxy and the watch of
 //! files by the system.
 //!
 //! An answer needs no waiting: the call blocks the thread of the test until the proxy has given it,
-//! so it is there after `draw`. Only what the backend says by itself has to be waited for, by
+//! so it is there after `draw`. Only what the world says by itself has to be waited for, by
 //! [`Test::wait_for`].
 
 #[path = "real/languages.rs"]
@@ -13,17 +13,12 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use ::settings::{File, LocalFiles as SettingsFiles, Places};
-use backend::LocalBackend;
 use db::Database;
 use diagnostics::capture_all_threads;
 use document::Trouble;
-use explorer::LocalFiles;
-use git::LocalRepositories;
 use gpui_kit::test::TestAppContextExt as _;
-use process::Environment;
-use search::{LocalSearcher, State};
-use taskfile::LocalTasks;
-use terminal::{LocalShells, Programs};
+use search::State;
+use window::LocalParts;
 use workspace::Store as _;
 
 use super::*;
@@ -98,99 +93,32 @@ fn open_real(
     name: &str,
     folders: &[&Path],
     cx: &mut TestAppContext,
-) -> Test<LocalBackend> {
-    let backend = LocalBackend::new(open_store());
+) -> Test<LocalParts> {
+    let world = LocalParts::new(open_store());
     for cwd in folders {
-        backend.workspaces().add(cwd).unwrap();
+        world.workspaces().add(cwd).unwrap();
     }
-    open_again(capture_all_threads(name), backend, cx)
+    open_again(capture_all_threads(name), world, cx)
 }
 
 /// The window over what is in the home folder already, as after another start.
 pub fn open_again(
     capture: Capture,
-    backend: LocalBackend,
+    world: LocalParts,
     cx: &mut TestAppContext,
-) -> Test<LocalBackend> {
+) -> Test<LocalParts> {
     // The events come from other threads and in real time, which GPUI refuses otherwise.
     cx.executor().allow_parking();
-    let backend = Arc::new(backend);
-    let parts = parts_of(&backend, None, None);
-    open_over(capture, backend, parts, cx)
-}
-
-/// The parts of the window as the application puts them together.
-fn parts_of(
-    backend: &Arc<LocalBackend>,
-    shells: Option<Arc<dyn terminal::Shells>>,
-    tasks: Option<Arc<dyn taskfile::Tasks>>,
-) -> Parts {
-    let git = LocalRepositories::new(backend.roots().clone());
-    let searcher = LocalSearcher::new(backend.roots().clone());
-    let files = LocalFiles::new(backend.roots().clone());
-    let servers = lsp::LocalHost::new(backend.roots().clone());
-    let documents = document::LocalCopies::new(backend.roots().clone());
-    Parts {
-        workspaces: Arc::new(backend.workspaces().clone()),
-        projects: Arc::new(backend.projects().clone()),
-        worktrees: Arc::new(backend.worktrees().clone()),
-        backend: backend.clone(),
-        shells,
-        repositories: Some(Arc::new(git)),
-        searcher: Some(Arc::new(searcher)),
-        files: Some(Arc::new(files)),
-        pages: backend.pages().map(|it| it as Arc<dyn page::Source>),
-        workflows: backend
-            .workflows()
-            .map(|it| it as Arc<dyn workflow::Engine>),
-        threads: backend
-            .conversations()
-            .map(|it| it as Arc<dyn Conversations>),
-        servers: Some(Arc::new(servers)),
-        documents: Some(Arc::new(documents)),
-        settings: None,
-        tasks,
-    }
-}
-
-/// As [`open_again`], with shells and the tasks of a Taskfile. The backend is in the same environment.
-pub fn open_with_shells(
-    capture: Capture,
-    backend: LocalBackend,
-    (programs, environment): (Programs, Environment),
-    cx: &mut TestAppContext,
-) -> Test<LocalBackend> {
-    cx.executor().allow_parking();
-    let tasks = LocalTasks::new(&programs.task, environment);
-    let shells = LocalShells::new(backend.roots().clone(), programs);
-    let backend = Arc::new(backend);
-    let parts = parts_of(&backend, Some(Arc::new(shells)), Some(Arc::new(tasks)));
-    open_over(capture, backend, parts, cx)
-}
-
-/// As [`open_again`], with the grammars that are downloaded.
-pub fn open_with_grammars(
-    capture: Capture,
-    backend: LocalBackend,
-    grammars: Grammars,
-    cx: &mut TestAppContext,
-) -> Test<LocalBackend> {
-    cx.executor().allow_parking();
-    let backend = Arc::new(backend);
-    let documents = document::LocalCopies::new(backend.roots().clone());
-    let documents = documents.with_grammars(grammars);
-    let parts = Parts {
-        documents: Some(Arc::new(documents)),
-        ..parts_of(&backend, None, None)
-    };
-    open_over(capture, backend, parts, cx)
+    let world = Arc::new(world);
+    let parts = world.parts();
+    open_over(capture, world, parts, cx)
 }
 
 pub fn open_store() -> Database {
     Database::open(&paths::Directory::database_path().unwrap()).unwrap()
 }
 
-impl Test<LocalBackend> {
+impl Test<LocalParts> {
     /// Draws the window again and again until git says it.
     pub async fn wait_for_git(
         &self,
@@ -221,7 +149,7 @@ impl Test<LocalBackend> {
     pub async fn wait_for(
         &self,
         cx: &mut TestAppContext,
-        mut is_there: impl FnMut(&gpui_kit::Window, &AppState) -> bool,
+        mut is_there: impl FnMut(&gpui_kit::Window, &WindowState) -> bool,
     ) {
         let state = self.state.clone();
         cx.wait_for(self.window, LIMIT, move |window, cx| {
@@ -234,7 +162,7 @@ impl Test<LocalBackend> {
     pub async fn wait_until(
         &self,
         cx: &mut TestAppContext,
-        mut is_there: impl FnMut(&AppState, &gpui_kit::App) -> bool,
+        mut is_there: impl FnMut(&WindowState, &gpui_kit::App) -> bool,
     ) {
         let state = self.state.clone();
         cx.wait_for(self.window, LIMIT, move |_, cx| {
@@ -328,8 +256,8 @@ fn a_folder_that_cannot_be_read_is_told_once_and_found_by_retry(
         let log = fs::read_to_string(&log).unwrap();
         log.matches("files failed").count()
     };
-    test.act(cx, app_state::AppState::toggle_sidebar);
-    test.act(cx, app_state::AppState::toggle_sidebar);
+    test.act(cx, window::WindowState::toggle_sidebar);
+    test.act(cx, window::WindowState::toggle_sidebar);
     assert_eq!((test.tree(cx), reads()), (vec![failed.into()], 1));
 
     allow(0o755);
@@ -355,11 +283,11 @@ fn a_file_that_cannot_be_shown_and_what_is_not_offered_are_no_fault(
     fs::write(cwd.join("b.png"), [0x89, b'P', b'N', b'G', 0xff]).unwrap();
     let test = open_real("real-refused", &[&cwd], cx);
     // Nobody can run workflows here. The window knows it and does not ask.
-    assert!(!test.read(cx, app_state::AppState::offers_workflows));
+    assert!(!test.read(cx, window::WindowState::offers_workflows));
     let problems = test.capture.diagnostics.problems();
     let of_backend = problems
         .iter()
-        .filter(|it| it.record["target"] == diagnostics::BACKEND);
+        .filter(|it| it.record["target"] == diagnostics::CALL);
     assert_eq!(of_backend.count(), 0);
 
     test.act(cx, |state, cx| state.open_file("b.png".into(), cx));
@@ -371,7 +299,7 @@ fn a_file_that_cannot_be_shown_and_what_is_not_offered_are_no_fault(
     test.capture.expect_errors(&[]);
 }
 
-impl Test<LocalBackend> {
+impl Test<LocalParts> {
     /// Opens the file from the tree, as the user does.
     fn open_file(&self, name: &str, cx: &mut TestAppContext) {
         self.act(cx, |state, cx| state.open_panel(Panel::FileExplorer, cx));
@@ -655,7 +583,7 @@ fn a_read_only_file_says_so_and_takes_no_letters(cx: &mut TestAppContext) {
     test.click("check-file", cx);
     assert_eq!(test.count("file-trouble", cx), 0);
     test.click_center_tab(1, cx);
-    test.act(cx, app_state::AppState::select_page_tab);
+    test.act(cx, window::WindowState::select_page_tab);
     test.act(cx, |state, cx| state.select_tab(0, cx));
     test.write("x", cx);
     assert_eq!(test.text(cx), "xa.md");
@@ -672,7 +600,7 @@ fn unsaved_files_outlive_the_folder_of_their_workspace(cx: &mut TestAppContext) 
     let moved = cwd.with_file_name("moved");
     fs::rename(&cwd, &moved).unwrap();
     let look = |cx: &mut TestAppContext| {
-        test.act(cx, AppState::retry_workspaces);
+        test.act(cx, WindowState::retry_workspaces);
     };
     look(cx);
     assert!(test.read(cx, |state| state.workspace.clone().unwrap().missing));
@@ -687,12 +615,12 @@ fn unsaved_files_outlive_the_folder_of_their_workspace(cx: &mut TestAppContext) 
 }
 
 /// The names of the workspaces in the order of the list.
-fn names(test: &Test<LocalBackend>, cx: &TestAppContext) -> String {
+fn names(test: &Test<LocalParts>, cx: &TestAppContext) -> String {
     let names = test.workspaces(cx).into_iter().map(|it| it.name);
     names.collect::<Vec<_>>().join(" ")
 }
 
-fn shown_name(test: &Test<LocalBackend>, cx: &TestAppContext) -> String {
+fn shown_name(test: &Test<LocalParts>, cx: &TestAppContext) -> String {
     test.read(cx, |state| state.workspace.clone().unwrap().name)
 }
 
@@ -736,7 +664,7 @@ async fn workspaces_and_the_last_one_are_there_after_a_restart(
     test.act(cx, |state, cx| state.save_layout(cx).detach());
     let Test {
         capture,
-        backend,
+        world,
         state,
         window,
         ..
@@ -745,9 +673,9 @@ async fn workspaces_and_the_last_one_are_there_after_a_restart(
         .unwrap();
     drop(state);
     cx.run_until_parked();
-    drop(backend);
+    drop(world);
 
-    let test = open_again(capture, LocalBackend::new(open_store()), cx);
+    let test = open_again(capture, LocalParts::new(open_store()), cx);
     assert_eq!(names(&test, cx), "Shop c");
     assert_eq!(shown_name(&test, cx), "c");
     assert_eq!(test.tree(cx), ["x", "z"]);
@@ -841,15 +769,15 @@ fn only_what_is_offered_is_shown_and_other_keys_do_nothing(cx: &mut TestAppConte
 fn a_workspace_whose_folder_is_gone_says_so_and_comes_back(cx: &mut TestAppContext) {
     let disk = Disk::new();
     let [cwd, other] = ["app", "other"].map(|name| disk.folder(name, &["a.txt"]));
-    let store = LocalBackend::new(open_store());
+    let store = LocalParts::new(open_store());
     store.workspaces().add(&cwd).unwrap();
     store.workspaces().add(&other).unwrap();
     drop(store);
     let moved = cwd.with_file_name("moved");
     fs::rename(&cwd, &moved).unwrap();
 
-    let backend = LocalBackend::new(open_store());
-    let test = open_again(capture_all_threads("real-gone"), backend, cx);
+    let world = LocalParts::new(open_store());
+    let test = open_again(capture_all_threads("real-gone"), world, cx);
     assert_eq!(names(&test, cx), "app other");
     assert_eq!(test.count("retry-folder", cx), 1);
     // Nothing works over a folder that is not there, so nothing asks for it either.
@@ -876,7 +804,7 @@ fn a_folder_that_is_a_workspace_is_refused_with_a_word(cx: &mut TestAppContext) 
     test.act(cx, |state, cx| state.add_workspace(cwd.clone(), cx));
     assert_eq!(names(&test, cx), "app");
     let mut problems = test.capture.diagnostics.problems();
-    problems.retain(|it| it.record["target"] == diagnostics::BACKEND);
+    problems.retain(|it| it.record["target"] == diagnostics::CALL);
     let problems: Vec<_> = problems.iter().map(|it| it.summary()).collect();
     assert!(
         problems[0].contains("is a workspace already"),
@@ -904,7 +832,7 @@ fn only_an_expanded_folder_is_read(cx: &mut TestAppContext) {
     test.capture.expect_errors(&[]);
 }
 
-impl Test<LocalBackend> {
+impl Test<LocalParts> {
     /// Waits for the end of the search and returns the files and the number of their matches.
     async fn found(&self, cx: &mut TestAppContext) -> (Vec<String>, usize) {
         self.wait_until(cx, |state, cx| {
@@ -957,7 +885,7 @@ async fn a_new_file_is_found_by_its_name(cx: &mut TestAppContext) {
     let disk = Disk::new();
     let cwd = disk.folder("app", &["src/main.rs", "README.md"]);
     let test = open_real("real-find-files", &[&cwd], cx);
-    let best = |state: &AppState, cx: &gpui_kit::App| {
+    let best = |state: &WindowState, cx: &gpui_kit::App| {
         let names = state.search().unwrap().names.read(cx);
         names.found().items().first().cloned()
     };
@@ -1017,19 +945,19 @@ async fn the_files_of_settings_and_keys_are_followed_on_the_disk(
     };
     let (written, keys) = (files.settings.clone(), files.keys.clone());
     fs::write(&written, "[editor]\ntab-width = 8\n").unwrap();
-    let backend = LocalBackend::new(open_store());
-    backend.workspaces().add(&cwd).unwrap();
-    let backend = Arc::new(backend);
+    let world = LocalParts::new(open_store());
+    world.workspaces().add(&cwd).unwrap();
+    let world = Arc::new(world);
     let parts = Parts {
-        workspaces: Arc::new(backend.workspaces().clone()),
-        projects: Arc::new(backend.projects().clone()),
-        worktrees: Arc::new(backend.worktrees().clone()),
+        workspaces: Arc::new(world.workspaces().clone()),
+        projects: Arc::new(world.projects().clone()),
+        worktrees: Arc::new(world.worktrees().clone()),
         settings: Some(Arc::new(SettingsFiles::new(files))),
-        ..parts_of(&backend, None, None)
+        ..world.parts()
     };
     cx.executor().allow_parking();
-    let test = open_over(capture_all_threads("real-settings"), backend, parts, cx);
-    let read = |test: &Test<LocalBackend>, cx: &TestAppContext| {
+    let test = open_over(capture_all_threads("real-settings"), world, parts, cx);
+    let read = |test: &Test<LocalParts>, cx: &TestAppContext| {
         test.look(cx, |it, cx| it.settings(cx).clone())
     };
     assert_eq!(read(&test, cx).editor.tab_width, 8);

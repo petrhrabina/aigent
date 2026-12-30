@@ -1,6 +1,5 @@
 //! The places in the code that a language server has named, such as the references to a name.
 
-use app_state::AppState;
 use gpui_kit::component::{
     IndexPath,
     list::{List, ListState},
@@ -12,6 +11,7 @@ use gpui_kit::{
 };
 use lsp::{Found, Places};
 use ui::{Matches, message};
+use window::WindowState;
 
 /// The list of places with their lines, by files.
 pub struct PlacesPanel {
@@ -24,7 +24,7 @@ pub struct PlacesPanel {
 impl PlacesPanel {
     /// Over the places of the state. A click goes to one.
     pub fn new(
-        state: Entity<AppState>,
+        state: Entity<WindowState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {

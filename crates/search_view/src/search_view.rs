@@ -3,7 +3,6 @@
 
 use std::time::Duration;
 
-use app_state::AppState;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, IndexPath, Selectable, Sizable,
     button::{Button, ButtonVariants},
@@ -19,6 +18,7 @@ use gpui_kit::{
 };
 use search::{Contents, Query, State};
 use ui::{Matches, failed, message};
+use window::WindowState;
 
 /// How long it waits for the next letter before it searches.
 const SEARCH_DELAY: Duration = Duration::from_millis(200);
@@ -38,7 +38,7 @@ pub struct SearchPanel {
 
 impl SearchPanel {
     pub fn new(
-        state: Entity<AppState>,
+        state: Entity<WindowState>,
         contents: Entity<Contents>,
         window: &mut Window,
         cx: &mut Context<Self>,

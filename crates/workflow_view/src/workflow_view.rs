@@ -10,11 +10,12 @@ mod observatory;
 mod parts;
 mod start;
 mod state;
+mod status;
 mod timeline;
+mod tools;
 
 use std::collections::HashSet;
 
-use app_state::{AppState, View};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Sizable, StyledExt, WindowExt,
     alert::Alert,
@@ -29,9 +30,9 @@ use gpui_kit::{
 };
 use loadable::Loadable;
 use ui::{
-    ago, code, confirm, dollars, failed, loading, message, row, run_status, seconds,
-    section,
+    ago, code, confirm, dollars, failed, loading, message, row, seconds, section,
 };
+use window::{View, WindowState};
 use workflow::{Run, RunId, State, Workflow, WorkflowId, Workflows};
 
 use agent_detail::AgentDetail;
@@ -41,9 +42,10 @@ use state::change;
 
 pub use editor::WorkflowEditor;
 pub use start::open_start;
+pub use status::run_status;
 
 pub struct WorkflowView {
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     /// The workflow and the run the selection below belongs to.
     workflow: Option<WorkflowId>,
     run: Option<RunId>,
@@ -55,7 +57,7 @@ pub struct WorkflowView {
 }
 
 impl WorkflowView {
-    pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Entity<WindowState>, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |this, state, cx| {
             let workflow = match &state.read(cx).view {
                 View::Workflow(workflow) => Some(workflow.clone()),

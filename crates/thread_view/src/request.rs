@@ -3,7 +3,6 @@
 //! cannot end at something else.
 
 use crate::state::change;
-use app_state::AppState;
 use git::Patch;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, Sizable, StyledExt,
@@ -31,6 +30,7 @@ use gpui_kit::{
 };
 use thread::{Decision, Permission, Question, Request, RequestKind, ThreadId};
 use ui::{markdown, message};
+use window::WindowState;
 
 /// How high the text of a request can be, a longer one scrolls.
 const HEIGHT: Pixels = px(240.);
@@ -54,7 +54,7 @@ actions!(
 );
 
 pub(crate) struct RequestView {
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     thread: ThreadId,
     request: Request,
     /// How many others wait for their turn.
@@ -75,7 +75,7 @@ enum Body {
 
 impl RequestView {
     pub(crate) fn new(
-        state: Entity<AppState>,
+        state: Entity<WindowState>,
         thread: ThreadId,
         request: Request,
         window: &mut Window,

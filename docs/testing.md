@@ -48,17 +48,17 @@ Sloučení jde stejnou branou: `task repo:setup` nastaví `main` tak, že se `gi
 
 ## Okno
 
-Test otevře celé okno v paměti nad vymyšleným světem z `mock_backend`, kliká, píše a čte, co je nakreslené. Čas je falešný a obrazovku nepotřebuje. Vzory jsou v `crates/workbench/tests/ui.rs` (celé okno) a `crates/app_state/tests/state.rs` (jen stav a akce, levnější).
+Test otevře celé okno v paměti nad vymyšleným světem z `fake_world`, kliká, píše a čte, co je nakreslené. Čas je falešný a obrazovku nepotřebuje. Vzory jsou v `crates/workbench/tests/ui.rs` (celé okno) a `crates/window/tests/state.rs` (jen stav a akce, levnější).
 
-- **Začni `open(jméno, pořadí workspace, cx)`.** Vrátí `Test` s oknem, stavem, deníkem a backendem.
+- **Začni `open(jméno, pořadí workspace, cx)`.** Vrátí `Test` s oknem, stavem, deníkem a světem.
 - **Ovládej okno jako uživatel:** `click(id)`, `write(text)`, `press("cmd-p")`, `run(akce)`. Každá po sobě počká, až se vše načte, a okno překreslí. `act` volá metodu stavu přímo a patří jen do přípravy.
 - **Čti, co je vidět:** `count(id)` říká, kolik prvků s tím id je nakreslených, `read` čte stav. Vlastní `div`, který má test najít, potřebuje `.test_support()`.
 - **Čas posune `pass`** (Claude dojde k dalšímu dotazu nebo na konec) a `cx.executor().advance_clock(…)`. `sleep` do testu nepatří.
 - **Skonči `test.capture.expect_errors(&[…])`.** Test selže na každé zapsané chybě, kterou nejmenuješ, i na jmenované, která nepřišla.
-- **Svět začíná vždy stejně** a má schválně rozbité položky (`crates/mock_backend/src/world.rs`), na nich se zkouší, že se chyba ukáže.
+- **Svět začíná vždy stejně** a má schválně rozbité položky (`crates/fake_world/src/world.rs`), na nich se zkouší, že se chyba ukáže.
 - `gpui-kit` s funkcí `test-support` patří jen do `[dev-dependencies]`.
 - **Klid zkouší `expect_rest`:** nechá doběhnout animace a pauzy, posune čas o deset minut a selže, když se okno mezitím kreslilo nebo si řeklo o snímek. Kreslení počítá `test.draws`.
-- **Rozhovor s libovolnými položkami** dá threadu `MockBackend::give_items`, vzory položek jsou `every_item` a `long_conversation`. Změna se v okně ukáže nejdřív za 30 ms falešného času.
+- **Rozhovor s libovolnými položkami** dá threadu `FakeWorld::give_items`, vzory položek jsou `every_item` a `long_conversation`. Změna se v okně ukáže nejdřív za 30 ms falešného času.
 - **Dialog systému na výběr složky** test zodpoví přes `cx.simulate_path_prompt_response`.
 
 **Vzhled** ukáže `task preview`: nakreslí do `target/preview` stránky nad vymyšleným světem a další (`real-*`) nad skutečnou dočasnou složkou, okno neotevře. Obrázky se zatím s ničím neporovnávají, prohlédni si je.
@@ -67,23 +67,23 @@ Test otevře celé okno v paměti nad vymyšleným světem z `mock_backend`, kli
 
 **Rychlost** dlouhého rozhovoru změří `cargo run --profile fastdev -p workbench --example transcript [-- počet položek]`: otevření, snímek, posun a krok streamu. Kreslí celé okno skutečným písmem, bez okna na obrazovce a bez práce grafické karty. Není to test, čísla závisí na tom, co počítač zrovna dělá.
 
-### Okno nad skutečným backendem
+### Okno nad skutečnými částmi
 
-`crates/workbench/tests/ui/real.rs` otevře stejné okno nad crate `backend` a dočasnou složkou. Proxy tu má skutečná vlákna a soubory hlídá systém, takže čas je skutečný. Patří sem jen to, co `mock_backend` ukázat nemůže: cesta z disku do okna.
+`crates/workbench/tests/ui/real.rs` otevře stejné okno nad `window::LocalParts` a dočasnou složkou. Proxy tu má skutečná vlákna a soubory hlídá systém, takže čas je skutečný. Patří sem jen to, co `fake_world` ukázat nemůže: cesta z disku do okna.
 
 - **Začni `Disk::new()`**, dá testu vlastní domovskou složku, a `open_real(jméno, složky, cx)`, které složky přidá jako workspaces. Další start nad stejnou domovskou složkou je `open_again`. Test je `async`.
-- **Na odpověď se nečeká.** Volání backendu zablokuje vlákno testu, dokud proxy neodpoví, takže po `act`, `click` nebo `draw` je načteno. Platí to i pro první stav gitu.
+- **Na odpověď se nečeká.** Volání proxy zablokuje vlákno testu, dokud proxy neodpoví, takže po `act`, `click` nebo `draw` je načteno. Platí to i pro první stav gitu.
 - **Na událost čekej `test.wait_for(cx, |okno, stav| …).await`.** Kreslí okno každých 10 ms, dokud podmínka neplatí, nejdéle 20 s. Podmínka má být na tom, co je vidět. Změna na disku přijde asi za 0,5 s, tolik ji proxy sbírá, proto jich do jednoho testu nedávej víc, než je potřeba.
 - **Než změníš soubor, nech načíst jeho složku.** Proxy hlídá soubory, až když odpověděl na první dotaz.
 - **`expect_errors` tu vidí chyby všech vláken** (`capture_all_threads`). Test proto potřebuje vlastní proces, jak ho dává nextest, `cargo test` na to nestačí.
 
-**Změny v gitu** jsou v `ui/changes.rs`. Každý test tam běží dvakrát, nad `mock_backend` a nad skutečným repozitářem, trait `World` říká, co je na nich jiné. Kdo ve skutečném repozitáři commituje, musí vypnout nastavení gitu uživatele (`World::start` pro `LocalBackend`): `GIT_CONFIG_GLOBAL` platí jen pro program `git`, `git2` potřebuje i `set_search_path`. Koš je v testech složka `trash` v domovské složce, do skutečného se nic nedává.
+**Změny v gitu** jsou v `ui/changes.rs`. Každý test tam běží dvakrát, nad `fake_world` a nad skutečným repozitářem, trait `World` říká, co je na nich jiné. Kdo ve skutečném repozitáři commituje, musí vypnout nastavení gitu uživatele (`World::start` pro `LocalParts`): `GIT_CONFIG_GLOBAL` platí jen pro program `git`, `git2` potřebuje i `set_search_path`. Koš je v testech složka `trash` v domovské složce, do skutečného se nic nedává.
 
-**Terminály** jsou v `ui/terminals.rs`. Nad `mock_backend` hraje shell `MockTerminal`: odpovídá na klávesy, `print` do něj vypíše cokoli, `take_written` vrátí, co okno poslalo, a `sleep` v něm běží, dokud nepřijde `ctrl-c`. Skutečný je `/bin/sh` a zkouší ho hlavně `crates/backend/tests/terminals.rs`. Domovskou složku má dočasnou a historii vypnutou, shell uživatele test nikdy nespustí: `LocalBackend::new` bez `with_shell` terminály ani úlohy nenabízí. Rychlost kreslení změří `cargo run --profile fastdev -p workbench --example terminal`.
+**Terminály** jsou v `ui/terminals.rs`. Nad `fake_world` hraje shell `FakeShell`: odpovídá na klávesy, `print` do něj vypíše cokoli, `take_written` vrátí, co okno poslalo, a `sleep` v něm běží, dokud nepřijde `ctrl-c`. Skutečný je `/bin/sh` a zkouší ho hlavně `crates/terminal/tests/local.rs`. Domovskou složku má dočasnou a historii vypnutou, shell uživatele test nikdy nespustí: `LocalParts::new` bez `with_programs` terminály ani úlohy nenabízí. Rychlost kreslení změří `cargo run --profile fastdev -p workbench --example terminal`.
 
 **Jazyky a editor** jsou v `ui/real/languages.rs`: barvy, pravidla úprav, hledání, klávesy editoru a velké soubory.
 
-Backend bez okna zkouší `crates/backend/tests/local.rs`.
+Skutečné části složené bez okna, tedy projekty, worktrees a threads nad opravdovým repozitářem, zkouší `crates/window/tests/local.rs`. Každá část sama má testy ve svém crate.
 
 ### Threads s Claudem
 
@@ -91,10 +91,10 @@ Nic z toho nestojí peníze a nic nečte ani nemění rozhovory uživatele: `CLA
 
 - **Clauda hraje `StandInClaude`** (`claude_agent/src/testing.ts`), sidecar i SDK jsou skutečné. První slovo zprávy říká, co udělá: `echo`, `write` (píše, dokud ho nikdo nezastaví), `use NÁSTROJ JSON` (ptá se na povolení), `ask [JSON…]` (zeptá se na všechno naráz, s čímkoli, co dotaz může mít, a odpoví rozhodnutími), `form` (formulář MCP serveru), `crash`. Co nabízí za modely, říká proměnná `STAND_IN_ABOUT`, model `refused` odmítne. Program a záznam jeho startů dělá `StandIn`, takže test pozná i to, že se Claude nespustil.
 - **Uložené rozhovory** zapíše `Conversations` ve formátu Claude Code. Náhrada sama nic neukládá, takže thread přežije restart jen s konceptem nebo frontou.
-- **Kam test patří:** pravidla threadů do `crates/thread/tests/threads.rs`, ovládání Clauda (volby, dotazy, fronta) do `threads/controls.rs`, co je v databázi do `crates/thread/src/table/tests.rs`, cesta do okna do `crates/workbench/tests/ui/claude.rs`. `LocalBackend::new` bez `with_claude` threads nenabízí, ostatní testy se tak Clauda netýkají.
+- **Kam test patří:** pravidla threadů do `crates/thread/tests/threads.rs`, ovládání Clauda (volby, dotazy, fronta) do `threads/controls.rs`, co je v databázi do `crates/thread/src/table/tests.rs`, cesta do okna do `crates/workbench/tests/ui/claude.rs`. `LocalParts::new` bez `with_claude` threads nenabízí, ostatní testy se tak Clauda netýkají.
 - **Skutečný Claude Code proti vymyšlenému API** je v `crates/thread/tests/claude_code.rs`: soubory rozhovorů, jména, archiv, povolení, pokračování, plán, volby, příkazy a zpráva poslaná hned. Claude Code musí být nainstalovaný, přihlášený ne.
 - **Rychlost** seznamu stovek rozhovorů a rozhovoru o desítkách MB změří `cargo run --profile fastdev -p thread --example thread_speed`.
-- **Rychlost** hledání (seznam souborů, první výsledek, konec, sto tisíc jmen) změří `cargo run --profile fastdev -p search --example speed [-- složka]`.
+- **Rychlost** hledání (seznam souborů, první výsledek, konec, sto tisíc jmen) změří `cargo run --profile fastdev -p search --example search_speed [-- složka]`.
 
 ### Stránky
 
@@ -102,9 +102,9 @@ Nic z toho nestojí peníze a nic nečte ani nemění rozhovory uživatele: `CLA
 - **Šablony** zkouší `crates/page/tests/pages.rs` nad skutečnou databází: stránka jako data, Markdown pro agenta, skrývání a řádek chyby. Příklad z [pages.md](pages.md) je jeden z testů, takže změna dokumentu mění i jeho.
 - **Co se pamatuje a co se po změně řekne**, zkouší `crates/page/tests/library.rs` nad odpověďmi, které počítají dotazy.
 - **Soubory, události a výchozí stránky** zkouší `crates/page/tests/local.rs`, nástroje Clauda `crates/thread/tests/pages.rs` se `StandInClaude`: `tool read_page {"page":"prices.mdx"}` zavolá nástroj a odpoví jeho výsledkem.
-- **Okno** zkouší `crates/workbench/tests/ui/pages.rs`, sdílené testy nad oběma backendy. V `mock_backend` je zápis šablony `write_template` a záznamů `write_records`. Druh, do kterého nikdo nic nezapsal, je pro dotaz chyba.
+- **Okno** zkouší `crates/workbench/tests/ui/pages.rs`, sdílené testy nad oběma světy. V `fake_world` je zápis šablony `write_template` a záznamů `write_records`. Druh, do kterého nikdo nic nezapsal, je pro dotaz chyba.
 - **View** zkouší `crates/page_view/tests/page_view.rs` nad vymyšlenými daty, bez databáze. Obrázek stránky nakreslí `cargo run --profile checks -p page_view --example page_preview`.
-- **Rychlost** nad sto tisíci záznamy změří `cargo run --release -p page --example speed [-- počet záznamů]`.
+- **Rychlost** nad sto tisíci záznamy změří `cargo run --release -p page --example page_speed [-- počet záznamů]`.
 
 ### Workflows
 
@@ -112,13 +112,13 @@ Nic z toho nestojí peníze a nic nečte ani nemění rozhovory uživatele: `CLA
 - **Pořadí kroků, souběh a zámky** jsou v `crates/workflow/src/engine/tests.rs` s brickem, který poslouchá test.
 - **Nová chyba, kterou má říct kontrola**, je řádek tabulky v `tests/workflow/check.rs`, nové porovnání schémat v `shape.rs`.
 - **Příklad z [workflows.md](workflows.md)** je test, změna dokumentu mění i jeho.
-- **Editor, start a běh v okně** zkouší `crates/workbench/tests/ui/workflows.rs`, složení workflow nad oběma backendy. Nad skutečným se `StandInClaude`, serverem v testu a stránkou, na které se objeví záznam. Běh v `mock_backend` posune `skip`, krok s `fail` v nastavení selže.
+- **Editor, start a běh v okně** zkouší `crates/workbench/tests/ui/workflows.rs`, složení workflow nad oběma světy. Nad skutečným se `StandInClaude`, serverem v testu a stránkou, na které se objeví záznam. Běh v `fake_world` posune `skip`, krok s `fail` v nastavení selže.
 - **Formulář ze schématu** a cestu zpátky na stejný JSON zkouší `crates/workflow_view/src/form/tests.rs`. Úprava rozepsaného workflow je v `crates/workflow/src/draft.rs`.
-- **Volání okna** zkouší `crates/workflow/tests/workflow/local.rs`, řádky v databázi `crates/workflow/src/table/tests.rs`. Běh ve worktree je v `crates/backend/tests/projects.rs`, složka a nástroje agenta se skutečným Claude Code v `claude_code.rs`.
+- **Volání okna** zkouší `crates/workflow/tests/workflow/local.rs`, řádky v databázi `crates/workflow/src/table/tests.rs`. Běh ve worktree je v `crates/window/tests/local.rs`, složka a nástroje agenta se skutečným Claude Code v `claude_code.rs`.
 
 ### Gramatiky
 
-Test nic nestahuje. `LocalBackend::new` gramatiky nemá, jen s `with_grammars`. Vydání nahrazuje `grammars::test_support::Server`: server na localhostu s malou gramatikou jazyka RON, kterou si test přeloží z `crates/grammars/tests/ron` přes `cc`. Umí i přerušené spojení, jiný archiv a nikoho na druhém konci. `parser.c` je vyrobený z `grammar.js` vedle (`tree-sitter generate --abi 14`).
+Test nic nestahuje. `LocalParts::new` gramatiky nemá, jen s `with_grammars`. Vydání nahrazuje `grammars::test_support::Server`: server na localhostu s malou gramatikou jazyka RON, kterou si test přeloží z `crates/grammars/tests/ron` přes `cc`. Umí i přerušené spojení, jiný archiv a nikoho na druhém konci. `parser.c` je vyrobený z `grammar.js` vedle (`tree-sitter generate --abi 14`).
 
 Skutečné vydání zkusí ručně `cargo run -p grammars --example release -- <složka>`: stáhne ho a načte gramatiku každého jazyka z tabulky. Pusť ho, když se mění vydání nebo verze kitu.
 
@@ -155,11 +155,11 @@ Mutace berou řádky změněné od `BASE`, tedy od posledního vydání: `task c
 
 Vždy do nejlevnější skupiny, která chybu dokáže odhalit.
 
-- **Chování okna:** když ho jde ověřit na stavu, do `app_state/tests/state.rs`, jinak do `workbench/tests/ui.rs`.
+- **Chování okna:** když ho jde ověřit na stavu, do `window/tests/state.rs`, jinak do `workbench/tests/ui.rs`.
 - **Funkce nebo crate:** `#[test]` do `mod tests` v tom souboru. Když testů přibude na stovky řádků, patří do `tests.rs` vedle.
 - **Něco má platit vždy:** `proptest!` do modulu `properties`.
 
-Soubory `mock_backend` jdou uložit jen v paměti. Jiný program v testu nahradí `write_file`, neúspěšné uložení `end_next_save`.
+Soubory `fake_world` jdou uložit jen v paměti. Jiný program v testu nahradí `write_file`, neúspěšné uložení `end_next_save`.
 
 Test nikdy nesahá na skutečnou domovskou složku `~/.aigent`. Když ji potřebuje, dá si vlastní: `Directory::set_home` nebo proměnná `AIGENT_HOME` v podprocesu, protože se za běhu nemění. Bez vlastní dostane chybu. Zařídí to funkce `test-support` crate `paths`, kterou má mít v `[dev-dependencies]` každý crate, který `paths` používá.
 

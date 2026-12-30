@@ -10,7 +10,6 @@ use loadable::Loadable;
 use lsp::SymbolsOf;
 use std::rc::Rc;
 
-use app_state::{AppState, EditorTab, TabKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::{
@@ -24,6 +23,7 @@ use gpui_kit::{
     Window, deferred, div, px,
 };
 use search::State;
+use window::{EditorTab, TabKind, WindowState};
 
 use crate::actions::{self, OpenPalette, is_offered};
 use crate::changes::path_of;
@@ -80,7 +80,7 @@ impl Mode {
     }
 
     /// The mode of the query. In place of one that is not offered there are the modes that are.
-    pub fn of<'a>(query: &'a str, state: &AppState, cx: &App) -> (Mode, &'a str) {
+    pub fn of<'a>(query: &'a str, state: &WindowState, cx: &App) -> (Mode, &'a str) {
         let (mode, rest) = Self::parse(query);
         if mode.is_offered(state, cx) {
             (mode, rest)
@@ -90,7 +90,7 @@ impl Mode {
     }
 
     /// The mode the palette opens in when the user has not chosen one.
-    pub fn first(state: &AppState, cx: &App) -> Mode {
+    pub fn first(state: &WindowState, cx: &App) -> Mode {
         if Mode::Files.is_offered(state, cx) {
             Mode::Files
         } else {
@@ -98,7 +98,7 @@ impl Mode {
         }
     }
 
-    fn is_offered(self, state: &AppState, cx: &App) -> bool {
+    fn is_offered(self, state: &WindowState, cx: &App) -> bool {
         match self {
             Mode::Files | Mode::Text => state.offers_search(),
             Mode::Threads => state.offers_threads(),
@@ -112,7 +112,7 @@ impl Mode {
     }
 
     /// What it is in one word for the empty field, and in a sentence for `?`.
-    fn describe(self, state: &AppState) -> (&'static str, &'static str) {
+    fn describe(self, state: &WindowState) -> (&'static str, &'static str) {
         match self {
             Mode::Files => ("Go to file", "Go to a file, just type its name"),
             Mode::Commands => ("commands", "Run a command"),
@@ -135,7 +135,7 @@ impl Mode {
 
     /// The offered modes, the one without a prefix is the first.
     fn offered(
-        state: &AppState,
+        state: &WindowState,
         cx: &App,
     ) -> impl Iterator<Item = (Mode, &'static str)> {
         std::iter::once((Mode::Files, ""))
@@ -144,7 +144,7 @@ impl Mode {
     }
 
     /// The text of the empty field.
-    fn placeholder(state: &AppState, cx: &App) -> String {
+    fn placeholder(state: &WindowState, cx: &App) -> String {
         let modes = Self::offered(state, cx).map(|(mode, prefix)| {
             let (name, _) = mode.describe(state);
             format!("{prefix} {name}").trim_start().to_string()
@@ -167,7 +167,7 @@ pub type Close = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type Changed = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 /// What an item does with the state.
-type Change = dyn Fn(&mut AppState, &mut Context<AppState>);
+type Change = dyn Fn(&mut WindowState, &mut Context<WindowState>);
 
 /// What happens when an item is confirmed.
 enum Run {
@@ -204,7 +204,7 @@ pub(crate) struct Palette {
 
 impl Palette {
     pub fn new(
-        state: &AppState,
+        state: &WindowState,
         query: &str,
         focus: Option<FocusHandle>,
         cx: &App,
@@ -251,7 +251,7 @@ impl Palette {
 
     /// Without a query the open tabs and the files that were open, the last seen first. With one the
     /// files of the folder that is worked over, `main.rs:12:5` goes to a place in them.
-    fn files(&mut self, state: &AppState, query: &str, cx: &App) {
+    fn files(&mut self, state: &WindowState, query: &str, cx: &App) {
         let (path, place) = place_in(query);
         if path.is_empty() {
             return self.recent(state, cx);
@@ -283,7 +283,7 @@ impl Palette {
         self.group("Files", files);
     }
 
-    fn recent(&mut self, state: &AppState, cx: &App) {
+    fn recent(&mut self, state: &WindowState, cx: &App) {
         self.empty = "Type a part of the path of a file";
         let recent = &state.recent_tabs;
         let mut open: Vec<_> = state.tabs.iter().enumerate().collect();
@@ -340,7 +340,7 @@ impl Palette {
         }
     }
 
-    fn commands(&mut self, state: &AppState, words: &Words, cx: &App) {
+    fn commands(&mut self, state: &WindowState, words: &Words, cx: &App) {
         let focus = self.focus.clone();
         let commands = actions::commands()
             .into_iter()
@@ -362,7 +362,7 @@ impl Palette {
 
     /// Those of the workspace, first the open ones, then the archived ones, and after them those of the
     /// other workspaces. In each group the last used is the first.
-    fn threads(&mut self, state: &AppState, words: &Words, cx: &App) {
+    fn threads(&mut self, state: &WindowState, words: &Words, cx: &App) {
         self.empty = match state.thread_list(cx) {
             None | Some(Loadable::Loading) => "Loading…",
             Some(Loadable::Failed(_)) => "The threads cannot be loaded",
@@ -385,7 +385,7 @@ impl Palette {
                 words.are_in(&label).then(|| {
                     item(
                         label,
-                        ui::thread_icon(thread.status, cx),
+                        thread_view::thread_icon(thread.status, cx),
                         move |state, cx| {
                             state.open_thread(id.clone(), cx);
                         },
@@ -404,7 +404,7 @@ impl Palette {
                     thread.title.clone()
                 };
                 let (workspace, id) = (workspace.clone(), thread.id.clone());
-                let icon = ui::thread_icon(thread.status, cx);
+                let icon = thread_view::thread_icon(thread.status, cx);
                 item(label, icon, move |state, cx| {
                     state.open_thread_in(workspace.clone(), id.clone(), cx);
                 })
@@ -414,7 +414,7 @@ impl Palette {
         }
     }
 
-    fn places(&mut self, state: &AppState, words: &Words, cx: &App) {
+    fn places(&mut self, state: &WindowState, words: &Words, cx: &App) {
         let projects = state.projects(cx).items().iter().filter(|it| !it.archived);
         let projects = projects.filter(|it| words.are_in(&it.name)).map(|project| {
             let id = project.id.clone();
@@ -449,7 +449,7 @@ impl Palette {
 
     /// The tasks of the Taskfile of the folder that is worked over. The selected one runs in a new
     /// terminal.
-    fn tasks(&mut self, state: &AppState, words: &Words, cx: &App) {
+    fn tasks(&mut self, state: &WindowState, words: &Words, cx: &App) {
         let tasks = state.tasks(cx).iter().filter_map(|task| {
             let label = format!("{}  ·  {}", task.name, task.description);
             let name = task.name.clone();
@@ -464,7 +464,7 @@ impl Palette {
     }
 
     /// The matches of the same search the panel Search has. A group is a file, an item is a line.
-    fn text(&mut self, state: &AppState, query: &str, cx: &App) {
+    fn text(&mut self, state: &WindowState, query: &str, cx: &App) {
         if query.is_empty() {
             self.empty = "Type the text to search for";
             return;
@@ -509,7 +509,7 @@ impl Palette {
     }
 
     /// The line that the query names, `120` or `120:8`.
-    fn line(&mut self, state: &AppState, query: &str, cx: &App) {
+    fn line(&mut self, state: &WindowState, query: &str, cx: &App) {
         let file = state.active_file(cx).and_then(|it| it.document.ready());
         let lines = file.map_or(0, |it| it.read(cx).lines());
         let (line, column) = query.split_once(':').unwrap_or((query, "1"));
@@ -530,7 +530,7 @@ impl Palette {
     }
 
     /// Those of the file, or of the whole project when the state searches there.
-    fn symbols(&mut self, state: &AppState, query: &str, cx: &App) {
+    fn symbols(&mut self, state: &WindowState, query: &str, cx: &App) {
         let symbols = state.symbols().read(cx);
         let of = symbols.of();
         self.empty = match symbols.found() {
@@ -561,7 +561,7 @@ impl Palette {
     }
 
     /// The one that is on is the first, so that nothing changes before the user goes on.
-    fn themes(&mut self, state: &AppState, words: &Words, cx: &App) {
+    fn themes(&mut self, state: &WindowState, words: &Words, cx: &App) {
         self.empty = "No theme matches";
         let on = [true, false].map(|is_dark| {
             let window = &state.settings(cx).window;
@@ -594,7 +594,7 @@ impl Palette {
         }
     }
 
-    fn help(&mut self, state: &AppState, cx: &App) {
+    fn help(&mut self, state: &WindowState, cx: &App) {
         let modes = Mode::offered(state, cx).filter(|(mode, _)| *mode != Mode::Help);
         let modes = modes.map(|(mode, prefix)| {
             let (_, hint) = mode.describe(state);
@@ -614,7 +614,7 @@ impl Palette {
     pub fn render(
         self,
         command: &Entity<CommandState>,
-        state: &Entity<AppState>,
+        state: &Entity<WindowState>,
         close: Close,
         changed: Changed,
         previewed: Previewed,
@@ -765,7 +765,7 @@ impl Words {
 fn item(
     label: String,
     icon: Icon,
-    run: impl Fn(&mut AppState, &mut Context<AppState>) + 'static,
+    run: impl Fn(&mut WindowState, &mut Context<WindowState>) + 'static,
 ) -> Item {
     let item = CommandItem::new().label(label).icon(icon);
     (item, Run::State(Rc::new(run)))

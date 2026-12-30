@@ -1,7 +1,6 @@
 //! The editor of the file of the selected tab, and above it what is wrong between the text and the
 //! disk, with what the user can do about it.
 
-use app_state::{AppState, EditorTab, Reveal, TabKind};
 use document::{Document, DocumentState, LineEnding, Trouble};
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, RopeExt, Sizable,
@@ -21,9 +20,10 @@ use language::Language;
 use loadable::Loadable;
 use settings::EditorSettings;
 use ui::{failed, loading};
+use window::{EditorTab, Reveal, TabKind, WindowState};
 
 pub struct DocumentView {
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     /// The tab the user has selected, and what had the focus then. The editor takes it over, unless
     /// the user has gone elsewhere before the file was loaded: what they write there is not for it.
     tab: Option<EditorTab>,
@@ -57,7 +57,7 @@ pub struct FileStatus {
 
 impl DocumentView {
     pub fn new(
-        state: Entity<AppState>,
+        state: Entity<WindowState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -371,38 +371,38 @@ type Act = (
     &'static str,
     &'static str,
     &'static str,
-    fn(&mut AppState, &mut Context<AppState>),
+    fn(&mut WindowState, &mut Context<WindowState>),
 );
 
 const OVERWRITE: Act = (
     "overwrite-file",
     "Overwrite",
     "Write this text to the disk over the other one",
-    AppState::overwrite_file,
+    WindowState::overwrite_file,
 );
 const LOAD: Act = (
     "load-file",
     "Load from Disk",
     "Put the text of the disk in place of this one, an undo takes it back",
-    AppState::load_file_from_disk,
+    WindowState::load_file_from_disk,
 );
 const KEEP: Act = (
     "keep-file",
     "Keep Mine",
     "Go on with this text, the next save writes it over the other one",
-    AppState::keep_file,
+    WindowState::keep_file,
 );
 const SAVE_AGAIN: Act = (
     "save-file-again",
     "Save Again",
     "Write this text to the disk",
-    AppState::save_file,
+    WindowState::save_file,
 );
 const LOOK_AGAIN: Act = (
     "check-file",
     "Check Again",
     "Look whether the file can be written now",
-    AppState::check_file,
+    WindowState::check_file,
 );
 
 impl Bar {
@@ -459,7 +459,11 @@ impl Bar {
         })
     }
 
-    fn render(self, state: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
+    fn render(
+        self,
+        state: &Entity<WindowState>,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let buttons = self.actions.into_iter().map(|(id, label, does, act)| {
             let state = state.clone();
@@ -503,7 +507,7 @@ impl Render for DocumentView {
         if let Some(Loadable::Failed(error)) = file.map(|it| &it.document) {
             let state = self.state.clone();
             let failed = failed("retry-file", error, move |_, _, cx| {
-                state.update(cx, AppState::retry_tab);
+                state.update(cx, WindowState::retry_tab);
             });
             return self.waiting(failed);
         }

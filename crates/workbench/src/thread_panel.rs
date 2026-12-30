@@ -78,7 +78,7 @@ impl Workbench {
                     .icon(IconName::X)
                     .tooltip("Close the panel")
                     .on_click(move |_, _, cx| {
-                        closing.update(cx, app_state::AppState::close_thread_panel);
+                        closing.update(cx, window::WindowState::close_thread_panel);
                     }),
             );
 

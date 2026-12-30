@@ -8,26 +8,20 @@ mod error;
 mod failure;
 mod quit;
 
-use document::LocalCopies;
-use lsp::LocalHost;
 use std::sync::Arc;
 use std::{env, io};
 
-use app_state::{AppState, Layout, Parts};
-use backend::LocalBackend;
 use db::Database;
 use diagnostics::Diagnostics;
-use explorer::LocalFiles;
-use git::LocalRepositories;
 use gpui_kit::{App, AppContext, TaskExt, application, init, open_window};
 use grammars::{Grammars, Release};
 use paths::Directory;
 use process::Environment;
-use search::LocalSearcher;
 use serde_json::json;
-use taskfile::LocalTasks;
-use terminal::{LocalShells, Programs};
+use terminal::Programs;
 use thread::ClaudeSettings;
+use window::LocalParts;
+use window::{Layout, Parts, WindowState};
 use workbench::Workbench;
 
 use crate::error::Error;
@@ -115,48 +109,16 @@ fn open_parts(environment: Environment) -> Result<(Parts, Layout), Error> {
     let who = format!("{}/{}", meta::NAME, meta::VERSION);
     let grammars =
         Grammars::new(grammars, Release::current(who, environment.clone()));
-    let programs = Programs::of_user();
-    let tasks = LocalTasks::new(&programs.task, environment.clone());
     let settings = Arc::new(settings::LocalFiles::new(settings));
-    let backend = LocalBackend::in_environment(Database::open(&path)?, environment)
+    let parts = LocalParts::in_environment(Database::open(&path)?, environment)
+        .with_programs(Programs::of_user())
+        .with_grammars(grammars)
         .with_pages(pages)?
-        .with_settings(settings.clone());
-    let shells = LocalShells::new(backend.roots().clone(), programs);
-    let repositories = LocalRepositories::new(backend.roots().clone());
-    let backend = backend
+        .with_settings(settings)
         .with_claude(ClaudeSettings::default())?
-        .with_workflows()?;
-    let layout = Layout::load(&backend);
-    let searcher = LocalSearcher::new(backend.roots().clone());
-    let files = LocalFiles::new(backend.roots().clone());
-    let servers = LocalHost::new(backend.roots().clone());
-    let documents =
-        LocalCopies::new(backend.roots().clone()).with_grammars(grammars);
-    let pages = backend.pages().map(|it| it as Arc<dyn page::Source>);
-    let workflows = backend.workflows();
-    let workflows = workflows.map(|it| it as Arc<dyn workflow::Engine>);
-    let threads = backend.conversations();
-    let threads = threads.map(|it| it as Arc<dyn thread::Conversations>);
-    let workspaces = backend.workspaces().clone();
-    let projects = backend.projects().clone();
-    let worktrees = backend.worktrees().clone();
-    let parts = Parts {
-        workspaces: Arc::new(workspaces),
-        projects: Arc::new(projects),
-        worktrees: Arc::new(worktrees),
-        backend: Arc::new(backend),
-        shells: Some(Arc::new(shells)),
-        repositories: Some(Arc::new(repositories)),
-        searcher: Some(Arc::new(searcher)),
-        files: Some(Arc::new(files)),
-        pages,
-        workflows,
-        threads,
-        servers: Some(Arc::new(servers)),
-        documents: Some(Arc::new(documents)),
-        settings: Some(settings),
-        tasks: Some(Arc::new(tasks)),
-    };
+        .with_workflows()?
+        .parts();
+    let layout = Layout::load(parts.store.as_ref());
     Ok((parts, layout))
 }
 
@@ -171,13 +133,13 @@ fn open(parts: Parts, layout: Layout, diagnostics: Diagnostics, cx: &mut App) {
     let options = workbench::window_options(layout.place.as_ref(), cx);
     let state = cx.new({
         let diagnostics = diagnostics.clone();
-        |cx| AppState::new(parts, diagnostics, layout, cx)
+        |cx| WindowState::new(parts, diagnostics, layout, cx)
     });
     cx.on_app_quit({
         let state = state.clone();
         move |cx| {
             // The window can be closed within the pause before its layout or a draft is saved.
-            let saved = state.update(cx, AppState::save_waiting);
+            let saved = state.update(cx, WindowState::save_waiting);
             let diagnostics = diagnostics.clone();
             // The window is gone, and GPUI waits for the rest too short for a language server.
             state.read(cx).end(cx);
@@ -193,7 +155,7 @@ fn open(parts: Parts, layout: Layout, diagnostics: Diagnostics, cx: &mut App) {
         {
             let state = state.clone();
             move |cx| {
-                let is_safe = state.update(cx, AppState::close_window);
+                let is_safe = state.update(cx, WindowState::close_window);
                 if !is_safe {
                     // The question is in the window, which can be behind the others.
                     cx.activate(true);

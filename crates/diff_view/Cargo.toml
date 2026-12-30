@@ -16,12 +16,12 @@ path = "src/diff_view.rs"
 gpui-kit = { workspace = true }
 tracing  = { workspace = true }
 
-app_state = { workspace = true }
-document  = { workspace = true }
-git       = { workspace = true }
-language  = { workspace = true }
-loadable  = { workspace = true }
-ui        = { workspace = true }
+document = { workspace = true }
+git      = { workspace = true }
+language = { workspace = true }
+loadable = { workspace = true }
+ui       = { workspace = true }
+window   = { workspace = true }
 
 [lints]
 workspace = true

@@ -3,8 +3,6 @@
 
 use std::sync::Arc;
 
-use app_state::{AppState, update};
-use domain::ProjectId;
 use gpui_kit::component::{
     ActiveTheme, Disableable, StyledExt, WindowExt,
     button::{Button, ButtonVariants},
@@ -16,7 +14,9 @@ use gpui_kit::{
     ParentElement, Render, Role, StatefulInteractiveElement, Styled, Task,
     TestSupportExt, Window, div, px,
 };
+use project::ProjectId;
 use ui::message;
+use window::{WindowState, update};
 use workflow::{Workflow, WorkflowId};
 
 use crate::editor::price;
@@ -24,7 +24,7 @@ use crate::form::SchemaForm;
 use crate::menu::{Choice, choose};
 
 struct StartForm {
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     /// As it was when the user was told its price.
     workflow: Arc<Workflow>,
     input: Option<Entity<SchemaForm>>,
@@ -35,7 +35,7 @@ struct StartForm {
 
 /// Opens the form in a dialog. It closes once the run has begun.
 pub fn open_start(
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     workflow: &WorkflowId,
     window: &mut Window,
     cx: &mut App,
@@ -101,7 +101,7 @@ impl StartForm {
 
 /// The project and the worktree that a run works over.
 fn target(
-    state: &Entity<AppState>,
+    state: &Entity<WindowState>,
     only: Option<&ProjectId>,
     cx: &App,
 ) -> impl IntoElement + use<> {
@@ -139,7 +139,7 @@ fn target(
 /// that belongs to it.
 pub(crate) fn project_choice(
     id: &'static str,
-    state: &Entity<AppState>,
+    state: &Entity<WindowState>,
     only: Option<&ProjectId>,
     cx: &App,
 ) -> AnyElement {

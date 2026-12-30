@@ -70,10 +70,10 @@ pub use limits::TooLarge;
 pub use local::LocalCopies;
 pub use servers::{RenameEnd, Wish};
 
-/// The way to the copy in the backend.
+/// The way to the copy in the proxy.
 enum Link {
     Open(Box<dyn DocumentCopy>),
-    /// The backend has lost it, and another one is being opened.
+    /// The proxy has lost it, and another one is being opened.
     Opening {
         _task: Task<()>,
     },
@@ -143,7 +143,7 @@ impl DocumentState {
 impl EventEmitter<DocumentState> for Document {}
 
 impl Document {
-    /// The file as the backend has opened it. Dropping the document closes it there.
+    /// The file as the proxy has opened it. Dropping the document closes it there.
     pub fn new(
         copies: Arc<dyn Copies>,
         cwd: PathBuf,
@@ -189,7 +189,7 @@ impl Document {
         &self.path
     }
 
-    /// The text that the backend has been told of. It is that of the editor, without a letter that is
+    /// The text that the proxy has been told of. It is that of the editor, without a letter that is
     /// being composed.
     #[must_use]
     pub fn text(&self) -> String {

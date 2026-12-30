@@ -1,9 +1,9 @@
 //! Where the window is on the screen, and where it opens after the next start.
 
-use app_state::WindowPlace;
 use gpui_kit::{
     App, Bounds, DisplayId, Pixels, Size, Window, WindowBounds, point, px, size,
 };
+use window::WindowPlace;
 
 /// The size of the first window. A screen that is smaller makes it smaller.
 const DEFAULT: Size<Pixels> = size(px(1440.), px(900.));

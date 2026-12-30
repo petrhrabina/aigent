@@ -1,6 +1,5 @@
 //! A form in a dialog and the confirmation of an action.
 
-use app_state::update;
 use diagnostics::Failure;
 use gpui_kit::component::{
     ActiveTheme, WindowExt,
@@ -113,12 +112,15 @@ impl<E: Failure> Form<E> {
         self.sending = Some(cx.spawn_in(window, async move |this, cx| {
             let error = result.await.err();
             let is_sent = error.is_none();
-            update(&this, cx, |this, cx| {
+            let shown = this.update_in(cx, |this, window, cx| {
                 this.sending = None;
                 this.error = error.map(|error| error.to_string());
                 cx.notify();
+                if is_sent {
+                    window.close_dialog(cx);
+                }
             });
-            if is_sent && let Err(error) = cx.update(WindowExt::close_dialog) {
+            if let Err(error) = shown {
                 tracing::debug!(%error, "the form was sent after its window was closed");
             }
         }));

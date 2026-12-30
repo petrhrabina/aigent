@@ -10,7 +10,6 @@ mod lines;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use app_state::{AppState, EditorTab, update};
 use git::Patch;
 use gpui_kit::component::diff::{
     Diff, DiffChangeIndicator, DiffFile, DiffHunkSeparator, DiffLinePosition,
@@ -24,13 +23,14 @@ use gpui_kit::{
 use language::Language;
 use loadable::Loadable;
 use ui::{failed, loading, message};
+use window::{EditorTab, WindowState, update};
 
 /// A longer patch is shown only when the user wants it, as the library prepares all of its lines on
 /// the thread of the window. Measured by `cargo run --release -p workbench --example large`.
 const LONG: usize = 400_000;
 
 pub struct DiffView {
-    state: Entity<AppState>,
+    state: Entity<WindowState>,
     /// The diffs of the open tabs. Each keeps its place while another one is in sight.
     shown: HashMap<EditorTab, Shown>,
     /// The patch that is being read in the background.
@@ -61,7 +61,7 @@ enum Content {
 }
 
 impl DiffView {
-    pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Entity<WindowState>, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |this, _, cx| {
             this.follow(cx);
             cx.notify();
@@ -399,7 +399,7 @@ impl Render for DiffView {
         if let Some(Loadable::Failed(error)) = self.state.read(cx).active_diff(cx) {
             let state = self.state.clone();
             return failed("retry-diff", error, move |_, _, cx| {
-                state.update(cx, AppState::retry_tab);
+                state.update(cx, WindowState::retry_tab);
             });
         }
         let Some(shown) = self.shown.get(&tab) else {

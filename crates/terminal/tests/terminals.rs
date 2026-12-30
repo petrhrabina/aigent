@@ -11,13 +11,13 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use domain::WorkspaceId;
 use gpui_kit::{AppContext, Entity, TestAppContext};
 use serde_json::json;
 use terminal::{
     Error, Event, FakeShell, Id, Opened, Phase, Place, Shells, Size, Start,
     Terminals,
 };
+use workspace::WorkspaceId;
 
 const SIZE: Size = Size {
     columns: 80,

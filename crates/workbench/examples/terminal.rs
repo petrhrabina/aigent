@@ -9,13 +9,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use app_state::{AppState, Layout};
+use fake_world::FakeWorld;
 use gpui_kit::{
     AnyWindowHandle, AppContext, Bounds, HeadlessAppContext, Point, TaskExt,
     WindowBounds, WindowOptions, init, open_window, platform, px, size,
 };
-use mock_backend::MockBackend;
 use terminal::{RawTerminal, Size};
+use window::{Layout, WindowState};
 use workbench::Workbench;
 
 /// What is printed again and again.
@@ -58,7 +58,7 @@ fn main() {
         println!("  {name:<20} {speed:6.0} MB/s");
     }
 
-    let (mut cx, window, backend) = open();
+    let (mut cx, window, world) = open();
     let draw = |cx: &mut HeadlessAppContext| {
         cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
             .expect("the window is open");
@@ -66,7 +66,7 @@ fn main() {
     };
     draw(&mut cx);
     draw(&mut cx);
-    let shell = backend.terminals()[0].clone();
+    let shell = world.terminals()[0].clone();
     println!(
         "a frame of the whole window, with a terminal of {:?}",
         shell.size()
@@ -103,7 +103,7 @@ fn main() {
     println!("  one letter           median {:?}", times[100]);
 }
 
-fn open() -> (HeadlessAppContext, AnyWindowHandle, Arc<MockBackend>) {
+fn open() -> (HeadlessAppContext, AnyWindowHandle, Arc<FakeWorld>) {
     let mut cx = HeadlessAppContext::with_platform(
         platform::current_platform(true).text_system(),
         Arc::new(ui::Assets),
@@ -116,7 +116,7 @@ fn open() -> (HeadlessAppContext, AnyWindowHandle, Arc<MockBackend>) {
         cx.set_reduce_motion(true);
     });
     let capture = diagnostics::capture("terminal-speed");
-    let backend = Arc::new(MockBackend::new(Duration::ZERO));
+    let world = Arc::new(FakeWorld::new(Duration::ZERO));
     let opened = Rc::new(RefCell::new(None));
     cx.update(|cx| {
         let bounds = Bounds {
@@ -129,12 +129,13 @@ fn open() -> (HeadlessAppContext, AnyWindowHandle, Arc<MockBackend>) {
             show: false,
             ..Default::default()
         };
-        let (backend, opened) = (backend.clone(), opened.clone());
+        let (world, opened) = (world.clone(), opened.clone());
         let diagnostics = capture.diagnostics.clone();
         open_window(options, cx, move |window, cx| {
             let layout = Layout::default();
-            let parts = backend.parts();
-            let state = cx.new(|cx| AppState::new(parts, diagnostics, layout, cx));
+            let parts = world.parts();
+            let state =
+                cx.new(|cx| WindowState::new(parts, diagnostics, layout, cx));
             *opened.borrow_mut() = Some((window.window_handle(), state.clone()));
             cx.new(|cx| Workbench::new(state, window, cx))
         })
@@ -153,5 +154,5 @@ fn open() -> (HeadlessAppContext, AnyWindowHandle, Arc<MockBackend>) {
         });
     });
     cx.run_until_parked();
-    (cx, window, backend)
+    (cx, window, world)
 }

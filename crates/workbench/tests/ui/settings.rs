@@ -2,10 +2,10 @@
 
 use std::cell::RefCell;
 
-use app_state::Notice;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{ClipboardItem, OwnedMenuItem};
 use serde_json::json;
+use window::Notice;
 use workbench::actions::{
     CopyPath, NextTab, OpenSettings, OpenThemes, PreviousTab, Quit, ZoomIn,
     ZoomReset,
@@ -24,12 +24,12 @@ impl Test {
     }
 
     fn write_settings(&self, text: &str, cx: &mut TestAppContext) {
-        self.backend.write_settings(text);
+        self.world.write_settings(text);
         self.draw(cx);
     }
 
     fn write_keys(&self, text: &str, cx: &mut TestAppContext) {
-        self.backend.write_keys(text);
+        self.world.write_keys(text);
         self.draw(cx);
     }
 
@@ -105,7 +105,7 @@ fn a_change_of_the_file_is_seen_in_the_open_window(cx: &mut TestAppContext) {
             .update(cx, |it, cx| it.set("editor.tab-width", Some(json!(6)), cx));
     });
     test.wait_for_write(cx);
-    assert_eq!(test.backend.settings_file(), broken);
+    assert_eq!(test.world.settings_file(), broken);
     assert_eq!(tab_width(cx), 2);
     test.write_settings("", cx);
     assert_eq!(
@@ -135,9 +135,9 @@ fn the_window_writes_only_what_is_changed(cx: &mut TestAppContext) {
     });
     // It holds at once and is written a while later.
     assert!(test.look(cx, |it, cx| it.settings(cx).editor.wrap));
-    assert!(!test.backend.settings_file().contains("wrap"));
+    assert!(!test.world.settings_file().contains("wrap"));
     test.wait_for_write(cx);
-    let content = test.backend.settings_file();
+    let content = test.world.settings_file();
     assert!(content.contains("# mine\n[editor]\n"), "{content}");
     assert!(
         content.contains("tab-width = 2 # wide\nfuture = 1\n"),
@@ -150,7 +150,7 @@ fn the_window_writes_only_what_is_changed(cx: &mut TestAppContext) {
             .update(cx, |it, cx| it.set("editor.wrap", Some(json!(false)), cx));
     });
     test.wait_for_write(cx);
-    assert!(!test.backend.settings_file().contains("wrap"));
+    assert!(!test.world.settings_file().contains("wrap"));
 
     // A value that is not allowed changes nothing.
     test.act(cx, |it, cx| {
@@ -232,7 +232,7 @@ fn a_theme_is_seen_in_the_palette_before_it_is_chosen(cx: &mut TestAppContext) {
     test.press("enter", cx);
     assert_eq!(Test::theme(cx), "Default Light");
     test.wait_for_write(cx);
-    let content = test.backend.settings_file();
+    let content = test.world.settings_file();
     assert!(content.contains("theme = \"light\""), "{content}");
     assert!(
         !content.contains("light-theme"),
@@ -264,7 +264,7 @@ fn quit_asks_about_unsaved_text(cx: &mut TestAppContext) {
     })
     .unwrap();
     cx.run_until_parked();
-    let saved = test.backend.file_on_disk(&cwd, "a.rs");
+    let saved = test.world.file_on_disk(&cwd, "a.rs");
     assert_eq!(saved.as_deref(), Some(format!("x{TEXT}").as_str()));
     assert_eq!(cx.windows(), [] as [gpui_kit::AnyWindowHandle; 0]);
     test.capture.expect_errors(&[]);
@@ -273,7 +273,7 @@ fn quit_asks_about_unsaved_text(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_text_is_saved_by_itself_after_a_pause(cx: &mut TestAppContext) {
     let (test, cwd) = open_files("settings-autosave", &[("a.rs", TEXT)], cx);
-    let on_disk = || test.backend.file_on_disk(&cwd, "a.rs").unwrap();
+    let on_disk = || test.world.file_on_disk(&cwd, "a.rs").unwrap();
     test.go_to(1, 1, cx);
     test.write("x", cx);
     cx.executor().advance_clock(Duration::from_secs(60));
@@ -292,7 +292,7 @@ fn a_text_is_saved_by_itself_after_a_pause(cx: &mut TestAppContext) {
     assert_eq!(on_disk(), format!("xy{TEXT}"));
 
     // Another program has changed the file: the user has to say which one stays.
-    test.backend.write_file(&cwd, "a.rs", Some("other"));
+    test.world.write_file(&cwd, "a.rs", Some("other"));
     test.write("z", cx);
     cx.executor().advance_clock(Duration::from_secs(10));
     test.draw(cx);

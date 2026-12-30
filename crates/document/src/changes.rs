@@ -1,4 +1,4 @@
-//! The marks of changed lines in the margin of the editor. The backend compares the text with the last
+//! The marks of changed lines in the margin of the editor. The proxy compares the text with the last
 //! commit, in the background and after a pause in the writing. Until it answers, the kit moves the
 //! marks with their lines.
 
@@ -37,7 +37,7 @@ enum Look {
     None,
     /// The pause runs, a new change begins it anew.
     Waits { _task: Task<()> },
-    /// The backend compares. `again` when it is to do it once more: ending it would mean that with
+    /// The proxy compares. `again` when it is to do it once more: ending it would mean that with
     /// changes that come fast there is never an answer.
     Runs { _task: Task<()>, again: bool },
 }

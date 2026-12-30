@@ -1,4 +1,4 @@
-//! The text of a document as the backend has been told of it, and its last changes. No window.
+//! The text of a document as the proxy has been told of it, and its last changes. No window.
 
 use crate::DocumentEdit;
 use std::collections::VecDeque;

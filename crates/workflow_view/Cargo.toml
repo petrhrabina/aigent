@@ -17,12 +17,12 @@ gpui-kit   = { workspace = true }
 serde_json = { workspace = true }
 tracing    = { workspace = true }
 
-app_state = { workspace = true }
-domain    = { workspace = true }
-loadable  = { workspace = true }
-record    = { workspace = true }
-ui        = { workspace = true }
-workflow  = { workspace = true }
+loadable = { workspace = true }
+project  = { workspace = true }
+record   = { workspace = true }
+ui       = { workspace = true }
+window   = { workspace = true }
+workflow = { workspace = true }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

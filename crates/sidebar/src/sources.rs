@@ -1,10 +1,10 @@
-//! Joins the documentation and the files of the backend to the common tree.
+//! Joins the documentation and the files of the workspace to the common tree.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use app_state::AppState;
 use diagnostics::Call;
+use window::WindowState;
 
 use explorer::{Explorer, Files};
 use gpui_kit::App;
@@ -65,7 +65,7 @@ pub struct FileExplorerSource {
 }
 
 impl FileExplorerSource {
-    pub fn new(state: &AppState, cx: &App) -> Self {
+    pub fn new(state: &WindowState, cx: &App) -> Self {
         let explorer = state.explorer().map(|it| it.read(cx));
         let searcher = state.search().map(|it| it.names.read(cx).searcher());
         Self {

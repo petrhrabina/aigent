@@ -4,7 +4,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use app_state::AppState;
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable,
@@ -26,6 +25,7 @@ use transcript::{
     FileEdit, Item, ItemContent, Subagent, ToolState, ToolUse, TurnEnd,
 };
 use ui::{dollars, line_counts, markdown, message, seconds};
+use window::WindowState;
 
 use crate::output::{OnToggle, Output, Part};
 
@@ -39,7 +39,7 @@ const FILES: usize = 5;
 const SHORT: usize = 40;
 
 pub(crate) struct ItemView {
-    app: Entity<AppState>,
+    app: Entity<WindowState>,
     item: Arc<Item>,
     /// The folder of the thread, paths in it are shown without it.
     cwd: Arc<Path>,
@@ -63,7 +63,7 @@ struct Text {
 
 impl ItemView {
     pub(crate) fn new(
-        app: Entity<AppState>,
+        app: Entity<WindowState>,
         item: Arc<Item>,
         cwd: Arc<Path>,
         is_working: bool,
@@ -215,7 +215,10 @@ impl ItemView {
                         .child(tool_name(&tool.name).to_string()),
                 )
                 .child(Self::path(subject, cx))
-                .children(edit.lines.map(|lines| line_counts(lines, cx)))
+                .children(
+                    edit.lines
+                        .map(|lines| line_counts(lines.added, lines.removed, cx)),
+                )
                 .test_support();
             return framed(cx).child(head).into_any_element();
         }
@@ -330,7 +333,7 @@ impl ItemView {
                 .when(edit.texts.is_none(), |this| {
                     this.child(message("no diff", cx))
                 })
-                .children(edit.lines.map(|lines| line_counts(lines, cx)))
+                .children(edit.lines.map(|lines| line_counts(lines.added, lines.removed, cx)))
                 .test_support()
         });
         let label = if self.is_open {

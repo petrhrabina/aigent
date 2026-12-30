@@ -7,7 +7,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use app_state::update;
 use diagnostics::Failure;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, h_flex,
@@ -21,6 +20,7 @@ use gpui_kit::{
     AppContext, Context, Entity, EventEmitter, IntoElement, ParentElement, Render,
     SharedString, Styled, Task, Window, div, px,
 };
+use window::update;
 
 /// The id of the root folder.
 const ROOT: &str = "";

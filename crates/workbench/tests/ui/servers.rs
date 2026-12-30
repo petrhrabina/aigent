@@ -4,11 +4,11 @@ use loadable::Loadable;
 use std::cell::RefCell;
 use std::path::PathBuf;
 
-use app_state::Notice;
 use gpui_kit::component::input::EditorState;
 use lsp::{
     CodeDiagnostic, FileDiagnostics, News, ServerWork, Severity, Utf16Position,
 };
+use window::Notice;
 use workbench::actions::{GoBack, GoForward, ShowProblems};
 
 use super::*;
@@ -22,7 +22,7 @@ pub(super) fn open_files(
     let test = open(name, 4, cx);
     let cwd = test.read(cx, |state| state.cwd().unwrap());
     for (path, text) in files {
-        test.backend.write_file(&cwd, path, Some(text));
+        test.world.write_file(&cwd, path, Some(text));
     }
     cx.update_window(test.window, |_, window, _| window.activate_window())
         .unwrap();
@@ -153,7 +153,7 @@ fn a_definition_in_another_file_opens_it_and_the_arrow_returns(
     test.run(GoBack, cx);
     assert_eq!(test.place(cx), there());
     // A page that is opened now is still remembered.
-    test.act(cx, app_state::AppState::open_problems);
+    test.act(cx, window::WindowState::open_problems);
     test.run(GoBack, cx);
     let view = test.read(cx, |state| state.view.clone());
     assert_ne!(view, View::Problems);
@@ -210,7 +210,7 @@ fn a_rename_edits_open_and_closed_files_and_saves_none(cx: &mut TestAppContext) 
     let is_selected = test.read(cx, |state| state.tab);
     assert_eq!(is_selected, Some(0), "the user stays where they are");
     for (path, text) in files {
-        let on_disk = test.backend.file_on_disk(&cwd, path);
+        let on_disk = test.world.file_on_disk(&cwd, path);
         assert_eq!(on_disk.as_deref(), Some(text), "nothing is written");
     }
     // One step to undo in each, also in the one that nobody has looked at yet.
@@ -220,7 +220,7 @@ fn a_rename_edits_open_and_closed_files_and_saves_none(cx: &mut TestAppContext) 
     assert_eq!(test.text(cx), files[2].1);
     test.press("cmd-shift-z", cx);
     test.press("cmd-alt-s", cx);
-    let saved = test.backend.file_on_disk(&cwd, "c.rs").unwrap();
+    let saved = test.world.file_on_disk(&cwd, "c.rs").unwrap();
     assert_eq!(saved, "use b::assist;\nfn helpers() { assist() }\n");
     test.capture.expect_errors(&[]);
 }
@@ -363,7 +363,7 @@ fn the_problems_are_listed_by_files_and_lead_to_their_places(
         cx,
     );
     let send = |path: &str, items: &[(u32, Severity, &str)]| {
-        test.backend.send_servers(&told(&cwd, path, items));
+        test.world.send_servers(&told(&cwd, path, items));
     };
     send("a.rs", &[(2, Warning, "unused"), (0, Hint, "a hint")]);
     send(
@@ -426,7 +426,7 @@ fn thousands_of_problems_rest_and_only_those_in_sight_are_drawn(
     let many: Vec<_> = (0..2000)
         .map(|line| (line, Severity::Error, "it is bad"))
         .collect();
-    test.backend.send_servers(&told(&cwd, "b.rs", &many));
+    test.world.send_servers(&told(&cwd, "b.rs", &many));
     test.pass_a_while(cx);
     test.run(ShowProblems, cx);
     test.pass_a_while(cx);
@@ -436,7 +436,7 @@ fn thousands_of_problems_rest_and_only_those_in_sight_are_drawn(
     // A server that says the same again changes nothing.
     let before = test.draws.get();
     for _ in 0..20 {
-        test.backend.send_servers(&told(&cwd, "b.rs", &many));
+        test.world.send_servers(&told(&cwd, "b.rs", &many));
         cx.executor().advance_clock(Duration::from_millis(100));
         cx.run_until_parked();
     }
@@ -501,7 +501,8 @@ fn one_implementation_is_a_jump_and_more_of_them_a_list(cx: &mut TestAppContext)
     test.press("cmd-f12", cx);
     test.pass_a_while(cx);
     test.sidebar_says("Implementations of Move", cx);
-    let count = |state: &AppState, cx: &App| state.places().read(cx).found().count;
+    let count =
+        |state: &WindowState, cx: &App| state.places().read(cx).found().count;
     assert_eq!(test.read_with(cx, count), 2);
     // Nothing to go to is said.
     test.go_to(3, 8, cx);
@@ -555,7 +556,7 @@ fn the_palette_goes_to_symbols(cx: &mut TestAppContext) {
 fn a_file_is_formatted_by_a_key_and_when_it_is_saved(cx: &mut TestAppContext) {
     let content = "fn  a() {}\nfn  b() {}\n";
     let (test, cwd) = open_files("servers-format", &[("a.rs", content)], cx);
-    let on_disk = || test.backend.file_on_disk(&cwd, "a.rs").unwrap();
+    let on_disk = || test.world.file_on_disk(&cwd, "a.rs").unwrap();
     test.go_to(2, 6, cx);
     test.press("alt-shift-f", cx);
     test.pass_a_while(cx);
@@ -574,7 +575,7 @@ fn a_file_is_formatted_by_a_key_and_when_it_is_saved(cx: &mut TestAppContext) {
     test.press("cmd-s", cx);
     test.pass_a_while(cx);
     assert_eq!(on_disk(), "fn  a() {}\nfn b() {}\n");
-    test.act(cx, app_state::AppState::toggle_format_on_save);
+    test.act(cx, window::WindowState::toggle_format_on_save);
     test.go_to(1, 1, cx);
     test.write("//   c\n", cx);
     test.press("cmd-s", cx);
@@ -586,7 +587,7 @@ fn a_file_is_formatted_by_a_key_and_when_it_is_saved(cx: &mut TestAppContext) {
     );
 
     // Without an answer it is saved as it is.
-    test.backend.never_format();
+    test.world.never_format();
     test.write("//   d\n", cx);
     test.press("cmd-s", cx);
     let started = on_disk();
@@ -595,7 +596,7 @@ fn a_file_is_formatted_by_a_key_and_when_it_is_saved(cx: &mut TestAppContext) {
     test.pass_a_while(cx);
     assert_eq!(on_disk(), test.text(cx));
     assert!(on_disk().contains("//   d\n"));
-    let is_unsaved = test.read_with(cx, AppState::has_unsaved_files);
+    let is_unsaved = test.read_with(cx, WindowState::has_unsaved_files);
     assert!(!is_unsaved);
     test.capture.expect_errors(&[]);
 }
@@ -610,7 +611,7 @@ fn the_work_of_a_server_is_seen_seldom_and_its_end_is_told(cx: &mut TestAppConte
             message: Some(message),
             percent: None,
         });
-        test.backend.send_servers(&News::Work {
+        test.world.send_servers(&News::Work {
             cwd: cwd.clone(),
             id: (7, "index".into()),
             work,
@@ -641,7 +642,7 @@ fn the_work_of_a_server_is_seen_seldom_and_its_end_is_told(cx: &mut TestAppConte
         })
         .detach();
     });
-    test.backend.send_servers(&News::Failed {
+    test.world.send_servers(&News::Failed {
         cwd: cwd.clone(),
         name: "Rust".into(),
         why: "It has stopped by itself".into(),
@@ -652,6 +653,6 @@ fn the_work_of_a_server_is_seen_seldom_and_its_end_is_told(cx: &mut TestAppConte
     test.press("cmd-k", cx);
     test.press("cmd-r", cx);
     test.pass_a_while(cx);
-    assert_eq!(test.backend.restarts(), [cwd]);
+    assert_eq!(test.world.restarts(), [cwd]);
     test.capture.expect_errors(&[]);
 }

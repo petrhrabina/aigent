@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use diagnostics::{Call, note};
-use domain::WorkspaceId;
 use gpui_kit::{AppContext, Context, Entity, EventEmitter, Subscription, Task};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use workspace::WorkspaceId;
 
 use crate::{Error, Phase, Program, Shells, Size, Start, Terminal, TerminalEvent};
 

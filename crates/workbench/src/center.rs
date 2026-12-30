@@ -2,7 +2,6 @@
 //! first tab is the page (`View`), it cannot be closed, and the arrows back and forward move in it.
 //! The files and diffs are after it.
 
-use app_state::{EditorTab, TabKind, View};
 use document::{DocumentState, Trouble};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -20,6 +19,7 @@ use gpui_kit::{
     Styled, TestSupportExt, div, px,
 };
 use ui::message;
+use window::{EditorTab, TabKind, View};
 
 use crate::Workbench;
 use crate::changes::{NextChange, PreviousChange, ShowFileChanges, path_of};
@@ -289,7 +289,7 @@ impl Workbench {
                     "Show all that is changed in the file since the last commit",
                 )
                 .on_click(move |_, _, cx| {
-                    comparing.update(cx, app_state::AppState::open_diff_of_edit);
+                    comparing.update(cx, window::WindowState::open_diff_of_edit);
                 })
         });
         [file].into_iter().chain(diff).collect()

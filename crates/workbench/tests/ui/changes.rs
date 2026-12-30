@@ -1,16 +1,15 @@
 //! The changes in git in the window: the list, the diff, the commit, throwing away and the marks in
-//! the editor. What holds for both backends runs over both.
+//! the editor. What holds for both worlds runs over both.
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
-use backend::LocalBackend;
 use diagnostics::capture_all_threads;
 use document::{Copies, Document, Trouble};
-use domain::BackendError;
 use git::{ChangeKind, Staged};
 use gpui_kit::component::RopeExt as _;
 use gpui_kit::component::input::EditorState;
+use window::LocalParts;
 use workspace::Store as _;
 
 use super::real::{Disk, open_again, open_store};
@@ -30,8 +29,8 @@ struct Start<B> {
     _disk: Option<Disk>,
 }
 
-/// What a test needs of a backend besides its trait.
-trait World: Backend + Sized + 'static {
+/// What a test needs of a world besides its trait.
+trait World: Sized + 'static {
     fn start(name: &str, cx: &mut TestAppContext) -> Start<Self>;
 
     /// Writes a file as another program does, `None` removes it.
@@ -45,14 +44,14 @@ trait World: Backend + Sized + 'static {
     fn allow_commit(&self, cwd: &Path);
 }
 
-impl World for MockBackend {
+impl World for FakeWorld {
     fn start(name: &str, cx: &mut TestAppContext) -> Start<Self> {
         // Nothing runs in this workspace, so the window comes to rest.
         let test = open(name, 4, cx);
         test.act(cx, |state, cx| state.open_panel(Panel::Changes, cx));
         let cwd = test.read(cx, |state| state.cwd().unwrap());
-        let content = Copies::open(&*test.backend, &cwd, CHANGED).unwrap().text;
-        test.backend
+        let content = Copies::open(&*test.world, &cwd, CHANGED).unwrap().text;
+        test.world
             .write_file(&cwd, CHANGED, Some(&format!("{content}changed\n")));
         test.draw(cx);
         Start {
@@ -73,7 +72,7 @@ impl World for MockBackend {
     }
 
     fn refuse_commit(&self, _: &Path, lines: &str) {
-        self.refuse_next_commit(BackendError::refused(lines));
+        self.refuse_next_commit(lines);
     }
 
     fn allow_commit(&self, _: &Path) {}
@@ -87,7 +86,7 @@ fn committed() -> String {
         .concat()
 }
 
-impl World for LocalBackend {
+impl World for LocalParts {
     fn start(name: &str, cx: &mut TestAppContext) -> Start<Self> {
         for variable in ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"] {
             #[expect(
@@ -125,9 +124,9 @@ impl World for LocalBackend {
             .unwrap();
         fs::write(cwd.join(CHANGED), committed().replace("line 9\n", "nine\n"))
             .unwrap();
-        let backend = LocalBackend::new(open_store());
-        backend.workspaces().add(&cwd).unwrap();
-        let test = open_again(capture_all_threads(name), backend, cx);
+        let world = LocalParts::new(open_store());
+        world.workspaces().add(&cwd).unwrap();
+        let test = open_again(capture_all_threads(name), world, cx);
         test.act(cx, |state, cx| state.open_panel(Panel::Changes, cx));
         let cwd = test.read(cx, |state| state.cwd().unwrap());
         Start {
@@ -164,7 +163,7 @@ impl World for LocalBackend {
 }
 
 impl<B: World> Start<B> {
-    /// Draws until it is so. The real backend tells of the disk by itself and later.
+    /// Draws until it is so. The real world tells of the disk by itself and later.
     fn until(
         &self,
         what: &str,
@@ -185,11 +184,11 @@ impl<B: World> Start<B> {
     }
 
     fn put(&self, path: &str, text: Option<&str>) {
-        self.test.backend.put(&self.cwd, path, text);
+        self.test.world.put(&self.cwd, path, text);
     }
 
     fn on_disk(&self, path: &str) -> Option<String> {
-        self.test.backend.on_disk(&self.cwd, path)
+        self.test.world.on_disk(&self.cwd, path)
     }
 
     /// The changed files as the panel has them.
@@ -300,7 +299,7 @@ fn a_change_is_read_and_committed<B: World>(name: &str, cx: &mut TestAppContext)
     test.write("From the window", cx);
 
     // A hook refuses it: what it said is in the panel, and the message and the index stay.
-    test.backend
+    test.world
         .refuse_commit(&start.cwd, "the tests\n2 of them failed");
     test.click("commit", cx);
     start.until("the refusal", cx, |test, cx| {
@@ -308,7 +307,7 @@ fn a_change_is_read_and_committed<B: World>(name: &str, cx: &mut TestAppContext)
     });
     assert!(test.has(CHANGED, cx));
     assert!(test.listed(cx).iter().all(|it| it.2 == Staged::Yes));
-    test.backend.allow_commit(&start.cwd);
+    test.world.allow_commit(&start.cwd);
 
     test.click("commit", cx);
     start.until("the commit", cx, |test, cx| test.listed(cx).is_empty());
@@ -327,12 +326,12 @@ fn a_change_is_read_and_committed<B: World>(name: &str, cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn a_change_is_read_and_committed_in_the_mock(cx: &mut TestAppContext) {
-    a_change_is_read_and_committed::<MockBackend>("changes-commit", cx);
+    a_change_is_read_and_committed::<FakeWorld>("changes-commit", cx);
 }
 
 #[gpui_kit::test]
 fn a_change_is_read_and_committed_for_real(cx: &mut TestAppContext) {
-    a_change_is_read_and_committed::<LocalBackend>("changes-commit-real", cx);
+    a_change_is_read_and_committed::<LocalParts>("changes-commit-real", cx);
 }
 
 fn what_is_thrown_away_is_asked_about<B: World>(
@@ -410,12 +409,12 @@ fn what_is_thrown_away_is_asked_about<B: World>(
 
 #[gpui_kit::test]
 fn what_is_thrown_away_is_asked_about_in_the_mock(cx: &mut TestAppContext) {
-    what_is_thrown_away_is_asked_about::<MockBackend>("changes-throw", cx);
+    what_is_thrown_away_is_asked_about::<FakeWorld>("changes-throw", cx);
 }
 
 #[gpui_kit::test]
 fn what_is_thrown_away_is_asked_about_for_real(cx: &mut TestAppContext) {
-    what_is_thrown_away_is_asked_about::<LocalBackend>("changes-throw-real", cx);
+    what_is_thrown_away_is_asked_about::<LocalParts>("changes-throw-real", cx);
 }
 
 fn the_editor_marks_what_is_changed<B: World>(name: &str, cx: &mut TestAppContext) {
@@ -515,19 +514,19 @@ fn the_editor_marks_what_is_changed<B: World>(name: &str, cx: &mut TestAppContex
 
 #[gpui_kit::test]
 fn the_editor_marks_what_is_changed_in_the_mock(cx: &mut TestAppContext) {
-    the_editor_marks_what_is_changed::<MockBackend>("changes-marks", cx);
+    the_editor_marks_what_is_changed::<FakeWorld>("changes-marks", cx);
 }
 
 #[gpui_kit::test]
 fn the_editor_marks_what_is_changed_for_real(cx: &mut TestAppContext) {
-    the_editor_marks_what_is_changed::<LocalBackend>("changes-marks-real", cx);
+    the_editor_marks_what_is_changed::<LocalParts>("changes-marks-real", cx);
 }
 
 fn a_diff_stays_in_its_place<B: World>(name: &str, cx: &mut TestAppContext) {
     let start = B::start(name, cx);
     let test = &start.test;
     // Not open any more, or the text of the open one would count.
-    let committed = test.backend.on_disk(&start.cwd, CLEAN).unwrap();
+    let committed = test.world.on_disk(&start.cwd, CLEAN).unwrap();
     let content = |above: &str| {
         let lines = (1..=400).map(|line| format!("row {line}\n"));
         above.to_string() + &lines.collect::<String>() + &committed
@@ -586,12 +585,12 @@ fn a_diff_stays_in_its_place<B: World>(name: &str, cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_diff_stays_in_its_place_in_the_mock(cx: &mut TestAppContext) {
-    a_diff_stays_in_its_place::<MockBackend>("changes-place", cx);
+    a_diff_stays_in_its_place::<FakeWorld>("changes-place", cx);
 }
 
 #[gpui_kit::test]
 fn a_diff_stays_in_its_place_for_real(cx: &mut TestAppContext) {
-    a_diff_stays_in_its_place::<LocalBackend>("changes-place-real", cx);
+    a_diff_stays_in_its_place::<LocalParts>("changes-place-real", cx);
 }
 
 fn a_file_changed_after_staging_is_staged_partly<B: World>(
@@ -635,12 +634,12 @@ fn a_file_changed_after_staging_is_staged_partly<B: World>(
 fn a_file_changed_after_staging_is_staged_partly_in_the_mock(
     cx: &mut TestAppContext,
 ) {
-    a_file_changed_after_staging_is_staged_partly::<MockBackend>("changes-part", cx);
+    a_file_changed_after_staging_is_staged_partly::<FakeWorld>("changes-part", cx);
 }
 
 #[gpui_kit::test]
 fn a_file_changed_after_staging_is_staged_partly_for_real(cx: &mut TestAppContext) {
-    a_file_changed_after_staging_is_staged_partly::<LocalBackend>(
+    a_file_changed_after_staging_is_staged_partly::<LocalParts>(
         "changes-part-real",
         cx,
     );

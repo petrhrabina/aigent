@@ -1,17 +1,17 @@
-//! Projects and worktrees in the window. The flow is over the real backend: a repository on the disk,
+//! Projects and worktrees in the window. The flow is over the real world: a repository on the disk,
 //! the program `git`, a shell and the stand-in for Claude Code.
 
 use std::path::Path;
 
-use app_state::Question;
-use backend::LocalBackend;
 use diagnostics::capture_all_threads;
-use domain::{Worktree, WorktreeId};
 use gpui_kit::SharedString;
+use window::LocalParts;
+use window::Question;
 use workspace::Store as _;
+use worktree::{Worktree, WorktreeId};
 
 use super::claude::World;
-use super::real::{commit_all, open_store, open_with_shells};
+use super::real::{commit_all, open_again, open_store};
 use super::terminals::{shell, wait_for_text};
 use super::*;
 
@@ -67,25 +67,21 @@ async fn a_project_is_worked_on_in_a_worktree_from_its_start_to_its_end(
     let world = World::new();
     commit_all(&world.cwd);
     let shell = shell(&world.disk, "echo '{\"tasks\":[]}'");
-    let backend = || {
-        LocalBackend::in_environment(open_store(), shell.1.clone())
+    let parts = || {
+        LocalParts::in_environment(open_store(), shell.1.clone())
+            .with_programs(shell.0.clone())
             .with_claude(world.settings())
             .unwrap()
     };
-    let first = backend();
+    let first = parts();
     first.workspaces().add(&world.cwd).unwrap();
-    let test = open_with_shells(
-        capture_all_threads("projects-real"),
-        first,
-        shell.clone(),
-        cx,
-    );
+    let test = open_again(capture_all_threads("projects-real"), first, cx);
 
     test.click("new-project", cx);
     test.write("Invoices", cx);
     test.click("submit-form", cx);
     let project = test.read(cx, |state| state.project.clone()).unwrap();
-    // What the backend does not have is not on the page.
+    // What the world does not have is not on the page.
     assert_eq!(test.count("run-workflow", cx), 0);
     assert_eq!(test.count("retry-context", cx), 0);
     test.click("add-worktree", cx);
@@ -125,7 +121,7 @@ async fn a_project_is_worked_on_in_a_worktree_from_its_start_to_its_end(
     });
     let Test {
         capture,
-        backend: ended,
+        world: ended,
         state,
         window,
         ..
@@ -136,7 +132,7 @@ async fn a_project_is_worked_on_in_a_worktree_from_its_start_to_its_end(
     cx.run_until_parked();
     drop(ended);
 
-    let test = open_with_shells(capture, backend(), shell, cx);
+    let test = open_again(capture, parts(), cx);
     test.read_with(cx, |state, cx| {
         assert_eq!(state.root.as_ref(), Some(&worktree.id));
         assert_eq!(state.selected_thread.as_ref(), Some(&thread.id));

@@ -3,13 +3,13 @@
 use loadable::Loadable;
 use std::sync::Arc;
 
-use app_state::{AppState, View};
 use gpui_kit::{
     AnyElement, App, AppContext, Entity, IntoElement, Subscription, Window,
 };
 use page::{Content, Scope};
 use page_view::{LinkClicked, PageView};
 use ui::{failed, loading};
+use window::{View, WindowState};
 
 /// The view of the page that was open last.
 #[derive(Default)]
@@ -30,7 +30,7 @@ impl OpenPage {
     /// user has opened in it.
     pub(crate) fn follow(
         &mut self,
-        state: &Entity<AppState>,
+        state: &Entity<WindowState>,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -74,7 +74,7 @@ impl OpenPage {
         });
     }
 
-    pub(crate) fn draw(&self, state: &Entity<AppState>, cx: &App) -> AnyElement {
+    pub(crate) fn draw(&self, state: &Entity<WindowState>, cx: &App) -> AnyElement {
         match state.read(cx).page(cx) {
             None | Some(Loadable::Loading) => loading(cx),
             Some(Loadable::Failed(error)) => {

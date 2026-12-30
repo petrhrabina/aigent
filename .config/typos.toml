@@ -3,7 +3,7 @@
 [files]
 # These are in Czech, or the files of other projects.
 extend-exclude = [
-  "crates/mock_backend/data",
+  "crates/fake_world/data",
   "Taskfile.yml",
   "taskfiles",
   "CLAUDE.md",
