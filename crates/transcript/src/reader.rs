@@ -5,11 +5,6 @@
 //! Two things a stored conversation does not have: the numbers at the end of a turn, and the reason of
 //! an end that Claude itself did not say, such as the limit of turns.
 
-mod items;
-pub(crate) mod tool;
-mod turn;
-mod words;
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -17,15 +12,15 @@ use std::time::{Duration, SystemTime};
 use claude_agent::{
     Assistant, Block, Content, Message, StreamEvent, System, TurnResult, User,
 };
-use domain::{
-    Item, ItemContent, ItemId, Outcome, Subagent, ToolState, ToolUse, TurnEnd,
-};
 use serde_json::{Map, Value};
 
 use crate::edits::{self, Latest};
-use items::Items;
-use turn::Turn;
-use words::Words;
+use crate::items::Items;
+use crate::turn::{self, Turn};
+use crate::words::{self, Words};
+use crate::{
+    Item, ItemContent, ItemId, Outcome, Subagent, ToolState, ToolUse, TurnEnd, tool,
+};
 
 /// The model of what Claude Code says for Claude, for example that the API has refused a request.
 const SYNTHETIC: &str = "<synthetic>";
@@ -87,7 +82,7 @@ type Parent = Option<ItemId>;
 /// Reads a conversation. Each method returns the ids of the items that are new, have changed or are
 /// gone, an item inside of a subagent as the subagent. Nothing means that there is nothing to draw.
 #[derive(Debug, Default)]
-pub struct TranscriptReader {
+pub struct Reader {
     items: Items,
     turn: Option<Turn>,
     /// The message that each one writes now, a subagent and the main Claude.
@@ -149,7 +144,7 @@ impl Voice {
     }
 }
 
-impl TranscriptReader {
+impl Reader {
     /// A whole stored conversation, from `conversations().messages`. A live one can go on from it.
     pub fn stored<'a>(messages: impl IntoIterator<Item = &'a Message>) -> Self {
         let mut reader = Self::default();
@@ -175,12 +170,12 @@ impl TranscriptReader {
     }
 
     /// The user has written the message `id` that ends the answer which is being written.
-    pub(crate) fn cut(&mut self, id: &str, time: SystemTime) {
+    pub fn cut(&mut self, id: &str, time: SystemTime) {
         self.stop(ItemId::new(format!("{id}/cut")), Some(time));
     }
 
     /// The message `id` was not taken by Claude after all, so it is not a part of the conversation.
-    pub(crate) fn take_back(&mut self, id: &str) {
+    pub fn take_back(&mut self, id: &str) {
         let id = ItemId::new(id);
         self.items.remove(&id);
         if self.turn.as_ref().is_some_and(|turn| turn.first == id) {
@@ -189,7 +184,8 @@ impl TranscriptReader {
     }
 
     /// How the last turn has ended, `None` when none has.
-    pub(crate) fn outcome(&self) -> Option<Outcome> {
+    #[must_use]
+    pub fn outcome(&self) -> Option<Outcome> {
         let mut items = self.items.list().iter().rev();
         items.find_map(|item| match &item.content {
             ItemContent::TurnEnd(end) => Some(end.outcome),
@@ -197,6 +193,7 @@ impl TranscriptReader {
         })
     }
 
+    /// The next message of the conversation.
     pub fn read(&mut self, message: &Message) -> Vec<ItemId> {
         match message {
             Message::Assistant(message) => self.assistant(message),
@@ -241,7 +238,8 @@ impl TranscriptReader {
 
     /// The call that the subagent with these messages was started by. One inside of another is known only
     /// after that one was read.
-    pub(crate) fn place_of_subagent(&self, messages: &[Message]) -> Option<ItemId> {
+    #[must_use]
+    pub fn place_of_subagent(&self, messages: &[Message]) -> Option<ItemId> {
         let prompt = messages.iter().find_map(|message| match message {
             Message::User(user) => Some(user.message.content.text()),
             _ => None,

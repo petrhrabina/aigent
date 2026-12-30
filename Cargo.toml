@@ -64,6 +64,7 @@ taskfile        = { path = "crates/taskfile" }
 terminal        = { path = "crates/terminal" }
 terminal_view   = { path = "crates/terminal_view" }
 thread_view     = { path = "crates/thread_view" }
+transcript      = { path = "crates/transcript" }
 ui              = { path = "crates/ui" }
 workbench       = { path = "crates/workbench" }
 workflow        = { path = "crates/workflow" }

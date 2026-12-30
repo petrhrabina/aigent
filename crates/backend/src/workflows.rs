@@ -20,8 +20,6 @@ use store::{RunRow, StepRow, Store};
 use workflow::{ClaudeSource, Definition, Engine, Setup, Start};
 use worktree::Tenant;
 
-use crate::transcript::TranscriptReader;
-
 /// How long the end of the application waits for the runs. Claude tells in it what they have cost.
 const TO_END: Duration = Duration::from_secs(6);
 
@@ -219,7 +217,7 @@ impl Workflows {
             };
             let messages = self.engine.said(id, &of_step.id)?;
             call.tokens = tokens(&messages);
-            let reader = TranscriptReader::stored(&messages);
+            let reader = transcript::Reader::stored(&messages);
             call.prompt =
                 reader.items().iter().find_map(|item| match &item.content {
                     ItemContent::User(text) => Some(text.clone()),

@@ -10,10 +10,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use domain::{BackendError, EditTexts, FileEdit, Item, ItemContent, Result};
 use git::{LineCounts, Patch, PatchFile};
 use git2::DiffOptions;
 use serde_json::Value;
+
+use crate::{EditTexts, Error, FileEdit, Item, ItemContent};
 
 /// The tools that change files and say which.
 const TOOLS: [&str; 4] = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
@@ -242,11 +243,14 @@ pub(crate) fn of_turn(items: &[Arc<Item>], known: &[FileEdit]) -> Vec<FileEdit> 
 }
 
 /// The patch of an edit for the window. `path` is that of the file from `cwd`.
-pub(crate) fn patch(cwd: &Path, path: &str, edit: &FileEdit) -> Result<Patch> {
+///
+/// # Errors
+///
+/// [`Error::NoTexts`] when the conversation does not have them, [`Error::NotCompared`] when git refuses
+/// them.
+pub fn patch(cwd: &Path, path: &str, edit: &FileEdit) -> Result<Patch, Error> {
     let Some(texts) = &edit.texts else {
-        return Err(BackendError::refused(
-            "The conversation does not have the texts of this edit",
-        ));
+        return Err(Error::NoTexts);
     };
     let context = if texts.before.len().max(texts.after.len()) > WHOLE {
         FEW
@@ -254,7 +258,7 @@ pub(crate) fn patch(cwd: &Path, path: &str, edit: &FileEdit) -> Result<Patch> {
         u32::MAX / 2
     };
     let mut shown = patch_of(path, &texts.before, &texts.after, context)
-        .map_err(|error| BackendError::failed("The edit cannot be shown", error))?;
+        .map_err(|error| Error::NotCompared(Arc::new(error)))?;
     // One outside of the folder has a path from the root of the disk.
     if Path::new(path).is_absolute() || !cwd.join(path).is_file() {
         shown.files.clear();
@@ -264,7 +268,8 @@ pub(crate) fn patch(cwd: &Path, path: &str, edit: &FileEdit) -> Result<Patch> {
 
 /// What a tool would change, for the question whether it may. `None` when it is no edit, or one that cannot
 /// be shown as a patch: the question has the words of Claude then.
-pub(crate) fn proposed(tool: &str, input: &Value, cwd: &Path) -> Option<Patch> {
+#[must_use]
+pub fn proposed_patch(tool: &str, input: &Value, cwd: &Path) -> Option<Patch> {
     if !["Edit", "MultiEdit", "Write"].contains(&tool) {
         return None;
     }
@@ -315,7 +320,7 @@ fn patch_of(
     before: &str,
     after: &str,
     context: u32,
-) -> std::result::Result<Patch, git2::Error> {
+) -> Result<Patch, git2::Error> {
     // The names in a patch never begin at the root.
     let name = path.trim_start_matches('/');
     let text = compared(name, before, after, context)?.to_buf()?;
@@ -334,7 +339,7 @@ fn compared<'a>(
     before: &'a str,
     after: &'a str,
     context: u32,
-) -> std::result::Result<git2::Patch<'a>, git2::Error> {
+) -> Result<git2::Patch<'a>, git2::Error> {
     let mut options = DiffOptions::new();
     options.context_lines(context).force_text(true);
     let name = Some(Path::new(name));
@@ -486,7 +491,7 @@ mod tests {
             let mut input = json!({ "file_path": cwd.join("a.txt") });
             let known = input.as_object_mut().unwrap();
             known.extend(fields.as_object().unwrap().clone());
-            proposed(tool, &input, cwd).map(|it| it.text)
+            proposed_patch(tool, &input, cwd).map(|it| it.text)
         };
         let edit = json!({ "old_string": "7", "new_string": "seven" });
         let text = ask("Edit", edit).unwrap();

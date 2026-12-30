@@ -848,6 +848,7 @@ dependencies = [
  "tempfile",
  "thiserror 1.0.69",
  "tracing",
+ "transcript",
  "uuid",
  "workflow",
  "workspace",
@@ -2273,6 +2274,7 @@ dependencies = [
  "project",
  "record",
  "serde_json",
+ "transcript",
  "workspace",
  "worktree",
 ]
@@ -10773,6 +10775,22 @@ dependencies = [
  "thread_local",
  "tracing-core",
  "tracing-log",
+]
+
+[[package]]
+name = "transcript"
+version = "0.4.6"
+dependencies = [
+ "claude_agent",
+ "diagnostics",
+ "fs",
+ "git",
+ "git2",
+ "jiff 1.1.1",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tracing",
 ]
 
 [[package]]

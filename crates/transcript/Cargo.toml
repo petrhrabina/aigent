@@ -1,0 +1,31 @@
+[package]
+name         = "transcript"
+description  = "Conversations of Claude Code as items: what was said, done and changed in files"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "transcript"
+path = "src/transcript.rs"
+
+[dependencies]
+claude_agent = { workspace = true }
+diagnostics  = { workspace = true }
+fs           = { workspace = true }
+git          = { workspace = true }
+git2         = { workspace = true }
+jiff         = { workspace = true }
+serde_json   = { workspace = true }
+thiserror    = { workspace = true }
+tracing      = { workspace = true }
+
+[dev-dependencies]
+jiff     = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

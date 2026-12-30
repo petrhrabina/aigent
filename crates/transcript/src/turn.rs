@@ -2,22 +2,22 @@
 
 use std::time::SystemTime;
 
+use crate::{ItemId, Outcome};
 use claude_agent::TurnResult;
-use domain::{ItemId, Outcome};
 use serde_json::Value;
 
 #[derive(Debug)]
-pub(super) struct Turn {
+pub(crate) struct Turn {
     /// The item it began with, mostly the message of the user.
-    pub(super) first: ItemId,
+    pub(crate) first: ItemId,
     /// The time of its last item that has one.
-    pub(super) time: Option<SystemTime>,
-    pub(super) is_stopped: bool,
-    pub(super) has_failed: bool,
+    pub(crate) time: Option<SystemTime>,
+    pub(crate) is_stopped: bool,
+    pub(crate) has_failed: bool,
 }
 
 impl Turn {
-    pub(super) fn new(first: ItemId) -> Self {
+    pub(crate) fn new(first: ItemId) -> Self {
         Self {
             first,
             time: None,
@@ -26,7 +26,7 @@ impl Turn {
         }
     }
 
-    pub(super) fn outcome(&self) -> Outcome {
+    pub(crate) fn outcome(&self) -> Outcome {
         match (self.is_stopped, self.has_failed) {
             (true, _) => Outcome::Stopped,
             (_, true) => Outcome::Failed,
@@ -36,17 +36,17 @@ impl Turn {
 }
 
 /// The id of the item at the end of the turn that began with `first`.
-pub(super) fn end_of(first: &str) -> ItemId {
+pub(crate) fn end_of(first: &str) -> ItemId {
     ItemId::new(format!("{first}/end"))
 }
 
-pub(super) fn was_aborted(result: &TurnResult) -> bool {
+pub(crate) fn was_aborted(result: &TurnResult) -> bool {
     let reason = result.other.get("terminal_reason").and_then(Value::as_str);
     reason.is_some_and(|reason| reason.starts_with("aborted"))
 }
 
 /// Why the turn has failed, for the user.
-pub(super) fn reason(result: &TurnResult) -> String {
+pub(crate) fn reason(result: &TurnResult) -> String {
     if !result.errors.is_empty() {
         return result.errors.join("\n");
     }

@@ -3,10 +3,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use domain::{Item, ItemContent, ItemId, ToolState};
+use crate::{Item, ItemContent, ItemId, ToolState};
 
 #[derive(Debug, Default)]
-pub(super) struct Items {
+pub(crate) struct Items {
     list: Vec<Arc<Item>>,
     /// The index in `list`, then in the items of the subagent, and so on.
     places: HashMap<ItemId, Vec<usize>>,
@@ -15,15 +15,15 @@ pub(super) struct Items {
 }
 
 impl Items {
-    pub(super) fn list(&self) -> &[Arc<Item>] {
+    pub(crate) fn list(&self) -> &[Arc<Item>] {
         &self.list
     }
 
-    pub(super) fn take_changed(&mut self) -> Vec<ItemId> {
+    pub(crate) fn take_changed(&mut self) -> Vec<ItemId> {
         std::mem::take(&mut self.changed)
     }
 
-    pub(super) fn get(&self, id: &ItemId) -> Option<&Item> {
+    pub(crate) fn get(&self, id: &ItemId) -> Option<&Item> {
         let (first, rest) = self.places.get(id)?.split_first()?;
         let mut item = self.list.get(*first)?;
         for index in rest {
@@ -36,12 +36,12 @@ impl Items {
     }
 
     /// The index in the list of the item, or of the subagent that it is inside of.
-    pub(super) fn index(&self, id: &ItemId) -> Option<usize> {
+    pub(crate) fn index(&self, id: &ItemId) -> Option<usize> {
         self.places.get(id)?.first().copied()
     }
 
     /// Returns `false` when there is no such item.
-    pub(super) fn edit(
+    pub(crate) fn edit(
         &mut self,
         id: &ItemId,
         change: impl FnOnce(&mut Item),
@@ -60,7 +60,7 @@ impl Items {
 
     /// Adds the item to the end, or puts it in place of the one with its id. `parent` is the subagent
     /// that it is inside of.
-    pub(super) fn put(&mut self, parent: Option<&ItemId>, item: Item) {
+    pub(crate) fn put(&mut self, parent: Option<&ItemId>, item: Item) {
         if let Some(known) = self.get(&item.id) {
             if *known != item {
                 self.edit(&item.id.clone(), |known| *known = item);
@@ -95,7 +95,7 @@ impl Items {
     }
 
     /// With all that is inside of it.
-    pub(super) fn remove(&mut self, id: &ItemId) {
+    pub(crate) fn remove(&mut self, id: &ItemId) {
         let Some(place) = self.places.get(id).cloned() else {
             return;
         };
@@ -120,14 +120,14 @@ impl Items {
         places_of(&self.list, &[], &mut self.places);
     }
 
-    pub(super) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.changed
             .extend(self.list.drain(..).map(|item| item.id.clone()));
         self.places.clear();
     }
 
     /// The first subagent with this task that nothing is known about.
-    pub(super) fn empty_subagent(&self, prompt: &str) -> Option<ItemId> {
+    pub(crate) fn empty_subagent(&self, prompt: &str) -> Option<ItemId> {
         fn find(items: &[Arc<Item>], prompt: &str) -> Option<ItemId> {
             items.iter().find_map(|item| match &item.content {
                 ItemContent::Subagent(agent) if agent.items.is_empty() => {
@@ -141,7 +141,7 @@ impl Items {
     }
 
     /// What still runs inside of the subagent has stopped.
-    pub(super) fn stop_inside(&mut self, id: &ItemId) {
+    pub(crate) fn stop_inside(&mut self, id: &ItemId) {
         let is_inside = |item: &Item| match &item.content {
             ItemContent::Subagent(agent) => {
                 agent.items.iter().any(|it| is_running(it))
@@ -158,7 +158,7 @@ impl Items {
     }
 
     /// What still runs from this item on has stopped.
-    pub(super) fn stop_from(&mut self, id: &ItemId) {
+    pub(crate) fn stop_from(&mut self, id: &ItemId) {
         let Some(&first) = self.places.get(id).and_then(|place| place.first())
         else {
             return;

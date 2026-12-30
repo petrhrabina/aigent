@@ -191,3 +191,14 @@ impl From<record::Error> for BackendError {
         }
     }
 }
+
+/// As [`From<workspace::Error>`].
+impl From<transcript::Error> for BackendError {
+    fn from(error: transcript::Error) -> Self {
+        let message = error.to_string();
+        match error {
+            transcript::Error::NoTexts => Self::refused(message),
+            transcript::Error::NotCompared(error) => Self::failed(message, error),
+        }
+    }
+}

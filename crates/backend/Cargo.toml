@@ -15,8 +15,6 @@ path = "src/backend.rs"
 [dependencies]
 crossbeam-channel = { workspace = true }
 futures           = { workspace = true }
-git2              = { workspace = true }
-jiff              = { workspace = true }
 parking_lot       = { workspace = true }
 schemars          = { workspace = true }
 serde             = { workspace = true, features = ["derive"] }
@@ -48,6 +46,7 @@ root         = { workspace = true }
 rpc          = { workspace = true }
 settings     = { workspace = true }
 store        = { workspace = true }
+transcript   = { workspace = true }
 workflow     = { workspace = true }
 workspace    = { workspace = true }
 worktree     = { workspace = true }
@@ -56,6 +55,8 @@ worktree     = { workspace = true }
 tempfile = { workspace = true }
 
 diagnostics = { workspace = true }
+git2        = { workspace = true }
+jiff        = { workspace = true }
 paths       = { workspace = true, features = ["test-support"] }
 process     = { workspace = true, features = ["test-support"] }
 project     = { workspace = true }

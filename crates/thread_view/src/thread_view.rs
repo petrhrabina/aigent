@@ -3,11 +3,11 @@
 mod composer;
 mod context;
 mod item;
+mod messages;
 mod output;
 mod queue;
 mod request;
 mod rows;
-mod transcript;
 
 use std::collections::HashMap;
 
@@ -29,8 +29,8 @@ use gpui_kit::{
 };
 use ui::{Field, failed, loading, message, open_form};
 
+use messages::Transcript;
 use request::{AllowRequest, AllowRequestAlways, CONTEXT, DenyRequest, RequestView};
-use transcript::Transcript;
 
 #[expect(
     clippy::struct_excessive_bools,

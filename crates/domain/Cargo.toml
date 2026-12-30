@@ -23,6 +23,7 @@ language    = { workspace = true }
 loadable    = { workspace = true }
 project     = { workspace = true }
 record      = { workspace = true }
+transcript  = { workspace = true }
 workspace   = { workspace = true }
 worktree    = { workspace = true }
 

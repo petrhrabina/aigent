@@ -21,7 +21,6 @@ use store::ThreadMeta;
 
 use super::choices::{mode_named, written};
 use super::request::Asked;
-use crate::transcript::TranscriptReader;
 
 /// The name of a thread nobody has written anything to yet.
 pub(super) const NEW_THREAD: &str = "New thread";
@@ -67,7 +66,7 @@ pub(super) struct State {
     /// The message that is being written.
     pub draft: String,
     /// `None` until the conversation is read.
-    pub reader: Option<TranscriptReader>,
+    pub reader: Option<transcript::Reader>,
     pub claude: ClaudeState,
     pub session: Option<Arc<Session>>,
     /// Grows with each session, so that the words of an older one are not taken for those of this one.
@@ -495,7 +494,7 @@ impl State {
         self.asked_by = None;
         self.is_unsaved |= self.unanswered.take().is_some();
         self.is_working = false;
-        let outcome = self.reader.as_ref().and_then(TranscriptReader::outcome);
+        let outcome = self.reader.as_ref().and_then(transcript::Reader::outcome);
         self.has_failed = outcome == Some(Outcome::Failed);
         // By a message that is on its way the user has gone on already.
         if self.has_failed && self.sending.is_none() {

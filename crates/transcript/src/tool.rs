@@ -2,11 +2,11 @@
 
 use std::path::Path;
 
+use crate::{ItemContent, Subagent, ToolState, ToolUse};
 use claude_agent::{Block, Content};
-use domain::{ItemContent, Subagent, ToolState, ToolUse};
 use serde_json::Value;
 
-use super::words::{placeholder, without_reminders};
+use crate::words::{placeholder, without_reminders};
 
 /// The parameters that say what a tool does it to, the first one that it has.
 const SUBJECTS: [&str; 12] = [
@@ -28,7 +28,7 @@ const SUBJECTS: [&str; 12] = [
 const SUBAGENT_TOOLS: [&str; 2] = ["Agent", "Task"];
 
 /// `input` is null while Claude is still writing it.
-pub(super) fn called(name: &str, input: &Value) -> ItemContent {
+pub(crate) fn called(name: &str, input: &Value) -> ItemContent {
     let text = |name: &str| input[name].as_str().unwrap_or_default().to_string();
     if SUBAGENT_TOOLS.contains(&name) {
         let kind = text("subagent_type");
@@ -88,7 +88,7 @@ fn first_text(value: &Value) -> Option<&str> {
 }
 
 /// All that a tool is called with, for a command only the command.
-pub(crate) fn parameters(name: &str, input: &Value) -> String {
+fn parameters(name: &str, input: &Value) -> String {
     let Value::Object(fields) = input else {
         return String::new();
     };
@@ -106,7 +106,8 @@ pub(crate) fn parameters(name: &str, input: &Value) -> String {
 
 /// What a tool would do, for the user who has to decide about it: the file and what changes in it, or all
 /// that it is called with. Nothing is left out.
-pub(crate) fn proposed(name: &str, input: &Value) -> String {
+#[must_use]
+pub fn proposed_text(name: &str, input: &Value) -> String {
     let file = input["file_path"].as_str();
     let changes = |edit: &Value| {
         let part = |sign: &str, name: &str| {
@@ -135,7 +136,7 @@ pub(crate) fn proposed(name: &str, input: &Value) -> String {
 }
 
 /// The text to show of what the tool has returned, and its language.
-pub(super) fn output(tool: &ToolUse, text: &str) -> (String, String) {
+pub(crate) fn output(tool: &ToolUse, text: &str) -> (String, String) {
     let text = without_reminders(text);
     if tool.name == "Read"
         && let Some(numberless) = without_numbers(&text)
@@ -157,7 +158,7 @@ fn without_numbers(text: &str) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-pub(super) fn text_of(content: &Content) -> String {
+pub(crate) fn text_of(content: &Content) -> String {
     let blocks = match content {
         Content::Text(text) => return text.clone(),
         Content::Blocks(blocks) => blocks,
@@ -176,7 +177,7 @@ pub(super) fn text_of(content: &Content) -> String {
 }
 
 /// The result of a tool that ran at the API. Its shape is up to the tool.
-pub(super) fn text_of_value(value: &Value) -> String {
+pub(crate) fn text_of_value(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
         Value::Array(items) => {
@@ -263,7 +264,7 @@ mod tests {
             ("Bash", json!({ "command": "ls", "timeout": 5 }), "ls"),
             ("Edit", json!({ "new": 1 }), "new: 1"),
         ] {
-            assert_eq!(proposed(name, &input), expected);
+            assert_eq!(proposed_text(name, &input), expected);
         }
     }
 

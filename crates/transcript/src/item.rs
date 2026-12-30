@@ -1,11 +1,32 @@
-//! What was said and done in a conversation, as the items that the window shows one below another.
-
+use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use crate::ItemId;
 use git::LineCounts;
+
+/// Of an item. Claude Code gives it, or it is made of the id of a message.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ItemId(String);
+
+impl ItemId {
+    /// The id with this text.
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    /// Its text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ItemId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
 
 /// One thing in a conversation. Whoever changes an item makes a new `Arc` of it, so a reader finds
 /// the changed ones by comparing the pointers.
@@ -15,9 +36,11 @@ pub struct Item {
     pub id: ItemId,
     /// When it was finished, or when a tool began. `None` while Claude is still writing it.
     pub time: Option<SystemTime>,
+    /// What it is.
     pub content: ItemContent,
 }
 
+/// What was said or done.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ItemContent {
     /// A message of the user, a plain text.
@@ -26,8 +49,11 @@ pub enum ItemContent {
     Assistant(String),
     /// What Claude thought before the answer, in Markdown.
     Thinking(String),
+    /// Claude has called a tool.
     Tool(ToolUse),
+    /// Claude has given a task to another one.
     Subagent(Subagent),
+    /// Claude has ended with a message of the user.
     TurnEnd(TurnEnd),
     /// Why there is no answer.
     Error(String),
@@ -44,6 +70,7 @@ pub struct ToolUse {
     pub subject: String,
     /// All that it was called with.
     pub input: String,
+    /// How far it is.
     pub state: ToolState,
     /// `None` until the tool ends.
     pub output: Option<String>,
@@ -72,7 +99,9 @@ pub struct FileEdit {
 /// The whole text of a file before an edit and after it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EditTexts {
+    /// Empty when there was no file.
     pub before: Arc<str>,
+    /// As the edit has left it.
     pub after: Arc<str>,
 }
 
@@ -85,6 +114,7 @@ pub struct Subagent {
     pub task: String,
     /// The whole task.
     pub prompt: String,
+    /// How far it is.
     pub state: ToolState,
     /// What it said in the end to the one who asked. `None` until then.
     pub report: Option<String>,
@@ -92,10 +122,12 @@ pub struct Subagent {
     pub items: Vec<Arc<Item>>,
 }
 
+/// How far a tool or a subagent is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolState {
     /// It runs, waits for a permission, or Claude is still writing what to call it with.
     Running,
+    /// It has ended.
     Done,
     /// It ended with an error, or was not allowed.
     Failed,
@@ -107,7 +139,9 @@ pub enum ToolState {
 /// numbers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TurnEnd {
+    /// How it has ended.
     pub outcome: Outcome,
+    /// How long it took.
     pub elapsed: Option<Duration>,
     /// By the prices of the API.
     pub cost_usd: Option<f64>,
@@ -116,8 +150,10 @@ pub struct TurnEnd {
     pub edits: Vec<FileEdit>,
 }
 
+/// How a turn has ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
+    /// Claude has said all it wanted.
     Done,
     /// The user stopped it, an item `Stopped` is before it.
     Stopped,

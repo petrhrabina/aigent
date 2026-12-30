@@ -11,13 +11,13 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use backend::TranscriptReader;
 use claude_agent::Message;
 use diagnostics::capture;
-use domain::{
-    Item, ItemContent, ItemId, Outcome, Subagent, ToolState, ToolUse, TurnEnd,
-};
 use serde_json::{Value, json};
+use transcript::{
+    Item, ItemContent, ItemId, Outcome, Reader, Subagent, ToolState, ToolUse,
+    TurnEnd,
+};
 
 fn message(value: Value) -> Message {
     serde_json::from_value(value).unwrap()
@@ -103,25 +103,25 @@ fn turn_end(fields: &Value) -> Message {
     message(end)
 }
 
-fn read(reader: &mut TranscriptReader, messages: &[Message]) {
+fn read(reader: &mut Reader, messages: &[Message]) {
     for message in messages {
         reader.read(message);
     }
 }
 
-fn contents(reader: &TranscriptReader) -> Vec<ItemContent> {
+fn contents(reader: &Reader) -> Vec<ItemContent> {
     let items = reader.items().iter();
     items.map(|item| item.content.clone()).collect()
 }
 
-fn tool(reader: &TranscriptReader, id: &str) -> ToolUse {
+fn tool(reader: &Reader, id: &str) -> ToolUse {
     match content(reader.items(), id) {
         ItemContent::Tool(tool) => tool.clone(),
         other => panic!("{other:?}"),
     }
 }
 
-fn subagent(reader: &TranscriptReader, id: &str) -> Subagent {
+fn subagent(reader: &Reader, id: &str) -> Subagent {
     match content(reader.items(), id) {
         ItemContent::Subagent(agent) => agent.clone(),
         other => panic!("{other:?}"),
@@ -162,7 +162,7 @@ fn without_numbers(items: &[Arc<Item>]) -> Vec<Item> {
 #[test]
 fn a_streamed_answer_grows_and_the_whole_one_takes_its_place() {
     let capture = capture("transcript-stream");
-    let mut reader = TranscriptReader::default();
+    let mut reader = Reader::default();
     assert_eq!(reader.sent("u", "Hi", time(0)), ids(&["u"]));
     assert_eq!(reader.read(&begins("m")), []);
     let thinks = |text: &str| {
@@ -217,7 +217,7 @@ fn a_streamed_answer_grows_and_the_whole_one_takes_its_place() {
 
 #[test]
 fn tools_side_by_side_get_their_own_results() {
-    let mut reader = TranscriptReader::default();
+    let mut reader = Reader::default();
     reader.sent("u", "Look", time(0));
     let read_file =
         |id: &str, path: &str| call(id, "Read", &json!({ "file_path": path }));
@@ -286,7 +286,7 @@ fn with_subagent(is_live: bool) -> Vec<Message> {
 
 #[test]
 fn a_subagent_has_its_items_inside() {
-    let mut reader = TranscriptReader::default();
+    let mut reader = Reader::default();
     reader.sent("u", "Delegate", time(0));
     let live = with_subagent(true);
     read(&mut reader, &live[..4]);
@@ -307,18 +307,15 @@ fn a_subagent_has_its_items_inside() {
     assert_eq!(inside, ["h1/text-0", "inner", "h2/text-0"]);
 
     // A stored conversation does not have the inside, it is read on its own.
-    let mut stored = TranscriptReader::stored(&with_subagent(false));
-    assert_eq!(
-        subagent(&stored, "agent").items,
-        [] as [std::sync::Arc<domain::Item>; 0]
-    );
+    let mut stored = Reader::stored(&with_subagent(false));
+    assert_eq!(subagent(&stored, "agent").items, [] as [Arc<Item>; 0]);
     assert_eq!(stored.read_subagent(&of_subagent(None)), ids(&["agent"]));
     assert_eq!(subagent(&stored, "agent"), agent);
 }
 
 #[test]
 fn an_interrupted_turn_stops_what_ran() {
-    let mut reader = TranscriptReader::default();
+    let mut reader = Reader::default();
     reader.sent("u", "Count", time(0));
     let sleep = json!({ "command": "sleep 60" });
     read(
@@ -370,7 +367,7 @@ fn an_error_is_shown_once_with_its_reason() {
         "timestamp": stamp(1),
         "message": { "id": "x", "model": "<synthetic>", "content": [text(refused)] },
     }));
-    let mut reader = TranscriptReader::default();
+    let mut reader = Reader::default();
     reader.sent("u", "Hi", time(0));
     reader.read(&from_api);
     reader.read(&turn_end(&json!({
@@ -386,7 +383,7 @@ fn an_error_is_shown_once_with_its_reason() {
     let mut stored = serde_json::to_value(&from_api).unwrap();
     stored.as_object_mut().unwrap().remove("error");
     let stored = [told(0, "u", None, &json!("Hi")), message(stored)];
-    let stored = TranscriptReader::stored(&stored);
+    let stored = Reader::stored(&stored);
     assert_eq!(without_numbers(stored.items()), shown);
 
     // What Claude itself did not say is in the end of the turn, and the cost is of this turn only.
@@ -440,7 +437,7 @@ fn a_conversation_is_the_same_live_and_stored() {
         ),
     ];
 
-    let mut live = TranscriptReader::default();
+    let mut live = Reader::default();
     live.sent("u1", "Fix it", time(0));
     live.read(&message(
         json!({ "type": "system", "subtype": "init", "uuid": "i" }),
@@ -467,7 +464,7 @@ fn a_conversation_is_the_same_live_and_stored() {
     stored.push(told(10, "u2", None, &json!(command)));
     stored.push(told(20, "u3", None, &json!([text("And this")])));
     stored.extend(interrupted);
-    let mut stored = TranscriptReader::stored(&stored);
+    let mut stored = Reader::stored(&stored);
 
     assert_eq!(
         without_numbers(live.items()),
@@ -489,7 +486,7 @@ fn a_conversation_is_the_same_live_and_stored() {
 
 #[test]
 fn a_message_sent_before_the_end_leaves_the_numbers_where_they_belong() {
-    let mut reader = TranscriptReader::default();
+    let mut reader = Reader::default();
     reader.sent("u", "One", time(0));
     reader.read(&says(1, "m", None, &text("1")));
     reader.sent("v", "Two", time(2));
@@ -518,7 +515,7 @@ fn a_command_of_claude_code_is_answered_and_does_not_fail() {
             "message": { "id": "x", "model": "<synthetic>", "content": [text("**15k** tokens")] },
         }))
     };
-    let mut reader = TranscriptReader::default();
+    let mut reader = Reader::default();
     reader.sent("m", "/context", time(1));
     read(&mut reader, &[own("context"), turn_end(&json!({}))]);
     assert_eq!(
@@ -547,7 +544,7 @@ fn a_command_of_claude_code_is_answered_and_does_not_fail() {
 #[test]
 fn the_life_of_a_message_is_a_known_kind() {
     let capture = capture("transcript-lifecycle");
-    let mut reader = TranscriptReader::default();
+    let mut reader = Reader::default();
     let news =
         json!({ "type": "command_lifecycle", "state": "queued", "session_id": "s" });
     read(&mut reader, &[message(news)]);
@@ -556,7 +553,7 @@ fn the_life_of_a_message_is_a_known_kind() {
 
 #[test]
 fn an_end_without_a_reason_closes_the_turn() {
-    let mut reader = TranscriptReader::default();
+    let mut reader = Reader::default();
     reader.sent("u", "Hi", time(0));
     reader.read(&says(
         1,
@@ -590,7 +587,7 @@ fn written(
 }
 
 /// The paths at the end of the turn, with the texts before and after.
-fn edits(reader: &TranscriptReader, end: &str) -> Vec<String> {
+fn edits(reader: &Reader, end: &str) -> Vec<String> {
     let ItemContent::TurnEnd(end) = content(reader.items(), end) else {
         panic!("{end} is no end");
     };
@@ -614,7 +611,7 @@ fn a_turn_ends_with_the_files_it_has_changed() {
         )
     };
     let task = json!({ "prompt": "Help", "description": "Help" });
-    let mut reader = TranscriptReader::default();
+    let mut reader = Reader::default();
     reader.sent("u", "Do it", time(0));
     read(
         &mut reader,
@@ -662,7 +659,7 @@ fn a_turn_ends_with_the_files_it_has_changed() {
 
 #[test]
 fn what_replaces_a_message_and_what_begins_anew() {
-    let mut reader = TranscriptReader::default();
+    let mut reader = Reader::default();
     reader.sent("u", "Hi", time(0));
     reader.read(&says(1, "m", None, &text("Half of an")));
     let mut second =
@@ -680,7 +677,7 @@ fn what_replaces_a_message_and_what_begins_anew() {
 #[test]
 fn what_is_not_known_is_in_the_log() {
     let capture = capture("transcript-unknown");
-    let mut reader = TranscriptReader::default();
+    let mut reader = Reader::default();
     let hologram = json!({ "type": "hologram", "data": "x" });
     for _ in 0..3 {
         read(
@@ -725,7 +722,7 @@ fn every_sample_of_a_real_message_is_read() {
         let lines = fs::read_to_string(folder.join(file)).unwrap();
         for line in lines.lines() {
             // All ids in the samples are the same, so each is read into a conversation of its own.
-            let mut reader = TranscriptReader::default();
+            let mut reader = Reader::default();
             let input = json!({ "command": "text" });
             let caller = json!({
                 "type": "assistant", "uuid": "first",

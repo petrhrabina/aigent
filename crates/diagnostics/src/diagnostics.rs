@@ -88,6 +88,7 @@ const OWN_CRATES: &[&str] = &[
     "terminal",
     "terminal_view",
     "thread_view",
+    "transcript",
     "ui",
     "workbench",
     "workflow",

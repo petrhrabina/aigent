@@ -8,14 +8,12 @@
 mod claude;
 mod colours;
 mod documents;
-mod edits;
 mod language_server;
 mod notifications;
 mod page_tools;
 mod projects;
 mod servers;
 mod threads;
-mod transcript;
 mod workflows;
 
 use std::io;
@@ -51,7 +49,6 @@ use threads::Threads;
 use workflows::Workflows;
 
 pub use claude::ClaudeSettings;
-pub use transcript::TranscriptReader;
 
 /// How long the end of the application waits for the language servers. One that does not listen is
 /// killed a bit sooner.
@@ -621,7 +618,7 @@ impl Backend for LocalBackend {
         path: &str,
         edit: &FileEdit,
     ) -> Result<Patch> {
-        edits::patch(cwd, path, edit)
+        Ok(transcript::patch(cwd, path, edit)?)
     }
 
     fn restart_servers(&self, cwd: &Path) -> Result<()> {

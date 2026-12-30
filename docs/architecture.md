@@ -79,8 +79,8 @@ Výjimku mají jen skripty sestavení (`build.rs`), nejsou součást aplikace.
 | `workspace` | složky, se kterými uživatel pracuje, a jejich pořadí | `domain/workspace`, `store/workspaces`, `app_state/workspaces` | `db`, `fs` |
 | `project` | dlouhodobý kontext práce ve workspace | `domain/workspace`, `store/projects`, `backend/projects` | `db`, `workspace` |
 | `worktree` | složka a větev, kde se na projektu pracuje | `domain/workspace`, `backend/projects`, `proxy/worktrees` | `git`, `project` |
-| `thread` | rozhovory s Claudem: seznam, průběh, fronta, otázky | `domain/thread`, `chat`, `transcript`, `backend/threads*`, `page_tools`, `transcript*`, `claude`, `store/threads`, `app_state/threads` | `claude_agent`, `db`, `git`, `worktree` |
-| `workflow` | kroky, které běží bez uživatele, a jejich běhy | dnešní `workflow`, `domain/workflow`, `backend/workflows`, `store/workflows`, `app_state/workflows`, `definition` | `claude_agent`, `db`, `page`, `record`, `worktree` |
+| `thread` | rozhovory s Claudem: seznam, průběh, fronta, otázky | `domain/thread`, `chat`, `backend/threads*`, `page_tools`, `claude`, `store/threads`, `app_state/threads` | `claude_agent`, `db`, `git`, `page`, `transcript`, `worktree` |
+| `workflow` | kroky, které běží bez uživatele, a jejich běhy | dnešní `workflow`, `domain/workflow`, `backend/workflows`, `store/workflows`, `app_state/workflows`, `definition` | `claude_agent`, `db`, `page`, `record`, `transcript`, `worktree` |
 | `page` | dokumentace z šablon a dat | `pages`, `domain/page`, `backend/pages*`, `app_state/pages` | `fs`, `record` |
 | `record` | záznamy, ze kterých jsou stránky, a jejich schémata | `store/records`, `schema*`, `queries`, `views` | `db`, `fs` |
 | `document` | otevřený soubor a co je v něm neuložené | dnešní `document`, `domain/document`, `backend/documents`, `edits`, `app_state/files`, `edits`, `languages` | `fs`, `git`, `language`, `lsp` |
@@ -99,6 +99,7 @@ Výjimku mají jen skripty sestavení (`build.rs`), nejsou součást aplikace.
 | `fs` | jediný přístup k souborům a sledování jejich změn | `std::fs` ze všech crates, sledování z `backend` |
 | `process` | jediné spouštění programů s prostředím login shellu | `app/environment`, `Command` z ostatních crates |
 | `db` | spojení se SQLite, vlákno pro zápis a pořadí migrací | zbytek `store` |
+| `transcript` | co se v rozhovoru řeklo a udělalo, přečtené ze zpráv Clauda. Čte ho `thread` i `workflow` | `domain/transcript`, `backend/transcript*`, `backend/edits` |
 | `root` | jeden proxy pro každou složku: kdy začne, kdy skončí a komu patří jeho zprávy. Zanikne spolu s `proxy` | `backend/handle`, `roots` |
 | `events` | jeden něco řekne a slyší to všichni, kdo poslouchají | `domain/event` |
 | `keeper` | konec toho, co chvíli nikdo nepotřebuje: proxy složky, session Clauda | `backend/keeper` |

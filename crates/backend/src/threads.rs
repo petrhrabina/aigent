@@ -39,7 +39,6 @@ use worktree::{Folder, Tenant};
 
 use crate::claude::{Account, ClaudeSettings, Fault, within};
 use crate::page_tools::{self, Reader};
-use crate::transcript::TranscriptReader;
 use choices::Choices;
 use talk::{NEW_THREAD, NOT_SENT, STOPPED, State, Talk};
 
@@ -782,7 +781,7 @@ impl Shared {
                 return Ok(());
             }
             if state.is_new {
-                state.reader = Some(TranscriptReader::default());
+                state.reader = Some(transcript::Reader::default());
                 return Ok(());
             }
         }
@@ -1289,8 +1288,8 @@ fn listen(shared: &Weak<Shared>, talk: &Weak<Talk>, number: u64, events: Events)
 fn transcript(
     messages: &[Message],
     mut agents: Vec<Vec<Message>>,
-) -> TranscriptReader {
-    let mut reader = TranscriptReader::stored(messages);
+) -> transcript::Reader {
+    let mut reader = transcript::Reader::stored(messages);
     // The place of one inside of another is known only after that one, and they come in no order.
     loop {
         let before = agents.len();

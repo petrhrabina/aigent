@@ -6,7 +6,7 @@ use serde_json::Value;
 const REMINDER: &str = "system-reminder";
 
 #[derive(Debug, PartialEq)]
-pub(super) enum Words {
+pub(crate) enum Words {
     /// The user has written it.
     Prompt(String),
     /// Claude Code has answered by itself, for example to `/context`.
@@ -16,7 +16,7 @@ pub(super) enum Words {
     Nothing,
 }
 
-pub(super) fn meaning(text: &str) -> Words {
+pub(crate) fn meaning(text: &str) -> Words {
     let text = without_reminders(text);
     let start = text.trim_start();
     let begins = |tag: &str| {
@@ -51,13 +51,13 @@ pub(super) fn meaning(text: &str) -> Words {
 }
 
 /// Claude Code says so in place of a message and in place of a result of a tool.
-pub(super) fn is_interruption(text: &str) -> bool {
+pub(crate) fn is_interruption(text: &str) -> bool {
     text.trim_start()
         .starts_with("[Request interrupted by user")
 }
 
 /// What a command of Claude Code has printed, without the tag around it.
-pub(super) fn output_of_command(text: &str) -> &str {
+pub(crate) fn output_of_command(text: &str) -> &str {
     let tags = [
         "local-command-stdout",
         "local-command-stderr",
@@ -75,7 +75,7 @@ pub(super) fn output_of_command(text: &str) -> &str {
 }
 
 /// What Claude Code adds for Claude to messages and to outputs of tools.
-pub(super) fn without_reminders(text: &str) -> String {
+pub(crate) fn without_reminders(text: &str) -> String {
     let (open, close) = (format!("<{REMINDER}>"), format!("</{REMINDER}>"));
     let mut left = text.to_string();
     while let Some(start) = left.find(&open) {
@@ -92,7 +92,7 @@ pub(super) fn without_reminders(text: &str) -> String {
 
 /// An error of the API with what the user can do about it, when that is known. `kind` is the one that
 /// Claude Code gives it, a stored conversation has only the text.
-pub(super) fn with_advice(text: String, kind: Option<&str>) -> String {
+pub(crate) fn with_advice(text: String, kind: Option<&str>) -> String {
     let is_login = matches!(
         kind,
         Some("authentication_failed" | "oauth_org_not_allowed")
@@ -114,7 +114,7 @@ pub(super) fn with_advice(text: String, kind: Option<&str>) -> String {
 }
 
 /// A picture or a document that the window does not show yet.
-pub(super) fn placeholder(block: &Value) -> String {
+pub(crate) fn placeholder(block: &Value) -> String {
     format!("[{}]", block["type"].as_str().unwrap_or("unknown"))
 }
 

@@ -8,8 +8,6 @@ use domain::{Choice, Decision, Grant, Mode, Question, Request, RequestKind};
 use serde_json::{Map, Value};
 
 use super::choices::mode_named;
-use crate::edits;
-use crate::transcript::tool;
 
 /// The tool by which Claude lets the user choose.
 const QUESTIONS: &str = "AskUserQuestion";
@@ -162,7 +160,7 @@ fn questions(input: &Value) -> Option<Vec<Question>> {
 
 fn asked_permission(asked: &Permission, cwd: &Path) -> domain::Permission {
     let is = |name: &str| asked.other.get(name) == Some(&Value::Bool(true));
-    let input = tool::proposed(&asked.tool_name, &asked.input);
+    let input = transcript::proposed_text(&asked.tool_name, &asked.input);
     // Claude Code describes some of the tools only by what is in the input already.
     let purposes = [
         asked.title.as_deref(),
@@ -180,7 +178,7 @@ fn asked_permission(asked: &Permission, cwd: &Path) -> domain::Permission {
         tool: asked.tool_name.clone(),
         purpose: purpose.map(str::to_string),
         input,
-        patch: edits::proposed(&asked.tool_name, &asked.input, cwd),
+        patch: transcript::proposed_patch(&asked.tool_name, &asked.input, cwd),
         cwd: cwd.to_path_buf(),
         warnings: warnings(asked, cwd),
         grants,
