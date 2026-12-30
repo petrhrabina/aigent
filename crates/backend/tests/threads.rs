@@ -1,6 +1,11 @@
 //! Threads over the whole way to Claude Code, which `StandInClaude` plays: the backend, the sidecar and
 //! the SDK are the real ones. Nothing is paid for and the conversations of the person are not read.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fails by a panic, in its helpers too"
+)]
+
 #[path = "threads/controls.rs"]
 mod controls;
 #[path = "support/conversations.rs"]

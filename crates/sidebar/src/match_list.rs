@@ -307,7 +307,6 @@ mod tests {
     use super::{LineMatch, shortened};
 
     // A list with one range is meant here, it is no mistake for `collect`.
-    #[allow(clippy::single_range_in_vec_init)]
     #[test]
     fn line_is_shown_without_its_indent_and_the_matches_move_with_it() {
         let found = |text: &str, ranges| LineMatch {

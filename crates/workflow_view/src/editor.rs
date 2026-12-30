@@ -419,7 +419,10 @@ impl WorkflowEditor {
     }
 
     /// The name of a schema, or none of them.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is another thing, a struct for them would be made only to be taken apart"
+    )]
     fn schema_choice(
         &self,
         id: &'static str,
@@ -486,7 +489,10 @@ impl WorkflowEditor {
     }
 
     /// The row of a step, a click opens its fields below it.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is another thing, a struct for them would be made only to be taken apart"
+    )]
     fn step_row(
         &self,
         number: u32,

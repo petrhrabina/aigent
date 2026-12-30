@@ -507,6 +507,10 @@ fn what_a_volt_writes_as_an_error_is_in_the_log() {
         }
         fn log(&self, record: &log::Record) {
             let told = (record.target().to_string(), record.args().to_string());
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "what is logged after the test has ended has nobody to hear it"
+            )]
             let _ = self.0.send(told);
         }
         fn flush(&self) {}

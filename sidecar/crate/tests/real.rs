@@ -1,6 +1,11 @@
 //! The real Claude Code over the whole crate, only the model is played by `FakeApi`. Every test also
 //! checks that each message Claude Code sent fits the types and loses nothing.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fails by a panic, in its helpers too"
+)]
+
 #[path = "support/fake_api.rs"]
 mod fake_api;
 #[path = "support/messages.rs"]

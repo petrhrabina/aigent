@@ -1,5 +1,3 @@
-#![allow(clippy::manual_clamp)]
-
 pub mod dispatch;
 mod git;
 mod git_patch;

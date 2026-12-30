@@ -38,3 +38,6 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
 
 paths = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

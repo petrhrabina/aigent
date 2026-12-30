@@ -26,7 +26,7 @@ Jediná brána. Co je commitnuté, to prošlo, proto se před commitem nic nepou
 
 | Úloha | Co kontroluje |
 | --- | --- |
-| `checks:fmt`, `checks:lint:fix` | formát a podezřelý kód, obojí rovnou opraví |
+| `checks:fmt`, `checks:lint:fix` | formát a podezřelý kód, obojí rovnou opraví. Pravidla z `[workspace.lints]` v kořenovém `Cargo.toml` jsou chyby a úlohu shodí: `unwrap` mimo testy, zahozený `Result`, výjimka bez důvodu, zbytečná kopie, `dbg!` a `todo!` |
 | `checks:lint:structure` | nečtené exporty, kruhy mezi moduly, závislosti na vyšší vrstvě, větve podle systému |
 | `checks:spell` | překlepy |
 | `checks:lint:deps` | nepoužité závislosti |

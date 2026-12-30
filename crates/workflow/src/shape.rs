@@ -475,7 +475,7 @@ mod tests {
                 whole.clone(),
                 Some("a: it is number, and integer is wanted"),
             ),
-            (text.clone(), number.clone(), Some("string")),
+            (text.clone(), number, Some("string")),
             (
                 json!({ "type": ["string", "null"] }),
                 text.clone(),
@@ -534,7 +534,7 @@ mod tests {
                 Some("a/items/b: it is integer"),
             ),
             (closed.clone(), nested.clone(), None),
-            (nested.clone(), closed.clone(), Some("more properties")),
+            (nested.clone(), closed, Some("more properties")),
             // It is not clear.
             (
                 either.clone(),
@@ -546,13 +546,9 @@ mod tests {
                 either.clone(),
                 Some("anyOf cannot be compared"),
             ),
-            (either.clone(), either.clone(), Some("anyOf")),
+            (either.clone(), either, Some("anyOf")),
             (json!({}), text.clone(), Some("can be anything")),
-            (
-                json!({ "minLength": 1 }),
-                text.clone(),
-                Some("does not say a type"),
-            ),
+            (json!({ "minLength": 1 }), text, Some("does not say a type")),
             (
                 json!({ "type": "object", "patternProperties": {} }),
                 nested,

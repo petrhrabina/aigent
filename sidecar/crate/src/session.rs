@@ -167,8 +167,15 @@ impl Session {
         self.listen();
         self.sidecar.forget(&old);
         // Otherwise the turn would go on for a moment and could ask the model once more.
-        let _: Result<IgnoredAny> =
+        let interrupted: Result<IgnoredAny> =
             self.call_in(&old, "interrupt", &json!([])).await;
+
+        if let Err(error) = interrupted {
+            tracing::debug!(
+                "the turn of the session before the edit was not interrupted: {error}"
+            );
+        }
+
         self.close(&old).await?;
 
         let result = self.start_without(message, found).await;
@@ -429,8 +436,12 @@ impl Session {
 
                 if output != last {
                     last = output.clone();
-                    // Nobody reads any more, which ends the loop.
-                    let _ = sender.unbounded_send(output);
+                    if sender.unbounded_send(output).is_err() {
+                        // The loop ends by it.
+                        tracing::trace!(
+                            "nobody reads the output of the task any more"
+                        );
+                    }
                 }
 
                 thread::sleep(PAUSE);
@@ -508,10 +519,14 @@ impl Drop for Session {
 
         self.sidecar.forget(&id);
 
+        let closed =
+            self.sidecar
+                .post("session/close", &json!({ "session": id }), None);
+
         // When the sidecar has ended, the session is over anyway.
-        let _ = self
-            .sidecar
-            .post("session/close", &json!({ "session": id }), None);
+        if let Err(error) = closed {
+            tracing::trace!("the session was not closed: {error}");
+        }
     }
 }
 
@@ -543,11 +558,15 @@ impl Drop for Unfinished<'_> {
             let error = "The session has ended in the middle of an edit";
 
             session.sidecar.forget(&session.id());
-            let _ = session.sidecar.post(
+            let closed = session.sidecar.post(
                 "session/close",
                 &json!({ "session": session.id() }),
                 None,
             );
+
+            if let Err(error) = closed {
+                tracing::trace!("the session was not closed: {error}");
+            }
             session.feed.close(Some(error.to_owned()));
         }
     }
@@ -682,7 +701,7 @@ mod tests {
 
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(300));
-            let _ = sender.send(());
+            sender.send(()).unwrap();
         });
         pause.await.unwrap();
     }

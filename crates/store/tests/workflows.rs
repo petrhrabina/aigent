@@ -1,5 +1,10 @@
 //! Workflows and their runs in the database.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fails by a panic, in its helpers too"
+)]
+
 #[allow(dead_code, reason = "the other tests use the rest")]
 mod support;
 

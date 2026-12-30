@@ -208,7 +208,7 @@ fn main() {
     });
     bench.measure("a frame at the end", 50, |bench, _| bench.frame());
 
-    let (base, answer) = (items.clone(), long_answer(7).repeat(2));
+    let (base, answer) = (items, long_answer(7).repeat(2));
     bench.measure("a step of a stream, following", 300, |bench, ix| {
         let items = growing(&base, &answer, (ix + 1) * 40);
         bench.give(items, ThreadStatus::Waiting);

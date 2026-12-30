@@ -1,5 +1,10 @@
 //! The way of a release from a server to the colours: with a small grammar, on loopback.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fails by a panic, in its helpers too"
+)]
+
 use std::fs;
 use std::path::Path;
 

@@ -272,7 +272,7 @@ fn a_yes_for_good_says_what_it_allows_and_holds_as_long() {
         "input": { "command": "touch /tmp/b", "description": "Make b", "run_in_background": true },
         "description": "touch /tmp/b", "blocked_path": "/tmp/b", "permission_suggestions": suggestions,
     }]);
-    let request = test.ask_for(&id, asked.clone()).remove(0);
+    let request = test.ask_for(&id, asked).remove(0);
     let permission = permission(&request);
     assert_eq!(permission.input, "touch /tmp/b");
     assert_eq!(permission.purpose.as_deref(), Some("Make b"));

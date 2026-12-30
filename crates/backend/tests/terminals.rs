@@ -1,6 +1,11 @@
 //! Terminals over the real proxy with `/bin/sh`, in a temporary folder. The shell reads no file of the
 //! user and writes its history to the temporary home.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fails by a panic, in its helpers too"
+)]
+
 use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;

@@ -10,7 +10,10 @@ use domain::{
 /// One step of an answer.
 #[derive(Clone)]
 // There are only a few of them.
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "it is made once and moved a few times, a box would be one more allocation for each"
+)]
 pub enum Step {
     /// Claude is thinking, nothing is seen.
     Think(Duration),

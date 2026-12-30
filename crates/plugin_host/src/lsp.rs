@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context as _, Result, anyhow};
 use crossbeam_channel::{Receiver, Sender, select};
 use floem_rope::Rope;
 use jsonrpc_lite::{Id, JsonRpc, Params};
@@ -174,7 +174,10 @@ impl PluginServerHandler for LspClient {
 }
 
 impl LspClient {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is another thing, a struct for them would be made only to be taken apart"
+    )]
     fn new(
         plugin_rpc: PluginCatalogRpcHandler,
         document_selector: DocumentSelector,
@@ -226,9 +229,17 @@ impl LspClient {
 
         let process = Self::process(workspace.as_ref(), &server, &args)?;
         let mut process = Counted::new(process);
-        let stdin = process.0.stdin.take().unwrap();
-        let stdout = process.0.stdout.take().unwrap();
-        let stderr = process.0.stderr.take().unwrap();
+        let stdin = process.0.stdin.take().context("the server has no input")?;
+        let stdout = process
+            .0
+            .stdout
+            .take()
+            .context("the server has no output")?;
+        let stderr = process
+            .0
+            .stderr
+            .take()
+            .context("the server has no error output")?;
 
         let mut writer = Box::new(BufWriter::new(stdin));
         let (io_tx, io_rx) = crossbeam_channel::unbounded();
@@ -404,7 +415,10 @@ impl LspClient {
 
     /// Returns once the server has started or could not. One that is still starting when
     /// `spawner_ended` disconnects is ended.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is another thing, a struct for them would be made only to be taken apart"
+    )]
     pub fn start(
         plugin_rpc: PluginCatalogRpcHandler,
         document_selector: DocumentSelector,
@@ -454,7 +468,10 @@ impl LspClient {
     fn initialize(&mut self) {
         let root_uri = self.workspace.as_deref().and_then(crate::workspace_uri);
         tracing::debug!("initialization_options {:?}", self.options);
-        #[allow(deprecated)]
+        #[expect(
+            deprecated,
+            reason = "the struct of the protocol has the old fields and has to be filled whole"
+        )]
         let params = InitializeParams {
             process_id: Some(process::id()),
             root_uri: root_uri.clone(),

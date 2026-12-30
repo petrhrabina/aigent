@@ -379,7 +379,7 @@ impl Render for WorkflowView {
         let run = run.filter(|run| Some(&run.workflow.id) == id);
         let of_run = run.map(|run| run.workflow.clone());
         // The steps of a run are those that the workflow had when it started.
-        let Some(workflow) = of_run.clone().or(known.clone()) else {
+        let Some(workflow) = of_run.or(known.clone()) else {
             return page.child(match &state.workflows {
                 Loadable::Failed(error) => {
                     failed("retry-workflows", error, retry(Slot::Workflows))

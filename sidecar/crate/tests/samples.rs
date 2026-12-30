@@ -2,6 +2,11 @@
 //! conversations and from recordings of the live Claude Code, without anything private: texts and
 //! numbers are replaced, and only names from the public types of the SDK are kept.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fails by a panic, in its helpers too"
+)]
+
 #[path = "support/messages.rs"]
 mod messages;
 

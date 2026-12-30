@@ -2,6 +2,11 @@
 //! stand-in for Claude Code. Each test fails when an
 //! error was written that it did not expect.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fails by a panic, in its helpers too"
+)]
+
 #[path = "ui/changes.rs"]
 mod changes;
 #[path = "ui/claude.rs"]

@@ -1,6 +1,11 @@
 //! Pages over real files and a real database, and the tools by which Claude reads them. Claude Code is
 //! played by `StandInClaude`.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fails by a panic, in its helpers too"
+)]
+
 #[path = "support/stand_in.rs"]
 mod stand_in;
 
@@ -479,7 +484,7 @@ fn claude_reads_pages_by_tools_for_the_workspace_and_the_project_of_its_thread()
 
     // In a worktree the project is that of the worktree.
     let worktree = test.backend.add_worktree(&NewWorktree {
-        project: project.clone(),
+        project,
         branch: "cakes".into(),
         from: None,
         folder: None,

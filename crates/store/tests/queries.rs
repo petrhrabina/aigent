@@ -1,5 +1,10 @@
 //! What a query of a template can do, and above all what it cannot.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fails by a panic, in its helpers too"
+)]
+
 mod support;
 
 use std::{

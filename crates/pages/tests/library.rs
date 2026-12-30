@@ -1,5 +1,10 @@
 //! What a library of templates remembers, over answers that count how often they are asked.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fails by a panic, in its helpers too"
+)]
+
 use std::{
     collections::BTreeSet,
     fs,

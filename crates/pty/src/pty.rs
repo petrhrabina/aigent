@@ -180,8 +180,9 @@ impl Terminal {
             return None;
         }
 
-        let mut events =
-            polling::Events::with_capacity(NonZeroUsize::new(16).unwrap());
+        let mut events = polling::Events::with_capacity(
+            NonZeroUsize::new(16).expect("16 is not zero"),
+        );
         loop {
             events.clear();
             if let Err(err) = self.poller.wait(&mut events, None) {

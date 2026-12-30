@@ -10,7 +10,7 @@ use std::{
     thread,
 };
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context as _, Result, anyhow};
 use crossbeam_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 use rpc::{
@@ -101,8 +101,8 @@ impl DapClient {
             &self.dap_server.args,
             self.dap_server.cwd.as_ref(),
         )?;
-        let stdin = process.stdin.take().unwrap();
-        let stdout = process.stdout.take().unwrap();
+        let stdin = process.stdin.take().context("the adapter has no input")?;
+        let stdout = process.stdout.take().context("the adapter has no output")?;
         // let stderr = process.stderr.take().unwrap();
 
         let dap_rpc = self.dap_rpc.clone();
@@ -459,7 +459,10 @@ impl DapClient {
     }
 }
 
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "it is made once and moved a few times, a box would be one more allocation for each"
+)]
 pub enum DapRpc {
     HostRequest(DapRequest),
     HostEvent(DapEvent),
@@ -617,7 +620,8 @@ impl DapRpcHandler {
         rh: ResponseHandler<DapResponse, RpcError>,
     ) {
         let seq = self.seq_counter.fetch_add(1, Ordering::Relaxed);
-        let arguments: Value = serde_json::to_value(arguments).unwrap();
+        let arguments: Value = serde_json::to_value(arguments)
+            .expect("the arguments of the protocol are plain data");
 
         {
             let mut pending = self.server_pending.lock();

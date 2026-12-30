@@ -1,6 +1,11 @@
 //! The whole way from Rust through the sidecar inside the crate and the SDK. Claude Code is played by
 //! `StandInClaude` from `src/testing.ts`, so nothing is paid for. A message says what it does.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fails by a panic, in its helpers too"
+)]
+
 use std::{
     fs,
     path::{Path, PathBuf},

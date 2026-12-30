@@ -132,7 +132,10 @@ pub(crate) fn log_request_error(err: &RpcError) {
 /// Why a server that has started did not get to its answer to `initialize`.
 pub(crate) const STOPPED_EARLY: &str = "it stopped before it was ready";
 
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "it is made once and moved a few times, a box would be one more allocation for each"
+)]
 pub enum PluginHandlerNotification {
     Initialize,
     InitializeResult(InitializeResult),
@@ -142,7 +145,10 @@ pub enum PluginHandlerNotification {
     SpawnedPluginFailed { plugin_id: PluginId, why: String },
 }
 
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "it is made once and moved a few times, a box would be one more allocation for each"
+)]
 pub enum PluginServerRpc {
     Shutdown,
     Handler(PluginHandlerNotification),
@@ -448,7 +454,10 @@ impl PluginServerRpcHandler {
         path: Option<PathBuf>,
         check: bool,
     ) {
-        let params = Params::from(serde_json::to_value(params).unwrap());
+        let params = Params::from(
+            serde_json::to_value(params)
+                .expect("the parameters of the protocol are plain data"),
+        );
         let method = method.into();
 
         if check {
@@ -517,7 +526,10 @@ impl PluginServerRpcHandler {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is another thing, a struct for them would be made only to be taken apart"
+    )]
     pub(crate) fn server_request_common<P: Serialize>(
         &self,
         method: Cow<'static, str>,
@@ -529,7 +541,10 @@ impl PluginServerRpcHandler {
         rh: ResponseHandler<Value, RpcError>,
     ) {
         let id = self.id.fetch_add(1, Ordering::Relaxed);
-        let params = Params::from(serde_json::to_value(params).unwrap());
+        let params = Params::from(
+            serde_json::to_value(params)
+                .expect("the parameters of the protocol are plain data"),
+        );
         if check {
             self.handle_rpc(PluginServerRpc::ServerRequest {
                 id: Id::Num(id as i64),
@@ -706,10 +721,13 @@ pub(crate) fn handle_plugin_server_message(
     match JsonRpc::parse(message) {
         Ok(value @ JsonRpc::Request(_)) => {
             let (tx, rx) = crossbeam_channel::bounded(1);
-            let id = value.get_id().unwrap();
+            let id = value.get_id().expect("a request has an id");
             let rpc = PluginServerRpc::HostRequest {
                 id: id.clone(),
-                method: value.get_method().unwrap().to_string(),
+                method: value
+                    .get_method()
+                    .expect("a request has a method")
+                    .to_string(),
                 params: value.get_params().unwrap_or(Params::None(())),
                 resp: ResponseSender::new(tx),
             };
@@ -731,7 +749,10 @@ pub(crate) fn handle_plugin_server_message(
         }
         Ok(value @ JsonRpc::Notification(_)) => {
             let rpc = PluginServerRpc::HostNotification {
-                method: value.get_method().unwrap().to_string(),
+                method: value
+                    .get_method()
+                    .expect("a notification has a method")
+                    .to_string(),
                 params: value.get_params().unwrap_or(Params::None(())),
                 from: from.to_string(),
             };
@@ -739,14 +760,15 @@ pub(crate) fn handle_plugin_server_message(
             None
         }
         Ok(value @ JsonRpc::Success(_)) => {
-            let result = value.get_result().unwrap().clone();
-            server_rpc.handle_server_response(value.get_id().unwrap(), Ok(result));
+            let result = value.get_result().expect("a success has a result").clone();
+            let id = value.get_id().expect("a success has an id");
+            server_rpc.handle_server_response(id, Ok(result));
             None
         }
         Ok(value @ JsonRpc::Error(_)) => {
-            let error = value.get_error().unwrap();
+            let error = value.get_error().expect("an error has its error");
             server_rpc.handle_server_response(
-                value.get_id().unwrap(),
+                value.get_id().expect("an error has an id"),
                 Err(RpcError {
                     code: error.code,
                     message: error.message.clone(),
@@ -822,7 +844,10 @@ pub struct PluginHostHandler {
 }
 
 impl PluginHostHandler {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is another thing, a struct for them would be made only to be taken apart"
+    )]
     pub fn new(
         workspace: Option<PathBuf>,
         pwd: Option<PathBuf>,
@@ -1067,8 +1092,7 @@ impl PluginHostHandler {
             for filter in filters {
                 if (filter.language_id.is_none()
                     || filter.language_id.as_deref() == Some(language_id))
-                    && (filter.pattern.is_none()
-                        || filter.pattern.as_ref().unwrap().is_match(path))
+                    && filter.pattern.as_ref().is_none_or(|it| it.is_match(path))
                 {
                     return (true, options.include_text);
                 }
@@ -1237,7 +1261,7 @@ impl PluginHostHandler {
                 // Send the notification to the plugin
                 self.catalog_rpc.send_notification(
                     Some(plugin_id),
-                    method.to_string(),
+                    method,
                     params,
                     None,
                     None,
@@ -1262,7 +1286,7 @@ impl PluginHostHandler {
                 self.catalog_rpc.send_request(
                     Some(plugin_id),
                     None,
-                    method.to_string(),
+                    method,
                     params,
                     None,
                     None,

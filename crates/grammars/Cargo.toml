@@ -31,3 +31,6 @@ language    = { workspace = true }
 
 [dev-dependencies]
 grammars = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

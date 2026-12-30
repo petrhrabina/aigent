@@ -19,3 +19,6 @@ app_state = { workspace = true }
 domain    = { workspace = true }
 project_view = { workspace = true }
 ui        = { workspace = true }
+
+[lints]
+workspace = true

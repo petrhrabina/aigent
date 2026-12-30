@@ -52,3 +52,6 @@ jsonrpc-lite = "0.6.0"
 tar          = { workspace = true }
 # The tests of what the dispatcher logs read the events.
 tracing-subscriber = { workspace = true }
+
+[lints]
+workspace = true

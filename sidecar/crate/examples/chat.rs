@@ -2,6 +2,11 @@
 //!
 //! `cargo run --example chat -- [--resume ID]`, then `/stop`, `/model NAME`, `/threads` and `/quit`.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a tool of a developer, a panic says where it failed"
+)]
+
 use std::{error::Error, io::Write, thread};
 
 use claude_agent::{
@@ -123,7 +128,7 @@ fn show(message: &Message) {
 
 fn prompt(text: &str) {
     print!("{text}");
-    let _ = std::io::stdout().flush();
+    std::io::stdout().flush().unwrap();
 }
 
 fn read_lines() -> mpsc::UnboundedReceiver<String> {

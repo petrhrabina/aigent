@@ -1,6 +1,11 @@
 //! What the tests of the plugins are made of, here and in `proxy`, whose dispatcher the tests of
 //! the catalog run on.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fails by a panic, in its helpers too"
+)]
+
 use std::process::Command;
 use std::sync::atomic::Ordering;
 use std::time::Duration;

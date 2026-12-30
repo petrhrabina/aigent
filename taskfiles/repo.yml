@@ -34,7 +34,6 @@ tasks:
       - for: { matrix: { TOOL: [{ name: sccache, formula: sccache }, { name: typos, formula: typos-cli }] } }
         cmd: brew install {{.ITEM.TOOL.formula}}
         if: '! command -v {{.ITEM.TOOL.name}}'
-      - rustup component add rustfmt clippy rust-analyzer llvm-tools
       - rustup toolchain install {{.MIRI_TOOLCHAIN}} --profile minimal --component miri,rust-src
 
   prune:

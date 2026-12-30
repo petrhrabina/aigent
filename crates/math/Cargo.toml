@@ -17,3 +17,6 @@ ratex-svg    = { version = "0.1.16", default-features = false, features = ["embe
 ratex-types  = { version = "0.1.16" }
 thiserror    = { workspace = true }
 tracing      = { workspace = true }
+
+[lints]
+workspace = true

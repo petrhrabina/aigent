@@ -1,6 +1,11 @@
 //! Draws the pages over the mock world, and a few over real folders, to `target/preview/*.png`,
 //! without opening a window.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a tool of a developer, a panic says where it failed"
+)]
+
 use std::cell::RefCell;
 use std::ops::Range;
 use std::path::Path;

@@ -154,6 +154,10 @@ mod tests {
         let mut first = sender.subscribe();
         sender.send(&git());
         let mut second = sender.subscribe();
+        #[expect(
+            clippy::redundant_clone,
+            reason = "a copy tells the same listeners, which is what is tried"
+        )]
         sender.clone().send(&files());
         assert_eq!(first.try_recv().ok(), Some(git()));
         assert_eq!(first.try_recv().ok(), Some(files()));

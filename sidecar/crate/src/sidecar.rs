@@ -83,8 +83,10 @@ impl Feed {
     pub(crate) fn close(&self, error: Option<String>) {
         let events = lock(&self.events).take();
 
-        if let Some(events) = events {
-            let _ = events.unbounded_send(Event::Closed(error));
+        if let Some(events) = events
+            && events.unbounded_send(Event::Closed(error)).is_err()
+        {
+            tracing::trace!("nobody reads that the sidecar has closed");
         }
     }
 
@@ -102,8 +104,10 @@ impl Feed {
         let events = lock(&self.events).clone();
 
         // An event nobody reads is dropped here, outside the locks: a permission answers itself.
-        if let Some(events) = events {
-            let _ = events.unbounded_send(event);
+        if let Some(events) = events
+            && events.unbounded_send(event).is_err()
+        {
+            tracing::trace!("nobody reads the events of the sidecar any more");
         }
     }
 }
@@ -237,7 +241,9 @@ impl Sidecar {
 
     pub(crate) fn respond(&self, id: u64, result: &Value) {
         // When the sidecar is gone, nobody waits for the answer.
-        let _ = self.send(json!({ "id": id, "result": result }));
+        if let Err(error) = self.send(json!({ "id": id, "result": result })) {
+            tracing::trace!("an answer to the sidecar was not sent: {error}");
+        }
     }
 
     pub(crate) fn listen(&self, session: &str, feed: Arc<Feed>, tools: &[Tool]) {
@@ -326,7 +332,12 @@ impl Sidecar {
             }
             (Some(method), Some(id)) => {
                 let error = json!({ "code": -32601, "message": format!("Unknown method: {method}") });
-                let _ = self.send(json!({ "id": id, "error": error }));
+
+                if let Err(error) = self.send(json!({ "id": id, "error": error })) {
+                    tracing::trace!(
+                        "an answer to the sidecar was not sent: {error}"
+                    );
+                }
             }
             (Some(_), None) => {}
         }
@@ -344,8 +355,9 @@ impl Sidecar {
             (None, None) => Ok(RawValue::NULL.to_owned()),
         };
 
-        // The one who asked may have stopped waiting.
-        let _ = sender.send(answer);
+        if sender.send(answer).is_err() {
+            tracing::trace!("the one who asked has stopped waiting for the answer");
+        }
     }
 
     fn feed(&self, session: &str) -> Option<Arc<Feed>> {
@@ -500,7 +512,9 @@ fn read(stdout: ChildStdout, mut child: Child, inner: &Weak<Inner>) {
         inner.end();
     }
 
-    let _ = child.wait();
+    if let Err(error) = child.wait() {
+        tracing::warn!("the end of the sidecar was not waited for: {error}");
+    }
 }
 
 fn read_line(lines: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<usize> {

@@ -1,6 +1,11 @@
 //! Messages of Claude as items: a live conversation, the same one stored, and the samples of real
 //! messages from `sidecar/crate`.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fails by a panic, in its helpers too"
+)]
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;

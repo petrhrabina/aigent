@@ -1,0 +1,4 @@
+# The settings of Clippy for the whole workspace. Which rules hold is in the root `Cargo.toml`.
+
+# A failed test is what an `unwrap` in it is for.
+allow-unwrap-in-tests = true

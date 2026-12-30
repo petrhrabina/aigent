@@ -26,3 +26,6 @@ tempfile   = { workspace = true }
 
 pages = { workspace = true }
 store = { workspace = true }
+
+[lints]
+workspace = true

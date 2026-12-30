@@ -51,3 +51,6 @@ tempfile = { workspace = true }
 diagnostics = { workspace = true }
 paths       = { workspace = true, features = ["test-support"] }
 text_util   = { workspace = true }
+
+[lints]
+workspace = true

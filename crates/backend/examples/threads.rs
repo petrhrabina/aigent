@@ -3,6 +3,11 @@
 //!
 //! `cargo run --profile fastdev -p backend --example threads`
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a tool of a developer, a panic says where it failed"
+)]
+
 #[path = "../tests/support/conversations.rs"]
 mod conversations;
 

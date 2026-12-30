@@ -87,7 +87,7 @@ impl FileWatcher {
     }
 
     pub fn notify<T: Notify + 'static>(&mut self, peer: T) {
-        let rx_event = self.rx_event.take().unwrap();
+        let rx_event = self.rx_event.take().expect("a watcher is listened to once");
         let state = self.state.clone();
         std::thread::spawn(move || {
             // The loop ends when the watcher, which holds the sender, is dropped.
@@ -346,6 +346,10 @@ mod tests {
         fn notify(&self, events: Vec<(WatchToken, Event)>) {
             for (token, event) in events {
                 for path in event.paths {
+                    #[expect(
+                        clippy::let_underscore_must_use,
+                        reason = "the watcher goes on for a moment after the test has ended"
+                    )]
                     let _ = self.0.send((token.0, path));
                 }
             }
@@ -384,7 +388,8 @@ mod tests {
 
     /// The next report of a write to `file`, if one comes.
     fn is_reported(receiver: &Receiver<(usize, PathBuf)>, file: &Path) -> bool {
-        std::fs::write(file, "another").unwrap();
+        std::fs::write(file, "another")
+            .expect("the file of the test can be written");
         let end = std::time::Instant::now() + Duration::from_secs(20);
         while let Ok((token, path)) = receiver.recv_deadline(end) {
             if (token, path.as_path()) == (2, file) {

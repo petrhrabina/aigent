@@ -256,7 +256,10 @@ impl WorkflowView {
             .child(number_cell(TOKENS_WIDTH))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is another thing, a struct for them would be made only to be taken apart"
+    )]
     fn step_row(
         &self,
         ix: usize,
@@ -330,7 +333,10 @@ impl WorkflowView {
     }
 
     /// The row of an agent, a click opens its detail.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is another thing, a struct for them would be made only to be taken apart"
+    )]
     fn agent_row(
         &self,
         step_ix: usize,

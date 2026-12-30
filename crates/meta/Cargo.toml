@@ -21,3 +21,6 @@ distribution = ["release_channel/distribution"]
 
 [build-dependencies]
 anyhow = { workspace = true }
+
+[lints]
+workspace = true

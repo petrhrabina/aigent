@@ -15,6 +15,7 @@ serde      = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["raw_value"] }
 tempfile   = "3.27"
 thiserror  = "2.0"
+tracing    = "0.1"
 zstd       = { version = "0.14", default-features = false }
 
 [[bench]]
@@ -30,3 +31,11 @@ all                = { level = "warn", priority = -1 }
 pedantic           = { level = "warn", priority = -1 }
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
+
+# The same as `[workspace.lints.clippy]` in the root: a crate cannot take that table and add to it.
+allow_attributes_without_reason = "deny"
+dbg_macro                       = "deny"
+let_underscore_must_use         = "deny"
+redundant_clone                 = "deny"
+todo                            = "deny"
+unwrap_used                     = "deny"

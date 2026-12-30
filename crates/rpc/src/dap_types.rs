@@ -118,7 +118,10 @@ pub enum DapEvent {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "it is made once and moved a few times, a box would be one more allocation for each"
+)]
 pub enum DapPayload {
     Request(DapRequest),
     Response(DapResponse),

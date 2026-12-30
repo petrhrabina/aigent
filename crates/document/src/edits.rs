@@ -309,7 +309,6 @@ pub(crate) fn offset_at(text: &Rope, position: Utf16Position) -> usize {
 
 #[cfg(test)]
 // A list of one range is what is meant.
-#[allow(clippy::single_range_in_vec_init)]
 mod tests {
     use super::*;
 
@@ -491,7 +490,7 @@ mod properties {
             after in "[ab\n\ré]{0,30}",
         ) {
             let edits = changes(&before, &after);
-            let mut made = before.clone();
+            let mut made = before;
             for (range, text) in edits.iter().rev() {
                 made.replace_range(range.clone(), text);
             }
@@ -516,7 +515,7 @@ mod properties {
             match Span::between(&old, &new, claimed) {
                 None => prop_assert_eq!(before, after),
                 Some(span) => {
-                    let mut made = before.clone();
+                    let mut made = before;
                     let new_part = &after[span.start..span.new_end];
                     made.replace_range(span.start..span.old_end, new_part);
                     prop_assert_eq!(&made, &after);

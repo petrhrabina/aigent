@@ -2,6 +2,11 @@
 //! is paid for, and what `StandInClaude` does not know is tried: the files of conversations, their
 //! names, the archive and the permissions. Claude Code has to be installed, nobody has to be logged in.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fails by a panic, in its helpers too"
+)]
+
 #[path = "../../../sidecar/crate/tests/support/fake_api.rs"]
 mod fake_api;
 
@@ -452,7 +457,7 @@ fn an_agent_of_a_workflow_stays_in_its_folder() {
         .save_workflow(&test.workspace, None, None, &definition)
         .unwrap();
     let project = NewProject {
-        workspace: test.workspace.clone(),
+        workspace: test.workspace,
         name: "Returns".into(),
         description: String::new(),
     };

@@ -1798,6 +1798,10 @@ mod tests {
     ) -> Option<Result<ProxyResponse, RpcError>> {
         let (sender, receiver) = mpsc::channel();
         proxy.request_async(request, move |result| {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "after the ten seconds nobody waits for the answer"
+            )]
             let _ = sender.send(result);
         });
         receiver.recv_timeout(Duration::from_secs(10)).ok()
@@ -2153,7 +2157,7 @@ mod tests {
             },
             CloseBuffer {
                 buffer_id: BufferId::next(),
-                path: path.clone(),
+                path,
             },
         ] {
             let name = format!("{notification:?}");
@@ -2446,6 +2450,10 @@ mod tests {
         impl Notify for Heard {
             fn notify(&self, events: Vec<(WatchToken, notify::Event)>) {
                 for (_, event) in events {
+                    #[expect(
+                        clippy::let_underscore_must_use,
+                        reason = "the watcher goes on for a moment after the test has ended"
+                    )]
                     let _ = self.0.send(event);
                 }
             }

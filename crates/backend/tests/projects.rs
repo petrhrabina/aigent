@@ -1,6 +1,11 @@
 //! Projects and worktrees over a real repository, with the program `git` next to the backend as in a
 //! terminal. Claude Code is played by `StandInClaude`, no conversation of the person is read.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fails by a panic, in its helpers too"
+)]
+
 #[path = "support/conversations.rs"]
 mod conversations;
 #[path = "support/project_rules.rs"]

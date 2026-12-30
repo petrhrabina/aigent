@@ -135,7 +135,10 @@ impl PluginCatalog {
         plugin
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is another thing, a struct for them would be made only to be taken apart"
+    )]
     pub(crate) fn handle_server_request(
         &mut self,
         plugin_id: Option<PluginId>,
@@ -210,7 +213,6 @@ impl PluginCatalog {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn handle_server_notification(
         &mut self,
         plugin_id: Option<PluginId>,

@@ -8,8 +8,10 @@ use anyhow::Result;
 #[derive(Debug)]
 struct ReleaseInfo {
     version: String,
-    // Read by the line printed during compilation only.
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "only the line printed during the build reads it, by Debug"
+    )]
     branch: String,
 }
 

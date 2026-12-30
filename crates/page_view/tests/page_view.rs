@@ -1,5 +1,10 @@
 //! The view of a page made of data, in a window without a screen.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fails by a panic, in its helpers too"
+)]
+
 use std::cell::Cell as Count;
 use std::rc::Rc;
 use std::time::Duration;

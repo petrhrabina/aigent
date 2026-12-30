@@ -61,8 +61,13 @@ fn remove_unused(folder: &Path) {
             .and_then(|file| file.modified())
             .map(|time| time.elapsed().unwrap_or_default());
 
-        if age.is_ok_and(|age| age > UNUSED_AFTER) {
-            let _ = fs::remove_file(entry.path());
+        if age.is_ok_and(|age| age > UNUSED_AFTER)
+            && let Err(error) = fs::remove_file(entry.path())
+        {
+            tracing::warn!(
+                "an unused sidecar stays in {}: {error}",
+                entry.path().display()
+            );
         }
     }
 }

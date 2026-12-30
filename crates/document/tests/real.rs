@@ -1,8 +1,12 @@
 //! A document in a window over the real backend: what the user writes, the thread of the proxy, the
 //! files on the disk, and language servers as processes.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fails by a panic, in its helpers too"
+)]
+
 // A list of one range is what is meant.
-#[allow(clippy::single_range_in_vec_init)]
 #[path = "real/disk.rs"]
 mod disk;
 #[path = "real/life.rs"]

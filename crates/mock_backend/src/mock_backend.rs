@@ -484,7 +484,10 @@ impl MockBackend {
         self.send(&BackendEvent::WorktreesChanged { cwd: cwd.into() });
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is another thing, a struct for them would be made only to be taken apart"
+    )]
     fn add_thread(
         &self,
         workspace: &WorkspaceId,

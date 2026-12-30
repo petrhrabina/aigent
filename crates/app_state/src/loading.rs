@@ -397,7 +397,10 @@ impl AppState {
 
     /// Starts a call in the background and hands its result back to the main thread. What the
     /// backend does not offer is not asked for, `done` gets that error at once.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is another thing, a struct for them would be made only to be taken apart"
+    )]
     pub(crate) fn load<T: Send + 'static>(
         &mut self,
         slot: Slot,
@@ -431,7 +434,10 @@ impl AppState {
 
     /// A loaded list stays in sight while it is renewed. After a failure it no longer counts as
     /// valid.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is another thing, a struct for them would be made only to be taken apart"
+    )]
     fn load_list<T: Send + 'static>(
         &mut self,
         slot: Slot,
@@ -510,7 +516,10 @@ impl AppState {
     }
 
     /// A change that may take as long as `limit`, such as one with the hooks of a repository.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is another thing, a struct for them would be made only to be taken apart"
+    )]
     pub(crate) fn change_within<T: Clone + Send + 'static>(
         &mut self,
         limit: Duration,

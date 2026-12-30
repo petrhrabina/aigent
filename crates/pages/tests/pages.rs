@@ -1,5 +1,10 @@
 //! Templates over a real database: the page they make, and both its forms.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fails by a panic, in its helpers too"
+)]
+
 mod support;
 
 use domain::{Cell, PageBlock, Rows};

@@ -127,7 +127,6 @@ fn toggle_block(
 
 #[cfg(test)]
 // A list of one range is what is meant.
-#[allow(clippy::single_range_in_vec_init)]
 mod tests {
     use super::*;
 

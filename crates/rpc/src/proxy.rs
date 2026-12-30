@@ -35,7 +35,6 @@ use crate::{
     terminal::{TermId, TerminalProfile},
 };
 
-#[allow(clippy::large_enum_variant)]
 pub enum ProxyRpc {
     Request(RequestId, ProxyRequest),
     Notification(ProxyNotification),

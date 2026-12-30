@@ -23,3 +23,6 @@ language = { workspace = true }
 pages    = { workspace = true }
 settings = { workspace = true }
 workflow = { workspace = true }
+
+[lints]
+workspace = true

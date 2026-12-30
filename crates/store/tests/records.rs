@@ -1,5 +1,10 @@
 //! The kinds of records, and records written and read by the views of their schemas.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fails by a panic, in its helpers too"
+)]
+
 mod support;
 
 use std::{

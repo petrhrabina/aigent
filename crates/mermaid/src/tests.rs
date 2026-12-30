@@ -509,7 +509,7 @@ fn background_is_transparent_unless_requested() {
     };
     let painted = RenderOptions {
         paint_background: true,
-        ..transparent.clone()
+        ..transparent
     };
     let without = render(source, &transparent).expect("transparent");
     let with = render(source, &painted).expect("painted");

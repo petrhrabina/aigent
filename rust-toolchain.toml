@@ -1,0 +1,7 @@
+# The version of Rust for everybody who works on the project. `rustup` installs it by itself.
+# Fixed: a new version brings new warnings, and those would fail the checks with no change of the code.
+# The x86_64 target is for `task mac:binary`.
+[toolchain]
+channel    = "1.100.1"
+components = ["clippy", "llvm-tools", "rust-analyzer", "rustfmt"]
+targets    = ["x86_64-apple-darwin"]

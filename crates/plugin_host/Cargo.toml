@@ -74,3 +74,6 @@ proptest = { workspace = true }
 default      = []
 # Lets the tests of `proxy`, which run the catalog on its dispatcher, reach what the tests here do.
 test-support = []
+
+[lints]
+workspace = true

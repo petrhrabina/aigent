@@ -49,7 +49,9 @@ pub fn recorder(
     ));
 
     fs::create_dir_all(&records).unwrap();
-    let _ = fs::remove_file(&record);
+    if let Err(error) = fs::remove_file(&record) {
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+    }
     fs::write(&program, lines.join("\n")).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
 

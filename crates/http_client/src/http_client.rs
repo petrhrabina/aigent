@@ -192,6 +192,10 @@ mod tests {
             {
                 request.push(byte[0]);
             }
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "the client may hang up first, the test reads what the client got"
+            )]
             let _ =
                 stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
         });

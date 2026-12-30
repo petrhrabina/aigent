@@ -404,14 +404,11 @@ pub fn language_id_from_path(path: &Path) -> Option<&'static str> {
             }
         }
         // Handle paths without extension
-        #[allow(clippy::match_single_binding)]
-        None => match path.file_name()?.to_str()? {
-            // case-insensitive matching
-            filename => match filename.to_lowercase().as_str() {
-                "dockerfile" => "dockerfile",
-                "makefile" | "gnumakefile" => "makefile",
-                _ => return None,
-            },
+        // case-insensitive matching
+        None => match path.file_name()?.to_str()?.to_lowercase().as_str() {
+            "dockerfile" => "dockerfile",
+            "makefile" | "gnumakefile" => "makefile",
+            _ => return None,
         },
     })
 }
@@ -826,7 +823,7 @@ mod tests {
         let path = folder.path().join("a.txt");
         std::fs::write(&path, "alpha").unwrap();
         let mut buffer = open(&path, "mine");
-        let gone = path.clone();
+        let gone = path;
         AFTER_COPY.set(Some(Box::new(move || std::fs::remove_file(gone).unwrap())));
         let ended = save(&mut buffer, &Overwrite::Nothing);
         assert_eq!(ended, Saved::Written);

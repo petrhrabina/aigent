@@ -80,8 +80,8 @@ fn answer(text: &str) -> ItemContent {
 
 fn lines(count: usize) -> String {
     (1..=count).fold(String::new(), |mut text, line| {
-        // Writing to a String does not fail.
-        writeln!(text, "test number_{line} ... ok").unwrap();
+        writeln!(text, "test number_{line} ... ok")
+            .expect("writing to a String does not fail");
         text
     })
 }
@@ -121,7 +121,7 @@ pub fn every_item() -> Vec<Arc<Item>> {
     let inside = items(
         [
             ("inside-text", answer("I will search for it.")),
-            ("inside-tool", ItemContent::Tool(search.clone())),
+            ("inside-tool", ItemContent::Tool(search)),
         ]
         .map(|(id, content)| (id.to_string(), content)),
     );

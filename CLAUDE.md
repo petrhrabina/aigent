@@ -10,7 +10,7 @@
 - Aigent je aplikace jen pro macOS. Větev podle systému smí být jen tam, kde bez ní nejde překlad nebo test. Hlídá to `task checks:lint:structure`.
 - Kód a komentáře piš anglicky.
 - Chybu nejdřív potvrď testem, který kvůli ní padá, a teprve pak oprav kód. V commitu napiš, který test to je.
-- Chyby nezamlčuj: žádné `.ok()`, `let _ =` ani `unwrap_or_default()` nad `Result` bez záznamu.
+- Chyby nezamlčuj: žádné `.ok()`, `let _ =` ani `unwrap_or_default()` nad `Result` bez záznamu. `let _ =` a `unwrap` mimo testy hlídá clippy, pravidla jsou v `[workspace.lints]` v kořenovém `Cargo.toml`. Výjimka je `#[expect(…, reason = "…")]` u kódu, ne `#[allow]`.
 - Log každého běhu a deník problémů jsou v `~/.aigent/logs`. `task errors` vypíše problémy posledního běhu, `task errors -- 3` celý třetí od konce: co uživatel dělal, co předcházelo, stav a řetěz příčin. Když v souboru běhu chybí poslední řádek „the run ended“, aplikace spadla.
 - Každé tlačítko má tooltip, který řekne, co udělá. Hlídá to `task checks:lint:structure`.
 - `pub` má v knihovně jen to, co čte jiný crate, jinak `pub(crate)`. Moduly netvoří kruhy. Hlídá to `task checks:lint:structure`, starší nálezy v `xtask/baseline.txt` se smí jen ubírat.

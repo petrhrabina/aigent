@@ -34,7 +34,11 @@ impl Claude {
 
         // The first start unpacks the sidecar, which would block the thread of the caller.
         thread::spawn(move || {
-            let _ = sender.send(prepare(settings));
+            if sender.send(prepare(settings)).is_err() {
+                tracing::trace!(
+                    "the start was given up before the sidecar was ready"
+                );
+            }
         });
 
         let (command, claude_code) = prepared.await.map_err(|_| Error::Ended)??;

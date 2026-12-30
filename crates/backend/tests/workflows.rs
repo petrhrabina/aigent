@@ -1,6 +1,11 @@
 //! Workflows by the calls of the window, with Claude Code played by `StandInClaude`. How steps go is
 //! tested in the crate `workflow`.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fails by a panic, in its helpers too"
+)]
+
 #[path = "support/stand_in.rs"]
 mod stand_in;
 

@@ -167,7 +167,6 @@ fn by_spaces(old: &str, new: &str) -> Option<Edits> {
 
 #[cfg(test)]
 // A list of one range is what is meant.
-#[allow(clippy::single_range_in_vec_init)]
 mod tests {
     use super::*;
 

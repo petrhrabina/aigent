@@ -2,6 +2,11 @@
 //! of `sidecar/src/testing.ts`, whose first word says what it does, and servers by one of the test.
 //! Nothing is paid for.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fails by a panic, in its helpers too"
+)]
+
 #[path = "workflow/agents.rs"]
 mod agents;
 #[path = "workflow/check.rs"]

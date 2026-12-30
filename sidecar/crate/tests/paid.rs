@@ -1,6 +1,11 @@
 //! The real Claude Code, paid for. `task e2e` runs them, `cargo test` leaves them out. They check only
 //! what `StandInClaude` cannot prove, with the cheapest settings and nothing from this computer.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fails by a panic, in its helpers too"
+)]
+
 #[path = "support/messages.rs"]
 mod messages;
 #[path = "support/recorder.rs"]

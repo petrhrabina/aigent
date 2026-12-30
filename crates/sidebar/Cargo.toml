@@ -21,3 +21,6 @@ domain       = { workspace = true }
 project_view = { workspace = true }
 text_util    = { workspace = true }
 ui           = { workspace = true }
+
+[lints]
+workspace = true

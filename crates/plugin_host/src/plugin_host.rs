@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, LazyLock,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
     time::Duration,
@@ -101,7 +101,10 @@ use self::{
 };
 use buffer::language_id_from_path;
 
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "it is made once and moved a few times, a box would be one more allocation for each"
+)]
 pub enum PluginCatalogRpc {
     ServerRequest {
         plugin_id: Option<PluginId>,
@@ -167,7 +170,6 @@ pub enum PluginCatalogRpc {
     Shutdown,
 }
 
-#[allow(clippy::large_enum_variant)]
 pub enum PluginCatalogNotification {
     UpdatePluginConfigs(HashMap<String, HashMap<String, serde_json::Value>>),
     UnactivatedVolts(Vec<VoltMetadata>),
@@ -252,10 +254,6 @@ pub struct PluginCatalogRpcHandler {
     asked_by: Option<RequestId>,
     /// The edits that servers wait for, by the number the app has got them with.
     edits: Arc<Mutex<Edits>>,
-    #[allow(dead_code)]
-    id: Arc<AtomicU64>,
-    #[allow(dead_code, clippy::type_complexity)]
-    pending: Arc<Mutex<HashMap<u64, Sender<Result<Value, RpcError>>>>>,
 }
 
 /// The servers that wait until their edit is done, and the ids of their requests.
@@ -276,8 +274,6 @@ impl PluginCatalogRpcHandler {
             edits: Arc::default(),
             plugin_tx,
             plugin_rx: Arc::new(Mutex::new(Some(plugin_rx))),
-            id: Arc::new(AtomicU64::new(0)),
-            pending: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -343,17 +339,12 @@ impl PluginCatalogRpcHandler {
         server.answer_later(id, &answer);
     }
 
-    #[allow(dead_code)]
-    fn handle_response(&self, id: RequestId, result: Result<Value, RpcError>) {
-        if let Some(chan) = { self.pending.lock().remove(&id) }
-            && let Err(err) = chan.send(result)
-        {
-            tracing::error!("{:?}", err);
-        }
-    }
-
     pub fn mainloop(&self, plugin: &mut PluginCatalog) {
-        let plugin_rx = self.plugin_rx.lock().take().unwrap();
+        let plugin_rx = self
+            .plugin_rx
+            .lock()
+            .take()
+            .expect("the loop of the plugins runs once");
         loop {
             let msg = match plugin.next_end() {
                 Some(end) => plugin_rx.recv_deadline(end),
@@ -570,7 +561,10 @@ impl PluginCatalogRpcHandler {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is another thing, a struct for them would be made only to be taken apart"
+    )]
     pub(crate) fn send_request<P: Serialize>(
         &self,
         plugin_id: Option<PluginId>,
@@ -582,7 +576,8 @@ impl PluginCatalogRpcHandler {
         check: bool,
         f: impl FnOnce(PluginId, Result<Value, RpcError>) + Send + DynClone + 'static,
     ) {
-        let params = serde_json::to_value(params).unwrap();
+        let params = serde_json::to_value(params)
+            .expect("the parameters of the protocol are plain data");
         let rpc = PluginCatalogRpc::ServerRequest {
             plugin_id,
             request_sent,
@@ -599,7 +594,6 @@ impl PluginCatalogRpcHandler {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn send_notification<P: Serialize>(
         &self,
         plugin_id: Option<PluginId>,
@@ -609,7 +603,8 @@ impl PluginCatalogRpcHandler {
         path: Option<PathBuf>,
         check: bool,
     ) {
-        let params = serde_json::to_value(params).unwrap();
+        let params = serde_json::to_value(params)
+            .expect("the parameters of the protocol are plain data");
         let rpc = PluginCatalogRpc::ServerNotification {
             plugin_id,
             method: method.into(),

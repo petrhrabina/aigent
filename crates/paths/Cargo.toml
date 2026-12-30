@@ -20,3 +20,6 @@ default = []
 # For the dev-dependencies of the crates that use this one: a test that names no home folder gets
 # an error, and never the real one.
 test-support = []
+
+[lints]
+workspace = true

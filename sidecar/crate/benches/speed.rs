@@ -1,6 +1,11 @@
 //! How long everything but Claude takes. `StandInClaude` answers at once, but it is run by Bun, so
 //! most of `open` is the start of Bun.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a tool of a developer, a panic says where it failed"
+)]
+
 use std::{path::Path, time::Instant};
 
 use claude_agent::{Claude, Event, Message, Options, Settings};

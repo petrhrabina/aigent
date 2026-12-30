@@ -25,7 +25,7 @@ use psp_types::{Notification, Request};
 use rpc::{
     RpcError,
     core::CoreRpcHandler,
-    plugin::{PluginId, VoltID, VoltInfo, VoltMetadata},
+    plugin::{VoltID, VoltInfo, VoltMetadata},
     style::LineStyle,
 };
 use wasi_experimental_http_wasmtime::{HttpCtx, HttpState};
@@ -44,8 +44,6 @@ use super::{
 use crate::psp::PluginServerRpcHandler;
 
 pub struct Plugin {
-    #[allow(dead_code)]
-    id: PluginId,
     host: PluginHostHandler,
     configurations: Option<HashMap<String, serde_json::Value>>,
 }
@@ -145,7 +143,7 @@ impl Plugin {
         let server_rpc = self.host.server_rpc.clone();
         self.host.server_rpc.server_request_async(
             Initialize::METHOD,
-            #[allow(deprecated)]
+            #[expect(deprecated, reason = "the struct of the protocol has the old fields and has to be filled whole")]
             InitializeParams {
                 process_id: Some(process::id()),
                 root_path: None,
@@ -681,7 +679,10 @@ pub fn start_volt(
                 // After what it has still sent itself.
                 ends.volt.handle_rpc(PluginServerRpc::HostNotification {
                     method: ShowMessage::METHOD.to_string(),
-                    params: Params::from(serde_json::to_value(message).unwrap()),
+                    params: Params::from(
+                        serde_json::to_value(message)
+                            .expect("a message is plain data"),
+                    ),
                     from: String::new(),
                 });
                 return;
@@ -691,9 +692,7 @@ pub fn start_volt(
         }
     });
 
-    let id = PluginId::next();
     let mut plugin = Plugin {
-        id,
         host: PluginHostHandler::new(
             workspace,
             meta.dir.clone(),
@@ -753,7 +752,7 @@ pub fn start_volt(
 fn unflatten_map(map: &HashMap<String, serde_json::Value>) -> serde_json::Value {
     let mut new = serde_json::json!({});
     for (key, value) in map.iter() {
-        let mut current = new.as_object_mut().unwrap();
+        let mut current = new.as_object_mut().expect("it is made as an object");
         let parts: Vec<&str> = key.split('.').collect();
         let total_parts = parts.len();
         for (i, part) in parts.into_iter().enumerate() {
@@ -761,7 +760,10 @@ fn unflatten_map(map: &HashMap<String, serde_json::Value>) -> serde_json::Value 
                 if !current.get(part).map(|v| v.is_object()).unwrap_or(false) {
                     current.insert(part.to_string(), serde_json::json!({}));
                 }
-                current = current.get_mut(part).unwrap().as_object_mut().unwrap();
+                current = current
+                    .get_mut(part)
+                    .and_then(|it| it.as_object_mut())
+                    .expect("an object was put there above");
             } else {
                 current.insert(part.to_string(), value.clone());
             }

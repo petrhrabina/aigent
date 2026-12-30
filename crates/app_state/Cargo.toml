@@ -31,3 +31,6 @@ text_util   = { workspace = true }
 gpui-kit = { workspace = true, features = ["test-support"] }
 
 mock_backend = { workspace = true }
+
+[lints]
+workspace = true

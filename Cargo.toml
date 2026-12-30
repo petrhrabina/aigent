@@ -135,6 +135,19 @@ git      = "https://github.com/lapce/floem"
 rev      = "ce18988a351fd8ba52672035b8b0d765506b60bb"
 features = ["serde", "find"]
 
+# The rules of Clippy that all crates keep, each takes them by `[lints] workspace = true`. They are
+# errors, not warnings: `task checks:lint` fails on them. `claude-agent` has a stricter table of its own.
+[workspace.lints.clippy]
+# A list of one range is often what is meant: ranges of a text come in lists.
+single_range_in_vec_init = "allow"
+
+allow_attributes_without_reason = "deny" # an exception says why
+dbg_macro                       = "deny" # debugging that was forgotten
+let_underscore_must_use         = "deny" # an error thrown away without a record
+redundant_clone                 = "deny" # a copy that nobody needs
+todo                            = "deny" # code that is not finished
+unwrap_used                     = "deny" # a panic where an error can be returned; tests may, see clippy.toml
+
 [patch.crates-io]
 # Temporarily patch lsp-types with a version that adds message-type debug
 lsp-types = { git = "https://github.com/lapce/lsp-types", rev = "feaa1e2ec80975c9dadd400a238ceacf071058e6" }

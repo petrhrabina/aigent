@@ -14,3 +14,6 @@ path = "src/text_util.rs"
 
 [dependencies]
 nucleo    = { version = "0.5.0" }
+
+[lints]
+workspace = true
