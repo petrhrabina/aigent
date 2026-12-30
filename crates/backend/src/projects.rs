@@ -13,8 +13,8 @@ use proxy::worktrees::{self, Found, Head, Loss};
 use rpc::RpcError;
 use store::{ProjectRow, WorkspaceRow, WorktreeRow};
 
-use crate::handle::NoAnswer;
 use crate::{LocalBackend, cannot_read, git};
+use root::Error as NoAnswer;
 
 /// Where worktrees are in the main folder. Claude Code has its own there too.
 const PLACE: &str = ".claude/worktrees";
@@ -156,7 +156,7 @@ impl LocalBackend {
     /// that is shown.
     fn find_worktree(&self, id: &WorktreeId) -> Result<(WorkspaceRow, Worktree)> {
         let mut rows = self.store.workspaces()?;
-        rows.sort_by_key(|row| !self.proxies.is_shown(&row.cwd));
+        rows.sort_by_key(|row| !self.roots.is_shown(&row.cwd));
         for row in rows {
             let all = match self.worktrees_of(&row.id) {
                 Ok(all) => all,
@@ -293,9 +293,7 @@ impl LocalBackend {
             Some(threads) => threads.leave_folder(&cwd),
             None => false,
         };
-        self.proxies
-            .lock()
-            .retain(|folder, _| !folder.starts_with(&cwd));
+        self.roots.close(&cwd);
         self.environment.wait();
         worktrees::remove(&main, &cwd, &agreed(wanted), with_branch)
             .map_err(told("The worktree was not removed"))?;

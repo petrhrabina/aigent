@@ -18,7 +18,8 @@ use rpc::{
     source_control as told,
 };
 
-use crate::handle::{Handle, Line, NoAnswer, Use};
+use root::{Error as NoAnswer, Line, Root, Use};
+
 use crate::language_server::number;
 
 /// A larger file is not opened: the text is in the memory of the window and of the proxy, and a search
@@ -245,75 +246,72 @@ fn stamp_of(origin: &DocumentOrigin) -> Option<DiskStamp> {
         .ok()
 }
 
-impl Handle {
-    pub fn open_document(&self, path: PathBuf) -> Result<OpenedDocument, NoAnswer> {
-        // Before the request: an opening whose answer nobody took is closed all the same.
-        let copy = OpenCopy {
-            _use: self.a_use(),
-            line: self.line(),
-            cwd: self.cwd().to_path_buf(),
-            id: BufferId::next(),
-            path: path.clone(),
-        };
-        let request = ProxyRequest::NewBuffer {
-            buffer_id: copy.id,
-            path,
-        };
-        match self.request(request)? {
-            ProxyResponse::NewBufferResponse {
-                content,
-                rev,
-                text_from,
-                ..
-            } => Ok(OpenedDocument {
-                text: content,
-                revision: rev,
-                origin: origin_of(text_from),
-                is_read_only: is_read_only(&copy.path),
-                copy: Box::new(copy),
-            }),
-            _ => Err(NoAnswer::Unexpected),
-        }
+pub(crate) fn open(root: &Root, path: PathBuf) -> Result<OpenedDocument, NoAnswer> {
+    // Before the request: an opening whose answer nobody took is closed all the same.
+    let copy = OpenCopy {
+        _use: root.a_use(),
+        line: root.line(),
+        cwd: root.cwd().to_path_buf(),
+        id: BufferId::next(),
+        path: path.clone(),
+    };
+    let request = ProxyRequest::NewBuffer {
+        buffer_id: copy.id,
+        path,
+    };
+    match root.request(request)? {
+        ProxyResponse::NewBufferResponse {
+            content,
+            rev,
+            text_from,
+            ..
+        } => Ok(OpenedDocument {
+            text: content,
+            revision: rev,
+            origin: origin_of(text_from),
+            is_read_only: is_read_only(&copy.path),
+            copy: Box::new(copy),
+        }),
+        _ => Err(NoAnswer::Unexpected),
     }
+}
 
-    pub fn reopen_document(
-        &self,
-        path: PathBuf,
-        text: DocumentText,
-        origin: &DocumentOrigin,
-    ) -> Result<Box<dyn DocumentCopy>, NoAnswer> {
-        let copy = OpenCopy {
-            _use: self.a_use(),
-            line: self.line(),
-            cwd: self.cwd().to_path_buf(),
-            id: BufferId::next(),
-            path: path.clone(),
-        };
-        self.request(ProxyRequest::ReopenBuffer {
-            buffer_id: copy.id,
-            path,
-            content: text.text,
-            rev: text.revision,
-            on_disk: stamp_of(origin).unwrap_or(DiskStamp::NoFile),
-        })?;
-        Ok(Box::new(copy))
-    }
+pub(crate) fn reopen(
+    root: &Root,
+    path: PathBuf,
+    text: DocumentText,
+    origin: &DocumentOrigin,
+) -> Result<Box<dyn DocumentCopy>, NoAnswer> {
+    let copy = OpenCopy {
+        _use: root.a_use(),
+        line: root.line(),
+        cwd: root.cwd().to_path_buf(),
+        id: BufferId::next(),
+        path: path.clone(),
+    };
+    root.request(ProxyRequest::ReopenBuffer {
+        buffer_id: copy.id,
+        path,
+        content: text.text,
+        rev: text.revision,
+        on_disk: stamp_of(origin).unwrap_or(DiskStamp::NoFile),
+    })?;
+    Ok(Box::new(copy))
+}
 
-    /// `None` when the file is not open.
-    pub fn document_text(
-        &self,
-        path: &Path,
-    ) -> Result<Option<DocumentText>, NoAnswer> {
-        let answer = self.request(ProxyRequest::GetOpenFilesContent {})?;
-        let ProxyResponse::GetOpenFilesContentResponse { items } = answer else {
-            return Err(NoAnswer::Unexpected);
-        };
-        let mut items = items.into_iter();
-        let found =
-            items.find(|item| item.uri.to_file_path().as_deref() == Ok(path));
-        Ok(found.map(|item| DocumentText {
-            text: item.text,
-            revision: number(item.version),
-        }))
-    }
+/// `None` when the file is not open.
+pub(crate) fn text(
+    root: &Root,
+    path: &Path,
+) -> Result<Option<DocumentText>, NoAnswer> {
+    let answer = root.request(ProxyRequest::GetOpenFilesContent {})?;
+    let ProxyResponse::GetOpenFilesContentResponse { items } = answer else {
+        return Err(NoAnswer::Unexpected);
+    };
+    let mut items = items.into_iter();
+    let found = items.find(|item| item.uri.to_file_path().as_deref() == Ok(path));
+    Ok(found.map(|item| DocumentText {
+        text: item.text,
+        revision: number(item.version),
+    }))
 }

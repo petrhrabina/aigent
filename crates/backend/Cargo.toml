@@ -35,11 +35,13 @@ app_types    = { workspace = true }
 claude_agent = { workspace = true }
 domain       = { workspace = true }
 grammars     = { workspace = true }
+keeper       = { workspace = true }
 language     = { workspace = true }
 pages        = { workspace = true }
 paths        = { workspace = true }
 proxy        = { workspace = true }
 pty          = { workspace = true }
+root         = { workspace = true }
 rpc          = { workspace = true }
 settings     = { workspace = true }
 store        = { workspace = true }
@@ -49,8 +51,8 @@ workflow     = { workspace = true }
 tempfile = { workspace = true }
 
 diagnostics = { workspace = true }
-paths       = { workspace = true, features = ["test-support"] }
 fuzzy       = { workspace = true }
+paths       = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

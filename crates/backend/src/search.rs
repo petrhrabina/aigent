@@ -6,8 +6,8 @@ use std::path::Path;
 use domain::{BackendError, Listing, Result, SearchId, SearchQuery};
 use rpc::proxy::{ProxyRequest, ProxyResponse};
 
-use crate::handle::NoAnswer;
 use crate::{LocalBackend, no_answer};
+use root::Error as NoAnswer;
 
 pub(crate) fn file_paths(
     backend: &LocalBackend,

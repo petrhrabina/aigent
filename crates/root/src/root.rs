@@ -1,10 +1,19 @@
-//! The proxy of one folder: its threads, the requests to it and what it says by itself.
+//! The proxies of folders. One runs over each folder that is used, a main one or a worktree: it
+//! has its files, git, search, language servers and terminals.
 //!
 //! ```text
 //! a call ── request ──▶ the thread of the proxy ── answer ──▶ the call, which waits for it
 //!                                │
-//!                                └── notification ──▶ the reader ──▶ the state of git, an event
+//!                                └── message ──▶ the reader ──▶ each Listener
 //! ```
+//!
+//! This crate goes away with `proxy`, once the parts of the application do the work by themselves.
+
+#![deny(missing_docs)]
+
+mod error;
+mod messages;
+mod roots;
 
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
@@ -13,7 +22,6 @@ use std::time::Duration;
 use std::{io, thread};
 
 use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded, select};
-use domain::EventSender;
 use proxy::dispatch::Dispatcher;
 use rpc::{
     RequestId, RpcError,
@@ -22,60 +30,49 @@ use rpc::{
         ProxyHandler, ProxyNotification, ProxyRequest, ProxyResponse,
         ProxyRpcHandler,
     },
-    source_control::DiffInfo,
 };
 
-use crate::notifications::{KnownGit, Reader};
-use crate::terminal_output::Terminals;
+use crate::messages::Listeners;
 
-/// Why the proxy gave no answer that could be used.
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum NoAnswer {
-    /// Its thread has panicked, which is in the journal, or was told to end.
-    #[error("the proxy of the folder has ended")]
-    Ended,
-    #[error("the proxy of the folder has not answered in {0:?}")]
-    Late(Duration),
-    #[error("{}", .0.message)]
-    Refused(RpcError),
-    #[error("the proxy of the folder gave an answer to another question")]
-    Unexpected,
-}
+pub use error::Error;
+pub use messages::Listener;
+pub use roots::{IDLE, Roots};
 
 /// No hook runs for longer.
 const DAY: Duration = Duration::from_hours(24);
 
 /// Closed when the thread that holds the other end has ended, whatever the way.
-pub(crate) type Ended = Receiver<Infallible>;
+type Ended = Receiver<Infallible>;
 
-/// A running proxy. It ends when this is dropped.
-pub(crate) struct Handle {
+/// A running proxy of one folder. It ends when this is dropped.
+pub struct Root {
     cwd: PathBuf,
-    rpc: ProxyRpcHandler,
-    ended: Ended,
-    git: KnownGit,
-    /// Closed once the state of git is known.
-    git_told: Ended,
-    terminals: Terminals,
-    /// How long an answer may take. A longer one is an error and not a hang.
-    limit: Duration,
+    line: Line,
     /// Copied to whoever needs the proxy to run.
     uses: Use,
 }
 
 /// Held by an open document or a terminal, whose proxy must not end as an idle one.
-pub(crate) type Use = Arc<()>;
+pub type Use = Arc<()>;
 
 /// The way to a proxy. It does not keep it running.
 #[derive(Clone)]
-pub(crate) struct Line {
+pub struct Line {
     rpc: ProxyRpcHandler,
     ended: Ended,
+    /// How long an answer may take. A longer one is an error and not a hang.
     limit: Duration,
 }
 
 impl Line {
+    /// Whether both lead to the same run of a proxy. A folder can have another one later.
+    #[must_use]
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.ended.same_channel(&other.ended)
+    }
+
     /// Whether nobody would take a message. One sent right before the end is lost all the same.
+    #[must_use]
     pub fn has_ended(&self) -> bool {
         is_closed(&self.ended)
     }
@@ -87,6 +84,7 @@ impl Line {
     }
 
     /// Puts a question into the same queue.
+    #[must_use]
     pub fn ask(&self, request: ProxyRequest) -> Asked {
         let (sender, answer) = bounded(1);
         self.ask_with(request, move |result| {
@@ -100,12 +98,10 @@ impl Line {
             limit: self.limit,
         }
     }
-}
 
-impl Line {
     /// The same for who does not wait on a thread. `answered` is dropped when the proxy ends. The
     /// number is that of the request, see [`ProxyNotification::LspCancel`].
-    pub(crate) fn ask_with(
+    pub fn ask_with(
         &self,
         request: ProxyRequest,
         answered: impl FnOnce(Result<ProxyResponse, RpcError>) + Send + 'static,
@@ -115,26 +111,31 @@ impl Line {
 }
 
 /// A question whose answer is on its way.
-pub(crate) struct Asked {
+pub struct Asked {
     answer: Receiver<Result<ProxyResponse, RpcError>>,
     ended: Ended,
     limit: Duration,
 }
 
 impl Asked {
-    pub fn wait(self) -> Result<ProxyResponse, NoAnswer> {
+    /// The answer, which belongs to a background thread.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Ended`], [`Error::Late`], or [`Error::Refused`] with what the proxy says.
+    pub fn wait(self) -> Result<ProxyResponse, Error> {
         let Self {
             answer,
             ended,
             limit,
         } = self;
         let result = select! {
-            recv(answer) -> result => result.map_err(|_| NoAnswer::Ended)?,
+            recv(answer) -> result => result.map_err(|_| Error::Ended)?,
             // It can have answered and then ended.
-            recv(ended) -> _ => answer.try_recv().map_err(|_| NoAnswer::Ended)?,
-            default(limit) => return Err(NoAnswer::Late(limit)),
+            recv(ended) -> _ => answer.try_recv().map_err(|_| Error::Ended)?,
+            default(limit) => return Err(Error::Late(limit)),
         };
-        result.map_err(NoAnswer::Refused)
+        result.map_err(Error::Refused)
     }
 }
 
@@ -151,12 +152,12 @@ impl Drop for Alive {
     }
 }
 
-impl Handle {
+impl Root {
     /// Starts the proxy of the folder `cwd`, with the watch of its files.
-    pub fn start(
+    pub(crate) fn start(
         cwd: &Path,
-        events: EventSender,
         limit: Duration,
+        listeners: impl FnOnce(&Line) -> Listeners,
     ) -> io::Result<Self> {
         let rpc = ProxyRpcHandler::new();
         // The first in the queue, or a request would find a proxy without a folder.
@@ -169,7 +170,7 @@ impl Handle {
             1,
         );
         let of_proxy = rpc.clone();
-        Self::over(rpc, cwd, events, limit, |core| {
+        Self::over(rpc, cwd, limit, listeners, |core| {
             Dispatcher::new(core, of_proxy)
         })
     }
@@ -178,8 +179,8 @@ impl Handle {
     fn over<H: ProxyHandler>(
         rpc: ProxyRpcHandler,
         cwd: &Path,
-        events: EventSender,
         limit: Duration,
+        listeners: impl FnOnce(&Line) -> Listeners,
         handler: impl FnOnce(CoreRpcHandler) -> H + Send + 'static,
     ) -> io::Result<Self> {
         let core = CoreRpcHandler::new();
@@ -188,24 +189,15 @@ impl Handle {
             core: core.clone(),
             _ended: alive,
         };
-        let git = KnownGit::default();
-        let (telling, git_told) = bounded(0);
+        let served = rpc.clone();
+        let line = Line { rpc, ended, limit };
 
-        let terminals = Terminals::default();
-        let mut reader = Reader::new(
-            cwd.to_path_buf(),
-            events,
-            git.clone(),
-            rpc.clone(),
-            telling,
-            terminals.clone(),
-        );
+        let mut listeners = listeners(&line);
         let read = core.clone();
         thread::Builder::new()
             .name(format!("events of {}", name_of(cwd)))
-            .spawn(move || read.mainloop(&mut reader))?;
+            .spawn(move || read.mainloop(&mut listeners))?;
 
-        let served = rpc.clone();
         // When it cannot be spawned, the drop of `alive` ends the reader.
         thread::Builder::new()
             .name(format!("proxy of {}", name_of(cwd)))
@@ -216,17 +208,14 @@ impl Handle {
 
         Ok(Self {
             cwd: cwd.to_path_buf(),
-            rpc,
-            ended,
-            git,
-            git_told,
-            terminals,
-            limit,
+            line,
             uses: Use::default(),
         })
     }
 
-    pub(crate) fn a_use(&self) -> Use {
+    /// Keeps the proxy from an end as an idle one until it is dropped.
+    #[must_use]
+    pub fn a_use(&self) -> Use {
         self.uses.clone()
     }
 
@@ -235,70 +224,49 @@ impl Handle {
         Arc::strong_count(&self.uses) > 1
     }
 
-    /// The terminals of the folder whose output is read.
-    pub(crate) fn terminals(&self) -> &Terminals {
-        &self.terminals
+    /// The folder.
+    #[must_use]
+    pub fn cwd(&self) -> &Path {
+        &self.cwd
+    }
+
+    /// The way to the proxy, for who keeps it longer than for one call.
+    #[must_use]
+    pub fn line(&self) -> Line {
+        self.line.clone()
     }
 
     /// Asks the proxy and waits for the answer, so it is for a background thread only.
-    pub fn request(&self, request: ProxyRequest) -> Result<ProxyResponse, NoAnswer> {
-        self.line().ask(request).wait()
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Asked::wait`].
+    pub fn request(&self, request: ProxyRequest) -> Result<ProxyResponse, Error> {
+        self.line.ask(request).wait()
     }
 
-    /// As `request`, for what ends when the hooks of a repository do, and those can run for minutes.
-    pub(crate) fn request_long(
+    /// As [`Self::request`], for what ends when the hooks of a repository do, and those can run for
+    /// minutes.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Asked::wait`].
+    pub fn request_long(
         &self,
         request: ProxyRequest,
-    ) -> Result<ProxyResponse, NoAnswer> {
+    ) -> Result<ProxyResponse, Error> {
         let line = Line {
             limit: DAY,
             ..self.line()
         };
         line.ask(request).wait()
     }
-
-    pub(crate) fn cwd(&self) -> &Path {
-        &self.cwd
-    }
-
-    pub fn line(&self) -> Line {
-        Line {
-            rpc: self.rpc.clone(),
-            ended: self.ended.clone(),
-            limit: self.limit,
-        }
-    }
-
-    /// The last known state of git. The first time waits until the proxy has looked at it, so the
-    /// folder has to be in a repository: of another one the proxy says nothing.
-    pub fn git(&self) -> Result<DiffInfo, NoAnswer> {
-        select! {
-            recv(self.git_told) -> _ => {}
-            recv(self.ended) -> _ => {}
-            default(self.limit) => {}
-        }
-        // A state that no thread keeps up to date is not told.
-        if is_closed(&self.ended) {
-            return Err(NoAnswer::Ended);
-        }
-        let known = self.git.lock().clone();
-        known.ok_or_else(|| {
-            if is_closed(&self.git_told) {
-                NoAnswer::Ended
-            } else {
-                NoAnswer::Late(self.limit)
-            }
-        })
-    }
 }
 
 #[cfg(test)]
-impl Handle {
-    pub fn ended(&self) -> Ended {
-        self.ended.clone()
-    }
-
-    pub fn shut_down(&self) {
+impl Line {
+    /// As if the proxy had panicked.
+    pub(crate) fn shut_down(&self) {
         self.rpc.shutdown();
     }
 }
@@ -307,9 +275,9 @@ fn is_closed(end: &Ended) -> bool {
     end.try_recv() == Err(TryRecvError::Disconnected)
 }
 
-impl Drop for Handle {
+impl Drop for Root {
     fn drop(&mut self) {
-        self.rpc.shutdown();
+        self.line.rpc.shutdown();
     }
 }
 
@@ -321,6 +289,8 @@ fn name_of(cwd: &Path) -> std::path::Display<'_> {
 #[cfg(test)]
 mod tests {
     use std::time::Instant;
+
+    use rpc::core::CoreNotification;
 
     use super::*;
 
@@ -335,24 +305,34 @@ mod tests {
         }
     }
 
-    fn handle(
-        limit: Duration,
-        act: impl Fn(&ProxyRpcHandler, RequestId) + Send + 'static,
-    ) -> Handle {
-        let rpc = ProxyRpcHandler::new();
-        let own = rpc.clone();
-        Handle::over(
-            rpc,
-            Path::new("/a"),
-            EventSender::default(),
-            limit,
-            move |_| Fake(move |id| act(&own, id)),
-        )
-        .unwrap()
+    /// Heard nothing yet. Closed when the proxy lets go of it.
+    struct Ear(
+        #[expect(dead_code, reason = "its drop is what is seen")] Sender<Infallible>,
+    );
+
+    impl Listener for Ear {
+        fn hear(&mut self, _: &CoreNotification) {}
     }
 
-    fn ask(handle: &Handle) -> Result<ProxyResponse, NoAnswer> {
-        handle.request(ProxyRequest::GetOpenFilesContent {})
+    fn root(
+        limit: Duration,
+        act: impl Fn(&ProxyRpcHandler, RequestId) + Send + 'static,
+    ) -> (Root, Ended) {
+        let rpc = ProxyRpcHandler::new();
+        let own = rpc.clone();
+        let (ear, heard) = bounded(0);
+        let root = Root::over(
+            rpc,
+            Path::new("/a"),
+            limit,
+            |_| Listeners(vec![Box::new(Ear(ear))]),
+            move |_| Fake(move |id| act(&own, id)),
+        );
+        (root.unwrap(), heard)
+    }
+
+    fn ask(root: &Root) -> Result<ProxyResponse, Error> {
+        root.request(ProxyRequest::GetOpenFilesContent {})
     }
 
     /// Far more than it takes, so that a call that waited for it is seen.
@@ -361,39 +341,38 @@ mod tests {
     #[test]
     fn a_proxy_that_panicked_is_an_error_of_each_call_at_once() {
         let started = Instant::now();
-        let handle = handle(LONG, |_, _| panic!("a mistake in the proxy"));
+        let (root, _) = root(LONG, |_, _| panic!("a mistake in the proxy"));
         // The first is under way when it panics, the second comes after.
-        assert!(matches!(ask(&handle), Err(NoAnswer::Ended)));
-        assert!(matches!(ask(&handle), Err(NoAnswer::Ended)));
-        assert!(matches!(handle.git(), Err(NoAnswer::Ended)));
+        assert!(matches!(ask(&root), Err(Error::Ended)));
+        assert!(matches!(ask(&root), Err(Error::Ended)));
+        assert!(root.line().has_ended());
         assert!(started.elapsed() < LONG / 2);
     }
 
     #[test]
     fn a_proxy_that_does_not_answer_is_an_error_after_the_limit() {
         let limit = Duration::from_millis(30);
-        let handle = handle(limit, |_, _| {});
-        assert!(matches!(ask(&handle), Err(NoAnswer::Late(it)) if it == limit));
-        assert!(matches!(handle.git(), Err(NoAnswer::Late(it)) if it == limit));
+        let (root, _) = root(limit, |_, _| {});
+        assert!(matches!(ask(&root), Err(Error::Late(it)) if it == limit));
     }
 
     #[test]
     fn a_refusal_of_the_proxy_keeps_its_words() {
-        let handle = handle(LONG, |rpc, id| {
+        let (root, _) = root(LONG, |rpc, id| {
             let message = "it is locked".to_string();
             rpc.handle_response(id, Err(RpcError { code: 0, message }));
         });
-        let error = ask(&handle).unwrap_err();
+        let error = ask(&root).unwrap_err();
         assert_eq!(error.to_string(), "it is locked");
     }
 
     #[test]
-    fn both_threads_end_with_the_handle() {
-        let handle = handle(LONG, |_, _| {});
-        let (ended, git_told) = (handle.ended.clone(), handle.git_told.clone());
-        drop(handle);
+    fn both_threads_end_with_the_root_and_the_listeners_with_them() {
+        let (root, heard) = root(LONG, |_, _| {});
+        let ended = root.line().ended;
+        drop(root);
         // They are closed when the threads let go of their ends.
-        for thread in [ended, git_told] {
+        for thread in [ended, heard] {
             let closed = thread.recv_timeout(Duration::from_secs(20));
             assert_eq!(
                 closed.unwrap_err(),

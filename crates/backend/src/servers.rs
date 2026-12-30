@@ -19,8 +19,8 @@ use rpc::{
 use serde::de::DeserializeOwned;
 
 use crate::documents::OpenCopy;
-use crate::handle::{Line, NoAnswer};
 use crate::language_server as told;
+use root::{Error as NoAnswer, Line};
 
 /// Tells the servers that nobody waits for the answer any more, unless it came.
 struct Waiting {

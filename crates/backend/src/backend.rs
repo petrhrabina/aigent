@@ -11,15 +11,12 @@ mod configuration;
 mod documents;
 mod edits;
 mod git;
-mod handle;
-mod keeper;
 mod language_server;
 mod lines;
 mod notifications;
 mod page_tools;
 mod pages;
 mod projects;
-mod roots;
 mod search;
 mod servers;
 mod terminal_output;
@@ -28,7 +25,6 @@ mod threads;
 mod transcript;
 mod workflows;
 
-use std::collections::hash_map::Entry;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -59,9 +55,10 @@ use settings::Configuration;
 use store::{Store, WorkspaceRow};
 
 use configuration::Configured;
-use handle::{Handle, NoAnswer};
-use roots::Roots;
+use root::{Error as NoAnswer, Root, Roots};
+use terminal_output::Terminals;
 
+use crate::notifications::Reader;
 use crate::pages::Pages;
 use threads::Threads;
 use workflows::Workflows;
@@ -72,9 +69,6 @@ pub use configuration::ConfigurationFiles;
 pub use terminals::ShellSettings;
 pub use transcript::TranscriptReader;
 
-/// How long an answer of the proxy may take. A large repository on a slow disk fits into it.
-const LIMIT: Duration = Duration::from_secs(30);
-
 /// How long the end of the application waits for the language servers. One that does not listen is
 /// killed a bit sooner.
 const TO_END: Duration = Duration::from_secs(4);
@@ -82,7 +76,9 @@ const TO_END: Duration = Duration::from_secs(4);
 pub struct LocalBackend {
     store: Store,
     /// The proxy of each folder that is used, a main folder or a worktree.
-    proxies: Roots,
+    roots: Roots,
+    git: git::Known,
+    terminals: Terminals,
     /// Held while the main thread of a worktree is looked for and made.
     making_thread: Mutex<()>,
     events: EventSender,
@@ -107,9 +103,11 @@ impl LocalBackend {
     /// they are those of the person, so only [`Self::with_claude`] adds them.
     #[must_use]
     pub fn new(store: Store) -> Self {
-        Self {
+        let backend = Self {
             store,
-            proxies: Roots::new(roots::IDLE),
+            roots: Roots::new(root::IDLE),
+            git: git::Known::default(),
+            terminals: Terminals::default(),
             making_thread: Mutex::default(),
             events: EventSender::default(),
             threads: None,
@@ -119,16 +117,35 @@ impl LocalBackend {
             pages: Arc::default(),
             configured: None,
             environment: Arc::new(OnceLock::from(())),
-        }
+        };
+        backend.listen();
+        backend
+    }
+
+    /// Hears what each proxy says by itself. The state is kept before anybody is told that it is another.
+    fn listen(&self) {
+        let git = self.git.clone();
+        self.roots.listen(move |cwd, line| git.hears(cwd, line));
+        let terminals = self.terminals.clone();
+        self.roots.listen(move |_, line| terminal_output::Hears {
+            terminals: terminals.clone(),
+            line: line.clone(),
+        });
+        let events = self.events.clone();
+        self.roots.listen(move |cwd, line| {
+            Reader::new(cwd.to_path_buf(), events.clone(), line.clone())
+        });
     }
 
     /// Ends the proxy of a folder this long after nobody has needed it.
     #[must_use]
     pub fn with_idle_folders(self, idle: Duration) -> Self {
-        Self {
-            proxies: Roots::new(idle),
+        let backend = Self {
+            roots: Roots::new(idle),
             ..self
-        }
+        };
+        backend.listen();
+        backend
     }
 
     /// With the settings and the keys of the user. It comes before [`Self::with_claude`], which looks
@@ -243,31 +260,7 @@ impl LocalBackend {
     /// Ends the proxy of a folder that is no longer used, such as that of a removed workspace.
     /// Another call for the folder would start a new one.
     pub fn close_root(&self, cwd: &Path) {
-        self.proxies.lock().remove(cwd);
-    }
-
-    /// The proxy of the folder, started when there is none.
-    fn proxy(&self, cwd: &Path) -> Result<Arc<Handle>> {
-        if let Some(running) = self.proxies.lock().get(cwd) {
-            return Ok(running.clone());
-        }
-        // A folder that is gone gets no threads. The look at a slow disk holds up no other folder.
-        let what = format!("The folder {}", cwd.display());
-        fs::read_dir(cwd).map_err(|error| cannot_read(&what, error))?;
-
-        match self.proxies.lock().entry(cwd.to_path_buf()) {
-            // Another call was faster.
-            Entry::Occupied(running) => Ok(running.get().clone()),
-            Entry::Vacant(place) => {
-                let handle = Handle::start(cwd, self.events.clone(), LIMIT);
-                let handle = handle.map_err(|error| {
-                    BackendError::failed(format!("{what} cannot be opened"), error)
-                })?;
-                tracing::debug!(cwd = %cwd.display(), "the proxy of a folder starts");
-                self.proxies.wake();
-                Ok(place.insert(Arc::new(handle)).clone())
-            }
-        }
+        self.roots.close(cwd);
     }
 
     /// Has git change the repository of the folder, and waits as long as it takes.
@@ -285,23 +278,36 @@ impl LocalBackend {
         }
     }
 
-    /// Calls the proxy of the folder. One that has ended is an error of this call and is forgotten,
-    /// so that the next call, as the button Retry makes, starts a new one.
+    /// Calls the proxy of the folder. That there is none is an error of its own.
     fn ask<T>(
         &self,
         cwd: &Path,
-        call: impl FnOnce(&Handle) -> std::result::Result<T, NoAnswer>,
+        call: impl FnOnce(&Root) -> std::result::Result<T, NoAnswer>,
     ) -> Result<std::result::Result<T, NoAnswer>> {
-        let proxy = self.proxy(cwd)?;
-        let answer = call(&proxy);
-        if matches!(answer, Err(NoAnswer::Ended))
-            && let Entry::Occupied(running) =
-                self.proxies.lock().entry(cwd.to_path_buf())
-            && Arc::ptr_eq(running.get(), &proxy)
-        {
-            running.remove();
+        match self.roots.ask(cwd, call) {
+            Err(error @ (NoAnswer::Folder { .. } | NoAnswer::NotStarted { .. })) => {
+                Err(not_opened(error))
+            }
+            answer => Ok(answer),
         }
-        Ok(answer)
+    }
+}
+
+/// Why a folder has no proxy.
+fn not_opened(error: NoAnswer) -> BackendError {
+    match error {
+        NoAnswer::Folder { cwd, source } => {
+            let what = format!("The folder {}", cwd.display());
+            match source.kind() {
+                io::ErrorKind::NotFound => BackendError::not_found(what),
+                _ => BackendError::failed(format!("{what} cannot be read"), source),
+            }
+        }
+        NoAnswer::NotStarted { cwd, source } => {
+            let what = format!("The folder {} cannot be opened", cwd.display());
+            BackendError::failed(what, source)
+        }
+        error => BackendError::failed("The folder cannot be opened", error),
     }
 }
 
@@ -516,7 +522,7 @@ impl Backend for LocalBackend {
             )));
         }
 
-        match self.ask(cwd, |proxy| proxy.open_document(file))? {
+        match self.ask(cwd, |proxy| documents::open(proxy, file))? {
             Ok(opened) => Ok(opened),
             Err(NoAnswer::Refused(error)) if error.code == RpcError::NOT_TEXT => {
                 Err(BackendError::refused(format!("{path} is not a text file")))
@@ -534,14 +540,14 @@ impl Backend for LocalBackend {
     ) -> Result<Box<dyn DocumentCopy>> {
         let file = cwd.join(path);
         let copy =
-            self.ask(cwd, |proxy| proxy.reopen_document(file, text, origin))?;
+            self.ask(cwd, |proxy| documents::reopen(proxy, file, text, origin))?;
         copy.map_err(|error| no_answer(&format!("The file {path}"), error))
     }
 
     fn document_text(&self, cwd: &Path, path: &str) -> Result<DocumentText> {
         let what = format!("The document {path}");
         let file = cwd.join(path);
-        match self.ask(cwd, |proxy| proxy.document_text(&file))? {
+        match self.ask(cwd, |proxy| documents::text(proxy, &file))? {
             Ok(Some(text)) => Ok(text),
             Ok(None) => Err(BackendError::not_found(what)),
             Err(error) => Err(no_answer(&what, error)),
@@ -554,11 +560,11 @@ impl Backend for LocalBackend {
 
     fn git_status(&self, cwd: &Path) -> Result<GitStatus> {
         // It starts for a folder without a repository too, one can come to be there.
-        self.proxy(cwd)?;
+        self.roots.root(cwd).map_err(not_opened)?;
         if !git::is_in_repository(cwd)? {
             return Ok(GitStatus::default());
         }
-        match self.ask(cwd, Handle::git)? {
+        match self.ask(cwd, |_| self.git.of(cwd))? {
             Ok(known) => Ok(git::status(cwd, &known)),
             Err(error) => Err(BackendError::failed(
                 format!("The changes in {} are not known", cwd.display()),
@@ -629,7 +635,7 @@ impl Backend for LocalBackend {
     }
 
     fn watch_folders(&self, folders: &[PathBuf]) {
-        self.proxies.show(folders);
+        self.roots.show(folders);
     }
 
     fn threads(
@@ -850,7 +856,7 @@ impl Backend for LocalBackend {
     }
 
     fn stop_search(&self, cwd: &Path, search: SearchId) {
-        if let Some(proxy) = self.proxies.lock().get(cwd) {
+        if let Some(proxy) = self.roots.running(cwd) {
             let search = search.number();
             proxy.line().tell(ProxyNotification::StopSearch { search });
         }
@@ -920,7 +926,7 @@ impl Backend for LocalBackend {
     }
 
     fn restart_servers(&self, cwd: &Path) -> Result<()> {
-        let running = self.proxies.lock().get(cwd).cloned();
+        let running = self.roots.running(cwd);
         if let Some(proxy) = running {
             proxy.line().tell(ProxyNotification::RestartServers {});
         }
@@ -931,10 +937,7 @@ impl Backend for LocalBackend {
         if let Some(workflows) = &self.workflows {
             workflows.end();
         }
-        self.proxies.lock().clear();
-        if !proxy::wait_for_servers(TO_END) {
-            tracing::warn!("a language server has not ended with the application");
-        }
+        self.roots.end(TO_END);
     }
 
     fn open_terminal(&self, terminal: &NewTerminal) -> Result<OpenedTerminal> {
@@ -953,7 +956,7 @@ impl Backend for LocalBackend {
                 Ok(terminals::open(
                     proxy.a_use(),
                     line,
-                    proxy.terminals(),
+                    &self.terminals,
                     shell.profile(terminal, &chosen.settings.terminal),
                     task,
                     terminal.size,
@@ -971,7 +974,7 @@ impl Backend for LocalBackend {
         id: u64,
         failure: Option<String>,
     ) -> Result<()> {
-        let running = self.proxies.lock().get(cwd).cloned();
+        let running = self.roots.running(cwd);
         // The server that waits for it ends with its proxy.
         if let Some(proxy) = running {
             let answer = ProxyNotification::EditApplied { id, failure };
@@ -990,10 +993,6 @@ fn no_answer(what: &str, error: NoAnswer) -> BackendError {
 mod tests {
     use super::*;
 
-    fn store(folder: &Path) -> Store {
-        Store::open(&folder.join("aigent.db")).unwrap()
-    }
-
     #[test]
     fn a_path_in_the_folder_of_the_user_is_short() {
         let home = Path::new("/Users/me");
@@ -1005,66 +1004,5 @@ mod tests {
             assert_eq!(short_path(Path::new(path), Some(home)), short);
         }
         assert_eq!(short_path(home, None), "/Users/me");
-    }
-
-    /// Whether the threads of the proxy end, which they do only when nobody holds it.
-    fn ends(handle: Arc<Handle>) -> bool {
-        let ended = handle.ended();
-        drop(handle);
-        ended.recv_timeout(Duration::from_secs(20)).unwrap_err()
-            == crossbeam_channel::RecvTimeoutError::Disconnected
-    }
-
-    #[test]
-    fn a_proxy_runs_from_the_first_use_of_its_folder_until_it_is_closed() {
-        let folder = tempfile::tempdir().unwrap();
-        paths::Directory::set_home(&folder.path().join("home")).unwrap();
-        let [a, b] = ["a", "b"].map(|name| folder.path().join(name));
-        fs::create_dir(&a).unwrap();
-        fs::create_dir(&b).unwrap();
-        let backend = LocalBackend::new(store(folder.path()));
-        let running = || {
-            let mut folders: Vec<_> =
-                backend.proxies.lock().keys().cloned().collect();
-            folders.sort();
-            folders
-        };
-
-        let added = backend.add_workspace(&a).unwrap();
-        // The folder of a test is behind a link, the workspace has the real path.
-        let a = added.cwd.clone();
-        backend.files(&folder.path().join("gone"), "").unwrap_err();
-        assert!(running().is_empty(), "nothing was used yet");
-        backend.files(&a, "").unwrap();
-        backend.git_status(&a).unwrap();
-        assert_eq!(running(), std::slice::from_ref(&a));
-        backend.open_document(&b, "none.txt").err().unwrap();
-        assert_eq!(running(), std::slice::from_ref(&a), "no file, no proxy");
-        backend.files(&b, "").unwrap();
-        assert_eq!(running(), [a.clone(), b.clone()]);
-
-        let (of_a, of_b) = (backend.proxy(&a).unwrap(), backend.proxy(&b).unwrap());
-        backend.remove_workspace(&added.id).unwrap();
-        assert_eq!(running(), [b]);
-        assert!(ends(of_a));
-        drop(backend);
-        assert!(ends(of_b));
-    }
-
-    #[test]
-    fn after_a_proxy_has_ended_one_call_fails_and_the_next_starts_another() {
-        let folder = tempfile::tempdir().unwrap();
-        paths::Directory::set_home(&folder.path().join("home")).unwrap();
-        let cwd = folder.path().join("a");
-        fs::create_dir(&cwd).unwrap();
-        let backend = LocalBackend::new(store(folder.path()));
-        backend.files(&cwd, "").unwrap();
-        // As if it had panicked: its threads end and the backend was not told.
-        backend.proxy(&cwd).unwrap().shut_down();
-
-        let error = backend.files(&cwd, "").unwrap_err();
-        assert_eq!(error.kind, domain::ErrorKind::Failed);
-        assert_eq!(error.causes(), ["the proxy of the folder has ended"]);
-        backend.files(&cwd, "").unwrap();
     }
 }

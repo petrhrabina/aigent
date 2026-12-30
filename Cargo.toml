@@ -26,6 +26,7 @@ file_view       = { path = "crates/file_view" }
 fuzzy           = { path = "crates/fuzzy" }
 grammars        = { path = "crates/grammars" }
 http_client     = { path = "crates/http_client" }
+keeper          = { path = "crates/keeper" }
 language        = { path = "crates/language" }
 loadable        = { path = "crates/loadable" }
 math            = { path = "crates/math" }
@@ -42,6 +43,7 @@ project_view    = { path = "crates/project_view" }
 proxy           = { path = "crates/proxy" }
 pty             = { path = "crates/pty" }
 release_channel = { path = "crates/release_channel" }
+root            = { path = "crates/root" }
 rpc             = { path = "crates/rpc" }
 settings        = { path = "crates/settings" }
 settings_view   = { path = "crates/settings_view" }

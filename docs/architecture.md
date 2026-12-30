@@ -94,7 +94,8 @@ vlastní prostředí za běhu jiných vláken, což je poslední `unsafe`, kter�
 | `fs` | jediný přístup k souborům a sledování jejich změn | `app_state/code`, `backend/lines`, `FileEntry`, sledování z `backend` |
 | `process` | jediné spouštění programů s prostředím login shellu | `app/environment`, `Command` z ostatních crates |
 | `db` | spojení se SQLite, vlákno pro zápis a pořadí migrací | zbytek `store` |
-| `root` | jeden proxy pro každou složku: kdy začne, kdy skončí a komu patří jeho zprávy. Zanikne spolu s `proxy` | `backend/handle`, `roots`, `keeper`, `notifications` |
+| `root` | jeden proxy pro každou složku: kdy začne, kdy skončí a komu patří jeho zprávy. Zanikne spolu s `proxy` | `backend/handle`, `roots` |
+| `keeper` | konec toho, co chvíli nikdo nepotřebuje: proxy složky, session Clauda | `backend/keeper` |
 | `loadable` | hodnota, která se načítá, je tu, nebo selhala | `app_state/loadable`, `Listing` z `domain` |
 | `fuzzy` | jak dobře slovo odpovídá textu | `text_util` |
 

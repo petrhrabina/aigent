@@ -807,6 +807,7 @@ dependencies = [
  "git2",
  "grammars",
  "jiff 1.1.1",
+ "keeper",
  "language",
  "lsp-types 0.95.1",
  "notify 5.2.0",
@@ -815,6 +816,7 @@ dependencies = [
  "paths",
  "proxy",
  "pty",
+ "root",
  "rpc",
  "schemars",
  "serde",
@@ -5301,6 +5303,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "keeper"
+version = "0.4.6"
+dependencies = [
+ "crossbeam-channel",
+]
+
+[[package]]
 name = "khronos-egl"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8682,6 +8691,22 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "root"
+version = "0.4.6"
+dependencies = [
+ "crossbeam-channel",
+ "keeper",
+ "lsp-types 0.95.1",
+ "parking_lot",
+ "paths",
+ "proxy",
+ "rpc",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tracing",
 ]
 
 [[package]]

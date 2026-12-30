@@ -1,46 +1,32 @@
 //! What a proxy says by itself, taken apart in one place.
 
 use std::collections::{HashMap, HashSet};
-use std::convert::Infallible;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use ::proxy::worktrees::{self, Found};
-use crossbeam_channel::Sender;
 use domain::{
     BackendEvent, EventSender, FileDiagnostics, FileMatches, LineMatch, SearchEnd,
-    SearchId, ServerWork, TerminalOutput,
+    SearchId, ServerWork,
 };
 use lsp_types::{
-    MessageType, NumberOrString, ProgressParams, ProgressParamsValue,
-    PublishDiagnosticsParams, WorkspaceEdit,
+    NumberOrString, ProgressParams, ProgressParamsValue, PublishDiagnosticsParams,
+    WorkspaceEdit,
 };
-use parking_lot::Mutex;
+use root::{Line, Listener};
 use rpc::{
-    RequestId,
-    core::{CoreHandler, CoreNotification, CoreRequest, LogLevel},
+    core::CoreNotification,
     plugin::PluginId,
-    proxy::{self, FoundFile, FoundLine, ProxyNotification, ProxyRpcHandler},
-    source_control::DiffInfo,
-    terminal::TermId,
+    proxy::{self, FoundFile, FoundLine, ProxyNotification},
 };
 
 use crate::language_server;
-use crate::terminal_output::Terminals;
 
-/// The state of git as the proxy told it last, `None` before the first time.
-pub(crate) type KnownGit = Arc<Mutex<Option<DiffInfo>>>;
-
-/// Runs on a thread of its own and turns the notifications of one proxy into events of the domain.
+/// Turns what one proxy says by itself into events of the domain.
 pub(crate) struct Reader {
     cwd: PathBuf,
     events: EventSender,
-    git: KnownGit,
     /// For the answers to what it asks.
-    proxy: ProxyRpcHandler,
-    /// Dropped once the state of git is known, which wakes who waits for it.
-    telling: Option<Sender<Infallible>>,
-    terminals: Terminals,
+    line: Line,
     /// What the servers are at, and the files that each has said something of. It ends with them.
     works: HashMap<(u64, String), ServerWork>,
     marked: HashSet<(u64, String)>,
@@ -63,28 +49,16 @@ impl Drop for Reader {
         for (id, _) in std::mem::take(&mut self.works) {
             self.tell_work(id, None);
         }
-        // Nothing more comes from them, and who reads one is to know.
-        self.terminals.lock().clear();
     }
 }
 
 impl Reader {
-    pub fn new(
-        cwd: PathBuf,
-        events: EventSender,
-        git: KnownGit,
-        proxy: ProxyRpcHandler,
-        telling: Sender<Infallible>,
-        terminals: Terminals,
-    ) -> Self {
+    pub fn new(cwd: PathBuf, events: EventSender, line: Line) -> Self {
         Self {
             worktrees: worktrees_of(&cwd),
             cwd,
             events,
-            git,
-            proxy,
-            telling: Some(telling),
-            terminals,
+            line,
             works: HashMap::new(),
             marked: HashSet::new(),
         }
@@ -150,16 +124,9 @@ impl Reader {
             Err(error) => {
                 tracing::warn!(?error, "an edit of a server is refused");
                 let failure = Some("it is not only in files".to_string());
-                self.proxy
-                    .notification(ProxyNotification::EditApplied { id, failure });
+                self.line
+                    .tell(ProxyNotification::EditApplied { id, failure });
             }
-        }
-    }
-
-    /// The last that a terminal says.
-    fn terminal_ended(&self, id: TermId, end: TerminalOutput) {
-        if let Some(terminal) = self.terminals.lock().remove(&id) {
-            terminal.tell(end);
         }
     }
 }
@@ -172,21 +139,15 @@ fn worktrees_of(cwd: &Path) -> Vec<Found> {
     })
 }
 
-impl CoreHandler for Reader {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm for each message, and all it does is to pass it on"
-    )]
-    fn handle_notification(&mut self, notification: CoreNotification) {
+impl Listener for Reader {
+    fn hear(&mut self, message: &CoreNotification) {
         let cwd = || self.cwd.clone();
-        match notification {
+        match message {
             CoreNotification::WorkspaceFileChange => {
                 self.events.send(&BackendEvent::FilesChanged { cwd: cwd() });
                 self.look_at_worktrees();
             }
-            CoreNotification::DiffInfo { diff } => {
-                *self.git.lock() = Some(diff);
-                self.telling = None;
+            CoreNotification::DiffInfo { .. } => {
                 self.events.send(&BackendEvent::GitChanged { cwd: cwd() });
             }
             CoreNotification::PatchesChanged {} => {
@@ -199,85 +160,63 @@ impl CoreHandler for Reader {
                 files,
                 end,
             } => {
-                let found = found(&self.cwd, number, files, end);
+                let found = found(&self.cwd, *number, files.clone(), end.clone());
                 self.events.send(&found);
             }
-
-            // What went wrong in the proxy and in the plugins belongs to the journal.
-            CoreNotification::ShowMessage { title, message } => {
-                log_message(message.typ, &format!("{title}: {}", message.message));
-            }
-            CoreNotification::LogMessage { message, target } => {
-                log_message(message.typ, &format!("{target}: {}", message.message));
-            }
-            CoreNotification::Log {
-                level,
-                message,
-                target,
-            } => log(&level, target.as_deref(), &message),
 
             CoreNotification::PublishDiagnostics {
                 server,
                 diagnostics,
             } => {
-                self.on_diagnostics(server, diagnostics);
+                self.on_diagnostics(*server, diagnostics.clone());
             }
             CoreNotification::TextNeeded { path } => {
                 self.events.send(&BackendEvent::DocumentOutOfStep {
                     cwd: cwd(),
-                    path: language_server::path_from(&self.cwd, &path),
+                    path: language_server::path_from(&self.cwd, path),
                 });
             }
 
             CoreNotification::OpenFileChanged { path, .. } => {
                 self.events.send(&BackendEvent::DocumentFileChanged {
                     cwd: cwd(),
-                    path: language_server::path_from(&self.cwd, &path),
+                    path: language_server::path_from(&self.cwd, path),
                 });
             }
 
-            CoreNotification::UpdateTerminal { term_id, content } => {
-                if let Some(terminal) = self.terminals.lock().get(&term_id) {
-                    terminal.tell(TerminalOutput::Bytes(content));
-                }
-            }
-            CoreNotification::TerminalProcessId {
-                term_id,
-                process_id,
-            } => {
-                let terminals = self.terminals.lock();
-                if let (Some(terminal), Some(pid)) =
-                    (terminals.get(&term_id), process_id)
-                {
-                    terminal.started(pid);
-                }
-            }
-            CoreNotification::TerminalProcessStopped { term_id, exit_code } => {
-                self.terminal_ended(term_id, TerminalOutput::Ended(exit_code));
-            }
-            CoreNotification::TerminalLaunchFailed { term_id, error } => {
-                self.terminal_ended(term_id, TerminalOutput::Failed(error));
-            }
             CoreNotification::ServersChanged {} => {
                 self.events
                     .send(&BackendEvent::ServersChanged { cwd: cwd() });
             }
             CoreNotification::WorkDoneProgress { server, progress } => {
-                self.on_progress(server, progress);
+                self.on_progress(*server, progress.clone());
             }
             CoreNotification::ServerFailed { name, why } => {
                 let cwd = cwd();
-                self.events
-                    .send(&BackendEvent::ServerFailed { cwd, name, why });
+                self.events.send(&BackendEvent::ServerFailed {
+                    cwd,
+                    name: name.clone(),
+                    why: why.clone(),
+                });
             }
             CoreNotification::AskServersAgain {} => {
                 self.events
                     .send(&BackendEvent::ServersKnowMore { cwd: cwd() });
             }
-            CoreNotification::ApplyEdit { id, edit } => self.on_edit(id, edit),
+            CoreNotification::ApplyEdit { id, edit } => {
+                self.on_edit(*id, edit.clone());
+            }
 
             // Nothing in the window reads these yet, each comes with its phase of docs/plan.md.
-            // They are named so that a new one has to be thought of.
+            // They are named so that a new one has to be thought of. The terminals and the journal have
+            // their own listeners.
+            CoreNotification::ShowMessage { .. }
+            | CoreNotification::LogMessage { .. }
+            | CoreNotification::Log { .. }
+            | CoreNotification::UpdateTerminal { .. }
+            | CoreNotification::TerminalProcessId { .. }
+            | CoreNotification::TerminalProcessStopped { .. }
+            | CoreNotification::TerminalLaunchFailed { .. } => {}
             CoreNotification::OpenPaths { .. }
             | CoreNotification::ServerStatus { .. }
             | CoreNotification::LspCancel { .. }
@@ -291,10 +230,6 @@ impl CoreHandler for Reader {
                 tracing::trace!("a notification of the proxy has no reader yet");
             }
         }
-    }
-
-    fn handle_request(&mut self, _: RequestId, request: CoreRequest) {
-        match request {}
     }
 }
 
@@ -323,23 +258,5 @@ fn found(
             proxy::SearchEnd::Limit => SearchEnd::Limit,
             proxy::SearchEnd::BadPattern(reason) => SearchEnd::BadPattern(reason),
         }),
-    }
-}
-
-fn log_message(kind: MessageType, message: &str) {
-    match kind {
-        MessageType::ERROR => tracing::error!("{message}"),
-        MessageType::WARNING => tracing::warn!("{message}"),
-        _ => tracing::debug!("{message}"),
-    }
-}
-
-fn log(level: &LogLevel, of: Option<&str>, message: &str) {
-    let of = of.unwrap_or("the proxy");
-    match level {
-        LogLevel::Error => tracing::error!("{of}: {message}"),
-        LogLevel::Warn => tracing::warn!("{of}: {message}"),
-        LogLevel::Info | LogLevel::Debug => tracing::debug!("{of}: {message}"),
-        LogLevel::Trace => tracing::trace!("{of}: {message}"),
     }
 }

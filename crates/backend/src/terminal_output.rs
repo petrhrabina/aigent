@@ -7,15 +7,71 @@ use std::sync::{Arc, OnceLock};
 use domain::TerminalOutput;
 use futures::channel::mpsc::UnboundedSender;
 use parking_lot::Mutex;
+use root::{Line, Listener};
+use rpc::core::CoreNotification;
 use rpc::terminal::TermId;
 
-/// The terminals of one proxy whose output has somebody to read it.
+/// The terminals of all folders whose output has somebody to read it.
 pub(crate) type Terminals = Arc<Mutex<HashMap<TermId, Running>>>;
+
+/// Hears the terminals of one proxy.
+pub(crate) struct Hears {
+    pub terminals: Terminals,
+    pub line: Line,
+}
+
+impl Hears {
+    /// The last that a terminal says.
+    fn ended(&self, id: TermId, end: TerminalOutput) {
+        if let Some(terminal) = self.terminals.lock().remove(&id) {
+            terminal.tell(end);
+        }
+    }
+}
+
+impl Listener for Hears {
+    fn hear(&mut self, message: &CoreNotification) {
+        match message {
+            CoreNotification::UpdateTerminal { term_id, content } => {
+                if let Some(terminal) = self.terminals.lock().get(term_id) {
+                    terminal.tell(TerminalOutput::Bytes(content.clone()));
+                }
+            }
+            CoreNotification::TerminalProcessId {
+                term_id,
+                process_id,
+            } => {
+                let terminals = self.terminals.lock();
+                if let (Some(terminal), Some(pid)) =
+                    (terminals.get(term_id), process_id)
+                {
+                    terminal.started(*pid);
+                }
+            }
+            CoreNotification::TerminalProcessStopped { term_id, exit_code } => {
+                self.ended(*term_id, TerminalOutput::Ended(*exit_code));
+            }
+            CoreNotification::TerminalLaunchFailed { term_id, error } => {
+                self.ended(*term_id, TerminalOutput::Failed(error.clone()));
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Drop for Hears {
+    fn drop(&mut self) {
+        // Nothing more comes from them, and who reads one is to know.
+        let mut terminals = self.terminals.lock();
+        terminals.retain(|_, it| !it.line.is_same(&self.line));
+    }
+}
 
 /// What the reader of the proxy knows of a terminal.
 pub(crate) struct Running {
     output: UnboundedSender<TerminalOutput>,
     shell: Arc<Shell>,
+    line: Line,
 }
 
 #[derive(Default)]
@@ -37,8 +93,16 @@ impl Shell {
 }
 
 impl Running {
-    pub fn new(output: UnboundedSender<TerminalOutput>, shell: Arc<Shell>) -> Self {
-        Self { output, shell }
+    pub fn new(
+        output: UnboundedSender<TerminalOutput>,
+        shell: Arc<Shell>,
+        line: Line,
+    ) -> Self {
+        Self {
+            output,
+            shell,
+            line,
+        }
     }
 
     pub fn started(&self, pid: u32) {

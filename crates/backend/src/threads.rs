@@ -35,7 +35,6 @@ use uuid::Uuid;
 
 use crate::claude::{Account, ClaudeSettings, Fault, within};
 use crate::configuration::Configured;
-use crate::keeper;
 use crate::page_tools::{self, Reader};
 use crate::pages::Pages;
 use crate::transcript::TranscriptReader;

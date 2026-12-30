@@ -1,0 +1,19 @@
+[package]
+name         = "keeper"
+description  = "A thread that ends what nobody needs for some time"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "keeper"
+path = "src/keeper.rs"
+
+[dependencies]
+crossbeam-channel = { workspace = true }
+
+[lints]
+workspace = true

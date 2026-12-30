@@ -17,12 +17,12 @@ use domain::{
     TerminalProcess, TerminalSize,
 };
 use futures::channel::mpsc::unbounded;
+use root::{Line, Use};
 use rpc::proxy::ProxyNotification;
 use rpc::terminal::{TermId, TerminalProfile};
 use serde::Deserialize;
 use settings::TerminalSettings;
 
-use crate::handle::{Line, Use};
 use crate::terminal_output::{Running, Shell, Terminals};
 
 /// The files that the program `task` looks for, in its order.
@@ -158,9 +158,13 @@ pub(crate) fn open(
     let term_id = TermId::next();
     let shell = Arc::new(Shell::default());
     let (sender, output) = unbounded();
-    let running = Running::new(sender, shell.clone());
+    let running = Running::new(sender, shell.clone(), line.clone());
     // Before the start, so that no output is without a reader.
     terminals.lock().insert(term_id, running);
+    if line.has_ended() {
+        // Who would have told its end can be gone already.
+        terminals.lock().remove(&term_id);
+    }
     line.tell(ProxyNotification::NewTerminal {
         term_id,
         profile,

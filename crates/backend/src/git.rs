@@ -1,8 +1,12 @@
 //! git by the proxy as the domain has it: the state, the patches and the changes of the repository.
 
+use std::collections::HashMap;
+use std::convert::Infallible;
 use std::error::Error;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
 use domain::{
     BackendError, Change, ChangeKind, ErrorKind, GitStatus, LeftOut, LineCounts,
@@ -11,10 +15,94 @@ use domain::{
 use git2::{ErrorCode, Repository, RepositoryOpenFlags};
 use rpc::{
     RpcError,
+    core::CoreNotification,
     source_control::{self as told, DiffInfo, FileDiff},
 };
 
-use crate::handle::NoAnswer;
+use crossbeam_channel::{Receiver, Sender, bounded, select};
+use parking_lot::Mutex;
+use root::{Error as NoAnswer, Line, Listener};
+
+/// How long the first look of the proxy at a repository may take.
+const LIMIT: Duration = Duration::from_secs(30);
+
+/// The state of git in each folder, as its proxy has told it last.
+#[derive(Clone, Default)]
+pub(crate) struct Known(Arc<Mutex<HashMap<PathBuf, State>>>);
+
+#[derive(Clone)]
+struct State {
+    told: Arc<Mutex<Option<DiffInfo>>>,
+    /// Closed once the state is known, or its proxy has ended.
+    is_told: Receiver<Infallible>,
+    line: Line,
+}
+
+/// Hears the state of one folder.
+pub(crate) struct Hears {
+    all: Known,
+    cwd: PathBuf,
+    state: State,
+    /// Dropped once the state is known, which wakes who waits for it.
+    telling: Option<Sender<Infallible>>,
+}
+
+impl Known {
+    pub fn hears(&self, cwd: &Path, line: &Line) -> Hears {
+        let (telling, is_told) = bounded(0);
+        let state = State {
+            told: Arc::default(),
+            is_told,
+            line: line.clone(),
+        };
+        self.0.lock().insert(cwd.to_path_buf(), state.clone());
+        Hears {
+            all: self.clone(),
+            cwd: cwd.to_path_buf(),
+            state,
+            telling: Some(telling),
+        }
+    }
+
+    /// The last known state. The first time waits until the proxy has looked at it, so the folder has
+    /// to be in a repository: of another one the proxy says nothing.
+    pub fn of(&self, cwd: &Path) -> std::result::Result<DiffInfo, NoAnswer> {
+        let state = self.0.lock().get(cwd).cloned();
+        let state = state.ok_or(NoAnswer::Ended)?;
+        select! {
+            recv(state.is_told) -> _ => {}
+            default(LIMIT) => return Err(NoAnswer::Late(LIMIT)),
+        }
+        // A state that no thread keeps up to date is not told.
+        if state.line.has_ended() {
+            return Err(NoAnswer::Ended);
+        }
+        let told = state.told.lock().clone();
+        told.ok_or(NoAnswer::Ended)
+    }
+}
+
+impl Listener for Hears {
+    fn hear(&mut self, message: &CoreNotification) {
+        if let CoreNotification::DiffInfo { diff } = message {
+            *self.state.told.lock() = Some(diff.clone());
+            self.telling = None;
+        }
+    }
+}
+
+impl Drop for Hears {
+    fn drop(&mut self) {
+        let mut all = self.all.0.lock();
+        // The folder can have another proxy by now.
+        if all
+            .get(&self.cwd)
+            .is_some_and(|it| it.line.is_same(&self.state.line))
+        {
+            all.remove(&self.cwd);
+        }
+    }
+}
 
 /// Whether git knows `cwd`. The proxy asks the same way, and says nothing when the answer is no.
 pub(crate) fn is_in_repository(cwd: &Path) -> Result<bool> {
