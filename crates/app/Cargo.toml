@@ -26,6 +26,7 @@ app_state   = { workspace = true }
 backend     = { workspace = true }
 diagnostics = { workspace = true }
 domain      = { workspace = true }
+explorer    = { workspace = true }
 git         = { workspace = true }
 grammars    = { workspace = true }
 meta        = { workspace = true }

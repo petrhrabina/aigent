@@ -1241,35 +1241,37 @@ fn an_event_loads_only_what_is_in_use(cx: &mut TestAppContext) {
             .filter(|line| line.contains(&done))
             .count()
     };
-    let send = |cx: &mut TestAppContext, event: BackendEvent| {
-        test.backend.send(&event);
+    let send = |cx: &mut TestAppContext, cwd: &PathBuf| {
+        test.backend.send_files(cwd);
         cx.run_until_parked();
     };
-    let version = |cx: &TestAppContext| test.read(cx, |state| state.files_version);
+    let version = |cx: &TestAppContext| {
+        test.look(cx, |it, cx| it.explorer().unwrap().read(cx).version())
+    };
     let git = calls("git_status");
 
     // The tools work over the main folder, another one is loaded when they are switched to it.
     let other = test.read(cx, |state| state.worktrees.items()[0].cwd.clone());
     test.backend.send_git(&Changed::Status(other.clone()));
     cx.run_until_parked();
-    send(cx, BackendEvent::FilesChanged { cwd: other });
+    send(cx, &other);
     assert_eq!((calls("git_status"), version(cx)), (git, 0));
 
     test.backend.send_git(&Changed::Status(main.clone()));
     cx.run_until_parked();
     assert_eq!((calls("git_status"), version(cx)), (git + 1, 0));
     // Nothing is searched for, so nothing is searched again.
-    send(cx, BackendEvent::FilesChanged { cwd: main.clone() });
+    send(cx, &main);
     assert_eq!((calls("file_paths"), version(cx)), (0, 1));
     // The list of files is read once for all letters, and again after a change.
     test.find_files("t", cx);
     test.find_files("th", cx);
     assert_eq!(calls("file_paths"), 1);
-    send(cx, BackendEvent::FilesChanged { cwd: main.clone() });
+    send(cx, &main);
     assert_eq!((calls("file_paths"), version(cx)), (2, 2));
     // Without the palette only once it is opened.
     test.act(cx, app_state::AppState::leave_search);
-    send(cx, BackendEvent::FilesChanged { cwd: main.clone() });
+    send(cx, &main);
     assert_eq!((calls("file_paths"), version(cx)), (2, 3));
     test.find_files("", cx);
     assert_eq!(calls("file_paths"), 3);
@@ -1282,7 +1284,7 @@ fn an_event_loads_only_what_is_in_use(cx: &mut TestAppContext) {
     } = test;
     drop(state);
     cx.run_until_parked();
-    backend.send(&BackendEvent::FilesChanged { cwd: main.clone() });
+    backend.send_files(&main);
     backend.send_git(&Changed::Status(main));
     cx.run_until_parked();
     capture.expect_errors(&[]);

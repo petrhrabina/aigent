@@ -333,29 +333,21 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState, cx: &App) -> boo
     if is(&StopThread) {
         return state.working_thread().is_some();
     }
-    if is(&ShowChanges) {
-        return state.offers_changes();
-    }
-    if is(&OpenTasks) {
-        return state.offers_tasks();
-    }
-    if is(&ShowSearch) {
-        return state.offers_search();
-    }
-    if is(&NewTerminal) || is(&ToggleBottom) {
-        return state.offers_terminals();
-    }
-    let needed: [(Feature, &[&dyn Action]); 6] = [
+    let needed: [(bool, &[&dyn Action]); 10] = [
+        (state.offers_changes(), &[&ShowChanges]),
+        (state.offers_explorer(), &[&ShowExplorer]),
+        (state.offers_search(), &[&ShowSearch]),
+        (state.offers_tasks(), &[&OpenTasks]),
+        (state.offers_terminals(), &[&NewTerminal, &ToggleBottom]),
         (
-            Feature::Threads,
+            state.offers(Feature::Threads),
             &[&NewThread, &OpenThreads, &ToggleThreadPanel],
         ),
-        (Feature::Projects, &[&NewProject]),
-        (Feature::Files, &[&ShowExplorer]),
-        (Feature::Pages, &[&ShowPages]),
-        (Feature::Workflows, &[&ShowWorkflows]),
+        (state.offers(Feature::Projects), &[&NewProject]),
+        (state.offers(Feature::Pages), &[&ShowPages]),
+        (state.offers(Feature::Workflows), &[&ShowWorkflows]),
         (
-            Feature::Settings,
+            state.offers(Feature::Settings),
             &[
                 &ToggleFormatOnSave,
                 &OpenSettings,
@@ -371,7 +363,7 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState, cx: &App) -> boo
     ];
     let mut needed = needed.into_iter();
     let needed = needed.find(|(_, actions)| actions.iter().any(|it| is(*it)));
-    needed.is_none_or(|(feature, _)| state.offers(feature))
+    needed.is_none_or(|(is_there, _)| is_there)
 }
 
 /// Handles what is of the whole application and has to work without a window in sight too.

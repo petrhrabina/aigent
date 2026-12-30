@@ -7,6 +7,7 @@ use app_state::{AppState, observe};
 use diagnostics::Call;
 use domain::{Backend, BackendError, ErrorKind, Listing, Page, PageScope};
 
+use explorer::{Explorer, Files};
 use gpui_kit::App;
 use search::Searcher;
 
@@ -51,8 +52,9 @@ const MOST_FILES: usize = 200;
 
 /// The files of the main folder of the workspace. Without a workspace the tree is empty.
 pub struct FileExplorerSource {
-    backend: Arc<dyn Backend>,
-    /// Who lists all files. `None` when the window cannot search.
+    /// `None` when the window cannot show them.
+    files: Option<Arc<dyn Files>>,
+    /// Who lists all of them. `None` when the window cannot search.
     searcher: Option<Arc<dyn Searcher>>,
     /// What the user wants to see in no list of files.
     left_out: Vec<String>,
@@ -62,13 +64,14 @@ pub struct FileExplorerSource {
 }
 
 impl FileExplorerSource {
-    pub fn new(state: &AppState, cwd: Option<PathBuf>, cx: &App) -> Self {
+    pub fn new(state: &AppState, cx: &App) -> Self {
+        let explorer = state.explorer().map(|it| it.read(cx));
         let searcher = state.search().map(|it| it.names.read(cx).searcher());
         Self {
-            backend: state.backend(),
+            files: explorer.map(Explorer::files),
             searcher,
-            left_out: state.settings.files.left_out.clone(),
-            cwd,
+            left_out: explorer.map_or_default(|it| it.left_out().to_vec()),
+            cwd: explorer.and_then(|it| it.cwd().map(PathBuf::from)),
             paths: Mutex::default(),
         }
     }
@@ -76,14 +79,17 @@ impl FileExplorerSource {
 
 impl TreeSource for FileExplorerSource {
     fn read_folder(&self, folder: &str) -> Result<Listing<Node>, BackendError> {
-        let Some(cwd) = &self.cwd else {
+        let (Some(cwd), Some(files)) = (&self.cwd, &self.files) else {
             return Ok(Listing::default());
         };
         let params = format!("{} {folder}", cwd.display());
-        observe(self.backend.as_ref(), "files", &params, false, |it| {
-            it.files(cwd, folder)
-        })
-        .map(|files| {
+        let read = Call::new("explorer", "files", &params)
+            .observe(|| files.entries(cwd, folder, &self.left_out));
+        read.map_err(of_files).map(|listing| {
+            let files = Listing {
+                items: listing.items,
+                problems: listing.problems.into_iter().map(of_files).collect(),
+            };
             nodes(files, |file| Node {
                 id: file.path,
                 title: file.name,
@@ -125,6 +131,22 @@ impl TreeSource for FileExplorerSource {
 }
 
 /// The tree has one kind of errors for all that it shows.
+fn of_files(error: explorer::Error) -> BackendError {
+    let message = error.to_string();
+    match error {
+        explorer::Error::NotFound(_) => {
+            BackendError::new(ErrorKind::NotFound, message)
+        }
+        explorer::Error::Unreadable { source, .. } => {
+            BackendError::failed(message, source)
+        }
+        explorer::Error::NameNotText(_) => {
+            BackendError::new(ErrorKind::Failed, message)
+        }
+    }
+}
+
+/// As [`of_files`].
 fn of_search(error: search::Error) -> BackendError {
     let message = error.to_string();
     match error {

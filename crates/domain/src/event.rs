@@ -19,8 +19,6 @@ pub enum BackendEvent {
     /// [`crate::Backend::worktrees`] of the repository that `cwd` is in has another answer: one was made,
     /// removed, locked or has another branch, here or by another program.
     WorktreesChanged { cwd: PathBuf },
-    /// Files or folders came, went or were renamed under `cwd`. A change inside of a file is none.
-    FilesChanged { cwd: PathBuf },
     /// A language server has looked at a file, open or not. This carries the data, as they are of one
     /// text of the file, which can have another one by the time somebody asked.
     Diagnostics(FileDiagnostics),

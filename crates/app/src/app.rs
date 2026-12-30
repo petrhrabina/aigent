@@ -13,6 +13,7 @@ use app_state::{AppState, Layout, Parts};
 use backend::{ClaudeSettings, ConfigurationFiles, LocalBackend, PageFolders};
 use diagnostics::Diagnostics;
 use domain::BackendError;
+use explorer::LocalFiles;
 use git::LocalRepositories;
 use gpui_kit::{App, AppContext, TaskExt, application, init, open_window};
 use grammars::{Grammars, Release};
@@ -127,11 +128,13 @@ fn open_parts(environment: Environment) -> domain::Result<(Parts, Layout)> {
         .with_workflows()?;
     let layout = Layout::load(&backend);
     let searcher = LocalSearcher::new(backend.roots().clone());
+    let files = LocalFiles::new(backend.roots().clone());
     let parts = Parts {
         backend: Arc::new(backend),
         shells: Some(Arc::new(shells)),
         repositories: Some(Arc::new(repositories)),
         searcher: Some(Arc::new(searcher)),
+        files: Some(Arc::new(files)),
         tasks: Some(Arc::new(tasks)),
     };
     Ok((parts, layout))

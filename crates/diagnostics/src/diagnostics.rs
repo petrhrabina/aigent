@@ -47,6 +47,7 @@ const OWN_CRATES: &[&str] = &[
     "domain",
     "encoding",
     "events",
+    "explorer",
     "file_view",
     "fs",
     "fuzzy",

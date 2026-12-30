@@ -18,6 +18,7 @@ gpui-kit = { workspace = true }
 app_state    = { workspace = true }
 diagnostics  = { workspace = true }
 domain       = { workspace = true }
+explorer     = { workspace = true }
 fuzzy        = { workspace = true }
 git_view     = { workspace = true }
 project_view = { workspace = true }

@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use app_state::{AppState, Loadable, Panel, Slot, View};
 use domain::{Feature, Page, PageScope, Profile, ProjectId, WorkspaceId};
+use explorer::Explorer;
 use git_view::ChangesPanel;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable,
@@ -97,7 +98,7 @@ impl SidebarPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let file_explorer = cx.new(|cx| {
-            let source = FileExplorerSource::new(state.read(cx), None, cx);
+            let source = FileExplorerSource::new(state.read(cx), cx);
             let source = Arc::new(source);
             let is_searchable = state.read(cx).search().is_some();
             TreePanel::new("Search files", source, window, cx)
@@ -158,12 +159,14 @@ impl SidebarPanel {
         let shown = (workspace, state.project.clone());
 
         // The Explorer follows the selected worktree, not only the workspace.
-        let cwd = state.cwd().filter(|_| state.offers(Feature::Files));
-        let (files, pages) = (state.files_version, state.pages_version);
-        let left_out = &state.settings.files.left_out;
-        if self.shown_cwd != cwd || self.left_out != *left_out {
-            self.left_out.clone_from(left_out);
-            let source = FileExplorerSource::new(state, cwd.clone(), cx);
+        let explorer = state.explorer().map(|it| it.read(cx));
+        let cwd = explorer.and_then(|it| it.cwd().map(PathBuf::from));
+        let files = explorer.map_or(0, Explorer::version);
+        let pages = state.pages_version;
+        let left_out = explorer.map_or(&[][..], Explorer::left_out);
+        if self.shown_cwd != cwd || self.left_out != left_out {
+            self.left_out = left_out.to_vec();
+            let source = FileExplorerSource::new(state, cx);
             self.file_explorer
                 .update(cx, |tree, cx| tree.set_source(Arc::new(source), cx));
             self.shown_cwd = cwd;

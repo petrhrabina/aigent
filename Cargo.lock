@@ -398,6 +398,7 @@ dependencies = [
  "backend",
  "diagnostics",
  "domain",
+ "explorer",
  "git",
  "gpui-kit",
  "grammars",
@@ -422,6 +423,7 @@ dependencies = [
  "diagnostics",
  "document",
  "domain",
+ "explorer",
  "fs",
  "futures",
  "fuzzy",
@@ -2566,6 +2568,25 @@ name = "events"
 version = "0.4.6"
 dependencies = [
  "futures",
+]
+
+[[package]]
+name = "explorer"
+version = "0.4.6"
+dependencies = [
+ "diagnostics",
+ "events",
+ "fs",
+ "futures",
+ "gpui-kit",
+ "loadable",
+ "paths",
+ "process",
+ "proxy",
+ "root",
+ "rpc",
+ "tempfile",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -6414,6 +6435,7 @@ dependencies = [
  "app_state",
  "domain",
  "events",
+ "explorer",
  "futures",
  "git",
  "language",
@@ -9544,6 +9566,7 @@ dependencies = [
  "app_state",
  "diagnostics",
  "domain",
+ "explorer",
  "fuzzy",
  "git_view",
  "gpui-kit",
@@ -12891,6 +12914,7 @@ dependencies = [
  "diff_view",
  "document",
  "domain",
+ "explorer",
  "file_view",
  "fs",
  "git",

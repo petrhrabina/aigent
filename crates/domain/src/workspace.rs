@@ -115,11 +115,3 @@ pub struct ContextPage {
     pub scope: PageScope,
     pub page: Page,
 }
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct FileEntry {
-    /// The path from `cwd`, such as `src/main.rs`.
-    pub path: String,
-    pub name: String,
-    pub is_folder: bool,
-}

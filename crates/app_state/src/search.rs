@@ -95,6 +95,7 @@ impl AppState {
 
     /// The user wants to see other files in no list.
     pub(crate) fn leave_out(&mut self, cx: &mut Context<Self>) {
+        self.show_files(cx);
         let left_out = self.data.settings.files.left_out.clone();
         if let Some(Search { contents, names }) = &self.search {
             contents.update(cx, |it, _| it.set_left_out(left_out.clone()));

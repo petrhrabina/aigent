@@ -246,7 +246,7 @@ fn a_worktree_of_a_terminal_comes_and_goes_by_itself() {
     world.stored.store(&theirs, &uuid(1), &said, Duration::ZERO);
     let (test, id) = (world.open(), ThreadId::new(uuid(1)));
     // The window works over the folder, so it is watched.
-    test.backend.files(&test.main, "").unwrap();
+    test.backend.roots().root(&test.main).unwrap();
     assert_eq!(test.worktrees(), []);
 
     git(&test.main, &["worktree", "add", "-b", "theirs", place]);
@@ -436,7 +436,7 @@ fn a_folder_that_nobody_needs_is_left_after_a_while() {
     // Whether the call has to start a proxy.
     let look = |cwd: &Path| {
         let is_new = test.backend.roots().running(cwd).is_none();
-        test.backend.files(cwd, "").unwrap();
+        test.backend.roots().root(cwd).unwrap();
         is_new
     };
     test.backend.watch_folders(std::slice::from_ref(&test.main));

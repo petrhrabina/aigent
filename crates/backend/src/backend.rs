@@ -11,7 +11,6 @@ mod configuration;
 mod documents;
 mod edits;
 mod language_server;
-mod lines;
 mod notifications;
 mod page_tools;
 mod pages;
@@ -29,11 +28,11 @@ use std::{env, io};
 use domain::{
     Backend, BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption,
     ConfigurationFile, Decision, DocumentCopy, DocumentOrigin, DocumentText,
-    EventSender, Feature, FileEdit, FileEntry, Joint, Listing, NewProject, NewRun,
-    NewThread, NewWorktree, OpenedDocument, Page, PageContent, PageScope, Profile,
-    ProfileId, Project, ProjectId, Result, Run, RunId, SchemaInfo, Thread,
-    ThreadDetail, ThreadId, Trial, Workflow, WorkflowId, WorkflowProblem, Workspace,
-    WorkspaceId, Worktree, WorktreeId, WorktreeLoss, checked_name, folder_name,
+    EventSender, Feature, FileEdit, Joint, Listing, NewProject, NewRun, NewThread,
+    NewWorktree, OpenedDocument, Page, PageContent, PageScope, Profile, ProfileId,
+    Project, ProjectId, Result, Run, RunId, SchemaInfo, Thread, ThreadDetail,
+    ThreadId, Trial, Workflow, WorkflowId, WorkflowProblem, Workspace, WorkspaceId,
+    Worktree, WorktreeId, WorktreeLoss, checked_name, folder_name,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use git::Patch;
@@ -41,11 +40,7 @@ use grammars::Grammars;
 use language::{Grammar, Language};
 use parking_lot::Mutex;
 use process::Environment;
-use proxy::search::LeftOut;
-use rpc::{
-    RpcError,
-    proxy::{PathRequest, ProxyNotification, ProxyRequest, ProxyResponse},
-};
+use rpc::{RpcError, proxy::ProxyNotification};
 use serde_json::Value;
 use settings::Configuration;
 use store::{Store, WorkspaceRow};
@@ -234,11 +229,6 @@ impl LocalBackend {
         pages.ok_or_else(|| BackendError::not_offered(call))
     }
 
-    /// What the user wants to see in no list of files.
-    fn left_out(&self) -> Vec<String> {
-        self.configuration().settings.files.left_out.clone()
-    }
-
     /// The main folder of a workspace.
     fn main_folder(&self, id: &WorkspaceId) -> Result<PathBuf> {
         Ok(self.workspace_row(id)?.cwd)
@@ -310,33 +300,6 @@ fn cannot_read(what: &str, error: io::Error) -> BackendError {
         io::ErrorKind::NotFound => BackendError::not_found(what),
         _ => BackendError::failed(format!("{what} cannot be read"), error),
     }
-}
-
-/// `folder` in `cwd`. The root has an empty name, joining that would add a slash.
-fn joined(cwd: &Path, folder: &str) -> PathBuf {
-    match folder {
-        "" => cwd.to_path_buf(),
-        folder => cwd.join(folder),
-    }
-}
-
-/// The entry for a path that `ReadDir` gave.
-fn entry(folder: &str, path: &Path, is_folder: bool) -> Result<FileEntry> {
-    let name = path.file_name().and_then(|name| name.to_str());
-    let Some(name) = name else {
-        return Err(BackendError::failed(
-            format!("{} is left out, its name is no text", path.display()),
-            io::Error::from(io::ErrorKind::InvalidData),
-        ));
-    };
-    Ok(FileEntry {
-        path: match folder {
-            "" => name.to_string(),
-            folder => format!("{folder}/{name}"),
-        },
-        name: name.to_string(),
-        is_folder,
-    })
 }
 
 impl Backend for LocalBackend {
@@ -437,35 +400,6 @@ impl Backend for LocalBackend {
             Some(configured) => configured.file(file),
             None => Err(BackendError::not_offered("file of settings")),
         }
-    }
-
-    fn files(&self, cwd: &Path, folder: &str) -> Result<Listing<FileEntry>> {
-        let path = joined(cwd, folder);
-        let request = ProxyRequest::ReadDir {
-            path: PathRequest::Path(path.clone()),
-        };
-        let what = format!("The folder {}", path.display());
-        let items = match self.ask(cwd, |proxy| proxy.request(request))? {
-            Ok(ProxyResponse::ReadDirResponse { items, .. }) => items,
-            Ok(_) => return Err(no_answer(&what, NoAnswer::Unexpected)),
-            Err(NoAnswer::Refused(_)) if !path.exists() => {
-                return Err(BackendError::not_found(what));
-            }
-            Err(error) => return Err(no_answer(&what, error)),
-        };
-
-        let mut listing = Listing::default();
-        let left_out = LeftOut::new(cwd, &self.left_out());
-        for item in items {
-            if left_out.has(&item.path, item.is_dir) {
-                continue;
-            }
-            match entry(folder, &item.path, item.is_dir) {
-                Ok(entry) => listing.items.push(entry),
-                Err(error) => listing.problems.push(error),
-            }
-        }
-        Ok(listing)
     }
 
     fn open_document(&self, cwd: &Path, path: &str) -> Result<OpenedDocument> {
@@ -791,16 +725,6 @@ impl Backend for LocalBackend {
         edit: &FileEdit,
     ) -> Result<Patch> {
         edits::patch(cwd, path, edit)
-    }
-
-    fn lines(
-        &self,
-        cwd: &Path,
-        path: &str,
-        numbers: &[usize],
-    ) -> Result<Vec<String>> {
-        lines::read(&cwd.join(path), numbers)
-            .map_err(|error| cannot_read(&format!("The file {path}"), error))
     }
 
     fn restart_servers(&self, cwd: &Path) -> Result<()> {

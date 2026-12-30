@@ -41,6 +41,7 @@ impl AppState {
         self.show_changes(cx);
         self.forget_search(cx);
         self.show_tasks(cx);
+        self.show_files(cx);
         for slot in [
             Slot::Projects,
             Slot::Worktrees,
@@ -113,6 +114,7 @@ impl AppState {
                 self.show_changes(cx);
                 self.forget_search(cx);
                 self.show_tasks(cx);
+                self.show_files(cx);
                 self.data.last_workspace = None;
             }
         }

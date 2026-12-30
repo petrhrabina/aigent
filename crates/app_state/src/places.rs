@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::PathBuf;
 
+use diagnostics::Call;
 use document::in_line;
 use domain::{BackendError, CopyError, Definition, Relation, Utf16Position};
 use gpui_kit::{AppContext as _, Context};
@@ -12,7 +13,6 @@ use search::{FileMatches, LineMatch};
 
 use crate::code_data::Places;
 use crate::data::{EditorTab, Panel, Reveal, TabKind};
-use crate::loading::observe;
 use crate::{AppState, NoticeLevel, update};
 
 /// More places are of no use to read through.
@@ -121,32 +121,36 @@ impl AppState {
             let lines: &mut Vec<_> = open.entry(path).or_default();
             lines.push(line);
         }
-        let (backend, cwd) = (self.backend(), from.cwd.clone());
+        let files = self.explorer.as_ref().map(|it| it.read(cx).files());
+        let cwd = from.cwd.clone();
         self.placing = Some(cx.spawn(async move |this, cx| {
-            let files = cx.background_spawn(async move {
-                let mut files = open;
+            let found = cx.background_spawn(async move {
+                let mut found = open;
                 for (path, places) in closed {
                     let numbers: Vec<_> = places.iter().map(number).collect();
-                    let read =
-                        observe(backend.as_ref(), "lines", &path, true, |it| {
-                            it.lines(&cwd, &path, &numbers)
-                        });
-                    // The place is of use without its line too, and why it has none is in the log.
-                    let lines = match read {
-                        Ok(lines) => lines,
-                        Err(_) => vec![String::new(); places.len()],
-                    };
+                    let lines = files.as_ref().and_then(|files| {
+                        let call = Call {
+                            is_quiet: true,
+                            ..Call::new("explorer", "lines", &path)
+                        };
+                        let read =
+                            call.observe(|| files.lines(&cwd, &path, &numbers));
+                        // The place is of use without its line too, and why it has none is in the log.
+                        read.ok()
+                    });
+                    let lines =
+                        lines.unwrap_or_else(|| vec![String::new(); places.len()]);
                     let lines = lines.iter().zip(&places).map(|(line, place)| {
                         LineMatch::around(number(place), line, in_line(line, place))
                     });
-                    files.insert(path, lines.collect());
+                    found.insert(path, lines.collect());
                 }
-                let files = files.into_iter();
-                files
+                let found = found.into_iter();
+                found
                     .map(|(path, lines)| FileMatches { path, lines })
                     .collect::<Vec<_>>()
             });
-            let files = files.await;
+            let files = found.await;
             update(&this, cx, |this, cx| {
                 let places = &mut this.data.places;
                 places.files = files;

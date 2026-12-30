@@ -11,10 +11,10 @@ use settings::Configuration;
 use crate::{
     BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption, ContextPage,
     Decision, DocumentCopy, DocumentOrigin, DocumentText, ErrorKind, FileEdit,
-    FileEntry, Joint, OpenedDocument, Page, PageContent, PageScope, Profile,
-    ProfileId, Project, ProjectId, Result, Run, RunId, SchemaInfo, Thread,
-    ThreadDetail, ThreadId, Trial, Workflow, WorkflowId, WorkflowProblem, Workspace,
-    WorkspaceId, Worktree, WorktreeId, WorktreeLoss,
+    Joint, OpenedDocument, Page, PageContent, PageScope, Profile, ProfileId,
+    Project, ProjectId, Result, Run, RunId, SchemaInfo, Thread, ThreadDetail,
+    ThreadId, Trial, Workflow, WorkflowId, WorkflowProblem, Workspace, WorkspaceId,
+    Worktree, WorktreeId, WorktreeLoss,
 };
 use git::Patch;
 
@@ -570,13 +570,6 @@ pub trait Backend: Send + Sync {
     /// such run.
     fn archive_run(&self, run: &RunId) -> Result<()>;
 
-    /// The contents of one folder, `folder` is the path from `cwd`, an empty one is `cwd` itself.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::NotFound`] when there is no such folder. Fails when it cannot be read; an entry
-    /// that cannot be read is only a problem of the listing.
-    fn files(&self, cwd: &Path, folder: &str) -> Result<Listing<FileEntry>>;
     /// Opens a file for the window and for the language servers. One that is no text or is too big
     /// is refused.
     ///
@@ -622,19 +615,6 @@ pub trait Backend: Send + Sync {
     /// [`ErrorKind::Refused`] when the conversation does not have the texts of the edit.
     fn diff_of_edit(&self, cwd: &Path, path: &str, edit: &FileEdit)
     -> Result<Patch>;
-
-    /// The lines with these numbers, from one, of a file that need not be open. One that is not there
-    /// is empty.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the file cannot be read.
-    fn lines(
-        &self,
-        cwd: &Path,
-        path: &str,
-        numbers: &[usize],
-    ) -> Result<Vec<String>>;
 
     /// Ends the language servers of the folder and starts those that its open documents need, also
     /// one that has failed.

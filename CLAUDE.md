@@ -30,7 +30,7 @@
 | `View` | co ukazuje záložka stránky: přehled, projekt, stránka dokumentace (`Page`), workflow, problémy, nastavení |
 
 - **Tok dat:** views (`sidebar`, `thread_view`, …) stav jen čtou a volají akce `AppState`, ten volá `domain::Backend`. O sobě navzájem nevědí, skládá je `workbench`.
-- **Část aplikace** (zatím `terminal`, `git`, `search` a `taskfile`) má v jednom crate typy, trait pro přístup ven, skutečnou i falešnou implementaci, entitu se stavem a vlastní `Error`. Okno ji dostane v `app_state::Parts`, views čtou její entitu a na `Notice` ji převádí `AppState`. Volání zapisuje `diagnostics::Call`, akci uživatele `diagnostics::note`.
+- **Část aplikace** (zatím `terminal`, `git`, `search`, `taskfile` a `explorer`) má v jednom crate typy, trait pro přístup ven, skutečnou i falešnou implementaci, entitu se stavem a vlastní `Error`. Okno ji dostane v `app_state::Parts`, views čtou její entitu a na `Notice` ji převádí `AppState`. Volání zapisuje `diagnostics::Call`, akci uživatele `diagnostics::note`.
 - **Program** spouští jen `process::Environment::command`, který mu dá prostředí login shellu. `Command::new` a změnu prostředí odmítne clippy. Stejně tak `std::fs`: soubory čte a zapisuje crate `fs`, jména funkcí má stejná.
 - **Nová data části, která ještě není vyčleněná:** metoda v `Backend`, `Slot` a pole v `Data` (`app_state/src/data.rs`), načtení v `loading.rs`, odpověď v `mock_backend` a v `backend`. Data nové části okna patří pod `Feature`. Co backend neumí, se v okně neukazuje: views se ptají `AppState::offers`. Co se mění samo, je `BackendEvent` a obsluha v `AppState::on_event`.
 - **Nová akce:** metoda v `app_state/src/actions.rs` nebo `code.rs`, začíná `note`, aby byla v deníku.

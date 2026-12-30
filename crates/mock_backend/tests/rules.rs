@@ -14,6 +14,7 @@ use domain::{
     RequestKind, State, ThreadDetail, ThreadId, ThreadStatus, ToolState, WorkflowId,
     WorkspaceId, WorktreeLoss, place,
 };
+use explorer::Files;
 use mock_backend::MockBackend;
 
 const AIGENT: &str = "aigent";
@@ -457,7 +458,7 @@ fn broken_things_say_why() {
 
     let worktrees = backend.worktrees(&aigent()).unwrap().items;
     let missing = worktrees.iter().find(|it| it.missing).unwrap();
-    assert!(backend.files(&missing.cwd, "").is_err());
+    assert!(backend.entries(&missing.cwd, "", &[]).is_err());
 
     let builders = WorkspaceId::new("builders");
     let failed = backend.runs(&builders).unwrap().items.remove(0);

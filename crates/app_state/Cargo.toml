@@ -22,6 +22,7 @@ tracing    = { workspace = true }
 diagnostics = { workspace = true }
 document    = { workspace = true }
 domain      = { workspace = true }
+explorer    = { workspace = true }
 fuzzy       = { workspace = true }
 git         = { workspace = true }
 language    = { workspace = true }

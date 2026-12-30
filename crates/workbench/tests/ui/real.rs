@@ -15,6 +15,7 @@ use backend::{ConfigurationFiles, LocalBackend};
 use diagnostics::capture_all_threads;
 use document::Trouble;
 use domain::{ConfigurationFile, ErrorKind};
+use explorer::LocalFiles;
 use git::LocalRepositories;
 use gpui_kit::test::TestAppContextExt as _;
 use process::Environment;
@@ -124,11 +125,13 @@ fn parts_of(
 ) -> Parts {
     let git = LocalRepositories::new(backend.roots().clone());
     let searcher = LocalSearcher::new(backend.roots().clone());
+    let files = LocalFiles::new(backend.roots().clone());
     Parts {
         backend: backend.clone(),
         shells,
         repositories: Some(Arc::new(git)),
         searcher: Some(Arc::new(searcher)),
+        files: Some(Arc::new(files)),
         tasks,
     }
 }
@@ -932,10 +935,12 @@ async fn a_new_file_is_found_by_its_name(cx: &mut TestAppContext) {
     })
     .await;
     test.press("escape", cx);
-    let version = test.read(cx, |state| state.files_version);
+    let version = test.look(cx, |it, cx| it.explorer().unwrap().read(cx).version());
     write(&cwd, "docs/new.md", "1\n2\n3");
-    test.wait_for(cx, |_, state| state.files_version > version)
-        .await;
+    test.wait_until(cx, |it, cx| {
+        it.explorer().unwrap().read(cx).version() > version
+    })
+    .await;
     test.press("cmd-p", cx);
     test.write("new:2", cx);
     test.press("enter", cx);

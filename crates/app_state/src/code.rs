@@ -87,6 +87,7 @@ impl AppState {
         self.data.root = root;
         self.show_changes(cx);
         self.show_tasks(cx);
+        self.show_files(cx);
         self.look_at_servers();
         self.search_elsewhere(cx);
     }

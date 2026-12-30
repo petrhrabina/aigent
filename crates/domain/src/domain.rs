@@ -51,8 +51,8 @@ pub use workflow::{
     Tokens, Tool, ToolCall, Trial, Workflow, WorkflowProblem,
 };
 pub use workspace::{
-    ContextPage, FileEntry, LostFile, Page, PageScope, Profile, Project, Workspace,
-    Worktree, WorktreeLoss, checked_name, folder_name,
+    ContextPage, LostFile, Page, PageScope, Profile, Project, Workspace, Worktree,
+    WorktreeLoss, checked_name, folder_name,
 };
 
 /// An id is a text in a type of its own, so that the id of a project cannot be mistaken for that of

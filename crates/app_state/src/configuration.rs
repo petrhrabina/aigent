@@ -59,7 +59,6 @@ impl AppState {
         self.use_settings(settings, cx);
         if has_other_files {
             self.leave_out(cx);
-            self.data.files_version += 1;
         }
         self.tell_settings_mistakes(cx);
         self.changed(cx);

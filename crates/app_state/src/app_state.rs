@@ -12,6 +12,7 @@ mod conversation;
 mod data;
 mod definition;
 mod edits;
+mod explorer;
 mod files;
 mod languages;
 mod layout;
@@ -32,6 +33,7 @@ use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use ::explorer::{Explorer, Files};
 use ::search::{Search, Searcher};
 use diagnostics::{Diagnostics, Failure, SHOWN};
 use document::KnownDiagnostics;
@@ -80,6 +82,7 @@ pub struct Parts {
     pub repositories: Option<Arc<dyn Repositories>>,
     pub searcher: Option<Arc<dyn Searcher>>,
     pub tasks: Option<Arc<dyn Tasks>>,
+    pub files: Option<Arc<dyn Files>>,
 }
 
 pub struct AppState {
@@ -89,6 +92,7 @@ pub struct AppState {
     changes: Option<Entity<Changes>>,
     search: Option<Search>,
     tasks: Option<Entity<Taskfile>>,
+    explorer: Option<Entity<Explorer>>,
     diffs: HashMap<EditorTab, changes::OpenDiff>,
     diagnostics: Diagnostics,
     /// The loads that run. A new load of the same data takes the place of the old one, which ends
@@ -160,6 +164,7 @@ impl AppState {
             repositories,
             searcher,
             tasks,
+            files,
         } = parts;
         let mut problems = diagnostics.watch();
         cx.spawn(async move |this, cx| {
@@ -203,6 +208,10 @@ impl AppState {
         if let Some(tasks) = &tasks {
             Self::follow_tasks(tasks, cx);
         }
+        let explorer = files.map(|it| cx.new(|cx| Explorer::new(it, cx)));
+        if let Some(explorer) = &explorer {
+            Self::follow_explorer(explorer, cx);
+        }
 
         let mut state = Self {
             data: Data::restored(&layout),
@@ -211,6 +220,7 @@ impl AppState {
             changes,
             search,
             tasks,
+            explorer,
             diffs: HashMap::new(),
             diagnostics,
             loads: HashMap::new(),
@@ -276,6 +286,7 @@ impl AppState {
         match panel {
             Panel::Changes => self.offers_changes(),
             Panel::Search => self.offers_search(),
+            Panel::FileExplorer => self.offers_explorer(),
             panel => panel.feature().is_none_or(|feature| self.offers(feature)),
         }
     }

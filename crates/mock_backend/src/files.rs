@@ -3,7 +3,8 @@
 
 use std::io;
 
-use domain::{BackendError, ErrorKind, FileEntry, Listing, Result};
+use domain::{BackendError, ErrorKind, Result};
+use explorer::Entry;
 use regex::{Regex, RegexBuilder};
 use search::{End, FileMatches, LineMatch, Query};
 
@@ -92,13 +93,13 @@ impl Files {
         self.paths.lines().chain([LOCKED])
     }
 
-    pub fn read_folder(&self, folder: &str) -> Listing<FileEntry> {
+    pub fn read_folder(&self, folder: &str) -> Vec<Entry> {
         let prefix = if folder.is_empty() {
             String::new()
         } else {
             format!("{folder}/")
         };
-        let mut entries: Vec<FileEntry> = self
+        let mut entries: Vec<Entry> = self
             .paths()
             .filter_map(|path| path.strip_prefix(&prefix))
             .map(|rest| {
@@ -106,7 +107,7 @@ impl Files {
                     Some((name, _)) => (name, true),
                     None => (rest, false),
                 };
-                FileEntry {
+                Entry {
                     path: format!("{prefix}{name}"),
                     name: name.to_string(),
                     is_folder,
@@ -117,7 +118,7 @@ impl Files {
         entries.sort_by_key(|entry| (!entry.is_folder, entry.name.to_lowercase()));
         // A folder appeared as many times as it has files.
         entries.dedup();
-        entries.into()
+        entries
     }
 
     pub fn text(&self, path: &str) -> Result<String> {
@@ -232,7 +233,7 @@ mod tests {
     #[test]
     fn folders_come_first_and_only_once() {
         for files in [&AIGENT, &BUILDERS, &PHPILOT, &ZED_FORK, &GPUI] {
-            let entries = files.read_folder("").items;
+            let entries = files.read_folder("");
             assert!(entries.is_sorted_by_key(|it| !it.is_folder));
             let mut paths: Vec<_> = entries.iter().map(|it| &it.path).collect();
             let count = paths.len();

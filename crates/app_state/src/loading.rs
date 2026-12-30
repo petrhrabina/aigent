@@ -96,10 +96,6 @@ impl AppState {
     /// Loads again what the event says is another now. Only what somebody has in sight, the rest is
     /// loaded when it is shown.
     pub(crate) fn on_event(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
-        let shown = self.data.cwd();
-        if let BackendEvent::FilesChanged { cwd } = &event {
-            self.files_changed(cwd, cx);
-        }
         match event {
             BackendEvent::WorkspacesChanged => self.reload(Slot::Workspaces, cx),
             BackendEvent::ConfigurationChanged => self.configuration_changed(cx),
@@ -113,11 +109,6 @@ impl AppState {
                     // Those of a worktree that is gone belong elsewhere now.
                     self.reload(Slot::Threads, cx);
                 }
-            }
-            BackendEvent::FilesChanged { cwd } if Some(&cwd) == shown.as_ref() => {
-                // The trees of files load themselves, they see by it that they are old.
-                self.data.files_version += 1;
-                self.changed(cx);
             }
             BackendEvent::ThreadChanged { thread } => {
                 self.on_thread_changed(&thread, cx);
@@ -138,7 +129,6 @@ impl AppState {
             }
             // Of a folder that the tools do not work over. When they are switched to it,
             // everything is loaded anew.
-            BackendEvent::FilesChanged { .. } => {}
             BackendEvent::Diagnostics(told) => self.on_diagnostics(told, cx),
             BackendEvent::ServerWork { cwd, id, work } => {
                 self.on_server_work(cwd, id, work, cx);

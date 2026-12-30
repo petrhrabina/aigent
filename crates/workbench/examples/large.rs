@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use app_state::{AppState, Layout, Parts};
 use backend::LocalBackend;
 use domain::Backend;
+use explorer::LocalFiles;
 use git::LocalRepositories;
 use gpui_kit::component::RopeExt as _;
 use gpui_kit::component::diff::{DiffFile, DiffState};
@@ -184,9 +185,11 @@ fn open(folder: &Path) -> Bench {
             let layout = Layout::default();
             let git = LocalRepositories::new(backend.roots().clone());
             let searcher = LocalSearcher::new(backend.roots().clone());
+            let files = LocalFiles::new(backend.roots().clone());
             let parts = Parts {
                 repositories: Some(Arc::new(git)),
                 searcher: Some(Arc::new(searcher)),
+                files: Some(Arc::new(files)),
                 backend: Arc::new(backend),
                 shells: None,
                 tasks: None,

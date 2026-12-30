@@ -23,6 +23,7 @@ document        = { path = "crates/document" }
 domain          = { path = "crates/domain" }
 encoding        = { path = "crates/encoding" }
 events          = { path = "crates/events" }
+explorer        = { path = "crates/explorer" }
 file_view       = { path = "crates/file_view" }
 fs              = { path = "crates/fs" }
 fuzzy           = { path = "crates/fuzzy" }

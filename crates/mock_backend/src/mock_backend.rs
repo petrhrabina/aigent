@@ -7,6 +7,7 @@ mod code;
 mod configuration;
 mod conversation;
 mod documents;
+mod explorer;
 mod files;
 mod pages;
 mod samples;
@@ -26,12 +27,12 @@ use app_state::Parts;
 use domain::{
     Backend, BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption, CopyError,
     Decision, DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature,
-    FileEdit, FileEntry, Item, Joint, Listing, LostFile, NewProject, NewRun,
-    NewThread, NewWorktree, OpenedDocument, Page, PageContent, PageScope, Profile,
-    ProfileId, Project, ProjectId, Result, Rows, Run, RunId, Saved, SchemaInfo,
-    State, Thread, ThreadDetail, ThreadId, ThreadStatus, Trial, Workflow,
-    WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree, WorktreeId,
-    WorktreeLoss, checked_name, folder_name, main_thread,
+    FileEdit, Item, Joint, Listing, LostFile, NewProject, NewRun, NewThread,
+    NewWorktree, OpenedDocument, Page, PageContent, PageScope, Profile, ProfileId,
+    Project, ProjectId, Result, Rows, Run, RunId, Saved, SchemaInfo, State, Thread,
+    ThreadDetail, ThreadId, ThreadStatus, Trial, Workflow, WorkflowId,
+    WorkflowProblem, Workspace, WorkspaceId, Worktree, WorktreeId, WorktreeLoss,
+    checked_name, folder_name, main_thread,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use git::{Change, ChangeKind, Changed, Patch, Repositories, Status};
@@ -116,6 +117,7 @@ pub struct MockBackend {
     skipped: Mutex<Duration>,
     events: EventSender,
     found: events::Sender<Found>,
+    files_changed: events::Sender<PathBuf>,
     documents: Documents,
     pages: Pages,
     checker: Checker,
@@ -132,6 +134,7 @@ impl MockBackend {
             repositories: Some(self.clone()),
             searcher: Some(self.clone()),
             tasks: Some(self.clone()),
+            files: Some(self.clone()),
         }
     }
 
@@ -146,6 +149,7 @@ impl MockBackend {
             skipped: Mutex::default(),
             events: EventSender::default(),
             found: events::Sender::default(),
+            files_changed: events::Sender::default(),
             documents: Documents::default(),
             pages: Pages::default(),
             checker: Checker::default(),
@@ -307,6 +311,11 @@ impl MockBackend {
     /// Says that a search has found something.
     pub fn send_found(&self, found: &Found) {
         self.found.send(found);
+    }
+
+    /// Says that files came or went in the folder.
+    pub fn send_files(&self, cwd: &PathBuf) {
+        self.files_changed.send(cwd);
     }
 
     /// Says that something is another in git.
@@ -1722,10 +1731,6 @@ impl Backend for MockBackend {
         Ok(())
     }
 
-    fn files(&self, cwd: &Path, folder: &str) -> Result<Listing<FileEntry>> {
-        Ok(self.answer().files_in(cwd)?.read_folder(folder))
-    }
-
     /// It runs no commands, so it asks for no edits either.
     fn answer_edit(&self, _: &Path, _: u64, _: Option<String>) -> Result<()> {
         Ok(())
@@ -1781,22 +1786,6 @@ impl Backend for MockBackend {
     ) -> Result<Patch> {
         let is_there = self.answer().files_in(cwd)?.text(path).is_ok();
         documents::patch_of_edit(path, edit, is_there)
-    }
-
-    fn lines(
-        &self,
-        cwd: &Path,
-        path: &str,
-        numbers: &[usize],
-    ) -> Result<Vec<String>> {
-        let data = self.answer();
-        let text = match self.documents.on_disk(cwd, path) {
-            Some(text) => text,
-            None => data.files_in(cwd)?.text(path)?,
-        };
-        let line = |number: &usize| text.lines().nth(number.checked_sub(1)?);
-        let lines = numbers.iter().map(|it| line(it).unwrap_or_default());
-        Ok(lines.map(str::to_string).collect())
     }
 
     fn restart_servers(&self, cwd: &Path) -> Result<()> {

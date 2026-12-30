@@ -69,8 +69,9 @@ impl Panel {
     pub(crate) fn feature(self) -> Option<Feature> {
         Some(match self {
             // `AppState::offers_panel` asks the parts for theirs.
-            Self::Main | Self::Changes | Self::Search => return None,
-            Self::FileExplorer => Feature::Files,
+            Self::Main | Self::FileExplorer | Self::Changes | Self::Search => {
+                return None;
+            }
             Self::Places => Feature::LanguageServers,
             Self::Pages | Self::ProjectPages => Feature::Pages,
             Self::Workflows => Feature::Workflows,
@@ -321,9 +322,6 @@ pub struct Data {
     pub root: Option<WorktreeId>,
     /// The folder that is to be the root once the worktrees are known, such as after a start.
     pub(crate) wanted_root: Option<PathBuf>,
-    /// Grows with each change of the files in that folder. A tree of files that was loaded at
-    /// another number is old.
-    pub files_version: usize,
     /// The errors and warnings in the code. The problems of the application itself are in
     /// `diagnostics()`.
     pub code_problems: CodeProblems,
@@ -730,7 +728,6 @@ impl Data {
             "tabs": self.tabs.iter().map(|it| format!("{:?} {}", it.kind, it.path)).collect::<Vec<_>>(),
             "tab": self.tab,
             "files": self.file_states(),
-            "files_version": self.files_version,
             "pages_version": self.pages_version,
             "code_problems": [self.code_problems.errors, self.code_problems.warnings],
             "places": self.places.count,

@@ -136,11 +136,8 @@ impl Listener for Reader {
     fn hear(&mut self, message: &CoreNotification) {
         let cwd = || self.cwd.clone();
         match message {
-            CoreNotification::WorkspaceFileChange => {
-                self.events.send(&BackendEvent::FilesChanged { cwd: cwd() });
-                self.look_at_worktrees();
-            }
-            CoreNotification::PatchesChanged {} => {
+            CoreNotification::WorkspaceFileChange
+            | CoreNotification::PatchesChanged {} => {
                 self.look_at_worktrees();
             }
             CoreNotification::PublishDiagnostics {

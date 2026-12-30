@@ -8,14 +8,14 @@
 mod watch;
 mod whole;
 
-pub use std::fs::{FileType, Metadata, Permissions, TryLockError};
+pub use std::fs::{Metadata, Permissions, TryLockError};
 
 pub use fs_err::os::unix::fs::{OpenOptionsExt, symlink};
 pub use fs_err::{
     DirEntry, File, OpenOptions, ReadDir, canonicalize, copy, create_dir,
-    create_dir_all, exists, hard_link, metadata, read, read_dir, read_link,
-    read_to_string, remove_dir, remove_dir_all, remove_file, rename,
-    set_permissions, symlink_metadata, write,
+    create_dir_all, exists, metadata, read, read_dir, read_link, read_to_string,
+    remove_dir, remove_dir_all, remove_file, rename, set_permissions,
+    symlink_metadata, write,
 };
 
 pub use watch::{Depth, Watch, watch};

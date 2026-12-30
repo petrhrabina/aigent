@@ -5,7 +5,7 @@
     reason = "a test fails by a panic, in its helpers too"
 )]
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -71,41 +71,6 @@ impl Test {
             != *event
         {}
     }
-
-    /// The paths in a folder, those of folders end with a slash.
-    fn files(&self, cwd: &Path, folder: &str) -> Vec<String> {
-        let listing = self.backend.files(cwd, folder).unwrap();
-        assert_eq!(listing.problems, []);
-        let entries = listing.items.into_iter();
-        entries
-            .map(|it| it.path + if it.is_folder { "/" } else { "" })
-            .collect()
-    }
-}
-
-fn init(cwd: &Path) -> git2::Repository {
-    let mut options = git2::RepositoryInitOptions::new();
-    options.initial_head("main");
-    git2::Repository::init_opts(cwd, &options).unwrap()
-}
-
-#[test]
-fn a_folder_is_listed_one_level_at_a_time() {
-    let test = start();
-    let cwd = test.folder("app", &["src/bin/a.rs", "src/b.rs", "B.md", "a.md"]);
-    init(&cwd);
-    fs::write(cwd.join(".DS_Store"), "").unwrap();
-    assert_eq!(test.files(&cwd, ""), ["src/", "a.md", "B.md"]);
-    assert_eq!(test.files(&cwd, "src"), ["src/bin/", "src/b.rs"]);
-    assert_eq!(test.files(&cwd, "src/bin"), ["src/bin/a.rs"]);
-
-    let gone = test.backend.files(&cwd, "lib").unwrap_err();
-    assert_eq!(gone.kind, ErrorKind::NotFound);
-    let file = test.backend.files(&cwd, "a.md").unwrap_err();
-    // The reason of the system is kept.
-    assert_eq!((file.kind, file.causes().len()), (ErrorKind::Failed, 1));
-    let gone = test.backend.files(&cwd.join("gone"), "").unwrap_err();
-    assert_eq!(gone.kind, ErrorKind::NotFound);
 }
 
 #[test]
@@ -135,17 +100,6 @@ fn a_file_that_cannot_be_shown_says_why() {
         let error = content(path).unwrap_err();
         assert_eq!((error.kind, error.message.as_str()), (kind, message));
     }
-}
-
-#[test]
-fn changes_on_the_disk_are_told_and_then_known() {
-    let test = start();
-    let cwd = test.folder("app", &["a.md", "b.md"]);
-    // The proxy watches the files once it has answered.
-    test.files(&cwd, "");
-    fs::remove_file(cwd.join("b.md")).unwrap();
-    test.wait_for(&BackendEvent::FilesChanged { cwd: cwd.clone() });
-    assert_eq!(test.files(&cwd, ""), ["a.md"]);
 }
 
 #[test]

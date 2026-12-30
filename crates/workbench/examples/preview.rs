@@ -15,6 +15,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use explorer::LocalFiles;
 use process::Environment;
 
 #[path = "../../backend/tests/support/conversations.rs"]
@@ -1147,11 +1148,13 @@ fn main() {
         });
         let git = LocalRepositories::new(backend.roots().clone());
         let searcher = LocalSearcher::new(backend.roots().clone());
+        let files = LocalFiles::new(backend.roots().clone());
         let parts = Parts {
             backend,
             shells,
             repositories: Some(Arc::new(git)),
             searcher: Some(Arc::new(searcher)),
+            files: Some(Arc::new(files)),
             tasks,
         };
         let (window, state) = open(&mut cx, &capture, parts);
