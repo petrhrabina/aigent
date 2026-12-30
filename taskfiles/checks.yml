@@ -63,7 +63,7 @@ tasks:
 
   check:
     desc: Rychle najde chyby překladu, nic nevyrobí
-    deps: [':claude_agent:build']
+    deps: [':prepare']
     # Stejný seznam mají crates.yml a test.yml: mezi soubory ho Task sdílet neumí.
     sources: &rust-sources
       - crates/**/*
@@ -82,7 +82,7 @@ tasks:
       Běží v terminálu vedle editoru a ukazuje jen chyby. Klávesy: w check, c clippy, t testy, q konec.
       Úlohy jsou v .config/bacon.toml.
     interactive: true
-    deps: [':claude_agent:build']
+    deps: [':prepare']
     preconditions:
       - sh: command -v bacon
         msg: '{{.MISSING_TOOL}}'
@@ -98,12 +98,12 @@ tasks:
 
   lint:
     desc: Vypíše podezřelý kód a proč je podezřelý, nic neopravuje (clippy)
-    deps: [':claude_agent:build']
+    deps: [':prepare']
     cmd: cargo clippy {{.CHECKS_BUILD}} {{.CLI_ARGS}}
 
   lint:fix:
     desc: Opraví podezřelý kód, který opravit umí, zbytek vypíše (clippy)
-    deps: [':claude_agent:build']
+    deps: [':prepare']
     sources: *rust-sources
     cmds:
       # cargo fix občas uvázne a čeká navždy. Po limitu úlohu pusť znovu.
@@ -148,7 +148,7 @@ tasks:
 
   doc:
     desc: 'Najde v komentářích odkazy, které nikam nevedou, web k prohlížení: task doc (rustdoc)'
-    deps: [':claude_agent:build']
+    deps: [':prepare']
     sources: *rust-sources
     env:
       RUSTDOCFLAGS: -D warnings
@@ -159,7 +159,7 @@ tasks:
     summary: |
       Takový soubor se nepřekládá a jeho testy nikdy neběží. Každý crate trvá asi minutu, proto úloha
       není v checks:commit ani v checks:full. Pouští se jednou za čas ručně.
-    deps: [':claude_agent:build']
+    deps: [':prepare']
     preconditions:
       - sh: command -v cargo-modules
         msg: '{{.MISSING_TOOL}}'
@@ -192,7 +192,7 @@ tasks:
     summary: |
       rust-analyzer je hlavně pomocník v editoru: doplňování, přechod na definici, chyby při psaní.
       Rozumí kódu méně než překladač, proto hlásí i chyby, které nejsou. Nepouští se nikde automaticky.
-    deps: [':claude_agent:build']
+    deps: [':prepare']
     cmd: rust-analyzer diagnostics . --severity error
 
   spell:

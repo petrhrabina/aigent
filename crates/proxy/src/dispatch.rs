@@ -262,7 +262,11 @@ impl ProxyHandler for Dispatcher {
                 height,
             } => {
                 if let Some(tx) = self.terminals.get(&term_id) {
-                    tx.send(Message::Resize { width, height });
+                    tx.send(Message::Resize {
+                        width,
+                        height,
+                        cell: (0, 0),
+                    });
                 }
             }
             TerminalClose { term_id } => {

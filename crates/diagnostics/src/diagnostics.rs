@@ -49,6 +49,7 @@ const OWN_CRATES: &[&str] = &[
     "fake_world",
     "fs",
     "fuzzy",
+    "ghostty",
     "git",
     "git_view",
     "grammars",

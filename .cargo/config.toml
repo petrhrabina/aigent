@@ -3,6 +3,10 @@
 [build]
 rustc-wrapper = "sccache"
 
+# The library of Ghostty for the crate `ghostty`, `task ghostty:library` downloads it.
+[env]
+GHOSTTY_DIR = { value = "lib/ghostty-vt", relative = true }
+
 # The checks and the tests: quick to build, slow to run.
 [profile.checks]
 inherits  = "dev"

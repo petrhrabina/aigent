@@ -26,7 +26,7 @@ tasks:
 
   timings:
     internal: true
-    deps: [':claude_agent:build']
+    deps: [':prepare']
     # Stejný seznam jako u check v checks.yml.
     sources:
       - crates/**/*

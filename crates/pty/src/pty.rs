@@ -57,6 +57,9 @@ pub enum Message {
     Resize {
         width: usize,
         height: usize,
+        /// The width and the height of one cell in pixels, by which programs draw pictures. Zeros when it
+        /// is not known.
+        cell: (u16, u16),
     },
     /// The reader is done with that many bytes of the output.
     Took(usize),
@@ -232,8 +235,12 @@ impl Terminal {
             while let Ok(message) = self.rx.try_recv() {
                 match message {
                     Message::Input(bytes) => input.push(bytes),
-                    Message::Resize { width, height } => {
-                        self.resize(window_size(width, height));
+                    Message::Resize {
+                        width,
+                        height,
+                        cell,
+                    } => {
+                        self.resize(window_size(width, height), cell);
                     }
                     Message::Took(bytes) => ahead -= bytes.min(ahead),
                     Message::Close => return None,
@@ -316,12 +323,12 @@ impl Terminal {
     }
 
     /// Not by `OnResize` of the library, which ends the whole application when it fails.
-    fn resize(&self, size: WindowSize) {
+    fn resize(&self, size: WindowSize, cell: (u16, u16)) {
         let size = Winsize {
             ws_row: size.num_lines,
             ws_col: size.num_cols,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
+            ws_xpixel: size.num_cols.saturating_mul(cell.0),
+            ws_ypixel: size.num_lines.saturating_mul(cell.1),
         };
         if let Err(error) = tcsetwinsize(self.pty.file(), size) {
             tracing::warn!(

@@ -1,0 +1,44 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+# Terminál Ghostty: samostatné okno z crate ghostty a knihovna libghostty-vt, na které stojí.
+
+version: '3'
+
+vars:
+  VERSION: 1.1.0
+  SHA256: b5f38b438b152a9814ecb17b97b8303e61a56533613034f4486af4395def236a
+  # Odtud ji čte .cargo/config.toml.
+  FOLDER: lib/ghostty-vt
+
+tasks:
+  default:
+    desc: Přeloží a otevře samotný terminál Ghostty, bez Aigentu
+    summary: |
+      Čte nastavení Ghostty: ~/.config/ghostty/config a ~/Library/Application Support/com.mitchellh.ghostty.
+      Kde má začít, řekne složka: task ghostty -- ~/code
+    deps: [library]
+    cmd: cargo run --profile fastdev --package ghostty -- {{.CLI_ARGS}}
+
+  library:
+    desc: Stáhne hotovou knihovnu libghostty-vt a ověří její otisk
+    summary: |
+      Bez ní se workspace nepřeloží, proto ji mají všechny úlohy, které překládají, před sebou (prepare).
+      Stažená hotová knihovna nepotřebuje překladač Zig. Novou verzi je potřeba měnit zároveň
+      s libghostty-vt v kořenovém Cargo.toml, její build.rs říká, ke které verzi patří.
+    run: once
+    vars:
+      NAME: ghostty-vt-{{.VERSION}}.xcframework.zip
+      DOWNLOAD: '{{.FOLDER}}/download'
+      FRAMEWORK: '{{.DOWNLOAD}}/ghostty-vt.xcframework/macos-arm64_x86_64'
+    status:
+      - test "$(cat {{.FOLDER}}/version)" = "{{.SHA256}}"
+    cmds:
+      - rm -rf {{.FOLDER}}
+      - mkdir -p {{.DOWNLOAD}} {{.FOLDER}}/lib
+      - defer: rm -rf {{.DOWNLOAD}}
+      - curl --fail --location --silent --show-error --output {{.DOWNLOAD}}/{{.NAME}} https://release.files.ghostty.org/libghostty-vt/{{.VERSION}}/{{.NAME}}
+      - echo "{{.SHA256}}  {{.DOWNLOAD}}/{{.NAME}}" | shasum --algorithm 256 --check --quiet
+      - unzip -q {{.DOWNLOAD}}/{{.NAME}} -d {{.DOWNLOAD}}
+      # Překladač Rustu neumí knihovnu pro dva procesory najednou.
+      - lipo -thin {{if eq ARCH "amd64"}}x86_64{{else}}{{ARCH}}{{end}} -output {{.FOLDER}}/lib/libghostty-vt.a {{.FRAMEWORK}}/libghostty-vt.a
+      - mv {{.FRAMEWORK}}/Headers {{.FOLDER}}/include
+      - echo {{.SHA256}} > {{.FOLDER}}/version

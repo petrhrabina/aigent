@@ -1,0 +1,40 @@
+[package]
+name         = "ghostty"
+description  = "The terminal of Ghostty in a window of its own"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "ghostty"
+path = "src/ghostty.rs"
+
+[[bin]]
+name = "ghostty"
+path = "src/main.rs"
+
+[dependencies]
+anyhow             = { workspace = true }
+crossbeam-channel  = { workspace = true }
+futures            = { workspace = true }
+gpui-kit           = { workspace = true }
+image              = { workspace = true }
+libghostty-vt      = { workspace = true }
+regex              = { workspace = true }
+thiserror          = { workspace = true }
+tracing            = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["fmt"] }
+url                = { workspace = true }
+
+fs  = { workspace = true }
+pty = { workspace = true }
+rpc = { workspace = true }
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

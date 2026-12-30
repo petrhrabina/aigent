@@ -8,6 +8,7 @@ includes:
   mac: ./taskfiles/mac.yml
   checks: ./taskfiles/checks.yml
   repo: ./taskfiles/repo.yml
+  ghostty: ./taskfiles/ghostty.yml
   claude_agent:
     taskfile: ./claude_agent
     dir: ./claude_agent
@@ -34,22 +35,28 @@ tasks:
     silent: true
     cmd: '{{.TASK_EXE}} --list --sort none'
 
+  # Co musí být na disku, než se workspace přeloží.
+  prepare:
+    internal: true
+    run: once
+    deps: [claude_agent:build, ghostty:library]
+
   run:
     desc: Přeloží a spustí Aigent
     summary: |
       Workspaces, stav okna, log a deník chyb jsou v ~/.aigent. Jinou složku, třeba na zkoušku, určí
       AIGENT_HOME: AIGENT_HOME=/tmp/aigent task run
-    deps: [claude_agent:build]
+    deps: [prepare]
     cmd: cargo run {{.APP_BUILD}}
 
   run:debug:
     desc: Spustí Aigent s ladicími informacemi pro debugger, má vlastní sestavení
-    deps: [claude_agent:build]
+    deps: [prepare]
     cmd: cargo run {{.APP_BUILD | replace "fastdev" "debugging"}}
 
   build:
     desc: Přeloží Aigent pro task run do target/fastdev, bez spuštění a bez kontrol
-    deps: [claude_agent:build]
+    deps: [prepare]
     cmd: cargo build {{.APP_BUILD}}
 
   errors:
@@ -59,12 +66,12 @@ tasks:
 
   doc:
     desc: Vyrobí web dokumentace všech crates z komentářů v kódu a otevře ho (rustdoc)
-    deps: [claude_agent:build]
+    deps: [prepare]
     cmds:
       - cargo doc {{.DOC_BUILD}}
       - open target/doc/window/index.html
 
   preview:
     desc: 'Nakreslí stránky okna do target/preview, bez otevření okna: task preview [-- část názvu]'
-    deps: [claude_agent:build]
+    deps: [prepare]
     cmd: cargo run --quiet --profile checks --package workbench --example preview -- {{.CLI_ARGS}}

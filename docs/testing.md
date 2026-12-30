@@ -131,6 +131,8 @@ Skutečné vydání zkusí ručně `cargo run -p grammars --example release -- <
 
 Crate `claude_agent` v sobě nese přeložený program v TypeScriptu. Vyrobí ho `task claude_agent:build` (potřebuje Bun): napřed pustí typy a testy TypeScriptu. Každá úloha, která překládá workspace, ho spustí před sebou, beze změny to stojí 30 ms. Program, který neodpovídá zdrojům, je chyba překladu.
 
+Crate `ghostty` potřebuje hotovou knihovnu `libghostty-vt`, tu stáhne `task ghostty:library` do `lib/ghostty-vt`. Obojí spouští úloha `prepare`, kterou má každá úloha překládající workspace mezi `deps`.
+
 - **Bez změny v `claude_agent/` se jeho kontroly přeskočí.** Testy crate běží v `test:unit` s ostatními crates, tedy po každé změně v Rustu. Přidají k nim asi 7 s.
 - **Hranici mezi commitem a sloučením určil čas** (Apple M3, bez překladu): typy pod 1 s a testy TypeScriptu 11 s patří ke commitu. Testy proti sestavenému programu 12 s a pokrytí crate 15 až 22 s patří ke sloučení. Obojí pouští podruhé testy, které před commitem už prošly, jen jinak.
 - **Clauda nahrazuje skript, nebo skutečný Claude Code proti API na localhostu** s falešným klíčem. Na testy tedy musí být Claude Code nainstalovaný, přihlášený ne.
