@@ -1,6 +1,6 @@
 //! What the user has set up reaches the window here: the look, the keys, and the commands for both.
 
-use gpui_kit::component::{ThemeRegistry, WindowExt};
+use gpui_kit::component::ThemeRegistry;
 use gpui_kit::{
     Action, App, ClipboardItem, Context, Div, Entity, Global, SharedString, Window,
 };
@@ -248,11 +248,10 @@ impl Workbench {
 fn show_about(window: &mut Window, cx: &mut App) {
     let version = cx.try_global::<Version>().map(|it| it.0.clone());
     let version = version.unwrap_or_else(|| "a build for tests".into());
-    window.open_alert_dialog(cx, move |alert, _, _| {
-        alert.title("Aigent").description(format!(
-            "Version {version}\nA code editor with terminals and Claude Code, based on Lapce."
-        ))
-    });
+    let description = format!(
+        "Version {version}\nA code editor with terminals and Claude Code, based on Lapce."
+    );
+    ui::tell("Aigent", description, window, cx);
 }
 
 /// All commands with their keys, for the settings.

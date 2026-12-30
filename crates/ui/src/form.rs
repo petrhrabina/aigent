@@ -173,6 +173,21 @@ impl<E: Failure> Render for Form<E> {
     }
 }
 
+/// What gives the focus back to where it is now, for a dialog that is just being opened. The kit would do
+/// it only once the dialog has faded, and a window without a focus takes it meanwhile.
+fn focus_keeper(
+    window: &Window,
+    cx: &App,
+) -> impl Fn(&mut Window, &mut App) + Clone + 'static {
+    let focused = window.focused(cx).map(|it| it.downgrade());
+    move |window, cx| {
+        let focused = focused.as_ref().and_then(WeakFocusHandle::upgrade);
+        if let Some(focused) = focused.filter(|it| it.is_rendered(window)) {
+            focused.focus(window, cx);
+        }
+    }
+}
+
 /// Asks before an action that is hard to take back. The focus goes back to where it was.
 pub fn confirm(
     title: &'static str,
@@ -182,14 +197,7 @@ pub fn confirm(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let focused = window.focused(cx).map(|it| it.downgrade());
-    // The kit would do it only once the dialog has faded, and a window without a focus takes it meanwhile.
-    let go_back = move |window: &mut Window, cx: &mut App| {
-        let focused = focused.as_ref().and_then(WeakFocusHandle::upgrade);
-        if let Some(focused) = focused.filter(|it| it.is_rendered(window)) {
-            focused.focus(window, cx);
-        }
-    };
+    let go_back = focus_keeper(window, cx);
     window.open_alert_dialog(cx, move |alert, _, _| {
         let action = action.clone();
         let (confirmed, cancelled) = (go_back.clone(), go_back.clone());
@@ -208,5 +216,22 @@ pub fn confirm(
                 cancelled(window, cx);
                 true
             })
+    });
+}
+
+/// Says something that the user only reads. The focus goes back to where it was.
+pub fn tell(
+    title: &'static str,
+    description: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let go_back = focus_keeper(window, cx);
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let go_back = go_back.clone();
+        alert
+            .title(title)
+            .description(description.clone())
+            .on_close(move |_, window, cx| go_back(window, cx))
     });
 }

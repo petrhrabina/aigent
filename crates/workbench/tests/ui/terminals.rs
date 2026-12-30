@@ -10,6 +10,7 @@ use gpui_kit::{
 use process::Environment;
 use terminal::{FakeShell, Frame, Program, Programs};
 use window::LocalParts;
+use workbench::actions::ShowAbout;
 use workspace::Store as _;
 
 use super::real::{Disk, open_again, open_store};
@@ -236,6 +237,53 @@ fn the_output_of_a_terminal_builds_only_its_screen(cx: &mut TestAppContext) {
         assert!(
             built.contains_key(view),
             "{view} was left as it was: {built:?}"
+        );
+    }
+    test.capture.expect_errors(&[]);
+}
+
+/// A dialog gives the keys back to where they were, whichever way it is closed, and at once: the next key
+/// of the user is not lost.
+#[gpui_kit::test]
+fn the_keys_come_back_to_the_terminal_after_a_dialog(cx: &mut TestAppContext) {
+    let test = open("terminal-after-dialog", 4, cx);
+    test.run(ToggleBottom, cx);
+    let shell = test.shell(0);
+    let close = |way: &'static str, cx: &mut TestAppContext| {
+        if way == "escape" {
+            test.press(way, cx);
+        } else {
+            test.click(way, cx);
+        }
+        drop(shell.take_written());
+        test.press("x", cx);
+        assert_eq!(shell.take_written(), "x", "right after {way}");
+        // The kit looks after the focus once more when the dialog has faded.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        test.draw(cx);
+        test.press("y", cx);
+        assert_eq!(shell.take_written(), "y", "a while after {way}");
+    };
+
+    for way in ["ok", "escape"] {
+        test.run(ShowAbout, cx);
+        assert_eq!(test.count("ok", cx), 1, "About is not open");
+        close(way, cx);
+        assert_eq!(test.count("ok", cx), 0, "About is open after {way}");
+    }
+    for way in ["cancel-form", "close", "escape"] {
+        let state = test.state.clone();
+        cx.update_window(test.window, |_, window, cx| {
+            project_view::new_project(state, window, cx);
+        })
+        .unwrap();
+        test.draw(cx);
+        assert_eq!(test.count("submit-form", cx), 1, "the form is not open");
+        close(way, cx);
+        assert_eq!(
+            test.count("submit-form", cx),
+            0,
+            "the form is open after {way}"
         );
     }
     test.capture.expect_errors(&[]);
