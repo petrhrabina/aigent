@@ -11,32 +11,13 @@ use crate::{
     BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption, ContextPage,
     Decision, DocumentCopy, DocumentOrigin, DocumentText, ErrorKind, FileEdit,
     Joint, OpenedDocument, Page, PageContent, PageScope, Profile, ProfileId,
-    Project, ProjectId, Result, Run, RunId, SchemaInfo, Thread, ThreadDetail,
-    ThreadId, Trial, Workflow, WorkflowId, WorkflowProblem, Workspace, WorkspaceId,
-    Worktree, WorktreeId, WorktreeLoss,
+    ProjectId, Result, Run, RunId, SchemaInfo, Thread, ThreadDetail, ThreadId,
+    Trial, Workflow, WorkflowId, WorkflowProblem, Workspace, WorkspaceId,
+    WorktreeId,
 };
 use git::Patch;
 
 pub type Listing<T> = loadable::Listing<T, BackendError>;
-
-#[derive(Clone, Debug)]
-pub struct NewProject {
-    pub workspace: WorkspaceId,
-    pub name: String,
-    pub description: String,
-}
-
-/// A branch that exists is checked out as it is, another one is made.
-#[derive(Clone, Debug)]
-pub struct NewWorktree {
-    pub project: ProjectId,
-    pub branch: String,
-    /// The commit or the branch at which a new branch begins, `None` is the last commit of the main
-    /// folder.
-    pub from: Option<String>,
-    /// `None` is the usual place, inside of the main folder. A path that is not full is from there.
-    pub folder: Option<PathBuf>,
-}
 
 #[derive(Clone, Debug)]
 pub struct NewThread {
@@ -60,8 +41,6 @@ pub struct NewRun {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Feature {
     Profiles,
-    /// Projects and their worktrees.
-    Projects,
     /// Threads and the conversations in them.
     Threads,
     Pages,
@@ -110,93 +89,6 @@ pub trait Backend: Send + Sync {
     /// Fails when the profiles cannot be read.
     fn profiles(&self) -> Result<Listing<Profile>>;
 
-    /// The archived ones too.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::NotFound`] when there is no such workspace.
-    fn projects(&self, workspace: &WorkspaceId) -> Result<Listing<Project>>;
-    /// Adds a project to the workspace.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::Refused`] for an empty name and for one that the workspace has already,
-    /// [`ErrorKind::NotFound`] when there is no such workspace.
-    fn create_project(&self, project: &NewProject) -> Result<Project>;
-    /// Gives the project another name.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::Refused`] for an empty name and for one that the workspace has already,
-    /// [`ErrorKind::NotFound`] when there is no such project.
-    fn rename_project(&self, project: &ProjectId, name: &str) -> Result<()>;
-    /// Gives the project another description.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::NotFound`] when there is no such project.
-    fn describe_project(&self, project: &ProjectId, description: &str)
-    -> Result<()>;
-    /// Puts the project away, or takes it back.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::NotFound`] when there is no such project.
-    fn set_project_archived(
-        &self,
-        project: &ProjectId,
-        is_archived: bool,
-    ) -> Result<()>;
-
-    /// The worktrees of all projects, and those in none.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::NotFound`] when there is no such workspace. Fails when git cannot list them.
-    fn worktrees(&self, workspace: &WorkspaceId) -> Result<Listing<Worktree>>;
-    /// Makes a worktree with its folder. The hooks of the repository run and it takes as long as they
-    /// do.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::Refused`] when the place is taken, `from` is no commit, or the branch exists
-    /// and is to begin elsewhere. Fails with what git and the hooks have said.
-    fn add_worktree(&self, worktree: &NewWorktree) -> Result<Worktree>;
-    /// Puts the worktree and its threads in a project, `None` takes it out of its own.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::NotFound`] when there is no such worktree or project, [`ErrorKind::Refused`]
-    /// when they are in two workspaces.
-    fn assign_worktree(
-        &self,
-        worktree: &WorktreeId,
-        project: Option<&ProjectId>,
-    ) -> Result<()>;
-    /// What would be lost with the worktree now. One that cannot be removed is refused, and why.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::Refused`] when it cannot be removed: it is locked, a workflow runs in it, or
-    /// its folder holds another worktree or a workspace. [`ErrorKind::NotFound`] when there is no
-    /// such worktree.
-    fn worktree_loss(&self, worktree: &WorktreeId) -> Result<WorktreeLoss>;
-    /// Ends every Claude in the worktree and removes it with its folder, and the branch too when
-    /// `with_branch`. `agreed` is what the user knows would be lost: when it is something else by now,
-    /// nothing is removed. What was in the changed files is in the trash. The threads of a removed
-    /// worktree stay with the project.
-    ///
-    /// # Errors
-    ///
-    /// Those of [`Backend::worktree_loss`], and [`ErrorKind::Refused`] when something else than
-    /// `agreed` would be lost.
-    fn remove_worktree(
-        &self,
-        worktree: &WorktreeId,
-        agreed: &WorktreeLoss,
-        with_branch: bool,
-    ) -> Result<()>;
-
     /// Says over which folders the window works. The others need not be watched, and what serves them
     /// can end after a while. It does not wait.
     fn watch_folders(&self, folders: &[PathBuf]);
@@ -233,6 +125,7 @@ pub trait Backend: Send + Sync {
     /// no thread and its folder is missing.
     fn worktree_thread(
         &self,
+        workspace: &WorkspaceId,
         worktree: &WorktreeId,
         profile: &ProfileId,
     ) -> Result<Thread>;

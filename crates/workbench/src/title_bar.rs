@@ -138,7 +138,7 @@ fn palette_field(
     let data = state.read(cx);
     let theme = cx.theme();
     let workspace = data.workspace.as_ref().map(|it| it.name.clone());
-    let project = data.current_project().map(|it| it.name.clone());
+    let project = data.current_project(cx).map(|it| it.name.clone());
     let place = match (workspace, project) {
         (Some(workspace), Some(project)) => format!("{workspace}  ›  {project}"),
         (Some(workspace), None) => workspace,

@@ -79,8 +79,7 @@ impl World {
 
     fn open_in(&self, environment: Environment, settings: ClaudeSettings) -> Test {
         let store = Store::open(&self.folder.path().join("aigent.db")).unwrap();
-        let backend = LocalBackend::new(store)
-            .with_environment(environment)
+        let backend = LocalBackend::in_environment(store, environment)
             .with_claude(settings)
             .unwrap();
         let cwd = self.cwd();

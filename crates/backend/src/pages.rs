@@ -68,6 +68,10 @@ fn tell(news: &Sender<News>, what: News) {
     }
 }
 
+fn projects(store: &Store) -> project::LocalStore {
+    project::LocalStore::new(store.database().clone())
+}
+
 /// The owner of the page, with the workspace of a project.
 fn owner_of(store: &Store, scope: &PageScope) -> Result<Owner> {
     Ok(match scope {
@@ -76,7 +80,7 @@ fn owner_of(store: &Store, scope: &PageScope) -> Result<Owner> {
             project: None,
         },
         PageScope::Project(project) => {
-            let main = store.project(project)?.main;
+            let main = projects(store).find(project)?.main;
             let mut rows = LocalStore::new(store.database().clone())
                 .list()?
                 .into_iter();
@@ -165,7 +169,7 @@ impl Pages {
     }
 
     pub(crate) fn project_name(&self, project: &ProjectId) -> Result<String> {
-        Ok(self.store.project(project)?.name)
+        Ok(projects(&self.store).find(project)?.name)
     }
 }
 

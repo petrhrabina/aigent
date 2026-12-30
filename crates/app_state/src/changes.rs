@@ -144,7 +144,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.note("open edit", edit.path.display());
-        let (cwd, path) = self.data.place_of_file(cwd, &edit.path);
+        let (cwd, path) = self.place_of_file(cwd, &edit.path, cx);
         let known = self.data.tabs.iter().find(|tab| match tab.kind {
             TabKind::Edit(number) => {
                 tab.cwd == cwd

@@ -9,7 +9,7 @@ use domain::{
     Agent, BackendError, BackendEvent, BrickInfo, BusyRun, Call, EventSender, Item,
     ItemContent, Joint, Listing, NewRun, ProjectId, Result, Run, RunId, SchemaInfo,
     State, Step, StepRun, Tokens, Tool, ToolCall, ToolState, ToolUse, Trial,
-    Workflow, WorkflowId, WorkflowProblem, WorkspaceId,
+    Workflow, WorkflowId, WorkflowProblem, WorkspaceId, WorktreeId,
 };
 use paths::Directory;
 use process::Environment;
@@ -17,6 +17,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use store::{Owner, RunRow, StepRow, Store};
 use workflow::{ClaudeSource, Definition, Engine, Setup, Start};
+use worktree::Tenant;
 
 use crate::transcript::TranscriptReader;
 
@@ -29,6 +30,21 @@ const AGENT: &str = "agent";
 pub(crate) struct Workflows {
     engine: Engine,
     store: Store,
+}
+
+impl Tenant for Workflows {
+    fn objection(&self, cwd: &Path) -> Option<String> {
+        let runs = self.busy();
+        let is_there = |id: &WorktreeId| Path::new(id.as_str()) == cwd;
+        let run = runs
+            .iter()
+            .find(|it| it.worktree.as_ref().is_some_and(is_there));
+        run.map(|it| format!("The workflow {} runs in it, stop it first", it.name))
+    }
+
+    fn leave(&self, _: &Path) -> bool {
+        false
+    }
 }
 
 impl Workflows {

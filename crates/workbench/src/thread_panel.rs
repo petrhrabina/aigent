@@ -29,7 +29,7 @@ impl Workbench {
         let thread = listed.or(loaded.filter(|it| Some(&it.id) == id));
         let title =
             thread.map_or_else(|| "Thread".to_string(), |it| it.title.clone());
-        let project = thread.and_then(|it| state.project_of(it));
+        let project = thread.and_then(|it| state.project_of(it, cx));
 
         // The workspace is not here, it is seen in the sidebar and in the field of the palette.
         let breadcrumb = h_flex()

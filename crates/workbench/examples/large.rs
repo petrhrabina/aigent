@@ -188,6 +188,8 @@ fn open(folder: &Path) -> Bench {
             let files = LocalFiles::new(backend.roots().clone());
             let parts = Parts {
                 workspaces: Arc::new(backend.workspaces().clone()),
+                projects: Arc::new(backend.projects().clone()),
+                worktrees: Arc::new(backend.worktrees().clone()),
                 repositories: Some(Arc::new(git)),
                 searcher: Some(Arc::new(searcher)),
                 files: Some(Arc::new(files)),

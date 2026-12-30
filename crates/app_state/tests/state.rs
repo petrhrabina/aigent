@@ -16,15 +16,16 @@ use app_state::{
 use diagnostics::{Capture, capture};
 use document::Document;
 use domain::{
-    Backend, BackendError, BackendEvent, CopyError, DocumentOrigin, NewWorktree,
-    ProjectId, Saved, State, ThreadId, ThreadStatus, WorkflowId,
+    Backend, BackendError, BackendEvent, CopyError, DocumentOrigin, ProjectId,
+    Saved, State, ThreadId, ThreadStatus, WorkflowId,
 };
 use git::Changed;
-use gpui_kit::{AppContext as _, Entity, TestAppContext};
+use gpui_kit::{App, AppContext as _, Entity, TestAppContext};
 use mock_backend::{MockBackend, long_conversation};
 use search::{Contents, End, FileMatches, Found, Id, Names, Query};
 use serde_json::{Value, json};
 use workspace::Workspace;
+use worktree::{New, Store as _};
 
 struct Test {
     capture: Capture,
@@ -119,6 +120,15 @@ impl Test {
         cx.read(|cx| self.state.read(cx).workspaces(cx).items().to_vec())
     }
 
+    /// As [`Self::read`], for what is in the parts of the application.
+    fn read_with<T>(
+        &self,
+        cx: &TestAppContext,
+        read: impl FnOnce(&AppState, &App) -> T,
+    ) -> T {
+        cx.read(|cx| read(self.state.read(cx), cx))
+    }
+
     fn read<T>(&self, cx: &TestAppContext, read: impl FnOnce(&AppState) -> T) -> T {
         cx.read(|cx| read(self.state.read(cx)))
     }
@@ -137,8 +147,9 @@ impl Test {
     }
 
     fn project(&self, name: &str, cx: &TestAppContext) -> ProjectId {
-        self.read(cx, |state| {
-            let project = state.projects.items().iter().find(|it| it.name == name);
+        self.read_with(cx, |state, cx| {
+            let project =
+                state.projects(cx).items().iter().find(|it| it.name == name);
             project.unwrap().id.clone()
         })
     }
@@ -147,11 +158,11 @@ impl Test {
 #[gpui_kit::test]
 fn everything_of_the_first_workspace_is_loaded(cx: &mut TestAppContext) {
     let test = start("state-loads", cx);
-    test.read(cx, |state| {
+    test.read_with(cx, |state, cx| {
         assert_eq!(state.workspace.as_ref().unwrap().name, "aigent");
-        assert_eq!(state.projects.items().len(), 4);
+        assert_eq!(state.projects(cx).items().len(), 4);
         assert_eq!(state.workflows.items().len(), 3);
-        assert!(state.placed_threads().ready().is_some());
+        assert!(state.placed_threads(cx).ready().is_some());
         assert_eq!(state.view, View::Overview);
     });
     test.capture.expect_errors(&[]);
@@ -202,8 +213,8 @@ fn project_is_created_and_opened(cx: &mut TestAppContext) {
             .create_project("Returns".into(), "No task yet".into(), cx)
             .detach();
     });
-    test.read(cx, |state| {
-        assert_eq!(state.current_project().unwrap().name, "Returns");
+    test.read_with(cx, |state, cx| {
+        assert_eq!(state.current_project(cx).unwrap().name, "Returns");
         assert_eq!((&state.view, state.panel), (&View::Project, Panel::Project));
         assert_ne!(state.context.items(), []);
     });
@@ -230,7 +241,7 @@ fn thread_moves_between_the_workspace_and_a_project(cx: &mut TestAppContext) {
     let test = start("state-thread", cx);
     let project = test.project("Rewrite to GPUI", cx);
     let count = |cx: &TestAppContext| {
-        test.read(cx, |state| state.threads_of(&project).len())
+        test.read_with(cx, |state, cx| state.threads_of(&project, cx).len())
     };
     let thread = test.read(cx, |state| {
         let mut threads = state.threads.items().iter();
@@ -324,7 +335,7 @@ fn main_thread_of_a_worktree_is_created_once(cx: &mut TestAppContext) {
     let test = start("state-worktree", cx);
     let mermaid = test.project("Mermaid diagrams in the chat", cx);
     test.act(cx, |state, cx| {
-        let new = NewWorktree {
+        let new = New {
             project: mermaid,
             branch: "second-try".into(),
             from: None,
@@ -332,9 +343,9 @@ fn main_thread_of_a_worktree_is_created_once(cx: &mut TestAppContext) {
         };
         state.add_worktree(new, cx).detach();
     });
-    let worktree = test.read(cx, |state| {
+    let worktree = test.read_with(cx, |state, cx| {
         let worktree = state
-            .worktrees
+            .worktrees(cx)
             .items()
             .iter()
             .find(|it| it.name == "second-try");
@@ -349,10 +360,10 @@ fn main_thread_of_a_worktree_is_created_once(cx: &mut TestAppContext) {
     }
     assert_eq!(count(cx), before + 1);
     test.act(cx, |state, cx| state.open_worktree(worktree.id.clone(), cx));
-    test.read(cx, |state| {
+    test.read_with(cx, |state, cx| {
         let main = state.main_thread_of(&worktree).unwrap();
         assert_eq!(state.shown_thread(), Some(&main.id));
-        assert_eq!(state.worktree_of(&main.id), Some(&worktree));
+        assert_eq!(state.worktree_of(&main.id, cx), Some(&worktree));
     });
     test.capture.expect_errors(&[]);
 }
@@ -405,7 +416,8 @@ fn tools_follow_the_opened_thread_and_tabs_keep_their_folder(
     assert_eq!(branch(cx).as_deref(), Some("macos-only"));
     test.act(cx, |state, cx| state.open_file("README.md".into(), cx));
 
-    let worktree = test.read(cx, |state| state.worktrees.items()[0].clone());
+    let worktree =
+        test.read_with(cx, |state, cx| state.worktrees(cx).items()[0].clone());
     test.act(cx, |state, cx| state.open_worktree(worktree.id.clone(), cx));
     test.look(cx, |state, cx| {
         assert_eq!(state.root, Some(worktree.id.clone()));
@@ -868,7 +880,8 @@ fn another_workspace_waits_for_the_answer(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_files_of_a_removed_worktree_are_asked_about(cx: &mut TestAppContext) {
     let test = start("state-close-worktree", cx);
-    let worktree = test.read(cx, |state| state.worktrees.items()[0].clone());
+    let worktree =
+        test.read_with(cx, |state, cx| state.worktrees(cx).items()[0].clone());
     test.open_unsaved(README, cx);
     let root = Some(worktree.id.clone());
     test.act(cx, |state, cx| state.select_root(root, cx));
@@ -900,14 +913,14 @@ fn the_files_of_a_removed_worktree_are_asked_about(cx: &mut TestAppContext) {
     remove(cx);
     test.answer(Answer::Discard, cx);
     assert_eq!(test.tabs(cx), ["README.md*"]);
-    test.read(cx, |state| {
-        assert!(state.find_worktree(&worktree.id).is_none());
-        assert_eq!(state.removed_worktrees, [] as [domain::WorktreeId; 0]);
+    test.read_with(cx, |state, cx| {
+        assert!(state.find_worktree(&worktree.id, cx).is_none());
+        assert!(!state.is_removed(&worktree.id, cx));
         // The tools have nothing to work over there, and the threads stay with the project.
         assert_eq!(state.root, None);
         let project = worktree.project.as_ref().unwrap();
         assert_ne!(
-            state.other_threads_of(project),
+            state.other_threads_of(project, cx),
             [] as [(&domain::Thread, domain::Place); 0]
         );
     });
@@ -920,7 +933,7 @@ fn a_clean_worktree_is_asked_about_too_and_a_locked_one_stays(
 ) {
     let test = start("state-remove-worktree", cx);
     let project = test.project("Remove ACP", cx);
-    let new = NewWorktree {
+    let new = New {
         project,
         branch: "clean".into(),
         from: None,
@@ -928,8 +941,8 @@ fn a_clean_worktree_is_asked_about_too_and_a_locked_one_stays(
     };
     test.act(cx, |state, cx| state.add_worktree(new, cx).detach());
     let find = |cx: &TestAppContext| {
-        test.read(cx, |state| {
-            let mut worktrees = state.worktrees.items().iter();
+        test.read_with(cx, |state, cx| {
+            let mut worktrees = state.worktrees(cx).items().iter();
             worktrees.find(|it| it.name == "clean").cloned()
         })
     };
@@ -946,16 +959,14 @@ fn a_clean_worktree_is_asked_about_too_and_a_locked_one_stays(
     assert!(find(cx).unwrap().locked.is_some());
 
     // One that is gone meanwhile is left by the tools.
-    let other = test.read(cx, |state| state.worktrees.items()[0].clone());
+    let other =
+        test.read_with(cx, |state, cx| state.worktrees(cx).items()[0].clone());
     test.act(cx, |state, cx| {
         state.select_root(Some(other.id.clone()), cx);
     });
-    let loss = test.backend.worktree_loss(&other.id).unwrap();
-    test.backend
-        .remove_worktree(&other.id, &loss, false)
-        .unwrap();
-    test.backend
-        .send(&BackendEvent::WorktreesChanged { cwd: other.cwd });
+    let main = test.read(cx, |state| state.workspace.clone().unwrap().cwd);
+    let loss = test.backend.loss(&main, &other.id).unwrap();
+    test.backend.remove(&main, &other.id, &loss, false).unwrap();
     cx.run_until_parked();
     assert_eq!(test.read(cx, |state| state.root.clone()), None);
     test.capture.expect_errors(&[]);
@@ -1095,7 +1106,8 @@ fn thread_tabs_keep_the_order_of_creation(cx: &mut TestAppContext) {
 
     // A new thread is made in the main folder even when the tools work over a worktree, and its tab
     // is the last.
-    let worktree = test.read(cx, |state| state.worktrees.items()[0].clone());
+    let worktree =
+        test.read_with(cx, |state, cx| state.worktrees(cx).items()[0].clone());
     test.act(cx, |state, cx| {
         state.select_root(Some(worktree.id.clone()), cx);
     });
@@ -1255,7 +1267,8 @@ fn an_event_loads_only_what_is_in_use(cx: &mut TestAppContext) {
     let git = calls("git_status");
 
     // The tools work over the main folder, another one is loaded when they are switched to it.
-    let other = test.read(cx, |state| state.worktrees.items()[0].cwd.clone());
+    let other =
+        test.read_with(cx, |state, cx| state.worktrees(cx).items()[0].cwd.clone());
     test.backend.send_git(&Changed::Status(other.clone()));
     cx.run_until_parked();
     send(cx, &other);

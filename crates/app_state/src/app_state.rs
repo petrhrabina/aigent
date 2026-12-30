@@ -19,6 +19,7 @@ mod loading;
 mod pages;
 mod places;
 mod preferences;
+mod projects;
 mod search;
 mod servers;
 mod symbols;
@@ -43,10 +44,12 @@ use git::{Changes, Repositories};
 use gpui_kit::{
     AppContext, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity,
 };
+use project::Projects;
 use settings::Preferences;
 use taskfile::{Taskfile, Tasks};
 use terminal::{Shells, Terminals};
 use workspace::Workspaces;
+use worktree::Worktrees;
 
 pub use code_data::{CodeProblem, CodeProblems, FileProblems, Places, SymbolsOf};
 pub use conversation::TranscriptChanged;
@@ -81,6 +84,8 @@ pub enum NoticeLevel {
 pub struct Parts {
     pub backend: Arc<dyn Backend>,
     pub workspaces: Arc<dyn workspace::Store>,
+    pub projects: Arc<dyn project::Store>,
+    pub worktrees: Arc<dyn worktree::Store>,
     pub shells: Option<Arc<dyn Shells>>,
     pub repositories: Option<Arc<dyn Repositories>>,
     pub searcher: Option<Arc<dyn Searcher>>,
@@ -94,6 +99,8 @@ pub struct AppState {
     data: Data,
     backend: Arc<dyn Backend>,
     workspaces: Entity<Workspaces>,
+    projects: Entity<Projects>,
+    worktrees: Entity<Worktrees>,
     terminals: Option<Entity<Terminals>>,
     changes: Option<Entity<Changes>>,
     search: Option<Search>,
@@ -167,6 +174,8 @@ impl AppState {
         let Parts {
             backend,
             workspaces,
+            projects,
+            worktrees,
             shells,
             repositories,
             searcher,
@@ -174,30 +183,14 @@ impl AppState {
             files,
             settings,
         } = parts;
-        let mut problems = diagnostics.watch();
-        cx.spawn(async move |this, cx| {
-            while problems.next().await.is_some() {
-                // The number of problems is seen in the sidebar.
-                if !update(&this, cx, |_, cx| cx.notify()) {
-                    break;
-                }
-            }
-        })
-        .detach();
-
         // Before the first load, so that no change is missed.
-        let mut events = backend.events();
-        cx.spawn(async move |this, cx| {
-            while let Some(event) = events.next().await {
-                if !update(&this, cx, |this, cx| this.on_event(event, cx)) {
-                    break;
-                }
-            }
-        })
-        .detach();
-
+        Self::listen(&diagnostics, backend.as_ref(), cx);
         let workspaces = cx.new(|cx| Workspaces::new(workspaces, cx));
         Self::follow_workspaces(&workspaces, cx);
+        let projects = cx.new(|cx| Projects::new(projects, cx));
+        Self::follow_projects(&projects, cx);
+        let worktrees = cx.new(|cx| Worktrees::new(worktrees, cx));
+        Self::follow_worktrees(&worktrees, cx);
         let terminals = shells.map(|shells| {
             let layouts = layout.terminals.clone();
             cx.new(|_| Terminals::new(shells, layouts))
@@ -229,6 +222,8 @@ impl AppState {
             data: Data::restored(&layout),
             backend,
             workspaces,
+            projects,
+            worktrees,
             terminals,
             changes,
             search,
@@ -267,6 +262,34 @@ impl AppState {
         state
     }
 
+    /// Hears of new problems and of what the backend says by itself.
+    fn listen(
+        diagnostics: &Diagnostics,
+        backend: &dyn Backend,
+        cx: &mut Context<Self>,
+    ) {
+        let mut problems = diagnostics.watch();
+        cx.spawn(async move |this, cx| {
+            while problems.next().await.is_some() {
+                // The number of problems is seen in the sidebar.
+                if !update(&this, cx, |_, cx| cx.notify()) {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        let mut events = backend.events();
+        cx.spawn(async move |this, cx| {
+            while let Some(event) = events.next().await {
+                if !update(&this, cx, |this, cx| this.on_event(event, cx)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     #[must_use]
     pub fn backend(&self) -> Arc<dyn Backend> {
         self.backend.clone()
@@ -279,10 +302,9 @@ impl AppState {
         self.backend.offers(feature)
             && match feature {
                 Feature::Profiles => true,
-                Feature::Projects
-                | Feature::Threads
-                | Feature::Pages
-                | Feature::Workflows => self.data.workspace.is_some(),
+                Feature::Threads | Feature::Pages | Feature::Workflows => {
+                    self.data.workspace.is_some()
+                }
                 // These need the folder of the workspace too.
                 Feature::Files | Feature::LanguageServers => {
                     self.data.workspace.as_ref().is_some_and(|it| !it.missing)
@@ -297,6 +319,7 @@ impl AppState {
             Panel::Changes => self.offers_changes(),
             Panel::Search => self.offers_search(),
             Panel::FileExplorer => self.offers_explorer(),
+            Panel::Project => self.data.workspace.is_some(),
             panel => panel.feature().is_none_or(|feature| self.offers(feature)),
         }
     }
@@ -359,6 +382,8 @@ impl AppState {
         self.tell_folders();
         let mut snapshot = self.data.snapshot();
         snapshot["workspaces"] = self.workspaces(cx).summary();
+        snapshot["projects"] = self.projects(cx).summary();
+        snapshot["worktrees"] = self.worktrees(cx).summary();
         snapshot["terminals"] = self.terminals_snapshot(cx);
         snapshot["search"] = self.search_snapshot(cx);
         snapshot["settings"] = self.preferences.read(cx).snapshot();

@@ -103,7 +103,7 @@ fn target(
     let data = state.read(cx);
     let project = data.run_project.as_ref();
     let worktree = data.run_worktree.as_ref();
-    let worktrees = project.into_iter().flat_map(|it| data.worktrees_of(it));
+    let worktrees = project.into_iter().flat_map(|it| data.worktrees_of(it, cx));
     let worktrees = worktrees.filter(|it| !it.missing);
     let worktrees = worktrees.map(|it| (Some(it.id.clone()), it.name.clone()));
     let worktrees: Vec<_> = [(None, "Main folder".to_string())]
@@ -140,10 +140,10 @@ pub(crate) fn project_choice(
 ) -> AnyElement {
     let data = state.read(cx);
     let chosen = data.run_project.as_ref();
-    let label = chosen.and_then(|it| data.find_project(it));
+    let label = chosen.and_then(|it| data.find_project(it, cx));
     let label = label.map_or("No project".to_string(), |it| it.name.clone());
     let projects = data
-        .projects
+        .projects(cx)
         .items()
         .iter()
         .filter(|it| !it.archived && only.is_none_or(|only| *only == it.id));

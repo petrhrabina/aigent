@@ -25,9 +25,9 @@ impl<B> Test<B> {
     }
 
     fn only_worktree(&self, cx: &TestAppContext) -> Worktree {
-        self.read(cx, |state| {
-            assert_eq!(state.worktrees.items().len(), 1);
-            state.worktrees.items()[0].clone()
+        self.read_with(cx, |state, cx| {
+            assert_eq!(state.worktrees(cx).items().len(), 1);
+            state.worktrees(cx).items()[0].clone()
         })
     }
 }
@@ -68,7 +68,7 @@ async fn a_project_is_worked_on_in_a_worktree_from_its_start_to_its_end(
     commit_all(&world.cwd);
     let shell = shell(&world.disk, "echo '{\"tasks\":[]}'");
     let backend = || {
-        LocalBackend::new(open_store())
+        LocalBackend::in_environment(open_store(), shell.1.clone())
             .with_claude(world.settings())
             .unwrap()
     };
@@ -135,11 +135,11 @@ async fn a_project_is_worked_on_in_a_worktree_from_its_start_to_its_end(
     drop(ended);
 
     let test = open_with_shells(capture, backend(), shell, cx);
-    test.read(cx, |state| {
+    test.read_with(cx, |state, cx| {
         assert_eq!(state.root.as_ref(), Some(&worktree.id));
         assert_eq!(state.selected_thread.as_ref(), Some(&thread.id));
         let shown = state.find_thread(&thread.id).unwrap();
-        assert_eq!(state.project_of(shown).unwrap().id, project);
+        assert_eq!(state.project_of(shown, cx).unwrap().id, project);
     });
     assert_eq!(test.terminals(cx).len(), 1);
     wait_for_text(&test, "ready>", cx).await;
@@ -158,17 +158,20 @@ async fn a_project_is_worked_on_in_a_worktree_from_its_start_to_its_end(
 
     test.click(remove, cx);
     test.click("remove-worktree", cx);
-    test.wait_for(cx, |_, state| {
-        state.worktrees.items().is_empty() && state.removed_worktrees.is_empty()
+    test.wait_until(cx, |state, cx| {
+        state.worktrees(cx).items().is_empty()
+            && !state.is_removed(&worktree.id, cx)
+            // They are read again once the worktree is gone.
+            && !state.other_threads_of(&project, cx).is_empty()
     })
     .await;
     assert!(!worktree.cwd.exists());
     let trash = paths::Directory::trash_directory().unwrap().unwrap();
     assert!(has_file(&trash, "only-here.txt"));
     assert_eq!(test.terminals(cx).len(), 0);
-    test.read(cx, |state| {
+    test.read_with(cx, |state, cx| {
         assert_eq!(state.root, None);
-        let threads = state.other_threads_of(&project);
+        let threads = state.other_threads_of(&project, cx);
         assert_eq!(threads.len(), 1);
         assert_eq!(
             (&threads[0].0.id, &threads[0].1),
@@ -183,7 +186,8 @@ fn the_question_before_a_worktree_goes_says_what_goes_with_it(
     cx: &mut TestAppContext,
 ) {
     let test = open("ui-remove-worktree", 0, cx);
-    let worktree = test.read(cx, |state| state.worktrees.items()[0].clone());
+    let worktree =
+        test.read_with(cx, |state, cx| state.worktrees(cx).items()[0].clone());
     let project = worktree.project.clone().unwrap();
     test.act(cx, |state, cx| state.open_project(project, cx));
     test.click(id("remove", &worktree.id), cx);
@@ -203,8 +207,8 @@ fn the_question_before_a_worktree_goes_says_what_goes_with_it(
     assert_eq!(test.question(cx), None);
     test.click(id("remove", &worktree.id), cx);
     test.click("remove-worktree-and-branch", cx);
-    test.read(cx, |state| {
-        assert!(state.find_worktree(&worktree.id).is_none());
+    test.read_with(cx, |state, cx| {
+        assert!(state.find_worktree(&worktree.id, cx).is_none());
     });
     test.capture.expect_errors(&[]);
 }
@@ -214,9 +218,9 @@ fn a_worktree_in_no_project_is_on_the_overview_until_it_is_moved(
     cx: &mut TestAppContext,
 ) {
     let test = open("ui-loose-worktree", 4, cx);
-    let (worktree, project) = test.read(cx, |state| {
-        let project = state.projects.items()[0].id.clone();
-        (state.loose_worktrees()[0].clone(), project)
+    let (worktree, project) = test.read_with(cx, |state, cx| {
+        let project = state.projects(cx).items()[0].id.clone();
+        (state.loose_worktrees(cx)[0].clone(), project)
     });
     assert_eq!(test.count(id("worktree", &worktree.id), cx), 1);
     assert_eq!(test.count(id("move", &worktree.id), cx), 1);
@@ -243,7 +247,8 @@ fn a_worktree_in_no_project_is_on_the_overview_until_it_is_moved(
 #[gpui_kit::test]
 fn a_project_is_renamed_and_described_in_one_form(cx: &mut TestAppContext) {
     let test = open("ui-edit-project", 0, cx);
-    let project = test.read(cx, |state| state.projects.items()[1].id.clone());
+    let project =
+        test.read_with(cx, |state, cx| state.projects(cx).items()[1].id.clone());
     test.act(cx, |state, cx| state.open_project(project.clone(), cx));
     test.click("edit-project", cx);
     test.press("cmd-a", cx);
@@ -252,8 +257,8 @@ fn a_project_is_renamed_and_described_in_one_form(cx: &mut TestAppContext) {
     test.press("cmd-a", cx);
     test.write("In the chat", cx);
     test.click("submit-form", cx);
-    test.read(cx, |state| {
-        let project = state.current_project().unwrap();
+    test.read_with(cx, |state, cx| {
+        let project = state.current_project(cx).unwrap();
         assert_eq!(project.name, "Diagrams");
         assert_eq!(project.description, "In the chat");
     });

@@ -117,7 +117,7 @@ impl Mode {
             Mode::Files => ("Go to file", "Go to a file, just type its name"),
             Mode::Commands => ("commands", "Run a command"),
             Mode::Threads => ("threads", "Go to a thread, the archived ones too"),
-            Mode::Places if state.offers(Feature::Projects) => {
+            Mode::Places if state.workspace.is_some() => {
                 ("projects", "Go to a project or another workspace")
             }
             Mode::Places => ("workspaces", "Go to another workspace"),
@@ -372,7 +372,7 @@ impl Palette {
                 threads.filter(|it| it.archived == is_archived).collect();
             threads.sort_by_key(|it| std::cmp::Reverse(it.modified));
             let threads = threads.into_iter().filter_map(|thread| {
-                let project = state.project_of(thread);
+                let project = state.project_of(thread, cx);
                 let label = match project {
                     Some(project) => {
                         format!("{}  ·  {}", thread.title, project.name)
@@ -412,7 +412,7 @@ impl Palette {
     }
 
     fn places(&mut self, state: &AppState, words: &Words, cx: &App) {
-        let projects = state.projects.items().iter().filter(|it| !it.archived);
+        let projects = state.projects(cx).items().iter().filter(|it| !it.archived);
         let projects = projects.filter(|it| words.are_in(&it.name)).map(|project| {
             let id = project.id.clone();
             item(
@@ -437,7 +437,7 @@ impl Palette {
                 })
             });
         self.group("Workspaces", workspaces.collect::<Vec<_>>());
-        self.empty = if state.offers(Feature::Projects) {
+        self.empty = if state.workspace.is_some() {
             "No project or other workspace matches"
         } else {
             "No other workspace matches"

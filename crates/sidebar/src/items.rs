@@ -1,15 +1,18 @@
 //! The single items of the menu: projects, worktrees, runs and rows in place of them.
 
-use app_state::{AppState, Loadable, Slot, View};
+use app_state::{AppState, View};
 use domain::{Project, Run, State, ThreadStatus, Worktree};
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, h_flex, sidebar::SidebarMenuItem,
 };
+use std::error::Error;
+use ui::thread_icon;
+
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     App, Context, Entity, ParentElement, SharedString, Styled, assets, div,
 };
-use ui::thread_icon;
+use loadable::Loadable;
 
 /// An item that calls a method of the state when it is clicked.
 pub fn action(
@@ -29,9 +32,9 @@ pub fn active(item: SidebarMenuItem, is_active: bool, cx: &App) -> SidebarMenuIt
 }
 
 /// A row in place of a list that is not there. A click tries again after a failure.
-pub fn placeholder<T>(
-    data: &Loadable<Vec<T>>,
-    slot: Slot,
+pub fn placeholder<T, E: Error>(
+    data: &Loadable<Vec<T>, E>,
+    retry: (&'static str, fn(&mut AppState, &mut Context<AppState>)),
     empty: &'static str,
     state: &Entity<AppState>,
     cx: &App,
@@ -39,14 +42,13 @@ pub fn placeholder<T>(
     match data {
         Loadable::Loading => Some(SidebarMenuItem::new("Loading…").disable(true)),
         Loadable::Failed(error) => {
-            let item =
-                SidebarMenuItem::new(format!("{}, click to retry", error.message))
-                    .id(SharedString::from(format!("retry-{slot:?}")))
-                    .icon(
-                        Icon::new(IconName::TriangleAlert)
-                            .text_color(cx.theme().danger),
-                    );
-            Some(action(item, state, move |state, cx| state.retry(slot, cx)))
+            let (id, retry) = retry;
+            let item = SidebarMenuItem::new(format!("{error}, click to retry"))
+                .id(id)
+                .icon(
+                    Icon::new(IconName::TriangleAlert).text_color(cx.theme().danger),
+                );
+            Some(action(item, state, retry))
         }
         Loadable::Ready(items) if items.is_empty() => {
             Some(SidebarMenuItem::new(empty).disable(true))
@@ -102,7 +104,7 @@ pub(crate) fn project_item(
     cx: &App,
 ) -> SidebarMenuItem {
     let id = project.id.clone();
-    let waiting = state.read(cx).waiting_in(&id);
+    let waiting = state.read(cx).waiting_in(&id, cx);
     let running = state.read(cx).running_run();
     let is_running = running.is_some_and(|run| run.project == id);
 

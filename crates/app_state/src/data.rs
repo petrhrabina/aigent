@@ -1,22 +1,22 @@
 //! The data of the application and questions about them.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use document::{Document, DocumentState};
 use domain::{
     BackendError, BrickInfo, BusyRun, ContextPage, Feature, FileEdit, PageContent,
-    PageScope, Place, Profile, Project, ProjectId, Run, RunId, SchemaInfo,
-    ServerWork, State, Symbol, Thread, ThreadDetail, ThreadId, ThreadStatus,
-    Utf16Position, Workflow, WorkflowId, Workspace, WorkspaceId, Worktree,
-    WorktreeId, WorktreeLoss, main_thread, place,
+    PageScope, Profile, ProjectId, Run, RunId, SchemaInfo, ServerWork, State,
+    Symbol, Thread, ThreadDetail, ThreadId, ThreadStatus, Utf16Position, Workflow,
+    WorkflowId, Workspace, WorkspaceId, Worktree, WorktreeId, main_thread,
 };
 use futures::channel::oneshot;
 use git::Change;
 use gpui_kit::{Entity, Subscription, Task};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use worktree::Loss;
 
 use crate::code_data::{CodeProblems, Places, SymbolsOf};
 use crate::definition::WorkflowDraft;
@@ -68,13 +68,14 @@ impl Panel {
     pub(crate) fn feature(self) -> Option<Feature> {
         Some(match self {
             // `AppState::offers_panel` asks the parts for theirs.
-            Self::Main | Self::FileExplorer | Self::Changes | Self::Search => {
-                return None;
-            }
+            Self::Main
+            | Self::FileExplorer
+            | Self::Changes
+            | Self::Search
+            | Self::Project => return None,
             Self::Places => Feature::LanguageServers,
             Self::Pages | Self::ProjectPages => Feature::Pages,
             Self::Workflows => Feature::Workflows,
-            Self::Project => Feature::Projects,
         })
     }
 }
@@ -162,7 +163,7 @@ pub(crate) enum Leaving {
 pub(crate) struct RemovedWorktree {
     pub worktree: Worktree,
     /// What goes with it, and whether its branch goes too. `None` until the user has answered.
-    pub agreed: Option<(WorktreeLoss, bool)>,
+    pub agreed: Option<(Loss, bool)>,
 }
 
 /// Texts, the work of Claude or a program in a terminal would be lost, so the user is asked first.
@@ -177,7 +178,7 @@ pub struct Question {
     /// The runs of workflows that would end, and cannot go on later.
     pub runs: Vec<BusyRun>,
     /// The worktree that is to be removed, and what would be lost with it. It is asked about always.
-    pub worktree: Option<(Worktree, WorktreeLoss)>,
+    pub worktree: Option<(Worktree, Loss)>,
     pub(crate) leaving: Leaving,
     /// The numbers of the texts that the answer is about.
     pub(crate) asked: Vec<(EditorTab, u64)>,
@@ -259,10 +260,6 @@ pub struct SymbolSearch {
 #[derive(Default)]
 pub struct Data {
     pub profiles: Loadable<Vec<Profile>>,
-    pub projects: Loadable<Vec<Project>>,
-    pub worktrees: Loadable<Vec<Worktree>>,
-    /// The worktrees whose removal is under way. A large folder takes a while.
-    pub removed_worktrees: Vec<WorktreeId>,
     pub threads: Loadable<Vec<Thread>>,
     pub workflows: Loadable<Vec<Arc<Workflow>>>,
     pub runs: Loadable<Vec<Run>>,
@@ -312,6 +309,8 @@ pub struct Data {
     /// The worktree that the Explorer, search, git, tasks and new terminals work over. `None` is
     /// the main folder of the workspace.
     pub root: Option<WorktreeId>,
+    /// Its folder.
+    pub(crate) root_cwd: Option<PathBuf>,
     /// The folder that is to be the root once the worktrees are known, such as after a start.
     pub(crate) wanted_root: Option<PathBuf>,
     /// The errors and warnings in the code. The problems of the application itself are in
@@ -352,37 +351,11 @@ pub struct Data {
 }
 
 impl Data {
-    /// The title of the open page, it is on its tab.
-    #[must_use]
-    pub fn title(&self) -> String {
-        match &self.view {
-            View::Overview => "Overview".into(),
-            View::Project => self
-                .current_project()
-                .map_or_else(|| "Project".into(), |project| project.name.clone()),
-            View::Page { title, .. } => match self.page.ready() {
-                Some(page) => page.title.clone(),
-                None => title.clone(),
-            },
-            View::Workflow(id) => self
-                .find_workflow(id)
-                .map(|it| it.name.clone())
-                // One that was removed is known only by its runs.
-                .or_else(|| self.shown_run().map(|it| it.workflow.name.clone()))
-                .unwrap_or_else(|| "Workflow".into()),
-            View::Problems => "Problems".into(),
-            View::Settings => "Settings".into(),
-        }
-    }
-
     /// The folder the tools work over: the selected worktree, or else the main folder.
     #[must_use]
     pub fn cwd(&self) -> Option<PathBuf> {
-        let worktree = self.root.as_ref().and_then(|id| self.find_worktree(id));
-        match worktree {
-            Some(worktree) => Some(worktree.cwd.clone()),
-            None => self.workspace.as_ref().map(|it| it.cwd.clone()),
-        }
+        let root = self.root_cwd.as_ref();
+        root.or(self.workspace.as_ref().map(|it| &it.cwd)).cloned()
     }
 
     #[must_use]
@@ -442,26 +415,6 @@ impl Data {
         self.files.get(tab)
     }
 
-    /// The folder of the file, and its path from there: the closest one of the workspace and its worktrees.
-    /// A file outside of them has its whole path. `cwd` is the folder of the thread.
-    pub(crate) fn place_of_file(
-        &self,
-        cwd: &Path,
-        path: &Path,
-    ) -> (PathBuf, String) {
-        let path = cwd.join(path);
-        let worktrees = self.worktrees.items().iter();
-        let worktrees = worktrees.filter(|it| !it.missing).map(|it| &it.cwd);
-        let folders = worktrees.chain(self.workspace.as_ref().map(|it| &it.cwd));
-        let folders = folders.filter(|it| path.starts_with(it));
-        let closest = folders.max_by_key(|it| it.components().count());
-        let from = |folder: &Path| path.strip_prefix(folder).ok()?.to_str();
-        match closest.and_then(|it| Some((it.clone(), from(it)?.to_string()))) {
-            Some(place) => place,
-            None => (cwd.to_path_buf(), path.to_string_lossy().into_owned()),
-        }
-    }
-
     /// Whether the file of the folder the tools work over is open with a text that is not saved.
     #[must_use]
     pub fn is_unsaved(&self, path: &str) -> bool {
@@ -490,21 +443,6 @@ impl Data {
     }
 
     #[must_use]
-    pub fn current_project(&self) -> Option<&Project> {
-        self.find_project(self.project.as_ref()?)
-    }
-
-    #[must_use]
-    pub fn find_project(&self, id: &ProjectId) -> Option<&Project> {
-        self.projects.items().iter().find(|it| it.id == *id)
-    }
-
-    #[must_use]
-    pub fn find_worktree(&self, id: &WorktreeId) -> Option<&Worktree> {
-        self.worktrees.items().iter().find(|it| it.id == *id)
-    }
-
-    #[must_use]
     pub fn find_thread(&self, id: &ThreadId) -> Option<&Thread> {
         self.threads.items().iter().find(|it| it.id == *id)
     }
@@ -527,66 +465,15 @@ impl Data {
         whole.or_else(|| self.find_run(id))
     }
 
-    #[must_use]
-    pub fn worktrees_of(&self, project: &ProjectId) -> Vec<&Worktree> {
-        let worktrees = self.worktrees.items().iter();
-        worktrees
-            .filter(|it| it.project.as_ref() == Some(project))
-            .collect()
-    }
-
-    /// The worktrees that nobody has put in a project.
-    #[must_use]
-    pub fn loose_worktrees(&self) -> Vec<&Worktree> {
-        let worktrees = self.worktrees.items().iter();
-        worktrees.filter(|it| it.project.is_none()).collect()
-    }
-
     /// The folder of the worktree that is the root, for the next start.
     pub(crate) fn root_folder(&self) -> Option<PathBuf> {
-        let root = self.root.as_ref().and_then(|id| self.find_worktree(id));
-        root.map(|it| it.cwd.clone())
-            .or_else(|| self.wanted_root.clone())
+        self.root_cwd.clone().or_else(|| self.wanted_root.clone())
     }
 
     #[must_use]
     pub fn runs_of(&self, project: &ProjectId) -> Vec<&Run> {
         let runs = self.runs.items().iter();
         runs.filter(|it| it.project == *project).collect()
-    }
-
-    /// The threads and their places. Without the worktrees a place would be wrong, so it waits for
-    /// both.
-    #[must_use]
-    pub fn placed_threads(&self) -> Loadable<Vec<(&Thread, Place)>> {
-        match (&self.threads, &self.worktrees) {
-            (Loadable::Failed(error), _) | (_, Loadable::Failed(error)) => {
-                Loadable::Failed(error.clone())
-            }
-            (Loadable::Ready(threads), Loadable::Ready(worktrees)) => {
-                Loadable::Ready(
-                    threads
-                        .iter()
-                        .map(|thread| (thread, place(thread, worktrees)))
-                        .collect(),
-                )
-            }
-            _ => Loadable::Loading,
-        }
-    }
-
-    /// The threads of a project that are not archived, those outside of its worktrees too.
-    #[must_use]
-    pub fn threads_of(&self, project: &ProjectId) -> Vec<(&Thread, Place)> {
-        let Loadable::Ready(threads) = self.placed_threads() else {
-            return Vec::new();
-        };
-        threads
-            .into_iter()
-            .filter(|(thread, place)| {
-                !thread.archived && place.project() == Some(project)
-            })
-            .collect()
     }
 
     /// The thread that is seen in the panel.
@@ -626,44 +513,10 @@ impl Data {
         open - self.thread_tabs().len()
     }
 
-    /// The project a thread belongs to: by the folder, or else by the link.
-    #[must_use]
-    pub fn project_of(&self, thread: &Thread) -> Option<&Project> {
-        let place = place(thread, self.worktrees.items());
-        self.find_project(place.project()?)
-    }
-
     /// The main thread of a worktree under the selected profile.
     #[must_use]
     pub fn main_thread_of(&self, worktree: &Worktree) -> Option<&Thread> {
         main_thread(worktree, self.threads.items())
-    }
-
-    /// The worktree whose main thread this is.
-    #[must_use]
-    pub fn worktree_of(&self, thread: &ThreadId) -> Option<&Worktree> {
-        self.worktrees.items().iter().find(|worktree| {
-            self.main_thread_of(worktree)
-                .is_some_and(|main| main.id == *thread)
-        })
-    }
-
-    /// The threads of a project that are not archived and are the main one of no worktree: moved to
-    /// the project, from removed worktrees, and older ones from the disk.
-    #[must_use]
-    pub fn other_threads_of(&self, project: &ProjectId) -> Vec<(&Thread, Place)> {
-        let mut threads = self.threads_of(project);
-        threads.retain(|(thread, _)| self.worktree_of(&thread.id).is_none());
-        threads
-    }
-
-    /// How many threads of a project wait for the user.
-    #[must_use]
-    pub fn waiting_in(&self, project: &ProjectId) -> usize {
-        self.threads_of(project)
-            .iter()
-            .filter(|(thread, _)| thread.status == ThreadStatus::Waiting)
-            .count()
     }
 
     #[must_use]
@@ -716,8 +569,6 @@ impl Data {
             "run_worktree": self.run_worktree.as_ref().map(WorktreeId::as_str),
             "loaded": {
                 "profiles": self.profiles.summary(),
-                "projects": self.projects.summary(),
-                "worktrees": self.worktrees.summary(),
                 "threads": self.threads.summary(),
                 "workflows": self.workflows.summary(),
                 "runs": self.runs.summary(),

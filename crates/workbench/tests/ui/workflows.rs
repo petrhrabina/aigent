@@ -10,7 +10,7 @@ use std::thread;
 use app_state::{Notice, StepKey};
 use backend::LocalBackend;
 use diagnostics::capture_all_threads;
-use domain::{NewProject, RunId, State};
+use domain::{RunId, State};
 use gpui_kit::{ElementId, SharedString, size};
 use serde_json::{Value, json};
 use workspace::Store as _;
@@ -211,16 +211,14 @@ impl<B: Backend + 'static> Test<B> {
     }
 }
 
-fn add_project<B: Backend + 'static>(test: &Test<B>, cx: &mut TestAppContext) {
-    let workspace =
-        test.read(cx, |state| state.workspace.as_ref().unwrap().id.clone());
-    let new = NewProject {
-        workspace,
-        name: "Orders".into(),
-        description: String::new(),
-    };
-    test.backend.create_project(&new).unwrap();
-    test.act(cx, |state, cx| state.reload(app_state::Slot::Projects, cx));
+fn add_project<B: Backend + 'static>(
+    test: &Test<B>,
+    projects: &dyn project::Store,
+    cx: &mut TestAppContext,
+) {
+    let cwd = test.read(cx, |state| state.workspace.clone().unwrap().cwd);
+    projects.add(&cwd, "Orders", "").unwrap();
+    test.draw(cx);
 }
 
 fn open_local(
@@ -266,7 +264,7 @@ fn open_local(
         .unwrap();
     backend.workspaces().add(&world.cwd).unwrap();
     let test = open_again(capture_all_threads(name), backend, cx);
-    add_project(&test, cx);
+    add_project(&test, test.backend.projects(), cx);
     test
 }
 
@@ -274,7 +272,7 @@ fn open_local(
 fn a_workflow_is_put_together_and_run_in_the_mock(cx: &mut TestAppContext) {
     // Nothing else goes on in this workspace, so the window comes to rest.
     let test = open("workflow-made", 4, cx);
-    add_project(&test, cx);
+    add_project(&test, test.backend.as_ref(), cx);
     test.put_together("https://a.example/issues/{{number}}", cx);
     let run = test.start_draft(cx);
     assert_eq!(test.count("stop-run", cx), 1);

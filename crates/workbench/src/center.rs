@@ -32,7 +32,7 @@ impl Workbench {
         let state = self.state.read(cx);
         let theme = cx.theme();
         let page_tab = Tab::new()
-            .label(state.title())
+            .label(state.title(cx))
             .prefix(Icon::new(page_icon(&state.view)).xsmall().ml_2());
         let files = state.tabs.iter().enumerate().map(|(ix, tab)| {
             let closing = self.state.clone();

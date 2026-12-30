@@ -130,6 +130,8 @@ fn parts_of(
     let files = LocalFiles::new(backend.roots().clone());
     Parts {
         workspaces: Arc::new(backend.workspaces().clone()),
+        projects: Arc::new(backend.projects().clone()),
+        worktrees: Arc::new(backend.worktrees().clone()),
         backend: backend.clone(),
         shells,
         repositories: Some(Arc::new(git)),
@@ -140,7 +142,7 @@ fn parts_of(
     }
 }
 
-/// As [`open_again`], with shells and the tasks of a Taskfile.
+/// As [`open_again`], with shells and the tasks of a Taskfile. The backend is in the same environment.
 pub fn open_with_shells(
     capture: Capture,
     backend: LocalBackend,
@@ -148,7 +150,6 @@ pub fn open_with_shells(
     cx: &mut TestAppContext,
 ) -> Test<LocalBackend> {
     cx.executor().allow_parking();
-    let backend = backend.with_environment(environment.clone());
     let tasks = LocalTasks::new(&programs.task, environment);
     let shells = LocalShells::new(backend.roots().clone(), programs);
     let backend = Arc::new(backend);
@@ -994,6 +995,8 @@ async fn the_files_of_settings_and_keys_are_followed_on_the_disk(
     let backend = Arc::new(backend);
     let parts = Parts {
         workspaces: Arc::new(backend.workspaces().clone()),
+        projects: Arc::new(backend.projects().clone()),
+        worktrees: Arc::new(backend.worktrees().clone()),
         settings: Some(Arc::new(SettingsFiles::new(files))),
         ..parts_of(&backend, None, None)
     };

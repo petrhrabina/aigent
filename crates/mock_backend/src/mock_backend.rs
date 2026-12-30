@@ -10,12 +10,14 @@ mod explorer;
 mod files;
 mod pages;
 mod preferences;
+mod projects;
 mod samples;
 mod servers;
 mod simulation;
 mod tasks;
 mod tracked;
 mod workspaces;
+mod worktrees;
 mod world;
 
 use std::collections::{HashMap, HashSet};
@@ -28,12 +30,11 @@ use app_state::Parts;
 use domain::{
     Backend, BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption, CopyError,
     Decision, DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature,
-    FileEdit, Item, Joint, Listing, LostFile, NewProject, NewRun, NewThread,
-    NewWorktree, OpenedDocument, Page, PageContent, PageScope, Profile, ProfileId,
-    Project, ProjectId, Result, Rows, Run, RunId, Saved, SchemaInfo, State, Thread,
-    ThreadDetail, ThreadId, ThreadStatus, Trial, Workflow, WorkflowId,
-    WorkflowProblem, Workspace, WorkspaceId, Worktree, WorktreeId, WorktreeLoss,
-    checked_name, main_thread,
+    FileEdit, Item, Joint, Listing, NewRun, NewThread, OpenedDocument, Page,
+    PageContent, PageScope, Profile, ProfileId, Project, ProjectId, Result, Rows,
+    Run, RunId, Saved, SchemaInfo, State, Thread, ThreadDetail, ThreadId,
+    ThreadStatus, Trial, Workflow, WorkflowId, WorkflowProblem, Workspace,
+    WorkspaceId, Worktree, WorktreeId, checked_name, main_thread,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use git::{Change, ChangeKind, Changed, Patch, Repositories, Status};
@@ -124,6 +125,8 @@ pub struct MockBackend {
     preferences: preferences::Written,
     preferences_changed: events::Sender<()>,
     workspaces_changed: events::Sender<()>,
+    projects_changed: events::Sender<()>,
+    worktrees_changed: events::Sender<PathBuf>,
 }
 
 impl MockBackend {
@@ -133,6 +136,8 @@ impl MockBackend {
         Parts {
             backend: self.clone(),
             workspaces: self.clone(),
+            projects: self.clone(),
+            worktrees: self.clone(),
             shells: Some(self.clone()),
             repositories: Some(self.clone()),
             searcher: Some(self.clone()),
@@ -160,6 +165,8 @@ impl MockBackend {
             preferences: preferences::Written::default(),
             preferences_changed: events::Sender::default(),
             workspaces_changed: events::Sender::default(),
+            projects_changed: events::Sender::default(),
+            worktrees_changed: events::Sender::default(),
         }
     }
 
@@ -430,9 +437,12 @@ impl MockBackend {
         description: &str,
     ) -> ProjectId {
         let mut data = self.data();
+        let main = data.workspace(workspace).map(|(it, _)| it.cwd.clone());
+        let main =
+            main.unwrap_or_else(|error| panic!("the project {name}: {error}"));
         let project = Project {
             id: ProjectId::new(data.new_id("project")),
-            workspace: workspace.clone(),
+            main,
             name: name.to_string(),
             description: description.to_string(),
             archived: false,
@@ -509,8 +519,7 @@ impl MockBackend {
         let mut data = self.data();
         let main = data
             .project(project)
-            .and_then(|project| data.workspace(&project.workspace))
-            .map(|(workspace, _)| workspace.cwd.display().to_string());
+            .map(|project| project.main.display().to_string());
         let main =
             main.unwrap_or_else(|error| panic!("the worktree {branch}: {error}"));
         let cwd = format!("{main}/.claude/worktrees/{branch}");
@@ -545,7 +554,7 @@ impl MockBackend {
                 worktree.locked = Some(reason.to_string());
             }
         }
-        self.send(&BackendEvent::WorktreesChanged { cwd: cwd.into() });
+        self.worktrees_changed.send(&cwd.to_path_buf());
     }
 
     #[expect(
@@ -605,7 +614,8 @@ impl MockBackend {
         let mut data = self.data();
         let workspace = data
             .project(project)
-            .map(|project| project.workspace.clone());
+            .and_then(|project| data.workspace_over(&project.main))
+            .map(|(workspace, _)| workspace.id.clone());
         let (Ok(workspace), Some(simulation)) =
             (workspace, Simulation::find(workflow))
         else {
@@ -682,16 +692,17 @@ impl Data {
             .ok_or_else(|| BackendError::not_found(format!("The workspace {id}")))
     }
 
+    /// The workspace with this main folder.
+    fn workspace_over(&self, main: &Path) -> Result<&(Workspace, Vec<Simulation>)> {
+        let mut workspaces = self.workspaces.iter();
+        workspaces.find(|(it, _)| it.cwd == main).ok_or_else(|| {
+            BackendError::not_found(format!("The workspace {}", main.display()))
+        })
+    }
+
     fn project(&self, id: &ProjectId) -> Result<&Project> {
         self.projects
             .iter()
-            .find(|project| project.id == *id)
-            .ok_or_else(|| BackendError::not_found(format!("The project {id}")))
-    }
-
-    fn project_mut(&mut self, id: &ProjectId) -> Result<&mut Project> {
-        self.projects
-            .iter_mut()
             .find(|project| project.id == *id)
             .ok_or_else(|| BackendError::not_found(format!("The project {id}")))
     }
@@ -992,199 +1003,6 @@ impl Backend for MockBackend {
         Ok(self.answer().profiles.clone().into())
     }
 
-    fn projects(&self, workspace: &WorkspaceId) -> Result<Listing<Project>> {
-        let data = self.answer();
-        data.workspace(workspace)?;
-        let projects = data.projects.iter();
-        Ok(projects
-            .filter(|project| project.workspace == *workspace)
-            .cloned()
-            .collect::<Vec<_>>()
-            .into())
-    }
-
-    fn create_project(&self, new: &NewProject) -> Result<Project> {
-        let name = checked_name(&new.name, "A project")?;
-        {
-            let data = self.answer();
-            data.workspace(&new.workspace)?;
-            let is_taken = data.projects.iter().any(|project| {
-                project.workspace == new.workspace
-                    && project.name.eq_ignore_ascii_case(name)
-            });
-            if is_taken {
-                return Err(BackendError::refused(format!(
-                    "The project “{name}” already exists"
-                )));
-            }
-        }
-        let id = self.add_project(&new.workspace, name, new.description.trim());
-        self.data().project(&id).cloned()
-    }
-
-    fn rename_project(&self, project: &ProjectId, name: &str) -> Result<()> {
-        let name = checked_name(name, "A project")?;
-        let mut data = self.answer();
-        let workspace = data.project(project)?.workspace.clone();
-        let is_taken = data.projects.iter().any(|other| {
-            other.id != *project
-                && other.workspace == workspace
-                && other.name.eq_ignore_ascii_case(name)
-        });
-        if is_taken {
-            return Err(BackendError::refused(format!(
-                "The project “{name}” already exists"
-            )));
-        }
-        data.project_mut(project)?.name = name.to_string();
-        Ok(())
-    }
-
-    fn describe_project(
-        &self,
-        project: &ProjectId,
-        description: &str,
-    ) -> Result<()> {
-        let description = description.trim().to_string();
-        self.answer().project_mut(project)?.description = description;
-        Ok(())
-    }
-
-    fn set_project_archived(
-        &self,
-        project: &ProjectId,
-        is_archived: bool,
-    ) -> Result<()> {
-        let mut data = self.answer();
-        let is_running = data
-            .runs
-            .iter()
-            .any(|run| run.project == *project && self.state(run) == State::Running);
-        if is_archived && is_running {
-            return Err(BackendError::refused(
-                "A workflow runs over the project, stop it first",
-            ));
-        }
-        data.project_mut(project)?.archived = is_archived;
-        Ok(())
-    }
-
-    fn worktrees(&self, workspace: &WorkspaceId) -> Result<Listing<Worktree>> {
-        let data = self.answer();
-        data.workspace(workspace)?;
-        let main = data.workspace(workspace)?.0.cwd.clone();
-        let worktrees = data.worktrees.iter();
-        Ok(worktrees
-            .filter(|worktree| worktree.cwd.starts_with(&main))
-            .cloned()
-            .collect::<Vec<_>>()
-            .into())
-    }
-
-    /// Where it begins and where its folder is does not matter here, all are in one place.
-    fn add_worktree(&self, new: &NewWorktree) -> Result<Worktree> {
-        let project = &new.project;
-        let branch = checked_name(&new.branch, "A worktree")?;
-        if branch.contains(char::is_whitespace) {
-            return Err(BackendError::refused(
-                "The name of a branch cannot have spaces",
-            ));
-        }
-        {
-            let data = self.answer();
-            data.project(project)?;
-            if data.worktrees.iter().any(|other| other.branch == branch) {
-                return Err(BackendError::refused(format!(
-                    "The branch {branch} already has a worktree"
-                )));
-            }
-        }
-        let cwd = self.add_worktree_of_world(project, branch, false);
-        let data = self.data();
-        data.worktrees
-            .iter()
-            .find(|worktree| worktree.cwd == Path::new(&cwd))
-            .cloned()
-            .ok_or_else(|| BackendError::not_found("The new worktree"))
-    }
-
-    fn assign_worktree(
-        &self,
-        worktree: &WorktreeId,
-        project: Option<&ProjectId>,
-    ) -> Result<()> {
-        let mut data = self.answer();
-        let main = data.workspace_of_worktree(worktree)?.cwd.clone();
-        if let Some(project) = project {
-            let workspace = data.project(project)?.workspace.clone();
-            if data.workspace(&workspace)?.0.cwd != main {
-                return Err(BackendError::refused(
-                    "The project is in another workspace than the worktree",
-                ));
-            }
-        }
-        data.worktree_mut(worktree)?.project = project.cloned();
-        Ok(())
-    }
-
-    fn worktree_loss(&self, id: &WorktreeId) -> Result<WorktreeLoss> {
-        let worktree = self.answer().worktree_mut(id)?.clone();
-        if let Some(reason) = &worktree.locked {
-            return Err(BackendError::refused(format!(
-                "The worktree is locked: {reason}"
-            )));
-        }
-        if worktree.missing {
-            return Ok(WorktreeLoss {
-                branch: Some(worktree.branch),
-                ..WorktreeLoss::default()
-            });
-        }
-        let files = self.documents.changes(&worktree.cwd).into_iter();
-        Ok(WorktreeLoss {
-            branch: Some(worktree.branch),
-            files: files
-                .map(|change| LostFile {
-                    path: change.path,
-                    modified: Some(self.origin),
-                })
-                .collect(),
-            ..WorktreeLoss::default()
-        })
-    }
-
-    fn remove_worktree(
-        &self,
-        worktree: &WorktreeId,
-        agreed: &WorktreeLoss,
-        _: bool,
-    ) -> Result<()> {
-        if self.worktree_loss(worktree)? != *agreed {
-            return Err(BackendError::refused(
-                "The worktree has changed meanwhile, nothing was removed",
-            ));
-        }
-        let mut data = self.answer();
-        let is_running = data.runs.iter().any(|run| {
-            run.worktree.as_ref() == Some(worktree)
-                && self.state(run) == State::Running
-        });
-        if is_running {
-            return Err(BackendError::refused(
-                "A workflow runs in the worktree, stop it first",
-            ));
-        }
-        let removed = data.worktree_mut(worktree)?.clone();
-        data.worktrees.retain(|known| known.id != *worktree);
-        // Without the link the threads would fall to the workspace when the folder is gone.
-        for (_, thread) in &mut data.threads {
-            if thread.cwd == removed.cwd {
-                thread.project.clone_from(&removed.project);
-            }
-        }
-        Ok(())
-    }
-
     fn watch_folders(&self, _: &[PathBuf]) {}
 
     fn threads(
@@ -1251,6 +1069,7 @@ impl Backend for MockBackend {
 
     fn worktree_thread(
         &self,
+        _: &WorkspaceId,
         id: &WorktreeId,
         profile: &ProfileId,
     ) -> Result<Thread> {
@@ -1376,7 +1195,11 @@ impl Backend for MockBackend {
     ) -> Result<()> {
         let mut data = self.answer();
         if let Some(project) = project {
-            let workspace = data.project(project)?.workspace.clone();
+            let workspace = data
+                .workspace_over(&data.project(project)?.main)?
+                .0
+                .id
+                .clone();
             if data.thread_mut(id)?.0 != workspace {
                 return Err(BackendError::refused(
                     "The project is in another workspace than the thread",
@@ -1551,7 +1374,8 @@ impl Backend for MockBackend {
         if project.archived {
             return Err(BackendError::refused("The project is archived"));
         }
-        let (_, simulations) = data.workspace(&project.workspace)?;
+        let (workspace, simulations) = data.workspace_over(&project.main)?;
+        let workspace = workspace.id.clone();
         let simulation = simulations
             .iter()
             .find(|simulation| simulation.workflow.id == new.workflow)
@@ -1626,7 +1450,7 @@ impl Backend for MockBackend {
         data.runs.push(RunRecord {
             id: id.clone(),
             simulation,
-            workspace: project.workspace,
+            workspace,
             project: project.id,
             worktree: new.worktree.clone(),
             started: self.now(),

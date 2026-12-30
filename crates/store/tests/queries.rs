@@ -10,6 +10,7 @@ mod support;
 use std::time::{Duration, Instant};
 
 use domain::{Cell, ProjectId, ThreadId};
+use project::Store as _;
 use rusqlite::Connection;
 use serde_json::json;
 use store::{Owner, ThreadMeta};
@@ -62,10 +63,10 @@ fn the_views_of_the_application_have_their_columns() {
     assert_eq!(texts(&threads), [expected]);
 
     let main = std::path::Path::new("/code/shop");
-    let project = world.store.add_project(main, "Invoices", "All").unwrap();
+    let project = world.projects().add(main, "Invoices", "All").unwrap();
     // One whose workspace was removed is in no view.
     let gone = std::path::Path::new("/code/gone");
-    world.store.add_project(gone, "Old", "").unwrap();
+    world.projects().add(gone, "Old", "").unwrap();
     let projects = world.query(&shop, "select * from projects").unwrap();
     assert_eq!(
         projects.columns,

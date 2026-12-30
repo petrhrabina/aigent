@@ -342,7 +342,7 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState, cx: &App) -> boo
             state.offers(Feature::Threads),
             &[&NewThread, &OpenThreads, &ToggleThreadPanel],
         ),
-        (state.offers(Feature::Projects), &[&NewProject]),
+        (state.workspace.is_some(), &[&NewProject]),
         (state.offers(Feature::Pages), &[&ShowPages]),
         (state.offers(Feature::Workflows), &[&ShowWorkflows]),
         (

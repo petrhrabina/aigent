@@ -3,7 +3,7 @@
 //! test could click in it.
 
 use app_state::{Answer, AppState, Question};
-use domain::{Thread, ThreadStatus, Worktree, WorktreeLoss};
+use domain::{Thread, ThreadStatus, Worktree};
 use gpui_kit::component::{
     WindowExt,
     button::{Button, ButtonVariants},
@@ -13,6 +13,7 @@ use gpui_kit::component::{
 use gpui_kit::{
     App, ClickEvent, Context, Entity, ParentElement, Styled, Window, component, div,
 };
+use worktree::Loss;
 
 use crate::Workbench;
 
@@ -223,7 +224,7 @@ fn lines(question: &Question) -> Vec<String> {
 }
 
 /// What goes with the worktree, and what stays.
-fn lines_of_worktree(worktree: &Worktree, loss: &WorktreeLoss) -> Vec<String> {
+fn lines_of_worktree(worktree: &Worktree, loss: &Loss) -> Vec<String> {
     let mut lines = vec![if worktree.missing {
         "Its folder is not on the disk, only what git knows of it goes.".into()
     } else {

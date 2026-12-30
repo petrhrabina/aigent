@@ -2,11 +2,8 @@
 
 use std::path::PathBuf;
 
-use app_state::{AppState, Loadable, Slot};
-use domain::{
-    BackendError, Feature, NewWorktree, PageScope, Place, Project, ProjectId,
-    Worktree,
-};
+use app_state::{AppState, Slot};
+use domain::{Feature, PageScope, Place, Project, ProjectId, Worktree};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, Sizable, StyledExt,
     button::{Button, ButtonVariants},
@@ -21,10 +18,12 @@ use gpui_kit::{
     IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement,
     Styled, TestSupportExt, Window, assets, div, px, relative,
 };
+use loadable::Loadable;
 use ui::{
     Field, ago, confirm, failed, loading, message, open_form, row, run_status,
     section, thread_icon,
 };
+use worktree::New;
 
 /// How many documents of the context are listed, the rest is only counted.
 const SHOWN_PAGES: usize = 12;
@@ -55,9 +54,7 @@ pub fn new_project(state: Entity<AppState>, window: &mut Window, cx: &mut App) {
         move |mut values, cx| {
             let description = values.pop().unwrap_or_default();
             let name = values.pop().unwrap_or_default();
-            let created = state
-                .update(cx, |state, cx| state.create_project(name, description, cx));
-            cx.background_spawn(async move { created.await.map(|_| ()) })
+            state.update(cx, |state, cx| state.create_project(name, description, cx))
         },
         window,
         cx,
@@ -186,13 +183,15 @@ impl ProjectView {
 
     fn worktrees(&self, project: &Project, cx: &Context<Self>) -> AnyElement {
         let state = self.state.read(cx);
-        let content = match &state.worktrees {
+        let content = match state.worktrees(cx) {
             Loadable::Loading => loading(cx),
-            Loadable::Failed(error) => {
-                failed("retry-worktrees", error, self.retry(Slot::Worktrees))
-            }
+            Loadable::Failed(error) => failed(
+                "retry-worktrees",
+                error,
+                self.retry(AppState::retry_worktrees),
+            ),
             Loadable::Ready(_) => {
-                let worktrees = state.worktrees_of(&project.id);
+                let worktrees = state.worktrees_of(&project.id, cx);
                 if worktrees.is_empty() {
                     message(
                         "The project works in the main folder of the workspace.",
@@ -231,13 +230,15 @@ impl ProjectView {
         if !state.offers(Feature::Threads) {
             return None;
         }
-        let content = match state.placed_threads() {
+        let content = match state.placed_threads(cx) {
             Loadable::Loading => loading(cx),
-            Loadable::Failed(error) => {
-                failed("retry-project-threads", &error, self.retry(Slot::Threads))
-            }
+            Loadable::Failed(error) => failed(
+                "retry-project-threads",
+                &error,
+                self.retry(|state, cx| state.retry(Slot::Threads, cx)),
+            ),
             Loadable::Ready(_) => {
-                let threads = state.other_threads_of(&project.id);
+                let threads = state.other_threads_of(&project.id, cx);
                 if threads.is_empty() {
                     return None;
                 }
@@ -245,7 +246,7 @@ impl ProjectView {
                     let (entity, id) = (self.state.clone(), thread.id.clone());
                     let folder = match &place {
                         Place::Worktree(_, worktree) => state
-                            .find_worktree(worktree)
+                            .find_worktree(worktree, cx)
                             .map_or_else(String::new, |it| it.name.clone()),
                         _ => "Main folder".to_string(),
                     };
@@ -279,9 +280,11 @@ impl ProjectView {
         let state = self.state.read(cx);
         let content = match &state.runs {
             Loadable::Loading => loading(cx),
-            Loadable::Failed(error) => {
-                failed("retry-project-runs", error, self.retry(Slot::Runs))
-            }
+            Loadable::Failed(error) => failed(
+                "retry-project-runs",
+                error,
+                self.retry(|state, cx| state.retry(Slot::Runs, cx)),
+            ),
             Loadable::Ready(_) => {
                 let runs = state.runs_of(&project.id);
                 if runs.is_empty() {
@@ -322,9 +325,11 @@ impl ProjectView {
         let state = self.state.read(cx);
         let content = match &state.context {
             Loadable::Loading => loading(cx),
-            Loadable::Failed(error) => {
-                failed("retry-context", error, self.retry(Slot::Context))
-            }
+            Loadable::Failed(error) => failed(
+                "retry-context",
+                error,
+                self.retry(|state, cx| state.retry(Slot::Context, cx)),
+            ),
             Loadable::Ready(pages) => {
                 let of_project =
                     |scope: &PageScope| matches!(scope, PageScope::Project(_));
@@ -384,10 +389,10 @@ impl ProjectView {
 
     fn retry(
         &self,
-        slot: Slot,
+        retry: impl Fn(&mut AppState, &mut Context<AppState>) + 'static,
     ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let state = self.state.clone();
-        move |_, _, cx| state.update(cx, |state, cx| state.retry(slot, cx))
+        move |_, _, cx| state.update(cx, &retry)
     }
 }
 
@@ -432,7 +437,7 @@ fn edit_project(
                 for change in [renamed, described].into_iter().flatten() {
                     change.await?;
                 }
-                Ok::<_, BackendError>(())
+                Ok::<_, project::Error>(())
             })
         },
         window,
@@ -471,14 +476,13 @@ fn new_worktree(
                 Some(value.trim().to_string()).filter(|it| !it.is_empty())
             };
             let (folder, from) = (last(), last());
-            let new = NewWorktree {
+            let new = New {
                 project: project.clone(),
                 branch: last().unwrap_or_default(),
                 from,
                 folder: folder.map(PathBuf::from),
             };
-            let added = state.update(cx, |state, cx| state.add_worktree(new, cx));
-            cx.background_spawn(async move { added.await.map(|_| ()) })
+            state.update(cx, |state, cx| state.add_worktree(new, cx))
         },
         window,
         cx,
@@ -521,7 +525,7 @@ pub fn worktree_row(
 ) -> impl IntoElement + use<> {
     let data = state.read(cx);
     let thread = data.main_thread_of(worktree);
-    let is_removed = data.removed_worktrees.contains(&worktree.id);
+    let is_removed = data.is_removed(&worktree.id, cx);
     let id = |action: &str| SharedString::from(format!("{action}-{}", worktree.id));
     let tag = |text: &'static str| Tag::warning().outline().small().child(text);
     let (opening, removing) = (state.clone(), state.clone());
@@ -593,7 +597,7 @@ fn move_to_project(
     state: &Entity<AppState>,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let projects = state.read(cx).projects.items().iter();
+    let projects = state.read(cx).projects(cx).items().iter();
     let projects = projects.filter(|it| !it.archived);
     let projects: Vec<_> = projects
         .map(|it| (it.id.clone(), it.name.clone()))
@@ -641,11 +645,13 @@ impl Render for ProjectView {
     ) -> impl IntoElement {
         let state = self.state.read(cx);
         let page = div().id("project").size_full().overflow_y_scroll();
-        let Some(project) = state.current_project() else {
-            return page.child(match &state.projects {
-                Loadable::Failed(error) => {
-                    failed("retry-projects", error, self.retry(Slot::Projects))
-                }
+        let Some(project) = state.current_project(cx) else {
+            return page.child(match state.projects(cx) {
+                Loadable::Failed(error) => failed(
+                    "retry-projects",
+                    error,
+                    self.retry(AppState::retry_projects),
+                ),
                 Loadable::Loading => loading(cx),
                 Loadable::Ready(_) => message("The project does not exist.", cx),
             });

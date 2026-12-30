@@ -32,12 +32,12 @@ impl AppState {
     /// The tools follow Claude: the open thread switches the folder to its own.
     pub(crate) fn follow(&mut self, cwd: &Path, cx: &mut Context<Self>) {
         // Until the worktrees are known, nobody can say whether it is one.
-        let is_known = self.data.worktrees.ready().is_some();
+        let is_known = self.worktrees(cx).ready().is_some();
         self.data.wanted_root = (!is_known).then(|| cwd.to_path_buf());
         if !is_known {
             return;
         }
-        let mut worktrees = self.data.worktrees.items().iter();
+        let mut worktrees = self.worktrees(cx).items().iter();
         let worktree = worktrees.find(|it| it.cwd == cwd && !it.missing);
         let root = worktree.map(|it| it.id.clone());
         self.set_root(root, cx);
@@ -46,7 +46,7 @@ impl AppState {
     /// Is called with a new list of worktrees. The tools go to the one that waited for it, and leave one
     /// that is gone.
     pub(crate) fn keep_root(&mut self, cx: &mut Context<Self>) {
-        if self.data.worktrees.ready().is_some()
+        if self.worktrees(cx).ready().is_some()
             && let Some(wanted) = self.data.wanted_root.take()
         {
             return self.follow(&wanted, cx);
@@ -55,7 +55,7 @@ impl AppState {
             return;
         };
         // A list that cannot be read has none either, and the tools have to be somewhere.
-        let is_there = self.data.find_worktree(&root).is_some_and(|it| !it.missing);
+        let is_there = self.find_worktree(&root, cx).is_some_and(|it| !it.missing);
         if !is_there {
             tracing::debug!(
                 root = root.as_str(),
@@ -84,6 +84,8 @@ impl AppState {
         if self.data.root == root {
             return;
         }
+        let worktree = root.as_ref().and_then(|it| self.find_worktree(it, cx));
+        self.data.root_cwd = worktree.map(|it| it.cwd.clone());
         self.data.root = root;
         self.show_changes(cx);
         self.show_tasks(cx);
@@ -106,6 +108,7 @@ impl AppState {
     pub(crate) fn forget_code(&mut self) {
         let data = &mut self.data;
         data.root = None;
+        data.root_cwd = None;
         data.throw_away = None;
         data.back.clear();
         data.forward.clear();

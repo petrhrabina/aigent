@@ -115,8 +115,7 @@ fn open_parts(environment: Environment) -> Result<(Parts, Layout), Error> {
     let programs = Programs::of_user();
     let tasks = LocalTasks::new(&programs.task, environment.clone());
     let settings = Arc::new(settings::LocalFiles::new(settings));
-    let backend = LocalBackend::new(Store::open(&path)?)
-        .with_environment(environment)
+    let backend = LocalBackend::in_environment(Store::open(&path)?, environment)
         .with_grammars(grammars)
         .with_pages(pages)?
         .with_settings(settings.clone());
@@ -129,8 +128,12 @@ fn open_parts(environment: Environment) -> Result<(Parts, Layout), Error> {
     let searcher = LocalSearcher::new(backend.roots().clone());
     let files = LocalFiles::new(backend.roots().clone());
     let workspaces = backend.workspaces().clone();
+    let projects = backend.projects().clone();
+    let worktrees = backend.worktrees().clone();
     let parts = Parts {
         workspaces: Arc::new(workspaces),
+        projects: Arc::new(projects),
+        worktrees: Arc::new(worktrees),
         backend: Arc::new(backend),
         shells: Some(Arc::new(shells)),
         repositories: Some(Arc::new(repositories)),

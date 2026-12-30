@@ -50,6 +50,10 @@ impl World {
         self.store.load_schemas(&self.schemas()).unwrap()
     }
 
+    pub fn projects(&self) -> project::LocalStore {
+        project::LocalStore::new(self.store.database().clone())
+    }
+
     pub fn workspaces(&self) -> LocalStore {
         LocalStore::new(self.store.database().clone())
     }

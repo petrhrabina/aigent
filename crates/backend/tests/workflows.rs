@@ -14,11 +14,12 @@ use std::time::{Duration, Instant};
 
 use backend::LocalBackend;
 use domain::{
-    Backend, BackendEvent, ErrorKind, Feature, NewProject, NewRun, ProjectId, RunId,
-    State, Tokens, Tool, WorkflowId, WorkspaceId, WorktreeId,
+    Backend, BackendEvent, ErrorKind, Feature, NewRun, ProjectId, RunId, State,
+    Tokens, Tool, WorkflowId, WorkspaceId, WorktreeId,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use paths::Directory;
+use project::Store as _;
 use serde_json::{Value, json};
 use stand_in::StandIn;
 use store::Store;
@@ -50,18 +51,17 @@ fn open() -> Test {
         .unwrap()
         .with_workflows()
         .unwrap();
-    let workspace = backend.workspaces().add(&root.join("app")).unwrap().id;
-    let project = NewProject {
-        workspace: workspace.clone(),
-        name: "Returns".into(),
-        description: String::new(),
-    };
-    let project = backend.create_project(&project).unwrap().id;
+    let workspace = backend.workspaces().add(&root.join("app")).unwrap();
+    let project = backend
+        .projects()
+        .add(&workspace.cwd, "Returns", "")
+        .unwrap()
+        .id;
     Test {
         events: backend.events(),
         _folder: folder,
         backend,
-        workspace,
+        workspace: workspace.id,
         project,
     }
 }

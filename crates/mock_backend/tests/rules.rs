@@ -8,15 +8,18 @@ mod project_rules;
 
 use std::time::Duration;
 
+use diagnostics::Failure as _;
 use domain::{
     Backend, BackendEvent, Chat, ChatOption, Decision, ErrorKind, ItemContent, Mode,
     NewRun, NewThread, Outcome, PageBlock, PageScope, Place, ProfileId, ProjectId,
     RequestKind, State, ThreadDetail, ThreadId, ThreadStatus, ToolState, WorkflowId,
-    WorkspaceId, WorktreeLoss, place,
+    WorkspaceId, place,
 };
 use explorer::Files;
 use mock_backend::MockBackend;
-use workspace::Store;
+use project_rules::World;
+use workspace::Workspace;
+use worktree::{Loss, Store as _, Worktree};
 
 const AIGENT: &str = "aigent";
 
@@ -28,10 +31,29 @@ fn aigent() -> WorkspaceId {
     WorkspaceId::new(AIGENT)
 }
 
-fn project(backend: &MockBackend, workspace: &str, name: &str) -> ProjectId {
-    let projects = backend.projects(&WorkspaceId::new(workspace)).unwrap();
-    let project = projects.items.into_iter().find(|it| it.name == name);
+/// The one of the world with this id.
+fn workspace(id: &str) -> Workspace {
+    let mut all = workspace::Store::list(&backend()).unwrap().into_iter();
+    all.find(|it| it.id.as_str() == id).unwrap()
+}
+
+fn world<'a>(backend: &'a MockBackend, workspace: &'a Workspace) -> World<'a> {
+    World {
+        backend,
+        projects: backend,
+        worktrees: backend,
+        workspace,
+    }
+}
+
+fn project(backend: &MockBackend, of: &str, name: &str) -> ProjectId {
+    let projects = project::Store::list(backend, &workspace(of).cwd).unwrap();
+    let project = projects.into_iter().find(|it| it.name == name);
     project.unwrap().id
+}
+
+fn worktrees_of_aigent(backend: &MockBackend) -> Vec<Worktree> {
+    worktree::Store::list(backend, &workspace(AIGENT).cwd).unwrap()
 }
 
 #[test]
@@ -39,7 +61,7 @@ fn threads_are_in_all_places_and_survive_their_worktree() {
     let backend = backend();
     let main = ProfileId::new("main");
     let threads = backend.threads(&aigent(), &main).unwrap().items;
-    let worktrees = backend.worktrees(&aigent()).unwrap().items;
+    let worktrees = worktrees_of_aigent(&backend);
     let places: Vec<_> = threads.iter().map(|it| place(it, &worktrees)).collect();
     assert!(places.iter().any(|it| matches!(it, Place::Workspace)));
     assert!(places.iter().any(|it| matches!(it, Place::Project(_))));
@@ -52,9 +74,11 @@ fn threads_are_in_all_places_and_survive_their_worktree() {
         .map(|it| it.id.clone())
         .collect();
     assert_ne!(inside, [] as [domain::ThreadId; 0]);
-    let loss = backend.worktree_loss(&worktree.id).unwrap();
-    backend.remove_worktree(&worktree.id, &loss, false).unwrap();
-    let worktrees = backend.worktrees(&aigent()).unwrap().items;
+    let main_folder = workspace(AIGENT).cwd;
+    let loss = backend.loss(&main_folder, &worktree.id).unwrap();
+    let removed = backend.remove(&main_folder, &worktree.id, &loss, false);
+    removed.unwrap();
+    let worktrees = worktrees_of_aigent(&backend);
     for thread in backend.threads(&aigent(), &main).unwrap().items {
         if inside.contains(&thread.id) {
             assert_eq!(
@@ -98,40 +122,40 @@ fn chat(backend: &MockBackend, id: &ThreadId) -> (ThreadDetail, Chat) {
 
 #[test]
 fn projects_are_named_described_and_archived() {
-    project_rules::projects_are_named_described_and_archived(&backend(), &aigent());
+    let (backend, workspace) = (backend(), workspace(AIGENT));
+    let world = world(&backend, &workspace);
+    project_rules::projects_are_named_described_and_archived(world);
 }
 
 #[test]
 fn a_worktree_has_one_main_thread_which_survives_it() {
-    let backend = backend();
-    project_rules::a_worktree_has_one_main_thread_which_survives_it(
-        &backend,
-        &aigent(),
-    );
+    let (backend, workspace) = (backend(), workspace(AIGENT));
+    let world = world(&backend, &workspace);
+    project_rules::a_worktree_has_one_main_thread_which_survives_it(world);
 }
 
 #[test]
 fn a_new_thread_moves_only_inside_its_workspace() {
-    project_rules::a_new_thread_moves_only_inside_its_workspace(
-        &backend(),
-        &aigent(),
-        &WorkspaceId::new("builders"),
-    );
+    let (backend, own, other) =
+        (backend(), workspace(AIGENT), workspace("builders"));
+    let world = world(&backend, &own);
+    project_rules::a_new_thread_moves_only_inside_its_workspace(world, &other);
 }
 
 #[test]
 fn nothing_goes_with_a_worktree_that_was_not_agreed_to() {
     let backend = backend();
-    let worktree = backend.worktrees(&aigent()).unwrap().items.remove(0);
-    let loss = backend.worktree_loss(&worktree.id).unwrap();
-    assert_ne!(loss.files, [] as [domain::LostFile; 0]);
-    let none = WorktreeLoss::default();
+    let worktree = worktrees_of_aigent(&backend).remove(0);
+    let main = workspace(AIGENT).cwd;
+    let loss = backend.loss(&main, &worktree.id).unwrap();
+    assert_ne!(loss.files, [] as [worktree::LostFile; 0]);
+    let none = Loss::default();
     for agreed in [&none, &loss] {
         if agreed == &loss {
             backend.lock_worktree(&worktree.cwd, "an agent");
         }
-        let error = backend.remove_worktree(&worktree.id, agreed, false);
-        assert_eq!(error.unwrap_err().kind, ErrorKind::Refused);
+        let error = backend.remove(&main, &worktree.id, agreed, false);
+        assert!(error.unwrap_err().is_refusal());
     }
 }
 
@@ -139,14 +163,16 @@ fn nothing_goes_with_a_worktree_that_was_not_agreed_to() {
 fn each_worktree_of_the_world_has_one_main_thread() {
     let backend = backend();
     let main = ProfileId::new("main");
-    let worktrees = backend.worktrees(&aigent()).unwrap().items;
+    let worktrees = worktrees_of_aigent(&backend);
     let threads = backend.threads(&aigent(), &main).unwrap().items;
     for worktree in &worktrees {
         let count = threads.iter().filter(|it| it.cwd == worktree.cwd).count();
         assert_eq!(count, usize::from(!worktree.missing), "{}", worktree.name);
     }
     let missing = worktrees.iter().find(|it| it.missing).unwrap();
-    let error = backend.worktree_thread(&missing.id, &main).unwrap_err();
+    let error = backend
+        .worktree_thread(&aigent(), &missing.id, &main)
+        .unwrap_err();
     assert_eq!(error.kind, ErrorKind::Refused);
 }
 
@@ -292,8 +318,8 @@ fn agent_gets_pages_of_the_workspace_and_then_of_its_project() {
 fn every_page_can_be_read_but_the_one_that_is_broken() {
     let backend = backend();
     let mut broken = Vec::new();
-    for workspace in Store::list(&backend).unwrap() {
-        let projects = backend.projects(&workspace.id).unwrap().items;
+    for workspace in workspace::Store::list(&backend).unwrap() {
+        let projects = project::Store::list(&backend, &workspace.cwd).unwrap();
         let projects = projects.into_iter().map(|it| PageScope::Project(it.id));
         for scope in projects.chain([PageScope::Workspace(workspace.id)]) {
             for page in backend.search_pages(&scope, "").unwrap().items {
@@ -341,7 +367,6 @@ fn a_workflow_runs_once_at_a_time_and_its_end_is_told_once() {
     };
     assert_eq!(ends(), 0);
     assert!(backend.archive_run(&run).is_err());
-    assert!(backend.set_project_archived(&research, true).is_err());
 
     backend.skip(Duration::from_mins(15));
     let runs = backend.runs(&aigent()).unwrap().items;
@@ -376,7 +401,7 @@ fn what_is_written_down_is_what_runs() {
     let backend = backend();
     let research = project(&backend, AIGENT, "Rewrite to GPUI");
     // Those of the world can be written down too.
-    let workspaces = Store::list(&backend).unwrap();
+    let workspaces = workspace::Store::list(&backend).unwrap();
     for workspace in &workspaces {
         for workflow in backend.workflows(&workspace.id).unwrap().items {
             let known = backend.workflow_definition(&workflow.id).unwrap();
@@ -457,7 +482,7 @@ fn broken_things_say_why() {
         .unwrap();
     assert!(backend.set_thread_archived(&locked.id, true).is_err());
 
-    let worktrees = backend.worktrees(&aigent()).unwrap().items;
+    let worktrees = worktrees_of_aigent(&backend);
     let missing = worktrees.iter().find(|it| it.missing).unwrap();
     assert!(backend.entries(&missing.cwd, "", &[]).is_err());
 

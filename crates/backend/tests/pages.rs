@@ -13,13 +13,14 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
+use worktree::{New, Store as _, Worktree};
 
 use backend::{LocalBackend, PageFolders};
 use domain::{
-    Backend, BackendEvent, Feature, ItemContent, NewProject, NewThread, NewWorktree,
-    PageBlock, PageContent, PageScope, ProfileId, ProjectId, ThreadId, ThreadStatus,
-    WorkspaceId,
+    Backend, BackendEvent, Feature, ItemContent, NewThread, PageBlock, PageContent,
+    PageScope, ProfileId, ProjectId, ThreadId, ThreadStatus, WorkspaceId,
 };
+use project::Store as _;
 use serde_json::{Value, json};
 use stand_in::StandIn;
 use store::{Owner, Record, Store};
@@ -177,12 +178,18 @@ impl Test {
     }
 
     fn project(&self, name: &str) -> ProjectId {
-        let new = NewProject {
-            workspace: self.workspace.clone(),
-            name: name.into(),
-            description: String::new(),
+        let main = self.backend.workspaces().find(&self.workspace).unwrap().cwd;
+        self.backend.projects().add(&main, name, "").unwrap().id
+    }
+
+    fn worktree(&self, project: ProjectId) -> Worktree {
+        let new = New {
+            project,
+            branch: "cakes".into(),
+            from: None,
+            folder: None,
         };
-        self.backend.create_project(&new).unwrap().id
+        self.backend.worktrees().add(&new).unwrap()
     }
 
     /// Waits for the first event that is one of those.
@@ -491,18 +498,17 @@ fn claude_reads_pages_by_tools_for_the_workspace_and_the_project_of_its_thread()
     assert!(page.contains("Cake") && !page.contains("Apple"), "{page}");
 
     // In a worktree the project is that of the worktree.
-    let worktree = test.backend.add_worktree(&NewWorktree {
-        project,
-        branch: "cakes".into(),
-        from: None,
-        folder: None,
-    });
-    let worktree = worktree.unwrap().id;
-    let inner = test.backend.worktree_thread(&worktree, &profile).unwrap();
+    let worktree = test.worktree(project).id;
+    let inner = test
+        .backend
+        .worktree_thread(&test.workspace, &worktree, &profile)
+        .unwrap();
     test.backend.watch_thread(Some(&inner.id));
     let list = test.ask(&inner.id, "tool list_pages {}");
     assert!(list.contains("# Project Shop"), "{list}");
-    test.backend.assign_worktree(&worktree, None).unwrap();
+    let main = test.backend.workspaces().find(&test.workspace).unwrap().cwd;
+    let worktrees = test.backend.worktrees();
+    worktrees.assign(&main, &worktree, None).unwrap();
     let list = test.ask(&inner.id, "tool list_pages {}");
     assert!(!list.contains("Project"), "{list}");
 }

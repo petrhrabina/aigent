@@ -2,15 +2,14 @@
 //! them.
 
 use domain::{
-    Backend, ChatOption, Decision, NewProject, NewThread, NewWorktree, PageScope,
-    Profile, Project, ProjectId, Result, Thread, ThreadId, Worktree, WorktreeId,
-    begins_anew,
+    Backend, ChatOption, Decision, NewThread, PageScope, Profile, ProjectId, Result,
+    Thread, ThreadId, WorktreeId, begins_anew,
 };
 use gpui_kit::{Context, Task};
 
-use crate::data::{Leaving, Loadable, Panel, RemovedWorktree, View};
+use crate::AppState;
+use crate::data::{Loadable, Panel, View};
 use crate::loading::Slot;
-use crate::{AppState, NoticeLevel, update};
 
 impl AppState {
     pub fn select_profile(&mut self, profile: Profile, cx: &mut Context<Self>) {
@@ -32,8 +31,8 @@ impl AppState {
     pub fn retry(&mut self, slot: Slot, cx: &mut Context<Self>) {
         self.note("retry", format!("{slot:?}"));
         // The place of threads depends on the worktrees too, so the error can be of both.
-        if slot == Slot::Threads && self.data.worktrees.error().is_some() {
-            self.reload(Slot::Worktrees, cx);
+        if slot == Slot::Threads && self.worktrees(cx).error().is_some() {
+            self.retry_worktrees(cx);
         }
         self.reload(slot, cx);
     }
@@ -126,7 +125,11 @@ impl AppState {
     /// Sets the project and its page at once, before anything is loaded: `reload` tells about the
     /// change, and the history would keep a place "a project with the overview of the workspace",
     /// which does not exist.
-    fn enter_project(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+    pub(crate) fn enter_project(
+        &mut self,
+        project: ProjectId,
+        cx: &mut Context<Self>,
+    ) {
         self.data.panel = Panel::Project;
         self.set_view(View::Project);
         self.data.is_sidebar_collapsed = false;
@@ -135,201 +138,6 @@ impl AppState {
             self.data.context = Loadable::Loading;
         }
         self.reload(Slot::Context, cx);
-    }
-
-    pub fn create_project(
-        &mut self,
-        name: String,
-        description: String,
-        cx: &mut Context<Self>,
-    ) -> Task<Result<Project>> {
-        self.note("create project", &name);
-        let Some(workspace) = self.data.workspace.as_ref().map(|it| it.id.clone())
-        else {
-            return self.nothing_selected(cx);
-        };
-        let new = NewProject {
-            workspace,
-            name,
-            description,
-        };
-        self.change(
-            "The project was not created",
-            "create_project",
-            format!("{new:?}"),
-            move |backend| backend.create_project(&new),
-            |this, project, cx| {
-                this.reload(Slot::Projects, cx);
-                // The user could have switched the workspace meanwhile.
-                if this.data.workspace.as_ref().map(|it| &it.id)
-                    == Some(&project.workspace)
-                {
-                    this.enter_project(project.id, cx);
-                }
-            },
-            cx,
-        )
-    }
-
-    pub fn rename_project(
-        &mut self,
-        project: ProjectId,
-        name: String,
-        cx: &mut Context<Self>,
-    ) -> Task<Result<()>> {
-        self.note("rename project", format!("{project} to {name}"));
-        self.change(
-            "The project was not renamed",
-            "rename_project",
-            format!("{project} to {name}"),
-            move |backend| backend.rename_project(&project, &name),
-            |this, (), cx| this.reload(Slot::Projects, cx),
-            cx,
-        )
-    }
-
-    pub fn set_project_archived(
-        &mut self,
-        project: ProjectId,
-        is_archived: bool,
-        cx: &mut Context<Self>,
-    ) {
-        self.note("archive project", format!("{project}, {is_archived}"));
-        self.change(
-            "The project was not changed",
-            "set_project_archived",
-            format!("{project}, {is_archived}"),
-            move |backend| backend.set_project_archived(&project, is_archived),
-            |this, (), cx| this.reload(Slot::Projects, cx),
-            cx,
-        )
-        .detach();
-    }
-
-    pub fn describe_project(
-        &mut self,
-        project: ProjectId,
-        description: String,
-        cx: &mut Context<Self>,
-    ) -> Task<Result<()>> {
-        self.note("describe project", &project);
-        self.change(
-            "The description was not changed",
-            "describe_project",
-            project.to_string(),
-            move |backend| backend.describe_project(&project, &description),
-            |this, (), cx| this.reload(Slot::Projects, cx),
-            cx,
-        )
-    }
-
-    /// It takes as long as the hooks of the repository do, the rest of the window works meanwhile.
-    pub fn add_worktree(
-        &mut self,
-        new: NewWorktree,
-        cx: &mut Context<Self>,
-    ) -> Task<Result<Worktree>> {
-        self.note("add worktree", format!("{new:?}"));
-        self.change_within(
-            git::HOOKS,
-            "The worktree was not added",
-            "add_worktree",
-            format!("{new:?}"),
-            move |backend| backend.add_worktree(&new),
-            |this, _, cx| this.reload(Slot::Worktrees, cx),
-            cx,
-        )
-    }
-
-    /// Puts a worktree in a project, `None` takes it out of its own. Its threads go with it.
-    pub fn assign_worktree(
-        &mut self,
-        worktree: WorktreeId,
-        project: Option<ProjectId>,
-        cx: &mut Context<Self>,
-    ) {
-        self.note("move worktree", format!("{worktree} to {project:?}"));
-        self.change(
-            "The worktree was not moved",
-            "assign_worktree",
-            format!("{worktree} to {project:?}"),
-            move |backend| backend.assign_worktree(&worktree, project.as_ref()),
-            |this, (), cx| this.reload(Slot::Worktrees, cx),
-            cx,
-        )
-        .detach();
-    }
-
-    /// Asks the user with what would be lost, and then removes it.
-    pub fn remove_worktree(
-        &mut self,
-        worktree: &WorktreeId,
-        cx: &mut Context<Self>,
-    ) {
-        self.note("remove worktree", worktree);
-        let is_on_its_way = self.data.removed_worktrees.contains(worktree);
-        let worktree = self.data.find_worktree(worktree).cloned();
-        if let Some(worktree) = worktree.filter(|_| !is_on_its_way) {
-            let agreed = None;
-            let removed = RemovedWorktree { worktree, agreed };
-            self.leave(Leaving::RemovedWorktree(removed), cx);
-        }
-    }
-
-    /// The user has agreed. The tools leave it first, so that nothing starts there again.
-    pub(crate) fn delete_worktree(
-        &mut self,
-        removed: RemovedWorktree,
-        cx: &mut Context<Self>,
-    ) {
-        let Some((loss, with_branch)) = removed.agreed else {
-            tracing::error!("a worktree is not removed before the user is asked");
-            return;
-        };
-        let id = removed.worktree.id;
-        if self.data.run_worktree.as_ref() == Some(&id) {
-            self.data.run_worktree = None;
-        }
-        if self.data.root.as_ref() == Some(&id) {
-            self.set_root(None, cx);
-        }
-        self.data.removed_worktrees.push(id.clone());
-        self.changed(cx);
-
-        let has_files = !loss.files.is_empty();
-        let ended = self.change_within(
-            git::HOOKS,
-            "The worktree was not removed",
-            "remove_worktree",
-            format!("{id}, with its branch: {with_branch}"),
-            {
-                let id = id.clone();
-                move |backend| backend.remove_worktree(&id, &loss, with_branch)
-            },
-            move |_, (), cx| {
-                let message = if has_files {
-                    "What was in its changed files is in the trash."
-                } else {
-                    "Its threads stay."
-                };
-                let title = "The worktree was removed";
-                Self::show(NoticeLevel::Success, title, message.into(), cx);
-            },
-            cx,
-        );
-        cx.spawn(async move |this, cx| {
-            // A failure was told, and git can have done a part of it.
-            let is_removed = ended.await.is_ok();
-            tracing::debug!(is_removed, "the removal of a worktree has ended");
-            update(&this, cx, |this, cx| {
-                this.data.removed_worktrees.retain(|it| *it != id);
-                this.forget_given_up();
-                // The threads belong elsewhere without it.
-                this.reload(Slot::Worktrees, cx);
-                this.reload(Slot::Threads, cx);
-            });
-        })
-        .detach();
     }
 
     // Threads
@@ -379,8 +187,9 @@ impl AppState {
     /// Opens the main thread of a worktree. Makes it when there is none.
     pub fn open_worktree(&mut self, worktree: WorktreeId, cx: &mut Context<Self>) {
         self.note("open worktree", &worktree);
-        let Some(profile) = self.data.profile.as_ref().map(|it| it.id.clone())
-        else {
+        let workspace = self.data.workspace.as_ref().map(|it| it.id.clone());
+        let profile = self.data.profile.as_ref().map(|it| it.id.clone());
+        let (Some(workspace), Some(profile)) = (workspace, profile) else {
             self.nothing_selected::<Thread>(cx).detach();
             return;
         };
@@ -388,7 +197,7 @@ impl AppState {
             "The worktree was not opened",
             "worktree_thread",
             format!("{worktree}, profile {profile}"),
-            move |backend| backend.worktree_thread(&worktree, &profile),
+            move |backend| backend.worktree_thread(&workspace, &worktree, &profile),
             Self::show_thread,
             cx,
         )

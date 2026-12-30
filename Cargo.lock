@@ -436,6 +436,7 @@ dependencies = [
  "language",
  "loadable",
  "mock_backend",
+ "project",
  "search",
  "serde",
  "serde_json",
@@ -444,6 +445,7 @@ dependencies = [
  "terminal",
  "tracing",
  "workspace",
+ "worktree",
 ]
 
 [[package]]
@@ -831,6 +833,7 @@ dependencies = [
  "parking_lot",
  "paths",
  "process",
+ "project",
  "proxy",
  "root",
  "rpc",
@@ -845,6 +848,7 @@ dependencies = [
  "uuid",
  "workflow",
  "workspace",
+ "worktree",
 ]
 
 [[package]]
@@ -2263,8 +2267,10 @@ dependencies = [
  "git",
  "language",
  "loadable",
+ "project",
  "serde_json",
  "workspace",
+ "worktree",
 ]
 
 [[package]]
@@ -6456,6 +6462,7 @@ name = "mock_backend"
 version = "0.4.6"
 dependencies = [
  "app_state",
+ "diagnostics",
  "domain",
  "events",
  "explorer",
@@ -6464,6 +6471,7 @@ dependencies = [
  "language",
  "loadable",
  "pages",
+ "project",
  "regex",
  "search",
  "serde_json",
@@ -6473,6 +6481,7 @@ dependencies = [
  "terminal",
  "workflow",
  "workspace",
+ "worktree",
 ]
 
 [[package]]
@@ -7985,13 +7994,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "project"
+version = "0.4.6"
+dependencies = [
+ "db",
+ "diagnostics",
+ "events",
+ "futures",
+ "gpui-kit",
+ "loadable",
+ "rusqlite",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tracing",
+]
+
+[[package]]
 name = "project_view"
 version = "0.4.6"
 dependencies = [
  "app_state",
  "domain",
  "gpui-kit",
+ "loadable",
+ "project",
  "ui",
+ "worktree",
 ]
 
 [[package]]
@@ -9829,6 +9857,7 @@ dependencies = [
  "fs",
  "jsonschema",
  "paths",
+ "project",
  "proptest",
  "rusqlite",
  "serde",
@@ -12967,6 +12996,7 @@ dependencies = [
  "paths",
  "problems_view",
  "process",
+ "project",
  "project_view",
  "search",
  "serde_json",
@@ -12983,6 +13013,7 @@ dependencies = [
  "ui",
  "workflow_view",
  "workspace",
+ "worktree",
 ]
 
 [[package]]
@@ -13039,6 +13070,29 @@ dependencies = [
  "tempfile",
  "thiserror 1.0.69",
  "tracing",
+]
+
+[[package]]
+name = "worktree"
+version = "0.4.6"
+dependencies = [
+ "db",
+ "diagnostics",
+ "events",
+ "fs",
+ "futures",
+ "git",
+ "gpui-kit",
+ "loadable",
+ "process",
+ "project",
+ "proxy",
+ "root",
+ "rpc",
+ "rusqlite",
+ "thiserror 1.0.69",
+ "tracing",
+ "workspace",
 ]
 
 [[package]]

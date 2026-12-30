@@ -26,15 +26,20 @@ git       = { workspace = true }
 language  = { workspace = true }
 loadable  = { workspace = true }
 pages     = { workspace = true }
+project   = { workspace = true }
 search    = { workspace = true }
 settings  = { workspace = true }
 taskfile  = { workspace = true }
 terminal  = { workspace = true, features = ["test-support"] }
 workflow  = { workspace = true }
 workspace = { workspace = true }
+worktree  = { workspace = true }
 
 [dev-dependencies]
-workspace = { workspace = true }
+diagnostics = { workspace = true }
+project     = { workspace = true }
+workspace   = { workspace = true }
+worktree    = { workspace = true }
 
 [lints]
 workspace = true

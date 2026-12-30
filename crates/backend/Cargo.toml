@@ -41,6 +41,7 @@ language     = { workspace = true }
 pages        = { workspace = true }
 paths        = { workspace = true }
 process      = { workspace = true }
+project      = { workspace = true }
 proxy        = { workspace = true }
 root         = { workspace = true }
 rpc          = { workspace = true }
@@ -48,6 +49,7 @@ settings     = { workspace = true }
 store        = { workspace = true }
 workflow     = { workspace = true }
 workspace    = { workspace = true }
+worktree     = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
@@ -55,6 +57,9 @@ tempfile = { workspace = true }
 diagnostics = { workspace = true }
 paths       = { workspace = true, features = ["test-support"] }
 process     = { workspace = true, features = ["test-support"] }
+project     = { workspace = true }
+workspace   = { workspace = true }
+worktree    = { workspace = true }
 
 [lints]
 workspace = true

@@ -45,7 +45,7 @@ use domain::{
 use gpui_kit::component::input::EditorState;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Context, Entity, IntoElement, Modifiers,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, IntoElement, Modifiers,
     Render, TestAppContext, VisualTestContext, WindowBounds, WindowOptions, px,
 };
 use mock_backend::MockBackend;
@@ -227,6 +227,15 @@ impl<B> Test<B> {
         cx.read(|cx| self.state.read(cx).workspaces(cx).items().to_vec())
     }
 
+    /// As [`Self::read`], for what is in the parts of the application.
+    fn read_with<T>(
+        &self,
+        cx: &TestAppContext,
+        read: impl FnOnce(&AppState, &App) -> T,
+    ) -> T {
+        cx.read(|cx| read(self.state.read(cx), cx))
+    }
+
     fn read<T>(&self, cx: &TestAppContext, read: impl FnOnce(&AppState) -> T) -> T {
         cx.read(|cx| read(self.state.read(cx)))
     }
@@ -377,14 +386,15 @@ fn every_page_of_every_workspace_is_drawn(cx: &mut TestAppContext) {
         ] {
             test.act(cx, |state, cx| state.open_panel(panel, cx));
         }
-        let (projects, threads, runs, workflows) = test.read(cx, |state| {
-            (
-                state.projects.items().to_vec(),
-                state.threads.items().to_vec(),
-                state.runs.items().to_vec(),
-                state.workflows.items().to_vec(),
-            )
-        });
+        let (projects, threads, runs, workflows) =
+            test.read_with(cx, |state, cx| {
+                (
+                    state.projects(cx).items().to_vec(),
+                    state.threads.items().to_vec(),
+                    state.runs.items().to_vec(),
+                    state.workflows.items().to_vec(),
+                )
+            });
         for project in projects {
             test.act(cx, |state, cx| state.open_project(project.id, cx));
             test.act(cx, |state, cx| {
@@ -445,8 +455,8 @@ fn project_is_created_through_the_form(cx: &mut TestAppContext) {
     assert_eq!(test.read(cx, |state| state.project.clone()), None);
     test.write("Returns", cx);
     test.click("submit-form", cx);
-    test.read(cx, |state| {
-        assert_eq!(state.current_project().unwrap().name, "Returns");
+    test.read_with(cx, |state, cx| {
+        assert_eq!(state.current_project(cx).unwrap().name, "Returns");
         assert_eq!(state.view, View::Project);
     });
     // In a test the library warns that it has no icons and no font, those warnings do not belong
@@ -472,7 +482,7 @@ fn failed_threads_are_loaded_by_retry(cx: &mut TestAppContext) {
 fn workflow_is_started_and_stopped_by_its_buttons(cx: &mut TestAppContext) {
     let test = open("ui-run", 0, cx);
     test.act(cx, |state, cx| {
-        let research = state.projects.items()[2].id.clone();
+        let research = state.projects(cx).items()[2].id.clone();
         state.open_project(research, cx);
         state.open_workflow(WorkflowId::new("statics"), cx);
     });
@@ -496,8 +506,8 @@ fn workflow_is_started_and_stopped_by_its_buttons(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn thread_that_cannot_be_archived_says_so(cx: &mut TestAppContext) {
     let test = open("ui-archive", 0, cx);
-    let thread = test.read(cx, |state| {
-        let threads = state.placed_threads();
+    let thread = test.read_with(cx, |state, cx| {
+        let threads = state.placed_threads(cx);
         let threads = threads.ready().unwrap().iter();
         let locked = threads.clone().find(|(it, _)| it.title.contains("locked"));
         let (thread, place) = locked.unwrap();
@@ -569,7 +579,8 @@ fn the_keys_hold_after_the_panel_with_the_focus_is_closed(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn waiting_thread_goes_on_after_yes(cx: &mut TestAppContext) {
     let test = open("ui-permission", 0, cx);
-    let worktree = test.read(cx, |state| state.worktrees.items()[0].id.clone());
+    let worktree =
+        test.read_with(cx, |state, cx| state.worktrees(cx).items()[0].id.clone());
     test.act(cx, |state, cx| state.open_worktree(worktree, cx));
     let chat = |cx: &TestAppContext| {
         test.read(cx, |state| {
@@ -611,7 +622,8 @@ fn pages_begin_with_the_overview(cx: &mut TestAppContext) {
     test.act(cx, |state, cx| state.open_panel(Panel::Pages, cx));
     assert_eq!(test.read(cx, |state| state.view.clone()), View::Overview);
 
-    let project = test.read(cx, |state| state.projects.items()[0].id.clone());
+    let project =
+        test.read_with(cx, |state, cx| state.projects(cx).items()[0].id.clone());
     test.act(cx, |state, cx| state.open_project(project, cx));
     test.act(cx, app_state::AppState::open_problems);
     test.act(cx, |state, cx| state.open_panel(Panel::ProjectPages, cx));
@@ -814,8 +826,8 @@ fn palette_chooses_its_mode_by_the_first_character(cx: &mut TestAppContext) {
     test.run(OpenPalette, cx);
     test.write(":rewrite to gpui", cx);
     test.press("enter", cx);
-    test.read(cx, |state| {
-        assert_eq!(state.current_project().unwrap().name, "Rewrite to GPUI");
+    test.read_with(cx, |state, cx| {
+        assert_eq!(state.current_project(cx).unwrap().name, "Rewrite to GPUI");
         assert_eq!((&state.view, state.tab), (&View::Project, None));
     });
 

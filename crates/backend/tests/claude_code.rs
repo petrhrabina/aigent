@@ -17,11 +17,12 @@ use std::{env, thread};
 
 use backend::{ClaudeSettings, LocalBackend, PageFolders};
 use domain::{
-    Backend, ChatOption, Decision, ItemContent, Mode, NewProject, NewRun, NewThread,
-    ProfileId, Request, RequestKind, State, Thread, ThreadDetail, ThreadId,
-    ThreadStatus, ToolState, WorkspaceId,
+    Backend, ChatOption, Decision, ItemContent, Mode, NewRun, NewThread, ProfileId,
+    Request, RequestKind, State, Thread, ThreadDetail, ThreadId, ThreadStatus,
+    ToolState, WorkspaceId,
 };
 use fake_api::{FakeApi, Reply, text};
+use project::Store as _;
 use serde_json::json;
 use store::Store;
 use workspace::Store as _;
@@ -454,12 +455,8 @@ fn an_agent_of_a_workflow_stays_in_its_folder() {
     let workflow = backend
         .save_workflow(&test.workspace, None, None, &definition)
         .unwrap();
-    let project = NewProject {
-        workspace: test.workspace,
-        name: "Returns".into(),
-        description: String::new(),
-    };
-    let project = backend.create_project(&project).unwrap().id;
+    let main = backend.workspaces().find(&test.workspace).unwrap().cwd;
+    let project = backend.projects().add(&main, "Returns", "").unwrap().id;
     let run = backend
         .start_run(&NewRun {
             workflow,

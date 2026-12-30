@@ -18,8 +18,6 @@ use crate::{AppState, MessageReturned, NoticeLevel, update};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Slot {
     Profiles,
-    Projects,
-    Worktrees,
     Threads,
     /// Those of the other workspaces, for the palette.
     ThreadsElsewhere,
@@ -41,7 +39,6 @@ impl Slot {
     fn feature(self) -> Feature {
         match self {
             Self::Profiles => Feature::Profiles,
-            Self::Projects | Self::Worktrees => Feature::Projects,
             Self::Threads | Self::ThreadsElsewhere | Self::Thread => {
                 Feature::Threads
             }
@@ -94,17 +91,6 @@ impl AppState {
     /// loaded when it is shown.
     pub(crate) fn on_event(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
         match event {
-            BackendEvent::WorktreesChanged { cwd } => {
-                let workspace = self.data.workspace.as_ref();
-                let mut worktrees = self.data.worktrees.items().iter();
-                let is_here = workspace.is_some_and(|it| it.cwd == cwd)
-                    || worktrees.any(|it| it.cwd == cwd);
-                if is_here {
-                    self.reload(Slot::Worktrees, cx);
-                    // Those of a worktree that is gone belong elsewhere now.
-                    self.reload(Slot::Threads, cx);
-                }
-            }
             BackendEvent::ThreadChanged { thread } => {
                 self.on_thread_changed(&thread, cx);
             }
@@ -186,30 +172,6 @@ impl AppState {
                 },
                 cx,
             ),
-            Slot::Projects => {
-                let Some(id) = workspace else { return };
-                self.load_list(
-                    slot,
-                    "projects",
-                    id.to_string(),
-                    move |backend| backend.projects(&id),
-                    |data| &mut data.projects,
-                    |_, _| {},
-                    cx,
-                );
-            }
-            Slot::Worktrees => {
-                let Some(id) = workspace else { return };
-                self.load_list(
-                    slot,
-                    "worktrees",
-                    id.to_string(),
-                    move |backend| backend.worktrees(&id),
-                    |data| &mut data.worktrees,
-                    Self::keep_root,
-                    cx,
-                );
-            }
             Slot::Threads => self.load_threads(cx),
             Slot::ThreadsElsewhere => self.load_threads_elsewhere(cx),
             Slot::Workflows => {

@@ -46,6 +46,7 @@ paths           = { path = "crates/paths" }
 plugin_host     = { path = "crates/plugin_host" }
 problems_view   = { path = "crates/problems_view" }
 process         = { path = "crates/process" }
+project         = { path = "crates/project" }
 project_view    = { path = "crates/project_view" }
 proxy           = { path = "crates/proxy" }
 pty             = { path = "crates/pty" }
@@ -67,6 +68,7 @@ workbench       = { path = "crates/workbench" }
 workflow        = { path = "crates/workflow" }
 workflow_view   = { path = "crates/workflow_view" }
 workspace       = { path = "crates/workspace" }
+worktree        = { path = "crates/worktree" }
 
 # external crates
 alacritty_terminal = { version = "0.26" }

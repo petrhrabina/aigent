@@ -139,3 +139,34 @@ impl From<workspace::Error> for BackendError {
         }
     }
 }
+
+/// As [`From<workspace::Error>`].
+impl From<project::Error> for BackendError {
+    fn from(error: project::Error) -> Self {
+        match error {
+            project::Error::Unknown(id) => {
+                Self::not_found(format!("The project {id}"))
+            }
+            error if diagnostics::Failure::is_refusal(&error) => {
+                Self::refused(error.to_string())
+            }
+            error => Self::failed("The projects cannot be read", error),
+        }
+    }
+}
+
+/// As [`From<workspace::Error>`].
+impl From<worktree::Error> for BackendError {
+    fn from(error: worktree::Error) -> Self {
+        match error {
+            worktree::Error::Unknown(id) => {
+                Self::not_found(format!("The worktree {id}"))
+            }
+            worktree::Error::Git(error) => error.into(),
+            error if diagnostics::Failure::is_refusal(&error) => {
+                Self::refused(error.to_string())
+            }
+            error => Self::failed("The worktrees cannot be read", error),
+        }
+    }
+}

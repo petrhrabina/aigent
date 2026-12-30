@@ -1,0 +1,30 @@
+[package]
+name         = "project"
+description  = "The projects: long-lived contexts of the work in a workspace"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "project"
+path = "src/project.rs"
+
+[dependencies]
+db          = { workspace = true }
+diagnostics = { workspace = true }
+events      = { workspace = true }
+futures     = { workspace = true }
+gpui-kit    = { workspace = true }
+loadable    = { workspace = true }
+rusqlite    = { workspace = true }
+thiserror   = { workspace = true }
+tracing     = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

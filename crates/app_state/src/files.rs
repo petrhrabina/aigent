@@ -3,9 +3,10 @@
 use std::path::{Path, PathBuf};
 
 use document::{Document, DocumentState, NotSaved, SaveDue, Wish};
-use domain::{BackendError, Result, Thread, Worktree, WorktreeLoss};
+use domain::{BackendError, Result, Thread, Worktree};
 use futures::future::join_all;
 use gpui_kit::{AppContext, Context, Entity, Task};
+use worktree::Loss;
 
 use crate::data::{
     Answer, EditorTab, Leaving, Loadable, OpenFile, Question, RemovedWorktree,
@@ -386,17 +387,8 @@ impl AppState {
 
     /// Asks git what would be lost with the worktree, and then the user.
     fn look_at_worktree(&mut self, worktree: Worktree, cx: &mut Context<Self>) {
-        let backend = self.backend();
         let id = worktree.id.clone();
-        let looking = cx.background_spawn(async move {
-            observe(
-                backend.as_ref(),
-                "worktree_loss",
-                id.as_str(),
-                false,
-                |it| it.worktree_loss(&id),
-            )
-        });
+        let looking = self.worktrees.update(cx, |it, cx| it.loss(id, cx));
         self.leaving = Some(cx.spawn(async move |this, cx| {
             let loss = looking.await;
             update(&this, cx, |this, cx| {
@@ -423,7 +415,7 @@ impl AppState {
     fn ask_or_go(
         &mut self,
         leaving: Leaving,
-        worktree: Option<(Worktree, WorktreeLoss)>,
+        worktree: Option<(Worktree, Loss)>,
         cx: &mut Context<Self>,
     ) {
         let asked = self.at_risk(&leaving, cx);

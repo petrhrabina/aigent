@@ -36,6 +36,7 @@ terminal_view = { workspace = true }
 thread_view   = { workspace = true }
 ui            = { workspace = true }
 workflow_view = { workspace = true }
+worktree      = { workspace = true }
 
 [dev-dependencies]
 git2       = { workspace = true }
@@ -52,6 +53,7 @@ grammars     = { workspace = true, features = ["test-support"] }
 mock_backend = { workspace = true }
 paths        = { workspace = true, features = ["test-support"] }
 process      = { workspace = true }
+project      = { workspace = true }
 store        = { workspace = true }
 taskfile     = { workspace = true }
 terminal     = { workspace = true }

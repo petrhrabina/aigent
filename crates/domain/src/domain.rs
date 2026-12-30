@@ -17,9 +17,7 @@ mod transcript;
 mod workflow;
 mod workspace;
 
-pub use backend::{
-    Backend, Feature, Listing, NewProject, NewRun, NewThread, NewWorktree,
-};
+pub use backend::{Backend, Feature, Listing, NewRun, NewThread};
 pub use chat::{
     Chat, ChatOption, ChatOptions, Choice, ClaudeState, ContextUse, Decision, Grant,
     Mode, Model, Permission, Question, Queue, Queued, Request, RequestKind,
@@ -49,12 +47,11 @@ pub use workflow::{
     Agent, BrickInfo, BusyRun, Call, Joint, Run, SchemaInfo, State, Step, StepRun,
     Tokens, Tool, ToolCall, Trial, Workflow, WorkflowProblem,
 };
-pub use workspace::{
-    ContextPage, LostFile, Page, PageScope, Profile, Project, Worktree,
-    WorktreeLoss, checked_name,
-};
+pub use workspace::{ContextPage, Page, PageScope, Profile, checked_name};
 
+pub use ::project::{Project, ProjectId};
 pub use ::workspace::{Workspace, WorkspaceId};
+pub use ::worktree::{Worktree, WorktreeId};
 
 /// An id is a text in a type of its own, so that the id of a project cannot be mistaken for that of
 /// a thread. TS: `type ProjectId = string & { __brand: "ProjectId" }`.
@@ -81,6 +78,4 @@ macro_rules! ids {
     )*};
 }
 
-ids!(
-    ProfileId, ProjectId, WorktreeId, ThreadId, ItemId, WorkflowId, RunId
-);
+ids!(ProfileId, ThreadId, ItemId, WorkflowId, RunId);

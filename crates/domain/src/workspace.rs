@@ -1,9 +1,6 @@
 //! A workspace, projects, worktrees, documentation and files.
 
-use std::path::PathBuf;
-use std::time::SystemTime;
-
-use crate::{BackendError, ProfileId, ProjectId, Result, WorkspaceId, WorktreeId};
+use crate::{BackendError, ProfileId, ProjectId, Result, WorkspaceId};
 
 /// A name from the user without the spaces around it, an empty one is refused. `what` is whose name
 /// it is, such as `A project`.
@@ -24,52 +21,6 @@ pub fn checked_name<'a>(name: &'a str, what: &str) -> Result<&'a str> {
 pub struct Profile {
     pub id: ProfileId,
     pub name: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Project {
-    pub id: ProjectId,
-    pub workspace: WorkspaceId,
-    pub name: String,
-    pub description: String,
-    pub archived: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Worktree {
-    pub id: WorktreeId,
-    /// `None` for one that nobody has put in a project, as it was made in a terminal or by Claude.
-    pub project: Option<ProjectId>,
-    pub name: String,
-    /// The id of the commit when it is on no branch.
-    pub branch: String,
-    pub cwd: PathBuf,
-    /// The folder is no longer on the disk, only its threads are left.
-    pub missing: bool,
-    /// git was told to keep it, and why, which can be empty. It cannot be removed until it is unlocked.
-    pub locked: Option<String>,
-}
-
-/// What goes away with a worktree. The user sees it before they agree to its removal.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct WorktreeLoss {
-    /// `None` when it is on no branch.
-    pub branch: Option<String>,
-    /// The files that differ from the last commit, and those that git does not know.
-    pub files: Vec<LostFile>,
-    /// What git ignores, from the folder. The path of a folder ends in `/`.
-    pub ignored: Vec<String>,
-    /// The commits that nothing but its branch leads to, the last one first. They are lost only with the
-    /// branch, and without a branch with the worktree.
-    pub commits: Vec<String>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct LostFile {
-    /// The path from the folder.
-    pub path: String,
-    /// `None` for one that was deleted.
-    pub modified: Option<SystemTime>,
 }
 
 /// Whose documentation it is.

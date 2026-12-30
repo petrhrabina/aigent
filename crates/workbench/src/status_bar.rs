@@ -93,7 +93,7 @@ impl Workbench {
         let data = self.state.read(cx);
         let theme = cx.theme();
         let tabs = data.thread_tabs().into_iter().map(|thread| {
-            let project = data.project_of(thread).map(|it| it.name.clone());
+            let project = data.project_of(thread, cx).map(|it| it.name.clone());
             let is_shown = data.shown_thread() == Some(&thread.id);
             thread_tab(thread, project, is_shown, &self.state, cx)
         });
@@ -354,7 +354,7 @@ fn root(state: &Entity<AppState>, cx: &App) -> AnyElement {
     let data = state.read(cx);
     let git = data.git_status(cx);
     let branch = git.map_or("…", git::Status::branch_name).to_string();
-    if !data.offers(Feature::Projects) {
+    if data.workspace.is_none() {
         return h_flex()
             .id("branch")
             .test_support()
@@ -366,7 +366,7 @@ fn root(state: &Entity<AppState>, cx: &App) -> AnyElement {
     }
     let selected = data.root.clone();
     let worktrees: Vec<_> = data
-        .worktrees
+        .worktrees(cx)
         .items()
         .iter()
         .filter(|it| !it.missing)

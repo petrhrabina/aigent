@@ -85,17 +85,12 @@ impl AppState {
         }
         self.data.last_workspace = Some(workspace.id.to_string());
         self.data.workspace = Some(workspace);
+        self.show_projects(cx);
         self.show_changes(cx);
         self.forget_search(cx);
         self.show_tasks(cx);
         self.show_files(cx);
-        for slot in [
-            Slot::Projects,
-            Slot::Worktrees,
-            Slot::Threads,
-            Slot::Workflows,
-            Slot::Runs,
-        ] {
+        for slot in [Slot::Threads, Slot::Workflows, Slot::Runs] {
             self.reload(slot, cx);
         }
         self.look_at_servers();
@@ -104,8 +99,6 @@ impl AppState {
     /// Nothing of the previous workspace may stay in sight, but for its tabs.
     fn leave_workspace(&mut self) {
         self.data.workspace = None;
-        self.data.projects = Loadable::Loading;
-        self.data.worktrees = Loadable::Loading;
         self.data.threads = Loadable::Loading;
         self.data.workflows = Loadable::Loading;
         self.data.runs = Loadable::Loading;
@@ -158,6 +151,7 @@ impl AppState {
             None => {
                 self.leave_workspace();
                 self.forget_tabs();
+                self.show_projects(cx);
                 self.show_changes(cx);
                 self.forget_search(cx);
                 self.show_tasks(cx);

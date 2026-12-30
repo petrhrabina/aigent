@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use explorer::LocalFiles;
 use process::Environment;
+use project::Store as _;
 use workspace::Store as _;
 
 #[path = "../../backend/tests/support/conversations.rs"]
@@ -29,8 +30,8 @@ use backend::{LocalBackend, PageFolders};
 use conversations::{Conversations, Said, uuid};
 use diagnostics::Capture;
 use domain::{
-    Backend, BackendError, ChatOption, Item, Mode, NewProject, NewThread, Page,
-    PageScope, ProfileId, Relation, ThreadId, ThreadStatus, WorkflowId,
+    Backend, BackendError, ChatOption, Item, Mode, NewThread, Page, PageScope,
+    ProfileId, Relation, ThreadId, ThreadStatus, WorkflowId,
 };
 use git::LocalRepositories;
 use gpui_kit::test::TestWindowExt as _;
@@ -62,7 +63,7 @@ const PAGES: &[(&str, usize, Prepare)] = &[
     ("overview-worktrees", 4, |_, _| {}),
     ("worktree-question", 0, |state, cx| {
         open_project(state, 0, cx);
-        let worktree = state.worktrees.items()[0].id.clone();
+        let worktree = state.worktrees(cx).items()[0].id.clone();
         state.remove_worktree(&worktree, cx);
     }),
     ("project-long", 1, |state, cx| open_project(state, 0, cx)),
@@ -358,7 +359,7 @@ fn stage_first(state: &mut AppState, cx: &mut Context<AppState>) {
 }
 
 fn open_project(state: &mut AppState, index: usize, cx: &mut Context<AppState>) {
-    let project = state.projects.items()[index].id.clone();
+    let project = state.projects(cx).items()[index].id.clone();
     state.open_project(project, cx);
 }
 
@@ -548,7 +549,7 @@ const REAL: &[(&str, Folder, Prepare)] = &[
     ("real-page-project", Folder::Pages, |state, cx| {
         open_project(state, 0, cx);
         state.open_panel(Panel::ProjectPages, cx);
-        let project = state.projects.items()[0].id.clone();
+        let project = state.projects(cx).items()[0].id.clone();
         let page = Page {
             id: "summary.mdx".into(),
             title: "Summary".into(),
@@ -763,33 +764,28 @@ fn with_pages(backend: LocalBackend, store: &Store, folder: &Path) -> LocalBacke
             .expect("the temporary folder can be written");
     }
     let backend = backend.with_pages(folders).expect("a thread can start");
-    let workspace = backend
-        .workspaces()
-        .list()
-        .expect("it was added")
-        .remove(0)
-        .id;
+    let workspace = backend.workspaces().list().expect("it was added").remove(0);
     let project = |name: &str, description: &str| {
-        let new = NewProject {
-            workspace: workspace.clone(),
-            name: name.into(),
-            description: description.into(),
-        };
-        backend.create_project(&new).expect("the name is new").id
+        backend
+            .projects()
+            .add(&workspace.cwd, name, description)
+            .expect("the name is new")
+            .id
     };
     let export = project("Export", "Invoices as PDF and CSV");
     let old = project("Old totals", "They were rounded twice");
     backend
-        .set_project_archived(&old, true)
+        .projects()
+        .set_archived(&old, true)
         .expect("the project was made");
     // It waits until the schemas are read.
-    let scope = PageScope::Workspace(workspace.clone());
+    let scope = PageScope::Workspace(workspace.id.clone());
     backend.pages(&scope, "").expect("the pages can be read");
     let decision =
         |project: Option<&domain::ProjectId>, day: &str, title: &str| Record {
             kind: "decision".into(),
             owner: Owner {
-                workspace: workspace.clone(),
+                workspace: workspace.id.clone(),
                 project: project.cloned(),
             },
             key: None,
@@ -1158,6 +1154,8 @@ fn main() {
         let files = LocalFiles::new(backend.roots().clone());
         let parts = Parts {
             workspaces: Arc::new(backend.workspaces().clone()),
+            projects: Arc::new(backend.projects().clone()),
+            worktrees: Arc::new(backend.worktrees().clone()),
             backend,
             shells,
             repositories: Some(Arc::new(git)),

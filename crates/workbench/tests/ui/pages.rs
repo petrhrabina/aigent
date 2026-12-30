@@ -4,8 +4,9 @@
 use app_state::Notice;
 use backend::{LocalBackend, PageFolders};
 use diagnostics::capture_all_threads;
-use domain::{Cell, NewProject, PageBlock, Rows, WorkspaceId};
+use domain::{Cell, PageBlock, Rows, WorkspaceId};
 use gpui_kit::ElementId;
+use project::Store as _;
 use serde_json::json;
 use store::{Owner, Record, Store};
 use workspace::Store as _;
@@ -248,7 +249,8 @@ async fn a_page_appears_and_follows_its_data_in_its_place<B: World>(
     let renamed = PRICES.replace("title: Prices", "title: Goods");
     (start.write)(&test.backend, scope, "prices.mdx", Some(&renamed));
     test.settle(cx, |window, state| {
-        state.title() == "Goods" && titles_in(window) == ["Links", "Goods"]
+        state.page.ready().is_some_and(|it| it.title == "Goods")
+            && titles_in(window) == ["Links", "Goods"]
     })
     .await;
     test.draw(cx);
@@ -351,9 +353,9 @@ fn links_lead_to_pages_files_and_the_web(cx: &mut TestAppContext) {
     };
     open_links(cx);
     follow("prices.mdx", cx);
-    assert_eq!(test.read(cx, |state| state.title()), "Prices");
+    assert_eq!(test.read_with(cx, AppState::title), "Prices");
     test.act(cx, app_state::AppState::go_back);
-    assert_eq!(test.read(cx, |state| state.title()), "Links");
+    assert_eq!(test.read_with(cx, AppState::title), "Links");
     follow("CLAUDE.md", cx);
     let path = test.read(cx, |state| state.active_tab().map(|it| it.path.clone()));
     assert_eq!(path.as_deref(), Some("CLAUDE.md"));
@@ -372,7 +374,7 @@ fn links_lead_to_pages_files_and_the_web(cx: &mut TestAppContext) {
     // A page of a workspace does not lead to one of a project.
     for nowhere in ["#part", "projects/a.mdx", "../a.mdx"] {
         follow(nowhere, cx);
-        assert_eq!(test.read(cx, |state| state.title()), "Links");
+        assert_eq!(test.read_with(cx, AppState::title), "Links");
     }
     assert_eq!(told.get(), 3);
     test.capture.expect_errors(&[]);
@@ -396,13 +398,9 @@ async fn a_project_has_pages_of_its_own_and_its_page_lists_them(
     let store = open_store();
     let backend = LocalBackend::new(store.clone());
     let backend = backend.with_pages(folders).unwrap();
-    let workspace = backend.workspaces().add(&cwd).unwrap().id;
-    let new = NewProject {
-        workspace: workspace.clone(),
-        name: "Shop".into(),
-        description: String::new(),
-    };
-    let project = backend.create_project(&new).unwrap().id;
+    let workspace = backend.workspaces().add(&cwd).unwrap();
+    let shop = backend.projects().add(&workspace.cwd, "Shop", "");
+    let project = shop.unwrap().id;
     let test = open_again(capture_all_threads("pages-project"), backend, cx);
     // The broken schema is told by itself, whatever is open.
     let diagnostics = test.capture.diagnostics.clone();
@@ -420,22 +418,19 @@ async fn a_project_has_pages_of_its_own_and_its_page_lists_them(
     };
     assert_eq!(test.read(cx, context), ["Links"]);
     let owner = Owner {
-        workspace,
+        workspace: workspace.id,
         project: Some(project),
     };
     write_price(&store, owner, "Cake");
     test.settle(cx, |_, state| context(state).len() == 2).await;
     test.draw(cx);
     test.click("From the project-prices.mdx", cx);
-    assert_eq!(
-        test.read(cx, |state| state.title()),
-        "Prices of the project"
-    );
+    assert_eq!(test.read_with(cx, AppState::title), "Prices of the project");
     assert_eq!(test.table(cx), 1);
     test.act(cx, |state, cx| state.open_panel(Panel::ProjectPages, cx));
     assert_eq!(test.page_titles(cx), ["Prices of the project"]);
     test.act(cx, |state, cx| state.open_link("../links.mdx", cx));
-    assert_eq!(test.read(cx, |state| state.title()), "Links");
+    assert_eq!(test.read_with(cx, AppState::title), "Links");
     test.expect_rest(cx);
     assert_eq!(told(), 1);
     test.capture.expect_errors(&[]);

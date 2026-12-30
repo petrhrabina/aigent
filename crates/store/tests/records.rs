@@ -16,6 +16,7 @@ use std::{
 use db::Changed;
 use domain::{ErrorKind, ProjectId, RunId, ThreadId, WorkspaceId};
 use paths::Directory;
+use project::Store as _;
 use proptest::prelude::*;
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
@@ -396,8 +397,8 @@ fn who_listens_hears_of_each_change_that_a_page_can_see() {
     assert_eq!(news(), [all]);
 
     let main = std::path::Path::new("/code/shop");
-    let project = world.store.add_project(main, "Invoices", "").unwrap();
-    world.store.set_project_archived(&project.id, true).unwrap();
+    let project = world.projects().add(main, "Invoices", "").unwrap();
+    world.projects().set_archived(&project.id, true).unwrap();
     assert_eq!(news(), vec![change(&["projects"], None); 2]);
 }
 

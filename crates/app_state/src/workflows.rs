@@ -6,7 +6,7 @@ use domain::{
     BackendError, BusyRun, Listing, NewRun, ProjectId, Result, Run, RunId, State,
     WorkflowId, WorkspaceId, WorktreeId,
 };
-use gpui_kit::{AppContext, Context, Task};
+use gpui_kit::{App, AppContext, Context, Task};
 use serde_json::{Value, json};
 
 use crate::data::{EditorTab, Leaving, Loadable, TabKind, View};
@@ -55,7 +55,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let is_known = |id: &&ProjectId| {
-            self.data.find_project(id).is_some_and(|it| !it.archived)
+            self.find_project(id, cx).is_some_and(|it| !it.archived)
         };
         let of_workflow = self.data.find_workflow(&workflow);
         let of_workflow = of_workflow.and_then(|it| it.project.as_ref());
@@ -64,7 +64,7 @@ impl AppState {
             .or(self.data.run_project.as_ref().filter(is_known))
             .cloned()
             .or_else(|| {
-                let mut projects = self.data.projects.items().iter();
+                let mut projects = self.projects(cx).items().iter();
                 projects.find(|it| !it.archived).map(|it| it.id.clone())
             });
         if self.data.run_project != project {
@@ -74,7 +74,7 @@ impl AppState {
         self.set_view(View::Workflow(workflow));
         self.set_run(self.last_run(), cx);
         if self.data.run_worktree.is_none() {
-            self.data.run_worktree = self.default_worktree();
+            self.data.run_worktree = self.default_worktree(cx);
         }
     }
 
@@ -90,8 +90,8 @@ impl AppState {
         run.map(|run| run.id.clone())
     }
 
-    fn default_worktree(&self) -> Option<WorktreeId> {
-        let worktrees = self.data.worktrees_of(self.data.run_project.as_ref()?);
+    fn default_worktree(&self, cx: &App) -> Option<WorktreeId> {
+        let worktrees = self.worktrees_of(self.data.run_project.as_ref()?, cx);
         let worktree = worktrees.into_iter().find(|it| !it.missing);
         worktree.map(|it| it.id.clone())
     }
@@ -103,7 +103,7 @@ impl AppState {
     ) {
         self.note("select project of the run", &project);
         self.data.run_project = Some(project);
-        self.data.run_worktree = self.default_worktree();
+        self.data.run_worktree = self.default_worktree(cx);
         self.set_run(self.last_run(), cx);
         self.changed(cx);
     }

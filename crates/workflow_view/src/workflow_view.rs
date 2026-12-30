@@ -392,7 +392,7 @@ impl Render for WorkflowView {
             });
         };
         let has_no_project =
-            state.run_project.is_none() && state.projects.ready().is_some();
+            state.run_project.is_none() && state.projects(cx).ready().is_some();
         let (view, count) = (cx.entity(), workflow.steps.len());
         let steps = graph(
             Graph {

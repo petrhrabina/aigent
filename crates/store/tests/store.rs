@@ -8,9 +8,9 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use domain::{ErrorKind, ProjectId, ThreadId, WorkspaceId};
+use domain::{ProjectId, ThreadId, WorkspaceId};
 use serde_json::json;
-use store::{Store, ThreadMeta, WorktreeRow};
+use store::{Store, ThreadMeta};
 use tempfile::TempDir;
 use workspace::{LocalStore, Store as _};
 
@@ -96,84 +96,6 @@ fn what_is_known_of_a_thread_outlives_a_restart_and_its_workspace() {
     for _ in 0..2 {
         store.remove_thread_meta(&ThreadId::new("b")).unwrap();
         assert_eq!(known(), []);
-    }
-}
-
-#[test]
-fn projects_have_one_name_each_and_outlive_their_workspace() {
-    let (_folder, path) = place();
-    let store = Store::open(&path).unwrap();
-    let ids = add(&store, &["app"]);
-    let main = Path::new("/code/app");
-    let first = store.add_project(main, "Invoices", "All of them").unwrap();
-    let second = store.add_project(main, "Returns", "").unwrap();
-    assert_ne!(first.id, second.id);
-    let again = store.add_project(main, "INVOICES", "").unwrap_err();
-    assert_eq!(again.kind, ErrorKind::Refused);
-    let taken = store.rename_project(&second.id, "invoices").unwrap_err();
-    assert_eq!(taken.kind, ErrorKind::Refused);
-    // Only the size of its letters is another.
-    store.rename_project(&first.id, "invoices").unwrap();
-    // Another workspace can have the same one.
-    store
-        .add_project(Path::new("/code/b"), "Invoices", "")
-        .unwrap();
-    store
-        .describe_project(&second.id, "What came back")
-        .unwrap();
-    store.set_project_archived(&second.id, true).unwrap();
-
-    workspaces(&store).remove(&ids[0]).unwrap();
-    drop(store);
-    let store = Store::open(&path).unwrap();
-    let rows = store.projects(main).unwrap();
-    let shown: Vec<_> = rows
-        .iter()
-        .map(|it| (it.name.as_str(), it.description.as_str(), it.archived))
-        .collect();
-    let expected = [
-        ("invoices", "All of them", false),
-        ("Returns", "What came back", true),
-    ];
-    assert_eq!(shown, expected);
-    assert_eq!(store.project(&first.id).unwrap(), rows[0]);
-
-    let nobody = ProjectId::new("nobody");
-    for result in [
-        store.rename_project(&nobody, "a"),
-        store.describe_project(&nobody, "a"),
-        store.set_project_archived(&nobody, true),
-        store.project(&nobody).map(drop),
-    ] {
-        assert_eq!(result.unwrap_err().kind, ErrorKind::NotFound);
-    }
-}
-
-#[test]
-fn the_folder_of_a_worktree_keeps_its_project() {
-    let (_folder, path) = place();
-    let store = Store::open(&path).unwrap();
-    let main = Path::new("/code/app");
-    let project = store.add_project(main, "Invoices", "").unwrap().id;
-    let mut row = WorktreeRow {
-        cwd: "/code/app-invoices".into(),
-        main: main.into(),
-        project: None,
-    };
-    store.set_worktree_folder(&row).unwrap();
-    assert_eq!(store.worktree_folders(main).unwrap(), [row.clone()]);
-    row.project = Some(project);
-    store.set_worktree_folder(&row).unwrap();
-    assert_eq!(store.worktree_folders(main).unwrap(), [row.clone()]);
-    assert_eq!(store.worktree_folders(Path::new("/code")).unwrap(), []);
-    // Another workspace over the same repository does not take it away.
-    store
-        .keep_worktree_folder(&row.cwd, Path::new("/code"))
-        .unwrap();
-    assert_eq!(store.worktree_folders(main).unwrap(), [row.clone()]);
-    for _ in 0..2 {
-        store.forget_worktree_folder(&row.cwd).unwrap();
-        assert_eq!(store.worktree_folders(main).unwrap(), []);
     }
 }
 

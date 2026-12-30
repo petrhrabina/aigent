@@ -31,9 +31,10 @@ use parking_lot::Mutex;
 use process::Environment;
 use proxy::worktrees;
 use serde_json::json;
-use store::{Store, ThreadMeta, WorktreeRow};
+use store::{Store, ThreadMeta};
 use uuid::Uuid;
 use workspace::{LocalStore, Store as _};
+use worktree::{Folder, Tenant};
 
 use crate::claude::{Account, ClaudeSettings, Fault, within};
 use crate::page_tools::{self, Reader};
@@ -61,6 +62,7 @@ pub(crate) struct Threads {
 struct Shared {
     account: Account,
     store: Store,
+    worktrees: worktree::LocalStore,
     events: EventSender,
     /// Set when there are pages.
     pages: Arc<OnceLock<Arc<Pages>>>,
@@ -75,6 +77,34 @@ struct Shared {
     this: Weak<Shared>,
 }
 
+/// The threads stay when their folder goes away, every Claude in it ends, whatever it does.
+impl Tenant for Shared {
+    fn objection(&self, _: &Path) -> Option<String> {
+        None
+    }
+
+    fn leave(&self, folder: &Path) -> bool {
+        let mut talks: Vec<_> = self.talks.lock().values().cloned().collect();
+        talks.retain(|it| it.state.lock().thread.cwd.starts_with(folder));
+        for talk in &talks {
+            // One that is just starting is waited for, it could not be closed.
+            let _opening = talk.opening.lock();
+            let is_there = {
+                let state = talk.state.lock();
+                state.session.is_some() || state.has_work()
+            };
+            if !is_there {
+                continue;
+            }
+            let (returned, session) =
+                self.change(talk, |state| (state.close(None), state.put_away()));
+            drop(session);
+            self.give_back(talk, returned);
+        }
+        !talks.is_empty()
+    }
+}
+
 impl Threads {
     /// Starts nothing of Claude yet.
     pub fn new(
@@ -82,6 +112,7 @@ impl Threads {
         environment: Environment,
         chosen: Option<Arc<dyn settings::Files>>,
         store: Store,
+        worktrees: worktree::LocalStore,
         events: EventSender,
         pages: Arc<OnceLock<Arc<Pages>>>,
     ) -> Result<Self> {
@@ -90,6 +121,7 @@ impl Threads {
             account: Account::new(settings, environment, chosen),
             choices: Mutex::new(Choices::load(&store)),
             store,
+            worktrees,
             events,
             pages,
             talks: Mutex::default(),
@@ -98,6 +130,8 @@ impl Threads {
             this: this.clone(),
         });
         let tidied = Arc::downgrade(&shared);
+        let tenant: Weak<Shared> = tidied.clone();
+        shared.worktrees.let_to(tenant);
         // Without the threads there is nothing to come back to, and the next wait is the end.
         let tidy = move || tidied.upgrade()?.tidy();
         keeper::start("idle threads of Claude", woken, tidy).map_err(|error| {
@@ -126,7 +160,7 @@ impl Threads {
         workspace: &WorkspaceId,
         cwd: &Path,
     ) -> Result<Listing<Thread>> {
-        let known = self.shared.store.worktree_folders(cwd)?;
+        let known = self.shared.worktrees.folders(cwd)?;
         // Claude Code itself looks only to the worktrees that git has now.
         let now = worktrees::list(cwd).unwrap_or_else(|error| {
             tracing::debug!("the worktrees are not known: {}", error.message);
@@ -482,30 +516,6 @@ impl Threads {
         })
     }
 
-    /// Ends every Claude in a folder that is going away, whatever it does. Returns whether any thread is
-    /// there, they all stay.
-    pub(crate) fn leave_folder(&self, folder: &Path) -> bool {
-        let mut talks: Vec<_> = self.shared.talks.lock().values().cloned().collect();
-        talks.retain(|it| it.state.lock().thread.cwd.starts_with(folder));
-        for talk in &talks {
-            // One that is just starting is waited for, it could not be closed.
-            let _opening = talk.opening.lock();
-            let is_there = {
-                let state = talk.state.lock();
-                state.session.is_some() || state.has_work()
-            };
-            if !is_there {
-                continue;
-            }
-            let (returned, session) = self
-                .shared
-                .change(talk, |state| (state.close(None), state.put_away()));
-            drop(session);
-            self.shared.give_back(talk, returned);
-        }
-        !talks.is_empty()
-    }
-
     /// Ends every Claude of a workspace that was removed. The conversations stay on the disk, and what
     /// was being written stays in the store for when the folder comes back.
     pub fn forget(&self, workspace: &WorkspaceId) {
@@ -666,7 +676,7 @@ impl Shared {
         cwd: &Path,
         stored: &[Conversation],
         metas: Vec<ThreadMeta>,
-        folders: &[WorktreeRow],
+        folders: &[Folder],
     ) {
         let mut metas: HashMap<_, _> = metas
             .into_iter()
@@ -743,12 +753,7 @@ impl Shared {
     }
 
     /// Remembers the worktrees that have a thread. After one is gone, nothing else leads to its threads.
-    fn keep_folders(
-        &self,
-        workspace: &WorkspaceId,
-        main: &Path,
-        known: &[WorktreeRow],
-    ) {
+    fn keep_folders(&self, workspace: &WorkspaceId, main: &Path, known: &[Folder]) {
         let talks = self.talks_of(workspace);
         let mut folders: HashSet<_> = talks
             .iter()
@@ -759,7 +764,7 @@ impl Shared {
             folders.remove(&row.cwd);
         }
         for cwd in folders {
-            if let Err(error) = self.store.keep_worktree_folder(&cwd, main) {
+            if let Err(error) = self.worktrees.keep(&cwd, main) {
                 tracing::warn!(
                     error = &error as &dyn std::error::Error,
                     "the threads of a worktree will not be found without it"
@@ -944,7 +949,7 @@ impl Shared {
         let main = rows.find(|row| row.id == workspace).ok_or_else(|| {
             BackendError::not_found(format!("The workspace {workspace}"))
         })?;
-        let folders = self.store.worktree_folders(&main.cwd)?;
+        let folders = self.worktrees.folders(&main.cwd)?;
         let of_folder = folders.into_iter().find(|row| row.cwd == cwd);
         let of_folder = of_folder.and_then(|row| row.project);
         let project = match placed {

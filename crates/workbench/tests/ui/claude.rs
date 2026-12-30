@@ -67,8 +67,7 @@ impl World {
         settings: ClaudeSettings,
         cx: &mut TestAppContext,
     ) -> Test<LocalBackend> {
-        let backend = LocalBackend::new(open_store())
-            .with_environment(environment)
+        let backend = LocalBackend::in_environment(open_store(), environment)
             .with_claude(settings)
             .unwrap();
         if backend.workspaces().list().unwrap().is_empty() {

@@ -381,7 +381,7 @@ impl SidebarPanel {
     /// The contents for a workspace: tools, pages, workflows and projects.
     fn workspace_sections(&self, cx: &Context<Self>) -> Vec<Section> {
         let mut sections = vec![Section::menu(self.main_menu(cx))];
-        if self.state.read(cx).offers(Feature::Projects) {
+        if self.state.read(cx).workspace.is_some() {
             let projects = self.state.clone();
             let panel = cx.entity();
             sections.push(Section::group_with_actions(
@@ -503,7 +503,7 @@ impl SidebarPanel {
     fn projects_menu(&self, cx: &Context<Self>) -> SidebarMenu {
         let state = self.state.read(cx);
         let is_archived = self.archived.contains(&List::Projects);
-        let projects = state.projects.filtered(|it| it.archived == is_archived);
+        let projects = state.projects(cx).filtered(|it| it.archived == is_archived);
         let empty = if is_archived {
             "No archived projects"
         } else {
@@ -513,7 +513,7 @@ impl SidebarPanel {
         SidebarMenu::new()
             .children(placeholder(
                 &projects,
-                Slot::Projects,
+                ("retry-projects", AppState::retry_projects),
                 empty,
                 &self.state,
                 cx,
@@ -535,7 +535,9 @@ impl SidebarPanel {
             .child(action(new, &self.state, AppState::new_workflow))
             .children(placeholder(
                 &state.workflows,
-                Slot::Workflows,
+                ("retry-workflows", |state, cx| {
+                    state.retry(Slot::Workflows, cx);
+                }),
                 "No workflows in this workspace",
                 &self.state,
                 cx,
@@ -557,7 +559,7 @@ impl SidebarPanel {
     fn project_sections(&self, cx: &Context<Self>) -> Vec<Section> {
         let state = self.state.read(cx);
         let title = state
-            .current_project()
+            .current_project(cx)
             .map_or_else(|| "Project".to_string(), |project| project.name.clone());
         let back = SidebarMenuItem::new(title)
             .id("back")
@@ -598,15 +600,15 @@ impl SidebarPanel {
         cx: &Context<Self>,
     ) -> SidebarMenu {
         let state = self.state.read(cx);
-        let worktrees = state.worktrees_of(project);
+        let worktrees = state.worktrees_of(project, cx);
         let menu = SidebarMenu::new().children(placeholder(
-            &state.worktrees,
-            Slot::Worktrees,
+            state.worktrees(cx),
+            ("retry-worktrees", AppState::retry_worktrees),
             "No worktrees",
             &self.state,
             cx,
         ));
-        if state.worktrees.items().is_empty() {
+        if state.worktrees(cx).items().is_empty() {
             return menu;
         }
         if worktrees.is_empty() {
@@ -630,7 +632,9 @@ impl SidebarPanel {
         SidebarMenu::new()
             .children(placeholder(
                 &state.runs,
-                Slot::Runs,
+                ("retry-runs", |state, cx| {
+                    state.retry(Slot::Runs, cx);
+                }),
                 "No runs",
                 &self.state,
                 cx,

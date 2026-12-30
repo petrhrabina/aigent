@@ -8,7 +8,6 @@
 
 mod database;
 mod fault;
-mod projects;
 mod queries;
 mod records;
 mod schema;
@@ -18,7 +17,6 @@ mod views;
 mod workflows;
 
 pub use database::Store;
-pub use projects::{ProjectRow, WorktreeRow};
 pub use queries::{Queries, QueryError};
 pub use records::{Owner, Record, Which};
 pub use schema::Kind;

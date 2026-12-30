@@ -21,17 +21,16 @@ mod workflows;
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use domain::{
     Backend, BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption, Decision,
     DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature, FileEdit,
-    Joint, Listing, NewProject, NewRun, NewThread, NewWorktree, OpenedDocument,
-    Page, PageContent, PageScope, Profile, ProfileId, Project, ProjectId, Result,
-    Run, RunId, SchemaInfo, Thread, ThreadDetail, ThreadId, Trial, Workflow,
-    WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree, WorktreeId,
-    WorktreeLoss, checked_name,
+    Joint, Listing, NewRun, NewThread, OpenedDocument, Page, PageContent, PageScope,
+    Profile, ProfileId, ProjectId, Result, Run, RunId, SchemaInfo, Thread,
+    ThreadDetail, ThreadId, Trial, Workflow, WorkflowId, WorkflowProblem, Workspace,
+    WorkspaceId, WorktreeId,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use git::Patch;
@@ -62,6 +61,8 @@ const TO_END: Duration = Duration::from_secs(4);
 pub struct LocalBackend {
     store: Store,
     workspaces: LocalStore,
+    projects: project::LocalStore,
+    worktrees: worktree::LocalStore,
     /// The proxy of each folder that is used, a main folder or a worktree.
     roots: Roots,
     /// Held while the main thread of a worktree is looked for and made.
@@ -72,7 +73,7 @@ pub struct LocalBackend {
     /// Without it only the languages that are compiled in the kit have colours.
     grammars: Option<Grammars>,
     /// `None` offers no workflows.
-    workflows: Option<Workflows>,
+    workflows: Option<Arc<Workflows>>,
     /// `None` offers no pages. The threads look here too, once Claude starts.
     pages: Arc<OnceLock<Arc<Pages>>>,
     /// `None` starts the Claude that is found.
@@ -86,10 +87,39 @@ impl LocalBackend {
     /// they are those of the person, so only [`Self::with_claude`] adds them.
     #[must_use]
     pub fn new(store: Store) -> Self {
+        Self::in_environment(store, Environment::inherited())
+    }
+
+    /// With the environment for the programs of the user, such as the hooks of git and Claude Code.
+    #[must_use]
+    pub fn in_environment(store: Store, environment: Environment) -> Self {
+        Self::build(store, root::IDLE, environment)
+    }
+
+    /// Ends the proxy of a folder this long after nobody has needed it.
+    #[must_use]
+    pub fn with_idle_folders(store: Store, idle: Duration) -> Self {
+        Self::build(store, idle, Environment::inherited())
+    }
+
+    fn build(store: Store, idle: Duration, environment: Environment) -> Self {
+        let database = store.database().clone();
+        let workspaces = LocalStore::new(database.clone());
+        let projects = project::LocalStore::new(database.clone());
+        let roots = Roots::new(idle, environment.clone());
+        let worktrees = worktree::LocalStore::new(
+            database,
+            projects.clone(),
+            workspaces.clone(),
+            roots.clone(),
+            environment.clone(),
+        );
         let backend = Self {
-            workspaces: LocalStore::new(store.database().clone()),
             store,
-            roots: Roots::new(root::IDLE, Environment::inherited()),
+            workspaces,
+            projects,
+            worktrees,
+            roots,
             making_thread: Mutex::default(),
             events: EventSender::default(),
             threads: None,
@@ -97,7 +127,7 @@ impl LocalBackend {
             workflows: None,
             pages: Arc::default(),
             settings: None,
-            environment: Environment::inherited(),
+            environment,
         };
         backend.listen();
         backend
@@ -111,17 +141,6 @@ impl LocalBackend {
         });
     }
 
-    /// Ends the proxy of a folder this long after nobody has needed it.
-    #[must_use]
-    pub fn with_idle_folders(self, idle: Duration) -> Self {
-        let backend = Self {
-            roots: Roots::new(idle, self.environment.clone()),
-            ..self
-        };
-        backend.listen();
-        backend
-    }
-
     /// Looks into the settings of the user for the program of Claude. It comes before [`Self::with_claude`].
     #[must_use]
     pub fn with_settings(self, settings: Arc<dyn settings::Files>) -> Self {
@@ -129,19 +148,6 @@ impl LocalBackend {
             settings: Some(settings),
             ..self
         }
-    }
-
-    /// With the environment for the programs of the user. It comes before all that uses it: the parts over
-    /// [`Self::roots`], [`Self::with_claude`] and [`Self::with_workflows`].
-    #[must_use]
-    pub fn with_environment(self, environment: Environment) -> Self {
-        let backend = Self {
-            roots: Roots::new(root::IDLE, environment.clone()),
-            environment,
-            ..self
-        };
-        backend.listen();
-        backend
     }
 
     /// With the grammars that are not compiled in the kit, which come from the network.
@@ -157,6 +163,18 @@ impl LocalBackend {
     #[must_use]
     pub fn workspaces(&self) -> &LocalStore {
         &self.workspaces
+    }
+
+    /// The projects that it knows of.
+    #[must_use]
+    pub fn projects(&self) -> &project::LocalStore {
+        &self.projects
+    }
+
+    /// The worktrees that it knows of.
+    #[must_use]
+    pub fn worktrees(&self) -> &worktree::LocalStore {
+        &self.worktrees
     }
 
     /// The proxies of the folders, for who works over them too.
@@ -192,6 +210,7 @@ impl LocalBackend {
             environment,
             chosen,
             store,
+            self.worktrees.clone(),
             events,
             pages,
         )?);
@@ -208,17 +227,17 @@ impl LocalBackend {
     pub fn with_workflows(mut self) -> Result<Self> {
         let claude = self.threads.as_ref().map(Threads::claude);
         let (store, events) = (self.store.clone(), self.events.clone());
-        self.workflows = Some(Workflows::open(
-            store,
-            claude,
-            events,
-            self.environment.clone(),
-        )?);
+        let workflows =
+            Workflows::open(store, claude, events, self.environment.clone())?;
+        let workflows = Arc::new(workflows);
+        let tenant: Weak<Workflows> = Arc::downgrade(&workflows);
+        self.worktrees.let_to(tenant);
+        self.workflows = Some(workflows);
         Ok(self)
     }
 
     fn workflows(&self, call: &str) -> Result<&Workflows> {
-        let workflows = self.workflows.as_ref();
+        let workflows = self.workflows.as_deref();
         workflows.ok_or_else(|| BackendError::not_offered(call))
     }
 
@@ -291,7 +310,7 @@ impl Backend for LocalBackend {
 
     fn offers(&self, feature: Feature) -> bool {
         match feature {
-            Feature::Files | Feature::Projects | Feature::LanguageServers => true,
+            Feature::Files | Feature::LanguageServers => true,
             Feature::Threads | Feature::Profiles => self.threads.is_some(),
             Feature::Workflows => self.workflows.is_some(),
             Feature::Pages => self.pages.get().is_some(),
@@ -385,63 +404,6 @@ impl Backend for LocalBackend {
         Ok(vec![self.threads("profiles")?.profile()].into())
     }
 
-    fn projects(&self, workspace: &WorkspaceId) -> Result<Listing<Project>> {
-        let main = self.main_folder(workspace)?;
-        let rows = self.store.projects(&main)?.into_iter();
-        let projects = rows.map(|row| projects::project(row, workspace));
-        Ok(projects.collect::<Vec<_>>().into())
-    }
-
-    fn create_project(&self, new: &NewProject) -> Result<Project> {
-        let name = checked_name(&new.name, "A project")?;
-        let main = self.main_folder(&new.workspace)?;
-        let description = new.description.trim();
-        let row = self.store.add_project(&main, name, description)?;
-        Ok(projects::project(row, &new.workspace))
-    }
-
-    fn rename_project(&self, id: &ProjectId, name: &str) -> Result<()> {
-        let name = checked_name(name, "A project")?;
-        self.store.rename_project(id, name)
-    }
-
-    fn describe_project(&self, id: &ProjectId, description: &str) -> Result<()> {
-        self.store.describe_project(id, description.trim())
-    }
-
-    fn set_project_archived(&self, id: &ProjectId, is_archived: bool) -> Result<()> {
-        self.store.set_project_archived(id, is_archived)
-    }
-
-    fn worktrees(&self, workspace: &WorkspaceId) -> Result<Listing<Worktree>> {
-        Ok(self.worktrees_of(workspace)?.into())
-    }
-
-    fn add_worktree(&self, new: &NewWorktree) -> Result<Worktree> {
-        self.make_worktree(new)
-    }
-
-    fn assign_worktree(
-        &self,
-        id: &WorktreeId,
-        project: Option<&ProjectId>,
-    ) -> Result<()> {
-        self.put_worktree(id, project)
-    }
-
-    fn worktree_loss(&self, id: &WorktreeId) -> Result<WorktreeLoss> {
-        self.loss_of_worktree(id)
-    }
-
-    fn remove_worktree(
-        &self,
-        id: &WorktreeId,
-        agreed: &WorktreeLoss,
-        with_branch: bool,
-    ) -> Result<()> {
-        self.delete_worktree(id, agreed, with_branch)
-    }
-
     fn watch_folders(&self, folders: &[PathBuf]) {
         self.roots.show(folders);
     }
@@ -464,8 +426,13 @@ impl Backend for LocalBackend {
         Ok(self.threads("create thread")?.create(&new.workspace, &cwd))
     }
 
-    fn worktree_thread(&self, id: &WorktreeId, _: &ProfileId) -> Result<Thread> {
-        self.thread_of_worktree(id)
+    fn worktree_thread(
+        &self,
+        workspace: &WorkspaceId,
+        worktree: &WorktreeId,
+        _: &ProfileId,
+    ) -> Result<Thread> {
+        self.thread_of_worktree(workspace, worktree)
     }
 
     fn rename_thread(&self, id: &ThreadId, title: &str) -> Result<()> {
@@ -484,7 +451,7 @@ impl Backend for LocalBackend {
     ) -> Result<()> {
         let threads = self.threads("move thread")?;
         if let Some(project) = project {
-            let main = self.store.project(project)?.main;
+            let main = self.projects.find(project)?.main;
             if self.main_folder(&threads.workspace_of(id)?)? != main {
                 return Err(BackendError::refused(
                     "The project is in another workspace than the thread",
@@ -579,7 +546,7 @@ impl Backend for LocalBackend {
 
     fn busy_runs(&self) -> Vec<BusyRun> {
         let workflows = self.workflows.as_ref();
-        workflows.map_or_default(Workflows::busy)
+        workflows.map_or_default(|it| it.busy())
     }
 
     fn workflow_definition(&self, id: &WorkflowId) -> Result<Value> {

@@ -6,7 +6,7 @@ use std::cmp::Reverse;
 use std::time::SystemTime;
 
 use app_state::{AppState, Panel, Slot};
-use domain::{BackendError, Feature, State, ThreadStatus, Workspace};
+use domain::{Feature, Project, State, ThreadStatus, Workspace};
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, StyledExt,
     alert::Alert,
@@ -19,7 +19,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Entity, InteractiveElement, IntoElement,
+    AnyElement, App, Context, Entity, InteractiveElement, IntoElement,
     ParentElement, Render, StatefulInteractiveElement, Styled, Window, assets, div,
 };
 use loadable::Loadable;
@@ -52,7 +52,7 @@ impl Overview {
 
     fn cards(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let state = self.state.read(cx);
-        let projects = count(&state.projects, |project| !project.archived);
+        let projects = count(state.projects(cx), |it: &Project| !it.archived);
         let waiting = count(&state.threads, |thread| {
             !thread.archived && thread.status == ThreadStatus::Waiting
         });
@@ -73,7 +73,7 @@ impl Overview {
             // Next to the panel of a thread the label wraps, the cards stay equally high even so.
             .items_stretch()
             .gap_3()
-            .when(state.offers(Feature::Projects), |this| {
+            .when(state.workspace.is_some(), |this| {
                 this.child(card("Projects", projects, "active", cx))
             })
             .when(state.offers(Feature::Threads), |this| {
@@ -241,7 +241,7 @@ impl Overview {
         });
         let runs = state.runs.items().iter().map(|run| {
             let id = run.id.clone();
-            let project = state.find_project(&run.project);
+            let project = state.find_project(&run.project, cx);
             Activity {
                 time: run.started + run.elapsed,
                 title: run.workflow.name.clone(),
@@ -288,8 +288,8 @@ impl Overview {
 }
 
 /// The number of items that meet the condition. A dash means there are no data.
-fn count<T>(
-    items: &Loadable<Vec<T>, BackendError>,
+fn count<T, E>(
+    items: &Loadable<Vec<T>, E>,
     is_counted: impl Fn(&T) -> bool,
 ) -> String {
     items.ready().map_or_else(
@@ -337,13 +337,6 @@ impl Render for Overview {
     ) -> impl IntoElement {
         let state = self.state.read(cx);
         let page = div().id("overview").size_full().overflow_y_scroll();
-        let retry = |slot: Slot| {
-            let state = self.state.clone();
-            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                state.update(cx, |state, cx| state.retry(slot, cx));
-            }
-        };
-
         let Some(workspace) = &state.workspace else {
             return page.child(match state.workspaces(cx) {
                 Loadable::Failed(error) => {
@@ -358,9 +351,8 @@ impl Render for Overview {
         };
         let has = |feature| state.offers(feature);
         let has_activity = has(Feature::Threads) || has(Feature::Workflows);
-        let has_projects = has(Feature::Projects);
         let has_only_files = has(Feature::Files) && !has_activity;
-        let loose = state.loose_worktrees();
+        let loose = state.loose_worktrees(cx);
         page.child(
             v_flex()
                 .w_full()
@@ -369,13 +361,14 @@ impl Render for Overview {
                 .when(workspace.missing, |this| {
                     this.child(self.missing(workspace))
                 })
-                .children(state.projects.error().filter(|_| has_projects).map(
-                    |error| failed("retry-projects", error, retry(Slot::Projects)),
-                ))
-                .when(has_projects || has_activity, |this| {
-                    this.child(self.cards(cx))
-                })
-                .when(has_projects && !loose.is_empty(), |this| {
+                .children(state.projects(cx).error().map(|error| {
+                    let state = self.state.clone();
+                    failed("retry-projects", error, move |_, _, cx| {
+                        state.update(cx, AppState::retry_projects);
+                    })
+                }))
+                .child(self.cards(cx))
+                .when(!loose.is_empty(), |this| {
                     let rows = loose
                         .into_iter()
                         .map(|it| worktree_row(it, &self.state, cx));

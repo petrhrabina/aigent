@@ -12,9 +12,7 @@ mod transcript;
 use std::collections::HashMap;
 
 use app_state::{AppState, Loadable, MessageReturned, Slot, TranscriptChanged};
-use domain::{
-    Feature, Place, Result, Thread, ThreadDetail, ThreadId, ThreadStatus, place,
-};
+use domain::{Place, Result, Thread, ThreadDetail, ThreadId, ThreadStatus, place};
 use gpui_kit::component::{
     Icon, Sizable,
     button::{Button, ButtonVariants},
@@ -328,7 +326,7 @@ impl ThreadView {
         else {
             return Empty.into_any_element();
         };
-        if let Some(worktree) = state.worktree_of(&thread.id) {
+        if let Some(worktree) = state.worktree_of(&thread.id, cx) {
             // The main thread belongs to its worktree as long as that exists.
             return h_flex()
                 .gap_1()
@@ -337,12 +335,12 @@ impl ThreadView {
                 .into_any_element();
         }
 
-        let place = place(thread, state.worktrees.items());
+        let place = place(thread, state.worktrees(cx).items());
         let current = place.project().cloned();
         let targets: Vec<_> = std::iter::once((None, "No project".to_string()))
             .chain(
                 state
-                    .projects
+                    .projects(cx)
                     .items()
                     .iter()
                     .filter(|project| !project.archived)
@@ -351,11 +349,11 @@ impl ThreadView {
             .collect();
         let label = current
             .as_ref()
-            .and_then(|project| state.find_project(project))
+            .and_then(|project| state.find_project(project, cx))
             .map_or_else(|| "Move to project".to_string(), |it| it.name.clone());
         // A thread in a worktree belongs where it runs and cannot be moved.
         let can_move =
-            !matches!(place, Place::Worktree(..)) && state.offers(Feature::Projects);
+            !matches!(place, Place::Worktree(..)) && state.workspace.is_some();
         let is_archived = thread.archived;
         let (move_state, archive_state) = (self.state.clone(), self.state.clone());
         let (moved, archived) = (thread.id.clone(), thread.id.clone());

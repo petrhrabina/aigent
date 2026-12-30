@@ -70,6 +70,7 @@ const OWN_CRATES: &[&str] = &[
     "plugin_host",
     "problems_view",
     "process",
+    "project",
     "project_view",
     "proxy",
     "pty",
@@ -91,6 +92,7 @@ const OWN_CRATES: &[&str] = &[
     "workflow",
     "workflow_view",
     "workspace",
+    "worktree",
 ];
 
 /// The access to the records. Copies point to the same journal.

@@ -1,9 +1,8 @@
 //! What a proxy says by itself, taken apart in one place.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use ::proxy::worktrees::{self, Found};
 use domain::{BackendEvent, EventSender, FileDiagnostics, ServerWork};
 use lsp_types::{
     NumberOrString, ProgressParams, ProgressParamsValue, PublishDiagnosticsParams,
@@ -23,8 +22,6 @@ pub(crate) struct Reader {
     /// What the servers are at, and the files that each has said something of. It ends with them.
     works: HashMap<(u64, String), ServerWork>,
     marked: HashSet<(u64, String)>,
-    /// Those the window could be told of last.
-    worktrees: Vec<Found>,
 }
 
 impl Drop for Reader {
@@ -48,7 +45,6 @@ impl Drop for Reader {
 impl Reader {
     pub fn new(cwd: PathBuf, events: EventSender, line: Line) -> Self {
         Self {
-            worktrees: worktrees_of(&cwd),
             cwd,
             events,
             line,
@@ -61,17 +57,6 @@ impl Reader {
         let cwd = self.cwd.clone();
         self.events
             .send(&BackendEvent::ServerWork { cwd, id, work });
-    }
-
-    /// Whatever has changed in the repository or among the files, a worktree can have come or gone.
-    fn look_at_worktrees(&mut self) {
-        let now = worktrees_of(&self.cwd);
-        if now != self.worktrees {
-            self.worktrees = now;
-            self.events.send(&BackendEvent::WorktreesChanged {
-                cwd: self.cwd.clone(),
-            });
-        }
     }
 
     fn on_diagnostics(
@@ -124,22 +109,10 @@ impl Reader {
     }
 }
 
-fn worktrees_of(cwd: &Path) -> Vec<Found> {
-    worktrees::list(cwd).unwrap_or_else(|error| {
-        // Who asks for the list gets the error, here it is only not told that it has changed.
-        tracing::debug!("the worktrees are not known: {}", error.message);
-        Vec::new()
-    })
-}
-
 impl Listener for Reader {
     fn hear(&mut self, message: &CoreNotification) {
         let cwd = || self.cwd.clone();
         match message {
-            CoreNotification::WorkspaceFileChange
-            | CoreNotification::PatchesChanged {} => {
-                self.look_at_worktrees();
-            }
             CoreNotification::PublishDiagnostics {
                 server,
                 diagnostics,
@@ -184,9 +157,11 @@ impl Listener for Reader {
             }
 
             // Nothing in the window reads these yet, each comes with its phase of docs/plan.md.
-            // They are named so that a new one has to be thought of. git, the search, the terminals
+            // They are named so that a new one has to be thought of. git, worktrees, the search, the terminals
             // and the journal have their own listeners.
-            CoreNotification::ShowMessage { .. }
+            CoreNotification::WorkspaceFileChange
+            | CoreNotification::PatchesChanged {}
+            | CoreNotification::ShowMessage { .. }
             | CoreNotification::DiffInfo { .. }
             | CoreNotification::TextFound { .. }
             | CoreNotification::LogMessage { .. }

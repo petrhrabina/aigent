@@ -534,7 +534,7 @@ async fn a_real_shell_runs_and_comes_back_in_its_folder(cx: &mut TestAppContext)
         "case $1 in --list) echo '{list}';; *) echo \"$1 found one\"; exit 3;; esac"
     );
     let shell = shell(&disk, &script);
-    let backend = LocalBackend::new(open_store());
+    let backend = LocalBackend::in_environment(open_store(), shell.1.clone());
     backend.workspaces().add(&cwd).unwrap();
     let test = open_with_shells(
         capture_all_threads("terminal-real"),
@@ -571,7 +571,7 @@ async fn a_real_shell_runs_and_comes_back_in_its_folder(cx: &mut TestAppContext)
     cx.run_until_parked();
     drop(backend);
 
-    let backend = LocalBackend::new(open_store());
+    let backend = LocalBackend::in_environment(open_store(), shell.1.clone());
     let test = open_with_shells(capture, backend, shell, cx);
     assert_eq!(test.terminals(cx).len(), 1, "the task is not there");
     wait_for_text(&test, "ready>", cx).await;
