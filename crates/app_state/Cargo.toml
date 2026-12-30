@@ -22,10 +22,11 @@ tracing    = { workspace = true }
 diagnostics = { workspace = true }
 document    = { workspace = true }
 domain      = { workspace = true }
+fuzzy       = { workspace = true }
 language    = { workspace = true }
+loadable    = { workspace = true }
 settings    = { workspace = true }
 terminal    = { workspace = true }
-text_util   = { workspace = true }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

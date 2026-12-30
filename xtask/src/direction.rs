@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use crate::workspace::Workspace;
 
 /// Names that do not say why a crate exists, so anything ends in it. Also as the last word of a longer
-/// name, such as `text_util`.
+/// name, such as `text_utils`.
 const EMPTY_NAMES: [&str; 12] = [
     "base", "common", "core", "domain", "helper", "helpers", "misc", "shared",
     "types", "util", "utils", "backend",

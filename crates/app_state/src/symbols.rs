@@ -104,7 +104,7 @@ impl AppState {
         self.symbol_list.matching = Some(cx.spawn(async move |this, cx| {
             let found = cx.background_spawn(async move {
                 let names = all.iter().map(|it| it.name.as_str());
-                let best = text_util::fuzzy::best(&query, names, MOST);
+                let best = fuzzy::best(&query, names, MOST);
                 // Their order is that of the match now, so their depth says nothing.
                 let found = best.into_iter().map(|at| Symbol {
                     depth: 0,

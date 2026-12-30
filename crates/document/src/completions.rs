@@ -5,7 +5,6 @@ use std::ops::Range;
 
 use domain::{Completion, Completions, ServerItem, TextChange};
 use gpui_kit::component::Rope;
-use text_util::fuzzy;
 
 use crate::convert::{bytes, kit_range, markdown};
 use crate::edits::Span;

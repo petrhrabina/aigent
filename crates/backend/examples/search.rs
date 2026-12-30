@@ -11,7 +11,6 @@ use std::{env, fs};
 use backend::LocalBackend;
 use domain::{Backend, BackendEvent, SearchId, SearchQuery};
 use store::Store;
-use text_util::fuzzy;
 
 const MANY: usize = 100_000;
 

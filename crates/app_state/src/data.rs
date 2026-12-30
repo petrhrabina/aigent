@@ -22,7 +22,9 @@ use terminal::Terminal;
 
 use crate::code_data::{CodeProblems, Places, SymbolsOf};
 use crate::definition::WorkflowDraft;
-pub use crate::loadable::Loadable;
+
+/// What the backend has loaded, with its error.
+pub type Loadable<T> = loadable::Loadable<T, BackendError>;
 
 /// How many last used threads have a tab. Each one costs time in every frame.
 const TABS: usize = 20;

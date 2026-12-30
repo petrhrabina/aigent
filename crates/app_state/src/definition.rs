@@ -4,12 +4,12 @@
 use std::collections::BTreeMap;
 
 use domain::{
-    Joint, ProjectId, Run, Trial, WorkflowId, WorkflowProblem, WorkspaceId,
+    BackendError, Joint, ProjectId, Run, Trial, WorkflowId, WorkflowProblem,
+    WorkspaceId,
 };
 use gpui_kit::Task;
+use loadable::Loadable;
 use serde_json::{Map, Value, json};
-
-use crate::loadable::Loadable;
 
 /// In `from`, the input of the run itself.
 const RUN: &str = "run";
@@ -42,7 +42,7 @@ pub struct WorkflowDraft {
     /// The only project it runs over.
     pub project: Option<ProjectId>,
     pub(crate) workspace: WorkspaceId,
-    pub definition: Loadable<Value>,
+    pub definition: Loadable<Value, BackendError>,
     /// As it is in the database, or as the draft has begun.
     pub(crate) saved: Value,
     /// In the order of the steps.
@@ -55,7 +55,7 @@ pub struct WorkflowDraft {
     pub problems: Option<Vec<WorkflowProblem>>,
     pub joints: Vec<Joint>,
     /// The last step that was tried, and how it went.
-    pub trial: Option<(StepKey, Loadable<Trial>)>,
+    pub trial: Option<(StepKey, Loadable<Trial, BackendError>)>,
     pub is_saving: bool,
     /// Grows with each change.
     pub(crate) revision: u64,

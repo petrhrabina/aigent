@@ -15,7 +15,6 @@ mod edits;
 mod files;
 mod languages;
 mod layout;
-mod loadable;
 mod loading;
 mod pages;
 mod places;

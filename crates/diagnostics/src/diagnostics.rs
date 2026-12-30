@@ -31,7 +31,7 @@ pub const BACKEND: &str = "aigent::backend";
 
 /// Our crates are written from DEBUG on, libraries from WARN on. `aigent` is the binary and the
 /// targets above.
-const OWN_CRATES: [&str; 43] = [
+const OWN_CRATES: &[&str] = &[
     "aigent",
     "app",
     "app_state",
@@ -45,9 +45,11 @@ const OWN_CRATES: [&str; 43] = [
     "domain",
     "encoding",
     "file_view",
+    "fuzzy",
     "grammars",
     "http_client",
     "language",
+    "loadable",
     "math",
     "mermaid",
     "meta",
@@ -69,7 +71,6 @@ const OWN_CRATES: [&str; 43] = [
     "store",
     "terminal",
     "terminal_view",
-    "text_util",
     "thread_view",
     "ui",
     "workbench",
@@ -123,7 +124,7 @@ impl Diagnostics {
     fn subscriber(&self) -> impl tracing::Subscriber + Send + Sync + use<> {
         let filter = Targets::new()
             .with_default(LevelFilter::WARN)
-            .with_targets(OWN_CRATES.map(|name| (name, LevelFilter::DEBUG)));
+            .with_targets(OWN_CRATES.iter().map(|name| (*name, LevelFilter::DEBUG)));
         tracing_subscriber::registry()
             .with(filter)
             .with(journal::JournalLayer(self.journal.clone()))

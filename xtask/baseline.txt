@@ -3,7 +3,6 @@ crate-name app_types
 crate-name backend
 crate-name domain
 crate-name mock_backend
-crate-name text_util
 module-cycle plugin_host lsp
 module-cycle plugin_host psp
 module-cycle plugin_host wasi

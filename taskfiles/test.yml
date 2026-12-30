@@ -84,11 +84,11 @@ tasks:
       - test ! -s target/mutants/mutants.out/missed.txt
 
   miri:
-    desc: 'Pustí testy v interpretu, který najde chyby paměti v unsafe kódu (miri): task test:miri [CRATES=text_util]'
+    desc: 'Pustí testy v interpretu, který najde chyby paměti v unsafe kódu (miri): task test:miri [CRATES=fuzzy]'
     summary: |
       Je asi stokrát pomalejší než běžný běh a neumí volat C ani systém, proto jen crates bez nich.
     vars:
-      CRATES: '{{.CRATES | default "text_util"}}'
+      CRATES: '{{.CRATES | default "fuzzy"}}'
     env:
       MIRIFLAGS: -Zmiri-disable-isolation
       # Miri vyměňuje překladač samo.

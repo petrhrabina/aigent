@@ -419,14 +419,15 @@ dependencies = [
  "document",
  "domain",
  "futures",
+ "fuzzy",
  "gpui-kit",
  "language",
+ "loadable",
  "mock_backend",
  "serde",
  "serde_json",
  "settings",
  "terminal",
- "text_util",
  "tracing",
 ]
 
@@ -802,6 +803,7 @@ dependencies = [
  "domain",
  "floem_rope",
  "futures",
+ "fuzzy",
  "git2",
  "grammars",
  "jiff 1.1.1",
@@ -820,7 +822,6 @@ dependencies = [
  "settings",
  "store",
  "tempfile",
- "text_util",
  "thiserror 1.0.69",
  "tracing",
  "url",
@@ -2184,6 +2185,7 @@ dependencies = [
  "domain",
  "encoding",
  "futures",
+ "fuzzy",
  "gpui-kit",
  "language",
  "lsp-types 0.97.0",
@@ -2196,7 +2198,6 @@ dependencies = [
  "similar",
  "store",
  "tempfile",
- "text_util",
  "tracing",
 ]
 
@@ -2215,6 +2216,7 @@ version = "0.4.6"
 dependencies = [
  "futures",
  "language",
+ "loadable",
  "serde_json",
  "settings",
 ]
@@ -2994,6 +2996,13 @@ dependencies = [
  "memchr",
  "pin-project-lite",
  "slab",
+]
+
+[[package]]
+name = "fuzzy"
+version = "0.4.6"
+dependencies = [
+ "nucleo",
 ]
 
 [[package]]
@@ -5510,6 +5519,13 @@ name = "litrs"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
+
+[[package]]
+name = "loadable"
+version = "0.4.6"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "locale_config"
@@ -9362,9 +9378,9 @@ version = "0.4.6"
 dependencies = [
  "app_state",
  "domain",
+ "fuzzy",
  "gpui-kit",
  "project_view",
- "text_util",
  "tracing",
  "ui",
 ]
@@ -9969,13 +9985,6 @@ dependencies = [
  "terminal",
  "tracing",
  "ui",
-]
-
-[[package]]
-name = "text_util"
-version = "0.4.6"
-dependencies = [
- "nucleo",
 ]
 
 [[package]]

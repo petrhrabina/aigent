@@ -18,31 +18,7 @@ use crate::{
     Worktree, WorktreeId, WorktreeLoss,
 };
 
-/// A list and what failed while it was read. So one folder that cannot be read does not hide the
-/// rest, and is not lost either.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Listing<T> {
-    pub items: Vec<T>,
-    pub problems: Vec<BackendError>,
-}
-
-impl<T> Default for Listing<T> {
-    fn default() -> Self {
-        Self {
-            items: Vec::new(),
-            problems: Vec::new(),
-        }
-    }
-}
-
-impl<T> From<Vec<T>> for Listing<T> {
-    fn from(items: Vec<T>) -> Self {
-        Self {
-            items,
-            problems: Vec::new(),
-        }
-    }
-}
+pub type Listing<T> = loadable::Listing<T, BackendError>;
 
 #[derive(Clone, Debug)]
 pub struct NewProject {

@@ -17,6 +17,7 @@ futures    = { workspace = true }
 serde_json = { workspace = true }
 
 language = { workspace = true }
+loadable = { workspace = true }
 settings = { workspace = true }
 
 [lints]

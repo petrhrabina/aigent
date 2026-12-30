@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use app_state::observe;
 use domain::{Backend, BackendError, Listing, Page, PageScope};
-use text_util::fuzzy;
 
 use crate::tree_panel::{Node, NodeIcon, TreeSource};
 

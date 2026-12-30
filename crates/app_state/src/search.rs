@@ -300,7 +300,7 @@ impl AppState {
         let task = cx.spawn(async move |this, cx| {
             let found = cx.background_spawn(async move {
                 let texts = paths.iter().map(String::as_str);
-                let best = text_util::fuzzy::best(&query, texts, MOST_FILES);
+                let best = fuzzy::best(&query, texts, MOST_FILES);
                 best.into_iter().map(|at| paths[at].clone()).collect()
             });
             let found = found.await;
