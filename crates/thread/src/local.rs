@@ -15,12 +15,11 @@ use page::LocalPages;
 use parking_lot::Mutex;
 use process::Environment;
 use project::ProjectId;
-use proxy::worktrees;
 use serde_json::json;
 use transcript::FileEdit;
 use uuid::Uuid;
 use workspace::WorkspaceId;
-use worktree::WorktreeId;
+use worktree::{WorktreeId, repository};
 
 use crate::choices::sdk_mode;
 use crate::claude::within;
@@ -101,7 +100,7 @@ impl LocalConversations {
     ) -> Result<Vec<Thread>, Error> {
         let known = self.shared.worktrees.folders(cwd)?;
         // Claude Code itself looks only to the worktrees that git has now.
-        let now = worktrees::list(cwd).unwrap_or_else(|error| {
+        let now = repository::list(cwd).unwrap_or_else(|error| {
             tracing::debug!("the worktrees are not known: {}", error.message);
             Vec::new()
         });

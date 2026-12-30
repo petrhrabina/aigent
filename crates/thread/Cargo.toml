@@ -35,7 +35,6 @@ loadable     = { workspace = true }
 page         = { workspace = true }
 process      = { workspace = true }
 project      = { workspace = true }
-proxy        = { workspace = true }
 settings     = { workspace = true }
 transcript   = { workspace = true }
 workspace    = { workspace = true }

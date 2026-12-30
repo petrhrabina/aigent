@@ -63,17 +63,23 @@ pub(crate) fn git_init(workspace_path: &Path) -> Result<()> {
 }
 
 /// The repository a workspace is in, with the paths its files have for Lapce.
-pub(crate) struct WorkspaceRepository {
-    pub(crate) repo: Repository,
+pub struct WorkspaceRepository {
+    /// As libgit2 has opened it.
+    pub repo: Repository,
     workspace: PathBuf,
     /// The workspace's own path in the repository, where it is in the repository's folder.
     inside: Option<PathBuf>,
     /// The repository's folder, by the workspace's own path to it where that has it.
-    pub(crate) root: PathBuf,
+    pub root: PathBuf,
 }
 
 impl WorkspaceRepository {
-    pub(crate) fn of(workspace: &Path) -> Result<Self> {
+    /// The repository that `workspace` is in.
+    ///
+    /// # Errors
+    ///
+    /// Fails when git finds none there, or one that has no working folder.
+    pub fn of(workspace: &Path) -> Result<Self> {
         // `Repository::discover` forgets the folder of a `.git` file that names another.
         let repo = Repository::open_ext(
             workspace,

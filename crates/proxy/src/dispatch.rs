@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Component, Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, OnceLock},
     thread,
     time::Duration,
 };
@@ -12,6 +12,7 @@ use crossbeam_channel::Sender;
 use encoding::rope_text_pos::RopeTextPosition;
 use floem_editor_core::buffer::rope_text::RopeTextRef;
 use floem_rope::RopeDelta;
+use fs::{Depth, QuietPaths, Report, Subscription, Watches};
 use lsp_types::{
     MessageType, Position, Range, ShowMessageParams, TextDocumentItem, Url,
 };
@@ -39,10 +40,12 @@ use crate::{
     },
     git_patch::{self, line_changes, patch},
     git_write::{self, Refused},
-    quiet_paths::when_quiet,
     search::{self, Query, Searches},
-    watcher::{FileWatcher, Notify, WatchToken},
 };
+
+/// By which watch a report has come.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WatchToken(usize);
 
 const OPEN_FILE_EVENT_TOKEN: WatchToken = WatchToken(1);
 const WORKSPACE_EVENT_TOKEN: WatchToken = WatchToken(2);
@@ -58,9 +61,15 @@ pub struct Dispatcher {
     core_rpc: CoreRpcHandler,
     catalog_rpc: PluginCatalogRpcHandler,
     buffers: HashMap<PathBuf, Buffer>,
-    /// For an open file outside the workspace that is gone, the folder that is watched for it.
-    awaited_in: HashMap<PathBuf, PathBuf>,
-    file_watcher: FileWatcher,
+    /// The watches of the open files that are there.
+    open_watches: HashMap<PathBuf, Subscription>,
+    /// For an open file outside the workspace that is gone, the watch of the folder it is awaited in.
+    awaited_in: HashMap<PathBuf, Subscription>,
+    /// The watches of the workspace and of the folders of git outside it.
+    workspace_watches: Vec<Subscription>,
+    watches: Watches,
+    /// Who hears what the watches report, from `Initialize` on.
+    heard: Arc<OnceLock<FileWatchNotifier>>,
     /// The state of git that the app was told last.
     last_diff: Arc<Mutex<DiffInfo>>,
     /// The way to the thread that changes the repository, once there was something for it.
@@ -96,15 +105,21 @@ impl ProxyHandler for Dispatcher {
                 self.window_id = window_id;
                 self.tab_id = tab_id;
                 self.workspace = workspace;
-                self.file_watcher.notify(FileWatchNotifier::new(
+                let notifier = FileWatchNotifier::new(
                     self.workspace.clone(),
                     self.core_rpc.clone(),
                     self.proxy_rpc.clone(),
                     self.last_diff.clone(),
-                ));
+                );
+                if self.heard.set(notifier).is_err() {
+                    tracing::warn!(
+                        "the proxy was initialized twice, its watches go on as they were"
+                    );
+                }
                 self.report_git_changes();
                 if let Some(workspace) = self.workspace.as_ref() {
-                    watch_workspace(&mut self.file_watcher, workspace);
+                    self.workspace_watches =
+                        watch_workspace(&self.watches, &self.heard, workspace);
                 }
 
                 let plugin_rpc = self.catalog_rpc.clone();
@@ -1140,6 +1155,9 @@ impl ProxyHandler for Dispatcher {
 }
 
 impl Dispatcher {
+    /// # Panics
+    ///
+    /// Panics when the system does not let files be watched.
     #[must_use]
     pub fn new(
         core_rpc: CoreRpcHandler,
@@ -1149,7 +1167,8 @@ impl Dispatcher {
         let plugin_rpc =
             PluginCatalogRpcHandler::new(core_rpc.clone(), environment.clone());
 
-        let file_watcher = FileWatcher::new();
+        let watches = Watches::new()
+            .expect("the system lets the files of a folder be watched");
 
         Self {
             workspace: None,
@@ -1157,8 +1176,11 @@ impl Dispatcher {
             core_rpc,
             catalog_rpc: plugin_rpc,
             buffers: HashMap::new(),
+            open_watches: HashMap::new(),
             awaited_in: HashMap::new(),
-            file_watcher,
+            workspace_watches: Vec::new(),
+            watches,
+            heard: Arc::default(),
             last_diff: Arc::default(),
             git_changes: None,
             searches: Searches::default(),
@@ -1328,18 +1350,21 @@ impl Dispatcher {
     /// the nearest folder above it is watched, unless the workspace is, which it is in.
     fn watch_open_file(&mut self, path: &Path) {
         self.unwatch_open_file(path);
+        let watch = |path: &Path| {
+            let token = OPEN_FILE_EVENT_TOKEN;
+            watch(&self.watches, &self.heard, path, Depth::Files, token)
+        };
         if path.exists() {
-            self.file_watcher.watch(path, false, OPEN_FILE_EVENT_TOKEN);
+            if let Some(watch) = watch(path) {
+                self.open_watches.insert(path.to_path_buf(), watch);
+            }
             return;
         }
         if self.in_workspace(path) {
             return;
         }
-        if let Some(folder) = folder_to_await_in(path) {
-            self.file_watcher
-                .watch(folder, false, OPEN_FILE_EVENT_TOKEN);
-            self.awaited_in
-                .insert(path.to_path_buf(), folder.to_path_buf());
+        if let Some(watch) = folder_to_await_in(path).and_then(watch) {
+            self.awaited_in.insert(path.to_path_buf(), watch);
         }
         // It can have come before the folder was watched.
         if path.exists() {
@@ -1350,10 +1375,8 @@ impl Dispatcher {
     }
 
     fn unwatch_open_file(&mut self, path: &Path) {
-        self.file_watcher.unwatch(path, OPEN_FILE_EVENT_TOKEN);
-        if let Some(folder) = self.awaited_in.remove(path) {
-            self.file_watcher.unwatch(&folder, OPEN_FILE_EVENT_TOKEN);
-        }
+        self.open_watches.remove(path);
+        self.awaited_in.remove(path);
     }
 
     fn respond_rpc(&self, id: RequestId, result: Result<ProxyResponse, RpcError>) {
@@ -1390,7 +1413,8 @@ fn folder_to_await_in(path: &Path) -> Option<&Path> {
 }
 
 /// What git, or the rules over it, have said against a request.
-pub(crate) fn git_error(error: &anyhow::Error) -> RpcError {
+#[must_use]
+pub fn git_error(error: &anyhow::Error) -> RpcError {
     let is_refused = error.downcast_ref::<Refused>().is_some();
     RpcError {
         code: if is_refused {
@@ -1435,7 +1459,7 @@ enum Change {
 
 struct FileWatchNotifier {
     core_rpc: CoreRpcHandler,
-    changed_files: Sender<PathBuf>,
+    changed_files: QuietPaths,
     workspace: Option<PathBuf>,
     /// The folder of the workspace's repository, with no link in it.
     repository: Option<PathBuf>,
@@ -1447,13 +1471,11 @@ struct FileWatchNotifier {
     last_diff: Arc<Mutex<DiffInfo>>,
 }
 
-impl Notify for FileWatchNotifier {
+impl FileWatchNotifier {
     fn notify(&self, events: Vec<(WatchToken, notify::Event)>) {
         self.handle_fs_events(events);
     }
-}
 
-impl FileWatchNotifier {
     fn new(
         workspace: Option<PathBuf>,
         core_rpc: CoreRpcHandler,
@@ -1477,7 +1499,7 @@ impl FileWatchNotifier {
             repository,
             git_folders,
             core_rpc,
-            changed_files: when_quiet(move |path| {
+            changed_files: QuietPaths::new(move |path| {
                 proxy_rpc.notification(ProxyNotification::OpenFileChanged { path });
             }),
             workspace_fs_change_handler: Arc::new(Mutex::new(None)),
@@ -1518,9 +1540,7 @@ impl FileWatchNotifier {
 
     /// Passes on that a file which can be open has changed, or a folder that can hold one.
     fn open_file_reported(&self, path: PathBuf) {
-        if let Err(err) = self.changed_files.send(path) {
-            tracing::error!("{:?}", err);
-        }
+        self.changed_files.report(path);
     }
 
     fn handle_workspace_fs_event(&self, event: notify::Event) {
@@ -1649,7 +1669,8 @@ impl FileWatchNotifier {
 }
 
 /// Where the links in `path` lead, as far as it is there.
-pub(crate) fn without_links(path: &Path) -> PathBuf {
+#[must_use]
+pub fn without_links(path: &Path) -> PathBuf {
     path.ancestors()
         .find_map(|above| {
             let rest = path.strip_prefix(above).ok()?;
@@ -1691,11 +1712,58 @@ fn is_news_in_git_folder(path: &Path) -> bool {
     })
 }
 
-fn watch_workspace(watcher: &mut FileWatcher, workspace: &Path) {
-    watcher.watch(workspace, true, WORKSPACE_EVENT_TOKEN);
-    for (path, recursive) in git_folders_outside(workspace) {
-        watcher.watch(&path, recursive, GIT_EVENT_TOKEN);
+/// Watches `path` for `heard`, which is told by which watch a report has come. `None` when it cannot
+/// be watched, so its changes are not seen.
+fn watch(
+    watches: &Watches,
+    heard: &Arc<OnceLock<FileWatchNotifier>>,
+    path: &Path,
+    depth: Depth,
+    token: WatchToken,
+) -> Option<Subscription> {
+    let heard = heard.clone();
+    let subscribed = watches.subscribe(path, depth, move |report| match report {
+        Report::Changed(event) => {
+            if let Some(heard) = heard.get() {
+                heard.notify(vec![(token, event)]);
+            }
+        }
+        // What was missed says nothing of the next change: the watch goes on.
+        Report::Missed => {}
+    });
+    match subscribed {
+        Ok(subscription) => Some(subscription),
+        // A file that is not there yet, as a new one before it is saved.
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            tracing::debug!("{path:?} is not watched, it is not there: {err}");
+            None
+        }
+        Err(err) => {
+            tracing::warn!(
+                "{path:?} could not be watched, its changes are not seen: {err:#}"
+            );
+            None
+        }
     }
+}
+
+/// The watches of the workspace and of what git keeps for it elsewhere.
+fn watch_workspace(
+    watches: &Watches,
+    heard: &Arc<OnceLock<FileWatchNotifier>>,
+    workspace: &Path,
+) -> Vec<Subscription> {
+    let of_workspace = (workspace.to_path_buf(), true, WORKSPACE_EVENT_TOKEN);
+    let of_git = git_folders_outside(workspace)
+        .into_iter()
+        .map(|(path, recursive)| (path, recursive, GIT_EVENT_TOKEN));
+    std::iter::once(of_workspace)
+        .chain(of_git)
+        .filter_map(|(path, recursive, token)| {
+            let depth = if recursive { Depth::All } else { Depth::Files };
+            watch(watches, heard, &path, depth, token)
+        })
+        .collect()
 }
 
 /// Tells the app of git's state if it is another than the app was told last.
@@ -1754,9 +1822,9 @@ mod tests {
     };
 
     use super::{
-        Dispatcher, FileWatchNotifier, FileWatcher, GIT_EVENT_TOKEN, Notify,
-        OPEN_FILE_EVENT_TOKEN, WORKSPACE_EVENT_TOKEN, WatchToken,
-        folder_to_await_in, git_diff_new, git_folders_outside, watch_workspace,
+        Dispatcher, FileWatchNotifier, GIT_EVENT_TOKEN, OPEN_FILE_EVENT_TOKEN,
+        WORKSPACE_EVENT_TOKEN, folder_to_await_in, git_diff_new,
+        git_folders_outside, watch_workspace,
     };
     use crate::git_tests::{commit_all, opened, repository};
 
@@ -2304,14 +2372,16 @@ mod tests {
     fn at_rest(folder: &Path, seconds: u64) -> bool {
         let core_rpc = CoreRpcHandler::new();
         let last_diff = Arc::new(Mutex::new(DiffInfo::default()));
-        let mut watcher = FileWatcher::new();
-        watcher.notify(FileWatchNotifier::new(
+        let watches = fs::Watches::new().unwrap();
+        let heard = Arc::new(std::sync::OnceLock::new());
+        let notifier = FileWatchNotifier::new(
             Some(folder.to_path_buf()),
             core_rpc.clone(),
             ProxyRpcHandler::new(),
             last_diff.clone(),
-        ));
-        watch_workspace(&mut watcher, folder);
+        );
+        assert!(heard.set(notifier).is_ok());
+        let _watched = watch_workspace(&watches, &heard, folder);
         let looked_within = |time| {
             let end = std::time::Instant::now() + time;
             while let Ok(rpc) = core_rpc.rx().recv_deadline(end) {
@@ -2449,27 +2519,24 @@ mod tests {
 
     #[test]
     fn a_look_at_git_writes_nothing_in_its_folder() {
-        struct Heard(mpsc::Sender<notify::Event>);
-        impl Notify for Heard {
-            fn notify(&self, events: Vec<(WatchToken, notify::Event)>) {
-                for (_, event) in events {
-                    #[expect(
-                        clippy::let_underscore_must_use,
-                        reason = "the watcher goes on for a moment after the test has ended"
-                    )]
-                    let _ = self.0.send(event);
-                }
-            }
-        }
         let (folder, repo) = repository(&["a.txt", "b.txt"]);
         // The index holds a time for b.txt that no longer fits, which `git status` writes anew.
         fs::write(folder.path().join("b.txt"), "b.txt").unwrap();
         fs::write(folder.path().join("a.txt"), "changed").unwrap();
         thread::sleep(Duration::from_millis(300));
         let (sender, heard) = mpsc::channel();
-        let mut watcher = FileWatcher::new();
-        watcher.notify(Heard(sender));
-        watcher.watch(repo.path(), true, WatchToken(1));
+        let watches = fs::Watches::new().unwrap();
+        let _watched = watches
+            .subscribe(repo.path(), fs::Depth::All, move |report| {
+                if let fs::Report::Changed(event) = report {
+                    #[expect(
+                        clippy::let_underscore_must_use,
+                        reason = "the watch goes on for a moment after the test has ended"
+                    )]
+                    let _ = sender.send(event);
+                }
+            })
+            .unwrap();
         // What was written before can be told of late, so not the first look has to be silent.
         let mut told = Vec::new();
         let is_silent = (0..5).any(|look| {

@@ -21,7 +21,7 @@ use crate::git::WorkspaceRepository;
 
 /// git has run and said no, or the rules here have.
 #[derive(Debug)]
-pub(crate) struct Refused(pub String);
+pub(crate) struct Refused(pub(crate) String);
 
 impl fmt::Display for Refused {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -31,7 +31,8 @@ impl fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
-pub(crate) fn refused(message: impl Into<String>) -> anyhow::Error {
+#[must_use]
+pub fn refused(message: impl Into<String>) -> anyhow::Error {
     Refused(message.into()).into()
 }
 
@@ -56,11 +57,11 @@ const OF_ANOTHER: [&str; 15] = [
 ];
 
 /// Runs git in the folder of the repository and waits for its end.
-pub(crate) fn git(
-    root: &Path,
-    args: &[&OsStr],
-    environment: &Environment,
-) -> Result<()> {
+///
+/// # Errors
+///
+/// Fails with what git has said when it has ended with an error, and when it is not installed.
+pub fn git(root: &Path, args: &[&OsStr], environment: &Environment) -> Result<()> {
     // A file and not a pipe: what a hook leaves running would hold a pipe open.
     let mut output = tempfile::tempfile()?;
     let mut command = environment.command("git");
@@ -255,7 +256,11 @@ pub(crate) fn throw_away(
 
 /// Copies the files, and what is staged of them and nowhere else, to one folder and that to the
 /// trash. A folder among the paths is left out. Nothing of them has changed when it fails.
-pub(crate) fn keep_in_trash<'a>(
+///
+/// # Errors
+///
+/// Fails when a file cannot be copied or the trash does not take the folder.
+pub fn keep_in_trash<'a>(
     files: &WorkspaceRepository,
     head: Option<&Tree>,
     paths: impl Iterator<Item = &'a PathBuf>,
