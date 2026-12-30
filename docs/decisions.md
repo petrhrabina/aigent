@@ -472,3 +472,23 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
 - **Skripty sestavení (`build.rs`) spouští programy přímo.** Nejsou součást aplikace a mají prostředí od Carga.
 - **Soubory čte a zapisuje jen crate `fs`**, `std::fs` odmítne clippy i v testech (30. 12. 2026). Funkce jsou z `fs-err`: chovají se stejně jako ty ze `std` a jejich chyba jmenuje soubor. Vlastní jsou jen `replace` (celý soubor naráz, odkaz a práva zůstanou), `read_if_any` a `watch`. Díky stejným jménům nepotřebuje výjimku ani `proxy`, `rpc` a `plugin_host`. Zamítnuto: trait nad diskem s falešným diskem v paměti jako v Zedu, falešné jsou u nás celé části.
 - **Soubory složky jsou část `explorer`, ne `fs`** (30. 12. 2026), v potvrzené mapě byly pod `fs`. `fs` stojí úplně dole a čte ho i `proxy`, takže nemůže znát proxy, která složku sleduje. Jméno je podle panelu, který část ukazuje.
+
+## Konec `proxy` a `rpc`
+
+- **Prostředník mezi částmi a diskem zanikne** (rozhodl uživatel 30. 12. 2026). `proxy` a obálky zpráv v `rpc` měly smysl pro vzdálený počítač, a ten nechceme. Každá část dostane vlastní vlákna a svoje události hlásí přímo. Git, hledání, sledování souborů a servery zůstanou, jen se přestěhují.
+- **Zůstáváme u pluginů Lapce ve WASM** (rozhodl uživatel 30. 12. 2026). Vybrané pluginy i se servery budou v soukromém repozitáři `aigent-plugins`, protože adresy, ze kterých si servery stahují, přestávají platit: `lapce-toml` už dostává 404. Zamítnuto: rozšíření Zedu (Rust, TypeScript, JSON a YAML v nich nejsou, Zed je má zabudované) a vlastní formát.
+- **Terminál nahradí Ghostty** (schválil uživatel 30. 12. 2026) a řídí ho jen nastavení Aigentu, ne config Ghostty.
+- **Ladění (DAP) se nepřenáší.** V okně nemá žádné ovládání a nic ho nevolá.
+- **Rychlost před změnou**, kopie Aigentu o 4 353 souborech, `folder_speed` z crate `window`, počítač zároveň pracoval (zátěž 15). Dvě měření se lišila do 5 %, proto je tu jedno:
+
+  | Co | Medián | 95 % |
+  | --- | --- | --- |
+  | Klávesa v terminálu a její ozvěna | 0,14 ms | 0,24 ms |
+  | Klávesa, když se ukládá soubor o 15 MB | 200 ms | 205 ms |
+  | Uložení souboru o 15 MB | 203 ms | 208 ms |
+  | Seznam souborů | 16 ms | 20 ms |
+  | Hledání, první výsledek | 111 ms | 118 ms |
+  | Hledání, konec | 133 ms | 149 ms |
+  | Git ví o novém souboru | 571 ms | 575 ms |
+
+  V klidu má proces nad jednou složkou 23 MB a 10 vláken, nad pěti 25 MB a 34 vláken, tedy 6 vláken na složku.

@@ -96,6 +96,7 @@ Nic z toho nestojí peníze a nic nečte ani nemění rozhovory uživatele: `CLA
 - **Skutečný Claude Code proti vymyšlenému API** je v `crates/thread/tests/claude_code.rs`: soubory rozhovorů, jména, archiv, povolení, pokračování, plán, volby, příkazy a zpráva poslaná hned. Claude Code musí být nainstalovaný, přihlášený ne.
 - **Rychlost** seznamu stovek rozhovorů a rozhovoru o desítkách MB změří `cargo run --profile fastdev -p thread --example thread_speed`.
 - **Rychlost** hledání (seznam souborů, první výsledek, konec, sto tisíc jmen) změří `cargo run --profile fastdev -p search --example search_speed [-- složka]`.
+- **Rychlost** částí nad složkou (klávesa v terminálu, i když se ukládá velký soubor, git, seznam souborů, hledání, paměť a vlákna v klidu) změří `cargo run --profile fastdev -p window --example folder_speed [-- repozitář]`. Pracuje v kopii.
 
 ### Stránky
 
