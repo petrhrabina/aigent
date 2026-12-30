@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use backend::LocalBackend;
 use diagnostics::capture_all_threads;
 use document::{Document, Trouble};
-use domain::{BackendError, ChangeKind, Staged};
+use domain::BackendError;
+use git::{ChangeKind, Staged};
 use gpui_kit::component::RopeExt as _;
 use gpui_kit::component::input::EditorState;
 
@@ -245,8 +246,8 @@ impl<B: World> Start<B> {
 
 impl<B> Test<B> {
     fn listed(&self, cx: &TestAppContext) -> Vec<(String, ChangeKind, Staged)> {
-        self.read(cx, |state| {
-            let git = state.git.ready();
+        self.look(cx, |state, cx| {
+            let git = state.git_status(cx);
             let changes = git.into_iter().flat_map(|git| &git.changes);
             changes
                 .map(|it| (it.path.clone(), it.kind, it.staged))
@@ -260,8 +261,8 @@ impl<B> Test<B> {
 
     /// The patch of the tab in sight, once it is here.
     fn patch(&self, cx: &TestAppContext) -> String {
-        self.read(cx, |state| {
-            let patch = state.active_diff().and_then(|it| it.ready().cloned());
+        self.look(cx, |state, cx| {
+            let patch = state.active_diff(cx).and_then(|it| it.ready().cloned());
             patch.map_or_default(|it| it.text.clone())
         })
     }
@@ -309,8 +310,9 @@ fn a_change_is_read_and_committed<B: World>(name: &str, cx: &mut TestAppContext)
     test.click("commit", cx);
     start.until("the commit", cx, |test, cx| test.listed(cx).is_empty());
     start.until("the end of the commit", cx, |test, cx| {
-        test.read(cx, |state| {
-            !state.committing && state.commit_error.is_none()
+        test.look(cx, |state, cx| {
+            let git = state.changes().unwrap().read(cx);
+            !git.is_committing() && git.commit_error().is_none()
         })
     });
     // There is nothing to compare any more.

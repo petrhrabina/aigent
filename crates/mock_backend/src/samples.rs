@@ -5,9 +5,10 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use domain::{
-    EditTexts, FileEdit, Item, ItemContent, ItemId, LineCounts, Outcome, Subagent,
-    ToolState, ToolUse, TurnEnd,
+    EditTexts, FileEdit, Item, ItemContent, ItemId, Outcome, Subagent, ToolState,
+    ToolUse, TurnEnd,
 };
+use git::LineCounts;
 
 use crate::conversation::{end, tool};
 

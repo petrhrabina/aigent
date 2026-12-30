@@ -11,12 +11,13 @@ use settings::Configuration;
 use crate::{
     BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption, ContextPage,
     Decision, DocumentCopy, DocumentOrigin, DocumentText, ErrorKind, FileEdit,
-    FileEntry, GitStatus, Joint, OpenedDocument, Page, PageContent, PageScope,
-    Patch, Profile, ProfileId, Project, ProjectId, Result, Run, RunId, SchemaInfo,
-    SearchId, SearchQuery, TaskInfo, Thread, ThreadDetail, ThreadId, Trial,
-    Workflow, WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree,
-    WorktreeId, WorktreeLoss,
+    FileEntry, Joint, OpenedDocument, Page, PageContent, PageScope, Profile,
+    ProfileId, Project, ProjectId, Result, Run, RunId, SchemaInfo, SearchId,
+    SearchQuery, TaskInfo, Thread, ThreadDetail, ThreadId, Trial, Workflow,
+    WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree, WorktreeId,
+    WorktreeLoss,
 };
+use git::Patch;
 
 pub type Listing<T> = loadable::Listing<T, BackendError>;
 
@@ -75,9 +76,7 @@ pub enum Feature {
     /// Finding text in files.
     TextSearch,
     /// The branch, and which files are changed.
-    Git,
     /// What is changed in a file, staging, a commit and throwing the changes away.
-    Changes,
     Tasks,
     /// Language servers: what is wrong in the code, and what they know of it.
     LanguageServers,
@@ -644,20 +643,6 @@ pub trait Backend: Send + Sync {
     /// Ends the search, also one whose start is still on its way. It does not wait.
     fn stop_search(&self, cwd: &Path, search: SearchId);
 
-    /// The branch and the files that differ from the last commit.
-    ///
-    /// # Errors
-    ///
-    /// Fails when git cannot be asked. A folder in no repository has an empty status.
-    fn git_status(&self, cwd: &Path) -> Result<GitStatus>;
-    /// What a file has against the last commit, `None` is all the changed ones. The text of an open
-    /// document goes before that of the disk. The patch has the whole file around the changes, if it
-    /// is not a large one.
-    ///
-    /// # Errors
-    ///
-    /// Fails when git or the files cannot be read.
-    fn diff(&self, cwd: &Path, path: Option<&str>) -> Result<Patch>;
     /// What Claude has changed by the edit of the file at `path`, from the texts in the conversation, so
     /// it stays the same after a commit and after later edits. [`Patch::files`] is empty when the file
     /// is not in the folder now, so that it cannot be opened.
@@ -667,34 +652,6 @@ pub trait Backend: Send + Sync {
     /// [`ErrorKind::Refused`] when the conversation does not have the texts of the edit.
     fn diff_of_edit(&self, cwd: &Path, path: &str, edit: &FileEdit)
     -> Result<Patch>;
-    /// Puts the files into the index of git as they are on the disk, or takes them back out of it.
-    /// A renamed file needs both its paths.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::Refused`] with what git has said when it did not do it.
-    fn set_staged(
-        &self,
-        cwd: &Path,
-        paths: &[String],
-        is_staged: bool,
-    ) -> Result<()>;
-    /// Commits what is staged, all of it: what was staged in a terminal too. The hooks of the
-    /// repository run and it takes as long as they do. When git refuses it, the cause of the error is
-    /// all that git and the hooks have said.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::Refused`] when git or a hook did not let it through.
-    fn commit(&self, cwd: &Path, message: &str) -> Result<()>;
-    /// Brings the files back to the last commit, on the disk and in the index. A file that is not in
-    /// it is gone then. What they are now is in the trash.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::Refused`] with what git has said. Fails when a file cannot be put in the trash,
-    /// and it stays as it is then.
-    fn throw_away(&self, cwd: &Path, paths: &[String]) -> Result<()>;
 
     /// The tasks of the Taskfile in the folder.
     ///

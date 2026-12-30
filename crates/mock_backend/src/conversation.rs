@@ -3,9 +3,10 @@
 use std::time::Duration;
 
 use domain::{
-    EditTexts, FileEdit, ItemContent, LineCounts, Mode, Outcome, ThreadStatus,
-    ToolState, ToolUse, TurnEnd,
+    EditTexts, FileEdit, ItemContent, Mode, Outcome, ThreadStatus, ToolState,
+    ToolUse, TurnEnd,
 };
+use git::LineCounts;
 
 /// One step of an answer.
 #[derive(Clone)]

@@ -17,6 +17,7 @@ use backend::{
 use diagnostics::Diagnostics;
 use domain::BackendError;
 use environment::Known;
+use git::LocalRepositories;
 use gpui_kit::{App, AppContext, TaskExt, application, init, open_window};
 use grammars::{Grammars, Release};
 use paths::Directory;
@@ -125,6 +126,8 @@ fn open_parts(environment: Known) -> domain::Result<(Parts, Layout)> {
         .with_configuration(files);
     let shells =
         LocalShells::new(backend.roots().clone(), programs, environment.clone());
+    let repositories =
+        LocalRepositories::new(backend.roots().clone(), environment.clone());
     let claude = ClaudeSettings {
         environment,
         ..ClaudeSettings::default()
@@ -134,6 +137,7 @@ fn open_parts(environment: Known) -> domain::Result<(Parts, Layout)> {
     let parts = Parts {
         backend: Arc::new(backend),
         shells: Some(Arc::new(shells)),
+        repositories: Some(Arc::new(repositories)),
     };
     Ok((parts, layout))
 }

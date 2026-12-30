@@ -11,10 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use domain::{
-    BackendError, EditTexts, FileEdit, Item, ItemContent, LineCounts, Patch,
-    PatchFile, Result,
-};
+use domain::{BackendError, EditTexts, FileEdit, Item, ItemContent, Result};
+use git::{LineCounts, Patch, PatchFile};
 use git2::DiffOptions;
 use serde_json::Value;
 

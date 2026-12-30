@@ -52,7 +52,6 @@ use gpui_kit::{
     Render, TestAppContext, VisualTestContext, WindowBounds, WindowOptions, px,
 };
 use mock_backend::MockBackend;
-use terminal::Shells;
 use workbench::Workbench;
 use workbench::actions::{
     AddWorkspace, CloseTab, OpenCommands, OpenPalette, ShowSearch, ToggleBottom,
@@ -86,7 +85,7 @@ impl Render for Counted {
 
 fn open(name: &str, workspace: usize, cx: &mut TestAppContext) -> Test {
     let backend = Arc::new(MockBackend::new(Duration::ZERO));
-    let test = open_over(capture(name), backend.clone(), Some(backend), cx);
+    let test = open_over(capture(name), backend.clone(), backend.parts(), cx);
     if workspace > 0 {
         test.act(cx, |state, cx| {
             let workspace = state.workspaces.items()[workspace].clone();
@@ -100,7 +99,7 @@ fn open(name: &str, workspace: usize, cx: &mut TestAppContext) -> Test {
 fn open_over<B: Backend + 'static>(
     capture: Capture,
     backend: Arc<B>,
-    shells: Option<Arc<dyn Shells>>,
+    parts: Parts,
     cx: &mut TestAppContext,
 ) -> Test<B> {
     let diagnostics = capture.diagnostics.clone();
@@ -108,10 +107,6 @@ fn open_over<B: Backend + 'static>(
     cx.update(ui::init);
     cx.update(workbench::init);
     let layout = Layout::load(backend.as_ref());
-    let parts = Parts {
-        backend: backend.clone(),
-        shells,
-    };
     let state = cx.new(|cx| AppState::new(parts, diagnostics, layout, cx));
     let draws = Rc::new(Cell::new(0));
     let opening = cx.update(|cx| {
@@ -178,6 +173,15 @@ impl<B> Test<B> {
         cx.update_window(self.window, |_, window, cx| window.press(key, cx))
             .unwrap();
         self.draw(cx);
+    }
+
+    /// As `read`, for what is in an entity of a part.
+    fn look<T>(
+        &self,
+        cx: &TestAppContext,
+        read: impl FnOnce(&AppState, &gpui_kit::App) -> T,
+    ) -> T {
+        cx.read(|cx| read(self.state.read(cx), cx))
     }
 
     fn read<T>(&self, cx: &TestAppContext, read: impl FnOnce(&AppState) -> T) -> T {
@@ -361,8 +365,9 @@ fn every_page_of_every_workspace_is_drawn(cx: &mut TestAppContext) {
         test.act(cx, app_state::AppState::toggle_sidebar);
 
         // A file, a diff and a terminal next to an open thread and without it.
-        let changed =
-            test.read(cx, |state| state.git.ready().unwrap().changes.clone());
+        let changed = test.look(cx, |state, cx| {
+            state.git_status(cx).unwrap().changes.clone()
+        });
         test.act(cx, |state, cx| state.open_file("Taskfile.yml".into(), cx));
         test.act(cx, |state, cx| state.open_file("locked.txt".into(), cx));
         for change in changed {
@@ -822,20 +827,20 @@ fn changed_file_opens_its_diff_and_the_tab_closes(cx: &mut TestAppContext) {
     let test = open("ui-diff", 0, cx);
     test.act(cx, |state, cx| state.open_panel(Panel::Changes, cx));
     test.click(("change", 0usize), cx);
-    test.read(cx, |state| {
+    test.look(cx, |state, cx| {
         let tab = state.active_tab().unwrap();
         assert_eq!(
             (tab.path.as_str(), tab.kind),
             ("docs/testing.md", TabKind::Diff)
         );
         assert!(
-            state.tab == Some(0) && state.active_diff().unwrap().ready().is_some()
+            state.tab == Some(0) && state.active_diff(cx).unwrap().ready().is_some()
         );
     });
     test.click("diff-unified", cx);
     test.click(("stage", 0usize), cx);
-    assert!(test.read(cx, |state| {
-        state.git.ready().unwrap().changes[0].is_staged()
+    assert!(test.look(cx, |state, cx| {
+        state.git_status(cx).unwrap().changes[0].is_staged()
     }));
 
     test.act(cx, |state, cx| state.open_file("README.md".into(), cx));

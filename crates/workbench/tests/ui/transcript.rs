@@ -262,8 +262,8 @@ fn a_turn_lists_its_files_and_each_opens_its_diff(cx: &mut TestAppContext) {
     assert_eq!(tabs(cx)[0].path, "crates/total/src/total.rs");
     assert!(matches!(tabs(cx)[0].kind, TabKind::Edit(_)));
     let patch = |cx: &TestAppContext| {
-        test.read(cx, |state| {
-            state.active_diff().unwrap().ready().unwrap().text.clone()
+        test.look(cx, |state, cx| {
+            state.active_diff(cx).unwrap().ready().unwrap().text.clone()
         })
     };
     assert!(patch(cx).contains("-    items[1..].iter().sum()"));

@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use app_state::{AppState, Layout, Parts};
+use app_state::{AppState, Layout};
 use domain::{Item, ItemContent, ItemId, ThreadId, ThreadStatus};
 use gpui_kit::{
     AnyWindowHandle, AppContext, Bounds, Context, Entity, HeadlessAppContext,
@@ -144,10 +144,7 @@ fn open() -> Bench {
         let diagnostics = capture.diagnostics.clone();
         open_window(options, cx, move |window, cx| {
             let layout = Layout::default();
-            let parts = Parts {
-                shells: Some(backend.clone()),
-                backend,
-            };
+            let parts = backend.parts();
             let state = cx.new(|cx| AppState::new(parts, diagnostics, layout, cx));
             *opened.borrow_mut() = Some((window.window_handle(), state.clone()));
             let workbench = cx.new(|cx| Workbench::new(state, window, cx));

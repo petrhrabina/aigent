@@ -274,7 +274,7 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState, cx: &App) -> boo
     if let Some(is_offered) = editor::is_offered(action, state) {
         return is_offered;
     }
-    if let Some(is_offered) = changes::is_offered(action, state) {
+    if let Some(is_offered) = changes::is_offered(action, state, cx) {
         return is_offered;
     }
     let is = |other: &dyn Action| action.partial_eq(other);
@@ -333,10 +333,13 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState, cx: &App) -> boo
     if is(&StopThread) {
         return state.working_thread().is_some();
     }
+    if is(&ShowChanges) {
+        return state.offers_changes();
+    }
     if is(&NewTerminal) || is(&ToggleBottom) {
         return state.offers_terminals();
     }
-    let needed: [(Feature, &[&dyn Action]); 9] = [
+    let needed: [(Feature, &[&dyn Action]); 8] = [
         (
             Feature::Threads,
             &[&NewThread, &OpenThreads, &ToggleThreadPanel],
@@ -344,7 +347,6 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState, cx: &App) -> boo
         (Feature::Projects, &[&NewProject]),
         (Feature::Files, &[&ShowExplorer]),
         (Feature::TextSearch, &[&ShowSearch]),
-        (Feature::Changes, &[&ShowChanges]),
         (Feature::Pages, &[&ShowPages]),
         (Feature::Workflows, &[&ShowWorkflows]),
         (Feature::Tasks, &[&OpenTasks]),

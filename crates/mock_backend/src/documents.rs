@@ -6,13 +6,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use domain::{
-    Answer, BackendError, BackendEvent, Change, CopyEnded, CopyError, DocumentCopy,
+    Answer, BackendError, BackendEvent, CopyEnded, CopyError, DocumentCopy,
     DocumentEdit, DocumentOrigin, DocumentText, EventSender, FileEdit,
-    LanguageServers, LineChange, OnDisk, OpenedDocument, Patch, PatchFile,
-    Result as BackendResult, Saved,
+    LanguageServers, OnDisk, OpenedDocument, Result as BackendResult, Saved,
 };
+use git::{Change, Changed, LineChange, Patch, PatchFile};
 
-use crate::git::{Key, Text, Tracked, line_changes};
+use crate::tracked::{Key, Text, Tracked, line_changes};
 
 struct Open {
     /// Another opening of the same file has another one.
@@ -57,11 +57,15 @@ impl State {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct Documents(Arc<Mutex<State>>);
+pub(crate) struct Documents {
+    state: Arc<Mutex<State>>,
+    /// Tells of the changes in git.
+    pub(crate) changed: events::Sender<Changed>,
+}
 
 impl Documents {
     fn state(&self) -> MutexGuard<'_, State> {
-        self.0
+        self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -434,9 +438,8 @@ impl DocumentCopy for MockCopy {
         drop(state);
         if matches!(end, Ok(Saved::Written(_))) {
             let cwd = self.key.0.clone();
-            self.events
-                .send(&BackendEvent::GitChanged { cwd: cwd.clone() });
-            self.events.send(&BackendEvent::PatchesChanged { cwd });
+            self.documents.changed.send(&Changed::Status(cwd.clone()));
+            self.documents.changed.send(&Changed::Patches(cwd));
         }
         Ok(Box::new(move || end))
     }

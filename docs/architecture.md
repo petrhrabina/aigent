@@ -4,7 +4,7 @@ Kód se dělí podle částí aplikace, ne podle vrstev. Část je to, co uživa
 hledání, terminál, stránky, workflow. Všechno, co část potřebuje, je v jejím crate: typy, pravidla,
 přístup k datům i živý stav. Vzorem je Zed, jeho kód se ale nekopíruje, je pod GPL.
 
-Hotové části: `terminal`. Rozdělení ještě neproběhlo celé. Jak jsou crates rozdělené dnes, je v [crates.md](crates.md).
+Hotové části: `terminal`, `git`. Rozdělení ještě neproběhlo celé. Jak jsou crates rozdělené dnes, je v [crates.md](crates.md).
 
 ## Jedna část
 
@@ -19,7 +19,9 @@ Hotové části: `terminal`. Rozdělení ještě neproběhlo celé. Jak jsou cra
   `utils`, `helpers` a `types` neříkají nic a `cargo xtask lint` je odmítne.
 - **Pravidla jsou oddělená od přístupu ven.** Co jde rozhodnout z hodnot, je funkce bez disku, sítě
   a času a testuje se bez nich. Trait má jen to, co ven opravdu sahá.
-- **Falešná implementace je hned vedle traitu**, za `test-support`. Kdo mění trait, mění i ji.
+- **Falešná implementace** nedělá nic mimo proces. Co stačí jedné části, je hned vedle traitu za
+  `test-support` (`FakeShell`). Okno zkouší jeden vymyšlený svět, který umí traity všech částí, dnes je
+  to `MockBackend`.
 - **Stav drží část, ne okno.** Kdo ho potřebuje, dostane entitu, čte ji a poslouchá její události.
   Společný výčet událostí není.
 - **Chyba patří části.** `<část>::Error` přes `thiserror` jmenuje, co se očekává: soubor není, git
@@ -95,6 +97,7 @@ vlastní prostředí za běhu jiných vláken, což je poslední `unsafe`, kter�
 | `process` | jediné spouštění programů s prostředím login shellu | `app/environment`, `Command` z ostatních crates |
 | `db` | spojení se SQLite, vlákno pro zápis a pořadí migrací | zbytek `store` |
 | `root` | jeden proxy pro každou složku: kdy začne, kdy skončí a komu patří jeho zprávy. Zanikne spolu s `proxy` | `backend/handle`, `roots` |
+| `events` | jeden něco řekne a slyší to všichni, kdo poslouchají | `domain/event` |
 | `keeper` | konec toho, co chvíli nikdo nepotřebuje: proxy složky, session Clauda | `backend/keeper` |
 | `loadable` | hodnota, která se načítá, je tu, nebo selhala | `app_state/loadable`, `Listing` z `domain` |
 | `fuzzy` | jak dobře slovo odpovídá textu | `text_util` |

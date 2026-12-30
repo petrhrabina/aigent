@@ -1,13 +1,11 @@
 //! What the backend says by itself, without being asked.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::{
     BackendError, FileDiagnostics, FileMatches, FilesEdit, PageScope, RunId,
     SearchEnd, SearchId, Thread, ThreadId, ThreadStatus, WorkspaceId,
 };
-use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
 /// Mostly it says only what changed. Who shows the thing asks for it again, so what nobody shows is
 /// not read.
@@ -23,12 +21,6 @@ pub enum BackendEvent {
     WorktreesChanged { cwd: PathBuf },
     /// Files or folders came, went or were renamed under `cwd`. A change inside of a file is none.
     FilesChanged { cwd: PathBuf },
-    /// [`crate::Backend::git_status`] of `cwd` has another answer.
-    GitChanged { cwd: PathBuf },
-    /// [`crate::Backend::diff`] and [`crate::DocumentCopy::changes`] can have another answer for the
-    /// files of `cwd`: something was written there, or committed. It comes also when the list of the
-    /// changes is the same.
-    PatchesChanged { cwd: PathBuf },
     /// A language server has looked at a file, open or not. This carries the data, as they are of one
     /// text of the file, which can have another one by the time somebody asked.
     Diagnostics(FileDiagnostics),
@@ -115,58 +107,5 @@ pub struct ServerWork {
     pub percent: Option<u32>,
 }
 
-/// The side of the backend: hands each event to all who listen. Copies share the listeners.
-#[derive(Clone, Default)]
-pub struct EventSender {
-    listeners: Arc<Mutex<Vec<UnboundedSender<BackendEvent>>>>,
-}
-
-impl EventSender {
-    /// The events from now on. Dropping the receiver ends it.
-    pub fn subscribe(&self) -> UnboundedReceiver<BackendEvent> {
-        let (sender, receiver) = unbounded();
-        self.listeners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(sender);
-        receiver
-    }
-
-    /// Can be called from any thread and does not wait. Who has stopped listening, such as a closed
-    /// window, is forgotten.
-    pub fn send(&self, event: &BackendEvent) {
-        self.listeners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|listener| listener.unbounded_send(event.clone()).is_ok());
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn each_listener_hears_what_came_after_it() {
-        let git = || BackendEvent::GitChanged { cwd: "/a".into() };
-        let files = || BackendEvent::FilesChanged { cwd: "/a".into() };
-        let sender = EventSender::default();
-        let mut first = sender.subscribe();
-        sender.send(&git());
-        let mut second = sender.subscribe();
-        #[expect(
-            clippy::redundant_clone,
-            reason = "a copy tells the same listeners, which is what is tried"
-        )]
-        sender.clone().send(&files());
-        assert_eq!(first.try_recv().ok(), Some(git()));
-        assert_eq!(first.try_recv().ok(), Some(files()));
-        assert_eq!(second.try_recv().ok(), Some(files()));
-
-        // A listener that is gone is no error, and the others go on.
-        drop(first);
-        sender.send(&git());
-        assert_eq!(second.try_recv().ok(), Some(git()));
-        assert_eq!(sender.listeners.lock().unwrap().len(), 1);
-    }
-}
+/// The side of the backend, which says them.
+pub type EventSender = events::Sender<BackendEvent>;

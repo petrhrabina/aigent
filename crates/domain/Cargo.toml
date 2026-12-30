@@ -17,9 +17,11 @@ futures    = { workspace = true }
 serde_json = { workspace = true }
 
 diagnostics = { workspace = true }
-language = { workspace = true }
-loadable = { workspace = true }
-settings = { workspace = true }
+events      = { workspace = true }
+git         = { workspace = true }
+language    = { workspace = true }
+loadable    = { workspace = true }
+settings    = { workspace = true }
 
 [lints]
 workspace = true

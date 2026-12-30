@@ -10,7 +10,6 @@ mod colours;
 mod configuration;
 mod documents;
 mod edits;
-mod git;
 mod language_server;
 mod lines;
 mod notifications;
@@ -32,14 +31,15 @@ use std::{env, fs, io};
 use domain::{
     Backend, BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption,
     ConfigurationFile, Decision, DocumentCopy, DocumentOrigin, DocumentText,
-    EventSender, Feature, FileEdit, FileEntry, GitStatus, Joint, Listing,
-    NewProject, NewRun, NewThread, NewWorktree, OpenedDocument, Page, PageContent,
-    PageScope, Patch, Profile, ProfileId, Project, ProjectId, Result, Run, RunId,
-    SchemaInfo, SearchId, SearchQuery, TaskInfo, Thread, ThreadDetail, ThreadId,
-    Trial, Workflow, WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree,
-    WorktreeId, WorktreeLoss, checked_name, folder_name,
+    EventSender, Feature, FileEdit, FileEntry, Joint, Listing, NewProject, NewRun,
+    NewThread, NewWorktree, OpenedDocument, Page, PageContent, PageScope, Profile,
+    ProfileId, Project, ProjectId, Result, Run, RunId, SchemaInfo, SearchId,
+    SearchQuery, TaskInfo, Thread, ThreadDetail, ThreadId, Trial, Workflow,
+    WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree, WorktreeId,
+    WorktreeLoss, checked_name, folder_name,
 };
 use futures::channel::mpsc::UnboundedReceiver;
+use git::Patch;
 use grammars::Grammars;
 use language::{Grammar, Language};
 use parking_lot::Mutex;
@@ -74,7 +74,6 @@ pub struct LocalBackend {
     store: Store,
     /// The proxy of each folder that is used, a main folder or a worktree.
     roots: Roots,
-    git: git::Known,
     /// Held while the main thread of a worktree is looked for and made.
     making_thread: Mutex<()>,
     events: EventSender,
@@ -102,7 +101,6 @@ impl LocalBackend {
         let backend = Self {
             store,
             roots: Roots::new(root::IDLE),
-            git: git::Known::default(),
             making_thread: Mutex::default(),
             events: EventSender::default(),
             threads: None,
@@ -117,10 +115,8 @@ impl LocalBackend {
         backend
     }
 
-    /// Hears what each proxy says by itself. The state is kept before anybody is told that it is another.
+    /// Hears what each proxy says by itself.
     fn listen(&self) {
-        let git = self.git.clone();
-        self.roots.listen(move |cwd, line| git.hears(cwd, line));
         let events = self.events.clone();
         self.roots.listen(move |cwd, line| {
             Reader::new(cwd.to_path_buf(), events.clone(), line.clone())
@@ -253,21 +249,6 @@ impl LocalBackend {
         self.roots.close(cwd);
     }
 
-    /// Has git change the repository of the folder, and waits as long as it takes.
-    fn change_git(
-        &self,
-        cwd: &Path,
-        request: ProxyRequest,
-        failure: &str,
-    ) -> Result<()> {
-        // The hooks and the programs that sign and filter need it.
-        self.environment.wait();
-        match self.ask(cwd, |proxy| proxy.request_long(request))? {
-            Ok(_) => Ok(()),
-            Err(error) => Err(git::not_changed(failure, error)),
-        }
-    }
-
     /// Calls the proxy of the folder. That there is none is an error of its own.
     fn ask<T>(
         &self,
@@ -299,11 +280,6 @@ fn not_opened(error: NoAnswer) -> BackendError {
         }
         error => BackendError::failed("The folder cannot be opened", error),
     }
-}
-
-/// The files as the proxy has them. A path can lead out of the folder, to the rest of the repository.
-fn paths_in(cwd: &Path, paths: &[String]) -> Vec<PathBuf> {
-    paths.iter().map(|path| cwd.join(path)).collect()
 }
 
 /// The workspace by its record, with what only the disk knows.
@@ -370,8 +346,6 @@ impl Backend for LocalBackend {
     fn offers(&self, feature: Feature) -> bool {
         match feature {
             Feature::Files
-            | Feature::Git
-            | Feature::Changes
             | Feature::Projects
             | Feature::FileSearch
             | Feature::TextSearch
@@ -546,21 +520,6 @@ impl Backend for LocalBackend {
 
     fn grammars(&self, language: &'static Language) -> Result<Vec<Grammar>> {
         colours::load(self.grammars.as_ref(), language)
-    }
-
-    fn git_status(&self, cwd: &Path) -> Result<GitStatus> {
-        // It starts for a folder without a repository too, one can come to be there.
-        self.roots.root(cwd).map_err(not_opened)?;
-        if !git::is_in_repository(cwd)? {
-            return Ok(GitStatus::default());
-        }
-        match self.ask(cwd, |_| self.git.of(cwd))? {
-            Ok(known) => Ok(git::status(cwd, &known)),
-            Err(error) => Err(BackendError::failed(
-                format!("The changes in {} are not known", cwd.display()),
-                error,
-            )),
-        }
     }
 
     fn profiles(&self) -> Result<Listing<Profile>> {
@@ -859,43 +818,6 @@ impl Backend for LocalBackend {
         edit: &FileEdit,
     ) -> Result<Patch> {
         edits::patch(cwd, path, edit)
-    }
-
-    fn diff(&self, cwd: &Path, path: Option<&str>) -> Result<Patch> {
-        let request = ProxyRequest::GitPatch {
-            path: path.map(|path| cwd.join(path)),
-        };
-        let what = format!("The diff of {}", path.unwrap_or("all changes"));
-        match self.ask(cwd, |proxy| proxy.request(request))? {
-            Ok(ProxyResponse::GitPatchResponse { patch }) => {
-                Ok(git::patch(cwd, patch))
-            }
-            Ok(_) => Err(no_answer(&what, NoAnswer::Unexpected)),
-            Err(error) => Err(no_answer(&what, error)),
-        }
-    }
-
-    fn set_staged(
-        &self,
-        cwd: &Path,
-        paths: &[String],
-        is_staged: bool,
-    ) -> Result<()> {
-        let paths = paths_in(cwd, paths);
-        let request = ProxyRequest::GitStage { paths, is_staged };
-        self.change_git(cwd, request, "The changes were not staged")
-    }
-
-    fn commit(&self, cwd: &Path, message: &str) -> Result<()> {
-        let message = checked_name(message, "A commit")?.to_string();
-        let request = ProxyRequest::GitCommit { message };
-        self.change_git(cwd, request, "The commit was not made")
-    }
-
-    fn throw_away(&self, cwd: &Path, paths: &[String]) -> Result<()> {
-        let paths = paths_in(cwd, paths);
-        let request = ProxyRequest::GitThrowAway { paths };
-        self.change_git(cwd, request, "The changes were not thrown away")
     }
 
     fn tasks(&self, cwd: &Path) -> Result<Listing<TaskInfo>> {

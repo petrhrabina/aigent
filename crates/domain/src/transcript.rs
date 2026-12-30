@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use crate::{ItemId, LineCounts};
+use crate::ItemId;
+use git::LineCounts;
 
 /// One thing in a conversation. Whoever changes an item makes a new `Arc` of it, so a reader finds
 /// the changed ones by comparing the pointers.

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use app_state::{
     Answer, AppState, CloseWindow, Layout, Notice, NoticeLevel, Panel, PanelSizes,
-    Parts, SearchState, Slot, TabKind, View, WindowPlace,
+    SearchState, Slot, TabKind, View, WindowPlace,
 };
 use diagnostics::{Capture, capture};
 use document::Document;
@@ -20,6 +20,7 @@ use domain::{
     NewWorktree, ProjectId, Saved, SearchEnd, SearchId, SearchQuery, State,
     ThreadId, ThreadStatus, WorkflowId,
 };
+use git::Changed;
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use mock_backend::{MockBackend, long_conversation};
 use serde_json::{Value, json};
@@ -43,11 +44,7 @@ fn start_with(
 ) -> Test {
     let state = cx.new(|cx| {
         let diagnostics = capture.diagnostics.clone();
-        let parts = Parts {
-            backend: backend.clone(),
-            shells: Some(backend.clone()),
-        };
-        AppState::new(parts, diagnostics, layout, cx)
+        AppState::new(backend.parts(), diagnostics, layout, cx)
     });
     cx.run_until_parked();
     Test {
@@ -66,6 +63,15 @@ impl Test {
     ) {
         self.state.update(cx, action);
         cx.run_until_parked();
+    }
+
+    /// As `read`, for what is in an entity of a part.
+    fn look<T>(
+        &self,
+        cx: &TestAppContext,
+        read: impl FnOnce(&AppState, &gpui_kit::App) -> T,
+    ) -> T {
+        cx.read(|cx| read(self.state.read(cx), cx))
     }
 
     fn read<T>(&self, cx: &TestAppContext, read: impl FnOnce(&AppState) -> T) -> T {
@@ -350,23 +356,23 @@ fn tools_follow_the_opened_thread_and_tabs_keep_their_folder(
 ) {
     let test = start("state-root", cx);
     let branch = |cx: &TestAppContext| {
-        test.read(cx, |state| state.git.ready().unwrap().branch.clone())
+        test.look(cx, |state, cx| state.git_status(cx).unwrap().branch.clone())
     };
     assert_eq!(branch(cx).as_deref(), Some("macos-only"));
     test.act(cx, |state, cx| state.open_file("README.md".into(), cx));
 
     let worktree = test.read(cx, |state| state.worktrees.items()[0].clone());
     test.act(cx, |state, cx| state.open_worktree(worktree.id.clone(), cx));
-    test.read(cx, |state| {
+    test.look(cx, |state, cx| {
         assert_eq!(state.root, Some(worktree.id.clone()));
         assert_eq!(state.cwd(), Some(worktree.cwd.clone()));
-        assert_eq!(state.git.ready().unwrap().changes.len(), 4);
+        assert_eq!(state.git_status(cx).unwrap().changes.len(), 4);
     });
     assert_eq!(branch(cx).as_deref(), Some("remove-acp"));
     test.act(cx, |state, cx| {
         state.open_diff("docs/agent-panel.md".into(), cx);
     });
-    test.read(cx, |state| {
+    test.look(cx, |state, cx| {
         // The file from the main folder stayed open next to the diff from the worktree.
         let tabs: Vec<_> = state.tabs.iter().map(|it| (it.kind, &it.cwd)).collect();
         let main = &state.workspace.as_ref().unwrap().cwd;
@@ -374,7 +380,7 @@ fn tools_follow_the_opened_thread_and_tabs_keep_their_folder(
             tabs,
             [(TabKind::File, main), (TabKind::Diff, &worktree.cwd)]
         );
-        let patch = state.active_diff().unwrap().ready().unwrap();
+        let patch = state.active_diff(cx).unwrap().ready().unwrap();
         assert!(patch.text.contains("+++ b/docs/agent-panel.md"));
     });
 
@@ -387,8 +393,8 @@ fn tools_follow_the_opened_thread_and_tabs_keep_their_folder(
 fn commit_takes_the_staged_files_and_closes_their_diffs(cx: &mut TestAppContext) {
     let test = start("state-commit", cx);
     let changes = |cx: &TestAppContext| {
-        test.read(cx, |state| {
-            let changes = state.git.ready().unwrap().changes.iter();
+        test.look(cx, |state, cx| {
+            let changes = state.git_status(cx).unwrap().changes.iter();
             changes.map(|it| it.path.clone()).collect::<Vec<_>>()
         })
     };
@@ -399,21 +405,26 @@ fn commit_takes_the_staged_files_and_closes_their_diffs(cx: &mut TestAppContext)
 
     // Without selected files the commit is refused, that is only a warning.
     test.act(cx, |state, cx| {
-        state.commit("docs: tools".into(), cx).detach();
+        let git = state.changes().unwrap().clone();
+        git.update(cx, |it, cx| it.commit("docs: tools".into(), cx).detach());
     });
     assert_eq!(changes(cx).len(), 2);
     test.act(cx, |state, cx| {
-        let change = state.git.ready().unwrap().changes[0].clone();
-        state.set_staged(&[change], true, cx);
+        let git = state.changes().unwrap().clone();
+        git.update(cx, |it, cx| {
+            let change = it.changed()[0].clone();
+            it.set_staged(&[change], true, cx);
+        });
     });
     test.act(cx, |state, cx| {
-        state.commit("docs: tools".into(), cx).detach();
+        let git = state.changes().unwrap().clone();
+        git.update(cx, |it, cx| it.commit("docs: tools".into(), cx).detach());
     });
     assert_eq!(changes(cx), ["Taskfile.yml"]);
-    test.read(cx, |state| {
+    test.look(cx, |state, cx| {
         let tabs: Vec<_> = state.tabs.iter().map(|it| it.path.as_str()).collect();
         assert_eq!(tabs, ["Taskfile.yml"]);
-        let patch = state.active_diff().unwrap().ready().unwrap();
+        let patch = state.active_diff(cx).unwrap().ready().unwrap();
         assert!(patch.text.contains("Taskfile.yml"));
     });
     let problem = test.capture.diagnostics.problems().pop().unwrap();
@@ -1192,11 +1203,13 @@ fn an_event_loads_only_what_is_in_use(cx: &mut TestAppContext) {
 
     // The tools work over the main folder, another one is loaded when they are switched to it.
     let other = test.read(cx, |state| state.worktrees.items()[0].cwd.clone());
-    send(cx, BackendEvent::GitChanged { cwd: other.clone() });
+    test.backend.send_git(&Changed::Status(other.clone()));
+    cx.run_until_parked();
     send(cx, BackendEvent::FilesChanged { cwd: other });
     assert_eq!((calls("git_status"), version(cx)), (git, 0));
 
-    send(cx, BackendEvent::GitChanged { cwd: main.clone() });
+    test.backend.send_git(&Changed::Status(main.clone()));
+    cx.run_until_parked();
     assert_eq!((calls("git_status"), version(cx)), (git + 1, 0));
     // Nothing is searched for, so nothing is searched again.
     send(cx, BackendEvent::FilesChanged { cwd: main.clone() });
@@ -1222,7 +1235,8 @@ fn an_event_loads_only_what_is_in_use(cx: &mut TestAppContext) {
     } = test;
     drop(state);
     cx.run_until_parked();
-    backend.send(&BackendEvent::GitChanged { cwd: main });
+    backend.send(&BackendEvent::FilesChanged { cwd: main.clone() });
+    backend.send_git(&Changed::Status(main));
     cx.run_until_parked();
     capture.expect_errors(&[]);
 }

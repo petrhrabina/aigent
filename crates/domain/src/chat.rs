@@ -4,7 +4,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::{BackendError, Patch};
+use crate::BackendError;
+use git::Patch;
 
 /// What Claude knows about the conversation besides its items.
 #[derive(Clone, Debug, PartialEq)]

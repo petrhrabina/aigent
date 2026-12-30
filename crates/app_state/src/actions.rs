@@ -8,7 +8,6 @@ use domain::{
 };
 use gpui_kit::{Context, Task};
 
-use crate::changes::HOOKS;
 use crate::data::{Leaving, Loadable, Panel, RemovedWorktree, View};
 use crate::loading::Slot;
 use crate::{AppState, NoticeLevel, update};
@@ -232,7 +231,7 @@ impl AppState {
     ) -> Task<Result<Worktree>> {
         self.note("add worktree", format!("{new:?}"));
         self.change_within(
-            HOOKS,
+            git::HOOKS,
             "The worktree was not added",
             "add_worktree",
             format!("{new:?}"),
@@ -299,7 +298,7 @@ impl AppState {
 
         let has_files = !loss.files.is_empty();
         let ended = self.change_within(
-            HOOKS,
+            git::HOOKS,
             "The worktree was not removed",
             "remove_worktree",
             format!("{id}, with its branch: {with_branch}"),

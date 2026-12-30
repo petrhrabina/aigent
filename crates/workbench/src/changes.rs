@@ -52,7 +52,11 @@ pub(crate) fn commands() -> [Command; 4] {
 }
 
 /// Whether the action has something to do now, `None` when it is not one of these.
-pub(crate) fn is_offered(action: &dyn Action, state: &AppState) -> Option<bool> {
+pub(crate) fn is_offered(
+    action: &dyn Action,
+    state: &AppState,
+    cx: &App,
+) -> Option<bool> {
     let is = |other: &dyn Action| action.partial_eq(other);
     let has_changes = state.active_file().is_some_and(|it| it.state.has_changes);
     if is(&NextChange) || is(&PreviousChange) {
@@ -64,9 +68,8 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState) -> Option<bool> 
         return Some(has_changes);
     }
     is(&ShowAllChanges).then(|| {
-        let git = state.git.ready();
-        state.offers(domain::Feature::Changes)
-            && git.is_some_and(|git| !git.changes.is_empty())
+        let git = state.git_status(cx);
+        state.offers_changes() && git.is_some_and(|git| !git.changes.is_empty())
     })
 }
 

@@ -8,11 +8,11 @@ mod configuration;
 mod conversation;
 mod documents;
 mod files;
-mod git;
 mod pages;
 mod samples;
 mod servers;
 mod simulation;
+mod tracked;
 mod world;
 
 use std::collections::{HashMap, HashSet};
@@ -21,18 +21,20 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
+use app_state::Parts;
 use domain::{
-    Backend, BackendError, BackendEvent, BrickInfo, BusyRun, Change, ChangeKind,
-    ChatOption, CopyError, Decision, DocumentCopy, DocumentOrigin, DocumentText,
-    EventSender, Feature, FileEdit, FileEntry, GitStatus, Item, Joint, Listing,
-    LostFile, NewProject, NewRun, NewThread, NewWorktree, OpenedDocument, Page,
-    PageContent, PageScope, Patch, Profile, ProfileId, Project, ProjectId, Result,
-    Rows, Run, RunId, Saved, SchemaInfo, SearchId, SearchQuery, State, TaskInfo,
-    Thread, ThreadDetail, ThreadId, ThreadStatus, Trial, Workflow, WorkflowId,
-    WorkflowProblem, Workspace, WorkspaceId, Worktree, WorktreeId, WorktreeLoss,
-    checked_name, folder_name, main_thread, parse_taskfile,
+    Backend, BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption, CopyError,
+    Decision, DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature,
+    FileEdit, FileEntry, Item, Joint, Listing, LostFile, NewProject, NewRun,
+    NewThread, NewWorktree, OpenedDocument, Page, PageContent, PageScope, Profile,
+    ProfileId, Project, ProjectId, Result, Rows, Run, RunId, Saved, SchemaInfo,
+    SearchId, SearchQuery, State, TaskInfo, Thread, ThreadDetail, ThreadId,
+    ThreadStatus, Trial, Workflow, WorkflowId, WorkflowProblem, Workspace,
+    WorkspaceId, Worktree, WorktreeId, WorktreeLoss, checked_name, folder_name,
+    main_thread, parse_taskfile,
 };
 use futures::channel::mpsc::UnboundedReceiver;
+use git::{Change, ChangeKind, Changed, Patch, Repositories, Status};
 use language::{Grammar, Language};
 use serde_json::Value;
 use settings::Configuration;
@@ -119,6 +121,16 @@ pub struct MockBackend {
 }
 
 impl MockBackend {
+    /// All parts of the window over this world.
+    #[must_use]
+    pub fn parts(self: &Arc<Self>) -> Parts {
+        Parts {
+            backend: self.clone(),
+            shells: Some(self.clone()),
+            repositories: Some(self.clone()),
+        }
+    }
+
     /// Without workspaces and projects, the caller fills it.
     #[must_use]
     pub fn empty(delay: Duration) -> Self {
@@ -282,10 +294,20 @@ impl MockBackend {
         self.documents.end_next_save(end);
     }
 
+    fn has_folder(&self, cwd: &Path) -> std::result::Result<(), git::Error> {
+        let known = self.answer().check_folder(cwd);
+        known.map_err(|_| git::Error::NoFolder(cwd.to_path_buf()))
+    }
+
+    /// Says that something is another in git.
+    pub fn send_git(&self, changed: &Changed) {
+        self.documents.changed.send(changed);
+    }
+
     fn git_changed(&self, cwd: &Path) {
         let cwd = cwd.to_path_buf();
-        self.send(&BackendEvent::GitChanged { cwd: cwd.clone() });
-        self.send(&BackendEvent::PatchesChanged { cwd });
+        self.send_git(&Changed::Status(cwd.clone()));
+        self.send_git(&Changed::Patches(cwd));
     }
 
     /// A panic in one call must not break all the others.
@@ -781,6 +803,74 @@ impl Shells for MockBackend {
         let (shell, opened) = FakeShell::open(start, branch, status);
         data.terminals.push(shell);
         Ok(opened)
+    }
+}
+
+/// Over the texts in `Documents`, nothing is on the disk.
+impl Repositories for MockBackend {
+    fn changed(&self) -> UnboundedReceiver<Changed> {
+        self.documents.changed.subscribe()
+    }
+
+    fn status(&self, cwd: &Path) -> std::result::Result<Status, git::Error> {
+        self.has_folder(cwd)?;
+        Ok(Status {
+            branch: Some(self.data().branch(cwd)),
+            changes: self.documents.changes(cwd),
+            ..Status::default()
+        })
+    }
+
+    fn diff(
+        &self,
+        cwd: &Path,
+        path: Option<&str>,
+    ) -> std::result::Result<Patch, git::Error> {
+        self.has_folder(cwd)?;
+        Ok(self.documents.patch(cwd, path))
+    }
+
+    fn set_staged(
+        &self,
+        cwd: &Path,
+        paths: &[String],
+        is_staged: bool,
+    ) -> std::result::Result<(), git::Error> {
+        self.has_folder(cwd)?;
+        self.documents.stage(cwd, paths, is_staged)?;
+        self.git_changed(cwd);
+        Ok(())
+    }
+
+    fn commit(
+        &self,
+        cwd: &Path,
+        message: &str,
+    ) -> std::result::Result<(), git::Error> {
+        if message.trim().is_empty() {
+            return Err(git::Error::refused("A commit needs a message"));
+        }
+        self.has_folder(cwd)?;
+        if let Some(refusal) = self.data().next_commit.take() {
+            return Err(refusal.into());
+        }
+        self.documents.commit(cwd)?;
+        self.git_changed(cwd);
+        Ok(())
+    }
+
+    fn throw_away(
+        &self,
+        cwd: &Path,
+        paths: &[String],
+    ) -> std::result::Result<(), git::Error> {
+        self.has_folder(cwd)?;
+        self.documents.throw_away(cwd, paths)?;
+        for path in paths {
+            self.file_changed(cwd, path);
+        }
+        self.git_changed(cwd);
+        Ok(())
     }
 }
 
@@ -1656,16 +1746,6 @@ impl Backend for MockBackend {
     /// Each search is at its end once it was started.
     fn stop_search(&self, _: &Path, _: SearchId) {}
 
-    fn git_status(&self, cwd: &Path) -> Result<GitStatus> {
-        let data = self.answer();
-        data.check_folder(cwd)?;
-        Ok(GitStatus {
-            branch: Some(data.branch(cwd)),
-            changes: self.documents.changes(cwd),
-            ..GitStatus::default()
-        })
-    }
-
     fn diff_of_edit(
         &self,
         cwd: &Path,
@@ -1674,44 +1754,6 @@ impl Backend for MockBackend {
     ) -> Result<Patch> {
         let is_there = self.answer().files_in(cwd)?.text(path).is_ok();
         documents::patch_of_edit(path, edit, is_there)
-    }
-
-    fn diff(&self, cwd: &Path, path: Option<&str>) -> Result<Patch> {
-        self.answer().check_folder(cwd)?;
-        Ok(self.documents.patch(cwd, path))
-    }
-
-    fn set_staged(
-        &self,
-        cwd: &Path,
-        paths: &[String],
-        is_staged: bool,
-    ) -> Result<()> {
-        self.answer().check_folder(cwd)?;
-        self.documents.stage(cwd, paths, is_staged)?;
-        self.git_changed(cwd);
-        Ok(())
-    }
-
-    fn commit(&self, cwd: &Path, message: &str) -> Result<()> {
-        checked_name(message, "A commit")?;
-        self.answer().check_folder(cwd)?;
-        if let Some(refusal) = self.data().next_commit.take() {
-            return Err(refusal);
-        }
-        self.documents.commit(cwd)?;
-        self.git_changed(cwd);
-        Ok(())
-    }
-
-    fn throw_away(&self, cwd: &Path, paths: &[String]) -> Result<()> {
-        self.answer().check_folder(cwd)?;
-        self.documents.throw_away(cwd, paths)?;
-        for path in paths {
-            self.file_changed(cwd, path);
-        }
-        self.git_changed(cwd);
-        Ok(())
     }
 
     fn tasks(&self, cwd: &Path) -> Result<Listing<TaskInfo>> {

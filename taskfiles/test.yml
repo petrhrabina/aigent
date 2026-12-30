@@ -56,9 +56,12 @@ tasks:
       Vstup, který test shodil, se uloží vedle zdrojáku do souboru .proptest-regressions a příště se zkusí první.
     deps: [':claude_agent:build']
     preconditions: *nextest
-    env:
-      PROPTEST_CASES: '{{.CASES | default "10000"}}'
-    cmd: '{{.NEXTEST}} -E ''test(/properties::/)'' {{.CLI_ARGS}}'
+    vars:
+      CASES: '{{.CASES | default "10000"}}'
+    cmds:
+      - PROPTEST_CASES={{.CASES}} {{.NEXTEST}} -E 'test(/properties::/) - package(store)' {{.CLI_ARGS}}
+      # Každý vstup tu založí celou databázi, takže jich je desetina.
+      - PROPTEST_CASES={{div (atoi .CASES) 10}} {{.NEXTEST}} -E 'test(/properties::/) & package(store)' {{.CLI_ARGS}}
 
   mutants:
     desc: 'Schválně rozbíjí změněný kód a hlásí, čeho si testy nevšimly (cargo-mutants)'

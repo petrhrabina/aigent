@@ -85,11 +85,8 @@ impl AppState {
             return;
         }
         self.data.root = root;
-        self.data.git = Loadable::Loading;
-        self.data.commit_error = None;
-        for slot in [Slot::Git, Slot::Tasks] {
-            self.reload(slot, cx);
-        }
+        self.show_changes(cx);
+        self.reload(Slot::Tasks, cx);
         self.look_at_servers();
         self.search_elsewhere(cx);
     }
@@ -98,7 +95,7 @@ impl AppState {
     pub(crate) fn forget_tabs(&mut self) {
         self.data.tabs.clear();
         self.data.files.clear();
-        self.data.diffs.clear();
+        self.diffs.clear();
         self.data.edits.clear();
         self.data.workflow_drafts.clear();
         self.data.tab = None;
@@ -108,8 +105,6 @@ impl AppState {
     pub(crate) fn forget_code(&mut self) {
         let data = &mut self.data;
         data.root = None;
-        data.git = Loadable::Loading;
-        data.commit_error = None;
         data.throw_away = None;
         data.tasks = Loadable::Loading;
         data.back.clear();
@@ -250,7 +245,7 @@ impl AppState {
         };
         self.data.tabs.remove(index);
         self.data.files.remove(tab);
-        self.data.diffs.remove(tab);
+        self.diffs.remove(tab);
         if let TabKind::Edit(number) = tab.kind {
             self.data.edits.remove(&number);
         }

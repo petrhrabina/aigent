@@ -33,6 +33,7 @@ floem_rope = { workspace = true }
 app_types    = { workspace = true }
 claude_agent = { workspace = true }
 domain       = { workspace = true }
+git          = { workspace = true }
 grammars     = { workspace = true }
 keeper       = { workspace = true }
 language     = { workspace = true }

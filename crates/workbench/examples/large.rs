@@ -13,13 +13,14 @@
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use std::{env, fs};
 
 use app_state::{AppState, Layout, Parts};
 use backend::LocalBackend;
 use domain::Backend;
+use git::LocalRepositories;
 use gpui_kit::component::RopeExt as _;
 use gpui_kit::component::diff::{DiffFile, DiffState};
 use gpui_kit::component::input::{EditorState, Redo, Undo};
@@ -180,7 +181,10 @@ fn open(folder: &Path) -> Bench {
         open_window(options, cx, move |window, cx| {
             let diagnostics = capture.diagnostics.clone();
             let layout = Layout::default();
+            let environment = Arc::new(OnceLock::from(()));
+            let git = LocalRepositories::new(backend.roots().clone(), environment);
             let parts = Parts {
+                repositories: Some(Arc::new(git)),
                 backend: Arc::new(backend),
                 shells: None,
             };
@@ -257,7 +261,7 @@ fn diffs(bench: &mut Bench, cwd: &Path, wanted: &str) {
         }
         // What of it the thread of the window does.
         let patch = bench.in_window(|_, cx| {
-            let patch = state.read(cx).active_diff().and_then(|it| it.ready());
+            let patch = state.read(cx).active_diff(cx).and_then(|it| it.ready());
             patch.expect("the diff is loaded").text.clone()
         });
         let parse = || DiffFile::parse(&patch).expect("a patch");

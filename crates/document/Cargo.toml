@@ -27,8 +27,9 @@ lsp-types = { version = "0.97.0" }
 
 domain   = { workspace = true }
 encoding = { workspace = true }
+fuzzy    = { workspace = true }
+git      = { workspace = true }
 language = { workspace = true }
-fuzzy     = { workspace = true }
 
 [dev-dependencies]
 gpui-kit   = { workspace = true, features = ["test-support"] }
@@ -36,11 +37,11 @@ proptest   = { workspace = true }
 serde_json = { workspace = true }
 tempfile   = { workspace = true }
 
-backend      = { workspace = true }
-diagnostics  = { workspace = true }
-paths        = { workspace = true, features = ["test-support"] }
-plugin_host  = { workspace = true, features = ["test-support"] }
-store        = { workspace = true }
+backend     = { workspace = true }
+diagnostics = { workspace = true }
+paths       = { workspace = true, features = ["test-support"] }
+plugin_host = { workspace = true, features = ["test-support"] }
+store       = { workspace = true }
 
 [lints]
 workspace = true

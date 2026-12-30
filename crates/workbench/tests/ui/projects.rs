@@ -104,9 +104,9 @@ async fn a_project_is_worked_on_in_a_worktree_from_its_start_to_its_end(
     assert_eq!(thread.cwd, worktree.cwd);
     test.act(cx, |state, cx| state.open_panel(Panel::FileExplorer, cx));
     assert_eq!(test.tree(cx), ["a.txt", "only-here.txt"]);
-    test.wait_for(cx, |_, state| {
-        let changes = state.git.ready().map(|it| it.changes.clone());
-        changes.is_some_and(|it| it.len() == 1 && it[0].path == "only-here.txt")
+    test.wait_for_git(cx, |git| {
+        let changes = &git.changes;
+        changes.len() == 1 && changes[0].path == "only-here.txt"
     })
     .await;
     test.expect_rest(cx);

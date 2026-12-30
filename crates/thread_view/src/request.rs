@@ -3,9 +3,8 @@
 //! cannot end at something else.
 
 use app_state::AppState;
-use domain::{
-    Decision, Patch, Permission, Question, Request, RequestKind, ThreadId,
-};
+use domain::{Decision, Permission, Question, Request, RequestKind, ThreadId};
+use git::Patch;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, Sizable, StyledExt,
     button::Button,

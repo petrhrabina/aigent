@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use domain::{Change, ChangeKind, LineChange, LineCounts, Staged};
+use git::{Change, ChangeKind, LineChange, LineCounts, Staged};
 use similar::TextDiff;
 
 /// The folder and the path from it.

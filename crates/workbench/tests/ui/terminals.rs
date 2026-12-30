@@ -334,7 +334,7 @@ fn the_terminals_stand_the_same_after_a_restart(cx: &mut TestAppContext) {
         .unwrap();
     drop(state);
     cx.run_until_parked();
-    let test = open_over(capture, backend.clone(), Some(backend), cx);
+    let test = open_over(capture, backend.clone(), backend.parts(), cx);
     assert_eq!(test.terminals(cx).len(), 3);
     assert_eq!(test.places(cx), places);
     // A shell starts when it is seen, the first tab of the left group is not.

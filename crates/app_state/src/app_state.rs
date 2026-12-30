@@ -35,6 +35,7 @@ use diagnostics::{Diagnostics, Failure, SHOWN};
 use document::KnownDiagnostics;
 use domain::{Backend, Feature, RunId, ThreadId};
 use futures::StreamExt;
+use git::{Changes, Repositories};
 use gpui_kit::{
     AppContext, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity,
 };
@@ -73,18 +74,19 @@ pub enum NoticeLevel {
 pub struct Parts {
     pub backend: Arc<dyn Backend>,
     pub shells: Option<Arc<dyn Shells>>,
+    pub repositories: Option<Arc<dyn Repositories>>,
 }
 
 pub struct AppState {
     data: Data,
     backend: Arc<dyn Backend>,
     terminals: Option<Entity<Terminals>>,
+    changes: Option<Entity<Changes>>,
+    diffs: HashMap<EditorTab, changes::OpenDiff>,
     diagnostics: Diagnostics,
     /// The loads that run. A new load of the same data takes the place of the old one, which ends
     /// it.
     loads: HashMap<Slot, Task<()>>,
-    /// The last load of a diff.
-    diff_load: Option<changes::DiffLoad>,
     run_reads: workflows::RunReads,
     /// Waiting for the next read of the open conversation.
     chat_ticker: Option<Task<()>>,
@@ -148,7 +150,11 @@ impl AppState {
         layout: Layout,
         cx: &mut Context<Self>,
     ) -> Self {
-        let Parts { backend, shells } = parts;
+        let Parts {
+            backend,
+            shells,
+            repositories,
+        } = parts;
         let mut problems = diagnostics.watch();
         cx.spawn(async move |this, cx| {
             while problems.next().await.is_some() {
@@ -179,13 +185,19 @@ impl AppState {
             Self::follow_terminals(terminals, cx);
         }
 
+        let changes = repositories.map(|it| cx.new(|cx| Changes::new(it, cx)));
+        if let Some(changes) = &changes {
+            Self::follow_changes(changes, cx);
+        }
+
         let mut state = Self {
             data: Data::restored(&layout),
             backend,
             terminals,
+            changes,
+            diffs: HashMap::new(),
             diagnostics,
             loads: HashMap::new(),
-            diff_load: None,
             run_reads: workflows::RunReads::default(),
             chat_ticker: None,
             is_thread_stale: false,
@@ -243,8 +255,6 @@ impl AppState {
                 Feature::Files
                 | Feature::FileSearch
                 | Feature::TextSearch
-                | Feature::Git
-                | Feature::Changes
                 | Feature::Tasks
                 | Feature::LanguageServers => {
                     self.data.workspace.as_ref().is_some_and(|it| !it.missing)
@@ -255,6 +265,9 @@ impl AppState {
     /// Whether there is something to show in the panel.
     #[must_use]
     pub fn offers_panel(&self, panel: Panel) -> bool {
+        if panel == Panel::Changes {
+            return self.offers_changes();
+        }
         panel.feature().is_none_or(|feature| self.offers(feature))
     }
 
@@ -316,6 +329,7 @@ impl AppState {
         self.tell_folders();
         let mut snapshot = self.data.snapshot();
         snapshot["terminals"] = self.terminals_snapshot(cx);
+        snapshot["git"] = self.changes_snapshot(cx);
         self.diagnostics.set_state(snapshot);
         self.keep_layout(cx);
         cx.notify();

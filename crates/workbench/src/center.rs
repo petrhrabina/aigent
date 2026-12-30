@@ -264,7 +264,7 @@ impl Workbench {
     /// From an edit of Claude to its file as it is now. One that is gone has none of them.
     fn ways_from_edit(&self, cx: &Context<Self>) -> Vec<Button> {
         let state = self.state.read(cx);
-        let Some(path) = state.file_of_edit().map(str::to_string) else {
+        let Some(path) = state.file_of_edit(cx).map(str::to_string) else {
             return Vec::new();
         };
         let opening = self.state.clone();
@@ -280,7 +280,7 @@ impl Workbench {
                 });
             });
         let comparing = self.state.clone();
-        let diff = state.is_edited_file_changed().then(|| {
+        let diff = state.is_edited_file_changed(cx).then(|| {
             Button::new("diff-of-edited-file")
                 .ghost()
                 .xsmall()

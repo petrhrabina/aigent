@@ -10,8 +10,8 @@ mod lines;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use app_state::{AppState, EditorTab, Loadable, Slot, update};
-use domain::Patch;
+use app_state::{AppState, EditorTab, Slot, update};
+use git::Patch;
 use gpui_kit::component::diff::{
     Diff, DiffChangeIndicator, DiffFile, DiffHunkSeparator, DiffLinePosition,
     DiffMode, DiffSide, DiffState,
@@ -22,6 +22,7 @@ use gpui_kit::{
     ParentElement, Render, SharedString, Styled, Task, TestSupportExt, Window, div,
 };
 use language::Language;
+use loadable::Loadable;
 use ui::{failed, loading, message};
 
 /// A longer patch is shown only when the user wants it, as the library prepares all of its lines on
@@ -89,7 +90,7 @@ impl DiffView {
             return;
         };
         let state = self.state.read(cx);
-        let Some(Loadable::Ready(patch)) = state.active_diff() else {
+        let Some(Loadable::Ready(patch)) = state.active_diff(cx) else {
             return;
         };
         if let Some(shown) = self.shown.get_mut(&tab)
@@ -395,10 +396,10 @@ impl Render for DiffView {
         let Some(tab) = self.tab(cx) else {
             return div().into_any_element();
         };
-        if let Some(Loadable::Failed(error)) = self.state.read(cx).active_diff() {
+        if let Some(Loadable::Failed(error)) = self.state.read(cx).active_diff(cx) {
             let state = self.state.clone();
             return failed("retry-diff", error, move |_, _, cx| {
-                state.update(cx, |state, cx| state.retry(Slot::Diff, cx));
+                state.update(cx, |state, cx| state.retry(Slot::File, cx));
             });
         }
         let Some(shown) = self.shown.get(&tab) else {

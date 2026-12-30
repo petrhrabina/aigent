@@ -9,7 +9,6 @@ use domain::{
 use gpui_kit::{AppContext, Context, Task};
 use serde_json::{Value, json};
 
-use crate::changes::HOOKS;
 use crate::data::{EditorTab, Leaving, Loadable, TabKind, View};
 use crate::definition::{StepKey, WorkflowChange, WorkflowDraft, empty, input_from};
 use crate::loading::{Slot, observe, observe_within};
@@ -186,7 +185,7 @@ impl AppState {
         self.note("start run", &params);
         // The first one waits for the environment of the shell.
         self.change_within(
-            HOOKS,
+            git::HOOKS,
             "The workflow was not started",
             "start_run",
             params,
@@ -740,7 +739,7 @@ impl AppState {
             let brick = tried["brick"].as_str().unwrap_or_default().to_string();
             // It takes as long as the server does.
             observe_within(
-                HOOKS,
+                git::HOOKS,
                 backend.as_ref(),
                 "try_step",
                 &brick,

@@ -24,7 +24,6 @@ use gpui_kit::{
     TestSupportExt, div, px,
 };
 use language::{LANGUAGES, Language};
-use ui::branch_name;
 
 use crate::Workbench;
 use crate::actions::{NewThread, OpenThreads, ShowProblems, ToggleBottom};
@@ -64,9 +63,7 @@ impl Workbench {
             .h(HEIGHT)
             .py_0()
             .when(data.offers_terminals(), |bar| bar.left(bottom))
-            .when(data.offers(Feature::Git), |bar| {
-                bar.left(root(&self.state, cx))
-            })
+            .when(data.offers_changes(), |bar| bar.left(root(&self.state, cx)))
             .left(problems(&self.state, cx))
             .when_some(data.server_works.first(), |bar, work| {
                 bar.left(server_work(work, data.server_works.len(), cx))
@@ -355,10 +352,8 @@ fn thread_tab(
 /// worktrees there is nothing to choose.
 fn root(state: &Entity<AppState>, cx: &App) -> AnyElement {
     let data = state.read(cx);
-    let branch = data
-        .git
-        .ready()
-        .map_or_else(|| "…".to_string(), branch_name);
+    let git = data.git_status(cx);
+    let branch = git.map_or("…", git::Status::branch_name).to_string();
     if !data.offers(Feature::Projects) {
         return h_flex()
             .id("branch")

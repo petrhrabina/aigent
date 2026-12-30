@@ -1,34 +1,145 @@
-//! git by the proxy as the domain has it: the state, the patches and the changes of the repository.
+//! git by the proxy of each folder, which keeps its state up to date.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
-use std::error::Error;
-use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use domain::{
-    BackendError, Change, ChangeKind, ErrorKind, GitStatus, LeftOut, LineCounts,
-    Operation, Patch, PatchFile, Result, Staged,
-};
+use crossbeam_channel::{Receiver, bounded, select};
+use events::Sender;
+use futures::channel::mpsc::UnboundedReceiver;
 use git2::{ErrorCode, Repository, RepositoryOpenFlags};
+use parking_lot::Mutex;
+use root::{Line, Listener, Roots};
 use rpc::{
-    RpcError,
     core::CoreNotification,
+    proxy::{ProxyRequest, ProxyResponse},
     source_control::{self as told, DiffInfo, FileDiff},
 };
 
-use crossbeam_channel::{Receiver, Sender, bounded, select};
-use parking_lot::Mutex;
-use root::{Error as NoAnswer, Line, Listener};
+use crate::{
+    Change, ChangeKind, Changed, Error, LeftOut, LineCounts, Operation, Patch,
+    PatchFile, Repositories, Staged, Status,
+};
+
+/// The repositories on the disk.
+pub struct LocalRepositories {
+    roots: Roots,
+    known: Known,
+    events: Sender<Changed>,
+    /// Set once the environment of the login shell is known.
+    environment: Arc<OnceLock<()>>,
+}
+
+impl LocalRepositories {
+    /// What changes a repository waits until `environment` is set: the hooks and the programs that sign
+    /// and filter need it.
+    #[must_use]
+    pub fn new(roots: Roots, environment: Arc<OnceLock<()>>) -> Self {
+        let (known, events) = (Known::default(), Sender::default());
+        let (hearing, telling) = (known.clone(), events.clone());
+        roots.listen(move |cwd, line| hearing.hears(cwd, line, telling.clone()));
+        Self {
+            roots,
+            known,
+            events,
+            environment,
+        }
+    }
+
+    /// Has git change the repository of the folder, and waits as long as it takes.
+    fn change(
+        &self,
+        cwd: &Path,
+        request: ProxyRequest,
+        failure: &str,
+    ) -> Result<(), Error> {
+        self.environment.wait();
+        let changed = self.roots.ask(cwd, |root| root.request_long(request));
+        match changed {
+            Ok(_) => Ok(()),
+            Err(error) => Err(Error::of_answer(failure, error)),
+        }
+    }
+}
+
+impl Repositories for LocalRepositories {
+    fn changed(&self) -> UnboundedReceiver<Changed> {
+        self.events.subscribe()
+    }
+
+    fn status(&self, cwd: &Path) -> Result<Status, Error> {
+        let what = || format!("The changes in {} are not known", cwd.display());
+        // It starts for a folder without a repository too, one can come to be there.
+        self.roots
+            .root(cwd)
+            .map_err(|error| Error::of_answer(&what(), error))?;
+        if !is_in_repository(cwd)? {
+            return Ok(Status::default());
+        }
+        match self.roots.ask(cwd, |_| self.known.of(cwd)) {
+            Ok(known) => Ok(status(cwd, &known)),
+            Err(error) => Err(Error::of_answer(&what(), error)),
+        }
+    }
+
+    fn diff(&self, cwd: &Path, path: Option<&str>) -> Result<Patch, Error> {
+        let request = ProxyRequest::GitPatch {
+            path: path.map(|path| cwd.join(path)),
+        };
+        let answer = self.roots.ask(cwd, |root| match root.request(request)? {
+            ProxyResponse::GitPatchResponse { patch } => Ok(patch),
+            _ => Err(root::Error::Unexpected),
+        });
+        match answer {
+            Ok(told) => Ok(patch(cwd, told)),
+            Err(error) => {
+                let of = path.unwrap_or("all changes");
+                let what = format!("The diff of {of} cannot be read");
+                Err(Error::of_answer(&what, error))
+            }
+        }
+    }
+
+    fn set_staged(
+        &self,
+        cwd: &Path,
+        paths: &[String],
+        is_staged: bool,
+    ) -> Result<(), Error> {
+        let paths = paths_in(cwd, paths);
+        let request = ProxyRequest::GitStage { paths, is_staged };
+        self.change(cwd, request, "The changes were not staged")
+    }
+
+    fn commit(&self, cwd: &Path, message: &str) -> Result<(), Error> {
+        let message = message.trim().to_string();
+        if message.is_empty() {
+            return Err(Error::refused("A commit needs a message"));
+        }
+        let request = ProxyRequest::GitCommit { message };
+        self.change(cwd, request, "The commit was not made")
+    }
+
+    fn throw_away(&self, cwd: &Path, paths: &[String]) -> Result<(), Error> {
+        let paths = paths_in(cwd, paths);
+        let request = ProxyRequest::GitThrowAway { paths };
+        self.change(cwd, request, "The changes were not thrown away")
+    }
+}
+
+/// The files as the proxy has them. A path can lead out of the folder, to the rest of the repository.
+fn paths_in(cwd: &Path, paths: &[String]) -> Vec<PathBuf> {
+    paths.iter().map(|path| cwd.join(path)).collect()
+}
 
 /// How long the first look of the proxy at a repository may take.
 const LIMIT: Duration = Duration::from_secs(30);
 
 /// The state of git in each folder, as its proxy has told it last.
 #[derive(Clone, Default)]
-pub(crate) struct Known(Arc<Mutex<HashMap<PathBuf, State>>>);
+struct Known(Arc<Mutex<HashMap<PathBuf, State>>>);
 
 #[derive(Clone)]
 struct State {
@@ -39,16 +150,17 @@ struct State {
 }
 
 /// Hears the state of one folder.
-pub(crate) struct Hears {
+struct Hears {
     all: Known,
     cwd: PathBuf,
     state: State,
     /// Dropped once the state is known, which wakes who waits for it.
-    telling: Option<Sender<Infallible>>,
+    telling: Option<crossbeam_channel::Sender<Infallible>>,
+    events: Sender<Changed>,
 }
 
 impl Known {
-    pub fn hears(&self, cwd: &Path, line: &Line) -> Hears {
+    fn hears(&self, cwd: &Path, line: &Line, events: Sender<Changed>) -> Hears {
         let (telling, is_told) = bounded(0);
         let state = State {
             told: Arc::default(),
@@ -61,32 +173,40 @@ impl Known {
             cwd: cwd.to_path_buf(),
             state,
             telling: Some(telling),
+            events,
         }
     }
 
     /// The last known state. The first time waits until the proxy has looked at it, so the folder has
     /// to be in a repository: of another one the proxy says nothing.
-    pub fn of(&self, cwd: &Path) -> std::result::Result<DiffInfo, NoAnswer> {
+    fn of(&self, cwd: &Path) -> Result<DiffInfo, root::Error> {
         let state = self.0.lock().get(cwd).cloned();
-        let state = state.ok_or(NoAnswer::Ended)?;
+        let state = state.ok_or(root::Error::Ended)?;
         select! {
             recv(state.is_told) -> _ => {}
-            default(LIMIT) => return Err(NoAnswer::Late(LIMIT)),
+            default(LIMIT) => return Err(root::Error::Late(LIMIT)),
         }
         // A state that no thread keeps up to date is not told.
         if state.line.has_ended() {
-            return Err(NoAnswer::Ended);
+            return Err(root::Error::Ended);
         }
         let told = state.told.lock().clone();
-        told.ok_or(NoAnswer::Ended)
+        told.ok_or(root::Error::Ended)
     }
 }
 
 impl Listener for Hears {
     fn hear(&mut self, message: &CoreNotification) {
-        if let CoreNotification::DiffInfo { diff } = message {
-            *self.state.told.lock() = Some(diff.clone());
-            self.telling = None;
+        match message {
+            CoreNotification::DiffInfo { diff } => {
+                *self.state.told.lock() = Some(diff.clone());
+                self.telling = None;
+                self.events.send(&Changed::Status(self.cwd.clone()));
+            }
+            CoreNotification::PatchesChanged {} => {
+                self.events.send(&Changed::Patches(self.cwd.clone()));
+            }
+            _ => {}
         }
     }
 }
@@ -105,20 +225,20 @@ impl Drop for Hears {
 }
 
 /// Whether git knows `cwd`. The proxy asks the same way, and says nothing when the answer is no.
-pub(crate) fn is_in_repository(cwd: &Path) -> Result<bool> {
+fn is_in_repository(cwd: &Path) -> Result<bool, Error> {
     let flags = RepositoryOpenFlags::CROSS_FS;
     match Repository::open_ext(cwd, flags, &[] as &[&Path]) {
         // A bare one has no files that could differ.
         Ok(repository) => Ok(repository.workdir().is_some()),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(false),
-        Err(error) => Err(BackendError::failed(
+        Err(error) => Err(Error::failed(
             format!("The repository of {} cannot be opened", cwd.display()),
             error,
         )),
     }
 }
 
-pub(crate) fn status(cwd: &Path, known: &DiffInfo) -> GitStatus {
+fn status(cwd: &Path, known: &DiffInfo) -> Status {
     let changes = known.diffs.iter().zip(&known.states);
     let changes = changes.filter_map(|(diff, state)| {
         let (old, kind) = match diff {
@@ -151,7 +271,7 @@ pub(crate) fn status(cwd: &Path, known: &DiffInfo) -> GitStatus {
             }),
         })
     });
-    GitStatus {
+    Status {
         branch: Some(known.head.clone()),
         is_detached: known.is_detached,
         operation: known.operation.map(|operation| match operation {
@@ -164,7 +284,7 @@ pub(crate) fn status(cwd: &Path, known: &DiffInfo) -> GitStatus {
     }
 }
 
-pub(crate) fn patch(cwd: &Path, patch: told::Patch) -> Patch {
+fn patch(cwd: &Path, patch: told::Patch) -> Patch {
     // For the window a name that is no text is only one more thing to show.
     let from = |path: &Path| {
         path_from(cwd, path).unwrap_or_else(|| path.to_string_lossy().into_owned())
@@ -181,36 +301,6 @@ pub(crate) fn patch(cwd: &Path, patch: told::Patch) -> Patch {
         text: patch.text,
         files: files.collect(),
         left_out: left_out.collect(),
-    }
-}
-
-/// All that git and the hooks have written before the end.
-#[derive(Debug)]
-struct Said(String);
-
-impl fmt::Display for Said {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
-    }
-}
-
-impl Error for Said {}
-
-/// Why git was not changed. git says the reason last, the lines before it are in the cause.
-pub(crate) fn not_changed(what: &str, error: NoAnswer) -> BackendError {
-    match error {
-        NoAnswer::Refused(error) if error.code == RpcError::REFUSED_BY_GIT => {
-            let lines = error.message.lines().map(str::trim);
-            let mut lines = lines.filter(|line| !line.is_empty());
-            let last = lines.next_back().unwrap_or(what).to_string();
-            if lines.next().is_none() {
-                return BackendError::refused(last);
-            }
-            let mut refused = BackendError::failed(last, Said(error.message));
-            refused.kind = ErrorKind::Refused;
-            refused
-        }
-        error => BackendError::failed(what, error),
     }
 }
 
@@ -282,23 +372,5 @@ mod tests {
         };
         assert_eq!(first.lines, Some(lines));
         assert_eq!(status.changes[1].lines, None);
-    }
-
-    #[test]
-    fn the_reason_of_git_is_its_last_line_and_the_rest_the_cause() {
-        let refused = |message: &str| {
-            let error = RpcError {
-                code: RpcError::REFUSED_BY_GIT,
-                message: message.to_string(),
-            };
-            let error = not_changed("No commit", NoAnswer::Refused(error));
-            (error.kind, error.message.clone(), error.causes())
-        };
-        let kind = ErrorKind::Refused;
-        assert_eq!(refused("one\n"), (kind, "one".into(), vec![]));
-        let all = "test a\ntest b failed\n\n";
-        let expected = (kind, "test b failed".into(), vec![all.to_string()]);
-        assert_eq!(refused(all), expected);
-        assert_eq!(refused(""), (kind, "No commit".into(), vec![]));
     }
 }

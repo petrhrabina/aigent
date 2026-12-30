@@ -1,21 +1,118 @@
-//! Actions over the changes in git: the diffs, staging, the commit and throwing changes away.
+//! What the window decides about the changes in git: which diffs are open, and what is asked before
+//! changes are thrown away. The changes themselves are in [`Changes`].
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
-use domain::{Backend, BackendError, Change, FileEdit, Patch, Result};
-use gpui_kit::{AppContext, Context};
+use diagnostics::Failure;
+use domain::{BackendError, FileEdit};
+use git::{Change, Changes, Diff, Event, Patch, Status};
+use gpui_kit::{App, AppContext, Context, Entity, Subscription};
 use language::Language;
 
-use crate::data::{EditorTab, Loadable, TabKind, ThrowAway};
-use crate::loading::{observe, observe_within};
-use crate::{AppState, NoticeLevel, update};
+use crate::data::{EditorTab, TabKind, ThrowAway};
+use crate::{AppState, NoticeLevel};
 
-/// The hooks of a repository run its tests too, so a commit of minutes is not slow.
-pub(crate) const HOOKS: Duration = Duration::from_mins(30);
+/// The patch of a diff, with the error of git.
+type Shown = loadable::Loadable<Arc<Patch>, git::Error>;
+
+/// The diff of an open tab.
+pub(crate) struct OpenDiff {
+    diff: Entity<Diff>,
+    _watches: [Subscription; 2],
+}
 
 impl AppState {
+    /// Joins the changes to the window.
+    pub(crate) fn follow_changes(changes: &Entity<Changes>, cx: &mut Context<Self>) {
+        cx.observe(changes, |this, _, cx| this.changed(cx)).detach();
+        cx.subscribe(changes, |this, _, event, cx| match event {
+            Event::Read => this.close_stale_diffs(cx),
+            Event::Patches(cwd) => {
+                let tab = this.data.active_tab();
+                if tab.is_some_and(|tab| tab.cwd == *cwd) {
+                    this.patches_changed(cx);
+                }
+            }
+            Event::Committed => Self::show(
+                NoticeLevel::Success,
+                "Committed",
+                "The staged changes are in a new commit.".into(),
+                cx,
+            ),
+            Event::ThrownAway => Self::show(
+                NoticeLevel::Success,
+                "Thrown away",
+                "What the files were is in the Trash.".into(),
+                cx,
+            ),
+            Event::Failed { what, error } => {
+                this.report(what, error as &dyn Failure, cx);
+            }
+        })
+        .detach();
+    }
+
+    /// The changes of the folder that the tools work over. `None` when the window has no git.
+    #[must_use]
+    pub fn changes(&self) -> Option<&Entity<Changes>> {
+        self.changes.as_ref()
+    }
+
+    /// Whether there is a folder whose changes can be shown.
+    #[must_use]
+    pub fn offers_changes(&self) -> bool {
+        let workspace = self.data.workspace.as_ref();
+        self.changes.is_some() && workspace.is_some_and(|it| !it.missing)
+    }
+
+    /// What git says of that folder, once it is known.
+    #[must_use]
+    pub fn git_status<'a>(&self, cx: &'a App) -> Option<&'a Status> {
+        self.changes.as_ref()?.read(cx).status().ready()
+    }
+
+    /// The tools work over another folder.
+    pub(crate) fn show_changes(&mut self, cx: &mut Context<Self>) {
+        let cwd = self.data.cwd().filter(|_| self.offers_changes());
+        if let Some(changes) = &self.changes {
+            changes.update(cx, |changes, cx| changes.show(cwd, cx));
+        }
+    }
+
+    /// The patch of the selected tab. `None` for a tab of another kind.
+    #[must_use]
+    pub fn active_diff<'a>(&self, cx: &'a App) -> Option<&'a Shown> {
+        let open = self.diffs.get(self.data.active_tab()?)?;
+        Some(open.diff.read(cx).patch())
+    }
+
+    /// The path of the file in the selected edit of Claude, when it can be opened as it is now.
+    #[must_use]
+    pub fn file_of_edit<'a>(&self, cx: &'a App) -> Option<&'a str> {
+        let tab = self.data.active_tab()?;
+        let file = self.active_diff(cx)?.ready()?.files.first()?;
+        matches!(tab.kind, TabKind::Edit(_)).then_some(&file.path)
+    }
+
+    /// Whether that file differs from the last commit. It is known only of the folder the tools work over.
+    #[must_use]
+    pub fn is_edited_file_changed(&self, cx: &App) -> bool {
+        let Some(path) = self.file_of_edit(cx) else {
+            return false;
+        };
+        let changes = self.git_status(cx).into_iter().flat_map(|it| &it.changes);
+        self.data.active_tab().map(|it| &it.cwd) == self.data.cwd().as_ref()
+            && changes.into_iter().any(|it| it.path == path)
+    }
+
+    /// For the journal of problems.
+    pub(crate) fn changes_snapshot(&self, cx: &App) -> serde_json::Value {
+        let changes = self.changes.as_ref().map(|it| it.read(cx).snapshot());
+        let diff = self.active_diff(cx).map(loadable::Loadable::status);
+        serde_json::json!({ "changes": changes, "diff": diff })
+    }
+
     // Diffs
 
     pub fn open_diff(&mut self, path: String, cx: &mut Context<Self>) {
@@ -68,10 +165,10 @@ impl AppState {
 
     /// From an edit of Claude to all that its file has against the last commit.
     pub fn open_diff_of_edit(&mut self, cx: &mut Context<Self>) {
-        if !self.data.is_edited_file_changed() {
+        if !self.is_edited_file_changed(cx) {
             return;
         }
-        if let Some(path) = self.data.file_of_edit().map(str::to_string) {
+        if let Some(path) = self.file_of_edit(cx).map(str::to_string) {
             self.open_diff(path, cx);
         }
     }
@@ -93,93 +190,55 @@ impl AppState {
         self.show_file(EditorTab { cwd, path, kind }, reveal, cx);
     }
 
-    /// Loads the diff of the tab. The old one stays in sight until the new one is here, and when they
-    /// are the same nothing is drawn. One load goes at a time, so that with files that change all the
-    /// time there still is an end of one.
-    pub(crate) fn load_diff(&mut self, tab: EditorTab, cx: &mut Context<Self>) {
-        const OPERATION: &str = "diff";
-        // An edit of Claude is in the conversation, git is not asked.
-        let edit = match tab.kind {
-            TabKind::Edit(number) => self.data.edits.get(&number).cloned(),
-            _ => None,
-        };
-        if edit.is_none() && !self.offers(domain::Feature::Changes) {
-            let error = BackendError::not_offered(OPERATION);
-            self.data.diffs.insert(tab, Loadable::Failed(error));
-            return self.changed(cx);
-        }
-        if let Some(load) = &mut self.diff_load
-            && load.tab == tab
-            && !load.is_over
-        {
-            load.again = true;
-            return;
-        }
-        if self
-            .data
-            .diffs
-            .get(&tab)
-            .is_none_or(|it| it.error().is_some())
-        {
-            self.data.diffs.insert(tab.clone(), Loadable::Loading);
-            self.changed(cx);
-        }
-        let backend = self.backend();
-        let loaded_tab = tab.clone();
-        let task = cx.spawn(async move |this, cx| {
-            let (cwd, path) = (loaded_tab.cwd.clone(), loaded_tab.path.clone());
-            let params = format!("{} {path}", cwd.display());
-            let loading = cx.background_spawn(async move {
-                let path = (path != EditorTab::ALL).then_some(path.as_str());
-                observe(backend.as_ref(), OPERATION, &params, true, |it| match &edit
-                {
-                    Some(edit) => {
-                        it.diff_of_edit(&cwd, path.unwrap_or_default(), edit)
+    /// Reads the diff of the tab again, or for the first time.
+    pub(crate) fn load_diff(&mut self, tab: &EditorTab, cx: &mut Context<Self>) {
+        if !self.diffs.contains_key(tab) {
+            let Some(diff) = self.new_diff(tab, cx) else {
+                return;
+            };
+            let watches = [
+                cx.observe(&diff, |this, diff, cx| {
+                    let patch = diff.read(cx).patch().ready().cloned();
+                    let files = patch.iter().flat_map(|it| &it.files);
+                    for file in files {
+                        this.need_grammar(Language::of_path(&file.path), cx);
                     }
-                    None => it.diff(&cwd, path),
-                })
-            });
-            let loaded = loading.await;
-            update(&this, cx, |this, cx| {
-                this.diff_loaded(loaded_tab, loaded, cx);
-            });
-        });
-        self.diff_load = Some(DiffLoad {
-            tab,
-            again: false,
-            is_over: false,
-            _task: task,
-        });
+                    this.changed(cx);
+                }),
+                cx.subscribe(&diff, |this, _, error: &git::Error, cx| {
+                    this.report("Cannot load: diff", error, cx);
+                }),
+            ];
+            let open = OpenDiff {
+                diff,
+                _watches: watches,
+            };
+            self.diffs.insert(tab.clone(), open);
+        }
+        if let Some(open) = self.diffs.get(tab) {
+            open.diff.clone().update(cx, Diff::look);
+        }
     }
 
-    fn diff_loaded(
-        &mut self,
-        tab: EditorTab,
-        loaded: Result<Patch>,
+    fn new_diff(
+        &self,
+        tab: &EditorTab,
         cx: &mut Context<Self>,
-    ) {
-        let again = self.diff_load.as_mut().is_some_and(|load| {
-            load.is_over = true;
-            load.again
-        });
-        // Its tab can be closed by now.
-        if let Some(shown) = self.data.diffs.get(&tab) {
-            let shown = shown.ready().map(Arc::as_ref);
-            if !loaded.as_ref().is_ok_and(|new| shown == Some(new)) {
-                let loaded = self.loadable("diff", loaded.map(Arc::new), cx);
-                let files = loaded.ready().into_iter().flat_map(|it| &it.files);
-                let languages = files.map(|file| Language::of_path(&file.path));
-                let languages: Vec<_> = languages.collect();
-                for language in languages {
-                    self.need_grammar(language, cx);
-                }
-                self.data.diffs.insert(tab.clone(), loaded);
-                self.changed(cx);
-            }
-            if again {
-                self.load_diff(tab, cx);
-            }
+    ) -> Option<Entity<Diff>> {
+        if let TabKind::Edit(number) = tab.kind {
+            // An edit of Claude is in the conversation, git is not asked.
+            let edit = self.data.edits.get(&number).cloned()?;
+            let (backend, tab) = (self.backend(), tab.clone());
+            let of = format!("{} {}, an edit", tab.cwd.display(), tab.path);
+            let diff = Diff::from(&of, move || {
+                let patch = backend.diff_of_edit(&tab.cwd, &tab.path, &edit);
+                patch.map_err(BackendError::into)
+            });
+            return Some(cx.new(|_| diff));
         }
+        let path = (tab.path != EditorTab::ALL).then_some(tab.path.as_str());
+        let changes = self.changes.as_ref()?;
+        Some(changes.update(cx, |it, cx| it.diff(&tab.cwd, path, cx)))
     }
 
     /// The texts of the folder can be others, so the diff and the marks in sight are looked at again.
@@ -188,7 +247,7 @@ impl AppState {
             return;
         };
         match tab.kind {
-            TabKind::Diff | TabKind::Edit(_) => self.load_diff(tab, cx),
+            TabKind::Diff | TabKind::Edit(_) => self.load_diff(&tab, cx),
             TabKind::File => self.look_at_changes(cx),
             TabKind::Workflow(_) => {}
         }
@@ -204,7 +263,7 @@ impl AppState {
     /// After a commit or a discarded change there is nothing to compare, so the diff is closed. That
     /// of a text that is not saved stays: git does not list it.
     pub(crate) fn close_stale_diffs(&mut self, cx: &mut Context<Self>) {
-        let (Some(cwd), Some(git)) = (self.data.cwd(), self.data.git.ready()) else {
+        let (Some(cwd), Some(git)) = (self.data.cwd(), self.git_status(cx)) else {
             return;
         };
         let is_stale = |tab: &EditorTab| {
@@ -227,11 +286,11 @@ impl AppState {
         }
         let selected = self.data.active_tab().cloned();
         let mut is_stale = stale.into_iter();
-        let data = &mut self.data;
+        let (data, diffs) = (&mut self.data, &mut self.diffs);
         data.tabs.retain(|tab| {
             let is_kept = is_stale.next() != Some(true);
             if !is_kept {
-                data.diffs.remove(tab);
+                diffs.remove(tab);
             }
             is_kept
         });
@@ -248,105 +307,6 @@ impl AppState {
         }
     }
 
-    // Staging and the commit
-
-    /// Puts the changes into the next commit as they are on the disk now, or takes them out of it.
-    pub fn set_staged(
-        &mut self,
-        changes: &[Change],
-        is_staged: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let paths: Vec<_> = changes.iter().flat_map(Change::paths).collect();
-        self.note("stage", format!("{}, {is_staged}", named(&paths)));
-        // git takes the index as it is when the hooks have ended, so this would get into the commit.
-        if self.data.committing || paths.is_empty() {
-            return;
-        }
-        let Some(cwd) = self.data.cwd() else {
-            self.nothing_selected::<()>(cx).detach();
-            return;
-        };
-        self.change(
-            "The change was not staged",
-            "set_staged",
-            format!("{} {}, {is_staged}", cwd.display(), named(&paths)),
-            move |backend| backend.set_staged(&cwd, &paths, is_staged),
-            // The event of the backend loads the changes again.
-            |_, (), _| {},
-            cx,
-        )
-        .detach();
-    }
-
-    /// Commits what is staged. It takes as long as the hooks of the repository do, the rest of the
-    /// window works meanwhile. The answer is whether there is a new commit.
-    pub fn commit(
-        &mut self,
-        message: String,
-        cx: &mut Context<Self>,
-    ) -> gpui_kit::Task<Result<()>> {
-        self.note("commit", &message);
-        let Some(cwd) = self.data.cwd() else {
-            return self.nothing_selected(cx);
-        };
-        if self.data.committing {
-            let error = BackendError::refused("Another commit is under way");
-            return gpui_kit::Task::ready(Err(error));
-        }
-        self.data.committing = true;
-        self.data.commit_error = None;
-        self.changed(cx);
-        let (backend, folder) = (self.backend(), cwd.clone());
-        let ended = cx.background_spawn(async move {
-            let params = cwd.display().to_string();
-            let commit = |it: &dyn Backend| it.commit(&cwd, &message);
-            let backend = backend.as_ref();
-            observe_within(HOOKS, backend, "commit", &params, false, commit)
-        });
-        let (sender, receiver) = futures::channel::oneshot::channel();
-        cx.spawn(async move |this, cx| {
-            let ended = ended.await;
-            update(&this, cx, |this, cx| this.committed(&folder, &ended, cx));
-            if sender.send(ended).is_err() {
-                tracing::trace!("nobody waits for the end of the commit");
-            }
-        })
-        .detach();
-        cx.background_spawn(async move {
-            receiver.await.unwrap_or_else(|canceled| {
-                Err(BackendError::failed("The commit was interrupted", canceled))
-            })
-        })
-    }
-
-    fn committed(&mut self, cwd: &Path, ended: &Result<()>, cx: &mut Context<Self>) {
-        self.data.committing = false;
-        match ended {
-            Ok(()) => Self::show(
-                NoticeLevel::Success,
-                "Committed",
-                "The staged changes are in a new commit.".into(),
-                cx,
-            ),
-            Err(error) => {
-                self.report("The commit was not made", error, cx);
-                // The panel can be over another folder by now.
-                if self.data.cwd().as_deref() == Some(cwd) {
-                    self.data.commit_error = Some(error.clone());
-                }
-            }
-        }
-        self.changed(cx);
-    }
-
-    /// The user has read why the commit was not made.
-    pub fn dismiss_commit_error(&mut self, cx: &mut Context<Self>) {
-        self.note("dismiss the error of a commit", "");
-        self.data.commit_error = None;
-        self.changed(cx);
-    }
-
     // Throwing away
 
     /// Asks whether to bring the files back to the last commit.
@@ -360,7 +320,9 @@ impl AppState {
             self.nothing_selected::<()>(cx).detach();
             return;
         };
-        if changes.is_empty() || self.data.committing {
+        let git = self.changes.as_ref();
+        let is_committing = git.is_some_and(|it| it.read(cx).is_committing());
+        if changes.is_empty() || is_committing {
             return;
         }
         let unsaved = changes.iter().filter(|change| {
@@ -391,40 +353,8 @@ impl AppState {
             return;
         }
         let ThrowAway { cwd, changes, .. } = asked;
-        let paths: Vec<_> = changes.iter().flat_map(Change::paths).collect();
-        self.change(
-            "The changes were not thrown away",
-            "throw_away",
-            format!("{} {}", cwd.display(), named(&paths)),
-            move |backend| backend.throw_away(&cwd, &paths),
-            |_, (), cx| {
-                Self::show(
-                    NoticeLevel::Success,
-                    "Thrown away",
-                    "What the files were is in the Trash.".into(),
-                    cx,
-                );
-            },
-            cx,
-        )
-        .detach();
-    }
-}
-
-/// The load of a diff, which stays here after its end.
-pub(crate) struct DiffLoad {
-    tab: EditorTab,
-    /// Something has changed since it began.
-    again: bool,
-    is_over: bool,
-    _task: gpui_kit::Task<()>,
-}
-
-/// The paths for the log, which thousands of them would flood.
-fn named(paths: &[String]) -> String {
-    match paths {
-        [] => "nothing".to_string(),
-        [path] => path.clone(),
-        [first, ..] => format!("{first} and {} more", paths.len() - 1),
+        if let Some(git) = &self.changes {
+            git.update(cx, |git, cx| git.throw_away(cwd, &changes, cx));
+        }
     }
 }

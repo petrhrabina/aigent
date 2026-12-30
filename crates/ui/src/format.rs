@@ -2,7 +2,7 @@
 
 use std::time::{Duration, SystemTime};
 
-use domain::{GitStatus, Tokens, Tool};
+use domain::{Tokens, Tool};
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::{App, Hsla};
 
@@ -74,13 +74,6 @@ pub fn tool_color(tool: Tool, cx: &App) -> Hsla {
         Tool::StructuredOutput => theme.green,
         Tool::Other => theme.blue,
     }
-}
-
-/// The branch of a folder, or that it has none.
-#[must_use]
-pub fn branch_name(git: &GitStatus) -> String {
-    let branch = git.branch.clone();
-    branch.unwrap_or_else(|| "No repository".to_string())
 }
 
 #[cfg(test)]

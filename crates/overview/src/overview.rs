@@ -23,7 +23,7 @@ use gpui_kit::{
     ParentElement, Render, StatefulInteractiveElement, Styled, Window, assets, div,
 };
 use project_view::worktree_row;
-use ui::{ago, branch_name, failed, loading, message, section, thread_icon};
+use ui::{ago, failed, loading, message, section, thread_icon};
 
 /// How many of the last events are shown.
 const RECENT: usize = 8;
@@ -91,7 +91,7 @@ impl Overview {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let state = self.state.read(cx);
-        let git = state.git.ready().filter(|_| state.offers(Feature::Git));
+        let git = state.git_status(cx).filter(|_| state.offers_changes());
         let git = git.map(|git| {
             let changes = match git.changes.len() {
                 0 => String::new(),
@@ -102,7 +102,7 @@ impl Overview {
                 .gap_1()
                 .text_color(cx.theme().muted_foreground)
                 .child(Icon::new(assets::IconName::GitBranch).xsmall())
-                .child(message(format!("{}{changes}", branch_name(git)), cx))
+                .child(message(format!("{}{changes}", git.branch_name()), cx))
         });
         v_flex()
             .gap_1()

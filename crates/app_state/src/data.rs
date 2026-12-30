@@ -6,14 +6,14 @@ use std::sync::Arc;
 
 use document::{Document, DocumentState};
 use domain::{
-    BackendError, BrickInfo, BusyRun, Change, ContextPage, Feature, FileEdit,
-    FileMatches, GitStatus, PageContent, PageScope, Patch, Place, Profile, Project,
-    ProjectId, Run, RunId, SchemaInfo, SearchId, SearchQuery, ServerWork, State,
-    Symbol, TaskInfo, Thread, ThreadDetail, ThreadId, ThreadStatus, Utf16Position,
-    Workflow, WorkflowId, Workspace, WorkspaceId, Worktree, WorktreeId,
-    WorktreeLoss, main_thread, place,
+    BackendError, BrickInfo, BusyRun, ContextPage, Feature, FileEdit, FileMatches,
+    PageContent, PageScope, Place, Profile, Project, ProjectId, Run, RunId,
+    SchemaInfo, SearchId, SearchQuery, ServerWork, State, Symbol, TaskInfo, Thread,
+    ThreadDetail, ThreadId, ThreadStatus, Utf16Position, Workflow, WorkflowId,
+    Workspace, WorkspaceId, Worktree, WorktreeId, WorktreeLoss, main_thread, place,
 };
 use futures::channel::oneshot;
+use git::Change;
 use gpui_kit::{Entity, Subscription, Task};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -68,10 +68,10 @@ impl Panel {
     /// What the backend has to offer for the panel to have something in it.
     pub(crate) fn feature(self) -> Option<Feature> {
         Some(match self {
-            Self::Main => return None,
+            // What git has says `AppState::offers_changes`.
+            Self::Main | Self::Changes => return None,
             Self::FileExplorer => Feature::Files,
             Self::Search => Feature::TextSearch,
-            Self::Changes => Feature::Changes,
             Self::Places => Feature::LanguageServers,
             Self::Pages | Self::ProjectPages => Feature::Pages,
             Self::Workflows => Feature::Workflows,
@@ -317,10 +317,6 @@ pub struct SymbolSearch {
 }
 
 #[derive(Default)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each belongs to another part of the window"
-)]
 pub struct Data {
     /// What holds now. A change in the window is here before it is in the file.
     pub settings: Arc<Settings>,
@@ -385,7 +381,6 @@ pub struct Data {
     pub root: Option<WorktreeId>,
     /// The folder that is to be the root once the worktrees are known, such as after a start.
     pub(crate) wanted_root: Option<PathBuf>,
-    pub git: Loadable<GitStatus>,
     /// Grows with each change of the files in that folder. A tree of files that was loaded at
     /// another number is old.
     pub files_version: usize,
@@ -407,13 +402,8 @@ pub struct Data {
     /// The documents of the tabs of files that were shown already.
     pub(crate) files: Files,
     /// The patches of the tabs of diffs that were shown already.
-    pub(crate) diffs: HashMap<EditorTab, Loadable<Arc<Patch>>>,
     /// The edits of Claude that have a tab, by the number in its kind.
     pub(crate) edits: HashMap<u32, FileEdit>,
-    /// A commit is under way, with the hooks of the repository.
-    pub committing: bool,
-    /// Why the last commit was not made, until the next one.
-    pub commit_error: Option<BackendError>,
     /// What the user has to answer before changes are thrown away.
     pub throw_away: Option<ThrowAway>,
     /// What the user has to answer before unsaved files are closed.
@@ -543,32 +533,6 @@ impl Data {
     #[must_use]
     pub fn file_of(&self, tab: &EditorTab) -> Option<&OpenFile> {
         self.files.get(tab)
-    }
-
-    /// The patch of the selected tab. `None` for a tab of another kind.
-    #[must_use]
-    pub fn active_diff(&self) -> Option<&Loadable<Arc<Patch>>> {
-        self.diffs.get(self.active_tab()?)
-    }
-
-    /// The path of the file in the selected edit of Claude, when it can be opened as it is now.
-    #[must_use]
-    pub fn file_of_edit(&self) -> Option<&str> {
-        let tab = self.active_tab()?;
-        let patch = self.diffs.get(tab)?.ready()?;
-        let file = patch.files.first()?;
-        matches!(tab.kind, TabKind::Edit(_)).then_some(&file.path)
-    }
-
-    /// Whether that file differs from the last commit. It is known only of the folder the tools work over.
-    #[must_use]
-    pub fn is_edited_file_changed(&self) -> bool {
-        let Some(path) = self.file_of_edit() else {
-            return false;
-        };
-        let mut changes = self.git.ready().into_iter().flat_map(|it| &it.changes);
-        self.active_tab().map(|it| &it.cwd) == self.cwd().as_ref()
-            && changes.any(|it| it.path == path)
     }
 
     /// The folder of the file, and its path from there: the closest one of the workspace and its worktrees.
@@ -835,7 +799,6 @@ impl Data {
             "files": self.file_states(),
             "files_version": self.files_version,
             "pages_version": self.pages_version,
-            "committing": self.committing,
             "search": self.search.summary(),
             "code_problems": [self.code_problems.errors, self.code_problems.warnings],
             "places": self.places.count,
@@ -857,13 +820,11 @@ impl Data {
                 "runs": self.runs.summary(),
                 "tasks": self.tasks.summary(),
                 "found_files": self.found_files.summary(),
-                "git": self.git.status(),
             },
             "opened": {
                 "thread": self.thread.status(),
                 "page": self.page.status(),
                 "file": self.active_file().map(|it| it.document.status()),
-                "diff": self.active_diff().map(Loadable::status),
                 "context": self.context.status(),
                 "run": self.whole_run.status(),
             },

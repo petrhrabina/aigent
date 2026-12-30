@@ -22,8 +22,11 @@ diff_view       = { path = "crates/diff_view" }
 document        = { path = "crates/document" }
 domain          = { path = "crates/domain" }
 encoding        = { path = "crates/encoding" }
+events          = { path = "crates/events" }
 file_view       = { path = "crates/file_view" }
 fuzzy           = { path = "crates/fuzzy" }
+git             = { path = "crates/git" }
+git_view        = { path = "crates/git_view" }
 grammars        = { path = "crates/grammars" }
 http_client     = { path = "crates/http_client" }
 keeper          = { path = "crates/keeper" }

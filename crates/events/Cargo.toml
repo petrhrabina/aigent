@@ -1,0 +1,19 @@
+[package]
+name         = "events"
+description  = "One says something, and all who listen hear it"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "events"
+path = "src/events.rs"
+
+[dependencies]
+futures = { workspace = true }
+
+[lints]
+workspace = true

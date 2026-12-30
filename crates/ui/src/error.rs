@@ -1,6 +1,7 @@
 //! What is shown in place of data that are missing.
 
-use domain::BackendError;
+use std::error::Error;
+
 use gpui_kit::component::{
     ActiveTheme, Sizable, alert::Alert, button::Button, v_flex,
 };
@@ -8,16 +9,17 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, IntoElement, ParentElement, SharedString, Styled,
     Window, div,
 };
+use loadable::causes;
 
 /// An error in the place where it arose: what failed, why, and a button for another attempt.
 pub fn failed(
     id: &'static str,
-    error: &BackendError,
+    error: &dyn Error,
     retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let causes = error.causes();
+    let (title, causes) = (error.to_string(), causes(error));
     let text = if causes.is_empty() {
-        error.message.clone()
+        title.clone()
     } else {
         causes.join(": ")
     };
@@ -26,7 +28,7 @@ pub fn failed(
         .w_full()
         .items_start()
         .gap_2()
-        .child(Alert::error((id, 0usize), text).title(error.message.clone()))
+        .child(Alert::error((id, 0usize), text).title(title))
         .child(
             Button::new(id)
                 .small()

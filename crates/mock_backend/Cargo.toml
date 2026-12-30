@@ -18,12 +18,15 @@ regex      = { workspace = true }
 serde_json = { workspace = true }
 similar    = { workspace = true }
 
-domain   = { workspace = true }
-language = { workspace = true }
-pages    = { workspace = true }
-settings = { workspace = true }
-terminal = { workspace = true, features = ["test-support"] }
-workflow = { workspace = true }
+app_state = { workspace = true }
+domain    = { workspace = true }
+events    = { workspace = true }
+git       = { workspace = true }
+language  = { workspace = true }
+pages     = { workspace = true }
+settings  = { workspace = true }
+terminal  = { workspace = true, features = ["test-support"] }
+workflow  = { workspace = true }
 
 [lints]
 workspace = true

@@ -17,6 +17,7 @@ use backend::{ConfigurationFiles, LocalBackend, TaskProgram};
 use diagnostics::capture_all_threads;
 use document::Trouble;
 use domain::{ConfigurationFile, ErrorKind};
+use git::LocalRepositories;
 use gpui_kit::test::TestAppContextExt as _;
 use store::Store;
 use terminal::{LocalShells, Programs};
@@ -109,7 +110,23 @@ pub fn open_again(
 ) -> Test<LocalBackend> {
     // The events come from other threads and in real time, which GPUI refuses otherwise.
     cx.executor().allow_parking();
-    open_over(capture, Arc::new(backend), None, cx)
+    let backend = Arc::new(backend);
+    let parts = parts_of(&backend, None);
+    open_over(capture, backend, parts, cx)
+}
+
+/// The parts of the window as the application puts them together.
+fn parts_of(
+    backend: &Arc<LocalBackend>,
+    shells: Option<Arc<dyn terminal::Shells>>,
+) -> Parts {
+    let environment = Arc::new(OnceLock::from(()));
+    let git = LocalRepositories::new(backend.roots().clone(), environment);
+    Parts {
+        backend: backend.clone(),
+        shells,
+        repositories: Some(Arc::new(git)),
+    }
 }
 
 /// As [`open_again`], with shells and the tasks of a Taskfile.
@@ -126,7 +143,9 @@ pub fn open_with_shells(
     });
     let environment = Arc::new(OnceLock::from(()));
     let shells = LocalShells::new(backend.roots().clone(), programs, environment);
-    open_over(capture, Arc::new(backend), Some(Arc::new(shells)), cx)
+    let backend = Arc::new(backend);
+    let parts = parts_of(&backend, Some(Arc::new(shells)));
+    open_over(capture, backend, parts, cx)
 }
 
 pub fn open_store() -> Store {
@@ -134,7 +153,20 @@ pub fn open_store() -> Store {
 }
 
 impl Test<LocalBackend> {
-    /// Draws the window again and again until it shows what the backend said by itself.
+    /// Draws the window again and again until git says it.
+    pub async fn wait_for_git(
+        &self,
+        cx: &mut TestAppContext,
+        mut is_there: impl FnMut(&git::Status) -> bool,
+    ) {
+        let state = self.state.clone();
+        cx.wait_for(self.window, LIMIT, move |_, cx| {
+            state.read(cx).git_status(cx).is_some_and(&mut is_there)
+        })
+        .await;
+    }
+
+    /// The same for what is in sight.
     pub async fn wait_for(
         &self,
         cx: &mut TestAppContext,
@@ -176,27 +208,25 @@ async fn files_of_the_disk_are_shown_and_a_new_one_appears(cx: &mut TestAppConte
     assert_eq!(test.tree(cx), ["docs", "src", "main.rs", "README.md"]);
 
     test.click_label("main.rs", cx);
-    test.read(cx, |state| {
+    test.look(cx, |state, cx| {
         let document = state.active_file().unwrap().document.ready().unwrap();
-        cx.read(|cx| assert_eq!(document.read(cx).text(), "src/main.rs"));
-        let git = state.git.ready().unwrap();
+        assert_eq!(document.read(cx).text(), "src/main.rs");
+        let git = state.git_status(cx).unwrap();
         assert_eq!(git.branch.as_deref(), Some("main"));
-        assert_eq!(git.changes, [] as [domain::Change; 0]);
+        assert_eq!(git.changes, [] as [git::Change; 0]);
     });
 
     write(&cwd, "src/lib.rs", "");
-    test.wait_for(cx, |window, state| {
-        is_drawn(window, "lib.rs")
-            && state.git.ready().is_some_and(|git| git.changes.len() == 1)
-    })
-    .await;
+    test.wait_for(cx, |window, _| is_drawn(window, "lib.rs"))
+        .await;
+    test.wait_for_git(cx, |git| git.changes.len() == 1).await;
     // The folder stayed expanded and the open file stayed open.
     assert_eq!(
         test.tree(cx),
         ["docs", "src", "lib.rs", "main.rs", "README.md"]
     );
-    test.read(cx, |state| {
-        assert_eq!(state.git.ready().unwrap().changes[0].path, "src/lib.rs");
+    test.look(cx, |state, cx| {
+        assert_eq!(state.git_status(cx).unwrap().changes[0].path, "src/lib.rs");
         assert_eq!(state.active_tab().unwrap().path, "src/main.rs");
     });
 
@@ -220,8 +250,11 @@ fn a_folder_that_cannot_be_read_is_told_once_and_found_by_retry(
     allow(0o000);
     let test = open_real("real-locked", &[&cwd], cx);
     test.act(cx, |state, cx| state.open_panel(Panel::FileExplorer, cx));
-    let kind = test.read(cx, |state| state.git.error().map(|error| error.kind));
-    assert_eq!(kind, Some(ErrorKind::Failed));
+    let is_failed = test.look(cx, |state, cx| {
+        let status = state.changes().unwrap().read(cx).status();
+        matches!(status.error(), Some(git::Error::Failed { .. }))
+    });
+    assert!(is_failed);
 
     // Each change of the state asks the tree to open. That must not read the folder again: every
     // window with such a workspace would write the same error over and over.
@@ -237,10 +270,13 @@ fn a_folder_that_cannot_be_read_is_told_once_and_found_by_retry(
 
     allow(0o755);
     test.click_label(failed, cx);
-    test.act(cx, |state, cx| state.retry(app_state::Slot::Git, cx));
+    test.act(cx, |state, cx| {
+        state.changes().unwrap().update(cx, git::Changes::retry);
+    });
     assert_eq!(test.tree(cx), ["a.txt"]);
     // The folder is in no repository, which is no error.
-    let branch = test.read(cx, |state| state.git.ready().unwrap().branch.clone());
+    let branch =
+        test.look(cx, |state, cx| state.git_status(cx).unwrap().branch.clone());
     assert_eq!(branch, None);
     test.capture
         .expect_errors(&["files failed", "git_status failed"]);

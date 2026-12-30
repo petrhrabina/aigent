@@ -1,8 +1,8 @@
 //! The changes against the last commit: the message, the commit and the list of files. The check boxes
 //! are the index of git itself, so what was staged in a terminal is checked too.
 
-use app_state::{AppState, Loadable, Slot};
-use domain::{Change, ChangeKind, GitStatus, Operation, Staged};
+use app_state::AppState;
+use git::{Change, ChangeKind, Changes, Operation, Staged, Status};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, Sizable,
@@ -19,7 +19,8 @@ use gpui_kit::{
     ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled,
     Task, TestSupportExt, Window, div, px, relative, uniform_list,
 };
-use ui::{branch_name, failed, line_counts, loading, message};
+use loadable::{Loadable, causes};
+use ui::{failed, line_counts, loading, message};
 
 /// The height of a changed file in the list.
 const ROW: Pixels = px(28.);
@@ -28,7 +29,9 @@ const ROW: Pixels = px(28.);
 const SAID: usize = 200;
 
 pub struct ChangesPanel {
+    /// Which files are not saved, and what is opened by a click.
     state: Entity<AppState>,
+    changes: Entity<Changes>,
     message: Entity<TextareaState>,
     /// Waits for the end of the commit, to erase the message after a success.
     committing: Option<Task<()>>,
@@ -37,6 +40,7 @@ pub struct ChangesPanel {
 impl ChangesPanel {
     pub fn new(
         state: Entity<AppState>,
+        changes: Entity<Changes>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -52,8 +56,10 @@ impl ChangesPanel {
         })
         .detach();
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        cx.observe(&changes, |_, _, cx| cx.notify()).detach();
         Self {
             state,
+            changes,
             message,
             committing: None,
         }
@@ -61,11 +67,10 @@ impl ChangesPanel {
 
     fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.message.read(cx).value().to_string();
-        let done = self.state.update(cx, |state, cx| state.commit(text, cx));
+        let done = self.changes.update(cx, |it, cx| it.commit(text, cx));
         self.committing = Some(cx.spawn_in(window, async move |this, cx| {
-            // The state has already written the error down and shown it, the message stays to be
-            // mended.
-            let is_done = done.await.is_ok();
+            // The error is already written down and shown, the message stays to be mended.
+            let is_done = done.await;
             let updated = this.update_in(cx, |this, window, cx| {
                 this.committing = None;
                 if is_done {
@@ -83,7 +88,7 @@ impl ChangesPanel {
 
     /// Whether the file goes into the next commit.
     fn stage_box(&self, ix: usize, change: &Change, cx: &Context<Self>) -> Checkbox {
-        let is_committing = self.state.read(cx).committing;
+        let is_committing = self.changes.read(cx).is_committing();
         let stage_tip = match change.staged {
             Staged::No => "Put the file into the next commit",
             Staged::Partly => {
@@ -91,7 +96,7 @@ impl ChangesPanel {
             }
             Staged::Yes => "Take the file out of the next commit",
         };
-        let (staging, staged) = (self.state.clone(), change.clone());
+        let (staging, staged) = (self.changes.clone(), change.clone());
         Checkbox::new(("stage", ix))
             .checked(change.staged == Staged::Yes)
             .indeterminate(change.staged == Staged::Partly)
@@ -101,9 +106,8 @@ impl ChangesPanel {
                 // A click would open the diff as well.
                 cx.stop_propagation();
                 let is_staged = staged.staged != Staged::Yes;
-                staging.update(cx, |state, cx| {
-                    let changes = std::slice::from_ref(&staged);
-                    state.set_staged(changes, is_staged, cx);
+                staging.update(cx, |it, cx| {
+                    it.set_staged(std::slice::from_ref(&staged), is_staged, cx);
                 });
             })
     }
@@ -114,7 +118,7 @@ impl ChangesPanel {
         change: &Change,
         cx: &Context<Self>,
     ) -> Button {
-        let is_committing = self.state.read(cx).committing;
+        let is_committing = self.changes.read(cx).is_committing();
         let (throwing, thrown) = (self.state.clone(), change.clone());
         Button::new(("throw-away", ix))
             .ghost()
@@ -246,23 +250,29 @@ impl ChangesPanel {
 
     /// The number of the changes, and what can be done with all of them.
     fn header(&self, changes: &[Change], cx: &Context<Self>) -> impl IntoElement {
-        let is_committing = self.state.read(cx).committing;
+        let is_committing = self.changes.read(cx).is_committing();
         let is_all = changes.iter().all(|it| it.staged == Staged::Yes);
         let is_any = changes.iter().any(Change::is_staged);
-        let button =
-            |id,
-             icon,
-             does: &'static str,
-             act: fn(&mut AppState, &mut Context<AppState>)| {
-                let state = self.state.clone();
-                Button::new(id)
-                    .ghost()
-                    .xsmall()
-                    .icon(icon)
-                    .tooltip(does)
-                    .on_click(move |_, _, cx| state.update(cx, act))
-            };
-        let staging = self.state.clone();
+        let button = |id,
+                      icon,
+                      does: &'static str,
+                      act: fn(
+            &mut AppState,
+            Vec<Change>,
+            &mut Context<AppState>,
+        )| {
+            let (state, changes) = (self.state.clone(), self.changes.clone());
+            Button::new(id)
+                .ghost()
+                .xsmall()
+                .icon(icon)
+                .tooltip(does)
+                .on_click(move |_, _, cx| {
+                    let all = changes.read(cx).changed().to_vec();
+                    state.update(cx, |state, cx| act(state, all, cx));
+                })
+        };
+        let staging = self.changes.clone();
         h_flex()
             .gap_2()
             .px_1()
@@ -277,9 +287,9 @@ impl ChangesPanel {
                         "Put all files into the next commit"
                     })
                     .on_click(move |_, _, cx| {
-                        staging.update(cx, |state, cx| {
-                            let changes = all_changes(state);
-                            state.set_staged(&changes, !is_all, cx);
+                        staging.update(cx, |it, cx| {
+                            let all = it.changed().to_vec();
+                            it.set_staged(&all, !is_all, cx);
                         });
                     }),
             )
@@ -292,17 +302,14 @@ impl ChangesPanel {
                 "all-diffs",
                 IconName::FileDiff,
                 "Show all changes one under the other",
-                AppState::open_all_diffs,
+                |state, _, cx| state.open_all_diffs(cx),
             ))
             .child(
                 button(
                     "throw-away-all",
                     IconName::Undo2,
                     "Bring all files back to the last commit",
-                    |state, cx| {
-                        let changes = all_changes(state);
-                        state.ask_to_throw_away(changes, cx);
-                    },
+                    AppState::ask_to_throw_away,
                 )
                 .disabled(is_committing),
             )
@@ -310,10 +317,11 @@ impl ChangesPanel {
 
     /// Why the last commit was not made, with all that git and the hooks have said.
     fn refusal(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        let error = self.state.read(cx).commit_error.clone()?;
-        let causes = error.causes();
-        let said = causes.first().unwrap_or(&error.message).trim().to_string();
-        let state = self.state.clone();
+        let error = self.changes.read(cx).commit_error()?;
+        let reason = error.to_string();
+        let causes = causes(error);
+        let said = causes.first().unwrap_or(&reason).trim().to_string();
+        let changes = self.changes.clone();
         let theme = cx.theme();
         Some(
             v_flex()
@@ -337,8 +345,8 @@ impl ChangesPanel {
                                 .icon(IconName::X)
                                 .tooltip("Hide this")
                                 .on_click(move |_, _, cx| {
-                                    state.update(cx, |state, cx| {
-                                        state.dismiss_commit_error(cx);
+                                    changes.update(cx, |changes, cx| {
+                                        changes.dismiss_commit_error(cx);
                                     });
                                 }),
                         ),
@@ -357,11 +365,6 @@ impl ChangesPanel {
     }
 }
 
-fn all_changes(state: &AppState) -> Vec<Change> {
-    let git = state.git.ready();
-    git.map_or_default(|git| git.changes.clone())
-}
-
 /// The end of a text that a hook can have made of thousands of lines.
 fn last_lines(text: &str) -> String {
     let lines: Vec<_> = text.lines().collect();
@@ -378,7 +381,7 @@ fn last_lines(text: &str) -> String {
 
 /// What has to be known before a commit: what git is in the middle of, and that it would not lead
 /// from any branch.
-fn note(git: &GitStatus) -> Option<&'static str> {
+fn note(git: &Status) -> Option<&'static str> {
     Some(match git.operation {
         Some(Operation::Merge) => "A merge is under way, the commit finishes it.",
         Some(Operation::CherryPick) => {
@@ -403,12 +406,13 @@ impl Render for ChangesPanel {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let state = self.state.read(cx);
-        let git = match &state.git {
+        let changes = self.changes.read(cx);
+        let git = match changes.status() {
             Loadable::Loading => return loading(cx),
             Loadable::Failed(error) => {
-                let state = self.state.clone();
+                let changes = self.changes.clone();
                 return failed("retry-git", error, move |_, _, cx| {
-                    state.update(cx, |state, cx| state.retry(Slot::Git, cx));
+                    changes.update(cx, Changes::retry);
                 });
             }
             Loadable::Ready(git) => git,
@@ -417,7 +421,7 @@ impl Render for ChangesPanel {
         let unsaved = staged.clone().filter(|it| state.is_unsaved(&it.path));
         let (staged, unsaved) = (staged.count(), unsaved.count());
         let has_message = !self.message.read(cx).value().trim().is_empty();
-        let is_busy = state.committing;
+        let is_busy = changes.is_committing();
         // A merge can end with the files as they were.
         let can_commit = staged > 0 || git.operation == Some(Operation::Merge);
         let label = match staged {
@@ -446,8 +450,7 @@ impl Render for ChangesPanel {
                 count,
                 cx.processor(|this, rows: std::ops::Range<usize>, _, cx| {
                     let state = this.state.read(cx);
-                    let changes = state.git.ready().map(|git| &git.changes);
-                    let changes = changes.into_iter().flatten().enumerate();
+                    let changes = this.changes.read(cx).changed().iter().enumerate();
                     let changes = changes.skip(rows.start).take(rows.len());
                     changes
                         .map(|(ix, change)| {
@@ -468,7 +471,7 @@ impl Render for ChangesPanel {
                     .gap_2()
                     .text_sm()
                     .child(Icon::new(IconName::GitBranch).small())
-                    .child(div().truncate().child(branch_name(git))),
+                    .child(div().truncate().child(git.branch_name().to_string())),
             )
             .children(notes)
             .child(

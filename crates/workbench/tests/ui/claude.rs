@@ -873,10 +873,10 @@ async fn clear_opens_a_new_thread(cx: &mut TestAppContext) {
 impl Test<LocalBackend> {
     /// The patch in the selected tab, which is that of an edit by Claude.
     fn edit(&self, cx: &TestAppContext) -> String {
-        self.read(cx, |state| {
+        self.look(cx, |state, cx| {
             let tab = state.active_tab().unwrap();
             assert!(matches!(tab.kind, TabKind::Edit(_)), "{tab:?}");
-            state.active_diff().unwrap().ready().unwrap().text.clone()
+            state.active_diff(cx).unwrap().ready().unwrap().text.clone()
         })
     }
 
@@ -943,10 +943,7 @@ async fn an_edit_is_asked_about_and_opened_as_a_diff_which_stays(
     test.click("allow", cx);
     test.wait_for_status(ThreadStatus::Idle, cx).await;
     commit_changes(&world.cwd);
-    test.wait_for(cx, |_, state| {
-        state.git.ready().is_some_and(|git| git.changes.is_empty())
-    })
-    .await;
+    test.wait_for_git(cx, |git| git.changes.is_empty()).await;
     test.click_center_tab(1, cx);
     assert_eq!(test.edit(cx), first);
     assert_eq!(test.count("diff-of-edited-file", cx), 0);

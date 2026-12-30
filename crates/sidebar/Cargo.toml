@@ -18,8 +18,9 @@ tracing  = { workspace = true }
 
 app_state    = { workspace = true }
 domain       = { workspace = true }
-project_view = { workspace = true }
 fuzzy        = { workspace = true }
+git_view     = { workspace = true }
+project_view = { workspace = true }
 ui           = { workspace = true }
 
 [lints]

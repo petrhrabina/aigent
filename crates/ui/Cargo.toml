@@ -19,7 +19,9 @@ tracing  = { workspace = true }
 
 app_state = { workspace = true }
 domain    = { workspace = true }
+git       = { workspace = true }
 language  = { workspace = true }
+loadable  = { workspace = true }
 math      = { workspace = true }
 mermaid   = { workspace = true }
 settings  = { workspace = true }

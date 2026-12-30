@@ -10,7 +10,6 @@ mod code;
 mod document;
 mod error;
 mod event;
-mod git;
 mod page;
 mod server;
 mod thread;
@@ -38,10 +37,6 @@ pub use document::{
 };
 pub use error::{BackendError, ErrorKind, Result};
 pub use event::{BackendEvent, EventSender, ServerWork};
-pub use git::{
-    Change, ChangeKind, GitStatus, LeftOut, LineChange, LineCounts, Operation,
-    Patch, PatchFile, Staged,
-};
 pub use page::{Cell, PageBlock, PageContent, PageProblem, Rows};
 pub use server::{
     Abilities, ActionSteps, Asked, CodeAction, Coloured, Completion, Completions,

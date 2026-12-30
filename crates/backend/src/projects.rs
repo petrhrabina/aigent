@@ -13,7 +13,7 @@ use proxy::worktrees::{self, Found, Head, Loss};
 use rpc::RpcError;
 use store::{ProjectRow, WorkspaceRow, WorktreeRow};
 
-use crate::{LocalBackend, cannot_read, git};
+use crate::{LocalBackend, cannot_read};
 use root::Error as NoAnswer;
 
 /// Where worktrees are in the main folder. Claude Code has its own there too.
@@ -36,7 +36,7 @@ pub(crate) fn project(row: ProjectRow, workspace: &WorkspaceId) -> Project {
 
 /// What git has refused is said in its words, `what` is said of a failure.
 fn told(what: &str) -> impl Fn(RpcError) -> BackendError + '_ {
-    move |error| git::not_changed(what, NoAnswer::Refused(error))
+    move |error| git::Error::of_answer(what, NoAnswer::Refused(error)).into()
 }
 
 fn loss(known: Loss) -> WorktreeLoss {

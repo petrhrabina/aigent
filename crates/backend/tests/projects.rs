@@ -245,7 +245,7 @@ fn a_worktree_of_a_terminal_comes_and_goes_by_itself() {
     world.stored.store(&theirs, &uuid(1), &said, Duration::ZERO);
     let (test, id) = (world.open(), ThreadId::new(uuid(1)));
     // The window works over the folder, so it is watched.
-    test.backend.git_status(&test.main).unwrap();
+    test.backend.files(&test.main, "").unwrap();
     assert_eq!(test.worktrees(), []);
 
     git(&test.main, &["worktree", "add", "-b", "theirs", place]);
@@ -422,7 +422,6 @@ fn a_folder_without_git_has_projects_and_no_worktrees() {
     assert!(error.message.contains("in no git repository"), "{error}");
 }
 
-/// The proxy tells the first state of git that it finds, so another one tells it again.
 #[test]
 fn a_folder_that_nobody_needs_is_left_after_a_while() {
     let world = World::new();
@@ -431,13 +430,11 @@ fn a_folder_that_nobody_needs_is_left_after_a_while() {
     let backend = LocalBackend::new(Store::open(&path).unwrap());
     let test = world.over(backend.with_idle_folders(idle));
     let other = world.root.join("other");
+    // Whether the call has to start a proxy.
     let look = |cwd: &Path| {
-        while test.events.try_recv().is_ok() {}
-        test.backend.git_status(cwd).unwrap();
-        // It is sent before the answer, and comes over one more thread.
-        let git = BackendEvent::GitChanged { cwd: cwd.into() };
-        let wait = || test.events.recv_timeout(Duration::from_secs(1));
-        std::iter::from_fn(|| wait().ok()).any(|event| event == git)
+        let is_new = test.backend.roots().running(cwd).is_none();
+        test.backend.files(cwd, "").unwrap();
+        is_new
     };
     test.backend.watch_folders(std::slice::from_ref(&test.main));
     assert!(look(&test.main) && look(&other));

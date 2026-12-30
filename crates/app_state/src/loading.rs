@@ -32,7 +32,6 @@ pub enum Slot {
     Thread,
     Page,
     Context,
-    Git,
     Tasks,
     Search,
     /// The paths of all files, for the palette.
@@ -41,7 +40,6 @@ pub enum Slot {
     FoundFiles,
     /// The contents of the selected tab. A file that is open already stays as it is.
     File,
-    Diff,
 }
 
 impl Slot {
@@ -61,12 +59,10 @@ impl Slot {
             | Self::Runs
             | Self::Run => Feature::Workflows,
             Self::Page | Self::Context => Feature::Pages,
-            Self::Git => Feature::Git,
             Self::Tasks => Feature::Tasks,
             Self::Search => Feature::TextSearch,
             Self::FileList | Self::FoundFiles => Feature::FileSearch,
             Self::File => Feature::Files,
-            Self::Diff => Feature::Changes,
         })
     }
 }
@@ -131,15 +127,6 @@ impl AppState {
                 self.data.files_version += 1;
                 self.changed(cx);
             }
-            BackendEvent::GitChanged { cwd } if Some(&cwd) == shown.as_ref() => {
-                self.reload(Slot::Git, cx);
-            }
-            BackendEvent::PatchesChanged { cwd } => {
-                let tab = self.data.active_tab();
-                if tab.is_some_and(|tab| tab.cwd == cwd) {
-                    self.patches_changed(cx);
-                }
-            }
             BackendEvent::ThreadChanged { thread } => {
                 self.on_thread_changed(&thread, cx);
             }
@@ -159,7 +146,7 @@ impl AppState {
             }
             // Of a folder that the tools do not work over. When they are switched to it,
             // everything is loaded anew.
-            BackendEvent::FilesChanged { .. } | BackendEvent::GitChanged { .. } => {}
+            BackendEvent::FilesChanged { .. } => {}
             BackendEvent::Diagnostics(told) => self.on_diagnostics(told, cx),
             BackendEvent::ServerWork { cwd, id, work } => {
                 self.on_server_work(cwd, id, work, cx);
@@ -317,21 +304,6 @@ impl AppState {
                     cx,
                 );
             }
-            Slot::Git => {
-                let Some(cwd) = self.data.cwd() else { return };
-                self.load(
-                    slot,
-                    "git_status",
-                    cwd.display().to_string(),
-                    false,
-                    move |backend| backend.git_status(&cwd),
-                    |this, result, cx| {
-                        this.data.git = this.loadable("git_status", result, cx);
-                        this.close_stale_diffs(cx);
-                    },
-                    cx,
-                );
-            }
             Slot::Tasks => {
                 let Some(cwd) = self.data.cwd() else { return };
                 self.load_list(
@@ -347,7 +319,7 @@ impl AppState {
             Slot::Search => self.start_search(cx),
             Slot::FileList => self.load_file_list(cx),
             Slot::FoundFiles => self.match_files(cx),
-            Slot::File | Slot::Diff => self.load_tab(cx),
+            Slot::File => self.load_tab(cx),
         }
     }
 
@@ -361,7 +333,7 @@ impl AppState {
                 self.open_document(tab, cx);
                 self.look_at_changes(cx);
             }
-            TabKind::Diff | TabKind::Edit(_) => self.load_diff(tab, cx),
+            TabKind::Diff | TabKind::Edit(_) => self.load_diff(&tab, cx),
             TabKind::Workflow(number) => {
                 self.reload(Slot::Schemas, cx);
                 self.check_draft(number, None, cx);

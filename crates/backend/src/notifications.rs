@@ -147,12 +147,7 @@ impl Listener for Reader {
                 self.events.send(&BackendEvent::FilesChanged { cwd: cwd() });
                 self.look_at_worktrees();
             }
-            CoreNotification::DiffInfo { .. } => {
-                self.events.send(&BackendEvent::GitChanged { cwd: cwd() });
-            }
             CoreNotification::PatchesChanged {} => {
-                self.events
-                    .send(&BackendEvent::PatchesChanged { cwd: cwd() });
                 self.look_at_worktrees();
             }
             CoreNotification::TextFound {
@@ -208,9 +203,10 @@ impl Listener for Reader {
             }
 
             // Nothing in the window reads these yet, each comes with its phase of docs/plan.md.
-            // They are named so that a new one has to be thought of. The terminals and the journal have
-            // their own listeners.
+            // They are named so that a new one has to be thought of. git, the terminals and the
+            // journal have their own listeners.
             CoreNotification::ShowMessage { .. }
+            | CoreNotification::DiffInfo { .. }
             | CoreNotification::LogMessage { .. }
             | CoreNotification::Log { .. }
             | CoreNotification::UpdateTerminal { .. }

@@ -6,8 +6,9 @@ use std::sync::Mutex;
 
 use domain::{
     Answer, CodeDiagnostic, CopyEnded, DocumentEdit, DocumentOrigin,
-    FileDiagnostics, LineChange, OnDisk, Saved, Severity, Utf16Position,
+    FileDiagnostics, OnDisk, Saved, Severity, Utf16Position,
 };
+use git::LineChange;
 use gpui_kit::component::input::{
     Backspace, Copy, CopyLineDown, CopyLineUp, Cut, Delete, DeleteLine,
     DeleteToBeginningOfLine, DeleteToEndOfLine, DeleteToNextWordEnd,

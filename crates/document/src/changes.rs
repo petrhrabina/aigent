@@ -5,7 +5,8 @@
 use std::ops::Range;
 use std::time::Duration;
 
-use domain::{CopyError, LineChange};
+use domain::CopyError;
+use git::LineChange;
 use gpui_kit::component::input::{GutterDecoration, GutterDecorationCollection};
 use gpui_kit::component::{ActiveTheme, Rope, RopeExt};
 use gpui_kit::{App, AppContext, Context, Entity, Task, component};

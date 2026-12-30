@@ -18,8 +18,7 @@ pub use error::{failed, loading, message};
 pub use file_icons::{Assets, file_icon};
 pub use form::{Field, confirm, open_form};
 pub use format::{
-    agent_color, ago, branch_name, dollars, seconds, short_number, tokens,
-    tool_color,
+    agent_color, ago, dollars, seconds, short_number, tokens, tool_color,
 };
 pub use icon::icon_named;
 pub use markdown::markdown;

@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 
 use domain::{
     Answer, BackendError, CopyEnded, CopyError, DocumentCopy, DocumentEdit,
-    DocumentOrigin, DocumentText, LanguageServers, LineChange, OnDisk,
-    OpenedDocument, Saved,
+    DocumentOrigin, DocumentText, LanguageServers, OnDisk, OpenedDocument, Saved,
 };
 use floem_rope::{Rope, RopeDelta};
+use git::LineChange;
 use rpc::{
     RpcError,
     buffer::BufferId,

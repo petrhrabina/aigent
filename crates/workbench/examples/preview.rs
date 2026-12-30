@@ -28,6 +28,7 @@ use domain::{
     Backend, BackendError, ChatOption, Item, Mode, NewProject, NewThread, Page,
     PageScope, ProfileId, Relation, SearchQuery, ThreadId, ThreadStatus, WorkflowId,
 };
+use git::LocalRepositories;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     Action, AnyWindowHandle, AppContext, Bounds, Context, ElementId, Entity,
@@ -170,7 +171,8 @@ const PAGES: &[(&str, usize, Prepare)] = &[
     }),
     ("changes-question", 0, |state, cx| {
         state.open_panel(Panel::Changes, cx);
-        let changes = state.git.ready().expect("it is loaded").changes.clone();
+        let git = state.git_status(cx).expect("it is loaded");
+        let changes = git.changes.clone();
         state.ask_to_throw_away(changes, cx);
     }),
     // The hooks of the repository refuse the commit, see `main`.
@@ -178,7 +180,8 @@ const PAGES: &[(&str, usize, Prepare)] = &[
         state.open_panel(Panel::Changes, cx);
         stage_first(state, cx);
         state.open_diff("Taskfile.yml".into(), cx);
-        state.commit("Tasks".into(), cx).detach();
+        let git = state.changes().expect("the mock has git").clone();
+        git.update(cx, |it, cx| it.commit("Tasks".into(), cx).detach());
     }),
     ("terminal", 0, |state, cx| {
         open_thread(state, ThreadStatus::Idle, cx);
@@ -330,9 +333,10 @@ fn show_workflow(
 }
 
 fn stage_first(state: &mut AppState, cx: &mut Context<AppState>) {
-    let git = state.git.ready().expect("it is loaded");
+    let git = state.git_status(cx).expect("it is loaded");
     let change = git.changes[0].clone();
-    state.set_staged(&[change], true, cx);
+    let changes = state.changes().expect("the mock has git").clone();
+    changes.update(cx, |it, cx| it.set_staged(&[change], true, cx));
 }
 
 fn open_project(state: &mut AppState, index: usize, cx: &mut Context<AppState>) {
@@ -1051,11 +1055,7 @@ fn main() {
         }
         let capture = diagnostics::capture(&format!("preview-{name}"));
         let backend = Arc::new(MockBackend::new(Duration::ZERO));
-        let parts = Parts {
-            backend: backend.clone(),
-            shells: Some(backend.clone()),
-        };
-        let (window, state) = open(&mut cx, &capture, parts);
+        let (window, state) = open(&mut cx, &capture, backend.parts());
         if workspace > 0 {
             cx.update(|cx| {
                 state.update(cx, |state, cx| {
@@ -1140,7 +1140,13 @@ fn main() {
             let roots = backend.roots().clone();
             Arc::new(LocalShells::new(roots, vim(), environment)) as Arc<dyn Shells>
         });
-        let parts = Parts { backend, shells };
+        let environment = Arc::new(OnceLock::from(()));
+        let git = LocalRepositories::new(backend.roots().clone(), environment);
+        let parts = Parts {
+            backend,
+            shells,
+            repositories: Some(Arc::new(git)),
+        };
         let (window, state) = open(&mut cx, &capture, parts);
         cx.update(|cx| state.update(cx, prepare));
         if name == "real-terminal-vim" {

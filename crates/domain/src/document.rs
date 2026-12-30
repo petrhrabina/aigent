@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::{BackendError, LanguageServers, LineChange, Severity};
+use crate::{BackendError, LanguageServers, Severity};
+use git::LineChange;
 
 /// A file that was opened, see [`crate::Backend::open_document`].
 pub struct OpenedDocument {

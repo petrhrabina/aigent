@@ -4,7 +4,6 @@
 //! the switch of the archive. Threads are not here: they have tabs in the status bar, and the
 //! palette finds the archived ones.
 
-mod changes_panel;
 mod items;
 mod match_list;
 mod places_panel;
@@ -21,6 +20,7 @@ use std::sync::Arc;
 
 use app_state::{AppState, Loadable, Panel, Slot, View};
 use domain::{Feature, Page, PageScope, Profile, ProjectId, WorkspaceId};
+use git_view::ChangesPanel;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
@@ -40,7 +40,6 @@ use gpui_kit::{
     relative,
 };
 
-use changes_panel::ChangesPanel;
 use items::{action, active, placeholder, project_item, run_item, worktree_item};
 use places_panel::PlacesPanel;
 use search_panel::SearchPanel;
@@ -63,7 +62,8 @@ pub struct SidebarPanel {
     pages: Entity<TreePanel>,
     project_pages: Entity<TreePanel>,
     search: Entity<SearchPanel>,
-    changes: Entity<ChangesPanel>,
+    /// `None` when the window has no git.
+    changes: Option<Entity<ChangesPanel>>,
     places: Entity<PlacesPanel>,
     /// The workspace and the project whose data the trees show.
     shown: (Option<WorkspaceId>, Option<ProjectId>),
@@ -121,9 +121,12 @@ impl SidebarPanel {
         cx.observe(&state, |this, _, cx| this.update_trees(cx))
             .detach();
 
+        let git = state.read(cx).changes().cloned();
         let mut panel = Self {
             search: cx.new(|cx| SearchPanel::new(state.clone(), window, cx)),
-            changes: cx.new(|cx| ChangesPanel::new(state.clone(), window, cx)),
+            changes: git.map(|git| {
+                cx.new(|cx| ChangesPanel::new(state.clone(), git, window, cx))
+            }),
             places: cx.new(|cx| PlacesPanel::new(state.clone(), window, cx)),
             shown_cwd: None,
             loaded: HashMap::new(),
@@ -414,7 +417,7 @@ impl SidebarPanel {
     fn main_menu(&self, cx: &Context<Self>) -> SidebarMenu {
         let state = self.state.read(cx);
         let view = &state.view;
-        let changes = state.git.ready().map_or(0, |git| git.changes.len());
+        let changes = state.git_status(cx).map_or(0, |git| git.changes.len());
         let is_page = matches!(
             view,
             View::Overview
@@ -696,7 +699,8 @@ impl Render for SidebarPanel {
                     Some(("Search", self.search.clone().into_any_element()))
                 }
                 Panel::Changes => {
-                    Some(("Changes", self.changes.clone().into_any_element()))
+                    let panel = self.changes.clone();
+                    panel.map(|it| ("Changes", it.into_any_element()))
                 }
                 Panel::Places => {
                     Some(("Places", self.places.clone().into_any_element()))

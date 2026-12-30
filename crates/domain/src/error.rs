@@ -94,3 +94,33 @@ impl PartialEq for BackendError {
             && self.causes() == other.causes()
     }
 }
+
+/// While `Backend` and the part `git` stand next to each other.
+impl From<git::Error> for BackendError {
+    fn from(error: git::Error) -> Self {
+        let mut same = Self {
+            cause: None,
+            ..Self::new(ErrorKind::Failed, error.to_string())
+        };
+        match error {
+            git::Error::NoFolder(_) => same.kind = ErrorKind::NotFound,
+            git::Error::Refused { said, .. } => {
+                same.kind = ErrorKind::Refused;
+                same.cause = said.map(|said| Arc::new(said) as Arc<_>);
+            }
+            git::Error::Failed { source, .. } => same.cause = Some(source),
+        }
+        same
+    }
+}
+
+impl From<BackendError> for git::Error {
+    fn from(error: BackendError) -> Self {
+        match error.kind {
+            ErrorKind::Refused if error.cause.is_none() => {
+                Self::refused(error.message)
+            }
+            _ => Self::failed(error.message.clone(), error),
+        }
+    }
+}
